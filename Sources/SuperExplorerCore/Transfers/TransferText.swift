@@ -1,0 +1,117 @@
+import Foundation
+
+/// What a transfer is, for its wording.
+public enum TransferKind: String, Sendable, Equatable {
+    case copy, move, duplicate
+}
+
+/// The words and numbers of a transfer row, pure so they are unit-tested (Hap's `features/transfers/logic.ts`): the title, the bar's
+/// fraction, the line under it ("1.2 GB of 4.8 GB — about 2 min left"), the time left. Sizes come from the system's byte formatter,
+/// every phrase goes through `String(localized:)`.
+public enum TransferText {
+    /// A transfer that is over sooner than this never shows (it would only flicker).
+    public static let showAfter: TimeInterval = 0.4
+    /// No "time left" until a transfer has run this long: the first seconds say nothing.
+    public static let etaAfter: TimeInterval = 1.5
+
+    /// "Copying 3 items to “Downloads”" · "Moving 1 item to “Documents”" · "Duplicating 2 items" — Finder's words, the folder in its quotes.
+    public static func title(kind: TransferKind, items: Int, destinationName: String) -> String {
+        let count = Formatting.itemCount(items)
+        switch kind {
+        case .copy: return String(localized: "Copying \(count) to “\(destinationName)”")
+        case .move: return String(localized: "Moving \(count) to “\(destinationName)”")
+        case .duplicate: return String(localized: "Duplicating \(count)")
+        }
+    }
+
+    /// The line of a transfer that takes its turn after another one in the same folders.
+    public static var waiting: String { String(localized: "Waiting for another transfer to finish…") }
+
+    /// How far along it is, 0…1 — or `nil` when that is not known: the pre-walk has no total (yet), or more bytes have been written
+    /// than it counted (the folder grew), so no honest percentage exists. A tree of empty files has no bytes to go by; its files are
+    /// the measure.
+    public static func fraction(_ s: TransferTracker.Snapshot) -> Double? {
+        guard let total = s.bytesTotal else { return nil }
+        if total == 0 {
+            guard let files = s.filesTotal, files > 0 else { return nil }
+            return min(1, Double(s.filesDone) / Double(files))
+        }
+        if s.bytesDone > total { return nil }
+        return Double(s.bytesDone) / Double(total)
+    }
+
+    /// "a few seconds left" · "about 35 sec left" · "about 2 min left" · "about 3 hr left".
+    public static func timeLeft(seconds: Double) -> String {
+        if seconds < 10 { return String(localized: "a few seconds left") }
+        if seconds < 55 {
+            let rounded = Int((seconds / 5).rounded()) * 5
+            return String(localized: "about \(rounded) sec left")
+        }
+        if seconds < 5400 {
+            let minutes = max(1, Int((seconds / 60).rounded()))
+            return String(localized: "about \(minutes) min left")
+        }
+        let hours = Int((seconds / 3600).rounded())
+        return String(localized: "about \(hours) hr left")
+    }
+
+    /// The line under the bar: "1.2 GB of 4.8 GB — about 2 min left". Without a total it can only say what has been done so far
+    /// ("1.2 GB copied").
+    public static func progressLine(_ s: TransferTracker.Snapshot, kind: TransferKind, timeLeft: String?) -> String {
+        if s.isWaiting { return waiting }
+        guard let total = s.bytesTotal, s.bytesDone <= total else {
+            if s.bytesDone == 0 { return String(localized: "Preparing…") }
+            return kind == .move ? String(localized: "\(size(s.bytesDone)) moved") : String(localized: "\(size(s.bytesDone)) copied")
+        }
+        let base = String(localized: "\(size(s.bytesDone)) of \(size(total))")
+        guard let timeLeft else { return base }
+        return String(localized: "\(base) — \(timeLeft)")
+    }
+
+    /// A size as the row writes it: "0 KB" rather than "Zero bytes".
+    public static func size(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowsNonnumericFormatting = false
+        formatter.includesActualByteCount = false
+        if bytes <= 0 { formatter.allowedUnits = [.useKB] }
+        return formatter.string(fromByteCount: max(0, bytes))
+    }
+}
+
+/// A smoothed speed, for "about 2 min left": an exponential moving average of the speed between two looks, whose weight grows with the
+/// time between them, so a burst of quick looks never outweighs a slow stretch.
+public struct TransferRate: Sendable, Equatable {
+    /// The rate forgets its past with this time constant (seconds).
+    public static let timeConstant: TimeInterval = 4
+
+    private var lastTime: TimeInterval?
+    private var lastBytes: Int64 = 0
+    /// Bytes per second, smoothed; 0 = no estimate yet.
+    public private(set) var bytesPerSecond: Double = 0
+
+    public init() {}
+
+    /// Look at the transfer: `bytes` done at time `now` (seconds, any monotonic clock).
+    public mutating func add(bytes: Int64, at now: TimeInterval) {
+        defer { lastBytes = bytes }
+        guard let last = lastTime else {
+            lastTime = now
+            return
+        }
+        let dt = now - last
+        guard dt > 0 else {
+            lastBytes = max(lastBytes, bytes)
+            return
+        }
+        let instant = Double(max(0, bytes - lastBytes)) / dt
+        bytesPerSecond = bytesPerSecond == 0 ? instant : bytesPerSecond + (1 - exp(-dt / Self.timeConstant)) * (instant - bytesPerSecond)
+        lastTime = now
+    }
+
+    /// Seconds to go for `remaining` bytes at the smoothed rate, or `nil` without an estimate.
+    public func secondsLeft(remaining: Int64) -> Double? {
+        guard bytesPerSecond > 0, remaining > 0 else { return nil }
+        return Double(remaining) / bytesPerSecond
+    }
+}

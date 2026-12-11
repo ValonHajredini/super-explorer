@@ -1,0 +1,112 @@
+import AppKit
+import Observation
+import SuperExplorerCore
+
+/// One copy, move or duplicate as the UI knows it: what the popover row shows, what the toolbar ring adds up, what the test driver
+/// reports. The counters live in the `TransferTracker` (written by the copying thread); the transfer centre looks at them ~8 times a
+/// second and this object keeps the last look — so SwiftUI and the toolbar refresh a few times a second, not per chunk.
+@Observable
+final class Transfer: Identifiable {
+    let id = UUID()
+    let kind: TransferKind
+    /// How many items the user asked to transfer.
+    let itemCount: Int
+    /// The folder the items go to (a duplicate: the folder they are in).
+    let destination: URL
+    @ObservationIgnored let tracker: TransferTracker
+    /// The window that asked: the popover opens there.
+    @ObservationIgnored weak var window: NSWindow?
+
+    /// The last look at the counters.
+    private(set) var snapshot = TransferTracker.Snapshot()
+    /// Has it run long enough to be shown (`TransferText.showAfter`)? A transfer over sooner never appears.
+    private(set) var isVisible = false
+    /// Cancel was pressed: the row says so until the transfer ends.
+    private(set) var isCancelling = false
+    /// "about 2 min left" — only once there is a rate worth trusting and a total to count down to.
+    private(set) var timeLeft: String?
+
+    @ObservationIgnored let startedAt: TimeInterval
+    @ObservationIgnored private var rate = TransferRate()
+    @ObservationIgnored private(set) var publisher: TransferProgressPublisher?
+    /// Claimed in order, at the moment the user acted (`TransferLanes.arrive`).
+    @ObservationIgnored let arrival: TransferLanes.Arrival
+
+    init(kind: TransferKind, itemCount: Int, destination: URL, tracker: TransferTracker, arrival: TransferLanes.Arrival, window: NSWindow?) {
+        self.kind = kind
+        self.itemCount = itemCount
+        self.destination = destination
+        self.tracker = tracker
+        self.arrival = arrival
+        self.window = window
+        self.startedAt = ProcessInfo.processInfo.systemUptime
+        publisher = TransferProgressPublisher(kind: kind, destination: destination) { [tracker] in tracker.cancel() }
+    }
+
+    // MARK: what a row says
+
+    var title: String {
+        TransferText.title(kind: kind, items: itemCount, destinationName: PathUtil.folderTitle(destination, rootName: String(localized: "Macintosh HD")))
+    }
+    /// 0…1, or `nil` when no honest percentage exists (an indeterminate bar).
+    var fraction: Double? { TransferText.fraction(snapshot) }
+    /// "1.2 GB of 4.8 GB — about 2 min left" · "Waiting for another transfer to finish…"
+    var line: String { isCancelling ? String(localized: "Cancelling…") : TransferText.progressLine(snapshot, kind: kind, timeLeft: timeLeft) }
+    /// The file being written right now.
+    var currentName: String { snapshot.currentName }
+    var isWaiting: Bool { snapshot.isWaiting }
+
+    // MARK: acting
+
+    /// The Cancel button: stop it. The copy in progress is removed again, what finished stays.
+    func cancel() {
+        guard !isCancelling else { return }
+        isCancelling = true
+        tracker.cancel()
+    }
+
+    // MARK: the centre's look
+
+    /// Take a look at the counters. `now` is a monotonic clock in seconds.
+    func refresh(now: TimeInterval) {
+        // cancelled from outside the popover (Finder's × on the published progress, the quit): the row says so too
+        if !isCancelling, tracker.isCancelled { isCancelling = true }
+        let current = tracker.snapshot()
+        if current != snapshot { snapshot = current }
+        rate.add(bytes: current.bytesDone, at: now)
+        let elapsed = now - startedAt
+
+        var left: String?
+        if let total = current.bytesTotal, elapsed >= TransferText.etaAfter, current.bytesDone > 0, current.bytesDone <= total,
+            let seconds = rate.secondsLeft(remaining: total - current.bytesDone)
+        {
+            left = TransferText.timeLeft(seconds: seconds)
+        }
+        if left != timeLeft { timeLeft = left }
+
+        if !isVisible, elapsed >= TransferText.showAfter {
+            isVisible = true
+            publisher?.publish()  // the system hears of it when the user can see it too
+        }
+        if isVisible {
+            publisher?.update(current, bytesPerSecond: rate.bytesPerSecond, secondsLeft: rate.secondsLeft(remaining: max(0, (current.bytesTotal ?? 0) - current.bytesDone)))
+        }
+    }
+
+    /// The transfer is over: take it off the system's list.
+    func finish() {
+        publisher?.unpublish()
+        publisher = nil
+    }
+
+    /// What the test driver is told.
+    var testState: [String: Any] {
+        [
+            "id": id.uuidString, "kind": kind.rawValue, "items": itemCount, "destination": destination.path, "title": title,
+            "visible": isVisible, "waiting": isWaiting, "cancelling": isCancelling, "line": line, "current": currentName,
+            "bytesDone": snapshot.bytesDone, "bytesTotal": snapshot.bytesTotal.map { $0 as Any } ?? NSNull(),
+            "filesDone": snapshot.filesDone, "filesTotal": snapshot.filesTotal.map { $0 as Any } ?? NSNull(),
+            "fraction": fraction.map { $0 as Any } ?? NSNull(), "published": publisher != nil && isVisible,
+        ]
+    }
+}

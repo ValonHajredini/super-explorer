@@ -64,9 +64,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Quitting: write the session while every window is still there (windows closing at exit are not the user's doing).
+    ///
+    /// ⌘Q while files are being copied: every transfer is cancelled like its Cancel button would (the item in progress is removed again,
+    /// nothing half-written stays behind) and the quit waits for that — at most 5 s, then it goes ahead.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         SessionRecorder.shared.saveForTermination()
-        return .terminateNow
+        guard TransferCenter.shared.hasTransfers else { return .terminateNow }
+        Task {
+            await TransferCenter.shared.cancelAllAndWait(timeout: .seconds(5))
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -96,10 +96,11 @@ final class E2EDriver {
         case "tokens": return try tokens(p)
         case "press": return try await press(p)
         case "quit":
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(50))
-                NSApp.terminate(nil)
-            }
+            // from a run-loop timer, not from a Swift task or a main-queue block: `terminate` waits inside AppKit (a nested run loop)
+            // when the delegate answered "later", and a main-queue block that is still running there would keep the main queue — and with
+            // it every main-actor task, the delegate's included — from running until the quit is over. A real ⌘Q is an event, which is fine.
+            let timer = Timer(timeInterval: 0.05, repeats: false) { _ in MainActor.assumeIsolated { NSApp.terminate(nil) } }  // fires on the main run loop
+            RunLoop.main.add(timer, forMode: .common)
             return "bye"
         default: throw DriverError("unknown command '\(cmd)'")
         }
@@ -135,6 +136,11 @@ final class E2EDriver {
         if let number = p["windowNumber"] as? Int {
             guard let window = NSApp.window(withWindowNumber: number), window.isVisible else { throw DriverError("no visible window number \(number)") }
             return window
+        }
+        // `"target": "<name>"`: a window that is not a browser window and that a feature registered (`E2EAuxiliaryWindows`: the transfers popover)
+        if let target = p["target"] as? String {
+            guard let aux = E2EAuxiliaryWindows.window(named: target) else { throw DriverError("no window named '\(target)' is open") }
+            return aux
         }
         guard let window = try controller(p).window else { throw DriverError("window has no NSWindow") }
         // `"sheet": true` means the sheet that window shows (LB1's setup sheet): its own tree, its own clicks and keys

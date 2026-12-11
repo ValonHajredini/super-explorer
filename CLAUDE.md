@@ -137,6 +137,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_WATCH_START_DELAY_MS` | **only with `SE_E2E=1`**: a newly watched folder's FSEvents stream starts this many ms late, so a test can make the "blind until live" gap deterministic |
 | `SE_TRASH_DIR` | **only with `SE_E2E=1`**: "Move to Trash" moves items into this folder instead of the real Trash (default under e2e: `<SE_USER_DATA>/Trash`), so a test never touches the developer's Trash |
 | `SE_GETINFO_MASK_NAMES=1` | **only with `SE_E2E=1`**: Get Info's Sharing & Permissions shows the owner as "demo" and the group as "staff" instead of the account that runs the test, so a screenshot never carries the developer's user name |
+| `SE_COPY_THROTTLE_MS` | **only with `SE_E2E=1`**: a copy or move pauses this many ms after every 256 KiB it writes, and never clones, so a test can watch, cancel and quit a copy of a few megabytes (TR1) |
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
@@ -373,14 +374,15 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
 - **Copies keep everything Finder keeps — measured (2026-12), not assumed.** `FileManager.copyItem` on this macOS is `copyfile(3)` with `COPYFILE_ALL`: it keeps
   data, Finder tags (`com.apple.metadata:_kMDItemUserTags`) and every other xattr, resource forks, quarantine, ACLs, the hidden flag, creation + modification
   dates, permissions, links as links, and on APFS a copy is a `clonefile` (300 MB in 0.2 ms, no extra space). So there is no `copyfile` code: `CopyEngine.copy`
-  is one call to it — **and it is the only place bytes are copied** (TR1: wrap it for progress / cancel; callers do not change). Proven with real xattrs, a tag, a
+  is one call to it — **and it is the only place bytes are copied** (TR1 made it `copyfile(3)` itself with a status callback — still `COPYFILE_ALL`, so everything below
+  holds — to count bytes and cancel; see "Transfers (TR1)"). Proven with real xattrs, a tag, a
   fork, flags, an ACL and old dates in `FileOperationsTests` and, through the app, in `F1_FileOpsTests.copiesKeepWhatFinderKeeps`.
   A copy that carries a lock (`uchg`, a read-only folder) lifts it for the final rename and puts it back; an ACL that denies delete makes the rename refuse, so that
   one copy goes straight to the name instead.
 - **`FileJournal` (`Services/FileJournal.swift`, `AppServices.shared.journal`) is the seam for Wave 2.** Every operation that moves, copies, renames, creates or
   trashes files ends with `journal.record(op, items: [JournalItem(from:, to:)])` (ops: `copy move rename duplicate newFolder newFile trash`; a trash item's `to` is
   where the Trash put it — what a put-back needs) and the journal posts ONE `FileJournal.didRecord` notification (`note.journalEntry`). U1 (undo) builds on the
-  entries and records its own replays with `isReplay: true`; "follow moved folders" rebases paths for `.move` / `.rename`; TR1 hangs on `CopyEngine`. **A new
+  entries and records its own replays with `isReplay: true`; "follow moved folders" rebases paths for `.move` / `.rename`; TR1 (transfers) records through the same call, once per finished paste / duplicate. **A new
   file operation in the app must call `record`.** In memory, last 200 entries; the test driver shows them in `features.fileops.journal`.
 - **The clipboard is the system pasteboard** (`ClipboardState`): ⌘C writes file URLs (one pasteboard item each, what Finder writes and reads), ⌘V reads whatever file
   URLs are there — from Finder too. ⌘X writes the same and marks the items cut (`CutMark` + the pasteboard's `changeCount`): they are drawn faded until a ⌘V moves them;
@@ -628,6 +630,44 @@ share, "Open with …", the ‹ › buttons and the grid when several items are 
   first responder the way the panel does and is true when the first object that accepts the panel is the window's controller, and
   `quicklook.test.hand-over` / `…hand-over-late` make the `end…` / `begin…PreviewPanelControl` calls of a key-window change on the real controllers
   (`panelFollowsTheWindow`). The panel's own walk in a real, active window remains a check by hand (open Quick Look, click another window).
+
+### Transfers (TR1): progress, Cancel, turns
+
+Every paste (⌘V, ⌥⌘V), Duplicate (⌘D) and drop (D1's `DropPerformer`) is a **transfer** — Hap's E2.10, natively. `FileOpsRunner` does `TransferCenter.shared.begin(…)` (synchronous, so transfers keep the
+order of the user's actions) then `await center.run(transfer, sources:, mode:, work:, finished:)`: `work` is a blocking `FileOperations` call that takes the `TransferTracker`
+(`ops.paste(…, transfer: tracker)` / `ops.duplicate(…, transfer: tracker)`), `finished` runs on the main thread with its result — **record the journal and read the clipboard
+there**, because the transfers waiting for this one start only after it returns. **Any new code that copies bytes must go through `CopyEngine.copy(from:to:tracker:)`** (never
+`FileManager.copyItem`), and a new long operation in the app goes through `TransferCenter.run`.
+
+- **Core (`SuperExplorerCore/Transfers/`, unit-tested on real files):**
+  - `CopyEngine` is `copyfile(3)` with `COPYFILE_ALL | COPYFILE_NOFOLLOW | COPYFILE_EXCL` (+ `COPYFILE_RECURSIVE` for a folder, + `COPYFILE_CLONE` unless throttled) and a status
+    callback: bytes per 1 MiB step (`COPYFILE_STATE_COPIED` is cumulative per file), files, the current name, and `COPYFILE_QUIT` the moment the tracker is cancelled (`copyfile` then removes
+    its own partial file). Measured traps, all handled in `CopyEngine`: the `ERR` stage MUST answer `QUIT` (else `copyfile` returns 0 with a partial copy), `COPYFILE_EXCL` with
+    `RECURSIVE` silently SKIPS an existing destination (so it `lstat`s first and throws `EEXIST`; a single file is copied without `RECURSIVE`, so `EXCL` is atomic), a clone has no data
+    callbacks (the file's size is credited when it finishes), a read-only / `uchg` folder is made writable at the `RECURSE_DIR` finish callback while it is being filled (`copyfile` restores mode,
+    flags and times itself), and **the creation date is NOT copied unless the file was cloned** (neither by `copyfile` nor by `FileManager.copyItem`: a copy to another disk came out "created" at its
+    modification date) — `CopyEngine.keepCreationDate` sets it (`setattrlist` `ATTR_CMN_CRTIME`) on every file, link and folder as it is finished, as Finder does. Names stay atomic: the copy goes into F1's hidden `.se-copy-…` working folder and is renamed onto the first free name, so **a cancel removes only the partial
+    item and never anything that was there before**, finished items stay (journaled by the caller), the originals of a move are deleted only after a complete, verified copy and a cancel never interrupts that delete.
+  - `TransferTracker` (thread-safe: bytes, files, current name, totals, `isWaiting`, an atomic cancel flag + handlers, the throttle) is what the copying thread writes and the UI reads; `nil` = nobody
+    watches (the plain 2-argument functions of F1). `PasteResult.cancelled` / `OperationResult.cancelled`: a cancel is **not a failure** — no alert, the unfinished items are in neither list.
+  - `TransferMeasure`: the budgeted pre-walk (≤ 1.5 s, ≤ 300 000 entries; `nil` = unknown → an indeterminate bar) run next to the copy; a move on the destination's own disk costs nothing (it is a rename: no bytes, no row).
+  - `TransferLanes` (Hap's `lanes.ts`): transfers that touch the same folders take turns — a transfer waits for every earlier one when a path of the one (its sources, its destination) is the
+    same as, inside or around a path of the other (resolved with `realpath`, NFC, lower-case; > 32 sources in one folder collapse to the folder). `arrive` is synchronous and FIFO, `ready(ticket, cancel:)`
+    waits (a cancel ends the wait, the ticket keeps its place until `release`). Otherwise two transfers run side by side. `TransferPlan.unfinishedSources` says what a cancelled cut-move leaves cut.
+  - `TransferText` (title "Copying 3 items to “Downloads”" — Finder's words and quotes, "1.2 GB of 4.8 GB — about 2 min left", "Waiting for another transfer to finish…", shown after 0.4 s, a time left after 1.5 s from an EMA rate)
+    and `TransferProgressPublisher` (the `NSProgress`: file kind, `fileOperationKind` copying / duplicating, `fileURL` = the destination folder, cancellable — Finder's cancel reaches the tracker).
+- **App (`Features/Transfers/`):** `TransferCenter` (app-wide `@Observable`, not per window: closing the window that started a transfer does not stop it) owns the list, runs the work on a GCD queue
+  (a copy blocks its thread), looks at every tracker 8×/s and publishes the `NSProgress` once a transfer is shown. The toolbar item `transfers.progress` (`toolbarItems`, order 900) is a ring button
+  (`progress.indicator` symbol, value = everything running; with no total known it plays the system's iterative variable-colour symbol effect — an image view inside the button draws the ring, because only `NSImageView` plays symbol effects; no timer animation of our own, and the system tones it down for Reduce Motion) that is **hidden while no transfer is shown** and opens `TransferPopover` (`NSPopover` + SwiftUI list;
+  also Window ▸ Show Transfers, `transfers.show`); the popover **never opens by itself** (it would take the keyboard from the list 0.4 s after ⌘V — Safari's downloads do not either) and closes when none is left. A row: title, bar, line, current file, ×.
+  **Cancel** stops the copy at its next chunk (≤ one 256 KiB piece, so promptly); a cancelled **cut** keeps the items it did not move cut (`TransferPlan`).
+- **⌘Q holds** while transfers run: `AppDelegate.applicationShouldTerminate` answers `.terminateLater`, cancels every transfer like its button and waits (≤ 5 s) until each has cleaned up. A **new
+  `applicationShouldTerminate` hook must keep that call** (and anything that terminates the app from code must do so from an event or a run-loop timer, not from inside a Swift task or a main-queue block:
+  the nested run loop AppKit spins for `.terminateLater` cannot run another main-queue block while it is inside one — the driver's `quit` therefore uses a `Timer`).
+- **Test seams:** `SE_COPY_THROTTLE_MS` (above); `features.transfers` in `state` (every transfer: title, kind, visible, waiting, cancelling, line, current, bytes / files, fraction, `published`; `visible`, `ring`,
+  `popoverShown`, `buttons` = each window's ring: hidden, spinning, value); commands `transfers.test.cancel-1…3` (only under `SE_E2E=1`: Cancel of the n-th transfer — the popover is not a browser window); and the driver's **`target`
+  parameter** (below), which lets `click` / `elements` / `screenshot` address the popover (`target: "transfers"`) — register such a window with `E2EAuxiliaryWindows.register(name) { window }`.
+- Not covered by e2e (hand check): a real ⌘Q (the driver's quit is a timer), the ring next to other toolbar items in a very narrow window, a copy to another volume.
 
 ### Settings, tokens, metrics
 
@@ -1171,8 +1211,9 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   not on every pointer move — 1,000 files stay instant), `pasteboardWriter(for:)`
   (the file URL — what Finder writes), `dragBegan` / `dragEnded` (a drag that ends with `.delete` = dropped on the Dock's Trash: the items are trashed,
   through `FileOperations`). While a drag that started in this app runs, `FileDrop.ownDrag` holds its paths (it is in the driver state).
-- **`DropPerformer.perform` has exactly ONE `ops.paste(items, into:, mode:)` call** (inside a `Task.detached`): that is the line TR1 wraps in a transfer
-  (progress card, cancel) like `FileOpsRunner.paste`. It never copies bytes itself. It journals through F1's `FileJournal` (copy / move), reports
+- **`DropPerformer.perform` has exactly ONE `ops.paste(items, into:, mode:, transfer:)` call**, run as a TR1 transfer exactly like `FileOpsRunner.paste`
+  (`TransferCenter.begin` at the drop, `run` with the work, the journal in `finished`): a big drop shows the toolbar's ring and its row with Cancel, takes
+  turns with other transfers in the same folders, and is cancelled cleanly by ⌘Q. It never copies bytes itself. It journals through F1's `FileJournal` (copy / move), reports
   failures through `FileOpAlerts`, and — once the destination listing shows them — selects the items that landed in every pane showing that folder.
 - **Adapters (one per kind of view, each ~250 lines; a new view copies one):**
   - `TableDragDrop` (list, `NSTableView`; a row drags by its NAME cell only — L1's selection rectangle owns the other cells, as in Finder; tests drag
@@ -1233,7 +1274,7 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   quits), so under `SE_E2E=1` the source offers nothing outside the app (`FileDrop.outsideMask` = `[]`) — a release on the owner's Finder window or the
   Dock's Trash takes nothing. Driver state `features.dragdrop`: `ownDrag`, `dragChangeCount`, `log` (began / drop / spring events with the decision), `e2e`,
   `sidebarSpring`, `surface` (what the active pane's view shows: the highlighted row / tile, the blink, the frame), `pathControl`.
-- **Not in the app yet:** ⌘Z for a drag (U1); the transfer card (TR1) — until then a big drop blocks only its own background task, not the UI.
+- **Not in the app yet:** ⌘Z for a drag (U1). A drop is a transfer (TR1): progress ring, Cancel, turns.
 
 ### The "Open here" launcher bar (LB1: `Features/Launcher`, rules in `SuperExplorerCore/Launcher*.swift`)
 
@@ -1443,6 +1484,9 @@ permission** and cannot touch any other app:
 | `state` | `light?` | **windows** (each a visible window = a native tab group: `frame`, `isFullScreen`, `onScreen`, `tabBarVisible`, `isRestorable`, `tabbingIdentifier`, `frameAutosaveName`, `toolbarCustomizable`, `sidebarCollapsed`) → **tabs** (the window controllers of the group in tab-bar order, `active` = the one showing, `title`) → panes (path, history, selection, `visibleNames`, `loadState`, sort, flags), toolbar items with their enabled state, `features.<id>` from `testState` (`light: true` leaves out `visibleNames` and a selection of more than 50 paths and gives `visibleCount` / `selectionCount` instead — use it for folders of thousands of entries; E2EKit `app.state(light: true)`, `waitUntil(light: true)`), and `app` (pid, feature classes, command ids, `opened` = what `NSWorkspace` was asked to open, watched folders, cached listings, `screens` = the connected displays' visible frames, `tabCount`, userData, home, `mainMenu` = the menu bar as titles + shortcuts, `otherWindows` = visible non-browser windows such as Settings) |
 | `elements` | `window?`, `tab?`, `verbose?` | the window's accessibility tree, flattened: `{ role, identifier, label, value, frame (window coords, top-left origin), enabled, selected, depth }`. Table rows and column headers are synthesised (`entry:`/`column:`) because AppKit's row proxies are opaque |
 | `click` | `identifier` \| `label`[+`role`] \| `x`,`y`; `count`, `modifiers` (`shift`,`cmd`,`opt`,`ctrl`), `button` (`left` · `right` · `back` · `forward` = the mouse's extra buttons 3 / 4), `hold` (ms: keep the button down — a press-and-hold), `index`, `timeout` (ms, default 3000), `window?` | a **real mouse event** at the element's centre through the app's event queue. Waits up to `timeout` for the element to exist (like Playwright) |
+
+| `elements` | `window?`, `tab?`, `target?`, `verbose?` | the window's accessibility tree, flattened: `{ role, identifier, label, value, frame (window coords, top-left origin), enabled, selected, depth }`. Table rows and column headers are synthesised (`entry:`/`column:`) because AppKit's row proxies are opaque |
+| `click` | `identifier` \| `label`[+`role`] \| `x`,`y`; `count`, `modifiers` (`shift`,`cmd`,`opt`,`ctrl`), `button`, `index`, `timeout` (ms, default 3000), `window?`, `target?` | a **real mouse event** at the element's centre through the app's event queue. Waits up to `timeout` for the element to exist (like Playwright) |
 | `press` | `identifier` \| `label`[+`role`], `index`, `timeout`, `window?` | the element's own accessibility **press** (VoiceOver's activate) — for what a mouse click cannot reach: a hover-only button (a sidebar section's `Hide` / `Show`, role `AXUnknown`) |
 | `key` | `key` (`"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`), `window?` | a real key event: menu key equivalents first, then the KeyRouter, then the first responder. Answers `{via: menu|router|responder}` |
 | `type` | `text` | one key event per character into the first responder |
@@ -1451,11 +1495,11 @@ permission** and cannot touch any other app:
 | `toolbarMenu` | `item`, `index?` | the menu behind a toolbar item (an `NSMenuToolbarItem`: Back / Forward's history), built as AppKit does when it opens (`menuNeedsUpdate`); answers `titles`, and with `index` chooses that line (a native menu cannot be clicked: tracking is modal) |
 | `contextMenu` | `identifier` \| `label` \| `x`,`y`, `pick?` | the context menu a right-click there would open, **never popped up**: the view under the point is asked for `menu(for:)` with a real right-mouse-down event. Answers `titles` (separator = `"-"`) and `hasMenu`; with `pick` chooses that line |
 | `command` | `id` | runs a registered command (skipped if its `when` is false); `{performed}` |
-| `screenshot` | `path`, `method` (`compositor` default \| `in-process`), `scale` (in-process only) | the whole window — title bar, toolbar, sidebar, list, status bar — as a PNG. `compositor` = `screencapture -l <window>`: the real picture, **with Liquid Glass**; `in-process` = AppKit renders a bitmap, flat. The answer's `method` says which one you got (the driver falls back to in-process if the capture fails) |
+| `screenshot` | `path`, `method` (`compositor` default \| `in-process`), `scale` (in-process only), `target?` | the whole window — title bar, toolbar, sidebar, list, status bar — as a PNG. `compositor` = `screencapture -l <window>`: the real picture, **with Liquid Glass**; `in-process` = AppKit renders a bitmap, flat. The answer's `method` says which one you got (the driver falls back to in-process if the capture fails) |
 | `tokens` | – | every Hap colour token as `{light, dark, current}` under the window's appearance (the window's `appearance` name is also in `state`) |
 | `setFrame` | `x`,`y`,`width`,`height` (screen coordinates, origin bottom-left), `window?`, `tab?` | moves / resizes a window as a drag would (the delegate callbacks run, so the session notices) |
 | `moveTab` | `to`, `window?`, `tab?` | the tab goes to this position of its window's tab bar (what dragging it within the bar does) |
-| `quit` | – | terminates the app (through `applicationShouldTerminate`, so the session is saved) |
+| `quit` | – | terminates the app (through `applicationShouldTerminate`, so the session is saved — from a run-loop timer, so a delegate that answers `.terminateLater`, a transfer being cancelled, can finish; see "Transfers (TR1)") |
 
 Every command that acts on a window takes `window` (an index into `state.windows` — a visible window, i.e. a tab group) and `tab` (an index
 into that window's tabs); with neither it means the focused window's showing tab. A window that is not a browser window (G1's group popover) is named with `windowNumber` instead (`click`, `press`, `key`, `type`, `elements`, `screenshot`; E2EKit `app.overlay(number)`). Only the showing tab of a window has a visible view
@@ -1482,6 +1526,10 @@ hides its contents too when it hides (`PathBarView.setBarHidden`).
 `PathInput.resolve` (Core) reads `~`, `~name` (that user's home, `getpwnam`), relative paths, quotes and `file://` URLs, and hands back the folder **as the disk
 spells it** (`asSpelledOnDisk`: case and Unicode form per name, symlinks NOT resolved) — a pane must never be at `/users/me/documents`, or its title, its sidebar row
 and Up's selection name a folder no listing has.
+
+**`target`** (`click`, `elements`, `screenshot`): the name of a window that is not a browser window and that a feature registered with `E2EAuxiliaryWindows.register` (today `"transfers"`, the
+popover) — the request goes to that window instead of a browser window; it errors while that window is not open. A `screenshot` of a target is the window's content on the window background (an
+`NSPopover` frame is a blur material that cannot be drawn into a bitmap). SwiftUI `Button`s show up as `AXButton` with their label and frame.
 
 E2E-mode quirks you will otherwise lose hours to (all handled by the driver — do not "fix" them in app code):
 the app is an `.accessory` and reports itself active (an inactive app ignores row clicks); a context-menu popup is
