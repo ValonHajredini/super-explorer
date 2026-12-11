@@ -47,7 +47,11 @@ enum GroupsActions {
     static func open(_ group: FolderGroup, in context: WindowContext) {
         let pane = context.model.activePane
         let parent = PathUtil.url(group.parent)
-        if pane.path.fileNormalized != parent { context.model.navigate(pane.id, to: parent) }
+        if pane.path.fileNormalized != parent {
+            context.model.navigate(pane.id, to: parent)
+        } else if pane.isSearching {
+            context.model.setSearch(pane.id, nil)  // the strip is the folder's, not the results'
+        }
         GroupsWindowState.state(for: context).open(group.id, in: pane.id)
     }
 

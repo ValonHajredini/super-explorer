@@ -121,12 +121,18 @@ struct GroupPopoverView: View {
     // MARK: folders
 
     private func folderGrid(_ group: FolderGroup) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 120), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
-            ForEach(group.folders, id: \.path) { folder in
-                GroupFolderTile(group: group, folder: folder, context: context)
+        // three rows at most, then it scrolls: a group of thirty folders is not a popover the height of the screen
+        ScrollView(.vertical) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 120), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
+                ForEach(group.folders, id: \.path) { folder in
+                    GroupFolderTile(group: group, folder: folder, context: context)
+                }
+                AddFolderTile(group: group, context: context)
             }
-            AddFolderTile(group: group, context: context)
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: 290)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: colour

@@ -101,6 +101,7 @@ struct GroupsStripRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("groups.strip-title")
                 Spacer(minLength: 0)
             }

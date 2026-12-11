@@ -129,6 +129,7 @@ final class GroupsStore {
         refreshing = true
         defer { refreshing = false }
         repeat {
+            if refreshAgain { try? await Task.sleep(for: .milliseconds(250)) }  // a folder that changes all the time is looked at a few times a second
             refreshAgain = false
             let answers = await Self.lookUp(book)
             refreshCount += 1

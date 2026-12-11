@@ -16,12 +16,16 @@ struct G1_GroupsTests {
         let fx: Fixture
         let home: Fixture
         let userData: Fixture
+        /// The folder the app opens, below `fx` (empty = `fx` itself). A test that goes UP a level wants a parent of its own:
+        /// `/private/tmp` holds the folders of every test running on the Mac, and they come and go under it.
+        var sub = ""
+        var folder: String { sub.isEmpty ? fx.path : fx.path(sub) }
         func cleanup() {
             fx.delete()
             home.delete()
             userData.delete()
         }
-        func path(_ name: String) -> String { fx.path(name) }
+        func path(_ name: String) -> String { (folder as NSString).appendingPathComponent(name) }
     }
 
     /// Seven items: five folders, two files. Alpha holds two files, Beta one, Delta one.
@@ -39,7 +43,7 @@ struct G1_GroupsTests {
         _ env: Env, appearance: Appearance = .light, _ body: (SuperExplorerApp) async throws -> T
     ) async throws -> T {
         try await SuperExplorerApp.withApp(
-            startPath: env.fx.path, home: env.home.path, userData: env.userData.path, appearance: appearance, body)
+            startPath: env.folder, home: env.home.path, userData: env.userData.path, appearance: appearance, body)
     }
 
     static func row(_ env: Env, _ name: String) -> String { "entry:\(env.path(name))" }
@@ -153,6 +157,36 @@ struct G1_GroupsTests {
             #expect(try await Self.groupsFile(env)?.count == 1)
             // a group is not a folder: the disk has exactly what it had
             Self.expectDiskUntouched(env)
+        }
+    }
+
+    @Test("The strip sits below the toolbar and above the list, as wide as the pane; a narrow window scrolls the tiles instead of growing")
+    func stripLayout() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        try await Self.launch(env) { app in
+            let id = try await Self.makeGroup(app, env)
+            try await app.command("groups.test.close-popover")
+            try await Self.popoverGone(app)
+            try await app.waitForText(identifier: "status.item-count", equals: "5 items, 1 group")
+            var els = try await app.elements()
+            let title = try #require(els.with(identifier: "groups.strip-title"))
+            let tile = try #require(els.with(identifier: "groups.tile:\(id)"))
+            let newTile = try #require(els.with(identifier: "groups.new-tile"))
+            let first = try #require(els.with(identifier: Self.row(env, "Delta")))
+            let window = try #require(try await app.state().focusedWindow)
+            #expect(title.frame.minY >= 48, "the strip starts under the toolbar, not behind it: \(title.frame)")
+            #expect(tile.frame.maxY <= first.frame.minY, "the tiles are above the list: tile \(tile.frame), first row \(first.frame)")
+            #expect(tile.frame.minX > 150 && tile.frame.minX < title.frame.minX + 40, "the strip is in the pane, left aligned: \(tile.frame)")
+            #expect(newTile.frame.minX >= tile.frame.maxX, "the dashed tile follows the groups")
+            #expect(newTile.frame.maxX <= window.width)
+            // a window at its narrowest: the strip keeps the window's width (tiles scroll), nothing is pushed out of it
+            let narrow = try await app.setFrame(CGRect(x: window.x, y: window.y, width: 700, height: window.height))
+            #expect(narrow.width <= 760, "the window did not grow to fit the strip: \(narrow)")
+            try await app.waitUntil("the window is narrow") { ($0.focusedWindow?.width ?? 9999) <= 760 }
+            els = try await app.elements()
+            #expect(els.with(identifier: "groups.tile:\(id)") != nil)
+            #expect(try #require(els.with(identifier: "groups.strip-title")).frame.maxX <= 760)
         }
     }
 
@@ -319,6 +353,28 @@ struct G1_GroupsTests {
         }
     }
 
+    @Test("A group of many folders: the popover stays a popover (it scrolls), every folder is in it")
+    func bigGroup() async throws {
+        var tree = Self.tree
+        for n in 1...14 { tree[String(format: "Folder %02d/x.txt", n)] = "x" }
+        let env = Env(fx: try Fixture.make(tree), home: try Fixture.makeHome(), userData: try Fixture.make([:], prefix: "se-ud"))
+        defer { env.cleanup() }
+        try await Self.launch(env) { app in
+            let names = (1...14).map { String(format: "Folder %02d", $0) }
+            try await Self.select(app, env, names)
+            try await app.key("ctrl+cmd+n")
+            try await app.waitUntil("a group of 14") { $0.feature("groups")["groups"][0]["folders"].array.count == 14 }
+            _ = try await Self.popover(app)
+            let height = try #require(try await Self.groups(app)["popover"]["frame"]["height"].double)
+            #expect(height < 560, "the popover is \(height) points tall")
+            let screen = try #require(try await app.state().screens.first)
+            #expect(height < screen.height * 0.8)
+            let pop = try await Self.popover(app)
+            let rows = try await pop.elements().filter { $0.identifier.hasPrefix("groups.folder:") }
+            #expect(rows.count >= 6, "the folders that fit are on screen: \(rows.count)")
+        }
+    }
+
     @Test("Click a folder in the open group: the pane goes there and the popover closes")
     func openAFolder() async throws {
         let env = try Self.makeEnv()
@@ -406,7 +462,7 @@ struct G1_GroupsTests {
 
     // MARK: views
 
-    @Test("The icon view and the gallery hide the group's folders too; the icon view's header counts the groups")
+    @Test("The icon view and the gallery hide the group's folders too (the column view lists them all); the icon view's header counts the groups")
     func views() async throws {
         let env = try Self.makeEnv()
         defer { env.cleanup() }
@@ -424,6 +480,11 @@ struct G1_GroupsTests {
             try await app.key("cmd+4")
             try await app.waitUntil("gallery") { $0.pane.viewMode == "gallery" }
             try await Self.expectVisible(app, ["Delta", "Epsilon", "Gamma", "notes.md", "report.pdf"], "gallery view")
+            // the column view is for walking folders: it lists every one, the group's included
+            try await app.key("cmd+3")
+            try await app.waitUntil("columns") { $0.pane.viewMode == "column" }
+            try await Self.expectVisible(app, Self.allNames, "column view")
+            #expect(try await app.element(identifier: "groups.strip-title") != nil, "the strip shows in the column view too")
             try await app.click(label: "List", role: "AXRadioButton")
             try await app.waitUntil("list") { $0.pane.viewMode == "list" }
             try await Self.expectVisible(app, ["Delta", "Epsilon", "Gamma", "notes.md", "report.pdf"], "list view")
@@ -462,6 +523,91 @@ struct G1_GroupsTests {
             try env.fx.remove("Gamma")
             try await app.waitUntil(timeout: 15, "the group is gone with its last folder") { $0.feature("groups")["groups"].array.isEmpty }
             try await app.waitUntil("no strip") { $0.feature("groups")["strip"]["count"].int == 0 }
+        }
+    }
+
+    @Test("Renaming the folder a group lives in, inside the app, takes the group along — nothing waits for the disk to be looked at again")
+    func followsAnInAppRename() async throws {
+        var wrapped: [String: Fixture.Node] = [:]
+        for (key, node) in Self.tree { wrapped["Work/" + key] = node }
+        let env = Env(fx: try Fixture.make(wrapped), home: try Fixture.makeHome(), userData: try Fixture.make([:], prefix: "se-ud"), sub: "Work")
+        defer { env.cleanup() }
+        let renamed = env.fx.path("Moved")
+        try await Self.launch(env) { app in
+            let id = try await Self.makeGroup(app, env)
+            try await app.command("groups.test.close-popover")
+            // one level up (the folder we came from stays selected), then rename it: Return starts it, as in the Finder
+            try await app.key("cmd+up")
+            try await app.waitUntil("in the wrapper") { $0.pane.path == env.fx.path && $0.pane.selectedNames == ["Work"] }
+            try await app.key("return")
+            try await app.waitUntil("being renamed") { $0.feature("fileops")["rename"]["path"].string == env.folder }
+            try await app.key("cmd+a")
+            try await app.type("Moved")
+            try await app.key("return")
+            // the group is at once where the folder now is: the parent and both folders
+            try await app.waitUntil("the group followed the rename") {
+                let g = $0.feature("groups")["groups"][0]
+                return g["parent"].string == renamed && Set(g["folders"].strings) == ["\(renamed)/Alpha", "\(renamed)/Beta"]
+            }
+            try await app.waitUntil("saved") { _ in Self.groupsFile(env)?.first?["parent"] as? String == renamed }
+            // go in: the strip is there and the group's folders are not in the list
+            try await app.doubleClick(identifier: "entry:\(renamed)")
+            try await app.waitUntil("inside the renamed folder") { $0.pane.path == renamed }
+            try await Self.expectVisible(app, ["Delta", "Epsilon", "Gamma", "notes.md", "report.pdf"], "the group came along")
+            #expect(try await Self.tileLabel(app, id) == "New Group, group, 2 folders")
+        }
+    }
+
+    @Test("Two groups: they take turns at the colours and names, count as 'groups', and a folder belongs to one group only")
+    func twoGroups() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        try await Self.launch(env) { app in
+            let first = try await Self.makeGroup(app, env)
+            try await app.command("groups.test.close-popover")
+            try await Self.popoverGone(app)
+            try await Self.select(app, env, ["Delta", "Gamma"])
+            try await app.key("ctrl+cmd+n")
+            try await app.waitUntil("two groups") { $0.feature("groups")["groups"].array.count == 2 }
+            let groups = try await Self.groups(app)["groups"].array
+            #expect(groups.map { $0["name"].string } == ["New Group", "New Group 2"])
+            #expect(groups.map { $0["color"].string } == ["blue", "orange"], "the next group does not repeat the colour of the one before")
+            let second = try #require(groups[1]["id"].string)
+            try await app.waitForText(identifier: "status.item-count", equals: "3 items, 2 groups")
+            #expect(try await Self.tileLabel(app, first) == "New Group, group, 2 folders")
+            #expect(try await Self.tileLabel(app, second) == "New Group 2, group, 2 folders")
+
+            // Alpha is added to the second group: it leaves the first (a folder is in one group only)
+            try Data(#"{"paths": ["\#(env.path("Alpha"))"]}"#.utf8).write(to: URL(fileURLWithPath: env.userData.path("e2e-groups-pick.json")))
+            let pop = try await Self.popover(app)
+            try await pop.click(identifier: "groups.add-folder")
+            try await app.waitUntil("Alpha moved to the second group") {
+                $0.feature("groups")["groups"][0]["folders"].strings == [env.path("Beta")]
+                    && Set($0.feature("groups")["groups"][1]["folders"].strings) == [env.path("Delta"), env.path("Gamma"), env.path("Alpha")]
+            }
+            // the sidebar lists both, in the order they were made
+            let rows = try await app.state().feature("sidebar")["sections"].array.first { $0["id"].string == "groups" }?["rows"].array ?? []
+            #expect(rows.map { $0["title"].string } == ["New Group", "New Group 2"])
+        }
+    }
+
+    @Test("While a search shows its results the strip steps aside — they are not the folder — and it is back when the search ends")
+    func searchHidesTheStrip() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        try await Self.launch(env) { app in
+            try await Self.makeGroup(app, env)
+            try await app.command("groups.test.close-popover")
+            try await app.waitForElement("the strip") { $0.identifier == "groups.strip-title" }
+            try await app.searchFor("notes")
+            let deadline = Date().addingTimeInterval(5)
+            while try await app.element(identifier: "groups.strip-title") != nil {
+                if Date() > deadline { throw E2EError.timeout("the strip to step aside while a search shows its results") }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            // (a hit inside a group's folder is still a hit: the search looks at the disk, not at the list)
+            try await app.key("escape")
+            try await app.waitForElement("the strip is back") { $0.identifier == "groups.strip-title" }
         }
     }
 
