@@ -152,7 +152,7 @@ struct V2_ColumnViewTests {
 
     // MARK: keyboard
 
-    @Test("← → ↑ ↓ move between and within columns like Finder; Return opens; type-select; ⌘↑ and ⌘[ follow")
+    @Test("← → ↑ ↓ move between and within columns like Finder; ⌘↓ opens; type-select; ⌘↑ and ⌘[ follow")
     func keyboard() async throws {
         let fx = try Fixture.make(Self.tree)
         let home = try Fixture.makeHome()
@@ -206,11 +206,11 @@ struct V2_ColumnViewTests {
             try await app.key("cmd+[")
             try await app.waitUntil("back") { $0.pane.path == fx.path && $0.columns.folders.first == parent }
 
-            // Return opens a folder: the pane goes into it, nothing selected there yet
+            // ⌘↓ opens a folder (Return renames, as in Finder): the pane goes into it, nothing selected there yet
             try await app.click(identifier: Self.entry(p("Projects")))
             try await app.waitUntil("Projects selected") { $0.pane.selectedNames == ["Projects"] }
-            try await app.key("return")
-            try await app.waitUntil("Return opened Projects") { $0.pane.path == p("Projects") && $0.pane.selection.isEmpty }
+            try await app.key("cmd+down")
+            try await app.waitUntil("⌘↓ opened Projects") { $0.pane.path == p("Projects") && $0.pane.selection.isEmpty }
             s = try await app.state()
             // (the first column is still the folder above the fixture, which ← went up to earlier)
             let here = try #require(s.columns.folders.firstIndex(of: fx.path))
@@ -224,8 +224,8 @@ struct V2_ColumnViewTests {
             try await app.waitUntil("budget selected") { $0.pane.selectedNames == ["budget.xlsx"] }
             try await app.type("no")
             try await app.waitUntil("type-select notes.md") { $0.pane.selectedNames == ["notes.md"] }
-            // Return on a file hands it to the system
-            try await app.key("return")
+            // ⌘O on a file hands it to the system
+            try await app.key("cmd+o")
             try await app.waitUntil("notes.md opened") { $0.opened.contains(p("notes.md")) }
         }
     }
@@ -267,6 +267,11 @@ struct V2_ColumnViewTests {
             }
             s = try await app.state()
             #expect(s.columns.folders == [fx.path, p("Projects")], "the columns to its right were replaced")
+            // the menu is the shared one, built for the item that was right-clicked. The real one is modal and keys do not reach it:
+            // a click outside (on the status bar) closes it and is swallowed.
+            #expect(s.columns.menu.contains("Rename") && s.columns.menu.contains("Move to Trash"), "\(s.columns.menu)")
+            try await app.click(x: 600, y: 686)
+            try await Task.sleep(for: .milliseconds(600))  // the menu fades out first; a click during that is swallowed too
 
             // ⌘-click adds to the selection of a column; no folder column opens for several items
             try await app.click(identifier: Self.entry(p("Desktop")))
@@ -285,6 +290,73 @@ struct V2_ColumnViewTests {
             try await app.waitUntil("the drag put the file on the pasteboard") { $0.columns.dragged == [p("notes.md")] }
         }
     }
+
+    // MARK: rename in place
+
+    @Test("Return renames in the row's own column (extension left out of the selection); Esc cancels; a file arriving keeps the field")
+    func renameInPlace() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        let p = { @Sendable (rel: String) -> String in fx.path(rel) }
+        let rename = { @Sendable (app: SuperExplorerApp) async throws -> JSONValue in try await app.state().feature("fileops")["rename"] }
+
+        try await Self.withColumns(fx, home: home) { app in
+            try await app.click(identifier: Self.entry(p("notes.md")))
+            try await app.waitUntil("notes.md selected") { $0.pane.selectedNames == ["notes.md"] }
+            try await app.key("return")
+            try await app.waitUntil("renaming notes.md") { $0.feature("fileops")["rename"]["path"].string == p("notes.md") }
+            var r = try await rename(app)
+            #expect(r["text"].string == "notes.md" && r["selectionStart"].int == 0 && r["selectionLength"].int == 5, "\(r)")
+            // the field sits on the row it renames
+            var els = try await app.elements()
+            let field = try #require(try await app.state().columns.renameField, "an editable field while renaming")
+            let row = try #require(els.with(identifier: Self.entry(p("notes.md"))))
+            #expect(field.minX >= row.frame.minX && field.maxX <= row.frame.maxX + 1, "\(field) in \(row.frame)")
+            #expect(abs(field.midY - row.frame.midY) < 3, "\(field) on \(row.frame)")
+
+            try await app.key("escape")
+            try await app.waitUntil("cancelled") { $0.feature("fileops")["rename"].isNull }
+            #expect(Self.exists(p("notes.md")))
+            #expect(try await app.state().columns.renameField == nil, "the field is taken away again")
+
+            // a file arriving in the folder does not end the rename, and the field stays on its row
+            try await app.key("return")
+            try await app.waitUntil("renaming again") { !$0.feature("fileops")["rename"].isNull }
+            try await app.type("half")
+            try fx.write("aaa-new.txt", "x")
+            try await app.waitUntil("the new file is listed") { $0.columns.names(0).contains("aaa-new.txt") }
+            r = try await rename(app)
+            #expect(r["path"].string == p("notes.md") && r["text"].string == "half.md", "still editing, with what was typed: \(r)")
+            els = try await app.elements()
+            let moved = try #require(try await app.state().columns.renameField)
+            let movedRow = try #require(els.with(identifier: Self.entry(p("notes.md"))))
+            #expect(moved.minY > field.minY + 10, "the row moved down for the new file")
+            #expect(abs(moved.midY - movedRow.frame.midY) < 3, "the field followed its row down: \(moved) on \(movedRow.frame)")
+            try await app.key("escape")
+            try await app.waitUntil("cancelled again") { $0.feature("fileops")["rename"].isNull }
+
+            // an item in a deeper column is renamed in THAT column; Return commits, the item stays selected under its new name
+            try await app.click(identifier: Self.entry(p("Projects")))
+            try await app.waitUntil("Projects open") { $0.columns.folders.count == 2 }
+            try await app.click(identifier: Self.entry(p("Projects/README.md")))
+            try await app.waitUntil("README.md selected") { $0.pane.selectedNames == ["README.md"] && $0.pane.path == p("Projects") }
+            try await app.key("return")
+            try await app.waitUntil("renaming README.md") { $0.feature("fileops")["rename"]["path"].string == p("Projects/README.md") }
+            els = try await app.elements()
+            let deep = try #require(try await app.state().columns.renameField)
+            let deepRow = try #require(els.with(identifier: Self.entry(p("Projects/README.md"))))
+            #expect(deep.minX > 220, "in the second column: \(deep)")
+            #expect(abs(deep.midY - deepRow.frame.midY) < 3 && deep.minX >= deepRow.frame.minX, "\(deep) on \(deepRow.frame)")
+            try await app.type("ABOUT")
+            try await app.key("return")
+            try await app.waitUntil("renamed") { $0.pane.selectedNames == ["ABOUT.md"] && $0.columns.names(1).contains("ABOUT.md") }
+            #expect(Self.exists(p("Projects/ABOUT.md")) && !Self.exists(p("Projects/README.md")))
+            #expect(try await app.state().feature("fileops")["rename"].isNull)
+        }
+    }
+
+    static func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
 
     // MARK: Back, Up, the sidebar
 
@@ -529,6 +601,14 @@ struct ColumnsSnapshot: Sendable {
     var hidesPreviewPane: Bool { json["hidesPreviewPane"].bool ?? false }
     /// What the last drag out of the browser put on the pasteboard.
     var dragged: [String] { json["dragged"].strings }
+    /// The rename field's frame in window coordinates (top-left origin), while a name is edited.
+    var renameField: CGRect? {
+        let r = json["renameField"]
+        guard let x = r["x"].double, let y = r["y"].double, let w = r["width"].double, let h = r["height"].double else { return nil }
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+    /// The titles of the menu the last right-click built.
+    var menu: [String] { json["menu"].strings }
     var preview: Preview? {
         let p = json["preview"]
         guard let name = p["name"].string else { return nil }

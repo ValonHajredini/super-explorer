@@ -11,7 +11,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     let browser = ColumnBrowser()
     private let message = NSTextField(labelWithString: "")
     private let nodes = ColumnNodes()
-    private var folders: [URL: ColumnFolder] = [:]
+    private(set) var folders: [URL: ColumnFolder] = [:]
     private(set) var root: URL
     private var loop: ObservationLoop?
     /// True while WE change the browser (a selection we make must not be taken for the user's).
@@ -25,6 +25,10 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     private var reloads: [String: Int] = [:]
     /// What the last drag out of the browser put on the pasteboard (the test driver reports it).
     private var draggedPaths: [String] = []
+    /// The text field laid over a row while it is renamed (`ColumnRename.swift`).
+    var renameField: NSTextField?
+    /// The titles of the menu the last right-click built (the test driver reports them: the real menu is modal).
+    private var lastMenu: [String] = []
 
     var focusTarget: NSView { browser }
 
@@ -187,7 +191,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         return ColumnPlan(columns: columns)
     }
 
-    private func folder(at url: URL) -> ColumnFolder {
+    func folder(at url: URL) -> ColumnFolder {
         // the URLs the browser hands back are our nodes', already normalised: no need to normalise again for every row it asks about
         if let existing = folders[url] { return existing }
         let key = url.fileNormalized
@@ -213,6 +217,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     private func folderChanged(_ url: URL) {
         guard browser.isLoaded else { return }
         applying = true
+        // a rename in progress survives the reload: the field is parked, then put back on its row (a reload must never commit half a name)
+        let renaming = renameField == nil ? nil : InlineRename.suspend()
         var index = -1
         // the browser drops the columns to the right of one it reloads and re-selects in: read `lastColumn` afresh each time,
         // and never ask for a column past it (an out-of-range column raises an Objective-C exception Swift cannot catch)
@@ -230,6 +236,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         applying = false
         refreshPreviews()
         reconcile()
+        resumeRename(renaming)  // last: selecting rows in the browser takes the keyboard away from the field
     }
 
     /// The listing changed under the file being previewed (renamed contents, new size): show the new entry.
@@ -273,7 +280,9 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
             }
             model.activatePane(paneID)
         }
-        return ContextMenuBuilder.menu(for: context.window.commandContext(paneID: paneID))
+        let menu = ContextMenuBuilder.menu(for: context.window.commandContext(paneID: paneID))
+        lastMenu = menu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
+        return menu
     }
 
     // MARK: NSBrowserDelegate — the items
@@ -377,6 +386,14 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         return ["x": inWindow.x, "y": (browser.window?.frame.height ?? 0) - inWindow.y]
     }
 
+    /// Where the rename field is, in the window's top-left coordinates (the accessibility tree does not reach into the browser).
+    private var renameFrame: Any {
+        guard let field = renameField, field.window != nil else { return NSNull() }
+        let r = field.convert(field.bounds, to: nil)
+        let height = field.window?.frame.height ?? 0
+        return ["x": r.minX, "y": height - r.maxY, "width": r.width, "height": r.height]
+    }
+
     func e2eRowCount(inColumn column: Int) -> Int {
         (browser.parentForItems(inColumn: column) as? ColumnNode).map { folder(at: $0.url).children.count } ?? 0
     }
@@ -403,7 +420,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         if let p = previewController, p.view.window != nil {
             preview = p.testState
         }
-        return ["dragged": draggedPaths, "reloads": reloads, "hidesPreviewPane": AppRegistry.shared.view(for: "column")?.hidesPreviewPane ?? false, "root": root.path, "columns": columns, "preview": preview, "savedWidths": widths.widths]
+        return ["dragged": draggedPaths, "menu": lastMenu, "renameField": renameFrame, "reloads": reloads, "hidesPreviewPane": AppRegistry.shared.view(for: "column")?.hidesPreviewPane ?? false, "root": root.path, "columns": columns, "preview": preview, "savedWidths": widths.widths]
     }
 }
 
