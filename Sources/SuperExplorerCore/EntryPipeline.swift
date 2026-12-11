@@ -28,6 +28,11 @@ public enum EntryPipeline {
         public var unchanged: Bool
         /// The selection without the entries that are gone; `nil` when nothing was asked or nothing changed.
         public var prunedSelection: [URL]?
+        /// URL → row of `entries`, when it was asked for (`buildIndex`) and the rows changed.
+        public var index: EntryIndex?
+        /// Every row was selected, in the old order, and the same rows came back in a new one (⌘A, then a sort): the selection in
+        /// the new order, so that whoever reads it next sees "all of them" at a glance instead of looking up 100,000 URLs.
+        public var reorderedSelection: [URL]?
     }
 
     /// - Parameters:
@@ -35,9 +40,10 @@ public enum EntryPipeline {
     ///   - listed: the raw listing — what exists on disk, for pruning the selection.
     ///   - previous: what the caller shows now, to tell `unchanged`.
     ///   - selection: the current selection; with a `prune` mode it is cut down (see `PruneMode`).
+    ///   - buildIndex: also build the rows' `EntryIndex` (a big list, prepared off the main thread: the index then costs the main thread nothing).
     public static func prepare(
         source: [FileEntry], listed: [FileEntry], hideHidden: Bool, sort: SortSpec, previous: [FileEntry],
-        selection: [URL], prune: PruneMode
+        selection: [URL], prune: PruneMode, buildIndex: Bool = false
     ) -> Output {
         let visible = hideHidden ? source.filter { !$0.isHidden } : source
         let sorted = FinderOrder.sorted(visible, by: sort)
@@ -55,7 +61,14 @@ public enum EntryPipeline {
             }
             if kept.count != selection.count { pruned = kept }
         }
-        return Output(entries: sorted, unchanged: sorted == previous, prunedSelection: pruned)
+        let unchanged = sorted == previous
+        let index = buildIndex && !unchanged ? EntryIndex(sorted) : nil
+        var reordered: [URL]?
+        if pruned == nil, !unchanged, sorted.count == previous.count, RowSelection.isWholeList(selection, of: previous) {
+            let rows = index ?? EntryIndex(sorted)
+            if previous.allSatisfy({ rows.row(of: $0.url) != nil }) { reordered = sorted.map(\.url) }
+        }
+        return Output(entries: sorted, unchanged: unchanged, prunedSelection: pruned, index: index, reorderedSelection: reordered)
     }
 
     /// The entries of the raw listing the view does not show: the hidden ones (when hidden files are off) and whatever an
@@ -77,7 +90,7 @@ public enum EntryPipeline {
     ) async -> Output {
         prepare(
             source: source, listed: listed, hideHidden: hideHidden, sort: sort, previous: previous, selection: selection,
-            prune: prune)
+            prune: prune, buildIndex: true)
     }
 }
 

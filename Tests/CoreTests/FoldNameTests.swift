@@ -64,6 +64,39 @@ struct TypeSelectSpeedTests {
         #expect(took < .milliseconds(400), "took \(took)")
     }
 
+    /// The letter-by-letter fast path must say exactly what folding the whole name says — for every Latin letter with an accent,
+    /// composed and decomposed, upper and lower case, at the start of a name and after it, against needles that match and that do not.
+    @Test func theFastPathAgreesWithTheFullFold() {
+        var names: [String] = []
+        for value in 0xC0...0x24F {
+            guard let scalar = Unicode.Scalar(UInt32(value)) else { continue }
+            let letter = String(Character(scalar))
+            for name in [letter + "x.txt", "a" + letter + "b", letter, letter.decomposedStringWithCanonicalMapping + "q"] {
+                names.append(name)
+                names.append(name.uppercased())
+            }
+        }
+        names += ["Re\u{0301}sume\u{0301}.pdf", "Straße", "ÆRØ", "ǅungla", "İstanbul", "ﬁle", "日本語", "e\u{0301}\u{0323}x", "Ω ohm"]
+        var checked = 0
+        for name in names {
+            let folded = FoldName.fold(name)
+            // needles: every prefix of the folded name, the same with the last letter changed, and something else
+            var needles = (1...min(folded.count, 4)).map { String(folded.prefix($0)) }
+            needles += needles.map { $0.dropLast() + "z" }
+            needles.append("zz")
+            for typed in needles where !typed.isEmpty {
+                let needle = FoldName.Needle(typed)
+                let full = folded.hasPrefix(needle.folded)
+                #expect(FoldName.hasFoldedPrefix(name, needle: needle) == full, "\(name.debugDescription) vs \(typed.debugDescription)")
+                if needle.isASCII, let fast = FoldName.latinPrefixMatch(name, needle.bytes) {
+                    #expect(fast == full, "fast path: \(name.debugDescription) vs \(typed.debugDescription)")
+                    checked += 1
+                }
+            }
+        }
+        #expect(checked > 3000, "the fast path answered for the Latin letters: \(checked)")
+    }
+
     @Test func onlyAsManyLettersAsTheNeedleAreFolded() {
         // ß folds to two letters, so "stras" (5) is found in "Straße" (6 letters, 7 after folding)
         #expect(FoldName.firstMatch(count: 1, typed: "strass") { _ in "Straße" } == 0)

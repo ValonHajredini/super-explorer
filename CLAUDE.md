@@ -402,8 +402,17 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   (the event the table is handling), not `NSApp.currentEvent` (stale for events the driver hands to the window). A press on empty space — or
   on a non-name cell — and a drag of 4 pt draws a **selection rectangle** (`ListTableView.trackRectangle`; ⌘ toggles, ⇧ adds, Esc cancels, it autoscrolls;
   drawn in the neutral grey of Finder's and the icon view's rubber band, never the accent colour — that vanishes on the rows it selects). A plain press on
-  an unselected row's non-name cell selects the row on the press, as a stock table does, without waiting for the release to rule out a drag.
-  **D1 (drag and drop):** a press on the *name* cell goes to the stock table (`super.mouseDown`), so a file drag needs only the data-source methods —
+  an unselected row's non-name cell selects the row on the press, without waiting for the release to rule out a drag.
+  **`ListTableView` must never override `mouseDown(with:)`** — an `NSTableView` subclass that does (even one that only calls `super`) gets AppKit's older
+  click handling for every press (measured on macOS 27: a ⌘-click selects on the press, and the second press of a ⌘-double-click toggles the row off
+  again, so N2's ⌘-double-click on a file opened the rest of the selection). A press that may start a rectangle is routed by hit-testing instead: while a
+  left mouse-down is dispatched, `ListTableView.hitTest` answers with a private `PressCatcher` subview for such presses; the catcher runs the rectangle, a
+  press that was only a click goes on to the table's own `mouseDown`, and the second press of a double-click there opens the selection through
+  `doubleClicked` (the same as `doubleAction`). Every other press — the name cell, a control in a cell — is the stock table's, untouched. (A local event
+  monitor that ran the rectangle before the window saw the press was tried: AppKit stopped dispatching events after a double-click through it.)
+  Code that hit-tests under a press (N2's `CommandDoubleClick`, F1's slow-click rename) must walk up to the table and ask it for the row — the hit
+  view may be the catcher or the table itself, never a row; `CommandDoubleClick.entryURL(under:in:)` does.
+  **D1 (drag and drop):** a press on the *name* cell goes straight to the stock table, so a file drag needs only the data-source methods —
   `tableView(_:pasteboardWriterForRow:)`, `validateDrop`, `acceptDrop` in an extension of `ListViewController` in D1's own file, plus
   `table.registerForDraggedTypes` / `setDraggingSourceOperationMask` — nothing in `ListTableView` has to change; the other cells keep drawing the rectangle.
 - **Live update.** A refresh is a diff (`ListDiff.between`: common prefix / suffix + `CollectionDifference` on the middle, ≤ 3000 changed): rows are
@@ -416,12 +425,21 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   its buffer. It reads the Finder flags too (`ATTR_CMN_FNDRINFO`): a folder with the bundle bit is a package, a file with the alias bit has the Kind "Alias" whatever its
   extension. A name the kernel hands back twice because the folder changed mid-read is listed once. `BulkListingTests` compares both routes field for field on a mixed
   folder (NFD / NFC names, a line break in a name, 255 bytes, links, aliases, packages, hidden flags) — and on any folder you name: `SE_TEST_LISTING_DIR=<path> swift
-  test --filter CoreTests.BulkListingTests` (a mounted volume, a 100,000-file folder; it prints both times); the *Kind* text is resolved once per extension / UTI under a budget (`KindResolver.Session`) — never
+  test --filter CoreTests.BulkListingTests` (a mounted volume, a 100,000-file folder; it prints both times). **A field added to `FileEntry` is set on BOTH
+  routes** (`DirectoryLister.entries(from:in:)` and `entry(for:listedIn:)`) and compared in `expectSameEntries` — C1's `isAlias` is
+  `!isSymlink && raw.finderFlags & BulkListing.aliasFinderFlag != 0` there, with C1's Kind rule for links (a link to a folder says "Alias" too); the *Kind* text is resolved once per extension / UTI under a budget (`KindResolver.Session`) — never
   `localizedTypeDescription` per file; filter + sort run **off the main thread** from 3000 entries (`PaneEntries.backgroundThreshold`, `EntryPipeline.prepareInBackground`,
   ticketed so a stale result is dropped — and a result's "nothing changed" only counts while the rows it was compared with are still the rows on screen
   (`entriesVersion`), and a selection check whose result was dropped or overtaken by the user is owed to the next result (`owedPrune`)); ⌘A pushes the selection as one array equality (`setSelection(..., normalized: true)` skips 100k path normalisations).
   `ctx.selection` (`BrowserModel.selectedEntries`) is cached per pane (entries version + the selection array), because every menu validation and every command's `when`
   asks for it on each key press: with 100,300 rows selected an uncached answer cost ~0.3 s a time. A `when` may use it freely; per-entry work in a `when` is still a bug.
+  (The cache reads `entries` on every call, hit or not, so an observer of the selection — Q1's panel — also hears when the selected files change on disk.)
+  **Selection ↔ rows go through `PaneEntries.index`** (`EntryIndex`, Core: URL → row, built off the main thread with a big listing, lazily for a small one): one
+  lookup per selected item — a pass over the rows hashed 100,000 URLs (~50 ms) on every arrow key. ⌘A is recognised as `RowSelection.isWholeList` (identity
+  compares in Core), and a whole-list selection follows a re-sort in the new order (`EntryPipeline.Output.reorderedSelection`). Type-to-select scans in Core
+  (`FoldName.firstMatch(in:typed:)`) and folds Latin letters with accents letter by letter without Foundation (`latinPrefixMatch`, checked against `fold` for
+  every letter U+00C0–U+024F). **Main-thread stalls** (the longest stretch without a frame, `MainThreadStalls`, measured with nobody polling the app) on
+  100,300 entries: see the L1 report / `L1 STALL` lines of `L1_BigFolderTests`.
   The Core target is built `-O` even in debug (`Package.swift`) so a debug app measures like release. A new place that lists many entries must use
   `BulkListing` / `EntryPipeline`, never `contentsOfDirectory` + per-file resource values.
 - **The API other stories use** (`ListViewAPI.swift`; `ListViews.handle(for: paneID)` is `nil` while the pane shows another view):
@@ -441,7 +459,8 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
 - **Menu:** the list owns **View ▸ as List (⌘2)**, command `view.as-list`, `.view(10, order: 2)` (V1 owns `view.as-icons` ⌘1, V2 `view.as-columns` ⌘3, same group).
 - **Test hooks:** the `list` testState reports `rowCount`, `entryCount`, `visibleRange {first,last}` (**a cheap read for a big folder**, no names), `columns`
   (id / title / visible / width, in table order), `sortIndicator`, `headerMenu`, `tooltips`, `dimmed`, `accessories` (rows with a name accessory), `scroll`, `updates {diffs, reloads}`,
-  `geometry` and `perf {listMs, processMs, entries}` (a rename in progress is F1's `features.fileops.rename`); E2E-only commands `list.debug.*` (scroll save /
+  `geometry` and `perf {listMs, processMs, entries, longestStallMs, stallsOverFrame}` (the stall numbers count since the E2E-only command
+  `list.debug.reset-stalls`; a rename in progress is F1's `features.fileops.rename`); E2E-only commands `list.debug.*` (scroll save /
   restore, dim, decorate = a name accessory + a Tags text, move-column, reveal, switch to icon mode) exist because a header drag and a second view cannot be
   made with synthetic events. The selection rectangle is pictured while the button is down (`drag(…, screenshotWhileDown:)` →
   `docs/screenshots/L1-selection-rectangle.png`). The header menu is a stock `NSMenu`: its lines are asserted through `headerMenu`, a picture of it cannot be

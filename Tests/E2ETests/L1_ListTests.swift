@@ -132,7 +132,10 @@ struct L1_ListTests {
         defer { fx.delete(); try? FileManager.default.removeItem(atPath: userData) }
 
         func open(_ app: SuperExplorerApp, _ folder: String) async throws {
-            try await app.doubleClick(identifier: Self.entry(fx, folder))
+            // the row must be on screen first: a just-launched app (or a busy machine) may not have drawn the listing yet
+            let row = Self.entry(fx, folder)
+            try await app.waitForElement(timeout: 10, "\(folder)'s row") { $0.identifier == row }
+            try await app.doubleClick(identifier: row)
             try await app.waitUntil("\(folder) opens") { $0.pane.path == fx.path(folder) }
         }
         func up(_ app: SuperExplorerApp) async throws {
@@ -161,10 +164,13 @@ struct L1_ListTests {
             // a third, never sorted: the last choice (kind)
             try await open(app, "Three")
             try await app.waitUntil("Three by kind") { $0.pane.sortKey == "kind" }
+            // the session (N2) brings the window back where it was left: leave it in the fixture, where the next run starts
+            try await up(app)
         }
 
         // a new run, the same user data: nothing is forgotten
         try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData) { app in
+            try await app.waitUntil("the window is back in the fixture") { $0.pane.path == fx.path }
             try await open(app, "One")
             try await Self.waitNames(app, ["b.txt", "c.txt", "a.txt"], "One by size after a relaunch")
             try await up(app)

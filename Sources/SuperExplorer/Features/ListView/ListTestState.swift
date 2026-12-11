@@ -56,7 +56,12 @@ enum ListTestState {
             "dimmed": dimmed.sorted(),
             "accessories": accessories.sorted(),
             "updates": ["diffs": list.diffUpdates, "reloads": list.reloads],
-            "perf": ["listMs": list.context.model.listingMilliseconds(list.context.paneID), "processMs": entries.lastProcessMilliseconds, "entries": entries.entries.count],
+            "perf": [
+                "listMs": list.context.model.listingMilliseconds(list.context.paneID), "processMs": entries.lastProcessMilliseconds,
+                "entries": entries.entries.count,
+                // the longest stretch the main thread held since `list.debug.reset-stalls`, and how many took over a 60 Hz frame
+                "longestStallMs": MainThreadStalls.longestMs, "stallsOverFrame": MainThreadStalls.overFrame,
+            ] as [String: Any],
         ] as [String: Any]
     }
 
@@ -66,6 +71,9 @@ enum ListTestState {
     }
 
     static func registerDebugCommands(in app: AppRegistry) {
+        MainThreadStalls.start()
+        app.commands.add(
+            Command(id: "list.debug.reset-stalls", title: "Debug: start measuring main-thread stalls afresh", run: { _ in MainThreadStalls.reset() }))
         app.commands.add(
             Command(
                 id: "list.debug.save-scroll", title: "Debug: remember scroll position",

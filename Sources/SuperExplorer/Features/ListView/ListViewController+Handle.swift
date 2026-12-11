@@ -22,7 +22,7 @@ extension ListViewController: ListViewHandle {
         }
         set {
             var y = newValue.offsetY
-            if let url = newValue.topEntry, let row = RowSelection.rows(of: [url], in: entries).first {
+            if let url = newValue.topEntry, let row = row(of: url) {
                 y = table.rect(ofRow: row).minY + newValue.topOffset - topInset
             }
             let maxY = max(-topInset, table.bounds.height - scrollView.contentView.bounds.height + scrollView.contentInsets.bottom)
@@ -32,7 +32,7 @@ extension ListViewController: ListViewHandle {
     }
 
     func reveal(_ url: URL) {
-        guard let row = RowSelection.rows(of: [url], in: entries).first else { return }
+        guard let row = row(of: url) else { return }
         table.scrollRowToVisible(row)
     }
 

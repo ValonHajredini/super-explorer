@@ -54,16 +54,20 @@ final class BrowserModel {
         // Menu validation and every command's `when` ask this on each key press: with 100,000 rows selected, hashing the selection and
         // the listing each time costs ~0.3 s. The answer only changes with the selection or the entries (an array compares in O(1)
         // while both sides share one buffer, which is the usual case).
-        if let cached = selectedCache[id], cached.version == shown.entriesVersion, cached.selection == pane.selection { return cached.result }
+        // `entries` is read FIRST, on every call, cache hit or not: an observer of the selection (Quick Look's panel, a SwiftUI view)
+        // must be told when the selected entries change on disk too — `entriesVersion` is not observed, so a hit that skipped this
+        // read would leave such an observer following the selection only (a file saved under the panel was never drawn again).
         let entries = shown.entries
+        if let cached = selectedCache[id], cached.version == shown.entriesVersion, cached.selection == pane.selection { return cached.result }
         let result: [FileEntry]
         if pane.selection.isEmpty {
             result = []
-        } else if pane.selection.count == entries.count, zip(pane.selection, entries).allSatisfy({ $0 == $1.url }) {
+        } else if RowSelection.isWholeList(pane.selection, of: entries) {
             result = entries  // ⌘A: everything, no hashing
         } else {
-            let selected = Set(pane.selection)
-            result = entries.filter { selected.contains($0.url) }
+            // one lookup per selected item (an arrow key in a 100,000-row folder used to hash every row's URL: ~50 ms a key)
+            let rows = shown.index.rows(of: pane.selection)
+            result = rows.count == entries.count ? entries : rows.map { entries[$0] }
         }
         selectedCache[id] = (shown.entriesVersion, pane.selection, result)
         return result

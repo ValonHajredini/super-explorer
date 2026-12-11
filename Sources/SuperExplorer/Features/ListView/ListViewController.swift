@@ -21,6 +21,9 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     let header = ListHeaderView()
     let message = NSTextField(labelWithString: "")
     var entries: [FileEntry] = []
+    /// URL → row of `entries` (the pane's `PaneEntries.index` for exactly these rows): the model's selection becomes rows with one
+    /// lookup per selected item.
+    private var rowIndex: EntryIndex?
     /// One `NSTableColumn` per `ListColumnID` (hidden ones included) + the filler that takes the space the columns leave.
     var columns: [ListColumnID: NSTableColumn] = [:]
     var applyingModel = false
@@ -87,6 +90,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         table.setAccessibilityLabel(String(localized: "Files"))
         table.menuProvider = { [weak self] row in self?.contextMenu(row: row) }
         table.marqueeDidEnd = { [weak self] rows in self?.pushSelection(rows) }
+        table.doubleClicked = { [weak self] _ in self?.openSelection() }
 
         header.menuProvider = { [weak self] in self?.headerMenu() }
         header.fitColumn = { [weak self] index in self?.fit(columnAt: index) }
@@ -175,6 +179,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         defer { applyingModel = false }
 
         if newEntries != entries { updateRows(to: newEntries, in: pane.path) }
+        rowIndex = paneEntries.index  // for these very rows (`entries` is `newEntries` now)
         appliedPath = pane.path
         syncLayout(to: wantedLayout)
         syncSortDescriptor(to: pane.sort)
@@ -197,6 +202,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     private func updateRows(to new: [FileEntry], in path: URL) {
         let old = entries
         entries = new
+        rowIndex = nil  // the caller hands over the index of the new rows
         var plan: ListDiff?
         if appliedPath == path, !old.isEmpty, !new.isEmpty, let diff = ListDiff.between(old, new),
             old.count - diff.removed.count + diff.inserted.count == new.count
@@ -237,15 +243,28 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     private func syncSelection(to selection: [URL], anchor: URL?) {
         if !needsSelectionRestore, selection == lastPushedURLs { return }
         needsSelectionRestore = false
-        let wanted = RowSelection.rows(of: selection, in: entries)
+        let wanted = rows(of: selection)
         lastPushedURLs = selection
         lastPushedRows = wanted
-        anchorRow = anchor.flatMap { url in RowSelection.rows(of: [url], in: entries).first } ?? wanted.last
+        anchorRow = anchor.flatMap { row(of: $0) } ?? wanted.last
         if wanted != table.selectedRowIndexes {
             table.selectRowIndexes(wanted, byExtendingSelection: false)
             // the model, not the user, moved the selection (Up, a pasted file…): bring it into view
             if let first = wanted.first { table.scrollRowToVisible(first) }
         }
+    }
+
+    /// The rows of `urls` among `entries` (the ones the list has).
+    func rows(of urls: [URL]) -> IndexSet {
+        if urls.isEmpty || entries.isEmpty { return [] }
+        if RowSelection.isWholeList(urls, of: entries) { return IndexSet(integersIn: 0..<entries.count) }  // ⌘A
+        if let rowIndex, rowIndex.count == entries.count { return rowIndex.rowSet(of: urls) }
+        return RowSelection.rows(of: urls, in: entries)
+    }
+
+    func row(of url: URL) -> Int? {
+        if let rowIndex, rowIndex.count == entries.count { return rowIndex.row(of: url) }
+        return RowSelection.rows(of: [url], in: entries).first
     }
 
     // MARK: table → model
@@ -270,7 +289,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         }
         let extending = table.handlingModifiers.contains(.shift) || (NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false)
         // the model keeps the anchor too: it is what a refresh or a re-sort cannot take away from a range that grows
-        let previous = anchorRow ?? context.pane.anchor.flatMap { RowSelection.rows(of: [$0], in: entries).first }
+        let previous = anchorRow ?? context.pane.anchor.flatMap { row(of: $0) }
         anchorRow = RowSelection.anchor(after: lastPushedRows, new: rows, previous: previous, extending: extending)
         let urls = RowSelection.urls(of: rows, in: entries)
         lastPushedRows = rows
@@ -282,6 +301,10 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
 
     @objc private func openClickedRow() {
         guard table.clickedRow >= 0 else { return }
+        openSelection()
+    }
+
+    private func openSelection() {
         pushSelection(table.selectedRowIndexes)
         CommandDispatcher.shared.run(commandID: "file.open", in: context.window.commandContext(paneID: context.paneID))
     }
@@ -308,7 +331,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     func tableView(_ tableView: NSTableView, nextTypeSelectMatchFromRow startRow: Int, toRow endRow: Int, for searchString: String) -> Int {
-        FoldName.firstMatch(count: entries.count, typed: searchString) { self.entries[$0].name } ?? -1
+        FoldName.firstMatch(in: entries, typed: searchString) ?? -1
     }
 
     // MARK: data source / delegate
@@ -397,3 +420,4 @@ extension ListViewController: RenameableContent {
         InlineRename.begin(field: field, entry: entries[row], restoreFocus: table, context: context)
     }
 }
+

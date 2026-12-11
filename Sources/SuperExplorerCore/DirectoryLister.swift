@@ -68,7 +68,8 @@ public enum DirectoryLister {
         return urls.compactMap { entry(for: $0, listedIn: folder) }
     }
 
-    /// Turn what the kernel said into entries. Per entry this does no system call except for the rare ones: a symbolic link (is
+    /// Turn what the kernel said into entries. Every field `entry(for:listedIn:)` sets must be set here too (BulkListingTests compare
+    /// the two routes field for field — add a new field there as well). Per entry this does no system call except for the rare ones: a symbolic link (is
     /// its target a folder?), a folder whose name looks like a package, and — once per extension — the Kind words.
     static func entries(from raws: [BulkListing.Raw], in directory: URL) -> [FileEntry] {
         var kinds = KindResolver.Session()

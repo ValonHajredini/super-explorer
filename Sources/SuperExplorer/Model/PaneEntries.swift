@@ -19,6 +19,15 @@ final class PaneEntries {
     }
     /// Counts every replacement of `entries` (a cache of something computed from them knows when it is stale).
     @ObservationIgnored private(set) var entriesVersion = 0
+    @ObservationIgnored private var indexStore: (version: Int, index: EntryIndex)?
+    /// URL → row of `entries`: a big listing brings it from the background with its rows; a small one builds it on first use.
+    /// Turning a selection into rows or entries goes through it (one lookup per selected item, never a pass over every row).
+    var index: EntryIndex {
+        if let stored = indexStore, stored.version == entriesVersion { return stored.index }
+        let built = EntryIndex(entries)
+        indexStore = (entriesVersion, built)
+        return built
+    }
     private(set) var loadState: LoadState = .loading
 
     @ObservationIgnored private let paneID: PaneID
@@ -174,12 +183,19 @@ final class PaneEntries {
         // "unchanged" was judged against the rows shown when the work began. If another result went on screen since (two header
         // clicks in a row on a big folder: descending is shown, and ascending comes back "same as before"), it says nothing.
         let sameAsShown = out.unchanged && entriesVersion == shownVersion && entriesPath == path
-        if !sameAsShown { entries = out.entries }
+        if !sameAsShown {
+            entries = out.entries
+            if let index = out.index { indexStore = (entriesVersion, index) }
+        }
         entriesPath = path
         if state != loadState { loadState = state }
         guard prune != .none else { return }
-        if model?.pane(id)?.selection == selection {
-            if let kept = out.prunedSelection { model?.setSelection(id, kept, normalized: true) }
+        if let current = model?.pane(id), current.selection == selection {
+            if let kept = out.prunedSelection {
+                model?.setSelection(id, kept, normalized: true)
+            } else if let reordered = out.reorderedSelection {
+                model?.setSelection(id, reordered, anchor: current.anchor, normalized: true)
+            }
             if ticket == requested { owedPrune = .none }  // (a newer request in flight carries the check itself)
         } else if ticket == requested, let pane = lastPane, pane.path == path {
             // the user changed the selection while this was worked out — on rows that may be gone now. Theirs is kept as it is

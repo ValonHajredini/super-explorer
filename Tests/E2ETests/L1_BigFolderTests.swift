@@ -48,8 +48,18 @@ struct L1_BigFolderTests {
             func firstRow(_ app: SuperExplorerApp) async throws -> String? {
                 try await app.elements().identifiers(withPrefix: "entry:").first
             }
+            // the longest stretch the main thread held (no frame drawn) since the last reset, and how many took over a 60 Hz frame
+            var stalls: [(String, Int, Int)] = []
+            func resetStalls() async throws { try await app.command("list.debug.reset-stalls") }
+            func noteStalls(_ what: String) async throws -> String {
+                let perf = try await app.state(light: true).feature("list")["perf"]
+                let longest = Int(perf["longestStallMs"].double ?? -1), over = perf["stallsOverFrame"].int ?? -1
+                stalls.append((what, longest, over))
+                return "longest main-thread stall \(longest) ms, \(over) over a frame"
+            }
 
             // --- open the folder: the first rows
+            try await resetStalls()
             let started = clock.now
             try await app.click(identifier: "entry:\(fx.path("Big"))", count: 2)
             var rowsAfter: Int?
@@ -60,11 +70,12 @@ struct L1_BigFolderTests {
             try await app.waitUntil(timeout: 60, light: true, "the whole folder is listed and sorted") { $0.pane.visibleCount == total }
             let allRows = ms(clock.now - started)
             let perf = try await app.state(light: true).feature("list")["perf"]
-            print("L1 PERF open: first rows \(rowsAfter!) ms, all \(total) rows \(allRows) ms (app: listing \(perf["listMs"].double.map { Int($0) } ?? -1) ms, filter+sort \(perf["processMs"].double.map { Int($0) } ?? -1) ms)")
+            print("L1 PERF open: first rows \(rowsAfter!) ms, all \(total) rows \(allRows) ms (app: listing \(perf["listMs"].double.map { Int($0) } ?? -1) ms, filter+sort \(perf["processMs"].double.map { Int($0) } ?? -1) ms); \(try await noteStalls("open"))")
             #expect(rowsAfter! < 6_000, "first rows: \(rowsAfter!) ms")
             #expect(try await app.state(light: true).feature("list")["entryCount"].int == total)
 
             // --- ⌘A on 100,300 items
+            try await resetStalls()
             let all = clock.now
             try await app.key("cmd+a")
             // the status bar groups the digits ("100 300 selected")
@@ -72,12 +83,13 @@ struct L1_BigFolderTests {
                 $0.identifier == "status.selection" && $0.text.filter(\.isNumber) == String(total)
             }
             let selectAll = ms(clock.now - all)
-            print("L1 PERF ⌘A: \(selectAll) ms to \"\(total) selected\" in the status bar (includes the driver's own 80 ms settle)")
+            print("L1 PERF ⌘A: \(selectAll) ms to \"\(total) selected\" in the status bar (includes the driver's own 80 ms settle); \(try await noteStalls("⌘A"))")
             #expect(selectAll < 4_000, "⌘A: \(selectAll) ms")
             #expect(try await app.state(light: true).pane.selectionCount == total)
 
             // --- sorting: by size (the biggest first), then back by name
             let beforeSort = try await firstRow(app)
+            try await resetStalls()
             let sorted = clock.now
             try await app.click(identifier: "column:size")
             try await app.waitUntil(timeout: 60, light: true, "sorted by size") { $0.pane.sortKey == "size" }
@@ -88,12 +100,13 @@ struct L1_BigFolderTests {
             }
             let bySize = ms(clock.now - sorted)  // measured before anything else is asked of the app
             let sortPerf = try await app.state(light: true).feature("list")["perf"]
-            print("L1 PERF sort by size: \(bySize) ms until the first row is the new one (app: filter+sort \(Int(sortPerf["processMs"].double ?? -1)) ms)")
+            print("L1 PERF sort by size: \(bySize) ms until the first row is the new one (app: filter+sort \(Int(sortPerf["processMs"].double ?? -1)) ms); \(try await noteStalls("sort by size"))")
             #expect(bySize < 8_000, "sort by size: \(bySize) ms")
             // with 100,300 rows selected: the app's own time for filter + sort (it once also hashed every URL to check the selection)
             #expect((sortPerf["processMs"].double ?? 99_999) < 1_200, "filter + sort with everything selected: \(sortPerf["processMs"])")
             #expect(try await app.state(light: true).pane.selectionCount == total, "re-sorting keeps the selection of every row")
 
+            try await resetStalls()
             let byName = clock.now
             try await app.click(identifier: "column:name")
             try await app.waitUntil(timeout: 60, light: true, "sorted by name") { $0.pane.sortKey == "name" }
@@ -102,7 +115,7 @@ struct L1_BigFolderTests {
                 back = (try await firstRow(app)) == beforeSort
                 if ms(clock.now - byName) > 20_000 { throw E2EError.timeout("first row after sorting by name") }
             }
-            print("L1 PERF sort by name: \(ms(clock.now - byName)) ms")
+            print("L1 PERF sort by name: \(ms(clock.now - byName)) ms; \(try await noteStalls("sort by name"))")
 
             // --- two more sorts before the first of them is done (a double-click on the header): the rows must end in the order
             // the header says. Z → A is worked out first and A → Z comes back "same rows as when I started" — which was true
@@ -123,6 +136,7 @@ struct L1_BigFolderTests {
             try await app.click(identifier: try #require(try await firstRow(app)))
             try await app.waitUntil(light: true, "one row selected") { $0.pane.selectionCount == 1 }
             try await Task.sleep(for: .milliseconds(1200))
+            try await resetStalls()
             let typed = clock.now
             try await app.type("zürich")
             try await app.waitUntil(timeout: 20, light: true, "a Zürich is selected") { $0.pane.selectionCount == 1 }
@@ -134,11 +148,12 @@ struct L1_BigFolderTests {
             }
             let typedMs = ms(clock.now - typed)
             let selectedName = try await app.state(light: true).pane.selectedNames.first ?? ""
-            print("L1 PERF type \"zürich\": \(typedMs) ms (selected \"\(selectedName)\")")
+            print("L1 PERF type \"zürich\": \(typedMs) ms (selected \"\(selectedName)\"); \(try await noteStalls("type to select"))")
             #expect(selectedName.hasPrefix("Zürich"), "accents ignored: \(selectedName)")
             #expect(typedMs < 4_000, "type to select in 100,300 rows: \(typedMs) ms")
 
             // --- scrolling to the bottom and back
+            try await resetStalls()
             let end = clock.now
             try await app.key("end")
             var atEnd = false
@@ -147,12 +162,42 @@ struct L1_BigFolderTests {
                 atEnd = (range["last"].int ?? 0) >= total - 2
                 if ms(clock.now - end) > 10_000 { throw E2EError.timeout("End") }
             }
-            print("L1 PERF End: \(ms(clock.now - end)) ms to the last row")
+            print("L1 PERF End: \(ms(clock.now - end)) ms to the last row; \(try await noteStalls("End"))")
             try await app.key("home")
 
             // --- the screenshot: a screenful of a big folder
             try await app.click(identifier: try #require(try await firstRow(app)))
             try await app.screenshot("L1-big-folder")
+
+            // --- the main thread, measured with nobody asking it anything: each action, then a quiet pause, then one look at the
+            // longest stretch it held without drawing a frame (polling the app while it works would measure the polling)
+            // Budgets: one row's worth of work (a click, an arrow, End, a typed letter) must stay well under the 50 ms that hashing every
+            // row's URL cost per selection change before `EntryIndex`; work on all 100,300 rows (open, ⌘A, a re-sort with everything
+            // selected — 212 ms before the index and the reordered selection) gets more. A debug app on a busy Mac: generous, and still biting.
+            var quiet: [(String, Int, Int)] = []
+            func quietly(_ what: String, pause: Int = 1500, budget: Int, _ action: () async throws -> Void) async throws {
+                try await resetStalls()
+                try await action()
+                try await Task.sleep(for: .milliseconds(pause))
+                print("L1 STALL \(what): \(try await noteStalls(what))")
+                if let measured = stalls.last {
+                    quiet.append(measured)
+                    #expect(measured.1 >= 0 && measured.1 < budget, "\(what): the main thread held \(measured.1) ms (budget \(budget) ms)")
+                }
+            }
+            try await app.key("cmd+up")
+            try await app.waitUntil(light: true, "back in the fixture") { $0.pane.path == fx.path }
+            try await quietly("open again (cached rows, then a fresh listing)", pause: 3000, budget: 160) {
+                try await app.doubleClick(identifier: "entry:\(fx.path("Big"))")
+            }
+            try await quietly("⌘A", budget: 160) { try await app.key("cmd+a") }
+            try await quietly("sort by size, everything selected", pause: 2500, budget: 160) { try await app.command("list.sort.size") }
+            try await quietly("sort by name, everything selected", pause: 2500, budget: 160) { try await app.command("list.sort.name") }
+            try await quietly("click one row", budget: 80) { try await app.click(identifier: try #require(try await firstRow(app))) }
+            try await quietly("type \"zürich\"", budget: 80) { try await app.type("zürich") }
+            try await quietly("arrow down", budget: 80) { try await app.key("down") }
+            try await quietly("End", budget: 80) { try await app.key("end") }
+            print("L1 STALL worst while nobody polls: \(quiet.map(\.1).max() ?? -1) ms (one 60 Hz frame is 17 ms)")
         }
     }
 }

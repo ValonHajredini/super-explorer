@@ -341,4 +341,41 @@ struct EntryPipelineTests {
         #expect(Mode.hiddenOnly.covering(.goneAndHidden) == .goneAndHidden && Mode.goneAndHidden.covering(.hiddenOnly) == .goneAndHidden)
         #expect(Mode.goneAndHidden.covering(.none) == .goneAndHidden)
     }
+
+    @Test func theIndexFindsRowsWithOneLookupPerSelectedItem() {
+        let rows = [e("a"), e("b"), e("c"), e("d"), e("e")]
+        let index = EntryIndex(rows)
+        #expect(index.count == 5 && index.row(of: rows[3].url) == 3 && index.row(of: URL(fileURLWithPath: "/t/zz")) == nil)
+        // in row order, each once, what the list does not have left out
+        #expect(index.rows(of: [rows[4].url, rows[1].url, URL(fileURLWithPath: "/t/zz"), rows[1].url]) == [1, 4])
+        #expect(index.rowSet(of: [rows[0].url, rows[1].url, rows[3].url]) == IndexSet([0, 1, 3]))
+        #expect(index.rowSet(of: rows.reversed().map(\.url)) == IndexSet(integersIn: 0..<5), "every row, in any order")
+        #expect(index.rowSet(of: []) == IndexSet())
+        #expect(RowSelection.isWholeList(rows.map(\.url), of: rows) && !RowSelection.isWholeList(rows.reversed().map(\.url), of: rows))
+        #expect(!RowSelection.isWholeList([], of: []))
+    }
+
+    @Test func aBigListComesWithItsIndexAndAWholeSelectionFollowsTheNewOrder() {
+        let raw = [e("b"), e("a"), e("c")]
+        let byName = EntryPipeline.prepare(source: raw, listed: raw, hideHidden: true, sort: .default, previous: [], selection: [], prune: .none, buildIndex: true)
+        #expect(byName.index?.rows(of: [raw[2].url]) == [2], "the index is of the sorted rows")
+        #expect(EntryPipeline.prepare(source: raw, listed: raw, hideHidden: true, sort: .default, previous: [], selection: [], prune: .none).index == nil, "only when asked")
+        // ⌘A (the selection is the shown rows, in their order), then Z → A: the same rows come back reversed, and so does the selection
+        let all = byName.entries.map(\.url)
+        let reversed = EntryPipeline.prepare(
+            source: raw, listed: raw, hideHidden: true, sort: SortSpec(.name, ascending: false), previous: byName.entries, selection: all,
+            prune: .hiddenOnly, buildIndex: true)
+        #expect(reversed.entries.map(\.name) == ["c", "b", "a"])
+        #expect(reversed.reorderedSelection == reversed.entries.map(\.url))
+        // not everything selected, or other rows than before: the selection is left as it is
+        let some = EntryPipeline.prepare(
+            source: raw, listed: raw, hideHidden: true, sort: SortSpec(.name, ascending: false), previous: byName.entries,
+            selection: Array(all.prefix(2)), prune: .hiddenOnly)
+        #expect(some.reorderedSelection == nil)
+        let other = [e("b"), e("a"), e("x")]
+        let changed = EntryPipeline.prepare(
+            source: other, listed: other, hideHidden: true, sort: SortSpec(.name, ascending: false), previous: byName.entries, selection: all,
+            prune: .hiddenOnly)
+        #expect(changed.reorderedSelection == nil, "c is gone, x is new: not the same rows")
+    }
 }
