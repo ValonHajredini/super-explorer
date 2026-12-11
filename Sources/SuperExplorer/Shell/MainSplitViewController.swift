@@ -28,6 +28,8 @@ final class MainSplitViewController: NSSplitViewController {
         addSplitViewItem(sidebarItem)
         addSplitViewItem(contentItem)
 
+        // bars above the status bar (the path bar, where Finder has it): added before it — a later accessory sits below an earlier one
+        for bar in context.registry.bottomBars.items { contentItem.addBottomAlignedAccessoryViewController(bar.make(context)) }
         let status = NSSplitViewItemAccessoryViewController()
         status.view = NSHostingView(rootView: StatusBarView(context: context))
         status.view.frame.size.height = Metrics.statusBarHeight

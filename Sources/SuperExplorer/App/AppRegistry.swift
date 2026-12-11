@@ -7,16 +7,19 @@ final class AppRegistry {
 
     let sidebarSections = ContributionList<SidebarSectionContribution>()
     let toolbarItems = ContributionList<ToolbarItemContribution>()
+    let bottomBars = ContributionList<BottomBarContribution>()
     let statusItems = ContributionList<StatusItemContribution>()
     let views = ContributionList<ViewContribution>()
     let paneOverrides = ContributionList<PaneOverrideContribution>()
     let paneTops = ContributionList<PaneTopContribution>()
+    let paneGestures = ContributionList<PaneGestureContribution>()
     let entryFilters = ContributionList<EntryFilterContribution>()
     let previewRenderers = ContributionList<PreviewRendererContribution>()
     let contextMenuItems = ContributionList<ContextMenuContribution>()
     let commands = ContributionList<Command>()
     let overlays = ContributionList<OverlayContribution>()
     let settingsPanes = ContributionList<SettingsPaneContribution>()
+    let folderActions = ContributionList<FolderActionContribution>()
     let testState = ContributionList<TestStateContribution>()
 
     /// Register a view; a placeholder with the same id gives way to a real one — whichever registers first (features register

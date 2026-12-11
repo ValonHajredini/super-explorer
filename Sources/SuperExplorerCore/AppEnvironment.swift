@@ -32,6 +32,9 @@ public struct AppEnvironment: Sendable, Equatable {
     /// (a symlink to `/` names the boot volume, every other folder is a drive) instead of the real ones, so a test never
     /// shows the developer's drives. nil otherwise.
     public var volumesDir: URL?
+    /// `SE_SUGGEST_DELAY_MS` — **only with `SE_E2E=1`**: Go to Folder holds every folder-suggestion answer back this long, the way
+    /// a busy machine or a slow disk does, so a test can prove that Enter never takes a late, older answer (Q2.12). 0 otherwise.
+    public var suggestDelayMilliseconds: Int
 
     /// `SE_SPOTLIGHT_ROOT` — **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight
     /// (a test's fixture under `/private/tmp` is not indexed, and the real index would show the developer's files). nil otherwise.
@@ -45,7 +48,8 @@ public struct AppEnvironment: Sendable, Equatable {
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
         e2eSocketPath: String? = nil, watchStartDelayMilliseconds: Int = 0,
-        trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil, spotlightRoot: URL? = nil
+        trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil, suggestDelayMilliseconds: Int = 0,
+        spotlightRoot: URL? = nil
     ) {
         self.startPath = startPath
         self.userData = userData
@@ -58,6 +62,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.pasteboardName = pasteboardName
         self.volumesDir = volumesDir
         self.spotlightRoot = spotlightRoot
+        self.suggestDelayMilliseconds = suggestDelayMilliseconds
     }
 
     public init(env: [String: String], realHome: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -90,5 +95,6 @@ public struct AppEnvironment: Sendable, Equatable {
         } else {
             self.launcherDefaultIDs = nil
         }
+        self.suggestDelayMilliseconds = (env["SE_E2E"] == "1" ? nonEmpty("SE_SUGGEST_DELAY_MS").flatMap { Int($0) } : nil).map { max(0, $0) } ?? 0
     }
 }

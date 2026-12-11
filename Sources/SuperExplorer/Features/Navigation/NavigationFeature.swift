@@ -1,8 +1,10 @@
 import AppKit
 import SuperExplorerCore
 
-/// Back / Forward / Enclosing Folder / Open: the Go menu, File ▸ Open, the toolbar's navigation buttons and the
-/// shortcuts (⌘[ ⌘] ⌘↑ ⌘O, plus ⌘↓ and Return which also open).
+/// Back / Forward / Enclosing Folder / Go to Folder / Open: the Go menu, File ▸ Open, the toolbar's navigation buttons and the
+/// shortcuts (⌘[ ⌘] ⌘↑ ⇧⌘G ⌘O, plus ⌘↓ and Return which also open), the mouse's back / forward buttons and the two-finger
+/// swipe. Back and Forward bring a folder back as it was left (selection, scroll position — see `PaneState.historyMemory`);
+/// holding either button down — or right-clicking it — shows the history.
 final class NavigationFeature: Feature {
     override class func register(in app: AppRegistry) {
         app.commands.add(
@@ -17,6 +19,12 @@ final class NavigationFeature: Feature {
             Command(
                 id: "go.enclosing", title: String(localized: "Enclosing Folder"), keys: KeyChord("cmd+up"), menu: .go(10, order: 3), symbol: "arrow.up",
                 when: { $0.pane.canGoUp }, run: { $0.model.goUp($0.paneID) }))
+        // Finder's ⇧⌘G: a sheet to type or paste a path (⌘L types it in the path bar itself — the path bar feature's `go.edit-path`)
+        app.commands.add(
+            Command(
+                id: "go.to-folder", title: String(localized: "Go to Folder…"), keys: KeyChord("cmd+shift+g"),
+                menu: .go(30, order: 1), symbol: "folder",
+                run: { GoToFolder.present(in: $0) }))
         app.commands.add(
             Command(
                 id: "file.open", title: String(localized: "Open"), keys: KeyChord("cmd+o"),
@@ -27,15 +35,36 @@ final class NavigationFeature: Feature {
         app.toolbarItems.add(
             ToolbarItemContribution(
                 id: "nav", order: 10, placement: .navigation, label: String(localized: "Navigation"),
-                make: { _ in
-                    ToolbarItems.commandGroup(
-                        id: "nav", label: String(localized: "Navigation"),
-                        commands: [
-                            (id: "go.back", symbol: "chevron.left", label: String(localized: "Back")),
-                            (id: "go.forward", symbol: "chevron.right", label: String(localized: "Forward")),
-                            (id: "go.enclosing", symbol: "arrow.up", label: String(localized: "Enclosing Folder")),
-                        ])
-                }, refresh: nil))
+                make: { NavigationToolbar.makeGroup(context: $0) }, refresh: nil))
+
+        app.paneGestures.add(PaneSwipe.contribution)
+        MouseButtonNavigation.install()
+        HistoryRightClick.install()
+
+        // what the e2e asserts on: the history menus' lines and the proxy icon
+        app.testState.add(
+            TestStateContribution(id: "navigation") {
+                let controller = AppServices.shared.windows.focused
+                var state: [String: Any] = [:]
+                if let group = controller?.window?.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "nav" }) as? NSToolbarItemGroup {
+                    for case let item as NSMenuToolbarItem in group.subitems {
+                        if let history = item.historyMenu {
+                            let key = item.itemIdentifier.rawValue == "go.back" ? "back" : "forward"
+                            state[key + "Menu"] = history.titles()
+                            state[key + "MenuOpened"] = history.timesOpened
+                        }
+                    }
+                }
+                state["rightClickMenus"] = HistoryRightClick.recorded
+                state["representedURL"] = controller?.window?.representedURL?.path ?? ""
+                state["goToFolderOpen"] = controller?.window?.attachedSheet != nil
+                let gesture = AppRegistry.shared.paneGestures["navigation.swipe"]
+                state["swipe"] = [
+                    "wantsHorizontalScroll": gesture?.wantsScrollEvents(.horizontal) ?? false,
+                    "wantsVerticalScroll": gesture?.wantsScrollEvents(.vertical) ?? false,
+                ]
+                return state
+            })
     }
 }
 

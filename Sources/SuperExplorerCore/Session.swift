@@ -194,6 +194,8 @@ extension PaneState {
         if restoredHistory.indices.contains(saved.historyIndex), restoredHistory[saved.historyIndex] == path {
             history = restoredHistory
             historyIndex = saved.historyIndex
+            // one memory per entry (N1), always as long as the history; a relaunch remembers no scroll position or old selection
+            historyMemory = restoredHistory.map { _ in HistoryMemory() }
         }
         selection = saved.selection.map(PathUtil.url)
         anchor = saved.anchor.map(PathUtil.url)

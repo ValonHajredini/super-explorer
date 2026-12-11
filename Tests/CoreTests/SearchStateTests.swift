@@ -89,6 +89,34 @@ struct SearchStateTests {
         #expect(s.activePane.sessionSnapshot.selection.count == 2)
     }
 
+    /// N1 × S1: a jump through the history (Forward, a line of the Back / Forward menu) ends the search BEFORE the entry being left
+    /// remembers its selection — coming back brings the folder's own items, never hits from deeper down.
+    @Test func aHistoryJumpOutOfASearchRemembersOnlyTheFoldersOwnItems() {
+        var (s, id) = state()
+        let folder = URL(fileURLWithPath: "/Users/me/Documents")
+        s.navigate(id, to: URL(fileURLWithPath: "/Users/me/Downloads"))
+        s.goBack(id)
+        s.setSearch(id, SearchSpec(text: "auth"))
+        s.setSelection(id, [folder.appendingPathComponent("api/src/auth.ts"), folder.appendingPathComponent("auth.txt")])
+        let forward = s.goForward(id)
+        #expect(forward)
+        #expect(s.activePane.search == nil && s.activePane.path.path == "/Users/me/Downloads")
+        let back = s.goBack(id)
+        #expect(back)
+        #expect(s.activePane.selection == [folder.appendingPathComponent("auth.txt")], "\(s.activePane.selection)")
+        #expect(s.activePane.anchor == folder.appendingPathComponent("auth.txt"))
+
+        // the same through the menu's jump
+        s.setSearch(id, SearchSpec(text: "auth"))
+        s.setSelection(id, [folder.appendingPathComponent("api/x/auth.md")])
+        let jumped = s.go(id, toHistory: 1)
+        #expect(jumped)
+        #expect(s.activePane.search == nil && s.activePane.path.path == "/Users/me/Downloads")
+        let jumpedBack = s.go(id, toHistory: 0)
+        #expect(jumpedBack)
+        #expect(s.activePane.selection.isEmpty && s.activePane.anchor == nil)
+    }
+
     @Test func leavingASearchKeepsOnlyTheSelectedHitsThatAreInTheFolder() {
         var (s, id) = state()
         let folder = URL(fileURLWithPath: "/Users/me/Documents")

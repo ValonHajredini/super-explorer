@@ -20,6 +20,9 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     /// Visited folders, oldest first; `historyIndex` points at the current one.
     public internal(set) var history: [URL]
     public internal(set) var historyIndex: Int
+    /// What each history entry remembers from when it was left (its selection and scroll position, N1): always the same
+    /// length as `history`. Back / Forward bring the folder back as it was left.
+    public internal(set) var historyMemory: [HistoryMemory]
     /// Selected entries, in the order they were added.
     public var selection: [URL]
     /// The entry a ⇧-click range starts from.
@@ -42,6 +45,7 @@ public struct PaneState: Sendable, Equatable, Identifiable {
         self.path = p
         self.history = [p]
         self.historyIndex = 0
+        self.historyMemory = [HistoryMemory()]
         self.selection = []
         self.anchor = nil
         self.viewMode = viewMode
@@ -59,22 +63,26 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     public var canGoUp: Bool { !path.isFilesystemRoot }
 
     /// Go to `url`. Navigating to the folder we are already in adds no history (but still applies `select`).
-    /// `replace` rewrites the current history entry instead of adding one (a folder that moved, a redirect).
+    /// `replace` rewrites the current history entry instead of adding one (a folder that moved, a redirect). A new entry
+    /// drops what lay ahead of it, and the oldest ones past `historyLimit`.
     public mutating func navigate(to url: URL, select: [URL] = [], replace: Bool = false) {
-        if search != nil {  // going anywhere (even to the folder we are in) ends a search
-            search = nil
-            // the hits selected all over the tree are not the folder's selection: anything that remembers it from here on (the
-            // history, N1) keeps only the ones directly in the folder
-            selection = selection.filter { $0.parentFolder == path }
-            if let a = anchor, !selection.contains(a) { anchor = selection.last }
-        }
+        endSearch()  // going anywhere (even to the folder we are in) ends a search
         let target = url.fileNormalized
         if target != path {
             if replace {
                 history[historyIndex] = target
+                historyMemory[historyIndex] = HistoryMemory()  // another folder now: nothing it remembered applies
             } else {
+                rememberLeaving()
                 history.removeSubrange((historyIndex + 1)...)
+                historyMemory.removeSubrange((historyIndex + 1)...)
                 history.append(target)
+                historyMemory.append(HistoryMemory())
+                if history.count > Self.historyLimit {
+                    let extra = history.count - Self.historyLimit
+                    history.removeFirst(extra)
+                    historyMemory.removeFirst(extra)
+                }
                 historyIndex = history.count - 1
             }
             path = target
@@ -91,23 +99,47 @@ public struct PaneState: Sendable, Equatable, Identifiable {
             search = nil
             return true
         }
-        historyIndex -= 1
-        path = history[historyIndex]
-        selection = []
-        anchor = nil
-        return true
+        return go(to: historyIndex - 1)
     }
 
     @discardableResult
-    public mutating func goForward() -> Bool {
-        guard canGoForward else { return false }
-        search = nil
-        historyIndex += 1
-        path = history[historyIndex]
-        selection = []
-        anchor = nil
+    public mutating func goForward() -> Bool { go(to: historyIndex + 1) }
+
+    /// Jump to another entry of the history (Forward, and the Back / Forward buttons' menus). The selection comes back as it was
+    /// left. An open search ends first, as any navigation ends it (S1): what the entry being left remembers is only the selected
+    /// items directly in its folder, never hits from all over the tree.
+    @discardableResult
+    public mutating func go(to index: Int) -> Bool {
+        guard history.indices.contains(index), index != historyIndex else { return false }
+        endSearch()
+        rememberLeaving()
+        historyIndex = index
+        path = history[index]
+        selection = historyMemory[index].selection
+        anchor = historyMemory[index].anchor
         return true
     }
+
+    /// Close an open search (S1). The hits selected all over the tree are not the folder's selection: anything that remembers it
+    /// from here on (the history, N1) keeps only the ones directly in the folder.
+    private mutating func endSearch() {
+        guard search != nil else { return }
+        search = nil
+        selection = selection.filter { $0.parentFolder == path }
+        if let a = anchor, !selection.contains(a) { anchor = selection.last }
+    }
+
+    /// Save the selection of the entry we are about to leave (its scroll position is saved by the view: `recordScroll`).
+    private mutating func rememberLeaving() {
+        historyMemory[historyIndex].selection = selection
+        historyMemory[historyIndex].anchor = anchor
+    }
+
+    /// The scroll position the view reports for the entry being left (`nil` = at the top / nothing to remember).
+    public mutating func recordScroll(_ scroll: ScrollState?) { historyMemory[historyIndex].scroll = scroll }
+
+    /// Where this entry was scrolled when it was left; `nil` for a fresh folder.
+    public var rememberedScroll: ScrollState? { historyMemory[historyIndex].scroll }
 
     /// Up one folder, leaving the folder we came from selected.
     @discardableResult

@@ -235,15 +235,20 @@ public actor SuperExplorerApp {
 
     // MARK: input
 
-    public enum Button: String, Sendable { case left, right }
+    public enum Button: String, Sendable {
+        case left, right
+        /// The mouse's extra buttons (3 and 4): Back and Forward.
+        case back, forward
+    }
 
     /// Click an element (by `identifier`, or `label` [+ `role`]) or a point (`x`, `y` in window coordinates). A real mouse
     /// event goes through the app's event queue at the element's centre.
     public func click(
         identifier: String? = nil, label: String? = nil, role: String? = nil, x: Double? = nil, y: Double? = nil,
-        count: Int = 1, modifiers: [Modifier] = [], button: Button = .left, index: Int = 0, window: Int? = nil, tab: Int? = nil
+        count: Int = 1, modifiers: [Modifier] = [], button: Button = .left, index: Int = 0, hold: Int = 0, window: Int? = nil, tab: Int? = nil
     ) async throws {
         var params: [String: Any] = ["count": count, "modifiers": modifiers.map(\.rawValue), "button": button.rawValue, "index": index]
+        if hold > 0 { params["hold"] = hold }  // keep the button down this many ms (a press-and-hold)
         if let identifier { params["identifier"] = identifier }
         if let label { params["label"] = label }
         if let role { params["role"] = role }
@@ -304,6 +309,31 @@ public actor SuperExplorerApp {
             found: r["found"].bool ?? false, enabled: r["enabled"].bool ?? false, performed: r["performed"].bool ?? false,
             title: r["title"].string ?? "", checked: r["checked"].bool ?? false,
             hidden: r["hidden"].bool ?? false)
+    }
+
+    /// The lines of the menu behind a toolbar item (the Back / Forward history), as AppKit builds them when it opens; with `pick`,
+    /// also choose that line (a native menu cannot be clicked: its tracking is modal).
+    @discardableResult
+    public func toolbarMenu(_ item: String, pick index: Int? = nil) async throws -> [String] {
+        var params: [String: Any] = ["item": item]
+        if let index { params["index"] = index }
+        return try await client.request("toolbarMenu", params)["titles"].strings
+    }
+
+    /// The lines of the context menu a right-click on an element (or point) would open — never popped up (a native context menu is
+    /// modal); with `pick`, also choose that line. Answers `nil` when nothing there has a context menu. Separators read `"-"`.
+    @discardableResult
+    public func contextMenu(
+        identifier: String? = nil, label: String? = nil, role: String? = nil, x: Double? = nil, y: Double? = nil, pick index: Int? = nil
+    ) async throws -> [String]? {
+        var params: [String: Any] = [:]
+        if let identifier { params["identifier"] = identifier }
+        if let label { params["label"] = label }
+        if let role { params["role"] = role }
+        if let x, let y { params["x"] = x; params["y"] = y }
+        if let index { params["pick"] = index }
+        let r = try await client.request("contextMenu", params)
+        return r["hasMenu"].bool == true ? r["titles"].strings : nil
     }
 
     /// Run a registered command by id (skipped when its `when` says it is disabled). Returns whether it ran.

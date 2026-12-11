@@ -33,6 +33,14 @@ protocol E2EBrowserRows: AnyObject {
 }
 
 extension E2EDriver {
+    /// The windows drawn over `window` that belong to it: its attached sheet, then its visible child windows (a suggestions dropdown).
+    static func overlayWindows(of window: NSWindow) -> [NSWindow] {
+        var result: [NSWindow] = []
+        if let sheet = window.attachedSheet { result.append(sheet) }
+        result += window.childWindows?.filter { $0.isVisible && $0 !== window.attachedSheet } ?? []
+        return result
+    }
+
     /// `elements`: the window's accessibility tree, flattened depth-first (`depth` says where each one sits).
     func elementsJSON(window: NSWindow, verbose: Bool = false) throws -> [[String: Any]] {
         try collectElements(window: window, verbose: verbose).map(\.json)
@@ -45,7 +53,22 @@ extension E2EDriver {
         walker.walk(frameView, depth: 0)
         walker.appendBrowserRows(in: frameView)
         walker.nameToolbarButtons()
-        return walker.elements
+        var elements = walker.elements
+        // a sheet, and a panel that floats over the window (the path bar's suggestions), is a window of its own: its elements follow,
+        // with their frames moved into THIS window's coordinates (the same space `click {x, y}` uses; `route` sends the click on)
+        for other in Self.overlayWindows(of: window) {
+            guard let otherFrameView = other.contentView?.superview else { continue }
+            var inner = AccessibilityWalker(window: other)
+            inner.verbose = verbose
+            inner.walk(otherFrameView, depth: 1)
+            let dx = other.frame.minX - window.frame.minX
+            let dy = window.frame.maxY - other.frame.maxY
+            for var element in inner.elements {
+                element.frame = element.frame.offsetBy(dx: dx, dy: dy)
+                elements.append(element)
+            }
+        }
+        return elements
     }
 }
 

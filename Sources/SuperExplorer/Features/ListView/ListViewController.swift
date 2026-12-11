@@ -40,6 +40,8 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     /// How the rows were last brought up to date — a refresh that touched a few files should be a diff, not a reload (e2e checks).
     private(set) var diffUpdates = 0
     private(set) var reloads = 0
+    /// Back / Forward bring a folder back where it was left (N1); every other folder starts at the top.
+    var restoration = ScrollRestoration()
 
     var focusTarget: NSView { table }
 
@@ -180,12 +182,14 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         applyingModel = true
         defer { applyingModel = false }
 
+        restoration.folderChanged(to: pane.path, remembered: pane.rememberedScroll, viewMode: "list")
         if newEntries != entries { updateRows(to: newEntries, in: pane.path) }
         rowIndex = paneEntries.index  // for these very rows (`entries` is `newEntries` now)
         appliedPath = pane.path
         syncLayout(to: wantedLayout)
         syncSortDescriptor(to: pane.sort)
         syncSelection(to: selection, anchor: pane.anchor)
+        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) { applyScroll(step) }
 
         switch loadState {
         case .failed(let text, _):
@@ -251,8 +255,9 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         anchorRow = anchor.flatMap { row(of: $0) } ?? wanted.last
         if wanted != table.selectedRowIndexes {
             table.selectRowIndexes(wanted, byExtendingSelection: false)
-            // the model, not the user, moved the selection (Up, a pasted file…): bring it into view
-            if let first = wanted.first { table.scrollRowToVisible(first) }
+            // the model, not the user, moved the selection (Up, a pasted file…): bring it into view — unless Back / Forward is about
+            // to put the list back where it was left (N1)
+            if let first = wanted.first, !restoration.isPending { table.scrollRowToVisible(first) }
         }
     }
 

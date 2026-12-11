@@ -18,6 +18,12 @@ extension E2EDriver {
         let point = try await resolvePointWaiting(p, window: window)
         let count = max(1, (p["count"] as? Int) ?? 1)
         let right = (p["button"] as? String) == "right"
+        // the mouse's extra buttons (back = 3, forward = 4): N1's navigation
+        if let extra = ["back": 3, "forward": 4][(p["button"] as? String) ?? ""] {
+            postExtraMouseButton(extra, at: point, window: window)
+            await settle(80)
+            return ["x": point.x, "y": window.frame.height - point.y]
+        }
         let flags = Self.modifierFlags(p["modifiers"] as? [String] ?? [])
         // A plain click on a row that is part of a multi-selection collapses the selection only after the double-click
         // interval (AppKit waits to see whether a double-click is coming): wait that out so the click has taken effect.
@@ -40,14 +46,46 @@ extension E2EDriver {
         // posted (queueing all four at once makes NSTableView peek ahead, see the second down, fire its double-action
         // at once and skip selecting the row). The pair's mouse-up is posted right behind its mouse-down, because a table's
         // mouseDown tracks until the up arrives. `clickCount` is what marks the second pair as the double-click.
+        // a sheet is a window of its own: a click inside it goes to IT, in its own coordinates
+        let (target, spot) = Self.route(point, from: window)
+        // `hold` (ms): keep the button down that long before releasing it — a press-and-hold (Back's history menu)
+        let hold = (p["hold"] as? Int) ?? 0
         for n in 1...count {
-            post(mouse: right ? .rightMouseDown : .leftMouseDown, at: point, window: window, clickCount: n, flags: flags)
-            post(mouse: right ? .rightMouseUp : .leftMouseUp, at: point, window: window, clickCount: n, flags: flags)
+            post(mouse: right ? .rightMouseDown : .leftMouseDown, at: spot, window: target, clickCount: n, flags: flags)
+            if hold > 0 { await settle(hold) }
+            post(mouse: right ? .rightMouseUp : .leftMouseUp, at: spot, window: target, clickCount: n, flags: flags)
             await settle(n < count ? 25 : 80)
         }
         if collapsesLater { await settle(Int((NSEvent.doubleClickInterval + 0.1) * 1000)) }
         Self.lastClick = (point, ProcessInfo.processInfo.systemUptime)
         return ["x": point.x, "y": window.frame.height - point.y]
+    }
+
+    /// Where a click at `point` (window base coordinates of `window`) lands: inside an attached sheet, or a panel floating over the
+    /// window (the path bar's suggestions), it is THAT window's event, at its own coordinates (their elements are reported in the
+    /// parent window's coordinates, see `collectElements`).
+    static func route(_ point: NSPoint, from window: NSWindow) -> (window: NSWindow, point: NSPoint) {
+        let screen = window.convertPoint(toScreen: point)
+        for other in overlayWindows(of: window) where other.frame.contains(screen) {
+            return (other, other.convertPoint(fromScreen: screen))
+        }
+        return (window, point)
+    }
+
+    /// The mouse's extra buttons as the system delivers them: `otherMouseDown` / `otherMouseUp` with a button number (3 = back,
+    /// 4 = forward). Built from CGEvents, because `NSEvent.mouseEvent` cannot carry a button number.
+    private func postExtraMouseButton(_ button: Int, at point: NSPoint, window: NSWindow) {
+        let screen = window.convertPoint(toScreen: point)
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let location = CGPoint(x: screen.x, y: primaryHeight - screen.y)
+        for type in [CGEventType.otherMouseDown, .otherMouseUp] {
+            guard let button32 = UInt32(exactly: button), let cgButton = CGMouseButton(rawValue: button32),
+                let cg = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: cgButton)
+            else { continue }
+            cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+            cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
+            if let event = NSEvent(cgEvent: cg) { NSApp.postEvent(event, atStart: false) }
+        }
     }
 
     // MARK: drag
@@ -129,7 +167,7 @@ extension E2EDriver {
         if p["windowNumber"] == nil, let controller = (window.sheetParent ?? window).windowController as? BrowserWindowController {
             AppServices.shared.windows.markFocused(controller)
         }
-        let via = try sendKey(chord, window: window)
+        let via = try sendKey(chord, window: window.attachedSheet ?? window)
         await settle(80)
         return ["via": via]
     }
@@ -140,7 +178,7 @@ extension E2EDriver {
         let window = try window(p)
         for ch in text {
             let shifted = ch.isUppercase || "~!@#$%^&*()_+{}|:\"<>?".contains(ch)
-            _ = try sendKey(KeyChord(key: String(ch).lowercased(), modifiers: shifted ? [.shift] : []), window: window, typed: String(ch))
+            _ = try sendKey(KeyChord(key: String(ch).lowercased(), modifiers: shifted ? [.shift] : []), window: window.attachedSheet ?? window, typed: String(ch))
             await settle(8)
         }
         await settle(60)
@@ -340,6 +378,65 @@ extension E2EDriver {
     private static func matches(_ title: String, _ wanted: String) -> Bool {
         func norm(_ s: String) -> String { s.replacingOccurrences(of: "…", with: "").replacingOccurrences(of: "...", with: "").lowercased() }
         return norm(title) == norm(wanted)
+    }
+
+    /// `toolbarMenu`: `{item: "go.back" [, index: 1] [, window]}` — the menu behind a toolbar item (an `NSMenuToolbarItem`: the Back /
+    /// Forward history that opens when the button is held down). A native menu cannot be driven by clicks (tracking is modal),
+    /// so this asks the item for its menu exactly as AppKit does when it opens (`menuNeedsUpdate`), answers the lines, and
+    /// with `index` chooses that line as a click on it would.
+    func toolbarMenu(_ p: [String: Any]) throws -> Any {
+        guard let id = p["item"] as? String else { throw DriverError("toolbarMenu needs 'item'") }
+        guard let toolbar = try window(p).toolbar else { throw DriverError("the window has no toolbar") }
+        func find(_ items: [NSToolbarItem]) -> NSMenuToolbarItem? {
+            for item in items {
+                if let menuItem = item as? NSMenuToolbarItem, menuItem.itemIdentifier.rawValue == id { return menuItem }
+                if let group = item as? NSToolbarItemGroup, let found = find(group.subitems) { return found }
+            }
+            return nil
+        }
+        guard let item = find(toolbar.items) else { throw DriverError("no menu toolbar item '\(id)'") }
+        let menu = item.menu
+        menu.delegate?.menuNeedsUpdate?(menu)
+        let titles = menu.items.map(\.title)
+        var performed = false
+        if let index = p["index"] as? Int, menu.items.indices.contains(index) {
+            menu.performActionForItem(at: index)
+            performed = true
+        }
+        return ["titles": titles, "performed": performed]
+    }
+
+    /// `contextMenu`: `{identifier | label | x, y [, index] [, pick] [, window]}` — the context menu a right-click at that element
+    /// (or point) would open. A native context menu is modal, so it is never popped up: the view under the point is asked for
+    /// `menu(for:)` with a real right-mouse-down event, exactly as AppKit does, and the lines are answered. With `pick`, that
+    /// line is chosen as a click on it would.
+    func contextMenu(_ p: [String: Any]) throws -> Any {
+        let controller = try controller(p)
+        guard let window = controller.window else { throw DriverError("no window") }
+        let point = try resolvePoint(p, window: window)
+        let (target, spot) = Self.route(point, from: window)
+        Self.eventCounter += 1
+        guard
+            let event = NSEvent.mouseEvent(
+                with: .rightMouseDown, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: target.windowNumber, context: nil, eventNumber: Self.eventCounter, clickCount: 1, pressure: 1),
+            let frameView = target.contentView?.superview
+        else { throw DriverError("cannot build a right-click event") }
+        var view = frameView.hitTest(spot)
+        var menu: NSMenu?
+        while let v = view, menu == nil {
+            menu = v.menu(for: event)
+            view = v.superview
+        }
+        guard let menu else { return ["titles": [String](), "performed": false, "hasMenu": false] }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+        var performed = false
+        if let pick = p["pick"] as? Int, menu.items.indices.contains(pick) {
+            menu.performActionForItem(at: pick)
+            performed = true
+        }
+        return ["titles": titles, "performed": performed, "hasMenu": true]
     }
 
     /// `command`: `{id: "go.back"}` — runs a registered command if it is enabled.

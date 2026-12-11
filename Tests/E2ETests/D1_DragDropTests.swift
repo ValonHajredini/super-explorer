@@ -364,7 +364,15 @@ struct D1_DragDropTests {
         }
     }
 
-    // MARK: the path bar's crumbs (the adapter N1's bar adopts; here proved on a stock NSPathControl the seam hosts)
+    // MARK: the path bar's crumbs (N1's bar adopts the adapter: drops go through the real `pathbar.control`)
+
+    /// Wait until the path bar shows the crumb of `folder` (and has adopted the drop adapter).
+    static func waitForCrumb(_ app: SuperExplorerApp, _ folder: String) async throws {
+        try await app.waitUntil("the path bar shows the crumb of \(folder)") { state in
+            let control = state.feature("dragdrop")["pathControl"]
+            return control["adopted"].bool == true && control["crumbs"].array.contains { $0["path"].string == folder }
+        }
+    }
 
     /// A drop at a crumb of the hosted path control, like `dropOnSidebar`.
     @discardableResult
@@ -386,14 +394,13 @@ struct D1_DragDropTests {
         let env = try Self.makeEnv()
         defer { env.cleanup() }
         try await env.launch(startPath: env.fx.path("Alpha/Deep")) { app in
-            #expect(try await app.command("dragdrop.e2e-pathcontrol"))
-            try await app.waitUntil("the stand-in path control shows its crumbs") { _ in true }
-            try await Task.sleep(for: .milliseconds(300))
             let root = env.fx.path, alpha = env.fx.path("Alpha"), deep = env.fx.path("Alpha/Deep")
+            try await Self.waitForCrumb(app, deep)
+            #expect(try await Self.dragdrop(app)["pathControl"]["identifier"].string == "pathbar.control", "the real path bar, not a stand-in")
 
             // a drop on the fixture's crumb moves the file out of Alpha, into the folder
             var out = try await Self.dropOnCrumb(app, env, crumb: root, [env.fx.path("Alpha/inside.txt")])
-            #expect(out["destination"].string?.contains("PathControl") == true && out["operation"].string == "move" && out["performed"].bool == true, "\(out)")
+            #expect(out["destination"].string?.contains("PathBarControl") == true && out["operation"].string == "move" && out["performed"].bool == true, "\(out)")
             try await Self.settle("inside.txt moved to the root", app) { Self.exists(env.fx.path("inside.txt")) && !Self.exists(env.fx.path("Alpha/inside.txt")) }
 
             // where the items already are: refused, nothing happens
@@ -423,9 +430,8 @@ struct D1_DragDropTests {
         let env = try Self.makeEnv()
         defer { env.cleanup() }
         try await env.launch(["SE_SPRING_DELAY_MS": "250"], startPath: env.fx.path("Alpha/Deep")) { app in
-            #expect(try await app.command("dragdrop.e2e-pathcontrol"))
-            try await Task.sleep(for: .milliseconds(300))
             let alpha = env.fx.path("Alpha")
+            try await Self.waitForCrumb(app, alpha)
 
             // leaving before the countdown ends: nothing opens
             _ = try await Self.dropOnCrumb(app, env, crumb: alpha, [env.fx.path("report.pdf")], phase: "hover")

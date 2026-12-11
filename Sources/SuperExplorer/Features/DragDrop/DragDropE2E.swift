@@ -43,38 +43,16 @@ enum DragDropE2E {
 
     private(set) static var lastOutcome: [String: Any] = [:]
 
-    // MARK: a stand-in path bar
-    // The path bar (N1) is not part of this branch: this hosts a stock `NSPathControl` at the bottom of the window, adopting `PathBarDrop`
-    // the one-line way N1's bar does, so the adapter is proved against the real control. `pathControlState` says where its crumbs are.
-    private static var hosted: (control: HostedPathControl, adapter: PathBarDrop)?
+    // MARK: the path bar's crumbs
+    // N1's path bar adopts `PathBarDrop` on its own `NSPathControl` (`pathbar.control`); `pathControlState` says where that control's crumbs
+    // are, so a test can drop at a crumb's point (`target.point`) and AppKit's own hit-testing finds the real control.
 
-    /// The stand-in for N1's `PathBarControl`: a stock control that forwards `draggingExited` to the adapter, as the adapter's doc says.
-    private final class HostedPathControl: NSPathControl {
-        var adapter: PathBarDrop?
-        override func draggingExited(_ sender: NSDraggingInfo?) {
-            super.draggingExited(sender)
-            adapter?.draggingExited()
-        }
-    }
-
-    static func hostPathControl(in context: WindowContext) {
-        hosted?.control.removeFromSuperview()
-        guard let content = context.window?.contentView else { return }
-        let control = HostedPathControl(frame: NSRect(x: 0, y: 60, width: 560, height: 26))
-        control.pathStyle = .standard
-        control.isEditable = false
-        control.controlSize = .small
-        control.url = context.model.activePane.path
-        control.setAccessibilityIdentifier("e2e.pathcontrol")
-        content.addSubview(control, positioned: .above, relativeTo: nil)
-        let adapter = PathBarDrop.install(on: control, window: context)
-        control.adapter = adapter
-        hosted = (control, adapter)
-    }
-
-    /// Where each crumb of the hosted control is, in window coordinates with the origin at the top-left (the driver's).
+    /// Where each crumb of the focused window's path bar is, in window coordinates with the origin at the top-left (the driver's).
     static var pathControlState: [String: Any] {
-        guard let (control, adapter) = hosted, let window = control.window, let cell = control.cell as? NSPathCell else { return [:] }
+        guard let window = AppServices.shared.windows.focused?.window, let bar = PathBarView.find(in: window), !bar.isHiddenOrHasHiddenAncestor
+        else { return [:] }
+        let control = bar.crumbControl
+        guard let cell = control.cell as? NSPathCell, !control.isHidden else { return [:] }
         var crumbs: [[String: Any]] = []
         for component in cell.pathComponentCells {
             let frame = cell.rect(of: component, withFrame: control.bounds, in: control)
@@ -83,9 +61,12 @@ enum DragDropE2E {
                 "path": component.url?.path ?? "", "x": inWindow.midX, "y": window.frame.height - inWindow.midY,
             ])
         }
-        _ = adapter
-        return ["crumbs": crumbs, "registered": control.registeredDraggedTypes.map(\.rawValue), "highlighted": control.needsDisplay]
+        return [
+            "crumbs": crumbs, "registered": control.registeredDraggedTypes.map(\.rawValue),
+            "adopted": control.delegate is PathBarDrop, "identifier": control.accessibilityIdentifier(),
+        ]
     }
+
     /// The drag a `hover` left in flight (so `exit` / `drop` can finish the same drag).
     private static var held: Held?
     private static var sequence = 1000

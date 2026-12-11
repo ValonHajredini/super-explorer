@@ -14,6 +14,12 @@ final class CommandDispatcher: NSObject, NSMenuItemValidation {
 
     func isEnabled(_ command: Command, in context: CommandContext?) -> Bool {
         guard let context else { return command.runWithoutWindow != nil }
+        // a sheet is modal for its WINDOW: nothing the user can reach for that window (a menu line, a shortcut) runs behind it (⌘↑
+        // typed into Go to Folder's field must not leave the folder). Not blocked: a command with neither — the test driver's, it
+        // presses an alert's buttons — and an app-wide one that needs no window (File ▸ New Window works behind a sheet, as in
+        // every document app).
+        let userReachable = command.menu != nil || command.keys != nil || !command.extraKeys.isEmpty
+        if userReachable, command.runWithoutWindow == nil, context.window.window?.attachedSheet != nil { return false }
         return command.when?(context) ?? true
     }
 

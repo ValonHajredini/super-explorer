@@ -10,6 +10,9 @@ final class BrowserModel {
     private(set) var state: BrowserState
 
     @ObservationIgnored private var entriesByPane: [PaneID: PaneEntries] = [:]
+    /// Where each pane's view says it is scrolled right now (`ScrollStateful`): asked for the moment a pane LEAVES a
+    /// folder, so Back / Forward bring it back at the same place (N1). Registered by `PaneViewController`.
+    @ObservationIgnored var scrollSavers: [PaneID: @MainActor () -> ScrollState?] = [:]
 
     init(startPath: URL) {
         state = BrowserState(startPath: startPath)
@@ -76,13 +79,16 @@ final class BrowserModel {
     // MARK: actions
 
     func navigate(_ id: PaneID, to url: URL, select: [URL] = [], replace: Bool = false) {
+        if !replace { rememberScroll(id) }
         state.navigate(id, to: url, select: select, replace: replace)
         sync(id)
     }
 
-    func goBack(_ id: PaneID) { if state.goBack(id) { sync(id) } }
-    func goForward(_ id: PaneID) { if state.goForward(id) { sync(id) } }
-    func goUp(_ id: PaneID) { if state.goUp(id) { sync(id) } }
+    func goBack(_ id: PaneID) { rememberScroll(id); if state.goBack(id) { sync(id) } }
+    func goForward(_ id: PaneID) { rememberScroll(id); if state.goForward(id) { sync(id) } }
+    func goUp(_ id: PaneID) { rememberScroll(id); if state.goUp(id) { sync(id) } }
+    /// Walk to an entry of the pane's history (a Back / Forward button's menu).
+    func go(_ id: PaneID, toHistory index: Int) { rememberScroll(id); if state.go(id, toHistory: index) { sync(id) } }
 
     /// `normalized: true` = the URLs come from a listing (already normal), so a 100,000-row ⌘A neither rebuilds nor re-compares them.
     func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil, normalized: Bool = false) {
@@ -130,6 +136,13 @@ final class BrowserModel {
         guard let pane = state.pane(id) else { return }
         let kept = pane.selection.filter { allListed.contains($0) && shown.contains($0) }
         if kept != pane.selection { state.setSelection(id, kept) }
+    }
+
+    /// Ask the pane's view where it is scrolled, before the pane leaves the folder (what Back brings back). Not while it searches:
+    /// the view on screen is then the results (S1), not the folder — the entry keeps where its folder was last left.
+    private func rememberScroll(_ id: PaneID) {
+        guard let saver = scrollSavers[id], state.pane(id)?.isSearching != true else { return }
+        state.recordScroll(id, saver())
     }
 
     private func sync(_ id: PaneID) {

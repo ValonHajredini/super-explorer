@@ -7,8 +7,10 @@ extension ListViewController: ListViewHandle {
 
     // MARK: scroll state
 
-    /// Points between the top of the scroll view and the first row that counts as "visible" (the header, under the toolbar).
-    private var topInset: CGFloat { scrollView.contentInsets.top }
+    /// Points between the top of the scroll view and the first row that counts as "visible" (the header, under the toolbar). The
+    /// CLIP view's inset: the scroll view's own is the toolbar only (52), the clip adds the table's header (80) — with the scroll
+    /// view's, a list put back at its top hid its first row under the header (N1's Back / Forward).
+    var topInset: CGFloat { scrollView.contentView.contentInsets.top }
 
     var scrollState: ListScrollState {
         get {
@@ -59,6 +61,30 @@ extension ListViewController: ListViewHandle {
                     continue
                 }
             }
+        }
+    }
+}
+
+// MARK: Back / Forward bring the list back where it was left (N1)
+
+extension ListViewController: ScrollStateful {
+    /// Where the list is scrolled, as the model keeps it with the history entry the pane is leaving (`scrollState` in N1's terms:
+    /// `offset` is how far the top row lies BELOW the top edge, so it is `-topOffset`).
+    func saveScrollState() -> ScrollState? {
+        guard !entries.isEmpty else { return nil }
+        let s = scrollState
+        return ScrollState(viewMode: "list", anchor: s.topEntry, offset: -s.topOffset, y: s.offsetY)
+    }
+
+    /// What `ScrollRestoration` decided once the rows are in: the place the folder was left, or its top (a fresh visit; after Up
+    /// the folder we came from is then shown).
+    func applyScroll(_ step: ScrollRestoration.Pending) {
+        switch step {
+        case .top:
+            scrollState = ListScrollState(topEntry: nil, topOffset: 0, offsetY: -topInset)
+            if let first = table.selectedRowIndexes.first { table.scrollRowToVisible(first) }
+        case .state(let saved):
+            scrollState = ListScrollState(topEntry: saved.anchor, topOffset: -saved.offset, offsetY: saved.y)
         }
     }
 }
