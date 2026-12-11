@@ -24,6 +24,9 @@ final class PaneEntries {
     @ObservationIgnored private var subscription: DirectoryListing.Subscription?
     @ObservationIgnored private var refreshesAtSubscribe = 0
     @ObservationIgnored private var lastPane: PaneState?
+    /// While a search is open (S1) the pane shows its results, not its folder: the results ARE the entries (so the selection,
+    /// the status bar, Open, Copy and Quick Look work on them like on any row). `nil` = the folder's own listing.
+    @ObservationIgnored private var override: [FileEntry]?
 
     init(paneID: PaneID, model: BrowserModel) {
         self.paneID = paneID
@@ -34,6 +37,7 @@ final class PaneEntries {
     func bind(_ pane: PaneState) {
         lastPane = pane
         if boundPath != pane.path {
+            override = nil  // another folder cannot be showing the results of a search in the old one
             boundPath = pane.path
             subscription?.cancel()
             let listing = AppServices.shared.directories.listing(for: pane.path)
@@ -48,9 +52,21 @@ final class PaneEntries {
         dropHiddenSelection()
     }
 
+    /// Show `entries` instead of the folder's listing (a search's results, in the order they are drawn), or — `nil` — the folder
+    /// again. The one who sets them keeps the selection in step: nothing here prunes it (hits live in other folders).
+    func setOverride(_ entries: [FileEntry]?) {
+        override = entries
+        guard let pane = lastPane else { return }
+        recompute(pane)
+        if entries == nil { dropHiddenSelection() }
+    }
+
+    var hasOverride: Bool { override != nil }
+
     private func listingChanged() {
         guard let pane = lastPane else { return }
         recompute(pane)
+        guard override == nil else { return }  // results are not the folder: its listing prunes nothing
         // a listing finished AFTER we subscribed is fresh: entries the selection names that are gone can be dropped
         if let listing, listing.hasLoaded, listing.completedRefreshes > refreshesAtSubscribe, listing.failure == nil {
             model?.pruneSelection(paneID, keeping: Set(entries.map(\.url)), allListed: Set(listing.entries.map(\.url)))
@@ -62,7 +78,7 @@ final class PaneEntries {
     /// ever say so (nothing changed on disk), so the pane lets go of it here. A selected path the listing does not have
     /// (yet) is not touched: the next fresh listing decides about it, as before.
     private func dropHiddenSelection() {
-        guard let listing, listing.hasLoaded, listing.failure == nil, let model,
+        guard override == nil, let listing, listing.hasLoaded, listing.failure == nil, let model,
             let selection = model.pane(paneID)?.selection, !selection.isEmpty
         else { return }
         let listed = Set(listing.entries.map(\.url))
@@ -82,6 +98,11 @@ final class PaneEntries {
     }
 
     private func recompute(_ pane: PaneState) {
+        if let override {
+            if override != entries { entries = override }
+            if loadState != .loaded { loadState = .loaded }
+            return
+        }
         guard let listing else { return }
         let sorted = Self.display(listing.entries, for: pane)
         if sorted != entries { entries = sorted }

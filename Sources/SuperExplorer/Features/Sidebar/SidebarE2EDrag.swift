@@ -38,7 +38,8 @@ enum SidebarE2EDrag {
 
     private static func perform(_ job: Job, in context: WindowContext) -> [String: Any] {
         guard let window = context.window, let outline = findOutline(in: window.contentView) else { return ["error": "no sidebar outline"] }
-        guard let sectionIndex = context.registry.sidebarSections.items.filter({ $0.placement == .list }).firstIndex(where: { $0.id == job.section })
+        guard let sectionIndex = context.registry.sidebarSections.items.filter({ $0.placement == .list && $0.isShown(in: context) })
+            .firstIndex(where: { $0.id == job.section })
         else { return ["error": "no section \(job.section)"] }
         // the section header rows are the level-0 rows, in order
         let headerRows = (0..<outline.numberOfRows).filter { outline.level(forRow: $0) == 0 }

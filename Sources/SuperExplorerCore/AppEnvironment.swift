@@ -33,10 +33,14 @@ public struct AppEnvironment: Sendable, Equatable {
     /// shows the developer's drives. nil otherwise.
     public var volumesDir: URL?
 
+    /// `SE_SPOTLIGHT_ROOT` — **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight
+    /// (a test's fixture under `/private/tmp` is not indexed, and the real index would show the developer's files). nil otherwise.
+    public var spotlightRoot: URL?
+
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
         e2eSocketPath: String? = nil, watchStartDelayMilliseconds: Int = 0,
-        trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil
+        trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil, spotlightRoot: URL? = nil
     ) {
         self.startPath = startPath
         self.userData = userData
@@ -48,6 +52,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.trashDirectory = trashDirectory
         self.pasteboardName = pasteboardName
         self.volumesDir = volumesDir
+        self.spotlightRoot = spotlightRoot
     }
 
     public init(env: [String: String], realHome: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -74,5 +79,6 @@ public struct AppEnvironment: Sendable, Equatable {
             self.pasteboardName = nil
         }
         self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
+        self.spotlightRoot = env["SE_E2E"] == "1" ? nonEmpty("SE_SPOTLIGHT_ROOT").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
     }
 }
