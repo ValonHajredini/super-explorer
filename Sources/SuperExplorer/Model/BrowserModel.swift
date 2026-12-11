@@ -66,6 +66,12 @@ final class BrowserModel {
     func setSort(_ id: PaneID, _ sort: SortSpec) { state.setSort(id, sort); sync(id) }
     func setShowHidden(_ id: PaneID, _ on: Bool) { state.setShowHidden(id, on); sync(id) }
 
+    /// Open, change or (`nil`, or blank text) close the pane's search (S1). `Features/Search` follows it and shows the results.
+    func setSearch(_ id: PaneID, _ spec: SearchSpec?) {
+        guard state.pane(id)?.search != ((spec?.isBlank ?? true) ? nil : spec) else { return }
+        state.setSearch(id, spec)
+    }
+
     func openTab(at url: URL, activate: Bool = true) {
         state.openTab(at: url, activate: activate)
         for pane in state.tabs.flatMap(\.panes) { _ = paneEntries(pane.id) }

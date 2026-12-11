@@ -28,6 +28,10 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     public var viewMode: String
     public var sort: SortSpec
     public var showHidden: Bool
+    /// The pane is searching (S1): non-nil while the search field has text. The pane shows the results instead of its folder,
+    /// and anything that takes the folder's place while a search runs (the launcher bar, LB1) reads `isSearching`.
+    /// Navigating anywhere ends it; Back closes it first (Hap's Q2.9).
+    public var search: SearchSpec?
 
     public init(
         id: PaneID = PaneID(), path: URL, viewMode: String = "list", sort: SortSpec = .default,
@@ -43,15 +47,21 @@ public struct PaneState: Sendable, Equatable, Identifiable {
         self.viewMode = viewMode
         self.sort = sort
         self.showHidden = showHidden
+        self.search = nil
     }
 
-    public var canGoBack: Bool { historyIndex > 0 }
+    /// A search is open in this pane (S1).
+    public var isSearching: Bool { search != nil }
+
+    /// Back is available while a search is open even at the start of the history: it closes the search (Q2.9).
+    public var canGoBack: Bool { historyIndex > 0 || isSearching }
     public var canGoForward: Bool { historyIndex < history.count - 1 }
     public var canGoUp: Bool { !path.isFilesystemRoot }
 
     /// Go to `url`. Navigating to the folder we are already in adds no history (but still applies `select`).
     /// `replace` rewrites the current history entry instead of adding one (a folder that moved, a redirect).
     public mutating func navigate(to url: URL, select: [URL] = [], replace: Bool = false) {
+        search = nil  // going anywhere (even to the folder we are in) ends a search
         let target = url.fileNormalized
         if target != path {
             if replace {
@@ -67,9 +77,14 @@ public struct PaneState: Sendable, Equatable, Identifiable {
         anchor = selection.last
     }
 
+    /// Back. While a search is open it closes the search and stays in the folder (Q2.9); the next Back goes on in the history.
     @discardableResult
     public mutating func goBack() -> Bool {
         guard canGoBack else { return false }
+        if search != nil {
+            search = nil
+            return true
+        }
         historyIndex -= 1
         path = history[historyIndex]
         selection = []
@@ -80,6 +95,7 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     @discardableResult
     public mutating func goForward() -> Bool {
         guard canGoForward else { return false }
+        search = nil
         historyIndex += 1
         path = history[historyIndex]
         selection = []
@@ -229,4 +245,9 @@ public struct BrowserState: Sendable, Equatable {
     public mutating func setViewMode(_ id: PaneID, _ mode: String) { mutatePane(id) { $0.viewMode = mode } }
     public mutating func setSort(_ id: PaneID, _ sort: SortSpec) { mutatePane(id) { $0.sort = sort } }
     public mutating func setShowHidden(_ id: PaneID, _ on: Bool) { mutatePane(id) { $0.showHidden = on } }
+
+    /// Open, change or (`nil`) close the pane's search. A blank text closes it.
+    public mutating func setSearch(_ id: PaneID, _ spec: SearchSpec?) {
+        mutatePane(id) { $0.search = (spec?.isBlank ?? true) ? nil : spec }
+    }
 }

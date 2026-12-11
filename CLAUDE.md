@@ -135,6 +135,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_TRASH_DIR` | **only with `SE_E2E=1`**: "Move to Trash" moves items into this folder instead of the real Trash (default under e2e: `<SE_USER_DATA>/Trash`), so a test never touches the developer's Trash |
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
+| `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1) |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
 | `SE_THUMBNAIL_DELAY_MS` | **only with `SE_E2E=1`**: every Quick Look thumbnail request waits this long first, so a test can scroll away while requests are still queued and watch them leave the queue (V1) |
@@ -254,7 +255,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). (`state.app.commands` lists every registered id).
+(File ▸ Eject). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -779,6 +780,44 @@ slider, order 5) must sit AFTER it: the slider keeps the far-right place.
   children. `AXReader` now reads every SwiftUI node through its getters, so label your `.accessibilityElement(children: .contain)` groups (VoiceOver needs the label)
   and a SwiftUI `Button` with a `.help` is an `AXButton` with a real frame: click it by identifier. (`crumbFrames` + clicking a point predates that and still works.)
   A `.help` on a container makes its AX element as big as the container: put it on the leaf.
+
+### Search this folder and below (S1: `Features/Search`, `Core/NameFolding.swift`, `Core/Search.swift`)
+
+⌘F focuses the toolbar's native `NSSearchToolbarItem` (id `search`, its field `search.field`; the magnifier's menu holds the three scopes). Typing
+searches the active pane's folder and everything below it, as you type (150 ms debounce, the walk is cancelled on every keystroke); the pane shows the
+results instead of its folder; Esc, an emptied field, Back or navigating away bring the folder back with its selection.
+
+- **The state is the pane's**: `PaneState.search: SearchSpec?` (`text`, `scope`) — **non-nil = the pane is searching** (`pane.isSearching`; **LB1: hide the
+  launcher bar while it is true — the scope bar takes its place**). `BrowserState.setSearch` / `BrowserModel.setSearch` (blank text = nil); `navigate` and
+  `goForward` clear it; `goBack` closes it first and stays in the folder (`canGoBack` is true while searching, Hap's Q2.9). Only the pure rules are in Core
+  (`SearchStateTests`).
+- **`NameFolding`** (Core, unit-tested): `fold(_:)` = case- and accent-insensitive key (ß→ss, æ→ae, ø→o, ł→l, composed = decomposed), `matchRanges(of:in:)` (what to
+  highlight on the ORIGINAL text), `NameMatcher` (UTF-8 fast path for ASCII names). **L1 / anything that matches names must use it, not its own copy.**
+- **The walk** (`SearchEngine.run(SearchRequest) -> AsyncStream<SearchEvent>`, Core, `nonisolated`): `readdir` + `d_type` (no `stat` per file), level by level with
+  6 workers, batches of ≤ 64 hits / 50 ms, cap `defaultMaxResults` = 5,000 (`summary.truncated`), packages are files (never entered), symlinks never followed,
+  hidden items only when the pane shows hidden files (or the text starts with "."), `skipNames` (node_modules, .git, build, dist, .next, Pods, DerivedData) while
+  the scope bar's switch is on. `SearchRequest.accepts` is **S2's seam** (a per-entry test after the name matched: kind, date, size, contents);
+  `SearchHit.note` is the line a contents match puts under the folder trail; `SearchSpec` grows with S2's filters (it is `Equatable` — a change restarts the walk).
+- **`SearchStore`** (per window, `windowContext.search`, an `@Observable` made by the `search.store` overlay): follows `PaneState.search` with an `ObservationLoop`
+  and keeps one `SearchSession` per searching pane (hits, the order they are drawn, status). A run is keyed by `SearchRunKey` (text, scope, folder, hidden, skip,
+  `generation` — bumped by `FileJournal.didRecord`, so results follow a rename / trash); typing debounces, everything else restarts at once; the old results stay on
+  screen until the new walk's first batch replaces them. The scope and the skip switch are in memory per window (not saved).
+- **`PaneEntries.setOverride(_:)`** (shared seam in `Model/`): while a search shows its hits they ARE the pane's `entries` (`SearchStore` sets them, in the order
+  drawn), so `ctx.selection`, the status bar, Open, Copy / Cut, the context menu, the rename seam (`SearchResultsViewController` is a `RenameableContent`)
+  and Quick Look work on hits without knowing about search. The folder's listing prunes nothing while an override is set; a pane that navigates drops it.
+- **Results view** = a `paneOverrides` contribution (`SearchResultsViewController`): a stock `.inset` table (the list's `ListTableView` / `EntryRowView` /
+  `TextCellView`, rows are `entry:<path>`) with Name (icon + the match in semibold on `findHighlightColor`), Folder (the trail below the searched folder, " › "
+  separated; "Location" for This Mac), Date Modified, Kind, Size; header clicks sort (`SearchSort`; relevance until one is clicked); the count line
+  ("12 results in Downloads + subfolders"), the capped note ("Showing the first 5,000 results…") and "Not finding it? Search This Mac" at the bottom. The scope bar
+  (`SearchScopeBar`: scope segmented control, skip switch, "Indexed N subfolders") is the top of that view; **`SearchScopeBar.accessories`** (`[(PaneContext) -> NSView]`)
+  is where S2 adds its filter controls.
+- **This Mac** = `NSMetadataQuery` on `kMDItemFSName` (`SpotlightSearch`, names only, same `SearchEvent` stream, hits carry their absolute folder in
+  `relativeFolder`). Under e2e `SE_SPOTLIGHT_ROOT` stands the index in (a walk of that folder); `AppEnvironment.spotlightRoot`.
+- **Test state** `features.search`: `active query scope defaultScope skipHeavy field placeholder fieldHasKeyboard sessions` and, while searching, `status stale root
+  count shown results folders truncated foldersScanned header sort`. Identifiers: `search.field` (the toolbar's text field), `search.scope` (segmented control),
+  `search.skip`, `search.indexed`, `search.summary`, `search.message`, `search.footer-note`, `search.search-mac`, `search-results` (the table), `status.search-hint`.
+  **Gotchas for tests:** a table header ignores the click that would only make an inactive e2e window key (click a row first); the field's clear button reports a
+  bogus frame (click at the field's right end); digit grouping follows the Mac's region (`5 000`), compare numbers without separators.
 
 ## Rules of the road (every feature)
 
