@@ -1725,6 +1725,45 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   change does not move the date, so T1's row must follow its own tag store; colours from `NSWorkspace.fileLabelColors`); FS1 adds a "Size" row of a higher `priority`
   (it replaces the folder's "Size  --"; an `@Observable` size store keeps it live) and the subtitle's size.
 
+#### Video and audio (P6)
+
+`Features/PreviewMedia` (renderer `preview.media`, score 18: below the image renderer's 20 and above text) plays video and audio inside the pane.
+Pure rules live in `SuperExplorerCore/PreviewMedia.swift` (`PreviewMediaKinds.kind(contentType:ext:)`, `PreviewMediaRules`, `PreviewMediaFormat`,
+`PreviewMediaSettings`), tested in `Tests/CoreTests/PreviewMediaTests.swift`. `.ts` is never a video here (TypeScript wins); a playlist is not media.
+
+- **The file is probed off the main thread** (`MediaProbe`, `@concurrent`: `AVURLAsset` `load(…)` for playable / protected / duration / tracks / metadata, an
+  `AVAssetImageGenerator` poster at `min(duration × 0.1, 1 s)` ≤ 640 pt, the cover from the tags through ImageIO ≤ 400 px). Nothing reads the whole file: a 3 GB
+  movie is probed and drawn like a small one (the e2e watches `features.preview-media.residentMB`). Results sit in `MediaFactsStore.shared` (`@Observable`, LRU 40,
+  keyed on url + mtime + size) and reach the SwiftUI info rows the way `TagReader` does. An unreadable / truncated / empty file, or one with no playable track, is
+  `.unplayable` ("This video can’t be played. It may be damaged or in a format macOS does not support."; "This audio …"); a file with protected content is
+  `.protected` ("copy-protected (DRM)"). The DRM branch is only unit-tested (no local fixture can be made).
+- **Video** is an `AVPlayerView` (inline controls, no fullscreen / sharing / PiP, `updatesNowPlayingInfoCenter = false`) under the poster; the poster is in
+  its `contentOverlayView` and goes when playback starts. **Do not put the `AVPlayerView` under Auto Layout inside the pane**: it reports a minimum width of about
+  320 pt and widens the whole renderer past the 268 pt the pane gives it (the pane's one width must never change, Q2.2). `StageView` places it by FRAME, aspect-fit,
+  in `layout()`. The audio bar is the same view at 52 pt height, in an `NSStackView` card (cover or placeholder, title / artist / album when the file has them).
+- **Nothing autoplays, nothing plays with the sound on by surprise.** Playback starts on the player's own button, View ▸ Play (`preview.media.play-pause`,
+  ⌘↩, titled Play / Pause, enabled while a media file is shown). **Space is Quick Look's** (Q1 `quicklook.space` fires only while the keyboard is in the file
+  list, as in Finder); once the player itself has the keyboard (a click on its button) AVKit makes Space play / pause. That is a deliberate split, not an
+  omission. Under e2e (`AppServices.shared.environment.isE2E`) the player is always muted with volume 0 (`MediaPlayback.silenced`).
+- **Sound on hover** (Hap E4.5, opt-in): View ▸ Sound on Hover (`preview.media.sound-on-hover`, checkable, OFF by default, settings namespace `preview-media` =
+  `{ "soundOnHover": Bool }`). With it on a video is silent until the pointer is over it (`PreviewMediaRules.isMuted(soundOnHover:hovering:silenced:)`, a
+  tracking area on the player) and the pane says "Sound on hover" under it; with it off sound follows the user's own volume. Audio files are never silenced by it.
+- **Playback stops when the audience goes** (`MediaPlayback` keeps a weak registry of live controllers): another selection (the pane replaces the renderer; its
+  `isolated deinit` pauses and releases the item), the pane put away (`MediaRootView.viewDidHide`), the view leaving its window, the window closing /
+  miniaturising / being ordered out or hidden behind another tab / occluded, the app hiding or terminating, the screens or the Mac going to sleep, and
+  Quick Look's panel becoming key. There is no background audio. A new file always starts paused at 0:00.
+- **Info rows** (`previewInfoRows`, orders 22 / 24 / 26 / 28): Duration (rounded to the whole second, `m:ss` / `h:mm:ss`), Dimensions (video, rotation applied),
+  Frame Rate (video), Codecs (H.264, HEVC, AAC, PCM …). A broken file gets none of them.
+- **Test seams.** `features.preview.rendererState` carries `phase` (`loading` / `ready` / `failed`), `presentation` (`video` / `audio` / `message`), `playing`,
+  `currentTime`, `muted`, `volume`, `wantsSound`, `soundOnHover`, `hovering`, `posterVisible`, `ended`, `message`, `hint`, `player` / `stage` sizes, `hasArtwork`,
+  `title` / `artist` / `album`, `duration`, `durationText`, `dimensions`, `codecs`. `features.preview-media` carries `playing` (players running across all windows),
+  `live` (controllers alive), `probing`, `residentMB`, `players`. With `SE_E2E`: commands `preview.media.test.hover-in` / `hover-out` (the pointer, which a
+  test cannot move over a window it is not in front of) and `preview.media.test.app-hide` (posts `NSApplication.willHideNotification`). On screen: the player's
+  controls are AVKit's (`AXCheckBox` "play"), the cover is an `AXImage` "Cover art", the tags and the message are plain static text.
+- **Fixtures** are generated in the test (`Tests/E2ETests/P6_MediaFixtures.swift`): an H.264 clip by `AVAssetWriter`, tones by `AVAudioFile` (AIFF / WAV), a tagged
+  M4A with a cover by `AVAssetExportSession`, a truncated copy, and a 3 GB movie made by appending a `free` box and sparse-truncating the file. Run with
+  `swift test --skip-build --filter P6_PreviewMediaTests`; the Core rules with `--filter PreviewMediaTests`. The Space test needs the display awake (`.needsAwakeDisplay`).
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and
