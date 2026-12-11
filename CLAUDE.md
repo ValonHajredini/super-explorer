@@ -690,7 +690,7 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
   refusal that may pass later (taken name, folder missing, Trash closed) puts the entry back where it was by "flipping" it (the registered inverse runs once without work), so the
   history is unchanged and the user is told in an `NSAlert` sheet ("Couldn’t undo the rename." + the reason). An undo / redo is journaled with `isReplay: true` — followers see it, undo ignores it.
   What an undo put back is selected in the active pane (as Finder does).
-- **Edit ▸ Undo / Redo are the standard Edit lines (`undo:` / `redo:`)**, answered by `BrowserWindow` (`Features/Undo/BrowserWindowController+Undo.swift`): the file history, unless a text
+- **Edit ▸ Undo / Redo are the standard Edit lines (`undo:` / `redo:`)**, answered by `BrowserWindow` — the `NSWindow` subclass every browser window is made from (`Features/Undo/BrowserWindowController+Undo.swift`; one line in `BrowserWindowController.init`): the file history, unless a text
   field / text view has the keyboard, then that text's own manager ("Undo Typing"), as in Finder. NSWindow's built-in `undo:` cannot be pointed at a shared manager (it caches the manager
   it makes when a content view asks before the delegate is set, and its validation ignores an `undoManager` override), so do not try `windowWillReturnUndoManager` again. Commands `edit.undo` / `edit.redo` exist for the palette.
 - **Follow moves — the seam.** `FollowMoves.shared.register("<id>", onMoves: { moves in … })` (a `[PathMove]`, `from` → `to`, for `.move` / `.rename` including the ones an undo

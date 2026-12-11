@@ -332,6 +332,37 @@ struct U1_UndoTests {
         }
     }
 
+    @Test("one history for every tab and window: a rename in one tab moves the other tab's pane, and ⌘Z in the other tab undoes it")
+    func followAndUndoAcrossTabs() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await app.key("cmd+t")
+            try await app.waitUntil("a second tab") { $0.focusedWindow?.tabs.count == 2 && $0.focusedWindow?.activeTab?.index == 1 }
+            try await app.doubleClick(identifier: Self.row(fx, "Alpha"))
+            try await app.waitUntil("tab 1 is inside Alpha") { $0.pane.path == fx.path("Alpha") }
+            try await app.key("cmd+shift+[")
+            try await app.waitUntil("tab 0 shows") { $0.focusedWindow?.activeTab?.index == 0 }
+
+            try await Self.select(app, fx, ["Alpha"])
+            try await Self.rename(app, to: "Alpha2", expecting: "Alpha2")
+            try await app.waitUntil("tab 1, which nobody is looking at, followed the folder") {
+                $0.focusedWindow?.tabs[1].activePane?.path == fx.path("Alpha2")
+            }
+            #expect(try await app.state().focusedWindow?.tabs[0].activePane?.path == fx.path, "tab 0 stays where it was")
+
+            // the other tab undoes it: the history is the app's, not the tab's
+            try await app.key("cmd+shift+]")
+            try await app.waitUntil("tab 1 shows") { $0.focusedWindow?.activeTab?.index == 1 }
+            let menu = try await Self.editMenu(app, undo: "Undo Rename", redo: "Redo")
+            #expect(menu.undo.enabled, "tab 1 offers the rename tab 0 did")
+            try await app.key("cmd+z")
+            try await app.waitUntil("tab 1 followed it back to Alpha") { $0.pane.path == fx.path("Alpha") && $0.pane.visibleNames == ["inside.txt"] }
+            #expect(Self.exists(fx.path("Alpha/inside.txt")) && !Self.exists(fx.path("Alpha2")))
+        }
+    }
+
     @Test("a pane inside a folder that is trashed goes to its parent")
     func paneLeavesTrashedFolder() async throws {
         let fx = try Fixture.make(Self.tree)

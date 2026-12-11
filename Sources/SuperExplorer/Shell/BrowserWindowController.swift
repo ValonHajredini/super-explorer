@@ -30,7 +30,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let context = WindowContext(model: model, registry: services.registry, services: services)
         self.context = context
 
-        let window = NSWindow(
+        let window = BrowserWindow(  // answers Edit ▸ Undo / Redo (U1, `Features/Undo`)
             contentRect: NSRect(origin: .zero, size: Metrics.windowSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)

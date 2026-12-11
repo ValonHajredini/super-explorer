@@ -6,6 +6,8 @@ import AppKit
 /// `NSWindow` implements `undo:` / `redo:` itself and asks its delegate for a manager; that cannot be bent to one shared manager (a
 /// window caches the manager it makes when something asks before its delegate is set — the content views do, while the window is
 /// built), so `BrowserWindow` answers the two actions and their validation itself.
+final class BrowserWindow: NSWindow {}
+
 extension BrowserWindow {
     @objc func undo(_ sender: Any?) {
         if let text = editingText { text.undoManager?.undo() } else { FileUndo.shared.undo() }
