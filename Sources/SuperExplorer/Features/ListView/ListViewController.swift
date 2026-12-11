@@ -225,25 +225,29 @@ extension ListViewController: RenameableContent {
     /// A row that is not in the table yet (the folder was only just created and the listing is still catching up) is waited for.
     func beginRename(_ url: URL) { beginRename(url, attemptsLeft: 40) }
 
+    /// The row that shows `url`. (Looked up in `entries` — the one thing every version of this list has — and only when a rename
+    /// starts or the list reloads under one, so a walk of the list is fine.)
+    private func renameRow(of url: URL) -> Int? {
+        let wanted = url.fileNormalized
+        return entries.firstIndex { $0.url == wanted }
+    }
+
     /// The text field of `url`'s name cell, if the row exists.
     fileprivate func nameField(for url: URL) -> NSTextField? {
-        guard let row = rowByURL[url.fileNormalized], row < entries.count else { return nil }
-        let nameColumn = table.column(withIdentifier: Column.name)
+        guard let row = renameRow(of: url) else { return nil }
+        let nameColumn = table.column(withIdentifier: NSUserInterfaceItemIdentifier("name"))  // the name column's id, whoever makes the columns
         guard nameColumn >= 0 else { return nil }
         return (table.view(atColumn: nameColumn, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField
     }
 
     private func beginRename(_ url: URL, attemptsLeft: Int) {
-        guard let row = rowByURL[url.fileNormalized], row < entries.count else {
+        guard let row = renameRow(of: url) else {
             guard attemptsLeft > 0 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
             return
         }
         table.scrollRowToVisible(row)
-        let nameColumn = table.column(withIdentifier: Column.name)
-        guard nameColumn >= 0, let cell = table.view(atColumn: nameColumn, row: row, makeIfNecessary: true) as? NSTableCellView,
-            let field = cell.textField
-        else { return }
+        guard let field = nameField(for: url) else { return }
         InlineRename.begin(field: field, entry: entries[row], restoreFocus: table, context: context)
     }
 }

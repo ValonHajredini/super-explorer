@@ -410,8 +410,8 @@ struct F1_FileOpsTests {
             try await app.type("data.csv")
             try await app.key("return")
             // data.csv + .pdf kept → "data.csv" changes the extension .pdf → .csv: that question comes first
-            try await app.waitUntil("the extension question") { $0.feature("fileops")["alert"]["buttons"].strings == ["Use .csv", "Keep .pdf"] }
-            try await app.command("fileops.alert.button-1")  // Use .csv
+            try await app.waitUntil("the extension question") { $0.feature("fileops")["alert"]["buttons"].strings == ["Keep .pdf", "Use .csv"] }
+            try await app.command("fileops.alert.button-2")  // Use .csv
             try await app.waitUntil("then the name is taken") { $0.feature("fileops")["alert"]["title"].string == "The name “data.csv” is already taken." }
             try await app.command("fileops.alert.button-1")
             try await app.waitUntil("field is back") { $0.feature("fileops")["rename"]["text"].string == "data.csv" }
@@ -428,8 +428,9 @@ struct F1_FileOpsTests {
             try await app.waitUntil("the question") {
                 $0.feature("fileops")["alert"]["title"].string == "Are you sure you want to change the extension from “.pdf” to “.txt”?"
             }
-            #expect(try await Self.fileops(app)["alert"]["buttons"].strings == ["Use .txt", "Keep .pdf"])
-            try await app.command("fileops.alert.button-2")  // Keep .pdf
+            // Finder's default button is Keep: a second Return never changes the extension by accident
+            #expect(try await Self.fileops(app)["alert"]["buttons"].strings == ["Keep .pdf", "Use .txt"])
+            try await app.command("fileops.alert.button-1")  // Keep .pdf
             try await app.waitUntil("renamed, extension kept") { $0.pane.visibleNames.contains("summary.pdf") }
             #expect(!Self.exists(fx.path("summary.txt")))
 
@@ -439,8 +440,8 @@ struct F1_FileOpsTests {
             try await app.key("cmd+a")
             try await app.type("summary.txt")
             try await app.key("return")
-            try await app.waitUntil("the question") { $0.feature("fileops")["alert"]["buttons"].strings == ["Use .txt", "Keep .pdf"] }
-            try await app.command("fileops.alert.button-1")
+            try await app.waitUntil("the question") { $0.feature("fileops")["alert"]["buttons"].strings == ["Keep .pdf", "Use .txt"] }
+            try await app.command("fileops.alert.button-2")
             try await app.waitUntil("renamed to .txt") { $0.pane.visibleNames.contains("summary.txt") }
             #expect(Self.exists(fx.path("summary.txt")))
         }
@@ -453,9 +454,16 @@ struct F1_FileOpsTests {
         defer { fx.delete(); t.trash.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
             func nameSpot(_ name: String) async throws -> (x: Double, y: Double) {
-                let els = try await app.elements()
-                let label = try #require(els.subtree(of: Self.row(fx, name)).first { $0.role == "AXStaticText" && $0.text == name })
-                return (label.frame.minX + 10, label.frame.midY)
+                // the row may not be drawn yet right after the launch (a busy machine): wait for its label, never read once
+                let deadline = Date().addingTimeInterval(10)
+                while true {
+                    let els = try await app.elements()
+                    if let label = els.subtree(of: Self.row(fx, name)).first(where: { $0.role == "AXStaticText" && $0.text == name }) {
+                        return (label.frame.minX + 10, label.frame.midY)
+                    }
+                    try #require(Date() < deadline, "the name label of \(name) never showed")
+                    try await Task.sleep(for: .milliseconds(50))
+                }
             }
             // a first click only selects, however long we wait
             var spot = try await nameSpot("report.pdf")
@@ -504,6 +512,107 @@ struct F1_FileOpsTests {
             #expect(entry["op"].string == "trash")
             #expect(Set(entry["items"].array.map { $0["to"].string ?? "" }) == [t.trash.path("report.pdf"), t.trash.path("Alpha")], "the journal knows where the Trash put each item (undo needs it)")
             #expect(try await app.state().pane.selectedNames.isEmpty)
+        }
+    }
+
+    @Test("a name that begins with a dot asks first (it hides the item); Cancel gives the field back")
+    func aDotInFrontAsks() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        // what a copy that is running right now has in the folder: never listed, hidden files or not
+        try FileManager.default.createDirectory(atPath: fx.path(".se-copy-\(UUID().uuidString)-abcd1234"), withIntermediateDirectories: false)
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["notes.md"])
+            try await app.key("return")
+            try await app.waitUntil("renaming") { !$0.feature("fileops")["rename"].isNull }
+            try await app.key("cmd+a")
+            try await app.type(".notes.md")
+            try await app.key("return")
+            try await app.waitUntil("the question") {
+                $0.feature("fileops")["alert"]["title"].string == "Are you sure you want to use a name that begins with a dot “.”?"
+            }
+            let alert = try await Self.fileops(app)["alert"]
+            #expect(alert["buttons"].strings == ["Use Dot", "Cancel"])
+            #expect(alert["detail"].string == "“.notes.md” will be hidden. To see hidden items, choose View > Show Hidden Files.")
+            #expect(Self.exists(fx.path("notes.md")), "nothing is renamed before the answer")
+            try await app.command("fileops.alert.button-2")  // Cancel
+            try await app.waitUntil("the field is back with the typed name") { $0.feature("fileops")["rename"]["text"].string == ".notes.md" }
+            try await app.key("return")
+            try await app.waitUntil("asked again") { !$0.feature("fileops")["alert"].isNull }
+            try await app.command("fileops.alert.button-1")  // Use Dot
+            try await app.waitUntil("renamed, and out of the list") { !$0.pane.visibleNames.contains("notes.md") && Self.exists(fx.path(".notes.md")) }
+            #expect(!Self.exists(fx.path("notes.md")))
+
+            // with hidden files shown the item stays in sight: no question
+            try await app.key("cmd+shift+.")
+            try await app.waitUntil("hidden files show") { $0.pane.visibleNames.contains(".notes.md") }
+            #expect(try await app.state().pane.visibleNames.allSatisfy { !$0.hasPrefix(".se-copy-") }, "a copy's working folder is never listed")
+            try await Self.select(app, fx, ["data.csv"])
+            try await app.key("return")
+            try await app.waitUntil("renaming") { !$0.feature("fileops")["rename"].isNull }
+            try await app.key("cmd+a")
+            try await app.type(".data.csv")
+            try await app.key("return")
+            try await app.waitUntil("renamed at once") { $0.pane.visibleNames.contains(".data.csv") }
+            #expect(try await Self.fileops(app)["alert"].isNull)
+        }
+    }
+
+    // MARK: many files
+
+    @Test("copying 10,000 files never blocks the window, and all of them arrive")
+    func tenThousandFiles() async throws {
+        let fx = try Fixture.make(["dest": .folder])
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        let big = fx.path("big")
+        try FileManager.default.createDirectory(atPath: big, withIntermediateDirectories: true)
+        for i in 0..<10_000 { FileManager.default.createFile(atPath: "\(big)/file-\(String(format: "%05d", i)).txt", contents: Data("\(i)".utf8)) }
+        try await SuperExplorerApp.withApp(startPath: big, env: t.env) { app in
+            try await app.waitUntil(timeout: 20, "the big folder lists") { $0.pane.loadState == "loaded" && $0.pane.visibleNames.count == 10_000 }
+            try await app.click(identifier: "entry:\(big)/file-00000.txt")
+            try await app.menu(["Edit", "Select All"])
+            try await app.waitUntil(timeout: 20, "all selected") { $0.pane.selection.count == 10_000 }
+            var asked = Date()
+            try await app.key("cmd+c")
+            let copyTook = Date().timeIntervalSince(asked)
+            try await app.key("cmd+up")
+            try await app.waitUntil("up") { $0.pane.path == fx.path }
+            try await app.doubleClick(identifier: Self.row(fx, "dest"))
+            try await app.waitUntil("dest is open") { $0.pane.path == fx.path("dest") }
+
+            let started = Date()
+            try await app.key("cmd+v")
+            let pasteTook = Date().timeIntervalSince(started)
+            // while the copy runs the window must keep answering: the driver answers on the main thread, so a round trip IS how
+            // long the main thread was busy. (`tokens` is the cheapest question; `state` itself lists 10,000 names.)
+            var slowest = 0.0
+            var slowestState = 0.0
+            var arrived = 0
+            var round = 0
+            while arrived < 10_000 {
+                asked = Date()
+                _ = try await app.tokens()
+                slowest = max(slowest, Date().timeIntervalSince(asked))
+                if round % 10 == 0 {
+                    asked = Date()
+                    arrived = try await app.state().pane.visibleNames.count
+                    slowestState = max(slowestState, Date().timeIntervalSince(asked))
+                }
+                round += 1
+                #expect(Date().timeIntervalSince(started) < 120, "the copy takes too long (\(arrived) arrived)")
+                if Date().timeIntervalSince(started) >= 120 { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let elapsed = Date().timeIntervalSince(started)
+            print("F1 10,000 files: pasted in \(String(format: "%.1f", elapsed)) s, slowest answer of the window \(String(format: "%.2f", slowest)) s (state: \(String(format: "%.2f", slowestState)) s); ⌘C took \(String(format: "%.2f", copyTook)) s, ⌘V \(String(format: "%.2f", pasteTook)) s")
+            #expect(copyTook < 2 && pasteTook < 2, "⌘C / ⌘V held the window for \(copyTook) s / \(pasteTook) s")
+            #expect(slowest < 2, "the window did not answer for \(slowest) s while copying")
+            let names = try FileManager.default.contentsOfDirectory(atPath: fx.path("dest"))
+            #expect(names.count == 10_000 && names.allSatisfy { $0.hasPrefix("file-") }, "all arrived, no working folder left: \(names.count)")
+            #expect(try String(contentsOfFile: fx.path("dest/file-09999.txt"), encoding: .utf8) == "9999")
+            try await app.waitUntil(timeout: 20, "the copies are selected") { $0.pane.selection.count == 10_000 }
         }
     }
 

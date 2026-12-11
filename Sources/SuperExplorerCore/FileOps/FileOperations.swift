@@ -62,11 +62,19 @@ public struct FileOperations: Sendable {
     public var trasher: Trasher
     /// Folders that must never go to the Trash, and neither may anything holding one of them (the home folder).
     public var protectedFolders: [URL]
+    /// Where copies in progress are written down, so a run that died half-way is cleaned up after at the next launch
+    /// (`StagingLedger`); `nil` = not written down (tests).
+    public var ledger: StagingLedger?
 
-    public init(trasher: Trasher = .system, protectedFolders: [URL] = []) {
+    public init(trasher: Trasher = .system, protectedFolders: [URL] = [], ledger: StagingLedger? = nil) {
         self.trasher = trasher
         self.protectedFolders = protectedFolders
+        self.ledger = ledger
     }
+
+    /// The id of a new copy operation that will make working folders in `folders` (written down in the ledger until `endStaging`).
+    private func beginStaging(in folders: [URL]) -> String { ledger?.begin(in: folders) ?? UUID().uuidString }
+    private func endStaging(_ operation: String) { ledger?.end(operation) }
 
     // MARK: paste
 
@@ -79,6 +87,8 @@ public struct FileOperations: Sendable {
             for source in Self.unique(sources) { result.failures.append(FileOpFailure(url: source, reason: reason)) }
             return result
         }
+        let operation = beginStaging(in: [destination])
+        defer { endStaging(operation) }
         for source in Self.unique(sources) {
             guard let info = FileSystem.linkInfo(source) else {
                 result.failures.append(FileOpFailure(url: source, reason: .notFound))
@@ -94,14 +104,14 @@ public struct FileOperations: Sendable {
             do {
                 switch mode {
                 case .copy:
-                    let landed = try copyBesideAndLand(source, into: destination, nameAt: nameAt)
+                    let landed = try copyBesideAndLand(source, into: destination, nameAt: nameAt, operation: operation)
                     result.copied.append(JournalItem(from: source, to: landed))
                 case .move:
                     if let parent = FileSystem.info(source.deletingLastPathComponent()), FileSystem.sameNode(parent, destInfo) {
                         result.skipped.append(source)  // it is already there
                         continue
                     }
-                    try move(source, into: destination, nameAt: nameAt, result: &result)
+                    try move(source, into: destination, nameAt: nameAt, operation: operation, result: &result)
                 }
             } catch {
                 result.failures.append(FileOpFailure(url: source, error: error))
@@ -112,7 +122,7 @@ public struct FileOperations: Sendable {
 
     /// A move: a rename onto the first free name; across disks (`EXDEV`) a copy, a check that the copy is complete, then the
     /// original is removed — any doubt keeps it.
-    private func move(_ source: URL, into destination: URL, nameAt: (Int) -> String, result: inout PasteResult) throws {
+    private func move(_ source: URL, into destination: URL, nameAt: (Int) -> String, operation: String, result: inout PasteResult) throws {
         do {
             let landed = try land(source, in: destination, nameAt: nameAt)
             result.moved.append(JournalItem(from: source, to: landed))
@@ -120,7 +130,7 @@ public struct FileOperations: Sendable {
         } catch let error as POSIXError where error.code == .EXDEV {
             // another disk: fall through to copy + delete
         }
-        let landed = try copyBesideAndLand(source, into: destination, nameAt: nameAt)
+        let landed = try copyBesideAndLand(source, into: destination, nameAt: nameAt, operation: operation)
         result.copied.append(JournalItem(from: source, to: landed))
         guard Self.isCompleteCopy(source, landed) else {
             result.failures.append(FileOpFailure(url: source, reason: .changedWhileCopying))
@@ -141,6 +151,8 @@ public struct FileOperations: Sendable {
     /// Copy each item next to itself as `name copy`, `name copy 2`, … (folders and packages too).
     public func duplicate(_ sources: [URL]) -> OperationResult {
         var result = OperationResult()
+        let operation = beginStaging(in: Self.unique(sources).map { $0.deletingLastPathComponent() })
+        defer { endStaging(operation) }
         for source in Self.unique(sources) {
             guard let info = FileSystem.linkInfo(source) else {
                 result.failures.append(FileOpFailure(url: source, reason: .notFound))
@@ -151,7 +163,7 @@ public struct FileOperations: Sendable {
             do {
                 let landed = try copyBesideAndLand(
                     source, into: source.deletingLastPathComponent(),
-                    nameAt: { FileNaming.copyName(name, isDirectory: isDir, n: $0) })
+                    nameAt: { FileNaming.copyName(name, isDirectory: isDir, n: $0) }, operation: operation)
                 result.items.append(JournalItem(from: source, to: landed))
             } catch {
                 result.failures.append(FileOpFailure(url: source, error: error))
@@ -255,9 +267,10 @@ public struct FileOperations: Sendable {
 
     /// Copy `source` into a private hidden folder inside `destination`, then rename the finished copy onto the first free name.
     /// Why not copy straight to the name: a name taken a moment before could be overwritten, and a half-written item would
-    /// show in the folder. The private folder is on the destination's volume, so the final rename is atomic.
-    private func copyBesideAndLand(_ source: URL, into destination: URL, nameAt: (Int) -> String) throws -> URL {
-        let holder = destination.appendingPathComponent(".se-copy-\(UUID().uuidString)", isDirectory: true)
+    /// show in the folder. The private folder is on the destination's volume, so the final rename is atomic. It is removed
+    /// whatever happens; if the app dies first, the `StagingLedger` knows of it and the next launch removes it.
+    private func copyBesideAndLand(_ source: URL, into destination: URL, nameAt: (Int) -> String, operation: String) throws -> URL {
+        let holder = destination.appendingPathComponent(StagingLedger.holderName(operation: operation), isDirectory: true)
         try FileSystem.makeDirectoryExclusively(holder)
         defer { Self.removeTree(holder) }
         let finished = holder.appendingPathComponent(source.lastPathComponent)
@@ -269,7 +282,22 @@ public struct FileOperations: Sendable {
             // (`uchg`, Finder's "Locked"), a read-only folder, an ACL that denies delete. Lift the first two for the moment of
             // the rename; for anything else copy straight to the name (a copy never replaces: it fails with `EEXIST`).
             if let landed = try? landLifting(finished, in: destination, nameAt: nameAt) { return landed }
-            return try FileSystem.claimName(in: destination, nameAt: nameAt, create: { try copy(source, $0) })
+            return try FileSystem.claimName(in: destination, nameAt: nameAt, create: { try copyStraight(source, to: $0) })
+        }
+    }
+
+    /// Copy `source` straight to the name `target` — only for the copy that cannot be renamed out of the working folder. A taken
+    /// name is `EEXIST` (so the caller tries the next number, like every other copy), and a copy that fails half-way takes its
+    /// own half-made item away again: nothing half-written keeps the final name.
+    private func copyStraight(_ source: URL, to target: URL) throws {
+        if FileSystem.exists(target) { throw FileSystem.posixError(EEXIST) }
+        do {
+            try copy(source, target)
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            throw FileSystem.posixError(EEXIST)  // taken in the moment between the look and the copy: not ours, left alone
+        } catch {
+            Self.removeTree(target)
+            throw error
         }
     }
 

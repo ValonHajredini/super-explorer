@@ -102,6 +102,14 @@ struct FileNamingTests {
         #expect(FileNaming.extensionChange(from: ".env", to: "env", isFolder: false) == nil)
     }
 
+    @Test func aDotInFrontAsksBecauseItHidesTheItem() {
+        #expect(FileNaming.hidingName(from: "notes.md", to: ".notes.md", showsHidden: false)?.detail == "“.notes.md” will be hidden. To see hidden items, choose View > Show Hidden Files.")
+        #expect(FileNaming.hidingName(from: "notes.md", to: ".notes.md", showsHidden: true) == nil, "it stays in sight: nothing to ask")
+        #expect(FileNaming.hidingName(from: ".env", to: ".env.local", showsHidden: false) == nil, "it was a dot-file already")
+        #expect(FileNaming.hidingName(from: "notes.md", to: "notes.v2.md", showsHidden: false) == nil)
+        #expect(FileNaming.problem(with: ".gitignore") == nil, "a dot-file is a legal name")
+    }
+
     @Test func keepingTheOldExtension() {
         #expect(FileNaming.keepingExtension(of: "notes.txt", in: "ideas.md") == "ideas.txt")
         #expect(FileNaming.keepingExtension(of: "notes.txt", in: "ideas") == "ideas.txt")

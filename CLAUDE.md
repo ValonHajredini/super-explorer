@@ -132,13 +132,9 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_E2E=1` | test mode: the driver starts, the app is an `.accessory` (no Dock icon, no focus stealing), reports itself active, accessibility is switched on, and **no window state is saved or restored** (a test starts from `SE_START_PATH`) |
 | `SE_RESTORE=1` | **only with `SE_E2E=1`**: window restoration and frame autosave stay on (a relaunch test; the app is then a regular one, still never activated). A normal launch always restores |
 | `SE_WATCH_START_DELAY_MS` | **only with `SE_E2E=1`**: a newly watched folder's FSEvents stream starts this many ms late, so a test can make the "blind until live" gap deterministic |
-<<<<<<< HEAD
-| `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
-=======
 | `SE_TRASH_DIR` | **only with `SE_E2E=1`**: "Move to Trash" moves items into this folder instead of the real Trash (default under e2e: `<SE_USER_DATA>/Trash`), so a test never touches the developer's Trash |
-| `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
-| `SE_E2E_SOCKET` | path of the Unix socket the driver listens on (E2EKit makes `/private/tmp/se-e2e-run-<id>.sock`) |
->>>>>>> b1e578a (feat(fileops): copy, cut, paste, duplicate, rename in place, new folder / file and trash like Finder [F1])
+| `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
+| `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
@@ -222,12 +218,8 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `entryFilters` | `{ id, order, filter: (PaneState) -> (([FileEntry]) -> [FileEntry])? }` | narrows what list views show (groups hide the folders they hold); `nil` = no filter. Applied in `PaneEntries`, before the sort |
 | `previewRenderers` | `{ id, order, match: (FileEntry) -> Int, make: (FileEntry) -> NSViewController }` | preview pane for a single selection; highest score wins, 0 = no. **Declared, not rendered yet** — the preview-pane story adds the pane that reads it; until then registering one has no visible effect |
 | `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run }` | the native context menu (`ContextMenuBuilder`, delegated at the list). Same `group` = adjacent, groups separated by a divider. Group numbers (Finder-like, short): `open` 1–5 · `new` 10 (background menu only) · `file` 20–24 (Get Info, Rename, Duplicate, Compress, Share…) · `clipboard` 30–34 · `extras` 40–44 · `tags` 60 · `trash` 90 (always last). Put an item in the group it belongs to rather than inventing one |
-<<<<<<< HEAD
-| `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ and Return both mean Open; they are not menu lines). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command |
-| `settingsPanes` | `SettingsPaneContribution { id, order, title, symbol, view: () -> AnyView }` | one tab of the Settings window (App menu ▸ Settings…, ⌘,); with none registered the window says there is nothing to set up. A feature with preferences adds its own tab |
-=======
 | `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ means Open and, since F1, Return means Rename — the first enabled command in `order` wins, and `file.rename` has `order: 50`; neither is a menu line). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command |
->>>>>>> b1e578a (feat(fileops): copy, cut, paste, duplicate, rename in place, new folder / file and trash like Finder [F1])
+| `settingsPanes` | `SettingsPaneContribution { id, order, title, symbol, view: () -> AnyView }` | one tab of the Settings window (App menu ▸ Settings…, ⌘,); with none registered the window says there is nothing to set up. A feature with preferences adds its own tab |
 | `overlays` | `{ id, order, make: (WindowContext) -> NSViewController }` | sheets / modals / Quick Look over the window; each manages its own visibility |
 | `testState` | `{ id, order, provide: () -> Any }` | what the feature adds to the driver's `state` answer under `features.<id>` (JSON-compatible values only). Give every feature with visible state one, so its e2e asserts on state, not only on pixels |
 
@@ -251,8 +243,8 @@ text field is edited): Return in an alert, a sheet, Settings or an open panel be
 Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go.forward` ⌘], `go.enclosing` ⌘↑,
 `file.open` ⌘O (+ ⌘↓; its Return / Enter fallbacks are shadowed by `file.rename` while anything is selected), `go.home` ⇧⌘H, `go.desktop` ⇧⌘D, `go.documents` ⇧⌘O, `go.downloads` ⌥⌘L,
 `go.applications` ⇧⌘A, `view.toggle-hidden` ⇧⌘. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
-(**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `file.copy` / `file.cut` / `file.paste` (reached
-through the Edit menu's standard items, see below) and `file.move-here` ⌥⌘V. (`state.app.commands` lists every registered id).
+(**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
+through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. (`state.app.commands` lists every registered id).
 
 ### The context objects
 
@@ -327,8 +319,11 @@ thousands of entries must stay windowed — never build a view per entry.
 (`paste` copy / move, `duplicate`, `newFolder`, `newFile`, `rename`, `trash` — blocking functions that return **values**, never throw at the caller),
 `CopyEngine`, `FileOpFailure` + `FileOpMessages` (failures in plain words), `ClipboardPlan` (cut → move, Finder-compatible).
 **Never overwrites, by construction**: a name is taken by an atomic system call (`renamex_np(RENAME_EXCL)`, `mkdir`, `open(O_EXCL)` → `EEXIST` → next
-number), a copy is made under a hidden `.se-copy-<uuid>` folder inside the destination and renamed onto the first free name (so nothing half-written
-shows). The app side runs them OFF the main thread (`FileOpsRunner`), records the result in the journal, selects the new items (Finder does) and shows
+number), a copy is made under a hidden `.se-copy-<operation id>-…` folder inside the destination and renamed onto the first free name (so nothing half-written
+shows; an `entryFilters` contribution keeps that folder out of every list, hidden files shown or not). The working folder is removed whatever happens; if the app
+dies first, the `StagingLedger` (`<userData>/staging.json`: one entry per operation, written before the first working folder exists) knows of it and the next launch
+removes exactly that folder (`sweepLeftovers`, off the main thread; never another live process's). A move across disks is copy → `isCompleteCopy` → delete; any doubt
+keeps the original. The app side runs them OFF the main thread (`FileOpsRunner`), records the result in the journal, selects the new items (Finder does) and shows
 failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” here because a folder can’t contain itself." / "“a.txt” couldn’t be moved to the Trash." + why).
 
 - **Copies keep everything Finder keeps — measured (2026-12), not assumed.** `FileManager.copyItem` on this macOS is `copyfile(3)` with `COPYFILE_ALL`: it keeps
@@ -348,20 +343,19 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
   a ⌘C in another app in between turns that ⌘V into a plain copy and clears the mark. ⌥⌘V (Edit ▸ Move Item Here) moves what ⌘C copied. After a move the stale URLs
   leave the pasteboard. **Dimming seam:** a row / tile asks `ClipboardState.shared.isCut(url)` and repaints on `ClipboardState.cutMarksDidChange` (`EntryRowView` does; the
   icon view's tiles use `ClipboardState.cutAlpha` the same way).
-- **Responder-chain Edit actions.** The Edit menu keeps its standard `copy:` `cut:` `paste:`; a text field being edited takes them itself, otherwise they travel to
-  `BrowserWindowController` (`copy(_:)` …), which runs the command with the same meaning and dims the menu item with that command's `when`
-  (`validateMenuItem`, `responderCommands`). A feature that adds another standard action (select all, delete…) adds its selector there. The driver's menu validation
-  asks the controller too (`E2EDriver.responderValidates`).
+- **Edit ▸ Cut / Copy / Paste** are the foundation's responder-chain seam (`Shell/BrowserWindowController+EditCommands.swift`, see "Contribution points"): the
+  clipboard feature only registers `edit.cut` / `edit.copy` / `edit.paste`, and their `when` dims the menu lines.
 - **Rename in place — the seam `PaneViewController.beginRename(_ url:)`**: it hands the request to the pane's view if it conforms to `RenameableContent`
   (`Features/FileOps/RenameSeam.swift`; `ListViewController` does, the icon / column views add the same). A view only gives `InlineRename.begin(field:entry:restoreFocus:context:)`
   the text field that shows the name; the rest is shared: the field turns into an editable one with the name WITHOUT its extension selected (`FileNaming.baseNameLength`),
   Return commits, Esc cancels, a click elsewhere commits, then `FileOpsRunner.finishRename` applies Finder's rules — an empty name puts the old one back, `/` or `:` are
-  refused with a sheet and the field comes back with what was typed, a changed / dropped extension asks "Are you sure you want to change the extension…?" (Use / Keep), a
+  refused with a sheet and the field comes back with what was typed, a changed / dropped extension asks "Are you sure you want to change the extension…?" ("Keep .pdf" is the default button, as in Finder, "Use .txt" the other),
+  a name that begins with a dot asks first when hidden files are not shown (the item would vanish; Finder refuses such a name, we ask: "Use Dot" / "Cancel"), a
   taken name says so. Triggers: Return / Enter and File ▸ Rename (`file.rename`), the slow click (`SlowClickRename`: one local event monitor; a view gives the name's
   hit-test through `EntryNameHitTesting`, the decision is `RenameArming` in Core), ⇧⌘N / ⌥⌘N (the new item is selected, then renamed). `WindowContext.beginRename(url, in:)`
   starts one from anywhere.
 - **Trash**: `FileManager.trashItem(at:resultingItemURL:)` (the resulting URL goes in the journal), never the home folder, a volume or the startup disk; Finder's
-  "move to trash" sound unless System Settings turns interface sounds off (`TrashSound`). Under e2e `SE_TRASH_DIR` replaces the real Trash (`Trasher.folder`).
+  "move to trash" sound as an `AudioServices` system sound, which macOS itself silences when System Settings turns interface sounds off (`TrashSound` reads no preference). Under e2e `SE_TRASH_DIR` replaces the real Trash (`Trasher.folder`).
 - **Driver seams** (`features.fileops`, `features.clipboard` in `state`): `journal`, `alerts` (everything said), `alert` (the sheet that is up: title, detail, buttons — the
   driver cannot click a sheet, so the commands `fileops.alert.button-1…3` press its buttons), `rename` (path, the field's text and selection), `contextMenu` (what the
   right-click menu holds for the active pane — the real one is modal), `trashSounds`, `dimmed` (rows drawn faded), `cut`, `pasteboard`.

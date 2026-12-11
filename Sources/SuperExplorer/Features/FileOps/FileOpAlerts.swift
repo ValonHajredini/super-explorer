@@ -23,10 +23,11 @@ final class FileOpAlerts {
     private(set) var history: [(title: String, detail: String)] = []
 
     /// Show `title` / `detail` as a sheet on `window` with `buttons` (the first is the default; the last answers Esc when there
-    /// are two or more). `completion` gets the index of the pressed button.
+    /// are two or more, unless `escapeIsLast` is false — a question whose two answers both do something has no Esc). `completion`
+    /// gets the index of the pressed button.
     func show(
-        title: String, detail: String = "", buttons: [String] = ["OK"], style: NSAlert.Style = .warning, on window: NSWindow?,
-        completion: @escaping (Int) -> Void = { _ in }
+        title: String, detail: String = "", buttons: [String] = ["OK"], escapeIsLast: Bool = true, style: NSAlert.Style = .warning,
+        on window: NSWindow?, completion: @escaping (Int) -> Void = { _ in }
     ) {
         guard let window else {
             completion(0)
@@ -38,7 +39,7 @@ final class FileOpAlerts {
         alert.informativeText = detail
         for (i, button) in buttons.enumerated() {
             let b = alert.addButton(withTitle: button)
-            if i == buttons.count - 1, buttons.count > 1 { b.keyEquivalent = "\u{1B}" }
+            if escapeIsLast, i == buttons.count - 1, buttons.count > 1 { b.keyEquivalent = "\u{1B}" }
         }
         let item = Shown(title: title, detail: detail, buttons: buttons, alert: alert, window: window)
         shown.append(item)

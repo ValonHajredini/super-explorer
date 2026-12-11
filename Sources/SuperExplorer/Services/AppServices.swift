@@ -23,9 +23,12 @@ final class AppServices {
         settings = SettingsStore(userData: env.userData)
         directories = DirectoryStore(watchStartDelayMilliseconds: env.watchStartDelayMilliseconds)
         opener = OpenService(recordOnly: env.isE2E)
+        // copies in progress are written down, so what a run that died left in the user's folders goes at the next launch
+        let ledger = StagingLedger(file: env.userData.appendingPathComponent("staging.json"))
         fileOperations = FileOperations(
             trasher: env.trashDirectory.map(Trasher.folder) ?? .system,
-            protectedFolders: [env.home, FileManager.default.homeDirectoryForCurrentUser.fileNormalized])
+            protectedFolders: [env.home, FileManager.default.homeDirectoryForCurrentUser.fileNormalized], ledger: ledger)
+        Task.detached(priority: .utility) { ledger.sweepLeftovers() }
     }
 }
 

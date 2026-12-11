@@ -62,6 +62,14 @@ final class FileOpsFeature: Feature {
 
         SlowClickRename.shared.install()
 
+        // the hidden working folder of a copy in progress (`.se-copy-…`) is never listed, not even with hidden files shown:
+        // it would flash in and out of the list with every paste
+        app.entryFilters.add(
+            EntryFilterContribution(id: "fileops.working-folders", order: 5) { pane in
+                guard pane.showHidden else { return nil }  // a dot-file: not shown anyway
+                return { entries in entries.filter { !($0.isDirectoryOnDisk && StagingLedger.isHolderName($0.name)) } }
+            })
+
         app.testState.add(
             TestStateContribution(id: "fileops") {
                 var state: [String: Any] = [

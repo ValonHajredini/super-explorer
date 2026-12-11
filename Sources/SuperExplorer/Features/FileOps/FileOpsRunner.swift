@@ -94,16 +94,36 @@ enum FileOpsRunner {
             }
             return
         }
-        if let change = FileNaming.extensionChange(from: old, to: name, isFolder: isFolder) {
+        // a dot in front hides the item: ask before it vanishes from the list (Cancel gives the field back)
+        if let hiding = FileNaming.hidingName(from: old, to: name, showsHidden: ctx.pane.showHidden) {
             FileOpAlerts.shared.show(
-                title: change.question, detail: change.detail, buttons: [change.useTitle, change.keepTitle], style: .informational,
-                on: ctx.window.window
+                title: hiding.question, detail: hiding.detail, buttons: [hiding.useTitle, hiding.cancelTitle], on: ctx.window.window
             ) { button in
                 if button == 0 {
-                    performRename(url, to: name, ctx: ctx)
+                    askAboutExtensionThenRename(url, to: name, isFolder: isFolder, ctx: ctx)
                 } else {
+                    retryRename(url, typed: name, ctx: ctx)
+                }
+            }
+            return
+        }
+        askAboutExtensionThenRename(url, to: name, isFolder: isFolder, ctx: ctx)
+    }
+
+    /// Finder's question before a rename changes or drops the extension, then the rename. As in Finder, "Keep .pdf" is the
+    /// default button (Return never changes what a file opens with by accident) and "Use .txt" the other one.
+    private static func askAboutExtensionThenRename(_ url: URL, to name: String, isFolder: Bool, ctx: CommandContext) {
+        let old = url.lastPathComponent
+        if let change = FileNaming.extensionChange(from: old, to: name, isFolder: isFolder) {
+            FileOpAlerts.shared.show(
+                title: change.question, detail: change.detail, buttons: [change.keepTitle, change.useTitle], escapeIsLast: false,
+                style: .informational, on: ctx.window.window
+            ) { button in
+                if button == 0 {
                     let kept = FileNaming.keepingExtension(of: old, in: name)
                     if kept != old { performRename(url, to: kept, ctx: ctx) }
+                } else {
+                    performRename(url, to: name, ctx: ctx)
                 }
             }
             return

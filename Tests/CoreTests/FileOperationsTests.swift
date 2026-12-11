@@ -23,6 +23,7 @@ final class Sandbox {
     }
 
     func url(_ relative: String) -> URL { root.appendingPathComponent(relative).fileNormalized }
+    @discardableResult
     func folder(_ relative: String) throws -> URL {
         try FileManager.default.createDirectory(at: url(relative), withIntermediateDirectories: true)
         return url(relative)

@@ -117,6 +117,27 @@ public enum FileNaming {
         return nil
     }
 
+    // MARK: the "this name hides the item" question
+
+    /// A rename that puts a dot in front of a name hides the item (a dot-file). Finder refuses such a name outright; a file
+    /// explorer for people who do want a `.env` asks instead — but only where the item would vanish from the list.
+    public struct HidingName: Sendable, Equatable {
+        public let name: String
+        public var question: String { "Are you sure you want to use a name that begins with a dot “.”?" }
+        public var detail: String {
+            "“\(name)” will be hidden. To see hidden items, choose View > Show Hidden Files."
+        }
+        public var useTitle: String { "Use Dot" }
+        public var cancelTitle: String { "Cancel" }
+    }
+
+    /// `nil` unless the rename turns a visible name into a dot-file while hidden items are not shown (then the item would
+    /// seem to disappear).
+    public static func hidingName(from old: String, to new: String, showsHidden: Bool) -> HidingName? {
+        guard !showsHidden, new.hasPrefix("."), !old.hasPrefix(".") else { return nil }
+        return HidingName(name: new)
+    }
+
     // MARK: the "change the extension?" question
 
     /// Finder asks before a rename changes or drops a file's extension (the file may open in another app).

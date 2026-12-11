@@ -12,11 +12,11 @@ final class ClipboardFeature: Feature {
 
         // no `menu` / `keys`: the standard Edit-menu items reach these through the responder chain
         app.commands.add(
-            Command(id: "file.copy", order: 20, title: "Copy", symbol: "doc.on.doc", when: hasSelection, run: { clipboard.copy($0.selection.map(\.url)) }))
+            Command(id: "edit.copy", order: 20, title: "Copy", symbol: "doc.on.doc", when: hasSelection, run: { clipboard.copy($0.selection.map(\.url)) }))
         app.commands.add(
-            Command(id: "file.cut", order: 21, title: "Cut", symbol: "scissors", when: hasSelection, run: { clipboard.cut($0.selection.map(\.url)) }))
+            Command(id: "edit.cut", order: 21, title: "Cut", symbol: "scissors", when: hasSelection, run: { clipboard.cut($0.selection.map(\.url)) }))
         app.commands.add(
-            Command(id: "file.paste", order: 22, title: "Paste", symbol: "doc.on.clipboard", when: canPaste, run: { FileOpsRunner.paste($0) }))
+            Command(id: "edit.paste", order: 22, title: "Paste", symbol: "doc.on.clipboard", when: canPaste, run: { FileOpsRunner.paste($0) }))
         // Finder's "Move Item Here" (⌥⌘V): move what ⌘C copied
         app.commands.add(
             Command(
