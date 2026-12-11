@@ -18,7 +18,7 @@ final class OpenWithFeature: Feature {
                 when: { typing($0) && WindowOpening.newTab != nil && ContextMenuRules.showsOpenInNewTab($0.selection) },
                 run: { ctx in
                     guard let open = WindowOpening.newTab else { return }
-                    for entry in ctx.selection.prefix(maxNewTabs) { open(ctx.window, entry.url) }
+                    open(ctx.window, ctx.selection.prefix(maxNewTabs).map(\.url))
                 }))
         app.commands.add(
             Command(
@@ -26,7 +26,7 @@ final class OpenWithFeature: Feature {
                 when: { typing($0) && WindowOpening.newWindow != nil && ContextMenuRules.showsOpenInNewTab($0.selection) },
                 run: { ctx in
                     guard let open = WindowOpening.newWindow else { return }
-                    for entry in ctx.selection.prefix(8) { open(ctx.window, entry.url) }
+                    open(ctx.window, ctx.selection.prefix(8).map(\.url))
                 }))
         // a package is a file everywhere but here: this goes inside it
         app.commands.add(
@@ -91,8 +91,8 @@ final class OpenWithFeature: Feature {
                 id: "openwith.seam.install-recorder", order: 930, title: "Install a recorder for Open in New Tab / Window",
                 when: { _ in AppServices.shared.environment.isE2E && WindowOpening.newTab == nil && WindowOpening.newWindow == nil },
                 run: { _ in
-                    WindowOpening.newTab = { _, url in WindowOpening.recorded.append(("tab", url.path)) }
-                    WindowOpening.newWindow = { _, url in WindowOpening.recorded.append(("window", url.path)) }
+                    WindowOpening.newTab = { _, urls in WindowOpening.recorded += urls.map { ("tab", $0.path) } }
+                    WindowOpening.newWindow = { _, urls in WindowOpening.recorded += urls.map { ("window", $0.path) } }
                 }))
 
         app.testState.add(

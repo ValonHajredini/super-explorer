@@ -505,7 +505,7 @@ Finder's menu, built natively (`NSMenu`) from `contextMenuItems`. Files: `App/Co
   a broken one says "The alias “x” can’t be opened because the original item can’t be found." Show Original (⌘R) goes to the original's folder and selects it.
   `Opening.open` (`NavigationFeature`) delegates to it, so ⌘O, ⌘↓ and a double-click all resolve. A bulk lister must set `isAlias` for a regular file with the
   `com.apple.FinderInfo` alias flag (`FileLinks.hasAliasFlag`) and use kind "Alias" for links.
-- **Open in New Tab / Window** call `WindowOpening.newTab` / `.newWindow` (`Features/OpenWith/WindowOpening.swift`) — closures N2 sets with one line each; the lines
+- **Open in New Tab / Window** call `WindowOpening.newTab` / `.newWindow` (`Features/OpenWith/WindowOpening.swift`) — closures `(WindowContext, [URL])` the tabs feature sets (the whole selection in one call, so it owns the tab order); the lines
   and commands `file.open-in-new-tab` / `file.open-in-new-window` stay hidden while they are `nil`.
 - **Share ▸** is `NSSharingServicePicker.standardShareMenuItem`; **Services ▸** is a submenu AppKit fills while the menu is open (`NSApp.servicesMenu`), and
   `BrowserWindowController` answers `validRequestor(forSendType:)` / `writeSelection(to:types:)` with the selected files.
