@@ -38,7 +38,9 @@ the test driver) — but it ends in something a user can exercise.*
 ### N1 · Back, forward, up and the path bar
 - ⌘[ ⌘] ⌘↑ (+ toolbar, mouse back/forward buttons, two-finger swipe); Back/Forward restore the scroll position
   and selection; Up selects the folder you came from. A path bar (`NSPathControl`) — click a crumb, right-click
-  for the folder's menu; ⇧⌘G / ⌘L to type or paste a path with completion, Enter goes exactly where you typed.
+  for the folder's menu. **The address bar is editable** (Windows Explorer): click the path bar's empty space or
+  press ⌘L and it turns into a text field ("⌘L to type a path") where you type or paste a path, with suggestions of
+  matching subfolders (Tab / ↓ completes); ⇧⌘G opens Finder's Go to Folder too. Enter goes exactly where you typed.
 - Lane: `Features/Navigation`, `Features/PathBar`. Hap reference: E1.1, E1.2, P2 (swipe), P3, Q2.12.
 
 ### N2 · Tabs and windows that come back
@@ -58,7 +60,9 @@ the test driver) — but it ends in something a user can exercise.*
 
 ### V1 · Icon view with real thumbnails
 - ⌘1 / the view switch: a grid of icons with Quick Look thumbnails that keep their shape, item counts under
-  folders, an icon-size slider, drag a rectangle to select, keyboard navigation in 2-D; layout like the
+  folders and sizes under files, a kind badge on file tiles (PDF, MD, XLSX…), an icon-size slider ("Icon size",
+  bottom right), drag a rectangle to select, keyboard navigation in 2-D; a header line "4 folders · 5 files" with a
+  sort menu ("Sort: Kind, then name ▾"), sections ("Folders and files"; "Groups" once G1 exists); layout like the
   GridView artboard. The view choice is remembered per folder.
 - Lane: `Features/IconView`, `Features/Thumbnails`. Hap reference: E3.1, Q2.3, E1.8, P3 (grid header).
 
@@ -68,7 +72,9 @@ the test driver) — but it ends in something a user can exercise.*
 
 ### P1 · The preview pane: folders, images and file info
 - ⇧⌘P shows a preview pane on the right like the Preview artboard: an image (fit / zoom, dimensions), a folder
-  card (items, size), and for anything else the info card (icon, kind, size, dates, where). One steady width,
+  card (items, size), and for anything else the info card (icon, kind, size, created, modified, where, tags). The
+  image toolbar has its dimensions, Fit, −, + and Rotate; the header has "Open full size (Space)"; the action bar
+  is Open · Open With · Add to Drop Stack (once DS1 exists) · Copy Path. One steady width,
   resized by dragging its edge and remembered. Preview renderers plug in by registry (Wave 2 adds kinds).
 - Lane: `Features/Preview`, `Features/PreviewImage`. Hap reference: E4.1, Q2.2, Q2.9 (info card polish).
 
@@ -83,12 +89,23 @@ the test driver) — but it ends in something a user can exercise.*
 ### SB1 · Sidebar: your Favorites, Locations and disk space
 - Favorites you pin: drag a folder in, ⌃⌘T, reorder by dragging, remove from the right-click menu; a pin whose
   folder is missing is dimmed. Locations lists the Mac and every volume with an eject button; the disk card at
-  the bottom shows used / free like the Main artboard. Sections can collapse.
+  the bottom shows "412 GB free · 582 GB used of 994 GB" with a bar like the Main artboard. Sections can collapse.
 - Lane: `Features/Sidebar*`, `Features/Volumes`. Hap reference: E15.1, E10.1, P1 (drives), P5.
 
 ---
 
 ## Wave 2 — previews, search, drag and drop, undo
+
+### V3 · Gallery view
+- ⌘4 / the view switch: Finder's gallery view — a large preview of the selected item with a strip of thumbnails
+  below it, ← / → step through; the design's feature list names "column + gallery views".
+  Lane: `Features/GalleryView`. Hap reference: E3.1 (thumbnails), design FEATURES.txt.
+
+### ST1 · A status bar that tells you everything
+- The status bar reads like the artboards: "7 items, 3 groups" · "1 selected (3.2 GB)" (the selection's total size,
+  folders counted once FS1 exists) · "Macintosh HD · 412 GB of 994 GB free"; the selection's path as crumbs in the
+  middle; never overlapping in a narrow window (short wordings). Lane: `Features/StatusBar`.
+  Hap reference: S0, Q2.8, E10.2, design FEATURES.txt ("item count, selection size, free space").
 
 ### P2 · Preview text, code and Markdown
 - Code with syntax colours and line numbers, plain text, Markdown rendered (headings, lists, task lists, tables,
@@ -123,9 +140,10 @@ the test driver) — but it ends in something a user can exercise.*
   Lane: `Features/DragDrop`. Hap reference: E2.3, E2.9, E2.11, D3.
 
 ### S1 · Search this folder and below
-- ⌘F: the toolbar search field searches as you type by name (accents ignored), scope This folder / This folder
-  and below / This Mac (Spotlight), results like the Search artboard with their folders; Esc / Back returns to
-  the folder. Lane: `Features/Search`. Hap reference: E5.1, E5.2, Q2.6, Q2.9 (Back closes search first).
+- ⌘F: the toolbar search field ("Search in <folder> + subfolders") searches as you type by name (accents
+  ignored). **Search is scoped to the current folder and its subfolders by default**; the "This folder ▾" menu
+  switches to This folder only / This Mac (Spotlight). While searching the scope bar takes the launcher bar's place.
+  Results like the Search artboard with their folders; Esc / Back returns to the folder. Lane: `Features/Search`. Hap reference: E5.1, E5.2, Q2.6, Q2.9 (Back closes search first).
 
 ### S2 · Search inside files and filter the results
 - "Name and contents" search, filters by kind / date / size, the scope bar like the Search artboard.
@@ -133,7 +151,8 @@ the test driver) — but it ends in something a user can exercise.*
 
 ### T1 · Colour tags
 - Finder tags as dots (two dots when a file has two), set from right-click ▸ Tags ▸ (checkmarks) and Tags…;
-  the sidebar Tags section lists every file with a tag. Lane: `Features/Tags`. Hap reference: E11.1, E11.2,
+  the sidebar Tags section shows your tags (colours and named tags like "Urgent", "Clients") and lists every file
+  with that tag. Lane: `Features/Tags`. Hap reference: E11.1, E11.2,
   Q2.9, Q2.11.
 
 ### U1 · Undo and redo every file operation, and follow moved folders
@@ -164,18 +183,24 @@ the test driver) — but it ends in something a user can exercise.*
   artboard. Lane: `Features/SplitView`. Hap reference: E9.1, E9.2, E9.3.
 
 ### LB1 · "Open here" launcher bar
-- A bar of apps (Terminal, VS Code, Xcode…) that open the current folder (⌥1–⌥9); choose the apps per folder
-  like the LauncherSetup artboard; apps show only where they fit (an Xcode project…); custom commands.
+- An "Open here" bar of apps (Terminal, Xcode, VS Code, Fork…) that open the current folder (⌥1–⌥9), "Add app";
+  choose the apps per folder like the LauncherSetup artboard — **a folder's set is inherited by all its subfolders**
+  ("Set on <folder> · used by all subfolders"); apps show only where they fit (an Xcode project…); custom commands.
+  The preview's folder card says "Apps for this folder — uses the launcher from <folder>" with "Set apps for a
+  folder…".
   Lane: `Features/Launcher`. Hap reference: E6.1, E6.2, E6.3, Q2.11.
 
 ### G1 · Groups of folders
-- Make a group of folders (right-click ▸ New Group, or ⌘-drag a folder onto a folder), see it above the list,
-  open it Android-style like the GroupOpen artboard; groups hide the folders they hold.
+- Make a group of folders (right-click ▸ New Group, New group ⇧⌘G, or drag a folder onto another), see the strip
+  "Groups in <folder>" above the list and the Groups section in the sidebar, open a group Android-style like the
+  GroupOpen artboard (rename, colour, remove); groups hide the folders they hold; dropping a file on a group moves
+  it into the group's first folder; the status bar counts "3 groups".
   Lane: `Features/Groups`. Hap reference: E7.1, E7.2, E7.3.
 
 ### DS1 · Drop Stack
-- Collect files from many folders in the Drop Stack (drag in, right-click ▸ Add to Drop Stack), then drag or
-  move / copy the whole stack at once, like the DropStack artboard. Lane: `Features/DropStack`.
+- The Drop Stack card at the top of the sidebar ("Drag files here to collect them, then move them together"):
+  collect files from many folders (drag in, right-click / preview ▸ Add to Drop Stack), then drag the stack out or
+  "Move all to…" / "Copy all to…", with "Keep the stack after moving", like the DropStack artboard. Lane: `Features/DropStack`.
   Hap reference: E8.1, E8.2, D3.
 
 ### TM1 · A terminal inside the window
@@ -206,8 +231,10 @@ the test driver) — but it ends in something a user can exercise.*
   Lane: `Features/Settings`. Hap reference: E14.3.
 
 ### FS1 · Folder sizes
-- A selected folder's size in the status bar, preview and Get Info (computed in the background, live); View ▸
-  Show Folder Sizes (⌥⌘S) fills the list's Size column and sorts by real size.
+- A selected folder's size in the status bar, preview and Get Info (computed in the background, live), and in the
+  sidebar's disk card: "Selected folder · Documents · 3.2 GB" (or "This folder" when nothing is selected), drawn as
+  a light-blue part of the disk bar ("Light blue in the bar = Documents"). View ▸ Show Folder Sizes (⌥⌘S) fills
+  the list's Size column and sorts by real size.
   Lane: `Features/FolderSize`. Hap reference: E10.2, E10.3.
 
 ### R1 · Feels at home: open from outside, permissions, a folder that vanishes
