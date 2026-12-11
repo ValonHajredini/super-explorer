@@ -60,7 +60,10 @@ final class ColumnNodes {
     func existing(_ url: URL) -> ColumnNode? { byURL[url.fileNormalized] }
 
 
-    func removeAll() { byURL.removeAll() }
+    /// Let go of the nodes of a folder nobody lists any more (a long session must not keep every folder it ever showed).
+    func forget(_ nodes: [ColumnNode]) {
+        for node in nodes { byURL[node.url] = nil }
+    }
 }
 
 /// What one column lists: a folder's entries as the list would show them — hidden files dropped unless the pane shows them,

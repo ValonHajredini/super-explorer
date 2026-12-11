@@ -22,6 +22,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     private var lastPane: PaneState?
     /// How often each folder's column was reloaded (the test driver reports it: a change must reload only the column it is in).
     private var reloads: [String: Int] = [:]
+    /// What the last drag out of the browser put on the pasteboard (the test driver reports it).
+    private var draggedPaths: [String] = []
 
     var focusTarget: NSView { browser }
 
@@ -198,6 +200,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         let keep = Set(plan.columns.map(\.folder))
         for (url, folder) in folders where !keep.contains(url) {
             folder.stop()
+            nodes.forget(folder.children)
             folders[url] = nil
         }
     }
@@ -271,7 +274,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
 
     // MARK: NSBrowserDelegate — the items
 
-    func rootItem(for browser: NSBrowser) -> Any { folder(at: root).node }
+    func rootItem(for browser: NSBrowser) -> Any? { folder(at: root).node }
 
     func browser(_ browser: NSBrowser, numberOfChildrenOfItem item: Any?) -> Int {
         let url = (item as? ColumnNode)?.url ?? root
@@ -311,12 +314,22 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         (browser.item(atRow: row, inColumn: column) as? ColumnNode)?.name
     }
 
-    func browser(_ browser: NSBrowser, canDragRowsWithIndexes rowIndexes: IndexSet, inColumn column: Int, with event: NSEvent) -> Bool { true }
+    func browser(_ browser: NSBrowser, canDragRowsWith rowIndexes: IndexSet, inColumn column: Int, with event: NSEvent) -> Bool { true }
 
-    /// The files themselves go on the pasteboard, so a drag lands in Finder, Mail or a Terminal as real files.
-    func browser(_ browser: NSBrowser, writeRowsWithIndexes rowIndexes: IndexSet, inColumn column: Int, to pasteboard: NSPasteboard) -> Bool {
+    /// macOS 27's way to drag out of a browser: one pasteboard writer per row. The file itself, so a drag lands in Finder, Mail
+    /// or a Terminal as a real file.
+    @available(macOS 27.0, *)
+    func browser(_ browser: NSBrowser, pasteboardWriterForRow row: Int, column: Int) -> (any NSPasteboardWriting)? {
+        guard let node = browser.item(atRow: row, inColumn: column) as? ColumnNode else { return nil }
+        draggedPaths = [node.url.path]
+        return node.url as NSURL
+    }
+
+    /// Before macOS 27: the files themselves go on the pasteboard.
+    func browser(_ browser: NSBrowser, writeRowsWith rowIndexes: IndexSet, inColumn column: Int, to pasteboard: NSPasteboard) -> Bool {
         let urls = rowIndexes.compactMap { (browser.item(atRow: $0, inColumn: column) as? ColumnNode)?.url as NSURL? }
         guard !urls.isEmpty else { return false }
+        draggedPaths = urls.map { ($0 as URL).path }
         pasteboard.clearContents()
         return pasteboard.writeObjects(urls)
     }
@@ -379,7 +392,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         if let p = previewController, p.view.window != nil {
             preview = p.testState
         }
-        return ["reloads": reloads, "hidesPreviewPane": AppRegistry.shared.view(for: "column")?.hidesPreviewPane ?? false, "root": root.path, "columns": columns, "preview": preview, "savedWidths": widths.widths]
+        return ["dragged": draggedPaths, "reloads": reloads, "hidesPreviewPane": AppRegistry.shared.view(for: "column")?.hidesPreviewPane ?? false, "root": root.path, "columns": columns, "preview": preview, "savedWidths": widths.widths]
     }
 }
 

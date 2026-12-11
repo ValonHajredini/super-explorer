@@ -19,6 +19,9 @@ final class ColumnViewFeature: Feature {
                 run: { $0.model.setViewMode($0.paneID, "column") }))
 
         app.testState.add(
-            TestStateContribution(id: "column-view") { ColumnViews.active?.testState ?? NSNull() })
+            TestStateContribution(id: "column-view") {
+                guard let state = ColumnViews.active?.testState else { return NSNull() }
+                return state
+            })
     }
 }

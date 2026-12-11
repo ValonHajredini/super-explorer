@@ -276,6 +276,13 @@ struct V2_ColumnViewTests {
             s = try await app.state()
             #expect(s.pane.path == fx.path && s.columns.folders == [fx.path] && s.columns.preview == nil)
             #expect(try await app.elements().text(identifier: "status.selection") == "2 selected")
+
+            // dragging a row starts a real file drag: the files themselves are on the drag pasteboard
+            try await app.click(identifier: Self.entry(p("notes.md")))
+            try await app.waitUntil("notes.md selected") { $0.pane.selectedNames == ["notes.md"] }
+            let row = try #require(try await app.element(identifier: Self.entry(p("notes.md"))))
+            try await app.drag(fromX: row.frame.midX, fromY: row.frame.midY, toX: row.frame.midX + 30, toY: row.frame.midY + 120)
+            try await app.waitUntil("the drag put the file on the pasteboard") { $0.columns.dragged == [p("notes.md")] }
         }
     }
 
@@ -520,6 +527,8 @@ struct ColumnsSnapshot: Sendable {
     }
     func reloads(_ folder: String) -> Int { json["reloads"][folder].int ?? 0 }
     var hidesPreviewPane: Bool { json["hidesPreviewPane"].bool ?? false }
+    /// What the last drag out of the browser put on the pasteboard.
+    var dragged: [String] { json["dragged"].strings }
     var preview: Preview? {
         let p = json["preview"]
         guard let name = p["name"].string else { return nil }

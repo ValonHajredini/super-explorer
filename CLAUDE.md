@@ -714,6 +714,7 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   controls: big picture, name, "Kind – size", Created / Modified). It keeps only the controller's VIEW, so
   `ColumnViewController` owns the controller; it asks for the same leaf again on every second click, so return the same
   controller. **Seam for V1's thumbnails: set `ColumnPreviewImage.provider`** (today `NSWorkspace` icons) and nothing else changes.
+- **Dragging a row out** puts the file itself on the pasteboard (`pasteboardWriterForRow:column:` on macOS 27, `writeRowsWith…` before), so a drop in Finder / Mail / a Terminal is a real file. Dropping *onto* the browser is the drag-and-drop story's.
 - **Widths** are `ColumnWidths` (Core): one width per depth, remembered in settings namespace `column-view`; drag a column's
   grip to resize it, ⌥-drag resizes them all (`NSBrowser`'s `userColumnResizing`).
 - **Test handles**: `testState` `features.column-view` = `{root, columns: [{folder, names, selected, width, resizeHandle}], preview,
