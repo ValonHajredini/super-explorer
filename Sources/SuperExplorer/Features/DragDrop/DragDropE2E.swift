@@ -290,8 +290,12 @@ final class E2EDraggingInfo: NSObject, NSDraggingInfo {
         self.mask = mask
     }
 
+    /// Let go (dropped or left): a countdown that is still running must not open anything for it (`ColumnDragDrop`).
+    private(set) var isFinished = false
+
     /// The drag is over: the e2e drag pasteboard is emptied and the modifier keys are the real ones again.
     @MainActor func finish() {
+        isFinished = true
         FileDrop.shared.modifierOverride = nil
         FileDrop.shared.dragPasteboardOverride = nil
         if source != nil { FileDrop.shared.dragEnded(operation: [], in: nil) }

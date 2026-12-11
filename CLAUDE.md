@@ -821,7 +821,7 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
 - **Links**: a linked folder is a branch and lists what it points to under its own path (`DirectoryLister.listSync` lists the real folder
   when the folder that was asked for IS a link — Foundation answers "Not a directory" there); a link back up opens one column per click,
   nothing walks a loop by itself; a link to nothing is a file.
-- **Dragging a row out** puts the file itself on the pasteboard (`pasteboardWriterForRow:column:` on macOS 27, `writeRowsWith…` before), so a drop in Finder / Mail / a Terminal is a real file. Dropping *onto* the browser is the drag-and-drop story's.
+- **Dragging a row out** puts the file itself on the pasteboard (`pasteboardWriterForRow:column:` on macOS 27, `writeRowsWith…` before), so a drop in Finder / Mail / a Terminal is a real file. Dropping *onto* the browser, spring-loading and the drag's session are D1's (`ColumnDragDrop`, see Drag and drop).
 - **Rename in place** (F1's `RenameableContent` seam, `ColumnRename.swift`): Return on a row lays a stock `NSTextField` over the row's name inside
   its column's table and hands it to `InlineRename` (the browser draws names itself, so there is no cell field to turn editable). A column
   reloading under the field parks the session (`InlineRename.suspend`), puts the field back on its row and resumes it a turn later, after
@@ -1099,17 +1099,21 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   the pointer by the cell's own hit test, asks `FileDrop`, answers the cursor, performs the drop, and springs the crumb's folder open. An `NSPathControlDelegate`
   hears of no exit, so a control that wants the countdown to end the moment the drag leaves forwards `draggingExited(_:)` to `dropAdapter?.draggingExited()` (a
   2-line override in `PathBarControl`; without it the countdown ends when the control stops being asked, 0.6 s later).
-- **V2 (column view, `NSBrowser`) and any new list / grid view.** A view built on `NSTableView` / `NSCollectionView` copies `TableDragDrop` /
-  `GridDragDrop` (`init(table:context:entries:)`; forward the data-source / delegate methods as `ListViewController+DragDrop.swift` does, adopt
-  `NSSpringLoadingDestination` as `extension ListTableView` does, and register the `DropSurface` the adapter is so the e2e seam finds it). **`NSBrowser`
-  has its own drag API** (`browser(_:canDragRowsWith:inColumn:with:)`, `…writeRowsWith:inColumn:to:`, `…validateDrop:proposedRow:column:dropOperation:`,
-  `…acceptDrop:atRow:column:dropOperation:`), so a column view calls the facade straight from those: per dragged row write
-  `FileDrop.shared.pasteboardWriter(for: url)` and call `FileDrop.shared.dragBegan(urls, session:, view:)` / `dragEnded(operation:in:)` from the session
-  callbacks; in `validateDrop` pick the folder (the folder row under the pointer — which DECIDES, accepted or refused, never falling through — else the folder
-  of the column the pointer is in), `let decision = FileDrop.shared.decide(info, into: folder)`, answer `FileDrop.shared.operation(for: decision)` (`[]` =
-  refused: nothing lights up) and retarget with `setDropRow` / `.on` only when accepted; in `acceptDrop` decide again and
-  `FileDrop.shared.perform(decision, into: folder, in: context.window)`; for spring-loading adopt `NSSpringLoadingDestination` on the column's table and
-  navigate through the model as `TableDragDrop` does. Nothing else about moving, copying, refusing or selecting what landed belongs in the view.
+- **Any new list / grid view.** A view built on `NSTableView` / `NSCollectionView` copies `TableDragDrop` / `GridDragDrop`
+  (`init(table:context:entries:)`; forward the data-source / delegate methods as `ListViewController+DragDrop.swift` does, adopt
+  `NSSpringLoadingDestination` as `extension ListTableView` does, and register the `DropSurface` the adapter is so the e2e seam finds it).
+- **The column view (V2's `NSBrowser`, `ColumnDragDrop.swift` + `ColumnViewController+DragDrop.swift`).** `NSBrowser` has its own drag API: the
+  controller (the browser's delegate) forwards `validateDrop` / `acceptDrop` and macOS 27's `draggingSession(willBeginAt:forRowsWith:column:)` /
+  `(endedAt:operation:)` to its `dropAdapter` (one stored property + one line in `viewDidLoad`; V2's own `pasteboardWriterForRow` already writes the
+  file URL). A folder row under the pointer DECIDES (the browser's own drop pill on it, or nothing); anywhere else in a column the drop goes into that
+  column's folder (`row −1, .on`) and the column gets the grid's accent `DropFrameView` — the browser draws nothing for a whole-column drop
+  (screenshots `D1-drop-on-folder-columns` / `D1-drop-on-column`). **AppKit's destination is the column's own `NSBrowserTableView`, not the browser**
+  (measured: `features.dragdrop.e2e.destination`), so no `NSSpringLoadingDestination` of ours is asked and the browser never hears that a drag left: the
+  countdown is ours (`SpringLoading.delay`, the user's setting) and, while the frame or countdown is up, a 0.1 s watch asks where the drag is
+  (`dragPoint`: the real pointer — button down, over this window — or the seam's fake drag until `E2EDraggingInfo.isFinished`). A folder held long
+  enough blinks and opens (the pane navigates; its column opens; the drag goes on into it); a folder whose column is already open does not open again.
+  Drag-out sessions are reported only through macOS 27's delegate calls (on 26 a drag out of the columns is not known as ours: the SwiftUI sidebar
+  then COPIES it — the safe side). Tests: `D1_DragDropColumnTests.swift` (point drops reach the real `NSBrowserTableView`).
 - **Window tabs are not a drop target — checked, not built.** AppKit's native tab bar (`NSTitlebar` tab buttons) is not a view anyone can register for
   dragged types: probing every view of the window at the tab centres found none that is registered, `NSWindowTab` has no drop or spring-loading API, and
   the hit view there is AppKit's private tab view. So dropping on a tab and springing a tab open are not offered (the tab bar still accepts drags of

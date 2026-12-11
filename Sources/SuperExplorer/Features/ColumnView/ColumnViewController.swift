@@ -29,6 +29,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     var renameField: NSTextField?
     /// The titles of the menu the last right-click built (the test driver reports them: the real menu is modal).
     private var lastMenu: [String] = []
+    /// Drops onto the columns and drags out of them, as in the list (D1, `Features/DragDrop/ColumnDragDrop.swift`).
+    private(set) var dropAdapter: ColumnDragDrop?
 
     var focusTarget: NSView { browser }
 
@@ -93,6 +95,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     override func viewDidLoad() {
         super.viewDidLoad()
         ColumnViews.add(self)
+        dropAdapter = ColumnDragDrop(browser: browser, context: context) { [weak self] url in self?.place(of: url).map { ($0.column, $0.row) } }
         applying = true
         browser.loadColumnZero()
         applying = false
