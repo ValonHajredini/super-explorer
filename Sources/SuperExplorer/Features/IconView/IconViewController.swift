@@ -1,0 +1,371 @@
+import AppKit
+import QuartzCore
+import SuperExplorerCore
+
+/// Holds notification observers and removes them when it goes (a main-actor controller's `deinit` cannot touch them).
+nonisolated final class ObserverBag {
+    private var tokens: [NSObjectProtocol] = []
+    func add(_ token: NSObjectProtocol) { tokens.append(token) }
+    func removeAll() {
+        for token in tokens { NotificationCenter.default.removeObserver(token) }
+        tokens = []
+    }
+    deinit { removeAll() }
+}
+
+/// The icon view of one pane: an `NSCollectionView` (a flow layout, so tiles are created for what is on screen only and a
+/// folder of 100,000 files costs a screenful) over the pane's `PaneEntries`. Like the list, the model is the source of truth:
+/// entries and selection are pushed into the grid when the model changes, and what the user does in the grid (click, ⌘ / ⇧,
+/// the rubber band, the arrow keys) is pushed back into the model.
+final class IconViewController: NSViewController, NSCollectionViewDataSource, NSCollectionViewDelegate, FocusableContent {
+    private let context: PaneContext
+    private let scrollView = NSScrollView()
+    private let collectionView = IconCollectionView()
+    private let flow = NSCollectionViewFlowLayout()
+    private let message = NSTextField(labelWithString: "")
+    private var entries: [FileEntry] = []
+    private var indexByURL: [URL: Int] = [:]
+    private var applyingModel = false
+    private var loop: ObservationLoop?
+    private var metrics = IconViewPreferences.shared.metrics
+    private var childWatcher: ChildFolderWatcher?
+    private var watchedFolder: URL?
+    private var lastModelSelection: [URL] = []
+    /// The selection as the user (not the model) last left it, and the two ends of the range ⇧ extends: where a plain click or
+    /// ⌘-click landed (anchor) and where the range currently ends (focus).
+    private var lastPushedSelection: [URL] = []
+    private var anchorURL: URL?
+    private var focusURL: URL?
+    private let observers = ObserverBag()
+    private var bench: ScrollBench?
+
+    var focusTarget: NSView { collectionView }
+
+    init(context: PaneContext) {
+        self.context = context
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    // MARK: setup
+
+    override func loadView() {
+        flow.scrollDirection = .vertical
+        flow.minimumInteritemSpacing = 4
+        flow.minimumLineSpacing = 6
+        flow.sectionInset = NSEdgeInsets(top: 8, left: 12, bottom: 12, right: 12)
+        flow.itemSize = metrics.cellSize(textHeight: IconItemView.textBlockHeight)
+
+        collectionView.collectionViewLayout = flow
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.isSelectable = true
+        collectionView.allowsMultipleSelection = true
+        collectionView.allowsEmptySelection = true
+        collectionView.backgroundColors = [.controlBackgroundColor]
+        collectionView.register(IconItem.self, forItemWithIdentifier: IconItem.identifier)
+        collectionView.setAccessibilityIdentifier("icon-grid")
+        collectionView.setAccessibilityLabel(String(localized: "Files"))
+        collectionView.menuProvider = { [weak self] hit in self?.contextMenu(hit) }
+        collectionView.onOpen = { [weak self] in self?.openSelection() }
+        collectionView.onSelectionChanged = { [weak self] in self?.pushSelection() }
+        collectionView.onRangeClick = { [weak self] hit in self?.selectRange(to: hit.item) }
+        collectionView.onPressed = { [weak self] hit, flags in self?.pressed(hit, flags) }
+        collectionView.onExtend = { [weak self] direction in self?.extendSelection(direction) }
+
+        scrollView.documentView = collectionView
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.automaticallyAdjustsContentInsets = true
+
+        message.font = Metrics.bodyFont
+        message.textColor = .secondaryLabelColor
+        message.alignment = .center
+        message.lineBreakMode = .byWordWrapping
+        message.maximumNumberOfLines = 3
+        message.translatesAutoresizingMaskIntoConstraints = false
+        message.isHidden = true
+        message.setAccessibilityIdentifier("list-message")
+
+        let root = NSView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(scrollView)
+        root.addSubview(message)
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: root.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            message.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            message.centerYAnchor.constraint(equalTo: root.centerYAnchor),
+            message.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
+        ])
+        view = root
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        loop = ObservationLoop { [weak self] in self?.applyModel() }
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(collectionView)
+        IconViewProbe.current = self
+        if let window = view.window {
+            observers.removeAll()
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+                observers.add(
+                    NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.refreshSelectionLooks() }
+                    })
+            }
+        }
+    }
+
+    // MARK: model → grid
+
+    private func applyModel() {
+        guard let pane = context.model.pane(context.paneID) else { return }
+        let paneEntries = context.model.paneEntries(context.paneID)
+        let newEntries = paneEntries.entries
+        let loadState = paneEntries.loadState
+        let selection = pane.selection
+        let newMetrics = IconViewPreferences.shared.metrics
+        applyingModel = true
+        defer { applyingModel = false }
+
+        if newMetrics != metrics {
+            metrics = newMetrics
+            flow.itemSize = metrics.cellSize(textHeight: IconItemView.textBlockHeight)
+            flow.invalidateLayout()
+            for case let item as IconItem in collectionView.visibleItems() { item.update(metrics: metrics) }
+        }
+        if pane.path != watchedFolder {
+            watch(pane.path)
+            anchorURL = nil
+            focusURL = nil
+        }
+        if selection != lastPushedSelection {
+            // somebody else moved the selection (Up, ⌘A…): the next ⇧ range starts from where it ends
+            lastPushedSelection = selection
+            anchorURL = selection.last
+            focusURL = selection.last
+        }
+
+        var reloaded = false
+        if newEntries != entries {
+            entries = newEntries
+            indexByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
+            collectionView.reloadData()
+            reloaded = true
+        }
+
+        // the items the model selects → the grid (scrolling the first one into view when the model, not the user, moved it)
+        let wanted = Set(selection.compactMap { indexByURL[$0] }.map { IndexPath(item: $0, section: 0) })
+        let modelMoved = selection != lastModelSelection
+        if reloaded || wanted != collectionView.selectionIndexPaths {
+            let userAlreadyThere = wanted == collectionView.selectionIndexPaths
+            collectionView.selectionIndexPaths = wanted
+            if modelMoved, !userAlreadyThere, let first = wanted.min() {
+                collectionView.scrollToItems(at: [first], scrollPosition: .nearestVerticalEdge)
+            }
+        }
+        lastModelSelection = selection
+
+        switch loadState {
+        case .failed(let text, _):
+            message.stringValue = text
+            message.isHidden = false
+        case .loaded where entries.isEmpty:
+            message.stringValue = String(localized: "This folder is empty")
+            message.isHidden = false
+        default:
+            message.isHidden = true
+        }
+    }
+
+    private func refreshSelectionLooks() {
+        for case let item as IconItem in collectionView.visibleItems() { item.refreshSelection() }
+    }
+
+    // MARK: item counts follow the folder
+
+    /// Watch the folder for changes inside its sub-folders, so "N items" under a folder tile follows a file that is created or
+    /// removed in it. (A brand-new stream is blind until it is live, so the visible counts are checked once more shortly after.)
+    private func watch(_ folder: URL) {
+        watchedFolder = folder
+        childWatcher = ChildFolderWatcher(folder: folder) { [weak self] names in
+            self?.recount(names: names)
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(DirectoryVerify.delayMilliseconds + 100))
+            self?.recount(names: nil)
+        }
+    }
+
+    private func recount(names: Set<String>?) {
+        for case let item as IconItem in collectionView.visibleItems() {
+            guard let entry = item.entry, entry.isDirectory else { continue }
+            if names == nil || names?.contains(entry.name) == true { item.loadCount() }
+        }
+    }
+
+    // MARK: grid → model
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        if !applyingModel { pushSelection() }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
+        if !applyingModel { pushSelection() }
+    }
+
+    private func pushSelection() {
+        let urls = collectionView.selectionIndexPaths.sorted().compactMap { $0.item < entries.count ? entries[$0.item].url : nil }
+        lastPushedSelection = urls
+        if urls.count == 1 {
+            anchorURL = urls[0]
+            focusURL = urls[0]
+        }
+        context.model.setSelection(context.paneID, urls)
+        context.model.activatePane(context.paneID)
+    }
+
+    /// A press handled by the collection view: a ⌘-click that added an item makes it the anchor of the next ⇧ range.
+    private func pressed(_ hit: IndexPath?, _ flags: NSEvent.ModifierFlags) {
+        guard let hit, hit.item < entries.count, collectionView.selectionIndexPaths.contains(hit) else { return }
+        anchorURL = entries[hit.item].url
+        focusURL = anchorURL
+    }
+
+    /// Select the tiles between the anchor and `index`, both included (⇧-click, ⇧ + arrow).
+    private func selectRange(to index: Int) {
+        guard index >= 0, index < entries.count else { return }
+        let from = anchorURL.flatMap { indexByURL[$0] } ?? collectionView.selectionIndexPaths.min()?.item ?? index
+        collectionView.selectionIndexPaths = Set(GridSelection.range(from: from, to: index).map { IndexPath(item: $0, section: 0) })
+        let anchor = anchorURL ?? entries[from].url
+        pushSelection()
+        anchorURL = anchor
+        focusURL = entries[index].url
+        collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
+    }
+
+    private func extendSelection(_ direction: GridSelection.Direction) {
+        guard !entries.isEmpty else { return }
+        let focus = focusURL.flatMap { indexByURL[$0] } ?? collectionView.selectionIndexPaths.max()?.item ?? 0
+        let columns = metrics.columnCount(
+            forWidth: collectionView.bounds.width, spacing: flow.minimumInteritemSpacing, inset: flow.sectionInset.left)
+        selectRange(to: GridSelection.move(focus, direction, count: entries.count, columns: columns))
+    }
+
+    private func openSelection() {
+        pushSelection()
+        CommandDispatcher.shared.run(commandID: "file.open", in: context.window.commandContext(paneID: context.paneID))
+    }
+
+    private func contextMenu(_ hit: IndexPath?) -> NSMenu? {
+        ContextMenuBuilder.menu(for: context.window.commandContext(paneID: context.paneID))
+    }
+
+    // MARK: data source
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { entries.count }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+        let item = collectionView.makeItem(withIdentifier: IconItem.identifier, for: indexPath)
+        if let icon = item as? IconItem, indexPath.item < entries.count {
+            icon.configure(with: entries[indexPath.item], metrics: metrics, scale: backingScale)
+        }
+        return item
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) {
+        (item as? IconItem)?.stopWork()
+    }
+
+    private var backingScale: CGFloat { view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+
+    // MARK: test and benchmark support
+
+    /// What a test may look at: the size, the layout and the tiles on screen.
+    func snapshot() -> [String: Any] {
+        let visible = collectionView.visibleItems().compactMap { $0 as? IconItem }.sorted { $0.view.frame.minY != $1.view.frame.minY ? $0.view.frame.minY < $1.view.frame.minY : $0.view.frame.minX < $1.view.frame.minX }
+        let tiles: [[String: Any]] = visible.prefix(120).compactMap { item in
+            guard let entry = item.entry else { return nil }
+            var tile: [String: Any] = [
+                "path": entry.url.path, "name": entry.name, "info": item.infoText, "hasThumbnail": item.thumbnail != nil,
+                "x": item.view.frame.minX, "y": item.view.frame.minY, "width": item.view.frame.width, "height": item.view.frame.height,
+                "iconWidth": item.tile.iconRect.width, "label": item.tile.nameLabel.stringValue,
+                "labelLines": Int(round(item.tile.nameLabel.frame.height / IconItemView.nameLineHeight)),
+            ]
+            if let t = item.thumbnail {
+                tile["thumbnailExact"] = item.thumbnailIsExact
+                tile["thumbnailPixels"] = [t.cgImage.width, t.cgImage.height]
+                tile["thumbnailAspect"] = t.contentAspect
+            }
+            return tile
+        }
+        let clip = scrollView.contentView
+        return [
+            "iconSize": metrics.iconSize, "cellWidth": metrics.cellWidth, "cellHeight": flow.itemSize.height,
+            "columns": metrics.columnCount(forWidth: collectionView.bounds.width, spacing: flow.minimumInteritemSpacing, inset: flow.sectionInset.left),
+            "entries": entries.count, "visibleTiles": visible.count, "tilesWithThumbnail": visible.filter { $0.thumbnail != nil }.count,
+            "scrollY": clip.bounds.origin.y, "insetTop": scrollView.contentInsets.top, "insetBottom": scrollView.contentInsets.bottom, "contentHeight": collectionView.frame.height, "viewportHeight": clip.bounds.height,
+            "tiles": tiles, "countsPerformed": FolderItemCounts.shared.countsPerformed,
+            "bench": bench?.json ?? [:] as [String: Any],
+        ]
+    }
+
+    /// Scroll the grid from top to bottom at `speed` points per second and record how evenly the frames came (e2e only). The
+    /// frames are the display's (a display link); a display that is asleep or a window that is covered never ticks one, so after
+    /// a second and a half without a tick the scroll is driven by a 60 Hz timer instead and says so (`source`).
+    func startScrollBench(speed: CGFloat) {
+        guard bench?.isRunning != true else { return }
+        let b = ScrollBench(speed: speed)
+        bench = b
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        let link = collectionView.displayLink(target: self, selector: #selector(benchTick(_:)))
+        b.link = link
+        link.add(to: .main, forMode: .common)
+        Task { [weak self, weak b] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard let self, let b, b.isRunning, b.frameCount == 0 else { return }
+            b.link?.invalidate()
+            b.link = nil
+            b.source = "timer"
+            b.timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let b = self.bench else { return }
+                    guard b.isRunning else { b.timer?.invalidate(); return }
+                    self.benchStep(b, timestamp: ProcessInfo.processInfo.systemUptime, nominal: 1.0 / 60)
+                    if !b.isRunning { b.timer?.invalidate() }
+                }
+            }
+        }
+    }
+
+    @objc private func benchTick(_ link: CADisplayLink) {
+        guard let b = bench, b.isRunning else { link.invalidate(); return }
+        benchStep(b, timestamp: link.timestamp, nominal: link.targetTimestamp - link.timestamp)
+        if !b.isRunning { link.invalidate() }
+    }
+
+    private func benchStep(_ b: ScrollBench, timestamp: CFTimeInterval, nominal: Double) {
+        let clip = scrollView.contentView
+        let maxY = max(-scrollView.contentInsets.top, collectionView.frame.height + scrollView.contentInsets.bottom - clip.bounds.height)
+        let y = b.advance(to: timestamp, nominal: nominal, from: clip.bounds.origin.y, maxY: maxY)
+        clip.scroll(to: NSPoint(x: 0, y: y))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// Jump to the end / the start of the folder (e2e only).
+    func scroll(toEnd: Bool) {
+        let clip = scrollView.contentView
+        let y = toEnd ? max(-scrollView.contentInsets.top, collectionView.frame.height + scrollView.contentInsets.bottom - clip.bounds.height) : -scrollView.contentInsets.top
+        clip.scroll(to: NSPoint(x: 0, y: y))
+        scrollView.reflectScrolledClipView(clip)
+    }
+}

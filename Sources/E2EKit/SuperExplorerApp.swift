@@ -117,7 +117,8 @@ public actor SuperExplorerApp {
                     !state.windows.isEmpty
                         && state.windows.allSatisfy { w in w.tabs.allSatisfy { t in t.panes.allSatisfy { $0.loadState != "loading" } } }
                 }
-                _ = try await app.waitForElement(timeout: 10, "the list") { $0.identifier == "list" }
+                // the pane's view: the list, or (a folder that remembers its view) the icon grid
+                _ = try await app.waitForElement(timeout: 10, "the list") { $0.identifier == "list" || $0.identifier == "icon-grid" }
             } catch {
                 let tail = app.logTail()
                 await app.quit()
@@ -277,6 +278,9 @@ public actor SuperExplorerApp {
     public func command(_ id: String) async throws -> Bool {
         try await client.request("command", ["id": id])["performed"].bool ?? false
     }
+
+    /// Send one driver command with raw parameters (for the extensions in `SuperExplorerApp+*.swift` that add commands).
+    func driverRequest(_ cmd: String, _ params: sending [String: Any]) async throws -> JSONValue { try await client.request(cmd, params) }
 
     // MARK: screenshots
 

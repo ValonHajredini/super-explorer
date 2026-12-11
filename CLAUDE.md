@@ -137,6 +137,8 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
+| `SE_THUMBNAIL_DELAY_MS` | **only with `SE_E2E=1`**: every Quick Look thumbnail request waits this long first, so a test can scroll away while requests are still queued and watch them leave the queue (V1) |
+| `SE_ICON_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the icon view's scripted benchmark scroll (`icon-view.bench-scroll`, default 4000) |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
 holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
@@ -163,6 +165,8 @@ Sources/
     Favorites  ColorTokens            sidebar favorites spec; Hap's colour tokens, light + dark (for colours macOS lacks only)
     FileOps/                          FileNaming, FileOperations (paste, duplicate, new, rename, trash), CopyEngine, failures in words,
                                       ClipboardPlan, journal value types — F1
+    IconGrid  NameFitting  Thumbnails  grid metrics + settings, two-line middle-cut names, ⇧ ranges / arrow moves; thumbnail buckets / keys / policy
+    LIFOGate  FolderItemCount  FolderViewMemory   the thumbnail queue (newest first, cancellable); "N items"; the per-folder view choice
   SuperExplorer/                      the app (executable target; `.defaultIsolation(MainActor.self)`: all code is @MainActor
     main.swift  AppDelegate.swift       unless marked `nonisolated`)
     App/                              the extension machinery: Feature, AppRegistry, Contributions, Command, MenuBuilder,
@@ -172,8 +176,8 @@ Sources/
     Shell/                            BrowserWindowController, MainSplitViewController, SidebarView, ToolbarController,
                                       ContentViewController, PaneAreaViewController, PaneViewController, StatusBarView
     Theme/                            Tokens (Hap colour tokens as dynamic colours — only for what macOS has no colour for), Metrics
-    Features/<Name>/                  ONE FOLDER PER FEATURE (yours): Favorites, ItemCount, ListView, Navigation,
-                                      ShowHidden, ViewSwitch, Clipboard, FileOps …
+    Features/<Name>/                  ONE FOLDER PER FEATURE (yours): Favorites, IconView, ItemCount, ListView, Navigation,
+                                      ShowHidden, Thumbnails, ViewSwitch, Clipboard, FileOps …
     E2E/                              the in-process test driver (only started under SE_E2E=1)
   E2EKit/                             client library for tests: launch, drive, wait, screenshot, fixtures, slot locks
 Tests/
@@ -246,7 +250,11 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `go.applications` ⇧⌘A, `view.toggle-hidden` ⇧⌘. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). (`state.app.commands` lists every registered id).
+(File ▸ Eject). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` (icon view only). (`state.app.commands` lists every registered id).
+
+**A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
+before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
+therefore ignores a placeholder when a real view with that id already exists.
 
 ### The context objects
 
@@ -463,6 +471,79 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
   (`SB1_SidebarDragTests`). D1 can reuse it to prove drops on rows. It is not a second pointer-drag helper: moving the mouse with the
   button down (a marquee, a column divider) is the driver's `drag` command; this seam only stands in for the DROP of a native drag session.
 
+### Thumbnails — `ThumbnailService` (V1, `Features/Thumbnails`)
+
+One small service every view that draws a file uses — the icon view today; the preview pane (P1) and the column view (V2) call the same thing:
+
+```swift
+let t = await ThumbnailService.shared.thumbnail(for: entry, size: 96)        // FileEntry, or a bare URL (reads mtime + size itself)
+let t = await ThumbnailService.shared.thumbnail(for: url, size: 256, style: .content)   // .icon (default) or .content
+// nil = no thumbnail (a folder, a package, an empty file, a type Quick Look cannot draw): draw the file's icon instead
+tile.image = t?.image ?? icon                                                  // Thumbnail: Sendable; .image is an NSImage in points
+```
+
+- **Quick Look, off the main thread.** `QLThumbnailGenerator` (its own process); the awaiting, queueing and caching never touch the main
+  actor (`@concurrent`). At most **8 requests in flight**, and the **newest request goes first** (`LIFOGate`, Core): the tiles on screen
+  now asked after the ones that scrolled past. **Cancel the awaiting `Task`** (the tile was reused) and a queued request leaves the queue,
+  a running one is cancelled in Quick Look — a tile's `prepareForReuse` / `didEndDisplaying` must do exactly that (`IconItem.stopWork`).
+- **Shape (Q2.3).** `.icon` = what Finder draws in an icon (the picture in its frame with the shadow, a page with its corner turned): a
+  *square* image with the picture inside; `Thumbnail.contentRect` (fractions, origin bottom-left) says where, `contentAspect` is the
+  picture's own width ÷ height (1.6 for a 320 × 200 photo). `.content` = the bare picture at its own proportions. Draw either with
+  `.scaleProportionallyUpOrDown`; never into a square that is not the image's.
+- **Sizes are bucketed** (`ThumbnailSizing`: 32 48 64 96 128 160 192 256 pt) so dragging the icon-size slider asks Quick Look for a handful
+  of sizes, not one per pixel; `cached(for:size:)` answers the exact bucket or the nearest other one (`isExact == false`) so a slider drag
+  never blanks the grid. `isKnownWithout(_:size:)` remembers "Quick Look has nothing" (no second request for a `.xyz123` file).
+- **Cache: memory only** (`NSCache`, 192 MB of decoded pixels, key = path + mtime + size + bucket, so an edited file gets a new thumbnail).
+  **No private disk cache — measured:** Quick Look's own cache is on disk and survives restarts. 400 PNGs (640 × 400), 64 pt, one request
+  at a time: cold 14.9 ms/file, warm (same run) and warm in a **new process** 2.0 ms/file; 8 at a time 0.4 ms/file. Twelve 12-megapixel
+  JPEGs at 96 pt: cold 18 ms/file serial, 5.5 ms/file with 8 at a time, warm 1.3 ms/file. A private disk cache would decode a PNG/JPEG per
+  tile (≥ 0.3 ms) to save ≤ 1.3 ms, and would have to invalidate itself — not worth it.
+- `state.features.thumbnails` (test driver): `requests`, `cacheHits`, `generated`, `noThumbnail`, `cancelled`, `peakInFlight`, `maxConcurrent`,
+  `averageGenerationMs`. A new view should add no thumbnail code of its own — call the service and cancel its task.
+- **File icons (`BakedIcons`, `Features/IconView`).** `NSWorkspace` icons are lazy `NSISIconImageRep`s: every `NSImageView` that receives one goes
+  through IconServices again (a placeholder, a locale lookup, a render) — **half of the main thread's time while a big folder scrolled**
+  (profiled with `sample`). `BakedIcons.shared.icon(for:points:scale:)` renders each icon once into a `CGImage`-backed `NSImage`. A view that
+  puts many file icons on screen should use it (or its idea) rather than `IconProvider.icon` directly.
+
+### Icon view (V1, `Features/IconView`)
+
+`views` contribution `icon` (replaces the view switch's placeholder): ⌘1, View ▸ as Icons, the toolbar's view switch. An `NSCollectionView`
+with a stock flow layout (uniform item size ⇒ O(1) layout, and only the tiles on screen exist: **50,000 entries show in 0.7 s and scroll
+at 6,000 pt/s without one late frame**). Finder's look: the icon (or its thumbnail), the name under it wrapped to **two lines and cut in the
+middle** (`NameFitting`, Core — measured with the very label that draws it), **"12 items"** in secondary text under a folder (hidden files do
+not count; `FolderItemCounter`, counted off the main thread, ≤ 4 at a time, newest tile first, remembered by the folder's mtime so a revisit
+costs a `stat`; `ChildFolderWatcher` is one FSEvents stream on the shown folder that recounts the child folders something happened in).
+Selection looks like Finder's: a grey rounded square behind the icon and an accent-coloured pill behind the name (system colours only;
+grey while the window is inactive).
+
+- **Selection:** click, ⌘-click (toggle), ⇧-click (the range from the anchor — `IconCollectionView` does it itself, the collection view only adds the one
+  tile), ⌘A, arrows in two dimensions (native; ⇧ + arrow extends in reading order, `GridSelection` in Core), the **rubber band** from empty
+  space (native; ⌘ adds), a plain click inside a multi-selection collapses it on mouse-up (also ours — the collection view does not).
+  The controller pushes the selection into the model and follows the model back (Up, ⌘A…); the anchor/focus of ⇧ are view-local.
+  Return / ⌘↓ / double-click open through `file.open`, as in the list.
+- **Icon size:** the slider at the right of the status bar (a `statusItems` contribution, `status.icon-size`, only while the active pane shows icons;
+  32–256 pt, default 64 like Finder) + View ▸ Make Icons Bigger / Smaller (±16). One value for the whole app, remembered in settings namespace
+  `icon-view` (`IconViewPreferences`; written 250 ms after the last change).
+- **The view choice is remembered per folder** (`FolderViewMemoryFeature`, settings namespace `folder-views` = `{path: viewId}`, 2,000 folders, oldest
+  go first; `FolderViewMemory` in Core). It works for **every** registered view (list, columns…) and needs no edit anywhere: one invisible
+  `overlays` contribution per window watches the panes. Arriving in a folder shows its remembered view; choosing another view while in a
+  folder remembers it for that folder. A folder nobody chose a view for keeps the view the pane already has.
+- **Test hooks:** `state.features["icon-view"]` = `iconSize`, `columns`, `entries`, `visibleTiles`, `tilesWithThumbnail`, `scrollY`, `bench`, and
+  `tiles[]` (name, path, `info` = the count text, `label` = the name as shown, `labelLines`, `hasThumbnail`, `thumbnailAspect`, `thumbnailPixels`, frame).
+  Each tile is ONE accessibility element: role `AXCell`, identifier `entry:<path>`, label = name, value = "18 items", `selected` = its selection. The
+  list's own `identifier` is `icon-grid` (E2EKit's launch waits for `list` **or** `icon-grid` — a folder may open in icons straight away).
+  e2e-only commands: `icon-view.bench-scroll` (a scripted top-to-bottom scroll on the display link, falling back to a 60 Hz timer when the
+  display is asleep, recording frame intervals into `bench`), `icon-view.scroll-to-end` / `icon-view.scroll-to-start`. Never ask the app for `state`
+  *while* measuring — a state answer lists every name and costs the main thread real time.
+- **Measured** (`V1_IconViewTests/fiveThousandImagesScrollSmoothly`, 5,000 PNGs, a scripted scroll top to bottom on the display link, on a Mac with load ≈ 8; "late" = a
+  frame more than 1.5 display intervals after the one before): release build at 60 Hz — first screen with thumbnails after 0.2 s; at 4,000 pt/s 1,211 frames,
+  **8 late (0.7 %)**, worst gap 33 ms (one missed frame); at 8,000 pt/s 583 frames, 27 late (4.6 %), worst gap 33 ms. An idle Mac at 50 Hz: 0 late at 4,000 and 4 late
+  at 8,000. Debug build: p95 24 ms, worst 54 ms. At 8,000 pt/s Quick Look (≈ 450 thumbnails/s) cannot keep up, so ~1,400 requests of tiles that had already scrolled
+  off were cancelled. The e2e asserts what a user sees at any refresh rate (typical gap < 33 ms, < 3 % of gaps over 50 ms, none over 0.4 s), because "late" depends on
+  the refresh rate and on load.
+  Before the fixes below it was 70–80 % late (typical gap 50–95 ms): file icons going through IconServices on every tile (`BakedIcons`) and a text-field
+  measure per name (`IconItemView.displayName`: a one-line Core Text width answers it for every name that fits).
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and
@@ -499,6 +580,7 @@ permission** and cannot touch any other app:
 | `press` | `identifier` \| `label`[+`role`], `index`, `timeout`, `window?` | the element's own accessibility **press** (VoiceOver's activate) — for what a mouse click cannot reach: a hover-only button (a sidebar section's `Hide` / `Show`, role `AXUnknown`) |
 | `key` | `key` (`"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`), `window?` | a real key event: menu key equivalents first, then the KeyRouter, then the first responder. Answers `{via: menu|router|responder}` |
 | `type` | `text` | one key event per character into the first responder |
+| `drag` | `from {x,y}` \| `fromIdentifier`, `to {x,y}` \| `toIdentifier`, `modifiers`, `steps` (default 8), `window?` | a real press at `from`, `steps` mouse-dragged events along the line, a real release at `to`, all queued through the app's event queue (`app.drag(fromX:fromY:toX:toY:modifiers:steps:)`, `SuperExplorerApp+Drag.swift`): a collection view's rubber band, a slider knob, a column divider, a table's drag |
 | `menu` | `path` (`["Go","Enclosing Folder"]`), `perform` (default true) | finds the **real menu bar item**, validates it, performs it; answers `{found, enabled, checked, performed, title, key}` |
 | `command` | `id` | runs a registered command (skipped if its `when` is false); `{performed}` |
 | `screenshot` | `path`, `method` (`compositor` default \| `in-process`), `scale` (in-process only) | the whole window — title bar, toolbar, sidebar, list, status bar — as a PNG. `compositor` = `screencapture -l <window>`: the real picture, **with Liquid Glass**; `in-process` = AppKit renders a bitmap, flat. The answer's `method` says which one you got (the driver falls back to in-process if the capture fails) |
