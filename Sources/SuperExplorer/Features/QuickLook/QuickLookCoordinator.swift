@@ -64,6 +64,9 @@ final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewP
         // the panel finds its controller through the key window's responder chain; make sure that window is this one
         // (a command can come from a menu, a button or the driver while another window — or none — is key)
         if let window = target.window, !window.isKeyWindow, !AppServices.shared.environment.isE2E { window.makeKey() }
+        // an e2e app is never activated, and the panel hides itself while its app is inactive (`hidesOnDeactivate`, as in
+        // Finder): any activation change on the Mac — the owner switching apps during a run — would take it down mid-test
+        if AppServices.shared.environment.isE2E { panel.hidesOnDeactivate = false }
         panel.makeKeyAndOrderFront(nil)
         if panel.currentController as? BrowserWindowController !== target {
             // no key window in this process (an e2e app is never activated): take control by hand

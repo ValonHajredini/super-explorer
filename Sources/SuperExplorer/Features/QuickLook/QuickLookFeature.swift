@@ -176,13 +176,28 @@ final class QuickLookFeature: Feature {
             Command(
                 id: "quicklook.test.capture-panel", order: 910, title: "Capture the Quick Look panel",
                 run: { _ in
-                    guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible else { return }
-                    let path = AppServices.shared.environment.userData.appendingPathComponent("quicklook-panel.png").path
+                    let userData = AppServices.shared.environment.userData
+                    let note = userData.appendingPathComponent("quicklook-panel.txt")
+                    guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible else {
+                        let panel = QLPreviewPanel.sharedPreviewPanelExists() ? QLPreviewPanel.shared() : nil
+                        let why = "the panel is not visible (exists \(panel != nil), hidesOnDeactivate \(panel?.hidesOnDeactivate ?? false), "
+                            + "app really active \(NSRunningApplication.current.isActive), app hidden \(NSApp.isHidden), "
+                            + "frontmost \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"))"
+                        try? why.write(to: note, atomically: true, encoding: .utf8)
+                        return
+                    }
+                    let path = userData.appendingPathComponent("quicklook-panel.png").path
                     let process = Process()
+                    let errors = Pipe()
                     process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
                     process.arguments = ["-x", "-o", "-l\(panel.windowNumber)", path]
+                    process.standardError = errors
                     try? process.run()
                     process.waitUntilExit()
+                    // why a capture made no picture (the test shows it): screencapture's own words and exit status
+                    let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    try? "window \(panel.windowNumber) onscreen=\(panel.isOnActiveSpace) exit \(process.terminationStatus): \(said)"
+                        .write(to: note, atomically: true, encoding: .utf8)
                 }))
     }
 }

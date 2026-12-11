@@ -449,10 +449,20 @@ struct Q1_QuickLookTests {
             try await Task.sleep(for: .seconds(1.5))
             let name = appearance == .dark ? "Q1-quick-look-dark" : "Q1-quick-look"
             let windowShot = try await app.screenshot(name)
-            _ = try await app.command("quicklook.test.capture-panel")
             let state = try await app.state()
             let userData = try #require(state.json["app"]["userData"].string)
             let panelPicture = URL(fileURLWithPath: userData).appendingPathComponent("quicklook-panel.png")
+            // `screencapture -l` now and then writes nothing for a window under load (the compositor's "could not create
+            // image from window"): ask again a few times before calling it a failure
+            for _ in 0..<4 where !FileManager.default.fileExists(atPath: panelPicture.path) {
+                _ = try await app.command("quicklook.test.capture-panel")
+                if FileManager.default.fileExists(atPath: panelPicture.path) { break }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            let said = (try? String(contentsOf: panelPicture.deletingPathExtension().appendingPathExtension("txt"), encoding: .utf8)) ?? "-"
+            try #require(
+                FileManager.default.fileExists(atPath: panelPicture.path),
+                "the compositor did not capture the Quick Look panel in 4 tries (screen asleep or locked: \(Display.isUnavailable)); last try: \(said)")
             let w = try #require(state.focusedWindow)
             let p = state.feature("quicklook")["frame"]
             let panelFrame = CGRect(x: p["x"].double ?? 0, y: p["y"].double ?? 0, width: p["width"].double ?? 0, height: p["height"].double ?? 0)
