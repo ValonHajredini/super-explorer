@@ -374,6 +374,24 @@ struct SidebarTests {
         }
     }
 
+    // MARK: the keyboard
+
+    @Test("A click in the sidebar goes there and leaves the keys with the file list, like Finder")
+    func sidebarClickKeepsKeysInTheList() async throws {
+        let env = try Self.makeEnv(["Alpha/inner.txt": "x", "Beta": .folder, "notes.md": "# n"])
+        defer { env.cleanup() }
+        try await SuperExplorerApp.withApp(startPath: env.fx.path, home: env.home.path, userData: env.userData.path, env: env.volumesEnv) { app in
+            try await app.click(identifier: "sidebar:\(env.home.path("Documents"))")
+            try await app.waitUntil("Documents is open") { $0.pane.path == env.home.path("Documents") }
+            try await app.click(identifier: "sidebar:\(env.home.path)")
+            try await app.waitUntil("home is open") { $0.pane.path == env.home.path }
+            // ↓ walks the files of the folder; it must not walk the sidebar to the next favourite (Desktop)
+            try await app.key("down")
+            try await app.waitUntil("the first folder of home is selected") { $0.pane.path == env.home.path && $0.pane.selectedNames == ["Desktop"] }
+            #expect(try await Self.highlighted(app) == ["sidebar:\(env.home.path)"], "the sidebar still shows where the pane is")
+        }
+    }
+
     // MARK: how it looks
 
     @Test("The sidebar the way a user sees it, light and dark: pins, a pin that is gone, drives, the disk card")

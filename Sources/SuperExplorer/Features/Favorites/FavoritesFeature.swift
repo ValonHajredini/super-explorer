@@ -82,13 +82,13 @@ final class FavoritesFeature: Feature {
     }
 
     private static func sidebarItem(for pin: FavoritesStore.Pin) -> SidebarItem {
-        let remove = SidebarMenuItem(id: "favorites.remove", title: "Remove from Sidebar") { _ in FavoritesStore.shared.remove(pin.path) }
+        let remove = SidebarMenuItem(id: "favorites.remove", title: String(localized: "Remove from Sidebar")) { _ in FavoritesStore.shared.remove(pin.path) }
         var item = SidebarItem(
             id: "favorite.\(pin.id)", title: pin.title, symbol: pin.symbol, accessibilityID: "sidebar:\(pin.path)",
             isDimmed: pin.isMissing, menu: [remove])
         if pin.isMissing {
             // a folder that is gone is not somewhere to go: the click offers to remove the pin instead
-            item.help = "Not found"
+            item.help = String(localized: "Not found")
             item.activate = { ctx in offerRemoval(of: pin, in: ctx) }
         } else {
             item.url = pin.url
@@ -99,9 +99,9 @@ final class FavoritesFeature: Feature {
     /// Clicking a pin whose folder is gone: say so and offer to take it off the list.
     private static func offerRemoval(of pin: FavoritesStore.Pin, in ctx: WindowContext) {
         PlainAlert.present(
-            on: ctx.window, title: "“\(pin.title)” can’t be found.",
-            detail: "It may have been moved to the Trash or deleted, or the disk it is on may not be connected.",
-            buttons: ["Remove from Sidebar", "Cancel"]
+            on: ctx.window, title: String(localized: "“\(pin.title)” can’t be found."),
+            detail: String(localized: "It may have been moved to the Trash or deleted, or the disk it is on may not be connected."),
+            buttons: [String(localized: "Remove from Sidebar"), String(localized: "Cancel")]
         ) { choice in
             if choice == 0 { FavoritesStore.shared.remove(pin.path) }
         }

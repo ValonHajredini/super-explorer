@@ -33,7 +33,12 @@ final class VolumesStore {
         started = true
         fixtureDirectory = AppServices.shared.environment.volumesDir
         // this Mac is there from the first frame; the rest of the list (and every number) is read off the main thread
-        volumes = [VolumeInfo(name: FileManager.default.displayName(atPath: "/"), path: "/", kind: .boot)]
+        if let directory = fixtureDirectory {
+            // a test never shows the developer's own disk name, not even for the first frame (a local temp folder: instant)
+            volumes = VolumeLister.fixture(directory, capacity: false)
+        } else {
+            volumes = [VolumeInfo(name: FileManager.default.displayName(atPath: "/"), path: "/", kind: .boot)]
+        }
         Task { await refresh() }
 
         if let directory = fixtureDirectory {
@@ -153,7 +158,7 @@ final class VolumesStore {
                 await refresh()
             case .failed(let reason):
                 let message = EjectFailure.message(volumeName: volume.name, systemDescription: reason)
-                PlainAlert.present(on: window, title: message.title, detail: message.detail, buttons: ["OK"]) { _ in }
+                PlainAlert.present(on: window, title: message.title, detail: message.detail, buttons: [String(localized: "OK")]) { _ in }
             }
         }
     }

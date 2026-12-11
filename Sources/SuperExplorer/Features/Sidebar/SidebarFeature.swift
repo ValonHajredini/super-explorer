@@ -6,16 +6,17 @@ import SuperExplorerCore
 /// the Drop Stack) — this feature only reports.
 final class SidebarFeature: Feature {
     override class func register(in app: AppRegistry) {
-        // test handles for the alert sheet the driver cannot see: press its first (default) / last (Cancel) button
-        app.commands.add(
-            Command(id: "sidebar.alert-default", order: 900, title: "Default Button of the Alert", when: { _ in PlainAlert.current != nil }) { _ in
-                PlainAlert.press(0)
-            })
-        app.commands.add(
-            Command(id: "sidebar.alert-cancel", order: 901, title: "Cancel Button of the Alert", when: { _ in PlainAlert.current != nil }) { _ in
-                if let last = PlainAlert.current?.buttons.indices.last { PlainAlert.press(last) }
-            })
+        // everything below is a test handle: registered under SE_E2E=1 only, so none of it reaches the menus or a palette
         if AppServices.shared.environment.isE2E {
+            // test handles for the alert sheet the driver cannot see: press its first (default) / last (Cancel) button
+            app.commands.add(
+                Command(id: "sidebar.alert-default", order: 900, title: "Default Button of the Alert", when: { _ in PlainAlert.current != nil }) { _ in
+                    PlainAlert.press(0)
+                })
+            app.commands.add(
+                Command(id: "sidebar.alert-cancel", order: 901, title: "Cancel Button of the Alert", when: { _ in PlainAlert.current != nil }) { _ in
+                    if let last = PlainAlert.current?.buttons.indices.last { PlainAlert.press(last) }
+                })
             app.commands.add(
                 Command(id: "sidebar.e2e-drag", order: 902, title: "E2E Sidebar Drag") { ctx in SidebarE2EDrag.run(in: ctx.window) })
             // right-click menus are modal popups the driver cannot click: build the pane's context menu exactly as the list does

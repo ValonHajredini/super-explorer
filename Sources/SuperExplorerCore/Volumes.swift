@@ -111,7 +111,14 @@ public enum DiskUsage {
     /// "120 GB available of 494 GB" — the disk card's line. Nil until both numbers are known.
     public static func caption(available: Int64?, total: Int64?) -> String? {
         guard let available, let total, total > 0 else { return nil }
-        return "\(Formatting.formatSize(max(0, available))) available of \(Formatting.formatSize(total))"
+        return String(localized: "\(size(max(0, available))) available of \(size(total))")
+    }
+
+    /// A size for a card as narrow as the sidebar: whole gigabytes from 1 GB up ("119 GB", "995 GB", "2 TB"), where the
+    /// list's Size column would say "119,23 GB". Units and digits still come from the system's formatter.
+    static func size(_ bytes: Int64) -> String {
+        let gigabyte: Int64 = 1_000_000_000
+        return Formatting.formatSize(bytes >= gigabyte ? (bytes + gigabyte / 2) / gigabyte * gigabyte : bytes)
     }
 }
 
@@ -119,8 +126,8 @@ public enum DiskUsage {
 public enum EjectFailure {
     /// `title` names the volume; `detail` is the system's own explanation when it gave a readable one.
     public static func message(volumeName: String, systemDescription: String?) -> (title: String, detail: String) {
-        let title = "“\(volumeName)” couldn’t be ejected."
-        let fallback = "One or more programs may be using it. Quit them, or close their windows on it, and try again."
+        let title = String(localized: "“\(volumeName)” couldn’t be ejected.")
+        let fallback = String(localized: "One or more programs may be using it. Quit them, or close their windows on it, and try again.")
         guard let raw = systemDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return (title, fallback) }
         // Cocoa's catch-all ("The operation couldn’t be completed. (NSCocoaErrorDomain error 5.)") says nothing
         let technical = raw.contains("Domain") || raw.contains("error ") || raw.localizedCaseInsensitiveContains("couldn’t be completed")

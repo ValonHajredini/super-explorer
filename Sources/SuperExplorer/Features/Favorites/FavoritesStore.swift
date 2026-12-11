@@ -9,7 +9,7 @@ import SuperExplorerCore
 ///   shows the defaults and is left alone until then).
 /// - A pin whose folder is gone stays, dimmed (`isMissing`); the Trash does not count as a place.
 /// - Looking pins up again (`refresh`) runs off the main thread: when the app comes forward and every 2 s while it is
-///   active, so a folder renamed in a shell shows its new name within a moment.
+///   active with a window on screen (no timer at all otherwise), so a folder renamed in a shell shows its new name within a moment.
 @Observable
 final class FavoritesStore {
     static let shared = FavoritesStore()
@@ -59,14 +59,33 @@ final class FavoritesStore {
         // looks every folder up off the main thread and dims the ones that are gone
         publish()
         Task { await refresh() }
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard NSApp.isActive || AppServices.shared.environment.isE2E else { return }
-                await self?.refresh()
+        // looking the pins up every 2 s is only worth it while somebody can see the sidebar: the timer exists while the app is
+        // in front with a window on screen, and not at all otherwise (no wakeups for a hidden or minimised app)
+        let center = NotificationCenter.default
+        for name in [
+            NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+            NSApplication.didChangeOcclusionStateNotification,
+        ] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updatePolling() }
             }
         }
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in await self?.refresh() }
+        updatePolling()
+    }
+
+    private func updatePolling() {
+        // an e2e app is never the active one (it must not steal the focus), so it always follows
+        let wanted = AppServices.shared.environment.isE2E || (NSApp.isActive && NSApp.occlusionState.contains(.visible))
+        if wanted, timer == nil {
+            let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                Task { @MainActor in await self?.refresh() }
+            }
+            timer.tolerance = 0.5
+            self.timer = timer
+            Task { await refresh() }  // what changed while nobody was looking
+        } else if !wanted, let timer {
+            timer.invalidate()
+            self.timer = nil
         }
     }
 

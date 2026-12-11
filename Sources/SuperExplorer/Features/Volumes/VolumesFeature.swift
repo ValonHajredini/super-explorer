@@ -10,7 +10,7 @@ final class VolumesFeature: Feature {
 
         app.sidebarSections.add(
             SidebarSectionContribution(
-                id: "locations", order: 30, title: "Locations",
+                id: "locations", order: 30, title: String(localized: "Locations"),
                 content: .items { _ in VolumesStore.shared.volumes.map(sidebarItem(for:)) }))
 
         app.sidebarSections.add(
@@ -20,7 +20,7 @@ final class VolumesFeature: Feature {
 
         app.commands.add(
             Command(
-                id: "volumes.eject", order: 100, title: "Eject", keys: KeyChord("cmd+e"), menu: .file(50, order: 1), symbol: "eject",
+                id: "volumes.eject", order: 100, title: String(localized: "Eject"), keys: KeyChord("cmd+e"), menu: .file(50, order: 1), symbol: "eject",
                 when: { ctx in VolumesStore.shared.volume(for: ctx.path)?.canEject == true },
                 run: { ctx in
                     guard let volume = VolumesStore.shared.volume(for: ctx.path), volume.canEject else { return }
@@ -49,8 +49,8 @@ final class VolumesFeature: Feature {
         guard volume.canEject else { return item }
         let eject: @MainActor (WindowContext) -> Void = { ctx in VolumesStore.shared.eject(volume, in: ctx.window) }
         item.accessory = SidebarAccessory(
-            symbol: "eject.fill", label: "Eject \(volume.name)", identifier: "sidebar.eject:\(volume.path)", action: eject)
-        item.menu = [SidebarMenuItem(id: "volumes.eject", title: "Eject “\(volume.name)”", run: eject)]
+            symbol: "eject.fill", label: String(localized: "Eject \(volume.name)"), identifier: "sidebar.eject:\(volume.path)", action: eject)
+        item.menu = [SidebarMenuItem(id: "volumes.eject", title: String(localized: "Eject “\(volume.name)”"), run: eject)]
         return item
     }
 }

@@ -57,11 +57,11 @@ public actor SuperExplorerApp {
                 created.append(url)
                 userDataPath = url.path
             }
-            // the Locations section lists a fixture "/Volumes" (only this Mac), never the developer's real drives
+            // the Locations section lists a fixture "/Volumes", never the developer's real drives: an EMPTY folder is "only this
+            // Mac", named Macintosh HD (no link to `/` in a temp folder that gets swept — a test that wants one makes its own)
             let volumesPath: String
             if let given = env["SE_VOLUMES_DIR"] { volumesPath = given } else {
                 let fixture = try Fixture.make([:], prefix: "se-vol")
-                try FileManager.default.createSymbolicLink(atPath: fixture.path("Macintosh HD"), withDestinationPath: "/")
                 created.append(fixture.url)
                 volumesPath = fixture.path
             }

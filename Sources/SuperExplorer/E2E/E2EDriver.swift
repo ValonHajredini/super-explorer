@@ -83,13 +83,13 @@ final class E2EDriver {
         case "state": return stateJSON()
         case "elements": return try elementsJSON(window: try window(p), verbose: (p["verbose"] as? Bool) ?? false)
         case "click": return try await click(p)
-        case "press": return try await press(p)
         case "key": return try await key(p)
         case "type": return try await type(p)
         case "menu": return try menu(p)
         case "command": return try command(p)
         case "screenshot": return try await screenshot(p)
         case "tokens": return try tokens(p)
+        case "press": return try await press(p)
         case "quit":
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(50))

@@ -36,6 +36,7 @@ struct SidebarView: View {
                     } else if let url = item.url {
                         model.navigate(model.activePane.id, to: url)
                     }
+                    returnKeysToThePane()
                 })
         ) {
             ForEach(resolved, id: \.0.id) { section, items in
@@ -44,11 +45,25 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .accessibilityIdentifier("sidebar")
+        .background(SidebarKeysStayInTheList())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 ForEach(bottomSections) { section in
                     if case .view(let make) = section.content { make(context) }
                 }
+            }
+        }
+    }
+
+    /// The fallback for `SidebarKeysStayInTheList` (should SwiftUI ever build the list from something else than an outline
+    /// view): a mouse click that did give the sidebar the focus hands it back to the file list once the click is over.
+    private func returnKeysToThePane() {
+        guard let type = NSApp.currentEvent?.type, type == .leftMouseDown || type == .leftMouseUp else { return }
+        let context = context
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated {
+                guard let window = context.window, window.attachedSheet == nil, window.firstResponder is NSOutlineView else { return }
+                (window.contentViewController as? MainSplitViewController)?.focusActivePane()
             }
         }
     }
@@ -169,7 +184,8 @@ extension View {
     @ViewBuilder
     fileprivate func dropOnRow(_ item: SidebarItem, context: WindowContext) -> some View {
         if let url = item.url, let handler = SidebarDropSeam.shared.handler {
-            self.dropDestination(for: URL.self) { urls, _ in
+            // `-> Bool` spelled out: the SDK also has an overload whose action returns nothing, which would drop the handler's answer
+            self.dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in
                 handler(SidebarDropSeam.SidebarDrop(urls: urls.map(\.fileNormalized), folder: url, window: context))
             }
         } else {
@@ -236,5 +252,42 @@ private struct SidebarAccessoryButton: NSViewRepresentable {
         var action: () -> Void
         init(action: @escaping () -> Void) { self.action = action }
         @objc func fire() { action() }
+    }
+}
+
+/// Finder's sidebar never takes the keyboard: a click on a row goes there and the keys stay with the file list — the row
+/// is highlighted grey, never as the focused list, and ↓ right after the click walks the files. SwiftUI's sidebar list is
+/// an `NSOutlineView`, which takes the focus on every click (and, giving it back afterwards, leaves the row it deselected
+/// drawn bold), so the outline view is told to refuse it. VoiceOver and the row's own press are not affected.
+private struct SidebarKeysStayInTheList: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.apply() }
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        /// The list is a sibling somewhere under the sidebar's hosting view; it may not exist yet when this view does.
+        func apply() {
+            guard window != nil else { return }
+            var root: NSView = self
+            while let parent = root.superview, !(root is NSHostingView<SidebarView>) { root = parent }
+            if let outline = Self.outline(in: root) {
+                outline.refusesFirstResponder = true
+            } else {
+                Task { @MainActor [weak self] in
+                    guard let self, self.window != nil, let outline = Self.outline(in: root) else { return }
+                    outline.refusesFirstResponder = true
+                }
+            }
+        }
+
+        private static func outline(in view: NSView) -> NSOutlineView? {
+            if let outline = view as? NSOutlineView { return outline }
+            for child in view.subviews { if let found = outline(in: child) { return found } }
+            return nil
+        }
     }
 }

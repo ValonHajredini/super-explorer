@@ -134,7 +134,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_WATCH_START_DELAY_MS` | **only with `SE_E2E=1`**: a newly watched folder's FSEvents stream starts this many ms late, so a test can make the "blind until live" gap deterministic |
 | `SE_TRASH_DIR` | **only with `SE_E2E=1`**: "Move to Trash" moves items into this folder instead of the real Trash (default under e2e: `<SE_USER_DATA>/Trash`), so a test never touches the developer's Trash |
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
-| `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at a fixture with only the boot link (this Mac), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
+| `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
 
@@ -453,10 +453,15 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
   rows, `collapsed`, the `alert` that is up). An `NSAlert` sheet is invisible to the driver, so `PlainAlert` (reusable) mirrors it in
   `features.sidebar.alert` and the commands `sidebar.alert-default` / `sidebar.alert-cancel` press its first / last button. Collapse a
   section with `app.press(label: "Hide" | "Show", role: "AXUnknown", index: <header #>)` (the button is hover-only — a click cannot find it).
+  **A click in the sidebar leaves the keys with the file list** (Finder: the row is highlighted grey, ↓ walks the files): the list's
+  outline view refuses the keyboard focus (`SidebarKeysStayInTheList` in `Shell/SidebarView.swift`; VoiceOver is not affected). The disk card's 30 s tick and the Favorites' 2 s look-up
+  exist only while they can be seen (`OnScreenProbe` — window on screen, sidebar not collapsed; app in front): a hidden or minimised app
+  wakes nothing. `OnScreenProbe` (`Features/Volumes/DiskCardView.swift`) is reusable for any SwiftUI view that polls.
   **A native drag cannot be started by a test**, so `SidebarE2EDrag` (e2e only; command `sidebar.e2e-drag`, job file
   `<SE_USER_DATA>/e2e-sidebar-drag.json`) makes the calls AppKit makes during a drag — `validateDrop` then `acceptDrop` with a stand-in
   `NSDraggingInfo` — on the sidebar's real outline-view data source, so SwiftUI's own `onInsert` / `onMove` wiring is what is tested
-  (`SB1_SidebarDragTests`). D1 can reuse it to prove drops on rows.
+  (`SB1_SidebarDragTests`). D1 can reuse it to prove drops on rows. It is not a second pointer-drag helper: moving the mouse with the
+  button down (a marquee, a column divider) is the driver's `drag` command; this seam only stands in for the DROP of a native drag session.
 
 ## Rules of the road (every feature)
 
