@@ -254,29 +254,6 @@ public actor SuperExplorerApp {
         _ = try await client.request("press", params)
     }
 
-    /// A point in a window (`x`, `y`, window coordinates, origin top-left) or an element's centre — the ends of a `drag`.
-    public enum DragPoint: Sendable {
-        case point(x: Double, y: Double)
-        case element(identifier: String)
-
-        fileprivate var json: [String: Any] {
-            switch self {
-            case .point(let x, let y): return ["x": x, "y": y]
-            case .element(let identifier): return ["identifier": identifier]
-            }
-        }
-    }
-
-    /// Press at `from`, move to `to` in `steps` movements, release: real mouse events, all queued at once (see the driver).
-    /// `pressEscape`: Esc goes down just before the release (cancels a selection rectangle).
-    public func drag(
-        from: DragPoint, to: DragPoint, modifiers: [Modifier] = [], steps: Int = 8, pressEscape: Bool = false, window: Int? = nil
-    ) async throws {
-        var params: [String: Any] = ["from": from.json, "to": to.json, "modifiers": modifiers.map(\.rawValue), "steps": steps, "escape": pressEscape]
-        if let window { params["window"] = window }
-        _ = try await client.request("drag", params)
-    }
-
     public func doubleClick(
         identifier: String? = nil, label: String? = nil, role: String? = nil, modifiers: [Modifier] = [], window: Int? = nil,
         tab: Int? = nil

@@ -26,8 +26,8 @@ public enum GridSummary {
 
 /// The sort pull-down in the grid's header: its title ("Sort: Kind, then name") and what it offers.
 public enum GridSort {
-    /// The keys in the order the menu lists them (Finder's Sort By order for these four).
-    public static let keys: [SortKey] = [.name, .kind, .dateModified, .size]
+    /// The keys in the order the menu lists them (Finder's Sort By order, the dates together).
+    public static let keys: [SortKey] = [.name, .kind, .dateModified, .dateCreated, .dateLastOpened, .dateAdded, .size]
 
     /// A key as a menu item.
     public static func label(_ key: SortKey) -> String {
@@ -35,6 +35,9 @@ public enum GridSort {
         case .name: String(localized: "Name")
         case .kind: String(localized: "Kind")
         case .dateModified: String(localized: "Date Modified")
+        case .dateCreated: String(localized: "Date Created")
+        case .dateLastOpened: String(localized: "Date Last Opened")
+        case .dateAdded: String(localized: "Date Added")
         case .size: String(localized: "Size")
         }
     }

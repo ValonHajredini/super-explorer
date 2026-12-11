@@ -4,7 +4,8 @@ import SuperExplorerCore
 
 extension E2EDriver {
     private static var eventCounter = 100_000
-    private static var lastClick: (point: NSPoint, at: TimeInterval)?
+    /// The last click or drag (a press close in time to it would be read as a double-click): `click` and `drag` both wait it out.
+    static var lastClick: (point: NSPoint, at: TimeInterval)?
 
     // MARK: click
 
@@ -51,41 +52,6 @@ extension E2EDriver {
     }
 
     // MARK: drag
-
-    /// `drag`: `{from: {x, y} | {identifier…}, to: {…}, modifiers?, steps?}` — a real press, `steps` pointer movements and the
-    /// release. All of it is queued in one main-actor turn, so a tracking loop in the app (the list's selection rectangle, a
-    /// column divider) consumes the events back to back, as it would from a fast hand.
-    func drag(_ p: [String: Any]) async throws -> Any {
-        let controller = try controller(p)
-        guard let window = controller.window else { throw DriverError("no window") }
-        guard let from = p["from"] as? [String: Any], let to = p["to"] as? [String: Any] else { throw DriverError("drag needs 'from' and 'to'") }
-        let start = try resolvePoint(from, window: window)
-        let end = try resolvePoint(to, window: window)
-        let steps = max(2, (p["steps"] as? Int) ?? 8)
-        let flags = Self.modifierFlags(p["modifiers"] as? [String] ?? [])
-        // like a click: a press close to an earlier one inside the double-click interval would be read as a double-click
-        if let last = Self.lastClick {
-            let remaining = last.at + NSEvent.doubleClickInterval + 0.05 - ProcessInfo.processInfo.systemUptime
-            if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
-        }
-        post(mouse: .leftMouseDown, at: start, window: window, clickCount: 1, flags: flags)
-        for step in 1...steps {
-            let t = Double(step) / Double(steps)
-            let point = NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-            post(mouse: .leftMouseDragged, at: point, window: window, clickCount: 1, flags: flags)
-        }
-        if (p["escape"] as? Bool) == true, let escape = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
-            isARepeat: false, keyCode: UInt16(kVK_Escape))
-        {
-            NSApp.postEvent(escape, atStart: false)  // Esc while the button is down: a tracking loop cancels
-        }
-        post(mouse: .leftMouseUp, at: end, window: window, clickCount: 1, flags: flags)
-        await settle(150)
-        Self.lastClick = (end, ProcessInfo.processInfo.systemUptime)
-        return ["from": ["x": start.x, "y": window.frame.height - start.y], "to": ["x": end.x, "y": window.frame.height - end.y]]
-    }
 
     private func resolvePointWaiting(_ p: [String: Any], window: NSWindow) async throws -> NSPoint {
         let timeout = Double((p["timeout"] as? Int) ?? 3000) / 1000
