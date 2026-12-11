@@ -10,6 +10,7 @@ final class MainSplitViewController: NSSplitViewController {
     private let sidebarItem: NSSplitViewItem
     private let contentItem: NSSplitViewItem
     private let contentController: ContentViewController
+    private var statusBarLoop: ObservationLoop?
 
     init(context: WindowContext) {
         self.context = context
@@ -31,6 +32,8 @@ final class MainSplitViewController: NSSplitViewController {
         status.view = NSHostingView(rootView: StatusBarView(context: context))
         status.view.frame.size.height = Metrics.statusBarHeight
         status.automaticallyAppliesContentInsets = true
+        // View ▸ Hide Status Bar (ST1): the accessory goes, the list gets its room back
+        statusBarLoop = ObservationLoop { [weak status] in status?.isHidden = StatusBarVisibility.shared.isHidden }
         contentItem.addBottomAlignedAccessoryViewController(status)
     }
 

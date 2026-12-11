@@ -179,7 +179,7 @@ Sources/
     Shell/                            BrowserWindowController, MainSplitViewController, SidebarView, ToolbarController,
                                       ContentViewController, PaneAreaViewController, PaneViewController, StatusBarView
     Theme/                            Tokens (Hap colour tokens as dynamic colours — only for what macOS has no colour for), Metrics
-    Features/<Name>/                  ONE FOLDER PER FEATURE (yours): Favorites, IconView, ItemCount, ListView, Navigation,
+    Features/<Name>/                  ONE FOLDER PER FEATURE (yours): Favorites, IconView, StatusBar, ListView, Navigation,
                                       ShowHidden, Thumbnails, ViewSwitch, Clipboard, FileOps, Tabs, Windows …
     E2E/                              the in-process test driver (only started under SE_E2E=1)
   E2EKit/                             client library for tests: launch, drive, wait, screenshot, fixtures, slot locks
@@ -195,11 +195,11 @@ suite); **anything that needs AppKit/SwiftUI → your feature folder**.
 ### A feature
 
 ```swift
-// Sources/SuperExplorer/Features/ItemCount/ItemCountFeature.swift
-final class ItemCountFeature: Feature {                       // subclass of `Feature` (an NSObject) = discovered
+// Sources/SuperExplorer/Features/StatusBar/StatusBarFeature.swift
+final class StatusBarFeature: Feature {                       // subclass of `Feature` (an NSObject) = discovered
     override class func register(in app: AppRegistry) {       // runs once at launch, before the first window
         app.statusItems.add(StatusItemContribution(id: "status.item-count", order: 10, region: .left) { ctx in
-            AnyView(ItemCountView(context: ctx))              // ctx: WindowContext
+            AnyView(StatusItemCountView(context: ctx))        // ctx: WindowContext
         })
     }
 }
@@ -254,7 +254,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). (`state.app.commands` lists every registered id).
+(File ▸ Eject). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). (`state.app.commands` lists every registered id).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -738,6 +738,47 @@ it would take 17 pt of the 90 and push the tiles against the strip's top). It is
   with thumbnails and the big picture after 0.27 s; 1,169 frames, **1 late (0.1 %)**, p50 / p95 16.7 ms, worst gap 33 ms; 4,990 thumbnails generated, never more than 8 at once;
   the big-picture loader was not asked for anything by the scroll; memory 250 MB afterwards (thumbnail cache limit 192 MB). `fastSteppingCancelsTheLoads`: 25 quick steps with every
   decode delayed 400 ms made 27 requests, **24 cancelled**, 3 decoded.
+
+### Status bar (ST1: `Features/StatusBar`, `Shell/StatusBarView`, Core `StatusFit` / `StatusText` / `SelectionSize` / `Crumbs` / `CrumbFit`)
+
+Three regions that never overlap. **Left**: `status.item-count` (order 10) "7 items" / "7 items, 3 groups", `status.selection` (20) "1 selected" + `status.selection-size`
+"(3.2 GB)". **Centre**: `status.crumbs` (10), the one selected item's path — every folder a button with its Finder icon that opens it (the folder you came from stays
+selected, like Up), the item itself plain text with its icon; it shortens from the LEFT behind a "…" menu (the folders it swallowed, nearest first) and only for exactly one selected item.
+**Right**: `status.volume` (order **1**) "Macintosh HD · 412 GB of 994 GB free" for the volume of the active pane's folder (SB1's `VolumesStore`, the same numbers as
+the disk card; `StatusBarModel.refreshVolume()` runs on navigation, on `FileJournal.didRecord` and when the window becomes key). A later right-hand item (V1's icon-size
+slider, order 5) must sit AFTER it: the slider keeps the far-right place.
+- **Fit is measured, never guessed** (`StatusBarLayout`): hidden copies of the left (full / short) and right (full / short) regions report their natural widths, Core
+  `StatusFit.choose(bar:gap:widths:centerUsed:)` picks the longest wording that leaves the centre its minimum (200 pt; then the path may drop to a 120 pt floor before the disk text is hidden — whatever else the right region holds, the slider, stays), and the choice reaches every item as the
+  environment value `statusWording` (`@Environment(\.statusWording)`: `.left` `.full/.short`, `.right` `.full/.short/.hidden`). **A new status item with a long and a
+  short wording reads that value** (short forms: "7 items · 1 sel.", "412 GB free"); never compare the window width. The crumbs measure themselves the same way
+  (`CrumbFit.hiddenCount`, Core).
+- **Selection size** (`StatusBarModel`, per window, follows the pane through `ObservationLoop`): files are summed at once; up to 5,000 selected items it is inline,
+  above that a `@concurrent` task after a 40 ms debounce, cancelled by the next change (⌘A on 100,000 items never stalls). The size is blank until the answer arrives:
+  a NEW selection blanks it at once, so one selection's total is never drawn beside another's count (`features.status-bar.selection.current`).
+  **What is counted is the pane's `PaneEntries`**: a pane whose view is replaced (S1's search results, T1's tagged files) puts what it shows there, and the bar counts,
+  sizes and paths exactly that ("4 items", the selected result's path); only a pane with a `hidden` view (a terminal) shows no count, selection or path.
+  Folders and packages are NOT summed yet: a folders-only selection says "(—)", a mixed one counts its files and its tooltip says folders are not counted.
+- **Seams** (`StatusBarSeams.shared`, set from your own `Feature.register(in:)`; documented in `StatusBarSeams.swift`):
+  `groupCount: ((PaneContext) -> Int)?` (G1: "7 items, 3 groups"; read inside the SwiftUI body, so `@Observable` state keeps it live) and
+  `folderSizes: (any FolderSizeSource)?` (FS1: `measuredSize(of:)` is a lookup in memory, `requestMeasurement(of:)` asks for more; post
+  `StatusBarSeams.folderSizesDidChange` when it has new numbers and the bar adds the selection up again). A measured folder counts in the total, one that is not
+  yet leaves the "(…)" without it and is asked about.
+- **View ▸ Hide Status Bar / Show Status Bar (⌘/, Finder's; command `view.toggle-status-bar`)** — one choice for every window, remembered in settings namespace
+  `status-bar` = `{hidden}` (`StatusBarVisibility.shared`). A hidden bar costs nothing: the shell hides the accessory (`MainSplitViewController`, one `ObservationLoop`),
+  `StatusBarView` builds no content and `StatusBarModel.stop()` ends the loop, the observers and any sum under way (`start()` on show reads everything again). A status
+  item contributed by another feature (the icon-size slider) goes with the bar, as in Finder. After a file operation only a window that is on screen
+  (`NSWindow.isVisible`) reads the free space again — the numbers are `VolumesStore`'s, shared, and a tab that comes forward becomes key and asks then.
+- **Tests.** Identifiers `status.left` / `status.crumbs` / `status.right` (groups labelled "Items and selection" / "Path of the selected item" / "Disk space" inside
+  `statusbar`, labelled "Status bar"), `status.item-count`, `status.selection`, `status.selection-size` (the
+  AX value is the SPOKEN text, "3,2 GB" without the brackets, plus "folders still being measured are not counted" while some are), `status.volume`, `status.crumb:<folder path>`,
+  `status.crumbs.collapsed` (the "…" menu), `status.crumbs.name`. State `features.status-bar`: `wording {left,right}`, `barWidth`, `widths`, `selection {…, text}` (what is
+  drawn), `volume {name, available, total, full, short}`, `volumeRefreshes`, `backgroundSums`, `crumbFrames` (e2e only), `fs1Requests`, `hidden`, `following`. e2e-only commands (registered under
+  `SE_E2E`; resize the window with `app.setFrame`): `status.e2e.groups-3` / `groups-off`, `status.e2e.fs1-install` / `fs1-answer` (a stand-in `FolderSizeSource`).
+  **A labelled SwiftUI group is fine for the driver** (ST1's review): a SwiftUI accessibility node that has an `.accessibilityLabel` / `.help` answers the legacy
+  `accessibilityAttributeNames` with just `AXAttributedDescription`, and the walker used to read such a node the legacy way — an `AXUnknown` with no frame and no
+  children. `AXReader` now reads every SwiftUI node through its getters, so label your `.accessibilityElement(children: .contain)` groups (VoiceOver needs the label)
+  and a SwiftUI `Button` with a `.help` is an `AXButton` with a real frame: click it by identifier. (`crumbFrames` + clicking a point predates that and still works.)
+  A `.help` on a container makes its AX element as big as the container: put it on the leaf.
 
 ## Rules of the road (every feature)
 

@@ -92,7 +92,7 @@ struct S0_1_WalkingSkeletonTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             let state = try await app.state()
-            for feature in ["Favorites", "ItemCount", "Navigation", "ListView", "ViewSwitch", "ShowHidden"] {
+            for feature in ["Favorites", "StatusBar", "Navigation", "ListView", "ViewSwitch", "ShowHidden"] {
                 #expect(state.featureClasses.contains("SuperExplorer.\(feature)Feature"), "missing \(feature)Feature in \(state.featureClasses)")
             }
             for command in ["go.back", "go.forward", "go.enclosing", "file.open", "go.home", "view.toggle-hidden"] {
