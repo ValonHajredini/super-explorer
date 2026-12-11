@@ -1074,7 +1074,8 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   (progress card, cancel) like `FileOpsRunner.paste`. It never copies bytes itself. It journals through F1's `FileJournal` (copy / move), reports
   failures through `FileOpAlerts`, and — once the destination listing shows them — selects the items that landed in every pane showing that folder.
 - **Adapters (one per kind of view, each ~250 lines; a new view copies one):**
-  - `TableDragDrop` (list, `NSTableView`): `pasteboardWriterForRow` (file URL), `draggingSession(willBeginAt:)` → `FileDrop.dragBegan`, the Finder-style drag image
+  - `TableDragDrop` (list, `NSTableView`; a row drags by its NAME cell only — L1's selection rectangle owns the other cells, as in Finder; tests drag
+    from `frame.minX + 44`): `pasteboardWriterForRow` (file URL), `draggingSession(willBeginAt:)` → `FileDrop.dragBegan`, the Finder-style drag image
     (`DragRowImage`: the icon, and the name on the selection pill — what Finder's list drags; the pieces are made only for the items AppKit draws; the
     system adds the badge — never the whole row), `validateDrop` / `acceptDrop`, spring-loading
     (`NSSpringLoadingDestination` on `ListTableView`, `SpringBlinkView`). **A folder row under the pointer DECIDES**: it takes the drop (row highlight) or the

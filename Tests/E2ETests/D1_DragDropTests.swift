@@ -323,7 +323,7 @@ struct D1_DragDropTests {
             try await app.click(identifier: row("report.pdf"))
             try await app.click(identifier: row("notes.md"), modifiers: [.cmd])
             try await app.click(identifier: row("Alpha"), modifiers: [.cmd])
-            try await app.drag(fromIdentifier: row("report.pdf"), toIdentifier: row("Beta"), steps: 12)
+            try await Self.dragByName(row("report.pdf"), to: row("Beta"), app)
             let log = try await Self.dragdrop(app)["log"].array
             let began = log.first { $0["event"].string == "began" }
             #expect(began?["pasteboard"].strings.map { ($0 as NSString).lastPathComponent } == ["Alpha", "notes.md", "report.pdf"], "the pasteboard carries all three: \(log)")
@@ -443,6 +443,14 @@ struct D1_DragDropTests {
         }
     }
 
+    /// A real drag of a list row by its name — as in Finder, only the name drags: a press on the row's other cells draws a selection
+    /// rectangle (L1).
+    static func dragByName(_ identifier: String, to target: String, _ app: SuperExplorerApp) async throws {
+        let from = try await app.waitForElement(identifier) { $0.identifier == identifier }.frame
+        let to = try await app.waitForElement(target) { $0.identifier == target }.frame
+        try await app.drag(fromX: from.minX + 44, fromY: from.midY, toX: to.minX + 44, toY: to.midY, steps: 12)
+    }
+
     @Test("Dragging out: pressing on a row that is not selected drags just that row")
     func dragSourceUnselected() async throws {
         let env = try Self.makeEnv()
@@ -450,7 +458,7 @@ struct D1_DragDropTests {
         try await env.launch { app in
             func row(_ name: String) -> String { "entry:\(env.fx.path(name))" }
             try await app.click(identifier: row("notes.md"))
-            try await app.drag(fromIdentifier: row("data.csv"), toIdentifier: row("Beta"), steps: 12)
+            try await Self.dragByName(row("data.csv"), to: row("Beta"), app)
             let began = try await Self.dragdrop(app)["log"].array.first { $0["event"].string == "began" }
             #expect(began?["pasteboard"].strings.map { ($0 as NSString).lastPathComponent } == ["data.csv"])
         }

@@ -9,7 +9,7 @@ import SuperExplorerCore
 /// The bar adopts it in one line, once the control exists, and keeps what it returns (the control's `delegate` is weak):
 /// `dropAdapter = PathBarDrop.install(on: control, window: context)`. For a precise end of the countdown the control may also forward
 /// `draggingExited(_:)` to `dropAdapter?.draggingExited()` — an `NSPathControlDelegate` hears of no exit, so without it the countdown is
-/// cancelled when the drag stops being updated over the bar (`stillOver`).
+/// cancelled when the drag stops being updated over the bar and the pointer is not on that crumb any more (`stillOver`).
 @MainActor
 final class PathBarDrop: NSObject, NSPathControlDelegate {
     private weak var control: NSPathControl?
@@ -84,9 +84,22 @@ final class PathBarDrop: NSObject, NSPathControlDelegate {
 
     private func fire() {
         defer { cancelSpring() }
-        guard let folder = springFolder, Date().timeIntervalSince(lastAsked) < Self.stillOver else { return }
+        guard let folder = springFolder, stillOver(folder) else { return }
         FileDrop.shared.springOpened(folder)
         window.model.navigate(window.model.activePane.id, to: folder)
+    }
+
+    /// Does the drag still rest on `folder`'s crumb? AppKit asks again while it rests there (`lastAsked`); should it not (a delay longer
+    /// than `stillOver`), the pointer says: the button still down, over this window, on that crumb.
+    private func stillOver(_ folder: URL) -> Bool {
+        if Date().timeIntervalSince(lastAsked) < Self.stillOver { return true }
+        guard let control, let window = control.window, let cell = control.cell as? NSPathCell, NSEvent.pressedMouseButtons & 1 != 0 else {
+            return false
+        }
+        let screen = NSEvent.mouseLocation
+        guard NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0) == window.windowNumber else { return false }
+        let point = control.convert(window.convertPoint(fromScreen: screen), from: nil)
+        return cell.pathComponentCell(at: point, withFrame: control.bounds, in: control)?.url == folder
     }
 
     private func cancelSpring() {
