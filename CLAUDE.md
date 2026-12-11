@@ -547,7 +547,8 @@ Finder's menu, built natively (`NSMenu`) from `contextMenuItems`. Files: `App/Co
   what it holds (`popupProbe`) and closes it — the one test where AppKit really tracks the menu and asks the window for the files. With `SE_POPUP_CAPTURE=<png>`
   it takes a picture of the open menu (`screencapture -l` of the MENU's window number, found by pid and window level; only that window is in it), with
   `SE_POPUP_SUBMENU="Open With"` of that submenu. `docs/screenshots/C1-context-menu-popup.png` is that picture (the menu over the window, as drawn): look at it after
-  touching the menu. On a locked screen the capture still works but the menu's material comes out flat grey — retake it unlocked.
+  touching the menu. Now and then (on a locked screen, under load) the capture holds only the menu window, its material flat grey — the lines are
+  still right; rerun `C1_ContextMenuTests/realPopup` alone for the proper picture. (The row under the screen's middle shows highlighted: the probe's pointer.)
   Still checked by hand: the menu on a real right-click in an active window, and what the system adds there on another Mac (its own services).
 
 ### Quick Look (Q1)

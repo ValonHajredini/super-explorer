@@ -19,11 +19,11 @@ struct C1_ContextMenuTests {
 
     static func contextMenu(_ app: SuperExplorerApp) async throws -> JSONValue { try await app.state().feature("contextmenu") }
 
-    /// What a menu of this outline says about the lines that exist today (this story's, the tabs' and Quick Look's), in order, with a divider
-    /// where a block ends — lines other stories add later (Get Info, Compress, Tags…) are left out, so this keeps holding as they arrive.
+    /// What a menu of this outline says about the lines that exist today (this story's, the tabs', Quick Look's and I1's Get Info), in order,
+    /// with a divider where a block ends — lines other stories add later (Compress, Tags…) are left out, so this keeps holding as they arrive.
     static func ours(_ outline: [String]) -> [String] {
         let known = [
-            "Open", "Show ", "Move to Trash", "Rename", "Duplicate", "Make Alias", "Quick Look", "Copy ", "⌥ Copy ", "Cut ", "Paste", "Share", "New Folder",
+            "Open", "Show ", "Move to Trash", "Get Info", "Rename", "Duplicate", "Make Alias", "Quick Look", "Copy ", "⌥ Copy ", "Cut ", "Paste", "Share", "New Folder",
             "New Text File", "New Markdown File", "as ",
             "Sort By", "-",
         ]
@@ -60,7 +60,7 @@ struct C1_ContextMenuTests {
 
     // MARK: Finder's order and grouping
 
-    @Test("a file's menu is Finder's: Open · Open With, Move to Trash, Rename · Duplicate · Make Alias · Quick Look, Copy (⌥ Copy as Pathname) · Share")
+    @Test("a file's menu is Finder's: Open · Open With, Move to Trash, Get Info · Rename · Duplicate · Make Alias · Quick Look, Copy (⌥ Copy as Pathname) · Share")
     func fileMenu() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
@@ -68,7 +68,7 @@ struct C1_ContextMenuTests {
             let menu = try await Self.rightClick(app, identifier: Self.row(fx, "a.txt"))
             #expect(
                 Self.ours(menu) == [
-                    "Open", "Open With", "-", "Move to Trash", "-", "Rename", "Duplicate", "Make Alias", "Quick Look “a.txt”", "-", "Copy “a.txt”",
+                    "Open", "Open With", "-", "Move to Trash", "-", "Get Info", "Rename", "Duplicate", "Make Alias", "Quick Look “a.txt”", "-", "Copy “a.txt”",
                     "⌥ Copy “a.txt” as Pathname", "Cut “a.txt”", "Share…",
                 ], "\(menu)")
             // Move to Trash is in the top block, right under Open — Finder's place for it, not the bottom
@@ -95,7 +95,8 @@ struct C1_ContextMenuTests {
             // Open in New Tab / Window (the tabs feature's lines) sit right under Open, in the same block
             #expect(
                 ours == [
-                    "Open", "Open in New Tab", "Open in New Window", "-", "Move to Trash", "-", "Rename", "Duplicate", "Make Alias", "Quick Look “Alpha”",
+                    "Open", "Open in New Tab", "Open in New Window", "-", "Move to Trash", "-", "Get Info", "Rename", "Duplicate", "Make Alias",
+                    "Quick Look “Alpha”",
                     "-", "Copy “Alpha”", "⌥ Copy “Alpha” as Pathname", "Cut “Alpha”", "Share…",
                 ], "\(menu)")
             #expect(!menu.contains("Open With"), "a folder is opened, not opened with an app")
