@@ -167,6 +167,9 @@ extension E2EDriver {
                 isARepeat: false, keyCode: Self.keyCode(for: chord.key))
         else { throw DriverError("cannot build a key event for '\(chord.key)'") }
 
+        // AppKit offers a ⌘-key to the key window before the menu bar: an auxiliary window (Get Info) closes itself on ⌘W that way,
+        // while the Close Window line acts on the browser window behind it
+        if flags.contains(.command), Tabs.isCloseableAuxiliary(window), window.performKeyEquivalent(with: down) { return "window" }
         // ⌥ alone counts too (the launcher's ⌥1…⌥9 are menu key equivalents) — but only when no text field has the keyboard. That is
         // what AppKit does (measured): a key with ⌥ and neither ⌘ nor ⌃ goes to the first responder FIRST and reaches the menu bar only
         // when nothing in the responder chain takes it, so a text field types it (⌥5 is "[" on a German keyboard) and no menu line —
