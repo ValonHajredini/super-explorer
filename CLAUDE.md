@@ -702,7 +702,7 @@ nothing, ← in the first column goes up like Hap's E3.2). The model stays the t
 (`SuperExplorerCore/ColumnLayout.swift`, pure and unit-tested): `ColumnPlan.make(root:path:selection:)` says which folders the
 columns list and what each selects, `ColumnPlan.paneTarget` turns what the browser shows back into the pane state — *the pane is
 in the folder of the deepest column that has a selection, and selects what that column selects* (so a selected folder is
-selected in its parent and its contents are the next column; opening it with Return/double-click makes it the pane's folder —
+selected in its parent and its contents are the next column; opening it with ⌘↓ / ⌘O / double-click makes it the pane's folder —
 both read as the same plan). `ColumnViewController` compares plans (`matches`), so a change that came from the browser never
 rebuilds it. **The first column** is the folder the pane was in when the view was entered; it stays while the pane is inside it
 and the columns start over from the new folder when the pane leaves it (sidebar, Back past it, ⌘↑/← at the first column).
@@ -715,10 +715,18 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   `ColumnViewController` owns the controller; it asks for the same leaf again on every second click, so return the same
   controller. **Seam for V1's thumbnails: set `ColumnPreviewImage.provider`** (today `NSWorkspace` icons) and nothing else changes.
 - **Dragging a row out** puts the file itself on the pasteboard (`pasteboardWriterForRow:column:` on macOS 27, `writeRowsWith…` before), so a drop in Finder / Mail / a Terminal is a real file. Dropping *onto* the browser is the drag-and-drop story's.
+- **Rename in place** (F1's `RenameableContent` seam, `ColumnRename.swift`): Return on a row lays a stock `NSTextField` over the row's name inside
+  its column's table and hands it to `InlineRename` (the browser draws names itself, so there is no cell field to turn editable). A column
+  reloading under the field parks the session (`InlineRename.suspend`), puts the field back on its row and resumes it a turn later, after
+  the browser has taken the keyboard for its column (resuming at once commits half a name). Return renames (Finder's); **⌘↓ / ⌘O open**.
+- **Layout**: the browser is pinned to the root view's safe area — the content runs under the glass toolbar, sidebar and status bar
+  (S0.1), so a column pinned to the edges would hide behind them (`entersColumnView` checks the frames).
+- **Big folders**: a type-select proposes a selection for every row it passes: `selectionIndexesForProposedSelection` schedules one
+  `syncModel` per turn (`syncScheduled`) and `ColumnFolder.row(of:)` is a dictionary — a 5000-row folder answered in minutes before.
 - **Widths** are `ColumnWidths` (Core): one width per depth, remembered in settings namespace `column-view`; drag a column's
   grip to resize it, ⌥-drag resizes them all (`NSBrowser`'s `userColumnResizing`).
 - **Test handles**: `testState` `features.column-view` = `{root, columns: [{folder, names, selected, width, resizeHandle}], preview,
-  savedWidths, reloads, hidesPreviewPane}`. An `NSBrowser` draws its rows itself, so the driver names them through
+  savedWidths, reloads, hidesPreviewPane, dragged, menu (titles of the last right-click menu — the real one is modal), renameField (window frame)}`. An `NSBrowser` draws its rows itself, so the driver names them through
   `E2EBrowserRows` (a delegate protocol in `E2EDriver+Elements.swift`): rows report `entry:<path>` with their frame, like list rows.
 
 ### Gallery view (V3, `Features/GalleryView`, rules in `SuperExplorerCore/Gallery.swift`)
