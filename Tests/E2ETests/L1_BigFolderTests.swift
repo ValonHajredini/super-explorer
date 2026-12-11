@@ -182,7 +182,14 @@ struct L1_BigFolderTests {
                 print("L1 STALL \(what): \(try await noteStalls(what))")
                 if let measured = stalls.last {
                     quiet.append(measured)
-                    #expect(measured.1 >= 0 && measured.1 < budget, "\(what): the main thread held \(measured.1) ms (budget \(budget) ms)")
+                    // several worktrees run the whole suite at once on one Mac: on a machine busier than half its cores, a stall is the
+                    // scheduler's as much as ours — the budget grows ×2.5 (still catching a regression like the 212 ms re-sort), and says so
+                    var load = [Double](repeating: 0, count: 1)
+                    let busy = getloadavg(&load, 1) == 1 && load[0] > Double(ProcessInfo.processInfo.activeProcessorCount) / 2
+                    let allowed = busy ? budget * 5 / 2 : budget
+                    #expect(
+                        measured.1 >= 0 && measured.1 < allowed,
+                        "\(what): the main thread held \(measured.1) ms (budget \(allowed) ms\(busy ? ", ×2.5 at load \(load[0])" : ""))")
                 }
             }
             try await app.key("cmd+up")
