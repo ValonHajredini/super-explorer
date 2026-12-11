@@ -19,6 +19,9 @@ final class TableDragDrop: DropSurface {
     private weak var table: NSTableView?
     private let context: PaneContext
     private let entries: () -> [FileEntry]
+    /// Does the table's empty space (and a row that is no folder) take the drop into the pane's folder? The list: yes. Search results
+    /// (D2): no — a hit list is not a folder, so only a folder hit takes a drop, and everything else shows nothing and refuses.
+    private let backgroundTakesDrops: Bool
 
     /// The row the system's spring-loading countdown is on (a folder), and the blink drawn on it.
     private var springRow: Int?
@@ -27,10 +30,11 @@ final class TableDragDrop: DropSurface {
     private var lastTarget: String = "none"
     private var lastOperation: NSDragOperation = []
 
-    init(table: NSTableView, context: PaneContext, entries: @escaping () -> [FileEntry]) {
+    init(table: NSTableView, context: PaneContext, backgroundTakesDrops: Bool = true, entries: @escaping () -> [FileEntry]) {
         self.table = table
         self.context = context
         self.entries = entries
+        self.backgroundTakesDrops = backgroundTakesDrops
         table.registerForDraggedTypes([.fileURL])
         table.setDraggingSourceOperationMask(FileDrop.localMask, forLocal: true)
         table.setDraggingSourceOperationMask(FileDrop.outsideMask, forLocal: false)
@@ -93,6 +97,14 @@ final class TableDragDrop: DropSurface {
         // a folder under the pointer decides: it takes the items, or nothing happens (it is one of them, holds them, or they are in it
         // already) — the drop never falls through to the pane's folder from a folder row, so what lights up is what receives
         if list.indices.contains(hit), list[hit].isDirectory {
+            // a key combination a feature gave a meaning to (G1: ⌥⌘ makes a group) decides first; a plain drop is D1's
+            if let offer = FolderGestures.offer(info, onto: list[hit], in: context) {
+                table.setDropRow(hit, dropOperation: .on)
+                info.numberOfValidItemsForDrop = offer.items.count
+                lastTarget = "gesture:\(offer.name):\(list[hit].url.path)"
+                lastOperation = offer.operation
+                return offer.operation
+            }
             let decision = FileDrop.shared.decide(info, into: list[hit].url)
             guard case .accept(let items, _) = decision else {
                 lastTarget = "none"
@@ -105,7 +117,12 @@ final class TableDragDrop: DropSurface {
             lastOperation = FileDrop.shared.operation(for: decision)
             return lastOperation
         }
-        // anywhere else: the folder the pane shows
+        // anywhere else: the folder the pane shows — unless the pane shows no folder (search results): then nothing takes it
+        guard backgroundTakesDrops else {
+            lastTarget = "none"
+            lastOperation = []
+            return []
+        }
         let decision = FileDrop.shared.decide(info, into: context.pane.path)
         guard case .accept(let items, _) = decision else {
             lastTarget = "none"
@@ -124,9 +141,12 @@ final class TableDragDrop: DropSurface {
         // under the drag since (a file appeared, the folder was re-sorted), and that index would now name another row
         let list = entries()
         let hit = self.row(under: info)
-        let folder = list.indices.contains(hit) && list[hit].isDirectory ? list[hit].url : context.pane.path
-        let decision = FileDrop.shared.decide(info, into: folder)
+        let row = list.indices.contains(hit) && list[hit].isDirectory ? list[hit] : nil
         clearSpring()
+        if let row, let offer = FolderGestures.offer(info, onto: row, in: context) { return FolderGestures.perform(offer, onto: row) }
+        guard row != nil || backgroundTakesDrops else { return false }
+        let folder = row?.url ?? context.pane.path
+        let decision = FileDrop.shared.decide(info, into: folder)
         return FileDrop.shared.perform(decision, into: folder, in: context.window)
     }
 
@@ -137,6 +157,8 @@ final class TableDragDrop: DropSurface {
         let list = entries()
         let hit = row(under: info)
         guard list.indices.contains(hit), list[hit].isDirectory, FileDrop.shared.canSpring(info, into: list[hit].url) else { return nil }
+        // a folder that is offered a gesture (⌥⌘: make a group) is the destination, not a way into it
+        guard FolderGestures.offer(info, onto: list[hit], in: context) == nil else { return nil }
         return (hit, list[hit])
     }
 

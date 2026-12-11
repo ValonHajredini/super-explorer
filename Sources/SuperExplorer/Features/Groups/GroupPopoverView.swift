@@ -1,6 +1,7 @@
 import AppKit
 import SuperExplorerCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// An open group (the GroupOpen artboard), in a system popover on its tile: the colour dot and name (click the name or the pencil to
 /// rename it right there), "3 folders · in valon", the folders as tiles with their item counts, an "Add Folder" tile, the colour
@@ -273,7 +274,8 @@ private struct AddFolderTile: View {
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Text(" ").font(.caption)
+                // the artboard's second line (D2: a folder dropped here joins the group)
+                Text(String(localized: "or drop one here")).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
@@ -282,11 +284,18 @@ private struct AddFolderTile: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                     .foregroundStyle(hovering ? .secondary : .tertiary))
+            .background {
+                // a folder this group does not hold is over the tile (D2): the accent frame and a light fill
+                if GroupDropHighlight.shared.addTile == group.id {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .selectedContentBackgroundColor).opacity(0.35))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(String(localized: "Choose folders to add to the group"))
+        .onDrop(of: [UTType.fileURL], delegate: GroupAddFolderDrop(groupID: group.id))
+        .help(String(localized: "Choose folders to add to the group, or drop one here"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(String(localized: "Add Folder")))
         .accessibilityHint(Text(String(localized: "Chooses folders to add to the group")))

@@ -14,7 +14,7 @@ enum GroupsProbe {
                     "away": store.isAway(group),
                 ]
             },
-            "saved": store.hasSavedFile, "refreshCount": store.refreshCount,
+            "saved": store.hasSavedFile, "refreshCount": store.refreshCount, "drop": GroupDropHighlight.shared.state,
         ]
         if let controller = AppServices.shared.windows.focused {
             let context = controller.context

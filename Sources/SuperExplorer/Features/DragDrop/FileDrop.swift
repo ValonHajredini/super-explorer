@@ -102,7 +102,7 @@ final class FileDrop {
     /// The drag in flight (its file URLs and who they are), for the SwiftUI drop sites, which are not handed an `NSDraggingInfo` while the
     /// pointer moves. Read once per drag (the pasteboard's `changeCount` moves with every new drag): a SwiftUI row is asked on every
     /// pointer move, and a drag of 1,000 files must not read the pasteboard and `lstat` every item each time.
-    private func currentDrag() -> (urls: [URL], facts: DropSourceFacts) {
+    func currentDrag() -> (urls: [URL], facts: DropSourceFacts) {  // (internal: G1's drop sites read the drag in flight too)
         let board = dragPasteboard
         let count = board.changeCount
         if let cached = currentDragCache, cached.board == board.name, cached.changeCount == count { return (cached.urls, cached.facts) }

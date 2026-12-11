@@ -17,7 +17,8 @@ import SuperExplorerCore
 ///   "modifiers": ["opt"],                // ⌥ ⌘ ⌃ narrow the mask the way the system does; also what the sidebar reads
 ///   "phase": "drop" | "hover" | "exit",  // hover keeps the highlight so a screenshot can show it; exit lets it go
 ///   "spring": "blink" | "open",          // with hover: the spring-loading blink / the activation after the countdown
-///   "pane": "<pane id>" }
+///   "pane": "<pane id>",
+///   "window": 1234 }                     // a window number: `point` is in THAT window (the group popover is one), default the pane's window
 /// ```
 ///
 /// `point` (window coordinates, top-left, like the driver's) drops through whatever view is there — the sidebar's rows, a crumb, a tab —
@@ -39,6 +40,8 @@ enum DragDropE2E {
         var phase: String?
         var spring: String?
         var pane: String?
+        /// The window `point` is in (D2: the group popover is a window of its own); the pane's window when absent.
+        var window: Int?
     }
 
     private(set) static var lastOutcome: [String: Any] = [:]
@@ -111,7 +114,7 @@ enum DragDropE2E {
                 info.location = point
             }
         } else {
-            guard let window = context.window else { return ["error": "no window"] }
+            guard let window = job.window.flatMap({ NSApp.window(withWindowNumber: $0) }) ?? context.window else { return ["error": "no window"] }
             let point: NSPoint?
             if let xy = job.target.point, xy.count == 2 {
                 let at = NSPoint(x: xy[0], y: window.frame.height - xy[1])

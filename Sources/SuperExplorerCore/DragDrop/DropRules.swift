@@ -143,7 +143,7 @@ public struct DropSourceFacts: Sendable {
         let isDirectory: Bool
     }
 
-    private let items: [Item]
+    let items: [Item]  // (internal: `GroupDropRules` splits a drag into its folders and the rest)
     /// The identities of the dragged folders (a folder that holds the target, or is it, cannot take the drop).
     private let folders: Set<FileIdentity>
 

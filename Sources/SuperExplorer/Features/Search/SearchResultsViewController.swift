@@ -93,6 +93,9 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         table.doubleAction = #selector(openClickedRow)
         table.setAccessibilityIdentifier("search-results")
         table.setAccessibilityLabel(String(localized: "Search results"))
+        // D2: a hit drags out as a file URL, and a drop on a FOLDER hit goes into that folder; the results are no folder, so the rest of the
+        // table takes no drop (no highlight, refused)
+        table.dragDrop = TableDragDrop(table: table, context: context, backgroundTakesDrops: false) { [weak self] in self?.hits.map(\.entry) ?? [] }
         table.menuProvider = { [weak self] row in
             // no background menu here (New Folder would make one in the folder that was searched, out of sight)
             guard row >= 0, let self else { return nil }

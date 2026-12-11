@@ -12,11 +12,14 @@ import SuperExplorerCore
 /// Seams other stories use:
 /// - `GroupsStore.shared.followMoves(_:)` — folders went `from` → `to`; `FollowMoves` (U1) calls it. Until U1 is on main the store
 ///   listens to the `FileJournal` itself.
-/// - `GroupDrag` (Core) — what a folder dropped on a tile or on another folder does (D1 wires the drops).
+/// - `GroupDrag` / `GroupDropRules` (Core) — what a folder dropped on a tile or on another folder does; `GroupDrops.swift` wires the drops (D2).
 /// - `PaneEntries.filtersDidChange` — post it when an `entryFilters` answer changed without the listing changing.
 final class GroupsFeature: Feature {
     override class func register(in app: AppRegistry) {
         GroupsStore.shared.start()
+
+        // D2: ⌥⌘ and a folder dropped on another folder makes a group (D1's folder adapters ask this handler first)
+        FolderGestures.handler = GroupDropGesture()
 
         // the strip above the list
         app.paneTops.add(PaneTopContribution(id: "groups.strip", order: 20) { GroupsStripView(context: $0) })

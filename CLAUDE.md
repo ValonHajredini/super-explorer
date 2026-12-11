@@ -1278,9 +1278,8 @@ Packages and files in the selection are left out (the title counts the folders).
   is not on screen yet (the sidebar click from another folder) waits a beat for the tile — the tile presents it, from `GroupsWindowState` (`openGroupID`, per window).
 - **Gotchas:** `.help()` on a container swallowed the clicks of a Button inside it (put it on the leaf); `screencapture -l` of the popover alone fails ("could not create image
   from window") but the popover is inside the compositor picture of its parent window; mutating `GroupBook` members cannot be called inside `#expect`.
-- **Pending on other stories:** D1 (`FileDrop.shared`) — "drag a folder onto another folder makes a group" and "a file dropped on a group tile moves into the group's first folder"
-  (+ "Add Folder · or drop one here"): the pure parts are done (`GroupDrag.name(target:dropped:)` / `GroupDrag.plan(group:folders:others:)`), the tiles need only to become drop
-  sites. C1: New Group is a `contextMenuItems` contribution today (group 40); move it if C1 restructures the menu.
+- **Dragging and groups (D2):** done — see "Drag and drop everywhere (D2)" in the D1 section: ⌥⌘ + a folder dropped on a folder makes a group, a group's tile takes drops, the
+  popover's "Add Folder · or drop one here" takes a folder. C1: New Group is a `contextMenuItems` contribution today (group 40); move it if C1 restructures the menu.
 - **Test state** `features.groups`: `groups` (id, name, color, parent, folders, showInSidebar, bookmarks, away), `saved`, `refreshCount`, `strip` (`groups`, `count`), `open` (the focused window's open
   group), `popover` (`windowNumber`, `frame`). Identifiers: `groups.strip-title`, `groups.tile:<id>`, `groups.new-tile`, `sidebar.group:<id>`; in the popover `groups.popover`, `groups.name`,
   `groups.name-field`, `groups.rename-button`, `groups.subtitle`, `groups.folder:<path>`, `groups.remove:<path>`, `groups.add-folder`, `groups.color:<name>`, `groups.show-in-sidebar`,
@@ -1376,9 +1375,49 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   quits), so under `SE_E2E=1` the source offers nothing outside the app (`FileDrop.outsideMask` = `[]`) — a release on the owner's Finder window or the
   Dock's Trash takes nothing. Driver state `features.dragdrop`: `ownDrag`, `dragChangeCount`, `log` (began / drop / spring events with the decision), `e2e`,
   `sidebarSpring`, `surface` (what the active pane's view shows: the highlighted row / tile, the blink, the frame), `pathControl`.
-- **Not in the app yet:** ⌘Z for a drag (U1). A drop is a transfer (TR1): progress ring, Cancel, turns.
+- **⌘Z undoes a drop** like any move or copy (the drop is journaled; U1, `U1_UndoTests.dropIsUndoable`). A drop is a transfer (TR1): progress ring, Cancel, turns.
 
-- **⌘Z undoes a drop** like any move or copy (the drop is journaled; U1, `U1_UndoTests.dropIsUndoable`). **Not in the app yet:** the transfer card (TR1) — until then a big drop blocks only its own background task, not the UI.
+### Drag and drop everywhere (D2: groups, gallery, search)
+
+D2 puts D1's adapters on the views D1 did not reach and gives groups their drops. Nothing here changes what a plain drop does.
+
+- **⌥⌘ + folders dropped on a folder make a group (list, icons, gallery; not columns, not search results).** The gesture is ⌥⌘ because every other
+  key is taken: ⌘ alone is D1's "move, even across volumes", ⌥ alone "copy", ⌃ "alias" (refused); ⌥⌘ is Finder's alias chord, which this app never
+  performs, so it is free. (Hap's E7.3 made the group with ⌘ or ⌃ held at the drop.) It applies only when EVERY dragged item is a real folder (a file or a
+  package refuses the whole gesture — those drops keep their D1 meaning), the target is excluded from the dropped ones **by inode**, a dragged folder that
+  holds the target refuses it, and the target must be a listed folder of the pane's own folder (`GroupDropRules.make`, Core, `GroupDropRulesTests`). A group is a
+  reference, so none of D1's move / copy / volume rules apply; the cursor answers a reference operation (`FolderGestures.referenceOperation`: alias cue if the
+  source offers one, else neutral, else move, else copy — robust to however AppKit narrows ⌥⌘, which is a hand check). The new group is named
+  `GroupDrag.name(target:dropped:)` ("Alpha & Beta") and opens in its popover with the name ready to rename, like File ▸ New Group with Selection.
+- **The seam that keeps `DragDrop` group-agnostic:** `FolderDropGesture` / `FolderGestures.handler` (`FolderDropGesture.swift`). `TableDragDrop` and `GridDragDrop`
+  ask the handler first for a folder row / tile under the pointer: an offer lights the folder as the target, answers its operation, is performed by
+  `acceptDrop` (asked again at the same pointer) and suppresses spring-loading for that folder. `GroupsFeature.register` installs `GroupDropGesture`
+  (`Groups/GroupDrops.swift`); a feature that wants another key combination on a folder registers the same way (one handler today).
+- **A group's tile (the "Groups in <folder>" strip) takes drops** (`GroupTileDrop`, a SwiftUI `DropDelegate`): the dragged FOLDERS join the group (a reference —
+  nothing moves on disk; Hap's E7.3 and `GroupDrag.plan`), everything else — files AND packages — MOVES into the group's first folder with D1's rules (⌥ copies,
+  another app's files and other volumes copy, a name clash is numbered; `GroupDropRules.tile` decides, its move part is a `DropDecision` run through
+  `FileDrop.perform`). A mixed drop does both. **Deviation from the story text** ("a file or folder dropped on a tile moves into the first folder"): a folder moving
+  into the group's first folder would make the group's folders nest, which is what a group exists to avoid, and G1's `GroupDrag.plan` already says folders join. Refused
+  (cursor "no", tile not lit): everything already in the first folder, only folders the group holds, an alias-only drag. The lit look is
+  `GroupDropHighlight.shared` (`features.groups.drop`: `tile`, `addTile`, `operation`).
+- **The popover's "Add Folder · or drop one here"** (`GroupAddFolderDrop`): folders the group does not hold join it (files and held folders refuse). Caveat: the popover is a
+  transient window, so a real drag from the list may dismiss it before the drop; the seam proves the drop site (`dragdrop.e2e-drop` takes a `"window"` number now, so a
+  `point` can be in the popover's window — `DragDropE2E.Job.window`).
+- **Gallery (V3).** The strip is an `IconCollectionView`, so it is `GalleryDragDrop: GridDragDrop` (the grid adapter is no longer `final`; it exposes
+  `scrollPosition`, `dropFrameRect` and `refreshHighlightedTiles` for the subclass): tiles drag out (`GalleryItem.draggingImageComponents`: the thumbnail, not the ring and
+  backdrop) as file URLs with the system's image; a folder tile takes the drop into itself (`GalleryItem` draws the grid's drop look); the strip's empty space is the pane's
+  folder; so is the area round the preview (`GalleryDropZone`, registered on `GalleryBackgroundView`). **The big preview drags out too** (`PreviewDragOut`: press +
+  4 pt of movement = an `NSDraggingSession`; the item on show, or the selection when it is part of it; icon + name as the image). The delegate calls are in
+  `GalleryViewController+DragDrop.swift`, which also answers every supplementary kind with an empty `NSView` — the gap indicator of an EMPTY folder's `.before` proposal
+  (D1's SIGSEGV came from answering it with a header). With NO such method AppKit does not crash here either (tried), so the answer is insurance, not a fix; the
+  empty-folder hover test also checks `~/Library/Logs/DiagnosticReports` for a new report.
+- **Search results (S1).** `ListTableView.dragDrop` is a `TableDragDrop(backgroundTakesDrops: false)` (`SearchResultsViewController+DragDrop.swift`): hits drag out as file URLs
+  (one or several, the Finder-style image), a FOLDER hit takes a drop into itself, and everywhere else — the empty space, a hit that is a file — shows nothing and refuses
+  (the results are no folder). `backgroundTakesDrops` (default true) is the one knob of the shared adapter.
+- **Test seams and lessons.** `D2_DragDropEverywhereTests` uses `dragdrop.e2e-drop` for every drop (list, icons, gallery strip, results, the strip's SwiftUI tiles by `point`, the
+  popover by `point` + `window`) and real mouse drags for the three SOURCES (gallery tile, big preview, search hit — only the `began` log, as D1). **A real drag session never ends
+  on a locked screen** (no `draggingEnded`, the next click is lost, the drop never lands): a test that starts one makes it its LAST act and never asserts a real drop.
+  `GroupDropRulesTests` (Core) holds the rules; `DropSourceFacts.items` is no longer `private` for them.
 
 ### The "Open here" launcher bar (LB1: `Features/Launcher`, rules in `SuperExplorerCore/Launcher*.swift`)
 

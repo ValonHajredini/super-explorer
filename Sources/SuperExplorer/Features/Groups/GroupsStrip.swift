@@ -1,6 +1,7 @@
 import AppKit
 import SuperExplorerCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// "Groups in <folder>": the strip above a pane's list (a `paneTops` contribution). One tile per group of the folder the pane is in —
 /// the group's colour, its name, how many folders it holds — and a dashed "New Group" tile. Click a tile and the group opens in a system
@@ -159,10 +160,17 @@ struct GroupTile: View {
             .frame(width: TileMetrics.width)
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hovering ? Color.primary.opacity(0.06) : .clear))
+            // a drag that this group takes is over the tile (D2): the selection's look, as a folder under a drag in the grid
+            .background {
+                if GroupDropHighlight.shared.tile == group.id {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .selectedContentBackgroundColor).opacity(0.35))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .takesGroupDrops(group, in: context)
         .popover(isPresented: $presented, arrowEdge: .bottom) {
             GroupPopoverView(groupID: group.id, context: context)
         }
@@ -258,7 +266,7 @@ struct NewGroupTile: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(String(localized: "Make a group from the selected folders"))
+        .help(String(localized: "Make a group from the selected folders — or drop a folder on another with ⌥⌘ held"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(String(localized: "New Group")))
         .accessibilityHint(Text(String(localized: "Makes a group from the selected folders")))
