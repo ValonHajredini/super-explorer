@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hap — File preview pane</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0A5FCC}a:hover{color:#084A9E}
+.fld{position:relative;width:20px;height:15px;border-radius:3px;background:#5AA6F0;flex:none;margin-top:3px}
+.fld::before{content:"";position:absolute;left:0;top:-3px;width:8px;height:5px;border-radius:2px 2px 0 0;background:#4A97E4}
+.fld.sm{width:14px;height:11px;margin-top:2px}.fld.sm::before{width:6px;height:4px;top:-2px}
+.doc{width:14px;height:18px;border-radius:2px;background:#fff;border:1px solid #BDBDC2;flex:none;box-sizing:border-box}
+.sb-item{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;font-size:13px;color:#1D1D1F;text-decoration:none}
+.sb-head{font-size:11px;font-weight:600;color:#6E6E73;padding:14px 10px 4px}
+.tb-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:28px;border:0;border-radius:6px;background:transparent;color:#3A3A3C;cursor:pointer}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 170px 120px 90px;align-items:center;height:28px;padding:0 16px;font-size:13px;border-radius:6px}
+.cell2{color:#6E6E73}
+.chip{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px 0 6px;border-radius:8px;border:1px solid #E1E1E6;background:#fff;font:500 12.5px Inter,system-ui,sans-serif;color:#1D1D1F;cursor:pointer}
+.appic{width:20px;height:20px;border-radius:5px;display:flex;align-items:center;justify-content:center;flex:none}
+.kbd{font-size:11px;color:#6E6E73}
+.gtile{display:flex;flex-direction:column;align-items:center;gap:8px;width:132px;text-decoration:none;color:#1D1D1F}
+.gbox{width:96px;height:96px;border-radius:24px;background:#EEF1F6;border:1px solid #E1E5EC;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:16px;box-sizing:border-box;align-items:center;justify-items:center}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+nav[aria-label="Sidebar"]>*{flex:none}
+.rowbtn{width:100%;border:0;background:transparent;font:inherit;color:inherit;text-align:left;cursor:pointer;height:30px}
+.rowbtn:hover{background:#F2F2F5}
+.xh{font-weight:600;padding:4px 6px;border:1px solid #E5E5EA;text-align:center}
+.xr{font-weight:400;color:#6E6E73;background:#F7F7F9;border:1px solid #E5E5EA;padding:4px}
+.xc{border:1px solid #EDEDF0;padding:5px 6px;white-space:nowrap}
+.zrow{display:flex;justify-content:space-between;align-items:center;height:28px;padding:0 8px;font-size:12.5px}
+.pseg{color:#3A3A3C;text-decoration:none;border-radius:4px;padding:1px 3px}.pseg:hover{background:#E5E5EA;color:#1D1D1F}
+</style>
+</helmet>
+<div style="width: 100%; height: 900px; display: flex; flex-direction: column; background: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif; color: #1D1D1F; overflow: hidden; box-sizing: border-box; border: 1px solid #D2D2D7; border-radius: 12px">
+
+<!-- Title bar + tabs -->
+<div style="height: 40px; display: flex; align-items: center; gap: 16px; padding: 0 14px; background: #ECECEE; border-bottom: 1px solid #D9D9DE; flex: none">
+  <div style="display: flex; gap: 8px" aria-hidden="true">
+    <span class="dot" style="background: #FF5F57"></span><span class="dot" style="background: #FEBC2E"></span><span class="dot" style="background: #28C840"></span>
+  </div>
+  <div style="display: flex; gap: 4px; align-items: flex-end; height: 100%; flex: 1; min-width: 0">
+    <a href="#" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; background: #FFFFFF; border-radius: 8px 8px 0 0; font-size: 12.5px; font-weight: 600; color: #1D1D1F; text-decoration: none; min-width: 150px"><span class="fld sm"></span>Downloads</a>
+    <a href="#" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border-radius: 8px 8px 0 0; font-size: 12.5px; color: #3A3A3C; text-decoration: none; min-width: 150px"><span class="fld sm"></span>Projects</a>
+    <a href="#" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border-radius: 8px 8px 0 0; font-size: 12.5px; color: #3A3A3C; text-decoration: none; min-width: 150px"><span class="fld sm"></span>valon</a>
+    <button class="tb-btn" aria-label="New tab" style="align-self: center"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M7 2v10M2 7h10"/></svg></button>
+  </div>
+</div>
+
+<!-- Toolbar -->
+<div style="height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid #E5E5EA; flex: none; flex-wrap: wrap">
+  <div style="display: flex; gap: 2px">
+    <button class="tb-btn" aria-label="Back"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+    <button class="tb-btn" aria-label="Forward" style="color: #AEAEB2"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+    <button class="tb-btn" aria-label="Up one folder"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
+  </div>
+  <label style="flex: 1 1 420px; min-width: 0; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; background: #F2F2F5; border: 1px solid #E1E1E6; font-size: 13px">
+    <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Path</span>
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#6E6E73" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="3" width="11" height="8" rx="1.5"/><path d="M1.5 6h11"/></svg>
+    <span style="color: #6E6E73">Macintosh HD</span><span style="color: #AEAEB2">›</span>
+    <span style="color: #6E6E73">Users</span><span style="color: #AEAEB2">›</span>
+    <span style="color: #6E6E73">valon</span><span style="color: #AEAEB2">›</span>
+    <span style="font-weight: 600">Downloads</span>
+    <span style="flex: 1"></span>
+    <span class="kbd">⌘L to type a path</span>
+  </label>
+  <div style="display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: #F2F2F5" role="group" aria-label="View">
+    <button class="tb-btn" aria-label="Icon view"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="1.5" width="5" height="5" rx="1"/><rect x="8.5" y="1.5" width="5" height="5" rx="1"/><rect x="1.5" y="8.5" width="5" height="5" rx="1"/><rect x="8.5" y="8.5" width="5" height="5" rx="1"/></svg></button>
+    <button class="tb-btn" aria-label="Details view" style="background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,.12)"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 3.5h12M1.5 7.5h12M1.5 11.5h12"/></svg></button>
+    <button class="tb-btn" aria-label="Column view"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2" width="12" height="11" rx="1.5"/><path d="M5.5 2v11M9.5 2v11"/></svg></button>
+  </div>
+  <div style="display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: #F2F2F5" role="group" aria-label="Split layout">
+    <button class="tb-btn" aria-label="One pane" aria-pressed="true" style="background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,.12)"><svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1" y="1" width="14" height="12" rx="2"/></svg></button>
+    <button class="tb-btn" aria-label="Split right"><svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1" y="1" width="14" height="12" rx="2"/><path d="M8 1v12"/></svg></button>
+    <button class="tb-btn" aria-label="Split down"><svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1" y="1" width="14" height="12" rx="2"/><path d="M1 7h14"/></svg></button>
+    <button class="tb-btn" aria-label="Four panes"><svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1" y="1" width="14" height="12" rx="2"/><path d="M8 1v12M1 7h14"/></svg></button>
+  </div>
+  <label style="flex: 0 1 300px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 10px; border-radius: 8px; background: #F2F2F5; border: 1px solid #E1E1E6; font-size: 13px">
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#6E6E73" stroke-width="1.5" aria-hidden="true"><circle cx="6" cy="6" r="4.2"/><path d="m9.2 9.2 3.3 3.3"/></svg>
+    <input type="search" aria-label="Search this folder and subfolders" placeholder="Search in Downloads + subfolders" style="flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: #1D1D1F; outline: none">
+    <span style="display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; background: #FFFFFF; border: 1px solid #E1E1E6; font-size: 11.5px; font-weight: 500; color: #3A3A3C; white-space: nowrap">This folder ▾</span>
+  </label>
+</div>
+
+<!-- Launcher bar -->
+<div style="height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid #E5E5EA; background: #FAFAFB; flex: none; overflow-x: auto">
+  <span style="font-size: 12px; font-weight: 600; color: #6E6E73; margin-right: 4px; white-space: nowrap">Open here</span>
+  <button class="chip"><span class="appic" style="background: #1D1D1F"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.4" aria-hidden="true"><path d="m2.5 3.5 2.5 2.5-2.5 2.5M6.5 9h3"/></svg></span>Terminal<span class="kbd">⌥1</span></button>
+  <button class="chip"><span class="appic" style="background: #1E7CF2"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.4" aria-hidden="true"><path d="M2 10 7 5M6 2.5l3.5 3.5M5.5 3 7.5 1l3.5 3.5-2 2"/></svg></span>Xcode<span class="kbd">⌥2</span></button>
+  <button class="chip"><span class="appic" style="background: #2B7BD6"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.4" aria-hidden="true"><path d="M4 3 1.5 6 4 9M8 3l2.5 3L8 9"/></svg></span>VS Code<span class="kbd">⌥3</span></button>
+  <button class="chip"><span class="appic" style="background: #7A4DD8"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.4" aria-hidden="true"><circle cx="3" cy="3" r="1.3"/><circle cx="3" cy="9" r="1.3"/><circle cx="9" cy="4.5" r="1.3"/><path d="M3 4.3v3.4M9 5.8C9 8 6 7 4.2 8.6"/></svg></span>Fork<span class="kbd">⌥4</span></button>
+  <button class="chip"><span class="appic" style="background: #E8F1FD"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#0A5FCC" stroke-width="1.4" aria-hidden="true"><path d="M6 2v8M2 6h8"/></svg></span>Add app</button>
+  <span style="flex: 1"></span>
+  <span style="font-size: 12px; color: #6E6E73; white-space: nowrap">Set on <strong style="font-weight: 600; color: #3A3A3C">valon</strong> · used by all subfolders</span>
+</div>
+
+<!-- Body -->
+<div style="flex: 1; min-height: 0; display: flex; flex-wrap: wrap; overflow: auto">
+
+  <!-- Sidebar -->
+  <nav aria-label="Sidebar" style="flex: 1 1 210px; max-width: 230px; background: #F5F5F7; border-right: 1px solid #E5E5EA; padding: 4px 10px; box-sizing: border-box; overflow: auto; display: flex; flex-direction: column">
+    <div style="margin: 10px 0 4px; padding: 12px; border: 1.5px dashed #C7C7CC; border-radius: 12px; display: flex; align-items: center; gap: 10px; background: #FFFFFF">
+      <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="#6E6E73" stroke-width="1.5" aria-hidden="true"><rect x="4" y="7" width="12" height="12" rx="2.5"/><path d="M7 4h9a2 2 0 0 1 2 2v9"/></svg>
+      <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0"><span style="font-size: 12.5px; font-weight: 600">Drop Stack</span><span style="font-size: 11px; color: #6E6E73; line-height: 1.35">Drag files here to collect them, then move them together</span></span>
+    </div>
+    <div class="sb-head">Favorites</div>
+    <a class="sb-item" href="#"><span class="fld sm"></span>valon</a>
+    <a class="sb-item" href="#"><span class="fld sm"></span>Desktop</a>
+    <a class="sb-item" href="#"><span class="fld sm"></span>Documents</a>
+    <a class="sb-item" href="#" style="background: #DCE6F5; font-weight: 600"><span class="fld sm"></span>Downloads</a>
+    <a class="sb-item" href="#"><span class="fld sm"></span>Projects</a>
+    <div class="sb-head">Groups</div>
+    <a class="sb-item" href="#"><span class="dot" style="background: #2F6FDB"></span>Work</a>
+    <a class="sb-item" href="#"><span class="dot" style="background: #D9822B"></span>Media</a>
+    <a class="sb-item" href="#"><span class="dot" style="background: #2E9E6A"></span>Dev</a>
+    <div class="sb-head">Locations</div>
+    <a class="sb-item" href="#"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#3A3A3C" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="2"/><circle cx="12" cy="8" r=".8" fill="#3A3A3C"/></svg>Macintosh HD<span style="margin-left: auto; font-size: 11px; color: #6E6E73">412 GB free</span></a>
+    <a class="sb-item" href="#"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#3A3A3C" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="2"/><path d="M4 8h5"/></svg>Samsung T7<span style="margin-left: auto; font-size: 11px; color: #6E6E73">⏏</span></a>
+    <div class="sb-head">Tags</div>
+    <a class="sb-item" href="#"><span class="dot" style="background: #E5484D"></span>Urgent</a>
+    <a class="sb-item" href="#"><span class="dot" style="background: #2E9E6A"></span>Clients</a>
+      <div style="margin-top: auto; padding: 12px 8px 6px; border-top: 1px solid #E1E1E6; display: flex; flex-direction: column; gap: 7px">
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#3A3A3C" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="2"/><circle cx="12" cy="8" r=".8" fill="#3A3A3C"/></svg><span style="font-weight: 600">Macintosh HD</span><span style="margin-left: auto; color: #6E6E73">412 GB free</span></div>
+      <div role="img" aria-label="582 GB of 994 GB used" style="height: 7px; border-radius: 4px; background: #E1E1E6; overflow: hidden; display: flex"><span style="width: 53.7%; background: #0A64D8"></span><span style="width: 4.9%; background: #74A9EE"></span></div>
+      <div style="font-size: 11px; color: #6E6E73">582 GB used of 994 GB</div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; padding-top: 6px; border-top: 1px dashed #DCDCE0"><span class="fld sm"></span><span style="display: flex; flex-direction: column; min-width: 0"><span style="font-size: 10.5px; color: #6E6E73">This folder</span><span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Downloads</span></span><span style="margin-left: auto; font-weight: 700">9.8 GB</span></div>
+      <div style="font-size: 10.5px; color: #6E6E73">Light blue in the bar = Downloads</div>
+    </div>
+  </nav>
+
+  <!-- Center -->
+  <main style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; overflow: auto; padding: 10px 6px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 4px 12px 10px">
+      <h1 style="margin: 0; font-size: 15px; font-weight: 700">Downloads</h1>
+      <span style="font-size: 12px; color: #6E6E73">Click a file to preview it on the right · Space opens it full size</span>
+    </div>
+    <div class="row" style="font-size: 12px; font-weight: 600; color: #6E6E73; height: 30px">
+      <span>Name</span><span>Date modified</span><span>Kind</span><span style="text-align: right">Size</span>
+    </div>
+    <sc-for list="{{files}}" as="item" hint-placeholder-count="8">
+      <sc-if value="{{item.selected}}" hint-placeholder-val="{{ false }}">
+        <button class="row rowbtn" onClick="{{item.pick}}" style="background: #0A64D8; color: #FFFFFF"><span style="display: flex; gap: 10px; align-items: center; min-width: 0"><svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true"><rect x=".5" y=".5" width="13" height="17" rx="2" fill="#FFFFFF" stroke="#BDBDC2"/><rect x=".5" y=".5" width="13" height="4.5" rx="2" fill="{{item.color}}"/></svg><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{item.name}}</span></span><span>{{item.date}}</span><span>{{item.kind}}</span><span style="text-align: right">{{item.size}}</span></button>
+      </sc-if>
+      <sc-if value="{{item.unselected}}" hint-placeholder-val="{{ true }}">
+        <button class="row rowbtn" onClick="{{item.pick}}"><span style="display: flex; gap: 10px; align-items: center; min-width: 0"><svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true"><rect x=".5" y=".5" width="13" height="17" rx="2" fill="#FFFFFF" stroke="#BDBDC2"/><rect x=".5" y=".5" width="13" height="4.5" rx="2" fill="{{item.color}}"/></svg><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{item.name}}</span></span><span class="cell2">{{item.date}}</span><span class="cell2">{{item.kind}}</span><span class="cell2" style="text-align: right">{{item.size}}</span></button>
+      </sc-if>
+    </sc-for>
+  </main>
+
+  <aside aria-label="Preview" style="flex: 1 1 440px; max-width: 480px; border-left: 1px solid #E5E5EA; display: flex; flex-direction: column; min-height: 0; background: #FAFAFB">
+    <div style="flex: none; padding: 14px 18px 12px; border-bottom: 1px solid #E5E5EA; background: #FFFFFF; display: flex; align-items: center; gap: 10px">
+      <span style="display: flex; flex-direction: column; min-width: 0; flex: 1">
+        <h2 style="margin: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{sel.name}}</h2>
+        <span style="font-size: 12px; color: #6E6E73">{{sel.kind}} · {{sel.size}} · {{sel.date}}</span>
+      </span>
+      <button class="tb-btn" aria-label="Open full size (Space)"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M9 2h4v4M6 13H2V9M13 2 8.5 6.5M2 13l4.5-4.5"/></svg></button>
+    </div>
+
+    <div style="flex: 1; min-height: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
+
+      <sc-if value="{{isImg}}" hint-placeholder-val="{{ true }}">
+        <div style="flex: 1; min-height: 0; border-radius: 10px; background: #FFFFFF; border: 1px solid #E5E5EA; display: flex; align-items: center; justify-content: center; padding: 14px">
+          <svg viewBox="0 0 400 300" style="width: 100%; height: auto; border-radius: 6px; display: block" role="img" aria-label="Photo preview: a desk by a window with a plant">
+            <rect width="400" height="300" fill="#D9E6EF"/>
+            <rect x="40" y="30" width="150" height="130" rx="4" fill="#BFD7EA" stroke="#9FB7C9" stroke-width="4"/>
+            <circle cx="150" cy="70" r="18" fill="#F6D36B"/>
+            <rect x="0" y="210" width="400" height="90" fill="#B48A62"/>
+            <rect x="0" y="200" width="400" height="14" fill="#9C744F"/>
+            <rect x="210" y="110" width="130" height="84" rx="6" fill="#2B2B30"/>
+            <rect x="218" y="118" width="114" height="66" rx="3" fill="#5C7EA6"/>
+            <rect x="262" y="194" width="26" height="10" fill="#3A3A3C"/>
+            <path d="M70 200c0-30 10-50 25-62M95 200c0-25-5-45-20-58M80 200c5-28 20-44 36-52" stroke="#4E7F5A" stroke-width="8" fill="none" stroke-linecap="round"/>
+            <rect x="62" y="186" width="44" height="24" rx="4" fill="#C9653C"/>
+          </svg>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #3A3A3C">
+          <span>4032 × 3024</span><span style="color: #AEAEB2">·</span><span>Fit</span>
+          <span style="flex: 1"></span>
+          <button class="chip" style="padding: 0 10px; height: 26px">−</button><button class="chip" style="padding: 0 10px; height: 26px">+</button><button class="chip" style="padding: 0 10px; height: 26px">Rotate</button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isHtml}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: #EBEBEF; align-self: flex-start" role="group" aria-label="HTML preview mode">
+          <button style="height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,.12); font: 600 12px Inter, system-ui, sans-serif">Rendered</button>
+          <button style="height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; font: 500 12px Inter, system-ui, sans-serif; color: #3A3A3C">Source</button>
+        </div>
+        <div style="flex: 1; min-height: 0; border-radius: 10px; border: 1px solid #D9D9DE; background: #FFFFFF; overflow: hidden; display: flex; flex-direction: column">
+          <div style="height: 26px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #F2F2F5; border-bottom: 1px solid #E5E5EA; font-size: 11px; color: #6E6E73"><span class="dot" style="width: 7px; height: 7px; background: #C7C7CC"></span><span class="dot" style="width: 7px; height: 7px; background: #C7C7CC"></span><span class="dot" style="width: 7px; height: 7px; background: #C7C7CC"></span><span style="margin-left: 8px">file:///Users/valon/Downloads/landing.html</span></div>
+          <div style="padding: 14px 18px; display: flex; flex-direction: column; gap: 14px; font-family: Georgia, serif">
+            <div style="display: flex; justify-content: space-between; font: 600 11px Inter, system-ui, sans-serif; color: #3A3A3C"><span>Northwind Studio</span><span style="display: flex; gap: 12px; font-weight: 400"><span>Work</span><span>About</span><span>Contact</span></span></div>
+            <div style="font-size: 26px; line-height: 1.15; color: #1D1D1F">We build calm software for busy teams.</div>
+            <div style="font: 12px/1.5 Inter, system-ui, sans-serif; color: #3A3A3C">Design and development for web and mobile, from first sketch to launch.</div>
+            <span style="align-self: flex-start; font: 600 12px Inter, system-ui, sans-serif; color: #FFFFFF; background: #1D1D1F; padding: 8px 14px; border-radius: 6px">Start a project</span>
+            <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px"><span style="height: 60px; border-radius: 6px; background: #E9E3D8"></span><span style="height: 60px; border-radius: 6px; background: #D8E3E9"></span><span style="height: 60px; border-radius: 6px; background: #E2E9D8"></span></div>
+          </div>
+        </div>
+        <div style="font-size: 11.5px; color: #6E6E73">Scripts and network requests are off in the preview. Open in a browser to run it.</div>
+      </sc-if>
+
+      <sc-if value="{{isPdf}}" hint-placeholder-val="{{ false }}">
+        <div style="flex: 1; min-height: 0; display: flex; gap: 10px">
+          <div style="width: 52px; flex: none; display: flex; flex-direction: column; gap: 8px" aria-label="Pages">
+            <span style="height: 66px; border-radius: 3px; background: #FFFFFF; border: 2px solid #0A64D8"></span>
+            <span style="height: 66px; border-radius: 3px; background: #FFFFFF; border: 1px solid #D9D9DE"></span>
+          </div>
+          <div style="flex: 1; min-width: 0; background: #FFFFFF; border: 1px solid #D9D9DE; box-shadow: 0 2px 8px rgba(0,0,0,.08); padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; font-size: 11px; color: #1D1D1F">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start"><span style="font-size: 20px; font-weight: 700; letter-spacing: .04em">INVOICE</span><span style="text-align: right; color: #6E6E73; line-height: 1.5">No. 2026-11<br>2 December 2026</span></div>
+            <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; line-height: 1.5"><span><strong>From</strong><br>[YOUR NAME]<br>Prishtina</span><span><strong>Bill to</strong><br>[CLIENT NAME]<br>[CLIENT ADDRESS]</span></div>
+            <div style="display: grid; grid-template-columns: minmax(0, 1fr) 40px 70px; gap: 6px; padding: 6px 0; border-top: 1px solid #1D1D1F; border-bottom: 1px solid #E5E5EA; font-weight: 600"><span>Item</span><span>Qty</span><span style="text-align: right">Amount</span></div>
+            <div style="display: grid; grid-template-columns: minmax(0, 1fr) 40px 70px; gap: 6px"><span>Web app development</span><span>1</span><span style="text-align: right">[AMOUNT]</span></div>
+            <div style="display: grid; grid-template-columns: minmax(0, 1fr) 40px 70px; gap: 6px"><span>Hosting, November</span><span>1</span><span style="text-align: right">[AMOUNT]</span></div>
+            <div style="display: flex; justify-content: flex-end; gap: 16px; padding-top: 8px; border-top: 1px solid #E5E5EA; font-weight: 700"><span>Total</span><span>[TOTAL]</span></div>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #3A3A3C"><span>Page 1 of 2</span><span style="flex: 1"></span><button class="chip" style="padding: 0 10px; height: 26px">Find in PDF</button></div>
+      </sc-if>
+
+      <sc-if value="{{isXlsx}}" hint-placeholder-val="{{ false }}">
+        <div style="flex: 1; min-height: 0; border-radius: 8px; border: 1px solid #D9D9DE; background: #FFFFFF; overflow: hidden; display: flex; flex-direction: column">
+          <div style="overflow: auto; flex: 1">
+            <table style="border-collapse: collapse; width: 100%; font-size: 11.5px; font-variant-numeric: tabular-nums">
+              <thead><tr style="background: #F2F2F5; color: #6E6E73"><th scope="col" class="xh" style="width: 26px"></th><th scope="col" class="xh">A</th><th scope="col" class="xh">B</th><th scope="col" class="xh">C</th><th scope="col" class="xh">D</th></tr></thead>
+              <tbody>
+                <tr><th scope="row" class="xr">1</th><td class="xc" style="font-weight: 700">Item</td><td class="xc" style="font-weight: 700">Category</td><td class="xc" style="font-weight: 700; text-align: right">Monthly €</td><td class="xc" style="font-weight: 700; text-align: right">Yearly €</td></tr>
+                <tr><th scope="row" class="xr">2</th><td class="xc">VPS hosting</td><td class="xc">Infra</td><td class="xc" style="text-align: right">[0.00]</td><td class="xc" style="text-align: right">=C2*12</td></tr>
+                <tr><th scope="row" class="xr">3</th><td class="xc">Email sending</td><td class="xc">Infra</td><td class="xc" style="text-align: right">[0.00]</td><td class="xc" style="text-align: right">=C3*12</td></tr>
+                <tr><th scope="row" class="xr">4</th><td class="xc">Domains</td><td class="xc">Infra</td><td class="xc" style="text-align: right">[0.00]</td><td class="xc" style="text-align: right">=C4*12</td></tr>
+                <tr><th scope="row" class="xr">5</th><td class="xc">AI tools</td><td class="xc">Tools</td><td class="xc" style="text-align: right">[0.00]</td><td class="xc" style="text-align: right">=C5*12</td></tr>
+                <tr><th scope="row" class="xr">6</th><td class="xc">Apple Developer</td><td class="xc">Stores</td><td class="xc" style="text-align: right">[0.00]</td><td class="xc" style="text-align: right">=C6*12</td></tr>
+                <tr><th scope="row" class="xr">7</th><td class="xc" style="font-weight: 700">Total</td><td class="xc"></td><td class="xc" style="text-align: right; font-weight: 700">=SUM(C2:C6)</td><td class="xc" style="text-align: right; font-weight: 700">=SUM(D2:D6)</td></tr>
+                <tr><th scope="row" class="xr">8</th><td class="xc"></td><td class="xc"></td><td class="xc"></td><td class="xc"></td></tr>
+                <tr><th scope="row" class="xr">9</th><td class="xc"></td><td class="xc"></td><td class="xc"></td><td class="xc"></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div style="flex: none; display: flex; gap: 2px; padding: 4px 6px; background: #F2F2F5; border-top: 1px solid #E5E5EA; font-size: 11.5px"><span style="padding: 3px 10px; border-radius: 4px; background: #FFFFFF; font-weight: 600">2026</span><span style="padding: 3px 10px; color: #3A3A3C">Summary</span></div>
+        </div>
+        <div style="font-size: 11.5px; color: #6E6E73">Read-only preview: values and formulas shown, nothing can be edited here.</div>
+      </sc-if>
+
+      <sc-if value="{{isMd}}" hint-placeholder-val="{{ false }}">
+        <div style="flex: 1; min-height: 0; border-radius: 10px; background: #FFFFFF; border: 1px solid #E5E5EA; padding: 18px 20px; font-size: 13px; line-height: 1.55; overflow: hidden">
+          <div style="font-size: 20px; font-weight: 700; margin-bottom: 8px">Notes</div>
+          <div style="font-size: 14px; font-weight: 700; margin: 10px 0 4px">To do this week</div>
+          <div>☐ Finish file explorer design</div><div>☑ Split view with 4 panes</div><div>☐ Test folder size speed on a big drive</div>
+          <div style="font-size: 14px; font-weight: 700; margin: 12px 0 4px">Ideas</div>
+          <div>• Drop Stack as a floating window</div><div>• Per-folder launcher presets</div>
+        </div>
+        <div style="display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: #EBEBEF; align-self: flex-start"><button style="height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: #FFFFFF; font: 600 12px Inter, system-ui, sans-serif">Rendered</button><button style="height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; font: 500 12px Inter, system-ui, sans-serif">Source</button></div>
+      </sc-if>
+
+      <sc-if value="{{isVideo}}" hint-placeholder-val="{{ false }}">
+        <div style="border-radius: 10px; background: #1D1D1F; aspect-ratio: 16 / 10; display: flex; flex-direction: column; overflow: hidden">
+          <div style="flex: 1; display: flex; align-items: center; justify-content: center"><button aria-label="Play" style="width: 56px; height: 56px; border-radius: 50%; border: 0; background: rgba(255,255,255,.92); display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.5 16 10 6 16.5z" fill="#1D1D1F"/></svg></button></div>
+          <div style="padding: 10px 12px; display: flex; align-items: center; gap: 10px; color: #FFFFFF; font-size: 11.5px"><span>0:00</span><span style="flex: 1; height: 4px; border-radius: 2px; background: #48484A"><span style="display: block; width: 0%; height: 4px; background: #FFFFFF"></span></span><span>3:12</span></div>
+        </div>
+        <div style="font-size: 12px; color: #3A3A3C">1920 × 1080 · 60 fps · H.264 · sound on hover</div>
+      </sc-if>
+
+      <sc-if value="{{isCode}}" hint-placeholder-val="{{ false }}">
+        <pre style="flex: 1; min-height: 0; margin: 0; padding: 14px; border-radius: 10px; background: #1D1D1F; color: #E5E5EA; font: 12px/1.65 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow: hidden"><span style="color: #8E8E93">#!/bin/zsh</span>
+<span style="color: #8E8E93"># Nightly backup to the external drive</span>
+<span style="color: #F0A35E">SRC</span>=<span style="color: #9BD58A">"$HOME/Projects"</span>
+<span style="color: #F0A35E">DEST</span>=<span style="color: #9BD58A">"/Volumes/Samsung T7/Backups/$(date +%Y-%m)"</span>
+
+<span style="color: #6FB3F7">mkdir</span> -p <span style="color: #9BD58A">"$DEST"</span>
+<span style="color: #6FB3F7">rsync</span> -a --delete \
+  --exclude node_modules --exclude .git \
+  <span style="color: #9BD58A">"$SRC/"</span> <span style="color: #9BD58A">"$DEST/"</span>
+<span style="color: #6FB3F7">echo</span> <span style="color: #9BD58A">"done $(date)"</span> &gt;&gt; <span style="color: #9BD58A">"$DEST/backup.log"</span></pre>
+        <div style="display: flex; gap: 6px"><button class="chip" style="padding: 0 12px">Open in VS Code</button><button class="chip" style="padding: 0 12px">Run in Terminal…</button></div>
+      </sc-if>
+
+      <sc-if value="{{isZip}}" hint-placeholder-val="{{ false }}">
+        <div style="flex: 1; min-height: 0; border-radius: 10px; background: #FFFFFF; border: 1px solid #E5E5EA; padding: 8px; overflow: hidden">
+          <div class="zrow" style="font-weight: 600; color: #6E6E73; font-size: 11.5px"><span>Inside the archive (not extracted)</span><span>Size</span></div>
+          <div class="zrow"><span style="display: flex; gap: 8px; align-items: center"><span class="fld sm"></span>Inter</span><span class="cell2">31 MB</span></div>
+          <div class="zrow"><span style="display: flex; gap: 8px; align-items: center; padding-left: 20px">Inter-Variable.ttf</span><span class="cell2">804 KB</span></div>
+          <div class="zrow"><span style="display: flex; gap: 8px; align-items: center"><span class="fld sm"></span>SpaceGrotesk</span><span class="cell2">12 MB</span></div>
+          <div class="zrow"><span style="display: flex; gap: 8px; align-items: center"><span class="fld sm"></span>JetBrainsMono</span><span class="cell2">45 MB</span></div>
+          <div class="zrow"><span style="display: flex; gap: 8px; align-items: center">LICENSE.txt</span><span class="cell2">4 KB</span></div>
+        </div>
+        <div style="display: flex; gap: 6px"><button class="chip" style="padding: 0 12px">Extract here</button><button class="chip" style="padding: 0 12px">Extract to…</button></div>
+      </sc-if>
+    </div>
+
+    <div style="flex: none; padding: 10px 18px; border-top: 1px solid #E5E5EA; background: #FFFFFF; display: flex; gap: 6px; flex-wrap: wrap">
+      <button class="chip" style="padding: 0 12px; background: #0A64D8; color: #FFFFFF; border-color: #0A64D8">Open</button>
+      <button class="chip" style="padding: 0 12px">Open with ▾</button>
+      <button class="chip" style="padding: 0 12px">Add to Drop Stack</button>
+      <button class="chip" style="padding: 0 12px">Copy path</button>
+    </div>
+  </aside>
+
+</div>
+
+<!-- Status bar -->
+<div style="height: 28px; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-top: 1px solid #E5E5EA; background: #FAFAFB; font-size: 11.5px; color: #6E6E73; flex: none">
+  <span style="white-space: nowrap">8 items</span><span style="white-space: nowrap">1 selected ({{sel.size}})</span>
+  <span style="width: 1px; height: 14px; background: #DCDCE0"></span>
+  <span style="display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; color: #3A3A3C"><svg width="13" height="11" viewBox="0 0 16 14" aria-hidden="true" style="flex: none"><path d="M0 2a2 2 0 0 1 2-2h4.2l1.6 1.6H14a2 2 0 0 1 2 2V12a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2z" fill="#5AA6F0"/></svg><a href="#" class="pseg">Macintosh HD</a><span style="color: #AEAEB2">›</span><a href="#" class="pseg">Users</a><span style="color: #AEAEB2">›</span><a href="#" class="pseg">valon</a><span style="color: #AEAEB2">›</span><a href="#" class="pseg">Downloads</a><span style="color: #AEAEB2">›</span><span style="font-weight: 600; color: #1D1D1F; overflow: hidden; text-overflow: ellipsis">{{sel.name}}</span>
+    <button class="tb-btn" aria-label="Copy path" style="width: 22px; height: 20px; flex: none; margin-left: 2px"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><path d="M8.5 1.5h-6a1 1 0 0 0-1 1v6"/></svg></button>
+  </span><span>Macintosh HD · 412 GB of 994 GB free</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { picked: 'img' }; }
+renderVals() {
+const all = [
+{ id: 'img', name: 'desk-setup.jpg', kind: 'JPEG image', size: '2.4 MB', date: 'Today, 01:40', color: '#5E8C6A' },
+{ id: 'html', name: 'landing.html', kind: 'HTML document', size: '14 KB', date: 'Today, 00:55', color: '#E8772E' },
+{ id: 'pdf', name: 'invoice-2026-11.pdf', kind: 'PDF document', size: '184 KB', date: '2 Dec 2026', color: '#E5484D' },
+{ id: 'xlsx', name: 'budget.xlsx', kind: 'Excel spreadsheet', size: '42 KB', date: '28 Nov 2026', color: '#2E9E6A' },
+{ id: 'md', name: 'notes.md', kind: 'Markdown', size: '6 KB', date: 'Today, 00:12', color: '#6E6E73' },
+{ id: 'video', name: 'screen-recording.mp4', kind: 'MPEG-4 video', size: '86 MB', date: '9 Dec 2026', color: '#8A4FD8' },
+{ id: 'code', name: 'backup.sh', kind: 'Shell script', size: '2 KB', date: '1 Dec 2026', color: '#3A3A3C' },
+{ id: 'zip', name: 'fonts.zip', kind: 'ZIP archive', size: '88 MB', date: '4 Dec 2026', color: '#B08A2E' }
+];
+const p = this.state.picked;
+const files = all.map((f) => ({ ...f, selected: f.id === p, unselected: f.id !== p, pick: () => this.setState({ picked: f.id }) }));
+const sel = all.find((f) => f.id === p) || all[0];
+return { files, sel, isImg: p === 'img', isHtml: p === 'html', isPdf: p === 'pdf', isXlsx: p === 'xlsx', isMd: p === 'md', isVideo: p === 'video', isCode: p === 'code', isZip: p === 'zip' };
+}
+}
+</script>
+</body>
+</html>

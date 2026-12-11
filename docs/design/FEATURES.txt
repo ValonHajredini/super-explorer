@@ -1,0 +1,23 @@
+Where each feature comes from
+
+From Windows Explorer:
+• Editable address bar (type or paste a path)
+• Details view with sortable columns
+• Status bar: item count, selection size, free space
+• Cut / paste (⌘X ⌘V) for files
+• Tabs with folders pinned per tab
+
+From macOS Finder:
+• Sidebar with Favorites, Locations, Tags
+• Quick Look preview pane (Space)
+• Column + gallery views
+• Colour tags
+
+New in Hap:
+• Search is scoped to the current folder + subfolders by default
+• Per-folder app launcher (Terminal, Xcode, VS Code…), inherited by subfolders
+• Folder groups, like Android home-screen folders
+• Split view: up to 4 panes (right, down or 2×2), each its own folder
+• Drop Stack: collect files from many folders, then move or copy them all at once
+• Status in the sidebar: disk space + size of this folder or the selected folder
+• Preview pane renders images, HTML, PDF, Excel, Markdown, video, code and ZIP contents

@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+DerivedData/
+dist/
+*.app
+*.dmg
+.DS_Store
+/test-artifacts/

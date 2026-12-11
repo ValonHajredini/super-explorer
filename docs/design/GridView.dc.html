@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hap — Grid view of valon</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0A5FCC}a:hover{color:#084A9E}
+.fld{position:relative;width:20px;height:15px;border-radius:3px;background:#5AA6F0;flex:none;margin-top:3px}
+.fld::before{content:"";position:absolute;left:0;top:-3px;width:8px;height:5px;border-radius:2px 2px 0 0;background:#4A97E4}
+.fld.sm{width:14px;height:11px;margin-top:2px}.fld.sm::before{width:6px;height:4px;top:-2px}
+.doc{width:14px;height:18px;border-radius:2px;background:#fff;border:1px solid #BDBDC2;flex:none;box-sizing:border-box}
+.sb-item{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;font-size:13px;color:#1D1D1F;text-decoration:none}
+.sb-head{font-size:11px;font-weight:600;color:#6E6E73;padding:14px 10px 4px}
+.tb-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:28px;border:0;border-radius:6px;background:transparent;color:#3A3A3C;cursor:pointer}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 170px 120px 90px;align-items:center;height:28px;padding:0 16px;font-size:13px;border-radius:6px}
+.cell2{color:#6E6E73}
+.chip{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px 0 6px;border-radius:8px;border:1px solid #E1E1E6;background:#fff;font:500 12.5px Inter,system-ui,sans-serif;color:#1D1D1F;cursor:pointer}
+.appic{width:20px;height:20px;border-radius:5px;display:flex;align-items:center;justify-content:center;flex:none}
+.kbd{font-size:11px;color:#6E6E73}
+.gtile{display:flex;flex-direction:column;align-items:center;gap:8px;width:132px;text-decoration:none;color:#1D1D1F}
+.gbox{width:96px;height:96px;border-radius:24px;background:#EEF1F6;border:1px solid #E1E5EC;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:16px;box-sizing:border-box;align-items:center;justify-items:center}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+.gcell{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px 8px;border-radius:12px;text-decoration:none;color:#1D1D1F;min-width:0}
+.gcell .gbox{width:76px;height:76px;border-radius:20px;padding:12px;gap:6px;margin-bottom:4px}
+.gname{font-size:12.5px;font-weight:500;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.gmeta{font-size:11px;color:#6E6E73}
+.bigfld{position:relative;width:64px;height:48px;border-radius:8px;background:#5AA6F0;margin:18px 0 6px}
+.bigfld span{position:absolute;left:0;top:-8px;width:26px;height:12px;border-radius:6px 6px 0 0;background:#4A97E4}
+.page{position:relative;width:54px;height:70px;border-radius:4px;background:#FFFFFF;border:1px solid #CFCFD4;box-shadow:0 1px 3px rgba(0,0,0,.08);margin:2px 0 6px}
+.ln{display:block;height:3px;border-radius:2px;background:#D7D7DC;width:100%}
+.cellx{height:7px;background:#EEEEF1}
+.badge{position:absolute;right:-8px;bottom:6px;font:700 9px/1 Inter,system-ui,sans-serif;color:#FFFFFF;padding:3px 5px;border-radius:4px}
+nav[aria-label="Sidebar"]>*{flex:none}
+</style>
+</helmet>
+<div style="width: 100%; height: 900px; display: flex; flex-direction: column; background: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif; color: #1D1D1F; overflow: hidden; box-sizing: border-box; border: 1px solid #D2D2D7; border-radius: 12px">
+
+<!-- Title bar + tabs -->
+<div style="height: 40px; display: flex; align-items: center; gap: 16px; padding: 0 14px; background: #ECECEE; border-bottom: 1px solid #D9D9DE; flex: none">
+  <div style="display: flex; gap: 8px" aria-hidden="true">
+    <span class="dot" style="background: #FF5F57"></span><span class="dot" style="background: #FEBC2E"></span><span class="dot" style="background: #28C840"></span>
+  </div>
+  <div style="display: flex; gap: 4px; align-items: flex-end; height: 100%; flex: 1; min-width: 0">
+    <a href="#" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; background: #FFFFFF; border-radius: 8px 8px 0 0; font-size: 12.5px; font-weight: 600; color: #1D1D1F; text-decoration: none; min-width: 150px"><span class="fld sm"></span>valon</a>
+    <a href="#" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border-radius: 8px 8px 0 0; font-size: 12.5px; color: #3A3A3C; text-decoration: none; min-width: 150px"><span class="fld sm"></span>Projects</a>
+    <a href="#" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border-radius: 8px 8px 0 0; font-size: 12.5px; color: #3A3A3C; text-decoration: none; min-width: 150px"><span class="fld sm"></span>Downloads</a>
+    <button class="tb-btn" aria-label="New tab" style="align-self: center"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M7 2v10M2 7h10"/></svg></button>
+  </div>
+</div>
+
+<!-- Toolbar -->
+<div style="height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid #E5E5EA; flex: none; flex-wrap: wrap">
+  <div style="display: flex; gap: 2px">
+    <button class="tb-btn" aria-label="Back"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+    <button class="tb-btn" aria-label="Forward" style="color: #AEAEB2"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+    <button class="tb-btn" aria-label="Up one folder"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
+  </div>
+  <label style="flex: 1 1 420px; min-width: 0; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; background: #F2F2F5; border: 1px solid #E1E1E6; font-size: 13px">
+    <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Path</span>
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#6E6E73" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="3" width="11" height="8" rx="1.5"/><path d="M1.5 6h11"/></svg>
+    <span style="color: #6E6E73">Macintosh HD</span><span style="color: #AEAEB2">›</span>
+    <span style="color: #6E6E73">Users</span><span style="color: #AEAEB2">›</span>
+    <span style="font-weight: 600">valon</span>
+    <span style="flex: 1"></span>
+    <span class="kbd">⌘L to type a path</span>
+  </label>
+  <div style="display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: #F2F2F5" role="group" aria-label="View">
+    <button class="tb-btn" aria-label="Icon view" style="background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,.12)"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="1.5" width="5" height="5" rx="1"/><rect x="8.5" y="1.5" width="5" height="5" rx="1"/><rect x="1.5" y="8.5" width="5" height="5" rx="1"/><rect x="8.5" y="8.5" width="5" height="5" rx="1"/></svg></button>
+    <button class="tb-btn" aria-label="Details view"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 3.5h12M1.5 7.5h12M1.5 11.5h12"/></svg></button>
+    <button class="tb-btn" aria-label="Column view"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2" width="12" height="11" rx="1.5"/><path d="M5.5 2v11M9.5 2v11"/></svg></button>
+  </div>
+  <label style="flex: 0 1 330px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 10px; border-radius: 8px; background: #F2F2F5; border: 1px solid #E1E1E6; font-size: 13px">
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#6E6E73" stroke-width="1.5" aria-hidden="true"><circle cx="6" cy="6" r="4.2"/><path d="m9.2 9.2 3.3 3.3"/></svg>
+    <input type="search" aria-label="Search this folder and subfolders" placeholder="Search in valon + subfolders" style="flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: #1D1D1F; outline: none">
+    <span style="display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; background: #FFFFFF; border: 1px solid #E1E1E6; font-size: 11.5px; font-weight: 500; color: #3A3A3C; white-space: nowrap">This folder ▾</span>
+  </label>
+</div>
+
+<!-- Launcher bar -->
+<div style="height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid #E5E5EA; background: #FAFAFB; flex: none; overflow-x: auto">
+  <span style="font-size: 12px; font-weight: 600; color: #6E6E73; margin-right: 4px; white-space: nowrap">Open here</span>
+  <button class="chip"><span class="appic" style="background: #1D1D1F"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.4" aria-hidden="true"><path d="m2.5 3.5 2.5 2.5-2.5 2.5M6.5 9h3"/></svg></span>Terminal<span class="kbd">⌥1</span></button>
+  <button class="chip"><span class="appic" style="background: #1E7CF2"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.4" aria-hidden="true"><path d="M2 10 7 5M6 2.5l3.5 3.5M5.5 3 7.5 1l3.5 3.5-2 2"/></svg></span>Xcode<span class="kbd">⌥2</span></button>
+  <button class="chip"><span class="appic" style="background: #2B7BD6"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.4" aria-hidden="true"><path d="M4 3 1.5 6 4 9M8 3l2.5 3L8 9"/></svg></span>VS Code<span class="kbd">⌥3</span></button>
+  <button class="chip"><span class="appic" style="background: #7A4DD8"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.4" aria-hidden="true"><circle cx="3" cy="3" r="1.3"/><circle cx="3" cy="9" r="1.3"/><circle cx="9" cy="4.5" r="1.3"/><path d="M3 4.3v3.4M9 5.8C9 8 6 7 4.2 8.6"/></svg></span>Fork<span class="kbd">⌥4</span></button>
+  <button class="chip"><span class="appic" style="background: #E8F1FD"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#0A5FCC" stroke-width="1.4" aria-hidden="true"><path d="M6 2v8M2 6h8"/></svg></span>Add app</button>
+  <span style="flex: 1"></span>
+  <span style="font-size: 12px; color: #6E6E73; white-space: nowrap">Set on <strong style="font-weight: 600; color: #3A3A3C">valon</strong> · used by all subfolders</span>
+</div>
+
+<!-- Body -->
+<div style="flex: 1; min-height: 0; display: flex; flex-wrap: wrap; overflow: auto">
+
+  <!-- Sidebar -->
+  <nav aria-label="Sidebar" style="flex: 1 1 210px; max-width: 230px; background: #F5F5F7; border-right: 1px solid #E5E5EA; padding: 4px 10px; box-sizing: border-box; overflow: auto; display: flex; flex-direction: column">
+    <div style="margin: 10px 0 4px; padding: 12px; border: 1.5px dashed #C7C7CC; border-radius: 12px; display: flex; align-items: center; gap: 10px; background: #FFFFFF">
+      <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="#6E6E73" stroke-width="1.5" aria-hidden="true"><rect x="4" y="7" width="12" height="12" rx="2.5"/><path d="M7 4h9a2 2 0 0 1 2 2v9"/></svg>
+      <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0"><span style="font-size: 12.5px; font-weight: 600">Drop Stack</span><span style="font-size: 11px; color: #6E6E73; line-height: 1.35">Drag files here to collect them, then move them together</span></span>
+    </div>
+    <div class="sb-head">Favorites</div>
+    <a class="sb-item" href="#" style="background: #DCE6F5; font-weight: 600"><span class="fld sm"></span>valon</a>
+    <a class="sb-item" href="#"><span class="fld sm"></span>Desktop</a>
+    <a class="sb-item" href="#"><span class="fld sm"></span>Documents</a>
+    <a class="sb-item" href="#"><span class="fld sm"></span>Downloads</a>
+    <a class="sb-item" href="#"><span class="fld sm"></span>Projects</a>
+    <div class="sb-head">Groups</div>
+    <a class="sb-item" href="#"><span class="dot" style="background: #2F6FDB"></span>Work</a>
+    <a class="sb-item" href="#"><span class="dot" style="background: #D9822B"></span>Media</a>
+    <a class="sb-item" href="#"><span class="dot" style="background: #2E9E6A"></span>Dev</a>
+    <div class="sb-head">Locations</div>
+    <a class="sb-item" href="#"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#3A3A3C" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="2"/><circle cx="12" cy="8" r=".8" fill="#3A3A3C"/></svg>Macintosh HD<span style="margin-left: auto; font-size: 11px; color: #6E6E73">412 GB free</span></a>
+    <a class="sb-item" href="#"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#3A3A3C" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="2"/><path d="M4 8h5"/></svg>Samsung T7<span style="margin-left: auto; font-size: 11px; color: #6E6E73">⏏</span></a>
+    <div class="sb-head">Tags</div>
+    <a class="sb-item" href="#"><span class="dot" style="background: #E5484D"></span>Urgent</a>
+    <a class="sb-item" href="#"><span class="dot" style="background: #2E9E6A"></span>Clients</a>
+      <div style="margin-top: auto; padding: 12px 8px 6px; border-top: 1px solid #E1E1E6; display: flex; flex-direction: column; gap: 7px">
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#3A3A3C" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="2"/><circle cx="12" cy="8" r=".8" fill="#3A3A3C"/></svg><span style="font-weight: 600">Macintosh HD</span><span style="margin-left: auto; color: #6E6E73">412 GB free</span></div>
+      <div role="img" aria-label="582 GB of 994 GB used" style="height: 7px; border-radius: 4px; background: #E1E1E6; overflow: hidden; display: flex"><span style="width: 53.7%; background: #0A64D8"></span><span style="width: 4.9%; background: #74A9EE"></span></div>
+      <div style="font-size: 11px; color: #6E6E73">582 GB used of 994 GB</div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; padding-top: 6px; border-top: 1px dashed #DCDCE0"><span class="fld sm"></span><span style="display: flex; flex-direction: column; min-width: 0"><span style="font-size: 10.5px; color: #6E6E73">Selected folder</span><span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Documents</span></span><span style="margin-left: auto; font-weight: 700">3.2 GB</span></div>
+      <div style="font-size: 10.5px; color: #6E6E73">Light blue in the bar = Documents</div>
+    </div>
+  </nav>
+
+  <!-- Center -->
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; overflow: auto; padding: 18px 20px">
+    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px">
+      <h1 style="margin: 0; font-size: 15px; font-weight: 700">valon</h1>
+      <span style="font-size: 12px; color: #6E6E73">3 groups · 4 folders · 5 files</span>
+      <span style="flex: 1"></span>
+      <button class="chip" style="padding: 0 12px">Sort: Kind, then name ▾</button>
+      <button class="chip" style="padding: 0 12px">Groups first ✓</button>
+    </div>
+
+    <h2 style="margin: 6px 0 8px; font-size: 12px; font-weight: 600; color: #6E6E73">Groups</h2>
+    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px 4px; margin-bottom: 18px">
+      <a class="gcell" href="GroupOpen.dc.html"><div class="gbox"><span class="fld"></span><span class="fld"></span><span class="fld"></span><span></span></div><span class="gname">Work</span><span class="gmeta">3 folders</span></a>
+      <a class="gcell" href="#"><div class="gbox" style="background: #FBF1E6; border-color: #F1DFC9"><span class="fld" style="background: #E39A4C"></span><span class="fld" style="background: #E39A4C"></span><span class="fld" style="background: #E39A4C"></span><span></span></div><span class="gname">Media</span><span class="gmeta">3 folders</span></a>
+      <a class="gcell" href="#"><div class="gbox" style="background: #E9F5EF; border-color: #D3EADF"><span class="fld" style="background: #45B07E"></span><span class="fld" style="background: #45B07E"></span><span class="fld" style="background: #45B07E"></span><span class="fld" style="background: #45B07E"></span></div><span class="gname">Dev</span><span class="gmeta">4 folders</span></a>
+    </div>
+
+    <h2 style="margin: 6px 0 8px; font-size: 12px; font-weight: 600; color: #6E6E73">Folders and files</h2>
+    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px 4px">
+      <a class="gcell" href="#"><div class="bigfld"><span></span></div><span class="gname">Desktop</span><span class="gmeta">18 items</span></a>
+      <a class="gcell" href="#" style="background: #DCE6F5"><div class="bigfld"><span></span></div><span class="gname" style="background: #0A64D8; color: #FFFFFF; border-radius: 5px; padding: 1px 6px">Documents</span><span class="gmeta" style="color: #3A3A3C">1,284 items</span></a>
+      <a class="gcell" href="#"><div class="bigfld"><span></span><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="#FFFFFF" stroke-width="2" aria-hidden="true" style="position: absolute; left: 21px; top: 16px"><path d="M11 4v12M6 11l5 5 5-5"/></svg></div><span class="gname">Downloads</span><span class="gmeta">96 items</span></a>
+      <a class="gcell" href="#"><div class="bigfld"><span></span></div><span class="gname">Public</span><span class="gmeta">1 item</span></a>
+      <a class="gcell" href="#"><div class="page"><div style="height: 10px; background: #E5484D; border-radius: 2px 2px 0 0"></div><div style="padding: 6px; display: flex; flex-direction: column; gap: 4px"><span class="ln" style="width: 70%; background: #3A3A3C"></span><span class="ln"></span><span class="ln"></span><span class="ln" style="width: 55%"></span><span class="ln" style="margin-top: 6px"></span><span class="ln" style="width: 80%"></span></div><span class="badge" style="background: #E5484D">PDF</span></div><span class="gname">invoice-2026-11.pdf</span><span class="gmeta">184 KB</span></a>
+      <a class="gcell" href="#"><div class="page"><div style="padding: 8px 6px; display: flex; flex-direction: column; gap: 4px"><span class="ln" style="width: 50%; height: 4px; background: #3A3A3C"></span><span class="ln"></span><span class="ln" style="width: 85%"></span><span class="ln" style="width: 40%; margin-top: 4px; background: #6E6E73"></span><span class="ln"></span><span class="ln" style="width: 75%"></span></div><span class="badge" style="background: #6E6E73">MD</span></div><span class="gname">notes.md</span><span class="gmeta">6 KB</span></a>
+      <a class="gcell" href="#"><div class="page" style="padding: 6px; box-sizing: border-box"><div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px"><span class="cellx" style="background: #CDEBDD"></span><span class="cellx" style="background: #CDEBDD"></span><span class="cellx" style="background: #CDEBDD"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span><span class="cellx"></span></div><span class="badge" style="background: #2E9E6A">XLSX</span></div><span class="gname">budget.xlsx</span><span class="gmeta">42 KB</span></a>
+      <a class="gcell" href="#"><div style="width: 76px; height: 58px; border-radius: 6px; margin: 8px 0 6px; background: #BFD7EA; position: relative; overflow: hidden; border: 1px solid #D2D2D7"><svg width="76" height="58" viewBox="0 0 76 58" aria-hidden="true" style="position: absolute; inset: 0"><circle cx="56" cy="16" r="7" fill="#F6D36B"/><path d="M0 58 24 28l16 18 10-10 26 22z" fill="#5E8C6A"/></svg></div><span class="gname">desk-setup.jpg</span><span class="gmeta">2.4 MB</span></a>
+      <a class="gcell" href="#"><div class="page" style="background: #1D1D1F; border-color: #1D1D1F"><div style="padding: 8px 6px; display: flex; flex-direction: column; gap: 4px"><span class="ln" style="width: 60%; background: #6FB3F7"></span><span class="ln" style="width: 80%; background: #8E8E93"></span><span class="ln" style="width: 45%; background: #F0A35E"></span><span class="ln" style="width: 70%; background: #8E8E93"></span></div><span class="badge" style="background: #3A3A3C">SH</span></div><span class="gname">backup.sh</span><span class="gmeta">2 KB</span></a>
+    </div>
+
+    <div style="margin-top: 18px; padding: 10px 14px; border: 1.5px dashed #C7C7CC; border-radius: 10px; font-size: 12.5px; color: #6E6E73; display: flex; align-items: center; gap: 10px">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="1.5" width="5" height="5" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.5"/><path d="M7 4h3.5a2 2 0 0 1 2 2v2"/></svg>
+      Drag one folder onto another to make a group. Drop a file on a group to move it into the first folder of that group.
+    </div>
+  </main>
+
+
+  <!-- Preview pane -->
+  <aside aria-label="Preview" style="flex: 1 1 280px; max-width: 300px; border-left: 1px solid #E5E5EA; padding: 24px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 18px; overflow: auto">
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 0">
+      <div style="position: relative; width: 96px; height: 72px; border-radius: 10px; background: #5AA6F0; margin-top: 10px"><div style="position: absolute; left: 0; top: -12px; width: 38px; height: 18px; border-radius: 8px 8px 0 0; background: #4A97E4"></div></div>
+      <h2 style="margin: 0; font-size: 16px; font-weight: 700">Documents</h2>
+      <span style="font-size: 12px; color: #6E6E73">Folder · 1,284 items · 3.2 GB</span>
+    </div>
+    <dl style="margin: 0; display: grid; grid-template-columns: 90px minmax(0, 1fr); row-gap: 8px; font-size: 12.5px">
+      <dt style="color: #6E6E73">Created</dt><dd style="margin: 0">14 Mar 2024</dd>
+      <dt style="color: #6E6E73">Modified</dt><dd style="margin: 0">Yesterday, 23:10</dd>
+      <dt style="color: #6E6E73">Where</dt><dd style="margin: 0">/Users/valon</dd>
+      <dt style="color: #6E6E73">Tags</dt><dd style="margin: 0; display: flex; gap: 6px; align-items: center"><span class="dot" style="background: #2E9E6A"></span>Clients</dd>
+    </dl>
+    <div style="border-top: 1px solid #EFEFF2; padding-top: 16px; display: flex; flex-direction: column; gap: 10px">
+      <h3 style="margin: 0; font-size: 12px; font-weight: 600; color: #6E6E73">Apps for this folder</h3>
+      <p style="margin: 0; font-size: 12.5px; line-height: 1.45">Uses the launcher from <strong>valon</strong>: Terminal, Xcode, VS Code, Fork.</p>
+      <a href="LauncherSetup.dc.html" style="font-size: 12.5px; font-weight: 600">Set apps for a folder…</a>
+    </div>
+  </aside>
+</div>
+
+<!-- Status bar -->
+<div style="height: 28px; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-top: 1px solid #E5E5EA; background: #FAFAFB; font-size: 11.5px; color: #6E6E73; flex: none">
+  <span>12 items, 3 groups</span><span>1 selected (3.2 GB)</span><span style="flex: 1"></span><label style="display: flex; align-items: center; gap: 8px">Icon size<input type="range" min="48" max="160" value="96" style="width: 110px"></label><span>Macintosh HD · 412 GB of 994 GB free</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

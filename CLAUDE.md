@@ -1,0 +1,57 @@
+# Super Explorer — native file explorer for macOS
+
+Super Explorer is the native (Swift, SwiftUI + AppKit) successor of **Hap**, the Electron file explorer in
+`/Users/valonhajredini/Documents/Projects/Home/FileExplorer` (GitLab `hap-file-explorer`, frozen). Hap is the
+**specification**: every story in `docs/plan/slices.md` names the Hap story it ports — read that story in Hap's
+`docs/plan/slices.md`, its code and its e2e spec for the behaviour, copy and edge cases, then build it the native
+way (where macOS gives something for free — Quick Look, NSWorkspace, Finder tags, real drag images, PDFKit, AVKit,
+window tabs — use it). The visual source of truth is the design in `docs/design/` (one `*.dc.html` per artboard,
+plain HTML + inline CSS; `FEATURES.txt` maps features to artboards).
+
+Every story is a **vertical slice**: a user can do something new in the running app when it is done.
+
+## Stack
+
+- **Swift 6** toolchain (Xcode 27), **Swift Package Manager** — no `.xcodeproj` (no pbxproj merge conflicts;
+  new files are picked up by folder).
+- **AppKit app lifecycle** (`NSApplicationDelegate`, windows are `NSWindowController`s) hosting **SwiftUI** views;
+  **AppKit controls** where Finder-grade behaviour or performance needs them (NSTableView/NSOutlineView for the
+  list, NSCollectionView for icons, NSBrowser-like columns, drag and drop, the menu bar).
+- macOS 15+ deployment target. No third-party dependency without a strong reason (say why in the commit).
+
+## Commands
+
+The S0.1 story fills this table in; keep it current.
+
+| What | Command |
+|---|---|
+| Build | `make build` |
+| Unit tests | `make test` |
+| App bundle | `make app` → `dist/Super Explorer.app` |
+| Run | `make run` |
+| E2E | `make e2e` (builds the app, runs `Tests/E2ETests`) |
+
+## Parallel-work rules (STRICT — many agents work at once in git worktrees)
+
+1. **Stay in your lane.** Create/modify files in your own feature folder(s). Anything else is a shared file:
+   minimal, additive edits only, and list them in your report.
+2. **Never reformat** files you did not author.
+3. **No new dependency without need.**
+4. **Do not push and do not merge into `main`.** Commit on your branch. Before reporting done, `git rebase main`,
+   fix conflicts, re-run the gates.
+5. Commit messages: `feat(<area>): <user-visible behaviour> [<story-id>]`.
+6. **Never kill by pattern** (`pkill`, `killall`, `pgrep … | xargs kill`, even with `-u`/`-t` filters): on macOS a
+   filtered pkill once terminated ~60 of the owner's app processes. Kill only a PID you started and recorded.
+7. **Never use `git stash`.** It is one stack shared by every worktree of the repo. Set work aside with
+   `git diff > /private/tmp/<story>.patch` + `git checkout -- <file>`, or a WIP commit you amend later.
+8. **Disk is tight** (the Mac has ~40 GB free). Never copy `.build/` around; one `.build` per worktree only.
+
+## Definition of done (every story)
+
+- [ ] Every acceptance criterion in `docs/plan/slices.md` works in the running app.
+- [ ] `make build`, `make test`, `make app` pass.
+- [ ] An e2e test `Tests/E2ETests/<StoryId>*.swift` exercises the main AC through the running app and passes.
+- [ ] The e2e saves a screenshot `docs/screenshots/<story-id>-<slug>.png` showing the feature (fixture folders
+      only — never the developer's own folder names).
+- [ ] UI matches the design artboard named in the story (layout, colours, spacing, copy), light and dark.
+- [ ] Keyboard accessible; VoiceOver labels on icon-only buttons.
