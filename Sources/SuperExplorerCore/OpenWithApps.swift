@@ -32,7 +32,8 @@ public struct OpenWithList: Sendable, Equatable {
 public enum OpenWithApps {
     /// A menu longer than this is a wall, not a menu.
     public static let maxApps = 40
-    /// Most distinct file types looked up for one selection (the rest are ignored by `combine`'s callers).
+    /// Most distinct file types looked up for one selection. A selection of more kinds offers no app at all, only "Other…": an app
+    /// that opens the kinds looked up might not open the rest (`OpenWithService`).
     public static let maxTypes = 25
 
     /// Safari and friends live in a cryptex; LaunchServices may report that path, Finder shows `/Applications`.
@@ -100,21 +101,23 @@ public enum OpenWithApps {
         }
     }
 
-    /// One file's answer from LaunchServices: its default (if any) and every candidate, in any order.
-    public static func list(defaultApp: OpenWithApp?, candidates: [OpenWithApp]) -> OpenWithList {
+    /// One file's answer from LaunchServices: its default (if any) and every candidate, in any order — at most `limit` others. Keep
+    /// the whole list (`limit: .max`) for a list that is combined with others later: `combine` cuts after it has intersected, or an
+    /// app past the cut would be missing from the apps that open every file.
+    public static func list(defaultApp: OpenWithApp?, candidates: [OpenWithApp], limit: Int = maxApps) -> OpenWithList {
         let def = defaultApp.flatMap { app -> OpenWithApp? in
             let path = canonicalPath(app.path)
             return path.lowercased().hasSuffix(".app") ? OpenWithApp(path: path, name: app.name) : nil
         }
         let rest = tidy(candidates)
-        return OpenWithList(defaultApp: def, apps: Array((def.map { d in rest.filter { $0.path != d.path } } ?? rest).prefix(maxApps)))
+        return OpenWithList(defaultApp: def, apps: Array((def.map { d in rest.filter { $0.path != d.path } } ?? rest).prefix(limit)))
     }
 
     /// The apps that can open EVERY file: the intersection of each file's candidates (a PDF viewer is no choice for a PDF plus a
     /// movie). The default is the files' shared default — when they disagree there is none, as in Finder. One file: its own list.
     public static func combine(_ lists: [OpenWithList]) -> OpenWithList {
         guard let first = lists.first else { return OpenWithList() }
-        if lists.count == 1 { return first }
+        if lists.count == 1 { return OpenWithList(defaultApp: first.defaultApp, apps: Array(first.apps.prefix(maxApps))) }
         let sharedDefault = first.defaultApp.flatMap { d in lists.allSatisfy { $0.defaultApp?.path == d.path } ? d : nil }
         // each file's candidates, its default included (the default can always open it)
         let candidateLists = lists.map { l in (l.defaultApp.map { [$0] } ?? []) + l.apps }

@@ -2,8 +2,8 @@ import AppKit
 import SuperExplorerCore
 
 /// Finder's right-click menu, block by block (`ContextMenuGroup`), and the lines that are not about opening: Get Info and Compress (held
-/// for I1 / I2: they show up by themselves when those stories register `file.get-info` / `file.compress`), Make Alias (⌃⌘A), Copy as
-/// Pathname (⌥, ⌥⌘C),
+/// for I1 / I2: they show up by themselves when those stories register `file.get-info` / `file.compress`), Make Alias (⌃⌘A), Show
+/// Original (⌘R), Copy as Pathname (⌥, ⌥⌘C),
 /// Share ▸ (the system's own menu), the Services (appended by the system), and the background menu's view options — as Icons / List /
 /// Columns, Sort By ▸, Show View Options. The shared build path is `ContextMenuBuilder` (App/); the top block is `OpenWithFeature`.
 final class ContextMenuFeature: Feature {
@@ -22,7 +22,7 @@ final class ContextMenuFeature: Feature {
                 "file.compress", id: "contextmenu.compress", order: 3, group: ContextMenuGroup.file, symbol: "doc.zipper",
                 title: { ContextMenuTitles.compress($0.selection.map(\.name)) }, when: hasSelection))
 
-        // MARK: Make Alias — Finder's File ▸ Make Alias (⌃⌘A), between Duplicate and Quick Look
+        // MARK: Make Alias — Finder's File ▸ Make Alias (⌃⌘A), between Duplicate and Quick Look; Show Original after it
 
         app.commands.add(
             Command(
@@ -32,6 +32,12 @@ final class ContextMenuFeature: Feature {
             .forCommand(
                 "file.make-alias", id: "contextmenu.make-alias", order: 5, group: ContextMenuGroup.file, symbol: "arrowshape.turn.up.right",
                 title: { _ in String(localized: "Make Alias") }, when: hasSelection))
+        // Show Original (an alias or symbolic link; the command is `OpenWithFeature`'s): Finder puts it right after Make Alias, before
+        // Quick Look (Q1's line, order 6). Same order as Make Alias, registered after it — ties keep registration order.
+        app.contextMenuItems.add(
+            .forCommand(
+                "file.show-original", id: "contextmenu.show-original", order: 5, group: ContextMenuGroup.file, symbol: "arrow.turn.up.left",
+                title: { _ in String(localized: "Show Original") }, when: { ContextMenuRules.showsShowOriginal($0.selection) }))
 
         // MARK: Copy as Pathname — the ⌥ alternate of Copy, and Edit ▸ Copy as Pathname (⌥⌘C) beside it
 

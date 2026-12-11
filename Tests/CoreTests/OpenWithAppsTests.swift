@@ -96,4 +96,14 @@ struct OpenWithAppsTests {
         let many = (0..<80).map { app("App \($0)") }
         #expect(OpenWithApps.list(defaultApp: nil, candidates: many).apps.count == OpenWithApps.maxApps)
     }
+
+    @Test func severalFilesIntersectTheWholeListsAndCutAfter() {
+        // "Zed" sorts past the cut of either file's list, yet opens both files: it must be offered for the two together
+        let filler = (0..<60).map { app("App \($0)") }
+        let txt = OpenWithApps.list(defaultApp: nil, candidates: filler + [app("Zed")], limit: .max)
+        let md = OpenWithApps.list(defaultApp: nil, candidates: [app("Zed"), app("App 3")], limit: .max)
+        #expect(OpenWithApps.combine([txt, md]).apps.map(\.name) == ["App 3", "Zed"])
+        // and one file's whole list is still cut for the menu
+        #expect(OpenWithApps.combine([txt]).apps.count == OpenWithApps.maxApps)
+    }
 }

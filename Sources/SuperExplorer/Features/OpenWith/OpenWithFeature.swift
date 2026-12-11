@@ -1,9 +1,10 @@
 import AppKit
 import SuperExplorerCore
 
-/// The top block of Finder's right-click menu — Open, Open With ▸, Show Package Contents, Show Original (Open in New Tab / Window, between
-/// them, are the tabs feature's lines) — and what makes them work: the apps macOS lists for the selection (default first, then the others, then Other…), links that open their
-/// original, packages that open like files and are entered only by Show Package Contents (Hap's E16.1 / Q2.1 / Q2.11).
+/// The top block of Finder's right-click menu — Open, Open With ▸, Show Package Contents (Open in New Tab / Window, between them, are the
+/// tabs feature's lines) — and what makes them work: the apps macOS lists for the selection (default first, then the others, then
+/// Other…), links that open their original (File ▸ Show Original, ⌘R), packages that open like files and are entered only by Show Package
+/// Contents (Hap's E16.1 / Q2.1 / Q2.11).
 final class OpenWithFeature: Feature {
     override class func register(in app: AppRegistry) {
         let typing: @MainActor (CommandContext) -> Bool = { !$0.isEditingText }
@@ -52,10 +53,7 @@ final class OpenWithFeature: Feature {
             .forCommand(
                 "file.show-package-contents", id: "openwith.ctx.package-contents", order: 5, group: group, symbol: "shippingbox",
                 title: { _ in String(localized: "Show Package Contents") }, when: { ContextMenuRules.showsShowPackageContents($0.selection) }))
-        app.contextMenuItems.add(
-            .forCommand(
-                "file.show-original", id: "openwith.ctx.show-original", order: 6, group: group, symbol: "arrow.turn.up.left",
-                title: { _ in String(localized: "Show Original") }, when: { ContextMenuRules.showsShowOriginal($0.selection) }))
+        // (Show Original's line is in Finder's second block, right after Make Alias — `ContextMenuFeature`.)
 
         // MARK: test seam
 

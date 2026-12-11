@@ -96,6 +96,22 @@ struct FileLinksTests {
         #expect(FileLinks.resolve(fx.url("loop-a")) == .broken)
     }
 
+    @Test func anAliasLoopIsBrokenNotAnEndlessLoop() throws {
+        let fx = try LinkFixture()
+        defer { fx.cleanUp() }
+        // "alias-b" points at "alias-a" (a plain file when the bookmark is made); "alias-a" then becomes an alias of "alias-b":
+        // each leads to the other for ever
+        try Data("x".utf8).write(to: fx.url("alias-a"))
+        try fx.alias("alias-b", to: "alias-a")
+        try fx.fm.removeItem(at: fx.url("alias-a"))
+        try fx.alias("alias-a", to: "alias-b")
+        #expect(FileLinks.isLink(atPath: fx.url("alias-a").path) && FileLinks.isLink(atPath: fx.url("alias-b").path))
+        #expect(FileLinks.resolve(fx.url("alias-a")) == .broken)
+        // and a symbolic link into the loop as well
+        try fx.fm.createSymbolicLink(atPath: fx.url("into-loop").path, withDestinationPath: "alias-a")
+        #expect(FileLinks.resolve(fx.url("into-loop")) == .broken)
+    }
+
     @Test func aPlainFileIsNotALink() throws {
         let fx = try LinkFixture()
         defer { fx.cleanUp() }

@@ -15,17 +15,18 @@ final class OpenWithService {
     private var names: [String: String] = [:]
     private let lifetime: TimeInterval = 30
 
-    /// The apps that can open ALL of `urls` (one file: its own list), default first.
+    /// The apps that can open ALL of `urls` (one file: its own list), default first. A selection of more than
+    /// `OpenWithApps.maxTypes` kinds offers none, only "Other…": an app looked up for some of the kinds might not open the others.
     func list(for urls: [URL]) -> OpenWithList {
-        var lists: [OpenWithList] = []
+        var kinds: [(key: String, url: URL)] = []
         var seen = Set<String>()
         for url in urls {
             let key = cacheKey(for: url)
             guard seen.insert(key).inserted else { continue }
-            if seen.count > OpenWithApps.maxTypes { break }
-            lists.append(lookup(url, key: key))
+            kinds.append((key, url))
+            if kinds.count > OpenWithApps.maxTypes { return OpenWithList() }
         }
-        return OpenWithApps.combine(lists)
+        return OpenWithApps.combine(kinds.map { lookup($0.url, key: $0.key) })
     }
 
     /// Forget what was learnt (a test that installs nothing never needs it; the Get Info "change all" of a later story might).
@@ -42,7 +43,8 @@ final class OpenWithService {
         let workspace = NSWorkspace.shared
         let defaultApp = workspace.urlForApplication(toOpen: url).map(app(at:))
         let candidates = workspace.urlsForApplications(toOpen: url).map(app(at:))
-        let list = OpenWithApps.list(defaultApp: defaultApp, candidates: candidates)
+        // the whole list: `combine` intersects first and cuts after (a cut list would lose apps that open every file)
+        let list = OpenWithApps.list(defaultApp: defaultApp, candidates: candidates, limit: .max)
         if cache.count > 500 { cache.removeAll() }
         cache[key] = Cached(list: list, at: Date())
         return list

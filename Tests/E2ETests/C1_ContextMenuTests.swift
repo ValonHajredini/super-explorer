@@ -19,11 +19,11 @@ struct C1_ContextMenuTests {
 
     static func contextMenu(_ app: SuperExplorerApp) async throws -> JSONValue { try await app.state().feature("contextmenu") }
 
-    /// What a menu of this outline says about the lines this story owns, in order, with a divider where a block ends — lines other stories
-    /// add (Get Info, Compress, Tags…) are left out, so this keeps holding as they arrive.
+    /// What a menu of this outline says about the lines that exist today (this story's, the tabs' and Quick Look's), in order, with a divider
+    /// where a block ends — lines other stories add later (Get Info, Compress, Tags…) are left out, so this keeps holding as they arrive.
     static func ours(_ outline: [String]) -> [String] {
         let known = [
-            "Open", "Show ", "Move to Trash", "Rename", "Duplicate", "Make Alias", "Copy ", "⌥ Copy ", "Cut ", "Paste", "Share", "New ", "as ",
+            "Open", "Show ", "Move to Trash", "Rename", "Duplicate", "Make Alias", "Quick Look", "Copy ", "⌥ Copy ", "Cut ", "Paste", "Share", "New ", "as ",
             "Sort By", "-",
         ]
         var out: [String] = []
@@ -59,7 +59,7 @@ struct C1_ContextMenuTests {
 
     // MARK: Finder's order and grouping
 
-    @Test("a file's menu is Finder's: Open · Open With, Move to Trash, Rename · Duplicate · Make Alias, Copy (⌥ Copy as Pathname) · Share")
+    @Test("a file's menu is Finder's: Open · Open With, Move to Trash, Rename · Duplicate · Make Alias · Quick Look, Copy (⌥ Copy as Pathname) · Share")
     func fileMenu() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
@@ -67,7 +67,7 @@ struct C1_ContextMenuTests {
             let menu = try await Self.rightClick(app, identifier: Self.row(fx, "a.txt"))
             #expect(
                 Self.ours(menu) == [
-                    "Open", "Open With", "-", "Move to Trash", "-", "Rename", "Duplicate", "Make Alias", "-", "Copy “a.txt”",
+                    "Open", "Open With", "-", "Move to Trash", "-", "Rename", "Duplicate", "Make Alias", "Quick Look “a.txt”", "-", "Copy “a.txt”",
                     "⌥ Copy “a.txt” as Pathname", "Cut “a.txt”", "Share…",
                 ], "\(menu)")
             // Move to Trash is in the top block, right under Open — Finder's place for it, not the bottom
@@ -94,8 +94,8 @@ struct C1_ContextMenuTests {
             // Open in New Tab / Window (the tabs feature's lines) sit right under Open, in the same block
             #expect(
                 ours == [
-                    "Open", "Open in New Tab", "Open in New Window", "-", "Move to Trash", "-", "Rename", "Duplicate", "Make Alias", "-", "Copy “Alpha”",
-                    "⌥ Copy “Alpha” as Pathname", "Cut “Alpha”", "Share…",
+                    "Open", "Open in New Tab", "Open in New Window", "-", "Move to Trash", "-", "Rename", "Duplicate", "Make Alias", "Quick Look “Alpha”",
+                    "-", "Copy “Alpha”", "⌥ Copy “Alpha” as Pathname", "Cut “Alpha”", "Share…",
                 ], "\(menu)")
             #expect(!menu.contains("Open With"), "a folder is opened, not opened with an app")
             // Open does what a double-click does
@@ -134,6 +134,20 @@ struct C1_ContextMenuTests {
             #expect(try await app.menu(["Context Menu", "Open in New Tab"]).performed)
             try await app.waitUntil("Alpha is open in a second tab") { $0.focusedWindow?.tabs.count == 2 }
             #expect(try await app.state().focusedWindow?.tabTitles == [fx.name, "Alpha"])
+
+            // two folders from the first tab: each new tab goes right after the one opened before it, so the tabs keep the selection's
+            // order (opened one by one from the first tab, Beta would land before Alpha), and the last one shows
+            try await app.key("cmd+shift+[")
+            try await app.waitUntil("the first tab shows") { $0.focusedWindow?.activeTab?.index == 0 }
+            try await app.click(identifier: Self.row(fx, "Alpha"))
+            try await app.click(identifier: Self.row(fx, "Beta"), modifiers: [.cmd])
+            try await app.waitUntil("both folders selected") { Set($0.pane.selectedNames) == ["Alpha", "Beta"] }
+            _ = try await Self.rightClick(app, identifier: Self.row(fx, "Beta"))
+            #expect(try await app.menu(["Context Menu", "Open in New Tabs"]).performed)
+            try await app.waitUntil("two more tabs") { $0.focusedWindow?.tabs.count == 4 }
+            let window = try #require(try await app.state().focusedWindow)
+            #expect(window.tabTitles == [fx.name, "Alpha", "Beta", "Alpha"], "\(window.tabTitles)")
+            #expect(window.activeTab?.index == 2, "the last folder of the selection shows")
         }
     }
 
@@ -348,14 +362,18 @@ struct C1_ContextMenuTests {
         }
     }
 
-    @Test("a link's menu has Show Original (⌘R), which goes to the original and selects it; no Open With")
+    @Test("a link's menu has Show Original (⌘R) after Make Alias, which goes to the original and selects it; no Open With")
     func showOriginal() async throws {
         let fx = try Self.linkFixture()
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             let menu = try await Self.rightClick(app, identifier: Self.row(fx, "File link.txt"))
-            #expect(Array(Self.ours(menu).prefix(3)) == ["Open", "Show Original", "-"], "\(menu)")
-            #expect(!menu.contains("Open With"), "the original is what would open: Show Original first")
+            let ours = Self.ours(menu)
+            #expect(Array(ours.prefix(3)) == ["Open", "-", "Move to Trash"], "\(menu)")
+            #expect(!menu.contains("Open With"), "the original is what would open, not the link")
+            // Finder's place: right after Make Alias, before Quick Look
+            let makeAlias = try #require(ours.firstIndex(of: "Make Alias"), "\(menu)")
+            #expect(Array(ours[makeAlias...].prefix(3)) == ["Make Alias", "Show Original", "Quick Look “File link.txt”"], "\(menu)")
             // ⌘R, from the File menu too
             let item = try await app.menu(["File", "Show Original"], perform: false)
             #expect(item.found && item.enabled)

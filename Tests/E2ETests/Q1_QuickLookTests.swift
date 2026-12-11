@@ -118,13 +118,19 @@ struct Q1_QuickLookTests {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
-            try await app.click(identifier: Self.row(fx, "b.txt"))
-            try await app.waitUntil("b.txt is selected") { $0.pane.selectedNames == ["b.txt"] }
-            var menu = try await app.state().feature("fileops")["contextMenu"].strings
+            // the menu a real right-click builds (an e2e app keeps it instead of showing it: `features.contextmenu`, C1)
+            func rightClick(_ name: String) async throws -> [String] {
+                let before = try await app.state().feature("contextmenu")["popups"].int ?? 0
+                try await app.rightClick(identifier: Self.row(fx, name))
+                try await app.waitUntil("a context menu was built") { ($0.feature("contextmenu")["popups"].int ?? 0) > before }
+                return try await app.state().feature("contextmenu")["lastOutline"].strings
+            }
+            var menu = try await rightClick("b.txt")
+            #expect(try await app.state().pane.selectedNames == ["b.txt"])
             #expect(menu.contains("Quick Look “b.txt”"), "\(menu)")
             try await app.click(identifier: Self.row(fx, "c.txt"), modifiers: [.cmd])
             try await app.waitUntil("b and c are selected") { Set($0.pane.selectedNames) == ["b.txt", "c.txt"] }
-            menu = try await app.state().feature("fileops")["contextMenu"].strings
+            menu = try await rightClick("c.txt")
             #expect(menu.contains("Quick Look 2 Items"), "\(menu)")
             // and the File menu counts them too
             #expect(try await app.menu(["File", "Quick Look 2 Items"], perform: false).found)
