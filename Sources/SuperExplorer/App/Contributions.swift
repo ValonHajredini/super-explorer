@@ -49,6 +49,9 @@ struct SidebarItem: Identifiable {
     var accessory: SidebarAccessory?
     /// The row's right-click menu (empty = none).
     var menu: [SidebarMenuItem]
+    /// Highlighted as the current row although it names no folder the pane is in (S1: the "Results by folder" filter in use).
+    /// Wins over the row whose `url` is the pane's folder.
+    var isCurrent = false
 
     init(
         id: String, title: String, symbol: String? = nil, icon: NSImage? = nil, url: URL? = nil, trailingText: String? = nil,
@@ -93,6 +96,16 @@ struct SidebarSectionContribution: Contribution, Identifiable {
     var dropURLs: (@MainActor ([URL], Int, WindowContext) -> Void)?
     /// What an empty section says ("Drag folders here").
     var emptyHint: String?
+    /// The whole section — header included — is left out while it has no rows (S1's "Results by folder", there only while a search
+    /// has hits in subfolders). Ignored when `emptyHint` is set.
+    var hidesWhenEmpty = false
+
+    /// The section is in the sidebar right now (a `hidesWhenEmpty` section without rows is not). Whoever maps sections to the
+    /// outline's header rows must skip the ones that are not.
+    func isShown(in context: WindowContext) -> Bool {
+        guard hidesWhenEmpty, emptyHint == nil, case .items(let make) = content else { return true }
+        return !make(context).isEmpty
+    }
 }
 
 // MARK: toolbar

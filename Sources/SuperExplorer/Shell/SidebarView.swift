@@ -22,9 +22,9 @@ struct SidebarView: View {
         let resolved: [(SidebarSectionContribution, [SidebarItem])] = listSections.map { section in
             if case .items(let make) = section.content { return (section, make(context)) }
             return (section, [])
-        }
+        }.filter { section, items in !(section.hidesWhenEmpty && section.emptyHint == nil && items.isEmpty) }
         let allItems = resolved.flatMap(\.1)
-        let selected = allItems.first { $0.url?.fileNormalized == current }?.id
+        let selected = (allItems.first(where: \.isCurrent) ?? allItems.first { $0.url?.fileNormalized == current })?.id
 
         List(
             selection: Binding<String?>(

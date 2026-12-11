@@ -92,6 +92,8 @@ final class SearchStore {
                 skipHeavyFolders: skipHeavyFolders, generation: generation)
             if let session = sessions[pane.id] {
                 session.spec = spec
+                // the folder itself was renamed or moved (a pane follows it, U1): the search goes on there
+                if session.root != pane.path { session.root = pane.path }
                 if session.runKey != key { run(session, key: key) }
             } else {
                 open(pane, spec: spec, key: key)
@@ -112,6 +114,7 @@ final class SearchStore {
     /// The search ended: the walk stops, the folder's listing comes back and the folder's selection with it.
     private func finish(_ session: SearchSession) {
         session.cancel()
+        session.watcher = nil
         sessions[session.paneID] = nil
         lastTypedQuery[session.paneID] = nil
         let model = context.model
@@ -133,9 +136,21 @@ final class SearchStore {
     private func run(_ session: SearchSession, key: SearchRunKey) {
         let typed = lastTypedQuery[session.paneID] != key.query
         lastTypedQuery[session.paneID] = key.query
+        let previous = session.runKey
         session.cancel()
         session.runKey = key
         session.beginRun()
+        // another scope or folder: the "Results by folder" filter named a folder of the old results
+        if let previous, previous.scope != key.scope || previous.root != key.root { session.folderFilter = nil }
+        // the tree is watched while its results are shown (This Mac has no tree to watch)
+        if key.scope == .mac {
+            session.watcher = nil
+        } else if session.watcher?.root != key.root {
+            session.watcher = SearchTreeWatcher(root: key.root) { [weak session] in
+                guard let session else { return }
+                Task { await session.dropVanished() }
+            }
+        }
 
         let delay: Duration = typed ? Self.debounce : .milliseconds(30)
         let request = SearchRequest(

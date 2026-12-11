@@ -75,6 +75,29 @@ struct SearchStateTests {
         #expect(s.activePane.search == nil && s.activePane.path.path == "/Users/me/Downloads")
     }
 
+    @Test func aSearchIsNeverSavedAsTheFolderAndItsHitsAreNotTheFoldersSelection() {
+        var (s, id) = state()
+        let folder = URL(fileURLWithPath: "/Users/me/Documents")
+        s.setSearch(id, SearchSpec(text: "auth"))
+        s.setSelection(id, [folder.appendingPathComponent("auth.txt"), folder.appendingPathComponent("api/src/auth.ts")])
+        let saved = s.activePane.sessionSnapshot
+        #expect(saved.path == "/Users/me/Documents", "the folder is saved, not a search")
+        #expect(saved.selection == ["/Users/me/Documents/auth.txt"], "a hit deeper down is not the folder's selection: \(saved.selection)")
+        #expect(saved.anchor == nil, "the anchor was the deep hit")
+        // a pane that does not search saves its selection as it is
+        s.setSearch(id, nil)
+        #expect(s.activePane.sessionSnapshot.selection.count == 2)
+    }
+
+    @Test func leavingASearchKeepsOnlyTheSelectedHitsThatAreInTheFolder() {
+        var (s, id) = state()
+        let folder = URL(fileURLWithPath: "/Users/me/Documents")
+        s.setSearch(id, SearchSpec(text: "auth"))
+        s.setSelection(id, [folder.appendingPathComponent("api/src/auth.ts"), folder.appendingPathComponent("auth.txt")])
+        s.navigate(id, to: folder)  // the folder it is in: no history, the selection is what navigate was given
+        #expect(s.activePane.search == nil && s.activePane.selection.isEmpty)
+    }
+
     @Test func otherPanesKeepTheirSearch() {
         var (s, id) = state()
         s.setSearch(id, SearchSpec(text: "a", scope: .folder))

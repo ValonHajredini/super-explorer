@@ -98,6 +98,8 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         summary.textColor = .secondaryLabelColor
         summary.lineBreakMode = .byTruncatingTail
         summary.setSearchIdentifier("search.summary")
+        // the lines above and below the list truncate in a narrow window instead of pushing it wider
+        summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
@@ -119,6 +121,7 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         footerNote.textColor = .secondaryLabelColor
         footerNote.lineBreakMode = .byTruncatingTail
         footerNote.setSearchIdentifier("search.footer-note")
+        footerNote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         footerButton.isBordered = false
         footerButton.contentTintColor = .linkColor
         footerButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -213,8 +216,8 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         }
         let summaryData = session.summary
         let total = summaryData?.total ?? session.hits.count
-        summary.stringValue = SearchLabels.header(
-            total: total, truncated: summaryData?.truncated ?? false, rootName: session.rootName, scope: session.scope)
+        let header = SearchLabels.header(total: total, truncated: summaryData?.truncated ?? false, rootName: session.rootName, scope: session.scope)
+        summary.stringValue = session.folderFilter.map { SearchLabels.filtered(header: header, shown: session.ordered.count, folder: $0) } ?? header
         if session.status == .done { spinner.stopAnimation(nil) } else { spinner.startAnimation(nil) }
 
         if session.hits.isEmpty && !session.isStale {

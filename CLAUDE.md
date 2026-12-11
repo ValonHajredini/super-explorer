@@ -792,7 +792,14 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   `goForward` clear it; `goBack` closes it first and stays in the folder (`canGoBack` is true while searching, Hap's Q2.9). Only the pure rules are in Core
   (`SearchStateTests`).
 - **`NameFolding`** (Core, unit-tested): `fold(_:)` = case- and accent-insensitive key (ß→ss, æ→ae, ø→o, ł→l, composed = decomposed), `matchRanges(of:in:)` (what to
-  highlight on the ORIGINAL text), `NameMatcher` (UTF-8 fast path for ASCII names). **L1 / anything that matches names must use it, not its own copy.**
+  highlight on the ORIGINAL text), `NameMatcher` (UTF-8 fast path for ASCII names). **L1 / anything that matches names must use it, not its own copy.** L1's branch
+  carries `Core/FoldName.swift` (same rules + type-select's `Needle` / `hasFoldedPrefix`): when L1 merges, its `fold` becomes `NameFolding.fold`, the prefix
+  helpers move into a `NameFolding` extension and `FoldName.swift` / `FoldNameTests` go (keep their test cases).
+- **Back / navigate around a search (merge notes):** `navigate` keeps only the selected hits that sit directly in the folder before it ends a search (so a history
+  that remembers the selection — N1's `rememberLeaving` — never stores hits from deeper down), and `sessionSnapshot` saves a searching pane's folder, never the
+  search, with the same folder-only selection. **N1** (`go(to:)` replaces `goBack` / `goForward`): `goBack` must still close an open search first and stay put,
+  and `go(to:)` must end it (`search = nil`, folder-only selection) before it moves. **U1** (`PaneState.followMoves`): a renamed / moved searched folder keeps
+  the search (`SearchStore` follows `pane.path`); a pane that lands on the parent of its trashed folder should end it (`search = nil`).
 - **The walk** (`SearchEngine.run(SearchRequest) -> AsyncStream<SearchEvent>`, Core, `nonisolated`): `readdir` + `d_type` (no `stat` per file), level by level with
   6 workers, batches of ≤ 64 hits / 50 ms, cap `defaultMaxResults` = 5,000 (`summary.truncated`), packages are files (never entered), symlinks never followed,
   hidden items only when the pane shows hidden files (or the text starts with "."), `skipNames` (node_modules, .git, build, dist, .next, Pods, DerivedData) while
@@ -811,10 +818,23 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   ("12 results in Downloads + subfolders"), the capped note ("Showing the first 5,000 results…") and "Not finding it? Search This Mac" at the bottom. The scope bar
   (`SearchScopeBar`: scope segmented control, skip switch, "Indexed N subfolders") is the top of that view; **`SearchScopeBar.accessories`** (`[(PaneContext) -> NSView]`)
   is where S2 adds its filter controls.
+- **Results by folder** (the artboard's sidebar, Hap's E5.2): a `sidebarSections` contribution (`search.by-folder`, order 15) listing the top-level folders that
+  hold hits with their counts (`SearchOrdering.topFolders`); a click sets `SearchSession.folderFilter` (the pane's entries, the status bar and the count line —
+  "38 results in Projects + subfolders · 21 in api-server" — follow), the folder in use is the sidebar's current row with a ✕ (`search.by-folder.clear`). Two
+  additive sidebar seams came with it: `SidebarSectionContribution.hidesWhenEmpty` (header and all, while it has no rows; `isShown(in:)` says whether it is
+  there — code that maps sections to the outline's header rows, like `SidebarE2EDrag`, skips the ones that are not) and `SidebarItem.isCurrent` (the row
+  highlighted as current although it names no folder). Row ids `search.by-folder:<name>`.
+- **Live results:** this app's own file operations search again (`FileJournal.didRecord` → `generation`); another app's changes reach the results through
+  `SearchTreeWatcher` (one recursive FSEvents stream on the root while a walk scope is shown, folder-level events, 0.5 s): the hits that are gone leave the list
+  (`SearchSession.dropVanished`, one `lstat` per hit, off the main thread). New files from elsewhere are not added until the next search; This Mac is not watched.
+- **Keyboard:** ⌫ over the last letter ends the search but keeps the keyboard in the field (the list that comes back would take it), so typing goes on there.
+- **Narrow windows:** nothing in the results view may widen the window: the scope bar lets go of the folder count, the "Search in" label, S2's accessories and the
+  skip switch (stack visibility priorities 100–400, below the window's 500), the folder's name in the first segment is shortened in the middle, the count lines
+  truncate. The magnifier menu also holds the skip switch (`search.skip-heavy`), so it is a visible choice before anything is typed.
 - **This Mac** = `NSMetadataQuery` on `kMDItemFSName` (`SpotlightSearch`, names only, same `SearchEvent` stream, hits carry their absolute folder in
   `relativeFolder`). Under e2e `SE_SPOTLIGHT_ROOT` stands the index in (a walk of that folder); `AppEnvironment.spotlightRoot`.
 - **Test state** `features.search`: `active query scope defaultScope skipHeavy field placeholder fieldHasKeyboard sessions` and, while searching, `status stale root
-  count shown results folders truncated foldersScanned header sort`. Identifiers: `search.field` (the toolbar's text field), `search.scope` (segmented control),
+  count shown results folders truncated foldersScanned header folderFilter sort`. Identifiers: `search.field` (the toolbar's text field), `search.scope` (segmented control),
   `search.skip`, `search.indexed`, `search.summary`, `search.message`, `search.footer-note`, `search.search-mac`, `search-results` (the table), `status.search-hint`.
   **Gotchas for tests:** a table header ignores the click that would only make an inactive e2e window key (click a row first); the field's clear button reports a
   bogus frame (click at the field's right end); digit grouping follows the Mac's region (`5 000`), compare numbers without separators.

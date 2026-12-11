@@ -90,6 +90,8 @@ struct SearchTests {
             #expect(search["folders"].strings == ["", "web", "api-server/src", "api-server/src"])
             #expect(search["header"].string == "4 results in Projects + subfolders")
 
+            // the table draws its rows on the turn after the results arrive
+            try await app.waitForElement("the result rows") { $0.identifier == Self.row(fx, "Projects/api-server/src/authors.md") }
             let els = try await app.elements()
             #expect(els.text(identifier: "search.summary") == "4 results in Projects + subfolders")
             #expect(els.text(identifier: "status.item-count") == "4 items")
@@ -191,7 +193,15 @@ struct SearchTests {
             let els = try await app.elements()
             #expect(els.filter { $0.role == "AXColumnHeader" }.map(\.label) == ["Name", "Location", "Date Modified", "Kind", "Size"])
             #expect(els.cells(ofRow: Self.row(fx, "Elsewhere/auth-outside.txt")).contains { $0.hasSuffix("Elsewhere") && $0.contains("›") }, "the place, as a trail")
-            #expect(els.with(identifier: "search.skip")?.enabled == false, "Spotlight has no folders to skip")
+            // the skip switch applies to Spotlight's hits too: switched off, the folder inside node_modules is found as well
+            #expect(els.with(identifier: "search.skip")?.enabled == true)
+            try await app.click(identifier: "search.skip")
+            try await app.waitForSearch("this Mac, nothing skipped") {
+                $0["skipHeavy"].bool == false && $0["status"].string == "done" && $0["stale"].bool == false
+                    && $0["results"].strings.contains(fx.path("Projects/api-server/node_modules/auth-lib"))
+            }
+            try await app.click(identifier: "search.skip")
+            try await app.waitForSearch("this Mac, skipping again") { $0["skipHeavy"].bool == true && $0["status"].string == "done" && $0["count"].int == 5 }
 
             // the choice sticks while the text changes, and back to the first scope
             try await app.click(label: "Projects + subfolders", role: "AXRadioButton")
@@ -496,6 +506,92 @@ struct SearchTests {
     }
 
     // MARK: pictures
+
+    @Test("the sidebar's Results by folder counts the hits per folder; a click lists only that folder's, another click all of them")
+    func resultsByFolder() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path("Projects"), home: home.path) { app in
+            #expect(try await app.element(identifier: "sidebar.header:search.by-folder") == nil, "only while a search has hits in subfolders")
+            try await app.searchFor("auth")
+            try await app.waitForElement("the Results by folder section") { $0.identifier == "search.by-folder:api-server" }
+            let els = try await app.elements()
+            #expect(els.with(identifier: "sidebar.header:search.by-folder") != nil)
+            #expect(els.identifiers(withPrefix: "search.by-folder:") == ["search.by-folder:api-server", "search.by-folder:web"], "most hits first")
+
+            try await app.click(identifier: "search.by-folder:api-server")
+            try await app.waitForSearch("only api-server") { $0["folderFilter"].string == "api-server" && $0["shown"].int == 2 }
+            #expect(Self.results(try await app.search(), fx) == ["api-server/src/auth.ts", "api-server/src/authors.md"])
+            try await app.waitForText(identifier: "search.summary", equals: "4 results in Projects + subfolders · 2 in api-server")
+            try await app.waitForText(identifier: "status.item-count", equals: "2 items")
+            #expect(try await app.state().pane.path == fx.path("Projects"), "a filter, not a navigation")
+
+            // another folder switches; the ✕ on the folder in use lists them all again
+            try await app.click(identifier: "search.by-folder:web")
+            try await app.waitForSearch("only web") { $0["folderFilter"].string == "web" && $0["shown"].int == 1 }
+            try await app.click(identifier: "search.by-folder.clear")
+            try await app.waitForSearch("all of them again") { $0["folderFilter"].string == nil && $0["shown"].int == 4 }
+
+            try await app.key("escape")
+            try await app.waitUntil("the section goes with the search") { $0.feature("search")["active"].bool == false }
+            #expect(try await app.element(identifier: "sidebar.header:search.by-folder") == nil)
+        }
+    }
+
+    @Test("deleting the text letter by letter ends the search and leaves the keyboard in the field: the next letters search again")
+    func backspacingKeepsTheField() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path("Projects"), home: home.path) { app in
+            try await app.searchFor("au")
+            try await app.key("delete")
+            try await app.key("delete")
+            try await app.waitUntil("an empty field ends the search") { $0.feature("search")["active"].bool == false }
+            try await Task.sleep(for: .milliseconds(400))  // the folder's list is back (and would have taken the keyboard)
+            #expect(try await app.search()["fieldHasKeyboard"].bool == true, "the keyboard stays where the user is typing")
+            try await app.type("notes")
+            try await app.waitForSearch("typed on in the field") { $0["query"].string == "notes" && $0["status"].string == "done" && $0["stale"].bool == false }
+            #expect(Self.results(try await app.search(), fx) == ["notes.txt", "auth-notes.txt"])
+            #expect(try await app.state().pane.path == fx.path("Projects"), "the letters went to the field, not to the list's type-select")
+        }
+    }
+
+    @Test("a hit that another app deletes leaves the results")
+    func aHitDeletedElsewhereLeaves() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path("Projects"), home: home.path) { app in
+            try await app.searchFor("auth")
+            try FileManager.default.removeItem(atPath: fx.path("Projects/web/Auth.tsx"))  // not through the app: Terminal, Finder…
+            try await app.waitForSearch("the deleted hit left") { $0["count"].int == 3 && $0["shown"].int == 3 }
+            #expect(Self.results(try await app.search(), fx) == ["auth-notes.txt", "api-server/src/auth.ts", "api-server/src/authors.md"])
+            #expect(try await app.search()["header"].string == "3 results in Projects + subfolders")
+            try await app.waitForText(identifier: "status.item-count", equals: "3 items")
+        }
+    }
+
+    @Test("⌘F still finds the field when the window is so narrow that the search item folds into a button")
+    func findInANarrowWindow() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path("Projects"), home: home.path) { app in
+            let screen = try #require(try await app.state().screens.first)
+            _ = try await app.setFrame(CGRect(x: screen.minX + 60, y: screen.minY + 60, width: 640, height: 480))
+            try await app.waitUntil("the window is narrow") { ($0.windows.first?.frame.width ?? 0) <= 650 }
+            let folded = try await app.elements().first { $0.identifier == "search.field" && $0.role == "AXTextField" }
+            #expect(folded == nil || (folded?.frame.width ?? 0) < 120, "the field folded away: \(String(describing: folded?.frame))")
+
+            try await app.searchFor("auth")
+            #expect(Self.results(try await app.search(), fx) == Self.authHits)
+            #expect(try await app.search()["fieldHasKeyboard"].bool == true)
+            try await app.key("escape")
+            try await app.waitUntil("Esc ends it") { $0.feature("search")["active"].bool == false }
+        }
+    }
 
     @Test("screenshots: the results of a search, light and dark")
     func screenshots() async throws {

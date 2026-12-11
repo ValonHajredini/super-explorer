@@ -61,7 +61,13 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     /// Go to `url`. Navigating to the folder we are already in adds no history (but still applies `select`).
     /// `replace` rewrites the current history entry instead of adding one (a folder that moved, a redirect).
     public mutating func navigate(to url: URL, select: [URL] = [], replace: Bool = false) {
-        search = nil  // going anywhere (even to the folder we are in) ends a search
+        if search != nil {  // going anywhere (even to the folder we are in) ends a search
+            search = nil
+            // the hits selected all over the tree are not the folder's selection: anything that remembers it from here on (the
+            // history, N1) keeps only the ones directly in the folder
+            selection = selection.filter { $0.parentFolder == path }
+            if let a = anchor, !selection.contains(a) { anchor = selection.last }
+        }
         let target = url.fileNormalized
         if target != path {
             if replace {

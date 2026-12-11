@@ -26,6 +26,13 @@ final class SearchFeature: Feature {
         app.paneOverrides.add(
             PaneOverrideContribution(id: "search.results", order: 10, when: { $0.isSearching }, make: { SearchResultsViewController(context: $0) }))
 
+        // "Results by folder" (the artboard's sidebar, Hap's E5.2): the top-level folders that hold hits, with their counts; a click
+        // lists only that folder's hits, another click all of them again. There only while the active pane's search has such hits.
+        app.sidebarSections.add(
+            SidebarSectionContribution(
+                id: "search.by-folder", order: 15, title: String(localized: "Results by folder"),
+                content: .items { ctx in SearchFeature.resultsByFolder(ctx) }, hidesWhenEmpty: true))
+
         registerCommands(in: app)
 
         app.statusItems.add(
@@ -76,6 +83,32 @@ final class SearchFeature: Feature {
             ContextMenuContribution(
                 id: "search.ctx.reveal", order: 1, group: 5, title: { _ in String(localized: "Show in Enclosing Folder") },
                 when: canReveal, run: { SearchFeature.reveal($0) }))
+    }
+
+    /// The rows of "Results by folder" for the active pane (read in the sidebar's body: it follows the hits as they arrive).
+    static func resultsByFolder(_ ctx: WindowContext) -> [SidebarItem] {
+        let paneID = ctx.model.activePane.id
+        guard let session = ctx.search.session(for: paneID), session.scope != .mac, !session.isStale else { return [] }
+        let active = session.folderFilter
+        return SearchOrdering.topFolders(session.hits).map { group in
+            let isActive = group.name == active
+            // the folder in use is the sidebar's current row; its ✕ (or Esc, or another folder) lists all the hits again
+            var item = SidebarItem(
+                id: "search.by-folder:\(group.name)", title: group.name, symbol: "folder",
+                trailingText: group.count.formatted(), accessibilityID: "search.by-folder:\(group.name)",
+                activate: { ctx in
+                    guard let session = ctx.search.session(for: paneID) else { return }
+                    session.folderFilter = session.folderFilter == group.name ? nil : group.name
+                },
+                help: String(localized: "Show only the results in \(group.name)"),
+                accessory: isActive
+                    ? SidebarAccessory(
+                        symbol: "xmark.circle.fill", label: String(localized: "Show All Results"), identifier: "search.by-folder.clear",
+                        action: { ctx in ctx.search.session(for: paneID)?.folderFilter = nil })
+                    : nil)
+            item.isCurrent = isActive
+            return item
+        }
     }
 
     static func reveal(_ ctx: CommandContext) {
@@ -131,6 +164,38 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
             entry.identifier = NSUserInterfaceItemIdentifier("search.scope.\(scope.rawValue)")
             scopeMenu.addItem(entry)
         }
+        // the developer default (skip generated folders) is a visible choice before anything is typed, not only in the scope bar
+        scopeMenu.addItem(.separator())
+        let skip = NSMenuItem(title: String(localized: "Skip node_modules, .git, build"), action: #selector(toggleSkip(_:)), keyEquivalent: "")
+        skip.target = self
+        skip.tag = Self.skipTag
+        skip.identifier = NSUserInterfaceItemIdentifier("search.skip-heavy")
+        scopeMenu.addItem(skip)
+    }
+
+    /// The magnifier menu's "Skip node_modules, .git, build" item (the scope items are tagged with their index).
+    private static let skipTag = 1000
+
+    /// Ticks the scope the search has (and names the folder) and the skip switch. The template is set again when it changed: the
+    /// field draws its menu from a copy.
+    private func syncMenu(scope: SearchScope, rootName: String?) {
+        var changed = false
+        for entry in scopeMenu.items where !entry.isSeparatorItem {
+            if entry.tag == Self.skipTag {
+                let state: NSControl.StateValue = context.search.skipHeavyFolders ? .on : .off
+                if entry.state != state { entry.state = state; changed = true }
+                continue
+            }
+            guard SearchScope.allCases.indices.contains(entry.tag) else { continue }
+            let candidate = SearchScope.allCases[entry.tag]
+            let state: NSControl.StateValue = candidate == scope ? .on : .off
+            if entry.state != state { entry.state = state; changed = true }
+            if let rootName {
+                let title = candidate == .subfolders ? SearchLabels.subfoldersSegment(rootName: rootName) : candidate.menuTitle
+                if entry.title != title { entry.title = title; changed = true }
+            }
+        }
+        if changed, let field { field.searchMenuTemplate = scopeMenu }
     }
 
     /// The field's text, for the test state.
@@ -180,11 +245,7 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
             field.stringValue = wanted
         }
         // the scope menu ticks the scope the search has, and names the folder
-        for entry in scopeMenu.items {
-            let candidate = SearchScope.allCases[entry.tag]
-            entry.state = candidate == scope ? .on : .off
-            entry.title = candidate == .subfolders ? SearchLabels.subfoldersSegment(rootName: rootName) : candidate.menuTitle
-        }
+        syncMenu(scope: scope, rootName: rootName)
     }
 
     // MARK: field → model
@@ -195,7 +256,31 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
 
     private func textChanged() {
         guard let field else { return }
-        context.search.setQuery(field.stringValue, in: context.model.activePane.id)
+        let paneID = context.model.activePane.id
+        let wasSearching = context.model.pane(paneID)?.isSearching == true
+        context.search.setQuery(field.stringValue, in: paneID)
+        // Emptying the field (⌫ over the last letter) ends the search and the folder's list comes back — and a list takes the
+        // keyboard when it appears. The user is still typing here (Finder keeps the field), so the keyboard stays in the field.
+        if wasSearching, field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, field.currentEditor() != nil {
+            keepKeyboardInField()
+        }
+    }
+
+    /// Takes the keyboard back for the field while the pane swaps the results for its list (that takes a display pass or two).
+    private func keepKeyboardInField() {
+        Task { @MainActor [weak self] in
+            for _ in 0..<12 {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard let self, let field = self.field, let window = field.window else { return }
+                guard field.currentEditor() == nil else { continue }
+                // only from the list that just appeared: a click somewhere else meanwhile is the user's choice
+                guard window.firstResponder is NSTableView || window.firstResponder is NSCollectionView || window.firstResponder === window
+                else { return }
+                window.makeFirstResponder(field)
+                let end = (field.stringValue as NSString).length
+                field.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
+            }
+        }
     }
 
     @objc private func pickScope(_ sender: NSMenuItem) {
@@ -203,10 +288,16 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
         context.search.chooseScope(SearchScope.allCases[sender.tag], in: context.model.activePane.id)
     }
 
+    @objc private func toggleSkip(_ sender: NSMenuItem) { context.search.skipHeavyFolders.toggle() }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         let current = context.search.scope(for: context.model.activePane.id)
-        for entry in menu.items where SearchScope.allCases.indices.contains(entry.tag) {
-            entry.state = SearchScope.allCases[entry.tag] == current ? .on : .off
+        for entry in menu.items where !entry.isSeparatorItem {
+            if entry.tag == Self.skipTag {
+                entry.state = context.search.skipHeavyFolders ? .on : .off
+            } else if SearchScope.allCases.indices.contains(entry.tag) {
+                entry.state = SearchScope.allCases[entry.tag] == current ? .on : .off
+            }
         }
     }
 
@@ -336,6 +427,7 @@ enum SearchProbe {
             state["header"] = SearchLabels.header(
                 total: session.summary?.total ?? session.hits.count, truncated: session.summary?.truncated ?? false, rootName: session.rootName,
                 scope: session.scope)
+            state["folderFilter"] = session.folderFilter ?? NSNull()
             state["sort"] = session.sort.map { "\($0.column.rawValue) \($0.ascending ? "asc" : "desc")" } ?? "relevance"
         }
         return state

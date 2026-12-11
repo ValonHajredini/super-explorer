@@ -3,9 +3,20 @@ import Observation
 import SuperExplorerCore
 
 /// Puts the hits in the order they are drawn, off the main thread (5,000 Finder-order comparisons are too slow for it).
+/// With a `folder` ("Results by folder"), only the hits below that top-level folder.
 @concurrent
-func orderSearchHits(_ hits: [SearchHit], query: String, sort: SearchSort?) async -> [SearchHit] {
-    SearchOrdering.sorted(hits, query: query, sort: sort)
+func orderSearchHits(_ hits: [SearchHit], query: String, sort: SearchSort?, folder: String? = nil) async -> [SearchHit] {
+    let kept = folder.map { name in hits.filter { SearchOrdering.topFolder(of: $0) == name } } ?? hits
+    return SearchOrdering.sorted(kept, query: query, sort: sort)
+}
+
+/// The hits whose item is no longer on disk (deleted or moved away by another app), off the main thread: one `lstat` each.
+@concurrent
+func vanishedSearchHits(_ hits: [SearchHit]) async -> Set<URL> {
+    var gone: Set<URL> = []
+    var st = stat()
+    for hit in hits where lstat(hit.entry.url.path, &st) != 0 && errno == ENOENT { gone.insert(hit.entry.url) }
+    return gone
 }
 
 /// One pane's open search: what it looks for, what the walk has found so far and in which order it is drawn. `SearchStore` owns
@@ -20,8 +31,8 @@ final class SearchSession {
     }
 
     let paneID: PaneID
-    /// The folder the search started in (the pane's folder: leaving it ends the search).
-    let root: URL
+    /// The folder searched: the pane's folder (navigating away ends the search; a renamed folder is followed — `SearchStore`).
+    var root: URL
     /// What the pane asked for (`PaneState.search`).
     var spec: SearchSpec
     private(set) var status: Status = .waiting
@@ -34,6 +45,10 @@ final class SearchSession {
     var sort: SearchSort? {
         didSet { if sort != oldValue { scheduleOrdering() } }
     }
+    /// "Results by folder" (the sidebar, Hap's E5.2): only the hits below this top-level folder are drawn; `nil` = all of them.
+    var folderFilter: String? {
+        didSet { if folderFilter != oldValue { scheduleOrdering() } }
+    }
     /// The query's results are still those of the PREVIOUS query: the first batch of the new walk replaces them (no empty flash
     /// between two keystrokes).
     private(set) var isStale = false
@@ -44,6 +59,10 @@ final class SearchSession {
     private(set) var replacedCount = 0
 
     @ObservationIgnored var task: Task<Void, Never>?
+    /// Watches the searched tree while the results are shown (not for This Mac): hits deleted by another app leave the list.
+    @ObservationIgnored var watcher: SearchTreeWatcher? {
+        didSet { if oldValue !== watcher { oldValue?.stop() } }
+    }
     @ObservationIgnored var runKey: SearchRunKey?
     @ObservationIgnored private var orderingTask: Task<Void, Never>?
     @ObservationIgnored private var dirty = false
@@ -93,6 +112,24 @@ final class SearchSession {
         }
         self.summary = summary
         status = .done
+        clearFolderFilterIfEmpty()
+        scheduleOrdering()
+    }
+
+    /// A "Results by folder" filter whose folder holds no hit any more (a new query, a deleted file) shows them all again.
+    private func clearFolderFilterIfEmpty() {
+        if let folder = folderFilter, !hits.contains(where: { SearchOrdering.topFolder(of: $0) == folder }) { folderFilter = nil }
+    }
+
+    /// Something changed on disk below the root (another app deleted or moved files): the hits that are gone leave the list.
+    /// (New files are not added — the next keystroke or a file operation of this app searches again.)
+    func dropVanished() async {
+        guard !hits.isEmpty else { return }
+        let gone = await vanishedSearchHits(hits)
+        guard !gone.isEmpty else { return }
+        hits.removeAll { gone.contains($0.entry.url) }
+        if var summary { summary.total = max(0, summary.total - gone.count); self.summary = summary }
+        if status == .done { clearFolderFilterIfEmpty() }
         scheduleOrdering()
     }
 
@@ -116,8 +153,8 @@ final class SearchSession {
                 self.dirty = false
                 let replacing = self.replaceNextOrdering
                 self.replaceNextOrdering = false
-                let snapshot = self.hits, query = self.query, sort = self.sort
-                let sorted = await orderSearchHits(snapshot, query: query, sort: sort)
+                let snapshot = self.hits, query = self.query, sort = self.sort, folder = self.folderFilter
+                let sorted = await orderSearchHits(snapshot, query: query, sort: sort, folder: folder)
                 guard !Task.isCancelled else { break }
                 self.ordered = sorted
                 if replacing { self.replacedCount += 1 }

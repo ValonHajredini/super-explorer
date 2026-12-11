@@ -470,6 +470,11 @@ public enum SearchLabels {
         }
     }
 
+    /// The count line while "Results by folder" narrows the list: "38 results in Projects + subfolders · 21 in api-server".
+    public static func filtered(header: String, shown: Int, folder: String, locale: Locale = .current) -> String {
+        String(localized: "\(header) · \(shown.formatted(.number.locale(locale))) in \(folder)")
+    }
+
     /// The search field's placeholder: "Search in Downloads + subfolders".
     public static func placeholder(rootName: String, scope: SearchScope) -> String {
         switch scope {

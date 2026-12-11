@@ -65,9 +65,17 @@ final class SearchScopeBar: NSView {
         row.alignment = .centerY
         row.edgeInsets = NSEdgeInsets(top: 5, left: 16, bottom: 5, right: 16)
         row.setViews([label, scopes, skip], in: .leading)
-        for make in Self.accessories { row.addArrangedSubview(make(context)) }
+        let extras = Self.accessories.map { $0(context) }
+        for view in extras { row.addArrangedSubview(view) }
         row.addArrangedSubview(spacer)
         row.addArrangedSubview(indexed)
+        // A narrow window keeps its width: the strip lets go of what matters least first (the count of folders, the skip switch,
+        // the "Search in" label) instead of pushing the window wider. Below the window's own hold (500), so it never wins against it.
+        row.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: 100), for: indexed)
+        row.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: 200), for: label)
+        for view in extras { row.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: 300), for: view) }
+        row.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: 400), for: skip)
+        row.setClippingResistancePriority(.defaultLow, for: .horizontal)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
 
@@ -106,11 +114,13 @@ final class SearchScopeBar: NSView {
         guard let spec = pane.search else { return }
 
         rootName = PathUtil.folderTitle(pane.path, rootName: String(localized: "Macintosh HD"))
-        scopes.setLabel(SearchLabels.subfoldersSegment(rootName: rootName), forSegment: 0)
+        // a long folder name is shortened in the middle (the tooltip has it whole): the segment must not push the window wider
+        let shortName = rootName.count > 22 ? String(rootName.prefix(12)) + "…" + String(rootName.suffix(8)) : rootName
+        scopes.setLabel(SearchLabels.subfoldersSegment(rootName: shortName), forSegment: 0)
+        scopes.setToolTip(SearchLabels.subfoldersSegment(rootName: rootName), forSegment: 0)
         scopes.selectedSegment = SearchScope.allCases.firstIndex(of: spec.scope) ?? 0
         let wantSkip: NSControl.StateValue = store.skipHeavyFolders ? .on : .off
         if skip.state != wantSkip { skip.state = wantSkip }
-        skip.isEnabled = spec.scope != .mac
 
         if let session = store.session(for: context.paneID), let summary = session.summary, spec.scope == .subfolders {
             indexed.stringValue = SearchLabels.indexed(foldersScanned: summary.foldersScanned)
