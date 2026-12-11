@@ -617,7 +617,7 @@ struct SearchTests {
                 }
                 let note = await app.lastScreenshotNote ?? ""
                 #expect(
-                    method == .compositor || ProcessInfo.processInfo.environment["SE_ALLOW_FLAT_SCREENSHOTS"] == "1",
+                    method == .compositor || Display.flatScreenshotsAllowed,
                     "the screenshot has no Liquid Glass in it: \(note)")
             }
         }
