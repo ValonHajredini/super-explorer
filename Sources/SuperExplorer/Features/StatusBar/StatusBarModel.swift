@@ -52,6 +52,10 @@ final class StatusBarModel {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var sizeTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
+    /// The selection `selectionSummary` was added up for. The bar never shows one selection's size next to another's count:
+    /// a new selection that goes to the background blanks the size at once (the same selection re-summed after its files
+    /// changed keeps the old total until the new one is in — it was right a moment ago).
+    @ObservationIgnored private(set) var summarizedSelection: [URL] = []
     @ObservationIgnored private var lastVolumeFolder: URL?
     @ObservationIgnored private var refreshingVolume = false
     @ObservationIgnored private var refreshVolumeAgain = false
@@ -63,6 +67,9 @@ final class StatusBarModel {
         self.context = context
     }
 
+    /// Is the model following its window right now (the test state shows it: a hidden bar follows nothing).
+    var isFollowing: Bool { loop != nil }
+
     /// Start following the window (idempotent). Called when the layout appears.
     func start() {
         guard loop == nil else { return }
@@ -71,7 +78,7 @@ final class StatusBarModel {
         let center = NotificationCenter.default
         observers.append(
             center.addObserver(forName: FileJournal.didRecord, object: AppServices.shared.journal, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.refreshVolume() }
+                Task { @MainActor in self?.refreshVolumeIfOnScreen() }
             })
         observers.append(
             center.addObserver(forName: StatusBarSeams.folderSizesDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -83,6 +90,29 @@ final class StatusBarModel {
                     Task { @MainActor in self?.refreshVolume() }
                 })
         }
+    }
+
+    /// Stop following the window (the bar was hidden, or its window closed): no loop, no observers, no sum under way.
+    /// `start()` picks everything up again.
+    func stop() {
+        loop?.cancel()
+        loop = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        sizeTask?.cancel()
+        sizeTask = nil
+        generation += 1
+        isSizing = false
+        // the next start reads the volume again, whatever folder it finds
+        lastVolumeFolder = nil
+    }
+
+    /// After a file operation: only a window that is on screen reads the free space again. The numbers are `VolumesStore`'s,
+    /// shared by every window, so twenty background tabs need not ask twenty times — a tab that comes forward becomes key
+    /// and asks then.
+    private func refreshVolumeIfOnScreen() {
+        guard context?.window?.isVisible == true else { return }
+        refreshVolume()
     }
 
     // MARK: following the pane
@@ -111,6 +141,7 @@ final class StatusBarModel {
         let mine = generation
         guard !selection.isEmpty else {
             selectionSummary = nil
+            summarizedSelection = []
             isSizing = false
             requestedMeasurement = []
             return
@@ -119,6 +150,7 @@ final class StatusBarModel {
         if max(selection.count, entries.count) <= Self.inlineLimit {
             let summary = SelectionSize.summarize(selection: selection, entries: entries, folderSize: { source?.measuredSize(of: $0) })
             selectionSummary = summary
+            summarizedSelection = selection
             isSizing = false
             if let summary { ask(source, toMeasure: summary) }
             return
@@ -126,14 +158,19 @@ final class StatusBarModel {
 
         backgroundSums += 1
         isSizing = true
+        // what is shown belongs to another selection: leave the size out now, not after the debounce — holding ⇧↓ in a huge
+        // folder would otherwise show the old total next to every new count. (`==` on an untouched array is a pointer check.)
+        if selection != summarizedSelection {
+            selectionSummary = nil
+            summarizedSelection = []
+        }
         sizeTask = Task { [weak self] in
             try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled, let self, mine == self.generation else { return }
-            // whatever was shown belongs to the old selection
-            self.selectionSummary = nil
             let summary = await Self.summarize(selection: selection, entries: entries, source: source)
             guard !Task.isCancelled, mine == self.generation, let summary else { return }
             self.selectionSummary = summary
+            self.summarizedSelection = selection
             self.isSizing = false
             self.ask(source, toMeasure: summary)
         }
@@ -176,12 +213,12 @@ final class StatusBarModel {
 
     // MARK: what the items show
 
-    /// Does the pane list a folder's files? Not while something else draws the pane (search results count themselves) and
-    /// not for a view that lists no files (a terminal).
+    /// Does the pane list files the bar can count? Not for a view that lists no files (a terminal). A pane whose view is replaced
+    /// still counts: what replaces it puts its own entries into the pane's `PaneEntries` (S1's search results, T1's tagged
+    /// files), so "4 items", "1 selected (3.2 GB)" and the selected result's path are about what the user sees.
     func listsFolder(_ pane: PaneState) -> Bool {
         guard let registry = context?.registry else { return true }
-        if registry.view(for: pane.viewMode)?.isHidden == true { return false }
-        return !registry.paneOverrides.items.contains { $0.when(pane) }
+        return registry.view(for: pane.viewMode)?.isHidden != true
     }
 
     /// The path crumbs show for exactly one selected item (Hap): the URL of that item.

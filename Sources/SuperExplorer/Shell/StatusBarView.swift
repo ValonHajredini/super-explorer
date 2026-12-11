@@ -7,13 +7,17 @@ struct StatusBarView: View {
     let context: WindowContext
 
     var body: some View {
-        StatusBarLayout(context: context)
+        Group {
+            // View ▸ Hide Status Bar: a hidden bar builds nothing (and its model stops following the pane)
+            if !StatusBarVisibility.shared.isHidden { StatusBarLayout(context: context) }
+        }
         .font(.subheadline)
         .foregroundStyle(.secondary)
         .lineLimit(1)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: Metrics.statusBarHeight, maxHeight: Metrics.statusBarHeight)
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(String(localized: "Status bar"))
         .accessibilityIdentifier("statusbar")
     }
 }

@@ -56,6 +56,7 @@ private struct StatusCrumbsRow: View {
         .coordinateSpace(name: Self.space)
         .background(alignment: .leading) { measuringCopy }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(String(localized: "Path of the selected item"))
         .accessibilityIdentifier("status.crumbs")
     }
 
@@ -96,7 +97,8 @@ private struct StatusCrumbsRow: View {
 
     private func folderItem(_ index: Int, measuring: Bool) -> some View {
         HStack(spacing: 0) {
-            Button { open(index) } label: { Text(folders[index].label).font(.subheadline) }
+            // Finder's path bar: the folder's own icon, then its name
+            Button { open(index) } label: { Self.crumbLabel(folders[index].label, path: folders[index].url.path) }
                 .buttonStyle(.accessoryBar)
                 .lineLimit(1)
                 .help(folders[index].url.path)
@@ -107,13 +109,29 @@ private struct StatusCrumbsRow: View {
     }
 
     private var nameItem: some View {
-        Text(target.lastPathComponent)
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .padding(.horizontal, 6)
+        Label {
+            Text(target.lastPathComponent)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } icon: {
+            Self.icon(target.path)
+        }
+        .labelStyle(.titleAndIcon)
+        .padding(.horizontal, 6)
             .help(target.path)
             .accessibilityIdentifier("status.crumbs.name")
+    }
+
+    /// The icon Finder shows for this folder or file (the disk for the volume, a package's own icon), at the size of the bar's text.
+    private static func icon(_ path: String) -> some View {
+        Image(nsImage: AppServices.shared.icons.pathIcon(path, size: 14)).accessibilityHidden(true)
+    }
+
+    private static func crumbLabel(_ title: String, path: String) -> some View {
+        Label { Text(title) } icon: { icon(path) }
+            .labelStyle(.titleAndIcon)
+            .font(.subheadline)
     }
 
     private var separator: some View {
@@ -128,7 +146,7 @@ private struct StatusCrumbsRow: View {
         HStack(spacing: 0) {
             Menu {
                 ForEach(Array(folders[0..<hidden].enumerated().reversed()), id: \.element.url) { index, crumb in
-                    Button { open(index) } label: { Label(crumb.label, systemImage: "folder") }
+                    Button { open(index) } label: { Self.crumbLabel(crumb.label, path: crumb.url.path) }
                 }
             } label: {
                 Text("…").font(.subheadline)

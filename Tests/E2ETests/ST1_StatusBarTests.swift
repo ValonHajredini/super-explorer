@@ -145,6 +145,27 @@ struct ST1_StatusBarTests {
         return (group.frame.minX + f[0] + f[2] / 2, group.frame.minY + f[1] + f[3] / 2)
     }
 
+    /// `docs/screenshots/<name>.png`, as the compositor draws the window (Liquid Glass, the sidebar's material, the toolbar's
+    /// symbols). The in-process fallback is flat — an empty white sidebar, blank toolbar glyphs — and must never be what the
+    /// story is judged by: a capture that fell back is taken again, and a third fallback fails the test.
+    static func shot(_ app: SuperExplorerApp, _ name: String) async throws {
+        for attempt in 1...3 {
+            try await app.screenshot(name)
+            if await app.lastScreenshotMethod == .compositor || ProcessInfo.processInfo.environment["SE_ALLOW_FLAT_SCREENSHOTS"] == "1" { return }
+            if attempt < 3 { try await Task.sleep(for: .milliseconds(500)) }
+        }
+        Issue.record("\(name): the compositor could not capture the window (\(await app.lastScreenshotNote ?? "no reason given")); the file is the flat fallback")
+    }
+
+    /// Every state answer while a selection changes: the size the bar draws belongs to the selection it draws — never the old
+    /// total next to the new count (a big folder sums in the background, 40 ms after the last change).
+    static func expectSizeBelongsToSelection(_ app: SuperExplorerApp, _ moment: String) async throws {
+        let selection = try await status(app)["selection"]
+        if let text = selection["text"].string, !text.isEmpty {
+            #expect(selection["current"].bool == true, "\(moment): the bar draws \(text) for another selection than the one it counts")
+        }
+    }
+
     // MARK: the bar reads like the artboards
 
     @Test("7 items · 1 selected (3.2 GB) · the selection's path · Macintosh HD · 412 GB of 994 GB free")
@@ -193,11 +214,19 @@ struct ST1_StatusBarTests {
             try await Self.expectText(app, "status.selection", "7 selected")
             try await Self.expectSize(app, "3.2", "GB")
 
-            // the picture the story is judged by: one file selected, a window with room for the whole path
+            // the pictures the story is judged by: a wide window with nothing selected ("7 items" · the disk), then one file
+            // selected in a window with room for the whole path
+            try await Self.resize(app, to: 1400)
+            let list = try #require(try await app.element(identifier: "list"))
+            try await app.click(x: list.frame.midX, y: list.frame.maxY - 40)
+            try await app.waitUntil("nothing selected") { $0.pane.selection.isEmpty }
+            try await Self.expectGone(app, "status.crumbs")
+            try await Self.shot(app, "ST1-status-bar-wide")
             try await Self.resize(app, to: 1200)
             try await Self.select(app, fx, ["movie.mov"])
             try await Self.expectSize(app, "3.2", "GB")
-            try await app.screenshot("ST1-status-bar")
+            try await Self.expectText(app, "status.crumbs.name", "movie.mov")
+            try await Self.shot(app, "ST1-status-bar")
         }
     }
 
@@ -209,7 +238,8 @@ struct ST1_StatusBarTests {
             try await Self.resize(app, to: 1200)
             try await Self.select(app, fx, ["movie.mov"])
             try await Self.expectSize(app, "3.2", "GB")
-            try await app.screenshot("ST1-status-bar-dark")
+            try await Self.expectText(app, "status.crumbs.name", "movie.mov")
+            try await Self.shot(app, "ST1-status-bar-dark")
         }
     }
 
@@ -222,6 +252,18 @@ struct ST1_StatusBarTests {
             try await Self.expectText(app, "status.crumbs.name", "report.pdf")
             let els = try await app.elements()
             let bar = try #require(els.with(identifier: "statusbar"))
+            // every region says what it is (VoiceOver: "Status bar, group" → "Items and selection, group" …)
+            #expect(bar.label == "Status bar" && bar.role == "AXGroup")
+            #expect(els.with(identifier: "status.left")?.label == "Items and selection")
+            #expect(els.with(identifier: "status.crumbs")?.label == "Path of the selected item")
+            #expect(els.with(identifier: "status.right")?.label == "Disk space")
+            for id in ["status.left", "status.crumbs", "status.right"] {
+                let region = try #require(els.with(identifier: id))
+                #expect(region.role == "AXGroup" && region.frame.width > 0 && bar.frame.insetBy(dx: -1, dy: -1).contains(region.frame), "\(id): \(region)")
+            }
+            // a crumb is a button with a name and a place, the "…" a menu button
+            let crumb = try #require(els.with(identifier: "status.crumb:\(fx.path)"))
+            #expect(crumb.role == "AXButton" && crumb.label == (fx.path as NSString).lastPathComponent && crumb.frame.width > 10, "\(crumb)")
             let children = els.subtree(of: "statusbar").map(\.identifier)
             #expect(["status.left", "status.crumbs", "status.right"].allSatisfy(children.contains), "regions: \(children)")
             #expect(els.subtree(of: "status.left").map(\.identifier).contains("status.item-count"))
@@ -233,6 +275,108 @@ struct ST1_StatusBarTests {
             #expect(try await app.element(identifier: "status.crumb:\(fx.path)") != nil)
             try await app.press(identifier: "status.crumb:\(fx.path)")
             try await app.waitUntil("the press opened the folder") { $0.pane.path == fx.path && $0.pane.selectedNames == ["report.pdf"] }
+        }
+    }
+
+    // MARK: live, per window, hidden
+
+    @Test("a selected file that grows on disk: the size follows by itself")
+    func aSelectedFileGrows() async throws {
+        let fx = try Self.makeFixture()
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.select(app, fx, ["notes.md", "report.pdf"])
+            try await Self.expectSize(app, "186", "KB")
+            try fx.create("notes.md", .sized(5_000_000))  // another program writes 5 MB into it
+            try await Self.expectSize(app, "5.2", "MB")
+            try fx.remove("report.pdf")  // …and one of the two goes away: it leaves the selection and the sum
+            try await Self.expectText(app, "status.selection", "1 selected")
+            try await Self.expectSize(app, "5", "MB")
+            try await Self.expectText(app, "status.item-count", "6 items")
+        }
+    }
+
+    @Test("two windows and a tab: each bar tells about its own window, and a tab that comes back is up to date")
+    func eachWindowHasItsOwnBar() async throws {
+        let fx = try Self.makeFixture()
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.select(app, fx, ["movie.mov"])
+            try await Self.expectSize(app, "3.2", "GB")
+            #expect(try await app.key("cmd+n") == "menu")
+            try await app.waitUntil("a second window") { $0.windows.count == 2 && $0.windows[1].isFocused }
+            try await app.doubleClick(identifier: Self.row(fx, "Alpha"))
+            try await app.waitUntil("window 1 is in Alpha") { $0.windows[1].activeTab?.activePane?.path == fx.path("Alpha") }
+            try await app.click(identifier: Self.row(fx, "Alpha/inner.txt"))
+            try await app.waitForElement("window 1 says inner.txt") { $0.identifier == "status.crumbs.name" && $0.text == "inner.txt" }
+
+            let front = try await app.elements(window: 1)
+            #expect(front.text(identifier: "status.item-count") == "1 item")
+            #expect(front.text(identifier: "status.selection-size") == "6 bytes")
+            // the window behind still tells about ITS folder and ITS selection
+            let back = try await app.elements(window: 0)
+            #expect(back.text(identifier: "status.item-count") == "7 items")
+            #expect(back.text(identifier: "status.selection") == "1 selected")
+            #expect(Self.matches(back.text(identifier: "status.selection-size"), "^3[.,]2 GB$"))
+            #expect(back.text(identifier: "status.crumbs.name") == "movie.mov")
+
+            // a tab that was in the background follows its pane again the moment it shows
+            try await app.key("cmd+t")
+            try await app.waitUntil("a second tab in window 1") { $0.focusedWindow?.tabs.count == 2 && $0.focusedWindow?.activeTab?.index == 1 }
+            try await app.key("cmd+shift+[")
+            try await app.waitUntil("the first tab shows again") { $0.focusedWindow?.activeTab?.index == 0 && $0.pane.path == fx.path("Alpha") }
+            try await app.key("cmd+up")
+            try await app.waitUntil("up, Alpha selected") { $0.pane.path == fx.path && $0.pane.selectedNames == ["Alpha"] }
+            try await Self.expectText(app, "status.item-count", "7 items")
+            try await Self.expectText(app, "status.crumbs.name", "Alpha")
+            try await Self.select(app, fx, ["notes.md"])
+            try await Self.expectSize(app, "2", "KB")
+        }
+    }
+
+    @Test("View ▸ Hide Status Bar (⌘/): the bar goes, the list takes its room, nothing follows the pane; ⌘/ brings it back; remembered")
+    func hideAndShow() async throws {
+        let fx = try Self.makeFixture()
+        let userData = try Fixture.make([:], prefix: "se-fixture-userdata")
+        defer { fx.delete(); userData.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            try await Self.select(app, fx, ["report.pdf"])
+            try await Self.expectSize(app, "184", "KB")
+            let state = try await app.state()
+            #expect(state.menu("View")?.item("Hide Status Bar")?.key == "cmd+/", "Finder's shortcut")
+            let listBefore = try #require(try await app.element(identifier: "list")).frame
+
+            #expect(try await app.menu(["View", "Hide Status Bar"]).performed)
+            try await Self.expectGone(app, "status.item-count")
+            try await app.waitUntil("the bar follows nothing while hidden") {
+                $0.feature("status-bar")["hidden"].bool == true && $0.feature("status-bar")["following"].bool == false
+            }
+            let els = try await app.elements()
+            #expect(els.identifiers(withPrefix: "status.").isEmpty, "nothing of the bar is left for a screen reader: \(els.identifiers(withPrefix: "status."))")
+            #expect(try await app.menu(["View", "Show Status Bar"], perform: false).found, "the line now reads Show Status Bar")
+            // a selection change while hidden: no sum is made, no free space read
+            let refreshes = try await Self.status(app)["volumeRefreshes"].int ?? 0
+            try await Self.select(app, fx, ["movie.mov"])
+            #expect(try await Self.status(app)["selection"]["fileBytes"].int == 184_000, "nothing was added up while the bar was hidden")
+            #expect(try await Self.status(app)["volumeRefreshes"].int == refreshes)
+            let listHidden = try #require(try await app.element(identifier: "list")).frame
+            #expect(listHidden.height >= listBefore.height, "the list never loses room to a hidden bar: \(listBefore) → \(listHidden)")
+            try await Self.shot(app, "ST1-status-bar-hidden")
+
+            #expect(try await app.key("cmd+/") == "menu")
+            try await Self.expectText(app, "status.item-count", "7 items")
+            try await Self.expectSize(app, "3.2", "GB")  // back, and up to date with the selection made meanwhile
+            #expect(try await Self.status(app)["following"].bool == true)
+            try await app.key("cmd+/")
+            try await Self.expectGone(app, "status.item-count")
+        }
+        // the choice is remembered, as Finder's is
+        try? FileManager.default.removeItem(atPath: userData.path("settings/session.json"))
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            try await app.waitUntil("still hidden after a relaunch") { $0.feature("status-bar")["hidden"].bool == true }
+            #expect(try await app.element(identifier: "status.item-count") == nil)
+            try await app.key("cmd+/")
+            try await Self.expectText(app, "status.item-count", "7 items")
         }
     }
 
@@ -332,7 +476,7 @@ struct ST1_StatusBarTests {
             #expect(seen.last?.wording.left == "short" && seen.last?.wording.right != "full", "the narrowest window uses the short wordings: \(seen)")
             #expect(try await app.element(identifier: "status.crumbs.collapsed") != nil, "at 640 the front of the path is behind a '…'")
 
-            try await app.screenshot("ST1-status-bar-narrow")
+            try await Self.shot(app, "ST1-status-bar-narrow")
         }
     }
 
@@ -394,7 +538,7 @@ struct ST1_StatusBarTests {
                 for box in boxes { #expect(box.frame.maxX <= slider.maxX + 1, "\(width): \(box.name) is right of the slider") }
             }
             try await Self.resize(app, to: 1200)
-            try await app.screenshot("ST1-status-bar-icons")
+            try await Self.shot(app, "ST1-status-bar-icons")
         }
     }
 
@@ -477,6 +621,25 @@ struct ST1_StatusBarTests {
         return fx
     }
 
+    @Test("FS1 with a big selection: the folders are looked up off the main thread, and nothing trips")
+    func folderSizesAreReadInTheBackground() async throws {
+        let fx = try Self.makeBigFolder(count: 6_000)
+        defer { fx.delete() }
+        try fx.mkdir("aaa-folder")
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.waitForElement(timeout: 60, "6,001 items") { $0.identifier == "status.item-count" && $0.text.filter(\.isNumber) == "6001" }
+            #expect(try await app.command("status.e2e.fs1-install"))
+            try await app.click(identifier: "entry:\(fx.path("aaa-folder"))")
+            try await app.key("cmd+a")
+            // 600 files of 10 bytes; the folder is not measured yet, so FS1 is asked — from the background sum
+            try await Self.expectSize(app, "6", "KB")
+            try await app.waitUntil("FS1 was asked about the folder") { $0.feature("status-bar")["fs1Requests"].strings == [fx.path("aaa-folder")] }
+            #expect(try await Self.status(app)["backgroundSums"].int ?? 0 >= 1, "6,001 selected items are summed off the main thread")
+            #expect(try await app.command("status.e2e.fs1-answer"))
+            try await Self.expectSize(app, "2", "MB")  // 2 MB for the folder + 6 KB: `measuredSize` answered on a background thread
+        }
+    }
+
     @Test("⌘A on 100,000 items: the count is at once, the size comes from a background sum and the window never stalls")
     func aHundredThousandItems() async throws {
         let count = 100_000
@@ -494,6 +657,7 @@ struct ST1_StatusBarTests {
             let deadline = Date().addingTimeInterval(60)
             var sized = false
             while !sized, Date() < deadline {
+                try await Self.expectSizeBelongsToSelection(app, "⌘A on 100,000")
                 let start = Date()
                 _ = try await app.tokens()  // the cheapest question the main thread can answer: its round trip is how long it was busy
                 slowest = max(slowest, Date().timeIntervalSince(start))
@@ -511,9 +675,19 @@ struct ST1_StatusBarTests {
             print("ST1 big selection: \(polls) polls, slowest \(slowest) s")
             #expect(slowest < 2.0, "the window stalled for \(slowest) s while selecting 100,000 items")
 
-            // one item again: the sum shrinks back, the count follows
-            try await app.click(identifier: "entry:\(fx.path("file-000000.dat"))")
+            // one item again: the sum shrinks back, the count follows — and the 100 KB of the old selection is never drawn
+            // next to "1 selected" while the new sum waits for its turn
+            try await app.click(identifier: "entry:\(fx.path("file-000010.dat"))")
+            let oneDeadline = Date().addingTimeInterval(20)
+            while try await Self.drawnSize(app) != "(10 bytes)", Date() < oneDeadline {
+                try await Self.expectSizeBelongsToSelection(app, "one item after 100,000")
+            }
             try await Self.expectText(app, "status.selection", "1 selected")
+            try await Self.expectSizeText(app, "(10 bytes)", spoken: "10 bytes")
+            // another single file: the same count, the same size even — and still the size must be THIS file's
+            try await app.click(identifier: "entry:\(fx.path("file-000000.dat"))")
+            try await Self.expectSizeBelongsToSelection(app, "another single item")
+            try await app.waitUntil("file-000000 is selected") { $0.pane.selectedNames == ["file-000000.dat"] }
             try await Self.expectSizeText(app, "(10 bytes)", spoken: "10 bytes")
         }
     }

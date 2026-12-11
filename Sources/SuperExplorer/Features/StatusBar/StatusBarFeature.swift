@@ -18,6 +18,13 @@ final class StatusBarFeature: Feature {
         app.statusItems.add(
             StatusItemContribution(id: "status.volume", order: 1, region: .right) { ctx in AnyView(StatusVolumeView(context: ctx)) })
 
+        // Finder's View ▸ Hide Status Bar / Show Status Bar, with Finder's shortcut
+        app.commands.add(
+            Command(
+                id: "view.toggle-status-bar", title: String(localized: "Hide Status Bar"), keys: KeyChord("cmd+/"), menu: .view(40, order: 10),
+                menuTitle: { _ in StatusBarVisibility.shared.isHidden ? String(localized: "Show Status Bar") : String(localized: "Hide Status Bar") },
+                run: { _ in StatusBarVisibility.shared.toggle() }))
+
         app.testState.add(TestStateContribution(id: "status-bar") { StatusBarProbe.snapshot() })
         StatusBarProbe.registerE2ECommands(in: app)
     }

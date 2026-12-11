@@ -6,7 +6,8 @@ import SuperExplorerCore
 /// What the driver's `state` says about the status bar (`features.status-bar`) and the e2e-only commands that size the window.
 enum StatusBarProbe {
     static func snapshot() -> [String: Any] {
-        guard let context = AppServices.shared.windows.focused?.context, let model = StatusBarModel.existing(for: context) else { return [:] }
+        let hidden = StatusBarVisibility.shared.isHidden
+        guard let context = AppServices.shared.windows.focused?.context, let model = StatusBarModel.existing(for: context) else { return ["hidden": hidden] }
         let pane = context.model.activePane
         let report = model.layoutReport
         var out: [String: Any] = [
@@ -14,6 +15,8 @@ enum StatusBarProbe {
             "barWidth": Double(report.barWidth),
             "centerUsed": report.centerUsed,
             "listsFolder": model.listsFolder(pane),
+            "hidden": hidden,
+            "following": model.isFollowing,
             "sizing": model.isSizing,
             "backgroundSums": model.backgroundSums,
             "volumeRefreshes": model.volumeRefreshes,
@@ -33,6 +36,8 @@ enum StatusBarProbe {
                 "files": s.files, "folders": s.folders, "fileBytes": s.fileBytes, "folderBytes": s.folderBytes,
                 "unmeasuredFolders": s.unmeasuredFolders, "unlisted": s.unlisted,
                 "text": StatusText.selectionSize(s) ?? "",
+                // the size drawn belongs to the selection drawn (never one selection's total next to another's count)
+                "current": model.summarizedSelection == pane.selection,
             ] as [String: Any]
         }
         if let volume = VolumesStore.shared.volume(for: pane.path) {

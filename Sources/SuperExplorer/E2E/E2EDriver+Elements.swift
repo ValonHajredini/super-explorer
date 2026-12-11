@@ -167,7 +167,10 @@ struct AXReader {
 
     private var isOpaqueNode: Bool {
         guard typed == nil, let object = node as? NSObject else { return false }
-        return LegacyAX.attributeNames(of: object).isEmpty
+        // a SwiftUI Button's node lists one stray legacy attribute (`AXAttributedDescription`) yet answers role, frame and the rest only
+        // through its getters: it is still an opaque node
+        let names = Set(LegacyAX.attributeNames(of: object).map(\.rawValue))
+        return names.isSubset(of: ["AXAttributedDescription"])
     }
 
     func role() -> String {

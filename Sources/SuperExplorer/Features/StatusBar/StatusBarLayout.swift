@@ -35,6 +35,7 @@ struct StatusBarLayout: View {
             leftRegion(left, wording)
                 .layoutPriority(2)
                 .accessibilityElement(children: .contain)
+                .accessibilityLabel(String(localized: "Items and selection"))
                 .accessibilityIdentifier("status.left")
             Color.clear
                 .frame(maxWidth: .infinity, minHeight: 1)
@@ -43,12 +44,15 @@ struct StatusBarLayout: View {
             rightRegion(right, wording)
                 .layoutPriority(1)
                 .accessibilityElement(children: .contain)
+                .accessibilityLabel(String(localized: "Disk space"))
                 .accessibilityIdentifier("status.right")
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { barWidth = $0 }
         .background(alignment: .leading) { measuring(left: left, right: right) }
-        .task { model.start() }
+        .onAppear { model.start() }
+        // the bar is hidden (View ▸ Hide Status Bar) or its window closed: nothing follows the pane any more
+        .onDisappear { model.stop() }
         .onChange(of: report.wording, initial: true) { model.layoutReport = report }
         .onChange(of: report.barWidth) { model.layoutReport = report }
         .onChange(of: report.widths) { model.layoutReport = report }
