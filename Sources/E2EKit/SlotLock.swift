@@ -2,11 +2,15 @@ import Darwin
 import Foundation
 
 /// A machine-wide limit on concurrent e2e app instances (several agents run suites at the same time, and past two the
-/// launches stall): two lock files, `/private/tmp/se-e2e-slot-{0,1}.lock`, held with `flock` for as long as an app runs.
+/// launches stall): four lock files, `/private/tmp/se-e2e-slot-{0..3}.lock` (`SE_E2E_SLOTS` overrides the count), held with
+/// `flock` for as long as an app runs.
 /// `flock` locks belong to the open file, so they also serialise launches inside ONE test process, and the kernel drops
 /// them if a test process dies — a crashed suite never leaks a slot.
 public final class SlotLock: @unchecked Sendable {
-    public static let slotCount = 2
+    public static let slotCount: Int = {
+        if let raw = ProcessInfo.processInfo.environment["SE_E2E_SLOTS"], let n = Int(raw), (1...8).contains(n) { return n }
+        return 4
+    }()
     private var fd: Int32
     public let slot: Int
 

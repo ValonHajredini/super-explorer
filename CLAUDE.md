@@ -116,7 +116,7 @@ ours look the same: a full-height glass column) — compare with a first-party a
 Notes: there is **no `.xcodeproj`** — `Package.swift` is the project, new files are picked up by folder. One `.build`
 per worktree (the Mac is short on disk — never copy it between worktrees). The e2e suite needs a logged-in GUI session
 (it opens real windows) but **no macOS permission**: no Accessibility, no Screen Recording (see "Test driver").
-At most **2 e2e apps run at once on the whole machine** (`/private/tmp/se-e2e-slot-{0,1}.lock`, `flock`): E2EKit takes
+At most **4 e2e apps run at once on the whole machine** (`/private/tmp/se-e2e-slot-{0..3}.lock`, `flock`; `SE_E2E_SLOTS=<1-8>` overrides): E2EKit takes
 a slot before launching and waits for one, so several agents may run `make e2e` side by side without stalling the Mac.
 
 ### Environment variables the app honours
