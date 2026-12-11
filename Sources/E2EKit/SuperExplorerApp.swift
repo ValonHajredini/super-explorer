@@ -87,7 +87,8 @@ public actor SuperExplorerApp {
             environment["SE_APPEARANCE"] = appearance.rawValue
             // the app exits by itself if this test process dies (see E2EDriver.watchParent)
             environment["SE_E2E_PARENT_PID"] = String(getpid())
-            for (k, v) in env { environment[k] = v }
+            // (an `env` key that starts with "-" is a user default for this launch, not an environment variable — see below)
+            for (k, v) in env where !k.hasPrefix("-") { environment[k] = v }
 
             FileManager.default.createFile(atPath: logPath, contents: nil, attributes: [.posixPermissions: 0o600])
             let log = try FileHandle(forWritingTo: URL(fileURLWithPath: logPath))
@@ -96,10 +97,16 @@ public actor SuperExplorerApp {
             // Every e2e app shares the real app's defaults domain (`app.superexplorer.SuperExplorer`): pin the window
             // state AppKit keeps there through the argument domain, so one test toggling View ▸ Show Tab Bar (or a hand run)
             // never changes what the next test sees, and nothing a test does reaches the developer's own preferences.
-            // (A test that relaunches to check restoration — `SE_RESTORE=1` — keeps the system's saved state.)
-            var arguments = ["-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser", "NO"]
-            if environment["SE_RESTORE"] != "1" { arguments += ["-ApplePersistenceIgnoreState", "YES"] }
-            process.arguments = arguments
+            // AppKit's window restoration is off in the app anyway (the session file is N2's); "Prefer tabs when opening
+            // documents" (System Settings ▸ Desktop & Dock) must not decide what ⌘N does in a test either.
+            // A test that is ABOUT one of these settings passes it in `env` with the leading dash of the argument domain:
+            // `env: ["-AppleWindowTabbingMode": "always"]` (N2: saved windows come back as windows even then).
+            var defaults = [
+                "-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser": "NO", "-ApplePersistenceIgnoreState": "YES",
+                "-AppleWindowTabbingMode": "manual",
+            ]
+            for (k, v) in env where k.hasPrefix("-") { defaults[k] = v }
+            process.arguments = defaults.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
             process.environment = environment
             process.standardOutput = log
             process.standardError = log
@@ -193,10 +200,12 @@ public actor SuperExplorerApp {
     /// Windows → tabs → panes, plus each feature's `testState`.
     public func state() async throws -> AppState { AppState(json: try await client.request("state")) }
 
-    /// The accessibility tree of a window, flattened depth-first. `window` is an index (default: the focused window).
-    public func elements(window: Int? = nil, verbose: Bool = false) async throws -> [UIElement] {
+    /// The accessibility tree of a window, flattened depth-first. `window` is an index into `state.windows` (default: the
+    /// focused window); `tab` picks one of its tabs (default: the one that shows — only that one has a visible tree).
+    public func elements(window: Int? = nil, tab: Int? = nil, verbose: Bool = false) async throws -> [UIElement] {
         var params: [String: Any] = ["verbose": verbose]
         if let window { params["window"] = window }
+        if let tab { params["tab"] = tab }
         return try await client.request("elements", params).array.map(UIElement.init)
     }
 
@@ -216,7 +225,7 @@ public actor SuperExplorerApp {
     /// event goes through the app's event queue at the element's centre.
     public func click(
         identifier: String? = nil, label: String? = nil, role: String? = nil, x: Double? = nil, y: Double? = nil,
-        count: Int = 1, modifiers: [Modifier] = [], button: Button = .left, index: Int = 0, window: Int? = nil
+        count: Int = 1, modifiers: [Modifier] = [], button: Button = .left, index: Int = 0, window: Int? = nil, tab: Int? = nil
     ) async throws {
         var params: [String: Any] = ["count": count, "modifiers": modifiers.map(\.rawValue), "button": button.rawValue, "index": index]
         if let identifier { params["identifier"] = identifier }
@@ -224,6 +233,7 @@ public actor SuperExplorerApp {
         if let role { params["role"] = role }
         if let x, let y { params["x"] = x; params["y"] = y }
         if let window { params["window"] = window }
+        if let tab { params["tab"] = tab }
         _ = try await client.request("click", params)
     }
 
@@ -239,9 +249,10 @@ public actor SuperExplorerApp {
     }
 
     public func doubleClick(
-        identifier: String? = nil, label: String? = nil, role: String? = nil, modifiers: [Modifier] = [], window: Int? = nil
+        identifier: String? = nil, label: String? = nil, role: String? = nil, modifiers: [Modifier] = [], window: Int? = nil,
+        tab: Int? = nil
     ) async throws {
-        try await click(identifier: identifier, label: label, role: role, count: 2, modifiers: modifiers, window: window)
+        try await click(identifier: identifier, label: label, role: role, count: 2, modifiers: modifiers, window: window, tab: tab)
     }
 
     public func rightClick(identifier: String? = nil, label: String? = nil, role: String? = nil) async throws {
@@ -251,23 +262,28 @@ public actor SuperExplorerApp {
     /// A keystroke: `"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`. Goes through the menu bar's key equivalents first,
     /// then the key router, then the first responder. Answers which of them took it.
     @discardableResult
-    public func key(_ spec: String, window: Int? = nil) async throws -> String {
+    public func key(_ spec: String, window: Int? = nil, tab: Int? = nil) async throws -> String {
         var params: [String: Any] = ["key": spec]
         if let window { params["window"] = window }
+        if let tab { params["tab"] = tab }
         return try await client.request("key", params)["via"].string ?? ""
     }
 
     /// Type text into the first responder, one key event per character.
-    public func type(_ text: String, window: Int? = nil) async throws {
+    public func type(_ text: String, window: Int? = nil, tab: Int? = nil) async throws {
         var params: [String: Any] = ["text": text]
         if let window { params["window"] = window }
+        if let tab { params["tab"] = tab }
         _ = try await client.request("type", params)
     }
 
     /// Find a real menu item (`["Go", "Enclosing Folder"]`), validate it and — unless `perform` is false — perform it.
     @discardableResult
-    public func menu(_ path: [String], perform: Bool = true) async throws -> MenuResult {
-        let r = try await client.request("menu", ["path": path, "perform": perform])
+    public func menu(_ path: [String], perform: Bool = true, window: Int? = nil, tab: Int? = nil) async throws -> MenuResult {
+        var params: [String: Any] = ["path": path, "perform": perform]
+        if let window { params["window"] = window }
+        if let tab { params["tab"] = tab }
+        let r = try await client.request("menu", params)
         return MenuResult(
             found: r["found"].bool ?? false, enabled: r["enabled"].bool ?? false, performed: r["performed"].bool ?? false,
             title: r["title"].string ?? "", checked: r["checked"].bool ?? false)
@@ -275,8 +291,29 @@ public actor SuperExplorerApp {
 
     /// Run a registered command by id (skipped when its `when` says it is disabled). Returns whether it ran.
     @discardableResult
-    public func command(_ id: String) async throws -> Bool {
-        try await client.request("command", ["id": id])["performed"].bool ?? false
+    public func command(_ id: String, window: Int? = nil, tab: Int? = nil) async throws -> Bool {
+        var params: [String: Any] = ["id": id]
+        if let window { params["window"] = window }
+        if let tab { params["tab"] = tab }
+        return try await client.request("command", params)["performed"].bool ?? false
+    }
+
+    /// Move / resize a window the way a user's drag would (the session notices). Screen coordinates, origin bottom-left.
+    @discardableResult
+    public func setFrame(_ frame: CGRect, window: Int? = nil, tab: Int? = nil) async throws -> CGRect {
+        var params: [String: Any] = ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]
+        if let window { params["window"] = window }
+        if let tab { params["tab"] = tab }
+        let r = try await client.request("setFrame", params)
+        return CGRect(x: r["x"].double ?? 0, y: r["y"].double ?? 0, width: r["width"].double ?? 0, height: r["height"].double ?? 0)
+    }
+
+    /// Move a tab (default: the showing one) to position `to` of its window's tab bar, as dragging it within the bar would.
+    public func moveTab(to position: Int, window: Int? = nil, tab: Int? = nil) async throws {
+        var params: [String: Any] = ["to": position]
+        if let window { params["window"] = window }
+        if let tab { params["tab"] = tab }
+        _ = try await client.request("moveTab", params)
     }
 
     /// Send one driver command with raw parameters (for the extensions in `SuperExplorerApp+*.swift` that add commands).
@@ -301,9 +338,14 @@ public actor SuperExplorerApp {
     /// Defaults to the compositor capture (the only picture with Liquid Glass); the driver falls back to the in-process
     /// render if that fails, and `lastScreenshotMethod` says which one you got. Returns the file.
     @discardableResult
-    public func screenshot(_ name: String, method: ScreenshotMethod = .compositor, scale: Int = 2) async throws -> URL {
+    public func screenshot(
+        _ name: String, method: ScreenshotMethod = .compositor, scale: Int = 2, window: Int? = nil, tab: Int? = nil
+    ) async throws -> URL {
         let url = Paths.repoRoot.appendingPathComponent("docs/screenshots/\(name).png")
-        let answer = try await client.request("screenshot", ["path": url.path, "scale": scale, "method": method.rawValue])
+        var params: [String: Any] = ["path": url.path, "scale": scale, "method": method.rawValue]
+        if let window { params["window"] = window }
+        if let tab { params["tab"] = tab }
+        let answer = try await client.request("screenshot", params)
         lastScreenshotMethod = answer["method"].string.flatMap(ScreenshotMethod.init(rawValue:))
         lastScreenshotNote = answer["note"].string
         return url

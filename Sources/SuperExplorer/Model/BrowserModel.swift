@@ -16,6 +16,14 @@ final class BrowserModel {
         for tab in state.tabs { for pane in tab.panes { _ = paneEntries(pane.id) } }
     }
 
+    /// A model that starts from a state built elsewhere: a restored session tab, or a new tab that copies how the one it
+    /// was opened from looks (`Features/Windows`). A native window tab is one window controller with one model, so the
+    /// state holds exactly one `TabState` (its panes); the model's own `openTab` is not used by the shell.
+    init(state: BrowserState) {
+        self.state = state
+        for tab in state.tabs { for pane in tab.panes { _ = paneEntries(pane.id) } }
+    }
+
     // MARK: reading
 
     var activeTab: TabState { state.activeTab }
@@ -64,6 +72,19 @@ final class BrowserModel {
     }
 
     func activatePane(_ id: PaneID) { state.activatePane(id) }
+
+    /// A restored pane whose folder (or history) turned out to be gone: swap in the sanitized one — unless the user has
+    /// already gone somewhere else in the few milliseconds the check took. The selection they may have made stays.
+    func applyRestoredPane(_ id: PaneID, from original: SessionPane, sanitized: SessionPane) {
+        guard let pane = state.pane(id), pane.path == PathUtil.url(original.path), sanitized != original else { return }
+        var restored = PaneState(restoring: sanitized, id: id)
+        if restored.path == pane.path {
+            restored.selection = pane.selection
+            restored.anchor = pane.anchor
+        }
+        state.mutatePane(id) { $0 = restored }
+        sync(id)
+    }
 
     /// Drop selected paths that no longer exist (a fresh listing says so) — never while only the *filtered* view lacks them
     /// (a hidden file stays selected if it still exists).

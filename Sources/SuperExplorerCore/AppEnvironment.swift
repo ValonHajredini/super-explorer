@@ -17,10 +17,6 @@ public struct AppEnvironment: Sendable, Equatable {
     public var isE2E: Bool
     /// `SE_E2E_SOCKET` — where the test driver listens.
     public var e2eSocketPath: String?
-    /// `SE_RESTORE=1` — **only with `SE_E2E=1`**: an e2e app normally neither restores windows nor saves its state (a test must
-    /// start from `SE_START_PATH`, and must not touch the developer's saved state); a relaunch test turns it on. A normal app
-    /// always restores.
-    public var restoresWindows: Bool
     /// `SE_WATCH_START_DELAY_MS` — **only with `SE_E2E=1`**: the FSEvents stream of a newly watched folder starts this long
     /// late, which makes the "blind until live" gap deterministic for tests (`DirectoryVerify`). 0 otherwise.
     public var watchStartDelayMilliseconds: Int
@@ -39,7 +35,7 @@ public struct AppEnvironment: Sendable, Equatable {
 
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
-        e2eSocketPath: String? = nil, restoresWindows: Bool? = nil, watchStartDelayMilliseconds: Int = 0,
+        e2eSocketPath: String? = nil, watchStartDelayMilliseconds: Int = 0,
         trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil
     ) {
         self.startPath = startPath
@@ -48,7 +44,6 @@ public struct AppEnvironment: Sendable, Equatable {
         self.appearance = appearance
         self.isE2E = isE2E
         self.e2eSocketPath = e2eSocketPath
-        self.restoresWindows = restoresWindows ?? !isE2E
         self.watchStartDelayMilliseconds = watchStartDelayMilliseconds
         self.trashDirectory = trashDirectory
         self.pasteboardName = pasteboardName
@@ -66,7 +61,6 @@ public struct AppEnvironment: Sendable, Equatable {
         self.appearance = nonEmpty("SE_APPEARANCE").flatMap { Appearance(rawValue: $0.lowercased()) }
         self.isE2E = env["SE_E2E"] == "1"
         self.e2eSocketPath = nonEmpty("SE_E2E_SOCKET")
-        self.restoresWindows = env["SE_E2E"] != "1" || env["SE_RESTORE"] == "1"
         self.watchStartDelayMilliseconds = (env["SE_E2E"] == "1" ? nonEmpty("SE_WATCH_START_DELAY_MS").flatMap { Int($0) } : nil).map { max(0, $0) } ?? 0
         if env["SE_E2E"] == "1" {
             self.trashDirectory =

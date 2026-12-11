@@ -1,0 +1,238 @@
+import AppKit
+import SuperExplorerCore
+
+/// Opens windows and tabs, and puts a saved session back. The API other stories call is on `WindowContext`:
+///
+///     ctx.window.openInNewTab(url)       // a native window tab right after the current one, on `url`
+///     ctx.window.openInNewWindow(url)    // a window of its own, cascaded from the current one
+///
+/// (both copy the view mode, sort and hidden-files flag of the pane they are opened from, like Hap's `openTab`).
+/// **A tab is a window controller with its own `BrowserModel`**; the system draws the tab bar (`NSWindow` tabbing).
+enum WindowManager {
+    // MARK: opening
+
+    /// A model for a new tab / window on `url` that looks like `pane` (view, sort, hidden files) and has `select` selected.
+    static func model(at url: URL, like pane: PaneState?, select: [URL] = []) -> BrowserModel {
+        var state = BrowserState(startPath: url, viewMode: pane?.viewMode ?? "list")
+        let id = state.activePane.id
+        if let pane {
+            state.setSort(id, pane.sort)
+            state.setShowHidden(id, pane.showHidden)
+        }
+        if !select.isEmpty { state.navigate(id, to: url, select: select) }
+        return BrowserModel(state: state)
+    }
+
+    /// A native tab right after `source`'s (Finder's place for it), on `url`. Without a window to join it opens a window.
+    @discardableResult
+    static func openTab(
+        at url: URL, from source: BrowserWindowController?, select: [URL] = [], activate: Bool = true
+    ) -> BrowserWindowController {
+        guard let host = source?.window, host.tabbingMode != .disallowed else {
+            return openWindow(at: url, from: source, select: select)
+        }
+        let model = model(at: url, like: source?.context.model.activePane, select: select)
+        let controller = BrowserWindowController(model: model, services: AppServices.shared)
+        guard let tab = controller.window else { return controller }
+        // a tab opened in the background leaves the tab that shows showing — which need not be `host` (several folders opened
+        // as tabs go one after the other, each behind the one before)
+        let showing = host.tabGroup?.selectedWindow ?? host
+        host.addTabbedWindow(tab, ordered: .above)
+        if activate { show(controller) } else if host.tabGroup?.selectedWindow !== showing { host.tabGroup?.selectedWindow = showing }
+        SessionRecorder.shared.scheduleSave()
+        return controller
+    }
+
+    /// A window of its own on `url`, the size of `source`'s window and cascaded down and to the right from it.
+    @discardableResult
+    static func openWindow(at url: URL, from source: BrowserWindowController?, select: [URL] = []) -> BrowserWindowController {
+        let services = AppServices.shared
+        let model = model(at: url, like: source?.context.model.activePane, select: select)
+        let controller = BrowserWindowController(model: model, services: services)
+        if let window = controller.window {
+            if let host = source?.window {
+                let hostFrame = host.styleMask.contains(.fullScreen) ? (source?.frameBeforeFullScreen ?? host.frame) : host.frame
+                let screen = host.screen?.visibleFrame ?? NSScreen.screens.first?.visibleFrame ?? hostFrame
+                let frame = WindowPlacement.cascaded(SessionFrame(hostFrame), in: SessionFrame(screen))
+                window.setFrame(NSRect(frame), display: false)
+            } else {
+                window.center()
+            }
+        }
+        show(controller)
+        SessionRecorder.shared.scheduleSave()
+        return controller
+    }
+
+    /// Where ⌘N opens: the folder the active pane shows (like Finder's "New Finder windows show" with the folder you are
+    /// in; K2 puts a setting here). No window open: the start folder.
+    static func newWindowFolder(from context: WindowContext?) -> URL {
+        context?.model.activePane.path ?? AppServices.shared.environment.startPath
+    }
+
+    /// Bring `controller` to the front and make it the tab that shows. Under e2e the app is never active: the window is
+    /// ordered front and selected in its tab group without taking focus.
+    static func show(_ controller: BrowserWindowController) {
+        controller.present()
+        // ordering a tab's window front shows that tab; select it explicitly only if that did not (setting it needlessly
+        // makes the group re-order itself a turn later and could bury a window we had just brought forward)
+        if let window = controller.window, let group = window.tabGroup, group.windows.count > 1, group.selectedWindow !== window {
+            group.selectedWindow = window
+        }
+        // an e2e app is never active, so no window becomes key by itself and AppKit alone decides which one is "main": say it
+        if AppServices.shared.environment.isE2E { controller.window?.makeMain() }
+        AppServices.shared.windows.markFocused(controller)
+    }
+
+    /// Close the window and every tab in it (⇧⌘W). Closing the last window keeps the session as it was just before, so the next
+    /// launch brings that window back (Hap's E14.4) — without this the tabs would leave the file one after the other.
+    static func closeWindow(of context: WindowContext) {
+        guard let controller = context.controller, let window = controller.window else { return }
+        let tabs = AppServices.shared.windows.tabs(of: controller)
+        SessionRecorder.shared.whilePaused {
+            // the selected tab goes last, so the tab bar does not select another one between closes
+            for tab in tabs where tab !== controller { tab.window?.performClose(nil) }
+            window.performClose(nil)
+        }
+    }
+
+    // MARK: restoring
+
+    /// The visible frames of the connected displays, the primary one first.
+    static var screens: [SessionFrame] { NSScreen.screens.map { SessionFrame($0.visibleFrame) } }
+
+    /// Put the saved session back (windows back to front, every window with its tabs in order, frame and full screen).
+    /// Returns whether any window came back; `false` means the caller opens its normal first window.
+    @discardableResult
+    static func restore(_ session: SessionSnapshot) -> Bool {
+        let saved = session.restorableWindows
+        guard !saved.isEmpty else { return false }
+        let recorder = SessionRecorder.shared
+        recorder.isRestoring = true
+        defer {
+            recorder.isRestoring = false
+            recorder.scheduleSave()
+        }
+
+        /// One restored window: its tab controllers (in tab-bar order) with the saved tab each came from, and where it sits.
+        struct Restored {
+            var tabs: [(controller: BrowserWindowController, saved: SessionTab)]
+            var window: SessionWindow
+            var frame: SessionFrame
+            var selected: BrowserWindowController { tabs[min(window.validSelectedTab, tabs.count - 1)].controller }
+        }
+
+        let screens = Self.screens
+        var movedCount = 0
+        var restored: [Restored] = []
+        for window in saved {
+            let tabs: [(controller: BrowserWindowController, saved: SessionTab)] = window.tabs.compactMap { tab in
+                BrowserState(restoring: tab).map { (BrowserWindowController(model: BrowserModel(state: $0)), tab) }
+            }
+            guard let firstWindow = tabs.first?.controller.window else { continue }
+
+            // a frame on an unplugged display lands on a visible screen; several such windows cascade
+            let frame = WindowPlacement.place(
+                window.frame, screens: screens, minSize: (Metrics.windowMinSize.width, Metrics.windowMinSize.height),
+                cascadeIndex: movedCount)
+            if frame != window.frame { movedCount += 1 }
+            firstWindow.setFrame(NSRect(frame), display: false)
+
+            // A window of its own, whatever System Settings ▸ Desktop & Dock ▸ "Prefer tabs when opening documents" says: with
+            // "Always", AppKit puts a window that comes on screen into the tab bar of the one in front — every saved window
+            // would come back as a tab of the first. That setting is about NEW windows; these are the user's own arrangement.
+            firstWindow.tabbingMode = .disallowed
+            firstWindow.orderFront(nil)
+            firstWindow.tabbingMode = .automatic
+            // the tabs, in tab-bar order: each one goes right after the previous
+            var previous = firstWindow
+            for tab in tabs.dropFirst() {
+                guard let tabWindow = tab.controller.window else { continue }
+                previous.addTabbedWindow(tabWindow, ordered: .above)
+                previous = tabWindow
+            }
+            restored.append(Restored(tabs: tabs, window: window, frame: frame))
+        }
+        guard !restored.isEmpty else { return false }
+
+        // now show them, back to front: the window that was in front is ordered last, with the tab that was showing. Every
+        // tab is ordered in once first — AppKit's Show Next / Previous Tab skips a tab window that never was on screen
+        for item in restored { show(item.selected) }
+
+        // AppKit picks a key window by itself once launching is over, which can be a window that was further back: once that
+        // has happened, the window that was in front is in front again
+        if let front = restored.last?.selected {
+            DispatchQueue.main.async { if front.window?.isVisible == true { show(front) } }
+        }
+
+        // folders that vanished while the app was closed reopen at their nearest existing parent (off the main thread)
+        for item in restored {
+            for (controller, saved) in item.tabs { resolveVanishedFolders(of: controller, saved: saved) }
+        }
+
+        // full screen last: toggling it before the other windows exist would pull them in as tabs of the full-screen one
+        for item in restored where item.window.isFullScreen {
+            // the frame the window comes back to when full screen ends is the one it had before (the placed one)
+            for tab in item.tabs { tab.controller.frameBeforeFullScreen = NSRect(item.frame) }
+            item.selected.window?.toggleFullScreen(nil)
+        }
+        return true
+    }
+
+    /// Check (off the main thread) that the folders a restored tab names still exist; a pane whose folder is gone is moved to the
+    /// nearest existing parent and loses history entries that are gone too.
+    private static func resolveVanishedFolders(of controller: BrowserWindowController, saved: SessionTab) {
+        let model = controller.context.model
+        let paneIDs = model.state.activeTab.panes.map(\.id)
+        guard paneIDs.count == saved.panes.count else { return }
+        let jobs = Array(zip(paneIDs, saved.panes))
+        let environment = AppServices.shared.environment
+        // a folder on a disk that is no longer mounted reopens at home, not at "/Volumes" (under e2e: the fixture that stands for it)
+        let mountRoots = SessionSanitizer.mountRoots + [environment.volumesDir].compactMap { $0 }
+        Task { @MainActor [weak model] in
+            let resolved = await SessionFolders.sanitize(jobs.map { $0.1 }, home: environment.home, mountRoots: mountRoots)
+            guard let model else { return }
+            for ((id, original), sanitized) in zip(jobs, resolved) {
+                model.applyRestoredPane(id, from: original, sanitized: sanitized)
+            }
+        }
+    }
+}
+
+/// The file-system part of restoring: which of the saved folders still exist. Off the main thread — a folder on a network
+/// volume that went away can make a `stat` wait.
+enum SessionFolders {
+    @concurrent
+    static func sanitize(_ panes: [SessionPane], home: URL?, mountRoots: [URL]) async -> [SessionPane] {
+        panes.map { SessionSanitizer.sanitize($0, home: home, mountRoots: mountRoots, isFolder: isFolder) }
+    }
+
+    nonisolated static func isFolder(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+}
+
+// MARK: - the API other features call
+
+extension WindowContext {
+    /// Open `url` in a new native tab right after this one (⌘-double-click on a folder, "Open in New Tab").
+    @discardableResult
+    func openInNewTab(_ url: URL, select: [URL] = [], activate: Bool = true) -> BrowserWindowController {
+        WindowManager.openTab(at: url, from: controller, select: select, activate: activate)
+    }
+
+    /// Open `url` in a window of its own ("Open in New Window", ⌘N).
+    @discardableResult
+    func openInNewWindow(_ url: URL, select: [URL] = []) -> BrowserWindowController {
+        WindowManager.openWindow(at: url, from: controller, select: select)
+    }
+}
+
+extension SessionFrame {
+    init(_ rect: NSRect) { self.init(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height) }
+}
+
+extension NSRect {
+    init(_ frame: SessionFrame) { self.init(x: frame.x, y: frame.y, width: frame.width, height: frame.height) }
+}

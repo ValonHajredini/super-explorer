@@ -3,33 +3,50 @@ import SuperExplorerCore
 
 extension E2EDriver {
     /// `state`: windows → tabs → panes plus each feature's `testState`.
+    ///
+    /// A **window** here is what the user sees as one: a native tab group (`NSWindowTabGroup`; a window with no other tab is a
+    /// group of one). Its **tabs** are the window controllers in tab-bar order — each with its own model, so each lists its
+    /// own panes — and `active` marks the tab that shows. Everything the pre-tab shape had (`windows[i].tabs[0].panes`,
+    /// `AppState.pane`) still means the same for a window with one tab.
     func stateJSON() -> [String: Any] {
         let services = AppServices.shared
-        let controllers = services.windows.controllers
-        let focused = services.windows.focused
-        let windows: [[String: Any]] = controllers.enumerated().map { index, c in
-            let model = c.context.model
-            let state = model.state
-            let frame = c.window?.frame ?? .zero
+        let registry = services.windows
+        let groups = registry.tabGroups
+        let focused = registry.focused
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let windows: [[String: Any]] = groups.enumerated().map { index, group in
+            let selected = group.first { registry.selectedTab(of: $0) === $0 } ?? group[0]
+            let window = selected.window
+            let frame = window?.frame ?? .zero
             return [
                 "index": index,
-                "id": c.window?.windowNumber ?? 0,
-                "title": c.window?.title ?? "",
-                "isFocused": c === focused,
+                "id": window?.windowNumber ?? 0,
+                "title": window?.title ?? "",
+                "isFocused": group.contains { $0 === focused },
                 "frame": ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height],
-                "appearance": c.window?.effectiveAppearance.name.rawValue ?? "",
-                "toolbar": Self.toolbarJSON(c.window?.toolbar),
-                "sidebarCollapsed": (c.window?.contentViewController as? MainSplitViewController)?.isSidebarCollapsed ?? false,
-                "isRestorable": c.window?.isRestorable ?? false,
-                "tabbingMode": c.window?.tabbingMode.rawValue ?? -1,
-                "tabbingIdentifier": c.window?.tabbingIdentifier ?? "",
-                "frameAutosaveName": c.window?.frameAutosaveName ?? "",
-                "toolbarCustomizable": c.window?.toolbar?.allowsUserCustomization ?? false,
-                "activeTab": state.activeTabID.raw,
-                "tabs": state.tabs.map { tab -> [String: Any] in
-                    [
+                "isFullScreen": window?.styleMask.contains(.fullScreen) ?? false,
+                "fullScreenTransition": group.contains { $0.isChangingFullScreen },
+                "onScreen": screens.contains { $0.intersects(frame) },
+                "tabBarVisible": window?.tabGroup?.isTabBarVisible ?? false,
+                "appearance": window?.effectiveAppearance.name.rawValue ?? "",
+                "toolbar": Self.toolbarJSON(window?.toolbar),
+                "sidebarCollapsed": (window?.contentViewController as? MainSplitViewController)?.isSidebarCollapsed ?? false,
+                // AppKit's own window restoration is off for every window: the session file is the only thing that brings them back
+                "isRestorable": group.contains { $0.window?.isRestorable ?? false },
+                "tabbingMode": window?.tabbingMode.rawValue ?? -1,
+                "tabbingIdentifier": window?.tabbingIdentifier ?? "",
+                "frameAutosaveName": window?.frameAutosaveName ?? "",
+                "toolbarCustomizable": window?.toolbar?.allowsUserCustomization ?? false,
+                "activeTab": selected.context.model.state.activeTabID.raw,
+                "tabs": group.enumerated().map { tabIndex, controller -> [String: Any] in
+                    let model = controller.context.model
+                    let tab = model.state.activeTab
+                    return [
                         "id": tab.id.raw,
-                        "active": tab.id == state.activeTabID,
+                        "index": tabIndex,
+                        "active": controller === selected,
+                        "title": controller.window?.title ?? "",
+                        "windowNumber": controller.window?.windowNumber ?? 0,
                         "layout": tab.layout.rawValue,
                         "panes": tab.panes.map { pane -> [String: Any] in
                             let entries = model.paneEntries(pane.id)
@@ -60,7 +77,7 @@ extension E2EDriver {
 
         let env = services.environment
         return [
-            "focusedWindow": focused.flatMap { controllers.firstIndex(of: $0) } as Any? ?? NSNull(),
+            "focusedWindow": groups.firstIndex { group in group.contains { $0 === focused } } as Any? ?? NSNull(),
             "windows": windows,
             "features": features,
             "app": [
@@ -70,6 +87,8 @@ extension E2EDriver {
                 "home": env.home.path,
                 "startPath": env.startPath.path,
                 "userData": env.userData.path,
+                "screens": screens.map { ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] },
+                "tabCount": registry.controllers.count,
                 "opened": services.opener.recorded,
                 "watchedFolders": services.directories.watchedFolderCount,
                 "cachedListings": services.directories.cachedListingCount,

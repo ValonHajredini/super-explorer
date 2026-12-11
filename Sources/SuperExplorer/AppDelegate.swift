@@ -5,8 +5,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let services = AppServices.shared
     private var e2eDriver: E2EDriver?
 
-    /// Everything a window needs exists BEFORE the first window does: AppKit restores the saved windows right after this method
-    /// and before `applicationDidFinishLaunching`, and a restored window is built from the registry like any other.
+    /// Everything a window needs exists BEFORE the first window does: features are registered and the menu bar is built here, so
+    /// a window made in `applicationDidFinishLaunching` (a restored one included) is built from the registry like any other.
     func applicationWillFinishLaunching(_ notification: Notification) {
         let env = services.environment
 
@@ -14,8 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.appearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
         }
         if env.isE2E {
-            // never a Dock icon, never focus: the app is driven in-process (see main.swift for the restoration exception)
-            if !env.restoresWindows { NSApp.setActivationPolicy(.accessory) }
+            // never a Dock icon, never focus: the app is driven in-process
+            NSApp.setActivationPolicy(.accessory)
             // SwiftUI builds its accessibility tree only for assistive clients; the driver is one
             LegacyAX.setValue(true as NSNumber, forAttribute: "AXEnhancedUserInterface", on: NSApp)
             LegacyAX.setValue(true as NSNumber, forAttribute: "AXManualAccessibility", on: NSApp)
@@ -28,8 +28,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let env = services.environment
 
-        // restored windows (`restoreWindow`) already exist by now; open the default one only if there are none
-        if services.windows.controllers.isEmpty { openWindow(at: env.startPath) }
+        // every window and tab of the last run comes back (Features/Windows); a first run — or a session that cannot be read —
+        // opens one window on the start folder
+        if let session = SessionRecorder.shared.load(), WindowManager.restore(session) {
+            // restored
+        } else {
+            openWindow(at: env.startPath)
+        }
 
         if env.isE2E, let socket = env.e2eSocketPath {
             e2eDriver = E2EDriver(socketPath: socket)
@@ -38,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Windows come back from `session.json` (Features/Windows), not from AppKit's restoration: every window is `isRestorable = false`.
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     @objc func showSettings(_ sender: Any?) { SettingsWindowController.shared.show() }
@@ -57,29 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// Quitting: write the session while every window is still there (windows closing at exit are not the user's doing).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        SessionRecorder.shared.saveForTermination()
+        return .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         e2eDriver?.stop()
-    }
-}
-
-extension AppDelegate: NSWindowRestoration {
-    /// After a relaunch AppKit asks for each saved window by identifier: make it again, at the folder it was showing (or the
-    /// start folder when that is gone). Its frame, full-screen state and the rest are restored by AppKit.
-    static func restoreWindow(
-        withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
-        completionHandler: @escaping (NSWindow?, (any Error)?) -> Void
-    ) {
-        guard identifier == BrowserWindowController.windowIdentifier else { return completionHandler(nil, nil) }
-        let services = AppServices.shared
-        var start = services.environment.startPath
-        if let saved = state.decodeObject(of: NSString.self, forKey: BrowserWindow.folderKey) as String? {
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: saved, isDirectory: &isDirectory), isDirectory.boolValue {
-                start = PathUtil.url(saved)
-            }
-        }
-        let controller = BrowserWindowController(startPath: start, services: services)
-        controller.present()
-        completionHandler(controller.window, nil)
     }
 }

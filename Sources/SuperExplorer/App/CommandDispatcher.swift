@@ -13,7 +13,7 @@ final class CommandDispatcher: NSObject, NSMenuItemValidation {
     }
 
     func isEnabled(_ command: Command, in context: CommandContext?) -> Bool {
-        guard let context else { return false }
+        guard let context else { return command.runWithoutWindow != nil }
         return command.when?(context) ?? true
     }
 
@@ -21,7 +21,13 @@ final class CommandDispatcher: NSObject, NSMenuItemValidation {
     @discardableResult
     func run(commandID: String, in context: CommandContext? = nil) -> Bool {
         guard let command = AppRegistry.shared.command(commandID) else { return false }
-        guard let ctx = context ?? currentContext(), isEnabled(command, in: ctx) else { return false }
+        guard let ctx = context ?? currentContext() else {
+            // no window open: only a command that says it can run without one
+            guard let runWithoutWindow = command.runWithoutWindow else { return false }
+            runWithoutWindow()
+            return true
+        }
+        guard isEnabled(command, in: ctx) else { return false }
         command.run(ctx)
         return true
     }
@@ -45,6 +51,8 @@ final class CommandDispatcher: NSObject, NSMenuItemValidation {
         guard let id = item.representedObject as? String, let command = AppRegistry.shared.command(id) else { return true }
         let ctx = currentContext()
         if let ctx, let checked = command.checked { item.state = checked(ctx) ? .on : .off }
+        if let menuTitle = command.menuTitle { item.title = ctx.map(menuTitle) ?? command.title }
+        if let menuHidden = command.menuHidden { item.isHidden = ctx.map(menuHidden) ?? false }
         return isEnabled(command, in: ctx)
     }
 }

@@ -451,7 +451,7 @@ struct S0_1_WalkingSkeletonTests {
         #expect(sdk.major >= 26, "the binary is stamped sdk \(sdk.major).\(sdk.minor): macOS runs it in compatibility mode, without Liquid Glass")
     }
 
-    @Test("the window is a standard macOS window: customisable toolbar, tab group, restoration and frame autosave off in tests")
+    @Test("the window is a standard macOS window: customisable toolbar, tab group, no AppKit restoration or frame autosave (N2 saves the session itself)")
     func nativeWindowBehaviour() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
@@ -459,36 +459,9 @@ struct S0_1_WalkingSkeletonTests {
             let window = try #require(try await app.state().focusedWindow)
             #expect(window.toolbarCustomizable, "right-click the toolbar ▸ Customize Toolbar…")
             #expect(window.tabbingIdentifier == "app.superexplorer.browser", "windows can join one native tab group (N2)")
-            // an e2e app starts clean: it neither restores windows nor touches the developer's saved state
+            // windows come back from the app's own session file (N2), never from AppKit's restoration or frame autosave: nothing
+            // is restored twice, and it works whatever "Close windows when quitting an application" says
             #expect(!window.isRestorable && window.frameAutosaveName == "")
-        }
-    }
-
-    @Test("quit and relaunch: the window comes back in the folder it was showing")
-    func restoration() async throws {
-        let fx = try Fixture.make(Self.tree)
-        defer { fx.delete() }
-        // AppKit keeps the saved window state per bundle id in a system-managed place this test cannot reach: it leaves it clean
-        // by closing its window before the last quit (a state with no windows restores nothing)
-        // start clean: a run that crashed half-way may have left a saved window behind; opening it and closing it empties the state
-        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_RESTORE": "1"]) { app in
-            try await app.waitUntil("a window") { !$0.windows.isEmpty }
-            try await app.menu(["File", "Close Window"])
-            try await app.waitUntil("closed") { $0.windows.isEmpty }
-        }
-        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_RESTORE": "1"]) { app in
-            let window = try #require(try await app.state().focusedWindow)
-            #expect(window.isRestorable && window.frameAutosaveName == "app.superexplorer.browser-window")
-            try await app.doubleClick(identifier: Self.entry(fx, "Alpha"))
-            try await app.waitUntil("in Alpha") { $0.pane.path == fx.path("Alpha") }
-            try await Task.sleep(for: .milliseconds(500))  // AppKit writes the state a moment after the change
-        }  // ⌘Q
-        // the second launch is told another start folder: the saved window wins
-        try await SuperExplorerApp.withApp(startPath: fx.path("Beta"), env: ["SE_RESTORE": "1"]) { app in
-            try await app.waitUntil(timeout: 8, "the window is restored in Alpha") { $0.pane.path == fx.path("Alpha") }
-            #expect(try await app.state().windows.count == 1, "restored, not duplicated")
-            try await app.menu(["File", "Close Window"])
-            try await app.waitUntil("the window is closed") { $0.windows.isEmpty }
         }
     }
 

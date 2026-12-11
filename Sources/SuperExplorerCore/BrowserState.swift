@@ -134,6 +134,12 @@ public struct BrowserState: Sendable, Equatable {
         self.activeTabID = tab.id
     }
 
+    /// A state that holds exactly this tab (a restored session: one native tab = one window controller = one tab here).
+    public init(tab: TabState) {
+        self.tabs = [tab]
+        self.activeTabID = tab.id
+    }
+
     // MARK: lookup
 
     public var activeTab: TabState { tabs.first { $0.id == activeTabID } ?? tabs[0] }

@@ -61,15 +61,6 @@ struct SettingsAndEnvironmentTests {
         #expect(AppEnvironment(env: ["SE_APPEARANCE": "sepia"], realHome: real).appearance == nil)
     }
 
-    @Test func windowRestorationIsOnExceptInAnE2EAppThatDoesNotAskForIt() {
-        let real = URL(fileURLWithPath: "/Users/real", isDirectory: true)
-        #expect(AppEnvironment(env: [:], realHome: real).restoresWindows, "a normal launch restores its windows")
-        #expect(!AppEnvironment(env: ["SE_E2E": "1"], realHome: real).restoresWindows, "a test starts from SE_START_PATH, with no saved state")
-        #expect(AppEnvironment(env: ["SE_E2E": "1", "SE_RESTORE": "1"], realHome: real).restoresWindows)
-        // outside e2e the variable changes nothing: restoration is already on, and cannot be switched off by a stray export
-        #expect(AppEnvironment(env: ["SE_RESTORE": "0"], realHome: real).restoresWindows)
-    }
-
     @Test func watchStartDelayIsAnE2EOnlySeam() {
         let real = URL(fileURLWithPath: "/Users/real", isDirectory: true)
         #expect(AppEnvironment(env: [:], realHome: real).watchStartDelayMilliseconds == 0)

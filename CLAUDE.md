@@ -20,8 +20,8 @@ what Finder does on this macOS. Stock controls, never custom-drawn chrome: `NSTo
 source-list sidebar, `NSTableView` `.inset` list with the system selection highlight, `NSPathControl`, native window
 tabs, `NSAlert`/sheets, `NSSharingServicePicker`, Quick Look, `NSWorkspace` icons. The standard Apple menu bar (App /
 File / Edit / View / Go / Window / Help, system-managed Window and Help menus, Services) with **Finder's shortcuts
-wherever Finder has one**; standard responder-chain actions (`copy:`, `paste:`, `undo:`…); state restoration and frame
-autosave; full screen / Stage Manager / tiling; system font at standard sizes, sentence-case labels, strings through
+wherever Finder has one**; standard responder-chain actions (`copy:`, `paste:`, `undo:`…); state restoration (our own session file with frames and full screen, see "Windows, tabs and the session");
+full screen / Stage Manager / tiling; system font at standard sizes, sentence-case labels, strings through
 `String(localized:)`; no custom animation beyond what the controls do; the user's accent/highlight colours, Reduce
 Transparency, Increase Contrast and Reduce Motion honoured. A Hap feature macOS has no control for (launcher bar,
 groups, Drop Stack) is built from stock controls so it looks like it shipped with the OS.
@@ -95,8 +95,9 @@ ours look the same: a full-height glass column) — compare with a first-party a
       **Finder's shortcut where Finder has one**; Edit items are responder-chain selectors; Window / Help are the system-managed menus.
 - [ ] Dialogs are `NSAlert` / sheets, not custom windows; Quick Look, the share sheet, `NSWorkspace` open, the Trash and system sounds are
       the system's. No custom animation beyond what the controls do.
-- [ ] Windows behave like Finder's: state restoration (`isRestorable`, `restorationClass`, `encodeRestorableState` — add what your
-      feature needs to remember), frame autosave, native tabs (`tabbingIdentifier`), full screen / Stage Manager / tiling.
+- [ ] Windows behave like Finder's: they come back after a relaunch from the session file (`Core/Session.swift` — add what your feature
+      needs to remember to the pane / tab snapshot there; AppKit's own restoration is off), native tabs (`tabbingIdentifier`, one window
+      controller per tab), full screen / Stage Manager / tiling.
 - [ ] Accessibility: every interactive element has an identifier (tests) and a label (VoiceOver); keyboard reachable.
 - [ ] Looks right with Reduce Transparency and Increase Contrast on, in light and dark, with a non-blue accent colour.
 
@@ -116,7 +117,7 @@ ours look the same: a full-height glass column) — compare with a first-party a
 Notes: there is **no `.xcodeproj`** — `Package.swift` is the project, new files are picked up by folder. One `.build`
 per worktree (the Mac is short on disk — never copy it between worktrees). The e2e suite needs a logged-in GUI session
 (it opens real windows) but **no macOS permission**: no Accessibility, no Screen Recording (see "Test driver").
-E2EKit launches every app with argument-domain overrides for the window state AppKit keeps in the shared defaults domain (`-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser NO`, `-ApplePersistenceIgnoreState YES`, left out when the launch sets `SE_RESTORE=1`): a test that toggles View ▸ Show Tab Bar changes nothing for the next test — show the tab bar in a test with a second tab instead. At most **4 e2e apps run at once on the whole machine** (`/private/tmp/se-e2e-slot-{0..3}.lock`, `flock`; `SE_E2E_SLOTS=<1-8>` overrides): E2EKit takes
+E2EKit launches every app with argument-domain overrides for the window state AppKit keeps in the shared defaults domain (`-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser NO`, `-ApplePersistenceIgnoreState YES`, and `-AppleWindowTabbingMode manual` so "Prefer tabs when opening documents" never turns a test's ⌘N into a tab; a test that is ABOUT such a setting overrides it for its launch with an `env` key that starts with a dash — `env: ["-AppleWindowTabbingMode": "always"]` is an argument-domain default, not an environment variable): a test must not toggle View ▸ Show Tab Bar — AppKit writes it to the REAL defaults domain, argument-domain override or not — show the tab bar in a test with a second tab instead. At most **4 e2e apps run at once on the whole machine** (`/private/tmp/se-e2e-slot-{0..3}.lock`, `flock`; `SE_E2E_SLOTS=<1-8>` overrides): E2EKit takes
 a slot before launching and waits for one, so several agents may run `make e2e` side by side without stalling the Mac.
 
 ### Environment variables the app honours
@@ -129,8 +130,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_USER_DATA` | overrides the settings folder (default `~/Library/Application Support/Super Explorer`) — isolates settings in tests |
 | `SE_HOME` | what Favorites and `~` mean (default: the real home) — e2e points it at a fixture so no real folder is ever shown |
 | `SE_APPEARANCE` | `light` or `dark` pins the appearance; unset = follow macOS. The e2e client pins it so a dark Mac never turns screenshots dark |
-| `SE_E2E=1` | test mode: the driver starts, the app is an `.accessory` (no Dock icon, no focus stealing), reports itself active, accessibility is switched on, and **no window state is saved or restored** (a test starts from `SE_START_PATH`) |
-| `SE_RESTORE=1` | **only with `SE_E2E=1`**: window restoration and frame autosave stay on (a relaunch test; the app is then a regular one, still never activated). A normal launch always restores |
+| `SE_E2E=1` | test mode: the driver starts, the app is an `.accessory` (no Dock icon, no focus stealing), reports itself active, accessibility is switched on (the session lands in `SE_USER_DATA`, so a test starts from `SE_START_PATH` unless it hands the same user-data folder to a second launch) |
 | `SE_WATCH_START_DELAY_MS` | **only with `SE_E2E=1`**: a newly watched folder's FSEvents stream starts this many ms late, so a test can make the "blind until live" gap deterministic |
 | `SE_TRASH_DIR` | **only with `SE_E2E=1`**: "Move to Trash" moves items into this folder instead of the real Trash (default under e2e: `<SE_USER_DATA>/Trash`), so a test never touches the developer's Trash |
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
@@ -157,6 +157,7 @@ Package.swift                         targets: SuperExplorerCore, SuperExplorer,
 Makefile  Resources/{Info.plist,icon.icns}
 Sources/
   SuperExplorerCore/                  Foundation-only library — NO AppKit/SwiftUI. All logic that can be pure lives here
+    Session  WindowPlacement          the saved session (windows → tabs → panes, JSON) and where a window goes on today's displays (N2)
     FileEntry  Packages  Kinds        the entry value type; Hap's package-extension list and kind table, ported
     Formatting  PathUtil  Sorting     formatSize/formatDate/itemCount; path helpers; FinderOrder (Finder-order sort)
     BrowserState                      tabs → panes → {path, history, selection, viewMode, sort, showHidden}; navigation rules
@@ -177,7 +178,7 @@ Sources/
                                       ContentViewController, PaneAreaViewController, PaneViewController, StatusBarView
     Theme/                            Tokens (Hap colour tokens as dynamic colours — only for what macOS has no colour for), Metrics
     Features/<Name>/                  ONE FOLDER PER FEATURE (yours): Favorites, IconView, ItemCount, ListView, Navigation,
-                                      ShowHidden, Thumbnails, ViewSwitch, Clipboard, FileOps …
+                                      ShowHidden, Thumbnails, ViewSwitch, Clipboard, FileOps, Tabs, Windows …
     E2E/                              the in-process test driver (only started under SE_E2E=1)
   E2EKit/                             client library for tests: launch, drive, wait, screenshot, fixtures, slot locks
 Tests/
@@ -223,7 +224,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `entryFilters` | `{ id, order, filter: (PaneState) -> (([FileEntry]) -> [FileEntry])? }` | narrows what list views show (groups hide the folders they hold); `nil` = no filter. Applied in `PaneEntries`, before the sort |
 | `previewRenderers` | `{ id, order, match: (FileEntry) -> Int, make: (FileEntry) -> NSViewController }` | preview pane for a single selection; highest score wins, 0 = no. **Declared, not rendered yet** — the preview-pane story adds the pane that reads it; until then registering one has no visible effect |
 | `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run }` | the native context menu (`ContextMenuBuilder`, delegated at the list). Same `group` = adjacent, groups separated by a divider. Group numbers (Finder-like, short): `open` 1–5 · `new` 10 (background menu only) · `file` 20–24 (Get Info, Rename, Duplicate, Compress, Share…) · `clipboard` 30–34 · `extras` 40–44 · `tags` 60 · `trash` 90 (always last). Put an item in the group it belongs to rather than inventing one |
-| `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ means Open and, since F1, Return means Rename — the first enabled command in `order` wins, and `file.rename` has `order: 50`; neither is a menu line). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command |
+| `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, menuTitle?, menuHidden?, runWithoutWindow?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ means Open and, since F1, Return means Rename — the first enabled command in `order` wins, and `file.rename` has `order: 50`; neither is a menu line). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command. `menuTitle` / `menuHidden` change the menu line with the window it acts on (⌘W reads "Close Tab" while there are tabs, "Close Window" otherwise; ⇧⌘W shows only with tabs — a hidden line has no key equivalent, so such a command also lists its chord in `extraKeys`); `runWithoutWindow` keeps a command enabled with no window open (File ▸ New Window) |
 | `settingsPanes` | `SettingsPaneContribution { id, order, title, symbol, view: () -> AnyView }` | one tab of the Settings window (App menu ▸ Settings…, ⌘,); with none registered the window says there is nothing to set up. A feature with preferences adds its own tab |
 | `overlays` | `{ id, order, make: (WindowContext) -> NSViewController }` | sheets / modals / Quick Look over the window; each manages its own visibility |
 | `testState` | `{ id, order, provide: () -> Any }` | what the feature adds to the driver's `state` answer under `features.<id>` (JSON-compatible values only). Give every feature with visible state one, so its e2e asserts on state, not only on pixels |
@@ -247,7 +248,8 @@ text field is edited): Return in an alert, a sheet, Settings or an open panel be
 
 Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go.forward` ⌘], `go.enclosing` ⌘↑,
 `file.open` ⌘O (+ ⌘↓; its Return / Enter fallbacks are shadowed by `file.rename` while anything is selected), `go.home` ⇧⌘H, `go.desktop` ⇧⌘D, `go.documents` ⇧⌘O, `go.downloads` ⌥⌘L,
-`go.applications` ⇧⌘A, `view.toggle-hidden` ⇧⌘. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
+`go.applications` ⇧⌘A, `view.toggle-hidden` ⇧⌘. N2 added `tab.new` ⌘T, `tab.close` ⌘W, `tab.next` ⌃Tab / ⇧⌘], `tab.previous` ⌃⇧Tab / ⇧⌘[,
+`window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
 (File ▸ Eject). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). (`state.app.commands` lists every registered id).
@@ -273,8 +275,10 @@ and their unit tests live there). One model per window: `tabs[] → panes[] → 
 historyIndex, selection [URL], anchor, viewMode, sort, showHidden }`. Actions (all take a `PaneID`):
 `navigate(_, to:, select:, replace:)` (to the current folder adds no history), `goBack / goForward / goUp`
 (**`goUp` leaves the folder you came from selected**), `setSelection(_, _, anchor:)`, `setViewMode`, `setSort`,
-`setShowHidden`, `openTab(at:)`, `activatePane`. Today every window has one tab with one pane; tabs/split are
-modelled (S1+) but have no UI yet. Selection is a list of normalised file URLs (`PathUtil.normalize`), not row indexes.
+`setShowHidden`, `activatePane`. **A tab is a native window tab, i.e. a window controller with its own `BrowserModel`** (N2):
+the model's `state` holds exactly one `TabState` — the panes of that tab (E9's split layouts live there) — and `BrowserModel.openTab`
+/ `BrowserState.openTab` are not used by the shell (new tabs are new controllers, see "Windows, tabs and the session").
+Selection is a list of normalised file URLs (`PathUtil.normalize`), not row indexes.
 
 - **Observe, don't poll.** SwiftUI reads the model directly. AppKit code follows it with `ObservationLoop` (a
   `withObservationTracking` re-armed on the next main-actor turn): `loop = ObservationLoop { [weak self] in self?.update() }` —
@@ -408,20 +412,10 @@ draws the selection highlight; it only carries the URL, and under `SE_E2E` repor
 the active one), `NameCellView` / `TextCellView` (a system `NSTextField` in a stock `NSTableCellView`) and the **stock header**.
 Sorting UI (click a header, the indicator) is L1's story, so the headers are plain for now.
 
-- **State restoration + frame autosave, the standard way.** The window is `isRestorable`, has `restorationClass = AppDelegate.self`
-  (`NSWindowRestoration.restoreWindow` rebuilds it at the folder `encodeRestorableState` saved, falling back to `SE_START_PATH` when
-  that folder is gone) and `setFrameAutosaveName`. Folder changes call `invalidateRestorableState()`. Two things were learned the hard way:
-  this macOS only keeps windows across a quit when the app opts in (`main.swift` registers `NSQuitAlwaysKeepsWindows = true` as a
-  *default*, so the user's own System Settings choice still wins), and AppKit restores windows between
-  `applicationWillFinishLaunching` and `applicationDidFinishLaunching`, so **features and the menu bar are loaded in
-  `WillFinishLaunching`** — a restored window is built from the registry like any other. A feature that has state worth restoring adds
-  it to `BrowserWindow.encodeRestorableState` / `restoreWindow` (N2 does so for tabs).
-- **Tabs.** `tabbingMode = .automatic` and one `tabbingIdentifier`: the system's native tab bar and ⌘T / Window ▸ Merge All Windows work
-  as soon as N2 adds the "new tab" command; windows already join a group when the user's "Prefer tabs" setting says so.
 - **Menu bar** (`App/MenuBuilder.swift`): the standard Apple layout. App (About, Settings… ⌘,, Services, Hide / Hide Others / Show All,
-  Quit), File (commands + Close Window), Edit (Undo / Redo / Cut / Copy / Paste / Select All as responder-chain selectors), View
-  (commands + Hide / Show Sidebar ⌃⌘S via `toggleSidebar:` + Enter Full Screen, which AppKit owns and decorates with its Globe-key
-  variants), Go (Finder's shortcuts), Window (`NSApp.windowsMenu`), Help (`NSApp.helpMenu`, so the search field comes free).
+  Quit), File (commands, among them New Window / New Tab / Close Tab / Close Window), Edit (Undo / Redo / Cut / Copy / Paste / Select All as responder-chain selectors), View
+  (commands + Show / Hide Tab Bar ⇧⌘T and Show All Tabs ⇧⌘\ via the `NSWindow` tab selectors + Hide / Show Sidebar ⌃⌘S via `toggleSidebar:` +
+  Enter Full Screen, which AppKit owns and decorates with its Globe-key variants), Go (Finder's shortcuts), Window (`NSApp.windowsMenu`, with the system's Move Tab to New Window / Merge All Windows), Help (`NSApp.helpMenu`, so the search field comes free).
   **Finder's shortcuts wherever Finder has one**; a story adds a `Command` and picks its Finder shortcut, never invents one.
 - **Strings and formats.** All user-visible text goes through `String(localized:)`; sizes, dates and the clock come from
   `ByteCountFormatter` / `Date.FormatStyle` (Core `Formatting`, the system's region settings), so Date Modified reads "Today at 16:02"
@@ -569,6 +563,76 @@ grey while the window is inactive).
   Before the fixes below it was 70–80 % late (typical gap 50–95 ms): file icons going through IconServices on every tile (`BakedIcons`) and a text-field
   measure per name (`IconItemView.displayName`: a one-line Core Text width answers it for every name that fits).
 
+### Windows, tabs and the session (N2)
+
+**Native tabs.** Every window is a `BrowserWindowController` (`tabbingMode = .automatic`, one `tabbingIdentifier`), and a *tab* is
+one of them: the system draws the tab bar, tab dragging and the ⇧⌘\ overview. So each tab has its
+own `BrowserModel` (history, selection, view, sort, hidden flag) and, later, its own preview state. `WindowRegistry` (in
+`AppServices`) lists every tab in `controllers`; `tabGroups` is what the user sees as windows (each an `NSWindowTabGroup`, tabs in
+tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is the tab showing in the key / last focused window.
+- **Open one from code** (the seam other stories use): `ctx.window.openInNewTab(url, select:, activate:)` — a tab right after the current
+  one, on `url`, copying the view / sort / hidden flag of the pane it came from — and `ctx.window.openInNewWindow(url, select:)` (a
+  window cascaded from the current one). Both are `WindowContext` extensions in `Features/Windows/WindowManager.swift`
+  (`WindowManager.openTab(at:from:)` / `openWindow(at:from:)` when there is no context). A context-menu item for a folder uses the
+  commands `file.open-in-new-tab` / `file.open-in-new-window`.
+- **⌘-double-click a folder** opens it in a new tab (`Features/Tabs/CommandDoubleClick`, called from `SuperExplorerApplication.sendEvent`):
+  one hit test for the `entry:<path>` accessibility identifier, so every view — present and future — gets it with no code of its own.
+  `Opening.open` (Navigation) still opens a folder in place; opening several folders at once as tabs is a one-liner there.
+- ⌘N opens a window on the **active folder** (`WindowManager.newWindowFolder` — K2's "new windows show" setting goes there). With no
+  window open ⌘N / File ▸ New Window opens one on the start folder (`Command.runWithoutWindow`); the app stays alive without windows
+  and the Dock icon opens one. ⌘W closes the tab, ⇧⌘W the window with every tab (`WindowManager.closeWindow`).
+- **View ▸ Show / Hide Tab Bar (⇧⌘T), Show All Tabs (⇧⌘\), Window ▸ Move Tab to New Window, Merge All Windows** are the system's own
+  selectors on the `NSWindow` (lines added in `MenuBuilder`; AppKit validates them and flips the title). A window with one tab has no tab
+  bar (the system hides it) — unless the *user* chose Show Tab Bar, which AppKit remembers in the app's defaults. **A test must never
+  perform Show / Hide Tab Bar** (it writes the REAL defaults; E2EKit pins the key per launch): it would put a bar on every later lone
+  window. A test shows the bar with a second tab, and asserts a lone window has no `AXRadioButton` of its own title (S0.1's
+  `windowMatchesTheArtboard` does the same by listing the toolbar's radio buttons).
+- A tab's switching (⌃Tab, ⇧⌘], ⌃⇧Tab, ⇧⌘[) is `Tabs.select(offset:)`, not `selectNextTab:` — AppKit only honours that for a key window
+  whose tabs have all been on screen (a restored window's other tabs have not). All four chords are in the commands' `extraKeys`, so
+  the KeyRouter takes them before any view sees the key (the list's type-select, the key-view loop); the Window menu lists them in
+  the system's order (Show Previous Tab, Show Next Tab, Move Tab to New Window, Merge All Windows).
+- Under e2e `-AppleWindowTabbingMode manual` is passed to the app (E2EKit), so a developer's "Prefer tabs when opening documents" never
+  turns a test's ⌘N into a tab.
+
+**The session** (`SuperExplorerCore/Session.swift`, `WindowPlacement.swift`; app side `Features/Windows/SessionRecorder` +
+`WindowManager.restore`). `<SE_USER_DATA>/settings/session.json` = `SessionSnapshot { version, windows[] }`, windows back to front (the
+last is the frontmost), each `{ frame, isFullScreen, selectedTab, tabs[] }` (frame = the one outside full screen), each tab
+`{ layout, activePane, panes[] }`, each pane `{ path, history (±50), historyIndex, selection (≤ 500), anchor, viewMode, sort, showHidden }`.
+- *Written* ~350 ms after any change (a model's state, a window move / resize, full screen, the tab bar: KVO on `tabGroup.windows` /
+  `selectedWindow`), and **last thing on quit** (`applicationShouldTerminate` → `saveForTermination`; after that nothing writes, so the
+  windows closing at exit never empty it). Closing the last window keeps the session as it was just before — the next launch
+  brings that window back **with every tab it had** (Hap's E14.4); an empty session is never written. The red close button of a
+  window with tabs closes every tab, and by `windowWillClose` AppKit has already taken the tab out of its tab bar, so the
+  session is noted in `windowShouldClose` (`SessionRecorder.windowMayClose`: the tab bar is still whole) and written by
+  `windowIsClosing` once no window is left; ⇧⌘W does the same through `whilePaused`. The file is replaced in one step
+  (`SettingsStore.set` writes atomically): a crash mid-write leaves the previous session.
+- *Read* at launch before the first window: every window and tab comes back — frame, tab order and grouping, the tab that was showing,
+  full screen (toggled last, once every window exists), stacking (the window that was in front is in front). A saved frame goes through
+  `WindowPlacement.place`: a frame whose title bar is on a connected display stays; one on an unplugged display is centred on the main
+  screen, shrunk to fit, and cascaded when several had to move. A folder that no longer exists reopens at its **nearest existing parent**
+  (`SessionSanitizer`, run off the main thread right after the windows appear; history entries that are gone are dropped, a selection in a
+  vanished folder too) — and a folder on a **disk that is no longer mounted reopens at home** (`reopenFolder`: when the nearest
+  parent would be `/Volumes`, the e2e `SE_VOLUMES_DIR`, or `/`, that says nothing about where the user was). A damaged file, a newer
+  `version`, or windows without tabs: the normal first window opens. Saved windows come back as the windows they were even with
+  System Settings ▸ "Prefer tabs when opening documents: Always" (each one is ordered in with `tabbingMode = .disallowed`, then
+  `.automatic` again — that setting is about new windows; ⌘N still follows it).
+- **Adding a field to the session** (a pane's column widths, a tab's split, a window's preview state): decoding asks only for what a
+  window cannot come back without (frame + tabs, panes, path). Give the new field a default in the memberwise `init` and read it
+  with `(try? c.decodeIfPresent(…)) ?? default` in the struct's `init(from:)` — a file written by the build before yours must still
+  bring the user's windows back (`SessionTests.aFileFromAnotherVersionKeepsItsWindows`). Bump `SessionSnapshot.currentVersion` only
+  when an OLDER build must not read the new file at all.
+- **Why our own file and not `NSWindowRestoration` / `encodeRestorableState`** (S0.1 first used AppKit's; N2 replaced it — `SE_RESTORE`,
+  `AppEnvironment.restoresWindows`, `AppDelegate: NSWindowRestoration`, `BrowserWindow.encodeRestorableState`, the `NSQuitAlwaysKeepsWindows`
+  default and `setFrameAutosaveName` are gone). AppKit restoration is skipped when System Settings ▸ "Close windows when quitting an
+  application" is on, and Finder always reopens its windows — we must come back whatever that says. It saves only what each window
+  encodes (here: a folder — no history, selection, sort, view, tab order or grouping), lives in `~/Library/Saved Application State/`
+  (outside `SE_USER_DATA`: a test could neither isolate nor read it), and does not sanitise a display or a folder that is gone. So every
+  window sets `isRestorable = false` (nothing is restored twice) and no frame autosave name; `state.windows[i].isRestorable` /
+  `frameAutosaveName` report it. A feature with state worth restoring adds it to the pane / tab snapshot in `Session.swift` (and a test).
+- Every window has `collectionBehavior.fullScreenPrimary` (the green button, View ▸ Enter Full Screen ⌃⌘F). Full screen is the one thing a
+  routine `make e2e` must not do (it switches the owner's display to a new Space): that test is opt-in, `SE_E2E_FULLSCREEN=1 swift test
+  --filter N2_TabsAndWindowsTests/fullScreenComesBack`.
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and
@@ -599,8 +663,8 @@ permission** and cannot touch any other app:
 
 | Driver command | Parameters | Does |
 |---|---|---|
-| `state` | – | windows → tabs → panes (path, history, selection, `visibleNames`, `loadState`, sort, flags); per window the title, frame, appearance, toolbar items with their enabled state, `sidebarCollapsed`, `isRestorable`, `tabbingIdentifier`, `frameAutosaveName`, `toolbarCustomizable`; `features.<id>` from `testState`; and `app` (pid, feature classes, command ids, `opened` = what `NSWorkspace` was asked to open, watched folders, cached listings, userData, home, `mainMenu` = the menu bar as titles + shortcuts, `otherWindows` = visible non-browser windows such as Settings) |
-| `elements` | `window?`, `verbose?` | the window's accessibility tree, flattened: `{ role, identifier, label, value, frame (window coords, top-left origin), enabled, selected, depth }`. Table rows and column headers are synthesised (`entry:`/`column:`) because AppKit's row proxies are opaque |
+| `state` | – | **windows** (each a visible window = a native tab group: `frame`, `isFullScreen`, `onScreen`, `tabBarVisible`, `isRestorable`, `tabbingIdentifier`, `frameAutosaveName`, `toolbarCustomizable`, `sidebarCollapsed`) → **tabs** (the window controllers of the group in tab-bar order, `active` = the one showing, `title`) → panes (path, history, selection, `visibleNames`, `loadState`, sort, flags), toolbar items with their enabled state, `features.<id>` from `testState`, and `app` (pid, feature classes, command ids, `opened` = what `NSWorkspace` was asked to open, watched folders, cached listings, `screens` = the connected displays' visible frames, `tabCount`, userData, home, `mainMenu` = the menu bar as titles + shortcuts, `otherWindows` = visible non-browser windows such as Settings) |
+| `elements` | `window?`, `tab?`, `verbose?` | the window's accessibility tree, flattened: `{ role, identifier, label, value, frame (window coords, top-left origin), enabled, selected, depth }`. Table rows and column headers are synthesised (`entry:`/`column:`) because AppKit's row proxies are opaque |
 | `click` | `identifier` \| `label`[+`role`] \| `x`,`y`; `count`, `modifiers` (`shift`,`cmd`,`opt`,`ctrl`), `button`, `index`, `timeout` (ms, default 3000), `window?` | a **real mouse event** at the element's centre through the app's event queue. Waits up to `timeout` for the element to exist (like Playwright) |
 | `press` | `identifier` \| `label`[+`role`], `index`, `timeout`, `window?` | the element's own accessibility **press** (VoiceOver's activate) — for what a mouse click cannot reach: a hover-only button (a sidebar section's `Hide` / `Show`, role `AXUnknown`) |
 | `key` | `key` (`"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`), `window?` | a real key event: menu key equivalents first, then the KeyRouter, then the first responder. Answers `{via: menu|router|responder}` |
@@ -610,13 +674,21 @@ permission** and cannot touch any other app:
 | `command` | `id` | runs a registered command (skipped if its `when` is false); `{performed}` |
 | `screenshot` | `path`, `method` (`compositor` default \| `in-process`), `scale` (in-process only) | the whole window — title bar, toolbar, sidebar, list, status bar — as a PNG. `compositor` = `screencapture -l <window>`: the real picture, **with Liquid Glass**; `in-process` = AppKit renders a bitmap, flat. The answer's `method` says which one you got (the driver falls back to in-process if the capture fails) |
 | `tokens` | – | every Hap colour token as `{light, dark, current}` under the window's appearance (the window's `appearance` name is also in `state`) |
-| `quit` | – | terminates the app |
+| `setFrame` | `x`,`y`,`width`,`height` (screen coordinates, origin bottom-left), `window?`, `tab?` | moves / resizes a window as a drag would (the delegate callbacks run, so the session notices) |
+| `moveTab` | `to`, `window?`, `tab?` | the tab goes to this position of its window's tab bar (what dragging it within the bar does) |
+| `quit` | – | terminates the app (through `applicationShouldTerminate`, so the session is saved) |
+
+Every command that acts on a window takes `window` (an index into `state.windows` — a visible window, i.e. a tab group) and `tab` (an index
+into that window's tabs); with neither it means the focused window's showing tab. Only the showing tab of a window has a visible view
+tree, so `elements`, `click` and `screenshot` mean that one. `menu` and `command` also work with no window open (File ▸ New Window).
 
 E2E-mode quirks you will otherwise lose hours to (all handled by the driver — do not "fix" them in app code):
 the app is an `.accessory` and reports itself active (an inactive app ignores row clicks); a context-menu popup is
 **modal** and blocks the main thread, so drive `contextMenuItems` through their commands or unit-test the menu
 builder; two clicks on the same spot inside `NSEvent.doubleClickInterval` are a double-click to an NSTableView whatever
 their `clickCount` says, so the driver waits that interval between separate clicks on one spot and before any double-click;
+an inactive app still gets a key window from AppKit once launching ends (not necessarily the one just shown), so `WindowManager.restore`
+brings the saved front window forward on the next run-loop turn;
 a plain click on a row inside a multi-selection collapses the selection only after that interval (the driver waits it out);
 shifted letters need an upper-case `charactersIgnoringModifiers` (else ⇧⌘H is ⌘H = Hide); the SwiftUI accessibility tree
 only exists after `AXEnhancedUserInterface` is set (the app does it under `SE_E2E`); a menu item with no target (Hide Sidebar, Select All) is validated by the driver against the focused window's responder chain, because an e2e app has no key window; a process that dies takes its app with it
@@ -652,8 +724,12 @@ struct WalkingSkeletonTests {
 }
 ```
 
-`SuperExplorerApp` (an actor): `withApp` / `launch(startPath:home:userData:appearance:env:)`, `state()`, `elements()`,
-`element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `key`, `type`, `menu`, `command`, `screenshot`,
+`SuperExplorerApp` (an actor): `withApp` / `launch(startPath:home:userData:appearance:env:)` (pass the same `userData` to a second `launch`
+to test a relaunch — **the session comes with it**: the second launch brings the first one's windows back and ignores `startPath`. A test
+that reuses the folder only for a *setting* and wants a fresh window removes `<userData>/settings/session.json` in between, as
+`V1_IconViewTests.eachFolderRemembersItsView` does), `state()` (`windows[i].tabs[j]`, `.tabTitles`, `.frame`, `.isFullScreen`, `.onScreen`; `state.screens`, `.tabCount`),
+`elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `key`, `type`, `menu`, `command`, `setFrame`
+(all take `window:` and `tab:`), `screenshot`,
 `waitUntil(timeout:_:_:)` (polls `state`, the timeout message carries the last pane), `waitForElement`, `waitForText`,
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
 it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
