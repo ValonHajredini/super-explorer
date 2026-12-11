@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>SuperExplorer</string>
+    <key>CFBundleIconFile</key>
+    <string>icon</string>
+    <key>CFBundleIdentifier</key>
+    <string>app.superexplorer.SuperExplorer</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Super Explorer</string>
+    <key>CFBundleDisplayName</key>
+    <string>Super Explorer</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>SuperExplorerApplication</string>
+    <key>NSSupportsAutomaticTermination</key>
+    <false/>
+    <key>NSSupportsSuddenTermination</key>
+    <false/>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Super Explorer shows the files on your Desktop when you open that folder.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Super Explorer shows the files in your Documents folder when you open it.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Super Explorer shows the files in your Downloads folder when you open it.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Super Explorer shows the files on external drives when you open them.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>Super Explorer shows the files on network volumes when you open them.</string>
+</dict>
+</plist>

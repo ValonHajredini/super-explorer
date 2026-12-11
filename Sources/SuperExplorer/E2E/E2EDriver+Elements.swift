@@ -1,0 +1,255 @@
+import AppKit
+
+/// One accessibility element as the driver reports it. Frames are in WINDOW coordinates: origin at the top-left of the
+/// window frame (title bar included), y down, in points — the same space `click {x, y}` and screenshots use.
+struct E2EElement {
+    var role: String
+    var identifier: String
+    var label: String
+    var value: String
+    var frame: CGRect
+    var enabled: Bool
+    var selected: Bool
+    var depth: Int
+    /// Every accessibility attribute the node answers (only with `elements {verbose: true}`; for debugging a missing label).
+    var attributes: [String: String]?
+
+    var json: [String: Any] {
+        var out: [String: Any] = [
+            "role": role, "identifier": identifier, "label": label, "value": value,
+            "frame": ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height],
+            "enabled": enabled, "selected": selected, "depth": depth,
+        ]
+        if let attributes { out["attributes"] = attributes }
+        return out
+    }
+}
+
+extension E2EDriver {
+    /// `elements`: the window's accessibility tree, flattened depth-first (`depth` says where each one sits).
+    func elementsJSON(window: NSWindow, verbose: Bool = false) throws -> [[String: Any]] {
+        try collectElements(window: window, verbose: verbose).map(\.json)
+    }
+
+    func collectElements(window: NSWindow, verbose: Bool = false) throws -> [E2EElement] {
+        guard let frameView = window.contentView?.superview else { throw DriverError("window has no content") }
+        var walker = AccessibilityWalker(window: window)
+        walker.verbose = verbose
+        walker.walk(frameView, depth: 0)
+        walker.nameToolbarButtons()
+        return walker.elements
+    }
+}
+
+/// Walks `NSAccessibility` in-process. Most nodes are real `NSView`s (typed protocol); the ones AppKit and SwiftUI make
+/// up (table rows, SwiftUI nodes) answer only the legacy attribute API, so both readers are here.
+struct AccessibilityWalker {
+    let window: NSWindow
+    var elements: [E2EElement] = []
+    var verbose = false
+    private let limit = 4000
+
+    init(window: NSWindow) {
+        self.window = window
+    }
+
+    mutating func walk(_ node: Any, depth: Int) {
+        guard depth < 40, elements.count < limit else { return }
+
+        // a table: report the rows that exist (the visible ones) straight from their row views — the system's row proxies
+        // carry neither identifiers nor frames
+        if let table = node as? NSTableView {
+            append(node, depth: depth)
+            walkRows(of: table, depth: depth + 1)
+            return
+        }
+        append(node, depth: depth)
+        for child in children(of: node) { walk(child, depth: depth + 1) }
+    }
+
+    private mutating func walkRows(of table: NSTableView, depth: Int) {
+        // the column headers (the system keeps them out of the table's children)
+        if let header = table.headerView {
+            for (index, column) in table.tableColumns.enumerated() {
+                let rect = header.convert(header.headerRect(ofColumn: index), to: nil)
+                elements.append(
+                    E2EElement(
+                        role: "AXColumnHeader", identifier: "column:\(column.identifier.rawValue)", label: column.title, value: "",
+                        frame: CGRect(x: rect.minX, y: window.frame.height - rect.maxY, width: rect.width, height: rect.height),
+                        enabled: true, selected: false, depth: depth))
+            }
+        }
+        let visible = table.rows(in: table.visibleRect)
+        guard visible.length > 0 else { return }
+        for row in visible.location..<(visible.location + visible.length) {
+            guard let rowView = table.rowView(atRow: row, makeIfNecessary: false) else { continue }
+            elements.append(
+                E2EElement(
+                    role: "AXRow", identifier: rowView.accessibilityIdentifier(),
+                    label: rowView.accessibilityLabel() ?? "", value: "",
+                    frame: windowFrame(of: rowView), enabled: true, selected: rowView.isSelected, depth: depth))
+            for cell in rowView.subviews { walk(cell, depth: depth + 1) }
+        }
+    }
+
+    private func windowRelative(cocoaScreenRect r: CGRect) -> CGRect {
+        CGRect(x: r.minX - window.frame.minX, y: window.frame.maxY - r.maxY, width: r.width, height: r.height)
+    }
+
+    private func windowFrame(of view: NSView) -> CGRect {
+        let r = view.convert(view.bounds, to: nil)
+        return CGRect(x: r.minX, y: window.frame.height - r.maxY, width: r.width, height: r.height)
+    }
+
+    private mutating func append(_ node: Any, depth: Int) {
+        let reader = AXReader(node)
+        let frame: CGRect
+        if let view = node as? NSView {
+            frame = windowFrame(of: view)
+        } else if node is NSAccessibilityProtocol || reader.isOpaque {
+            // typed accessibility objects answer in Cocoa screen coordinates (origin bottom-left of the main display)
+            frame = windowRelative(cocoaScreenRect: reader.frame())
+        } else {
+            // the legacy `AXFrame` attribute answers in accessibility coordinates (origin TOP-left of the main display)
+            let r = reader.frame()
+            let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+            let windowTop = primaryHeight - window.frame.maxY
+            frame = CGRect(x: r.minX - window.frame.minX, y: r.minY - windowTop, width: r.width, height: r.height)
+        }
+        elements.append(
+            E2EElement(
+                role: reader.role(), identifier: reader.identifier(), label: reader.label(), value: reader.value(), frame: frame,
+                enabled: reader.enabled(), selected: reader.selected(), depth: depth,
+                attributes: verbose ? reader.allAttributes() : nil))
+    }
+
+    private func children(of node: Any) -> [Any] { AXReader(node).children() }
+
+    /// The toolbar's buttons carry no identifier from AppKit; match them to the toolbar's items by label and name them
+    /// `toolbar.<itemIdentifier>` (group sub-items included), so tests click `toolbar.go.back`, not a guess.
+    mutating func nameToolbarButtons() {
+        guard let toolbar = window.toolbar else { return }
+        var byLabel: [String: (id: String, enabled: Bool)] = [:]
+        func visit(_ item: NSToolbarItem) {
+            if let group = item as? NSToolbarItemGroup {
+                for sub in group.subitems { visit(sub) }
+                return
+            }
+            if !item.label.isEmpty { byLabel[item.label] = (item.itemIdentifier.rawValue, item.isEnabled) }
+        }
+        for item in toolbar.items { visit(item) }
+        for i in elements.indices where elements[i].role == "AXButton" && elements[i].identifier.isEmpty {
+            if let found = byLabel[elements[i].label] {
+                elements[i].identifier = "toolbar.\(found.id)"
+                // the buttons of a segmented group stay "enabled" to accessibility; the item knows
+                elements[i].enabled = found.enabled
+            }
+        }
+    }
+}
+
+/// Reads accessibility attributes from either a typed `NSAccessibilityProtocol` object or a legacy proxy.
+struct AXReader {
+    let node: Any
+    init(_ node: Any) { self.node = node }
+
+    private var typed: NSAccessibilityProtocol? { node as? NSAccessibilityProtocol }
+    private var legacy: NSObject? { typed == nil ? (node as? NSObject) : nil }
+
+    /// SwiftUI's `AccessibilityNode` declares neither the protocol nor the legacy attributes, but implements the getters:
+    /// ask the object for them by name (only if it responds, so this never raises).
+    private func dynamic(_ getter: String) -> Any? {
+        guard let object = node as? NSObject, object.responds(to: Selector(getter)) else { return nil }
+        return object.value(forKey: getter)
+    }
+
+    var isOpaque: Bool { isOpaqueNode }
+
+    private var isOpaqueNode: Bool {
+        guard typed == nil, let object = node as? NSObject else { return false }
+        return LegacyAX.attributeNames(of: object).isEmpty
+    }
+
+    func role() -> String {
+        if isOpaqueNode, let r = dynamic("accessibilityRole") as? String { return r }
+        if let t = typed { return t.accessibilityRole()?.rawValue ?? "AXUnknown" }
+        return (legacy.flatMap { LegacyAX.value(of: $0, .role) } as? String) ?? "AXUnknown"
+    }
+
+    func identifier() -> String {
+        // a view answers directly; other objects by selector (the protocol's identifier requirement is optional and
+        // imports awkwardly, and the legacy attribute API does not return identifiers set with setAccessibilityIdentifier)
+        if let view = node as? NSView { return view.accessibilityIdentifier() }
+        return (dynamic("accessibilityIdentifier") as? String)
+            ?? ((node as? NSObject).flatMap { LegacyAX.value(of: $0, .identifier) } as? String) ?? ""
+    }
+
+    func label() -> String {
+        if isOpaqueNode {
+            return (dynamic("accessibilityLabel") as? String) ?? (dynamic("accessibilityTitle") as? String) ?? ""
+        }
+        if let t = typed {
+            return t.accessibilityLabel() ?? t.accessibilityTitle() ?? ""
+        }
+        guard let l = legacy else { return "" }
+        return (LegacyAX.value(of: l, .description) as? String) ?? (LegacyAX.value(of: l, .title) as? String) ?? ""
+    }
+
+    func value() -> String {
+        let raw: Any? = isOpaqueNode ? dynamic("accessibilityValue") : (typed?.accessibilityValue() ?? legacy.flatMap { LegacyAX.value(of: $0, .value) })
+        guard let raw else { return "" }
+        if let s = raw as? String { return s }
+        if let n = raw as? NSNumber { return n.stringValue }
+        return ""
+    }
+
+    func frame() -> CGRect {
+        if isOpaqueNode, let v = dynamic("accessibilityFrame") as? NSValue { return v.rectValue }
+        if let t = typed { return t.accessibilityFrame() }
+        if let l = legacy, let v = LegacyAX.value(of: l, named: "AXFrame") as? NSValue { return v.rectValue }
+        return .zero
+    }
+
+    func enabled() -> Bool {
+        if isOpaqueNode { return (dynamic("accessibilityEnabled") as? Bool) ?? true }
+        if let t = typed { return t.isAccessibilityEnabled() }
+        return (legacy.flatMap { LegacyAX.value(of: $0, .enabled) } as? Bool) ?? true
+    }
+
+    func selected() -> Bool {
+        if isOpaqueNode { return (dynamic("accessibilitySelected") as? Bool) ?? false }
+        if let t = typed { return t.isAccessibilitySelected() }
+        return (legacy.flatMap { LegacyAX.value(of: $0, .selected) } as? Bool) ?? false
+    }
+
+    /// Every attribute the node answers, as text (debugging aid).
+    func allAttributes() -> [String: String] {
+        guard let object = node as? NSObject else { return [:] }
+        var out: [String: String] = [:]
+        for name in LegacyAX.attributeNames(of: object) {
+            if name == .children || name == .parent || name == .topLevelUIElement || name == .window { continue }
+            out[name.rawValue] = String(describing: LegacyAX.value(of: object, name) ?? "nil")
+        }
+        return out
+    }
+
+    func children() -> [Any] {
+        var result: [Any] = []
+        if isOpaqueNode {
+            if let kids = dynamic("accessibilityChildren") as? [Any] { return kids }
+            return []
+        }
+        if let t = typed {
+            result = t.accessibilityChildren() ?? []
+        } else {
+            result = (legacy.flatMap { LegacyAX.value(of: $0, .children) } as? [Any]) ?? []
+        }
+        // SwiftUI's wrapper nodes list their content only under this attribute
+        if result.isEmpty, let object = node as? NSObject,
+            let more = LegacyAX.value(of: object, named: "AXChildrenInNavigationOrder") as? [Any]
+        {
+            result = more
+        }
+        return result
+    }
+}

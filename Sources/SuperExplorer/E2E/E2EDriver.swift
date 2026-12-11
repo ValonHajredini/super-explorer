@@ -1,0 +1,109 @@
+import AppKit
+import Foundation
+
+/// The in-process test driver (started under `SE_E2E=1`). It answers JSON-line requests from `E2EKit` on a Unix socket:
+/// `state`, `elements`, `click`, `key`, `type`, `menu`, `command`, `screenshot`, `tokens`, `quit`. It needs no macOS
+/// permission (no Accessibility, no Screen Recording) because it never leaves the process: it reads the accessibility tree
+/// through the `NSAccessibility` API, synthesises real `NSEvent`s and renders its own windows.
+///
+/// Wire format: request `{"id": 1, "cmd": "click", ...params}` → response `{"id": 1, "ok": true, "result": …}` or
+/// `{"id": 1, "ok": false, "error": "…"}`. See CLAUDE.md for every command's parameters.
+final class E2EDriver {
+    private let socketPath: String
+    private var server: E2ESocketServer?
+
+    init(socketPath: String) { self.socketPath = socketPath }
+
+    func start() {
+        let server = E2ESocketServer(path: socketPath) { [self] line in
+            await handle(line)
+        }
+        if !server.start() { FileHandle.standardError.write(Data("e2e: cannot listen on \(socketPath)\n".utf8)) }
+        self.server = server
+    }
+
+    func stop() { server?.stop() }
+
+    /// A test process that dies (a crash, a ^C) cannot quit its app. `E2EKit` passes its own PID as `SE_E2E_PARENT_PID`;
+    /// the app watches it and exits when it is gone, so a crashed suite never leaves apps running on the machine.
+    func watchParent() {
+        guard let raw = ProcessInfo.processInfo.environment["SE_E2E_PARENT_PID"], let parent = pid_t(raw), parent > 1 else { return }
+        Task { @MainActor in
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                if kill(parent, 0) != 0, errno == ESRCH {
+                    server?.stop()
+                    exit(0)
+                }
+            }
+        }
+    }
+
+    struct DriverError: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
+    }
+
+    // MARK: dispatch
+
+    private func handle(_ line: Data) async -> Data {
+        var response: [String: Any] = [:]
+        do {
+            guard let request = try JSONSerialization.jsonObject(with: line) as? [String: Any], let cmd = request["cmd"] as? String
+            else { throw DriverError("request is not a JSON object with a 'cmd'") }
+            if let id = request["id"] { response["id"] = id }
+            let result = try await run(cmd, request)
+            response["ok"] = true
+            response["result"] = result
+        } catch {
+            response["ok"] = false
+            response["error"] = "\(error)"
+        }
+        return (try? JSONSerialization.data(withJSONObject: response)) ?? Data(#"{"ok":false,"error":"unserialisable response"}"#.utf8)
+    }
+
+    private func run(_ cmd: String, _ p: [String: Any]) async throws -> Any {
+        switch cmd {
+        case "ping": return "pong"
+        case "state": return stateJSON()
+        case "elements": return try elementsJSON(window: try window(p), verbose: (p["verbose"] as? Bool) ?? false)
+        case "click": return try await click(p)
+        case "key": return try await key(p)
+        case "type": return try await type(p)
+        case "menu": return try menu(p)
+        case "command": return try command(p)
+        case "screenshot": return try await screenshot(p)
+        case "tokens": return try tokens(p)
+        case "quit":
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(50))
+                NSApp.terminate(nil)
+            }
+            return "bye"
+        default: throw DriverError("unknown command '\(cmd)'")
+        }
+    }
+
+    // MARK: windows
+
+    /// The window a request means: `"window": <index>` or the focused one.
+    func controller(_ p: [String: Any]) throws -> BrowserWindowController {
+        let windows = AppServices.shared.windows
+        if let index = p["window"] as? Int {
+            guard index >= 0, index < windows.controllers.count else { throw DriverError("no window \(index)") }
+            return windows.controllers[index]
+        }
+        guard let focused = windows.focused else { throw DriverError("no window is open") }
+        return focused
+    }
+
+    func window(_ p: [String: Any]) throws -> NSWindow {
+        guard let window = try controller(p).window else { throw DriverError("window has no NSWindow") }
+        return window
+    }
+
+    /// Let the run loop turn (posted events dispatch, observation loops re-run, SwiftUI updates).
+    func settle(_ milliseconds: Int = 40) async {
+        try? await Task.sleep(for: .milliseconds(milliseconds))
+    }
+}

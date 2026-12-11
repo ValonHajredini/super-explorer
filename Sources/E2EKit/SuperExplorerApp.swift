@@ -1,0 +1,371 @@
+import Darwin
+import Foundation
+
+/// A running Super Explorer under test: spawns `dist/Super Explorer.app/Contents/MacOS/SuperExplorer` as a child process
+/// with `SE_E2E=1` and a fresh socket, and drives it through the in-process test driver (JSON lines over a Unix socket).
+/// The app never becomes the active app, never takes focus and needs no macOS permission.
+///
+///     try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path) { app in
+///         try await app.doubleClick(identifier: "entry:\(fx.path("Alpha"))")
+///         try await app.waitUntil { $0.pane.folderName == "Alpha" }
+///     }
+public actor SuperExplorerApp {
+    // MARK: launching
+
+    /// Launch the app and run `body`; the app is always quit afterwards (its own PID is killed if it will not go).
+    public static func withApp<T: Sendable>(
+        startPath: String, home: String? = nil, userData: String? = nil, appearance: Appearance = .light,
+        env: [String: String] = [:], _ body: (SuperExplorerApp) async throws -> T
+    ) async throws -> T {
+        let app = try await launch(startPath: startPath, home: home, userData: userData, appearance: appearance, env: env)
+        do {
+            let result = try await body(app)
+            await app.quit()
+            return result
+        } catch {
+            await app.quit()
+            throw error
+        }
+    }
+
+    /// Spawn the app. `home` is what Favorites treat as home — it defaults to a fresh fixture (Desktop, Documents,
+    /// Downloads), so a test never shows the developer's real folders. `userData` defaults to a fresh temp folder.
+    public static func launch(
+        startPath: String, home: String? = nil, userData: String? = nil, appearance: Appearance = .light,
+        env: [String: String] = [:]
+    ) async throws -> SuperExplorerApp {
+        let binary = Paths.appBinary
+        guard FileManager.default.isExecutableFile(atPath: binary) else { throw E2EError.appNotBuilt(binary) }
+        Cleanup.sweepOnce()
+
+        let slot = try await SlotLock.acquire()
+        var created: [URL] = []
+        do {
+            let homePath: String
+            if let home { homePath = home } else {
+                let fixture = try Fixture.makeHome()
+                created.append(fixture.url)
+                homePath = fixture.path
+            }
+            let userDataPath: String
+            if let userData { userDataPath = userData } else {
+                let url = URL(fileURLWithPath: "/private/tmp/se-ud-\(String(UUID().uuidString.lowercased().prefix(8)))")
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                created.append(url)
+                userDataPath = url.path
+            }
+            let runID = String(UUID().uuidString.lowercased().prefix(8))
+            let socketPath = "/private/tmp/se-e2e-run-\(runID).sock"
+            let logPath = "/private/tmp/se-e2e-run-\(runID).log"
+
+            var environment = ProcessInfo.processInfo.environment
+            // nothing of the developer's environment may steer the app under test
+            for key in environment.keys where key.hasPrefix("SE_") { environment[key] = nil }
+            environment["SE_E2E"] = "1"
+            environment["SE_E2E_SOCKET"] = socketPath
+            environment["SE_START_PATH"] = startPath
+            environment["SE_HOME"] = homePath
+            environment["SE_USER_DATA"] = userDataPath
+            environment["SE_APPEARANCE"] = appearance.rawValue
+            // the app exits by itself if this test process dies (see E2EDriver.watchParent)
+            environment["SE_E2E_PARENT_PID"] = String(getpid())
+            for (k, v) in env { environment[k] = v }
+
+            FileManager.default.createFile(atPath: logPath, contents: nil)
+            let log = try FileHandle(forWritingTo: URL(fileURLWithPath: logPath))
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: binary)
+            process.environment = environment
+            process.standardOutput = log
+            process.standardError = log
+            try process.run()
+            let pid = process.processIdentifier
+
+            let client = SocketClient()
+            let app = SuperExplorerApp(
+                process: process, pid: pid, client: client, slot: slot, socketPath: socketPath, logPath: logPath,
+                createdPaths: created)
+            do {
+                try await app.waitForDriver()
+                // a window exists and every pane has finished its first listing: tests start from a settled app
+                try await app.waitUntil(timeout: 20, "the first window to settle") { state in
+                    !state.windows.isEmpty
+                        && state.windows.allSatisfy { w in w.tabs.allSatisfy { t in t.panes.allSatisfy { $0.loadState != "loading" } } }
+                }
+                _ = try await app.waitForElement(timeout: 10, "the list") { $0.identifier == "list" }
+            } catch {
+                let tail = app.logTail()
+                await app.quit()
+                throw E2EError.launchFailed("\(error)\n--- app log ---\n\(tail)")
+            }
+            return app
+        } catch {
+            slot.release()
+            for url in created { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
+    }
+
+    // MARK: state
+
+    public nonisolated let pid: Int32
+    private let process: Process
+    private let client: SocketClient
+    private let slot: SlotLock
+    private let socketPath: String
+    private let logPath: String
+    private let createdPaths: [URL]
+    private var quitDone = false
+
+    private init(
+        process: Process, pid: Int32, client: SocketClient, slot: SlotLock, socketPath: String, logPath: String,
+        createdPaths: [URL]
+    ) {
+        self.process = process
+        self.pid = pid
+        self.client = client
+        self.slot = slot
+        self.socketPath = socketPath
+        self.logPath = logPath
+        self.createdPaths = createdPaths
+    }
+
+    private func waitForDriver() async throws {
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if !process.isRunning { throw E2EError.launchFailed("the app exited with status \(process.terminationStatus)") }
+            if FileManager.default.fileExists(atPath: socketPath) {
+                do {
+                    try client.connect(path: socketPath)
+                    _ = try await client.request("ping")
+                    return
+                } catch {
+                    // listening socket not ready yet
+                }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw E2EError.timeout("the app's test driver (30 s)")
+    }
+
+    /// The last lines the app wrote to stdout / stderr (crash reasons end up here).
+    public nonisolated func logTail(lines: Int = 40) -> String {
+        guard let text = try? String(contentsOfFile: logPath, encoding: .utf8) else { return "" }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
+    }
+
+    // MARK: reading
+
+    /// Windows → tabs → panes, plus each feature's `testState`.
+    public func state() async throws -> AppState { AppState(json: try await client.request("state")) }
+
+    /// The accessibility tree of a window, flattened depth-first. `window` is an index (default: the focused window).
+    public func elements(window: Int? = nil, verbose: Bool = false) async throws -> [UIElement] {
+        var params: [String: Any] = ["verbose": verbose]
+        if let window { params["window"] = window }
+        return try await client.request("elements", params).array.map(UIElement.init)
+    }
+
+    /// The first element with this identifier, if there is one right now.
+    public func element(identifier: String) async throws -> UIElement? {
+        try await elements().first { $0.identifier == identifier }
+    }
+
+    /// Every colour token resolved under the window's appearance (and its light / dark definition).
+    public func tokens() async throws -> JSONValue { try await client.request("tokens") }
+
+    // MARK: input
+
+    public enum Button: String, Sendable { case left, right }
+
+    /// Click an element (by `identifier`, or `label` [+ `role`]) or a point (`x`, `y` in window coordinates). A real mouse
+    /// event goes through the app's event queue at the element's centre.
+    public func click(
+        identifier: String? = nil, label: String? = nil, role: String? = nil, x: Double? = nil, y: Double? = nil,
+        count: Int = 1, modifiers: [Modifier] = [], button: Button = .left, index: Int = 0, window: Int? = nil
+    ) async throws {
+        var params: [String: Any] = ["count": count, "modifiers": modifiers.map(\.rawValue), "button": button.rawValue, "index": index]
+        if let identifier { params["identifier"] = identifier }
+        if let label { params["label"] = label }
+        if let role { params["role"] = role }
+        if let x, let y { params["x"] = x; params["y"] = y }
+        if let window { params["window"] = window }
+        _ = try await client.request("click", params)
+    }
+
+    public func doubleClick(
+        identifier: String? = nil, label: String? = nil, role: String? = nil, modifiers: [Modifier] = [], window: Int? = nil
+    ) async throws {
+        try await click(identifier: identifier, label: label, role: role, count: 2, modifiers: modifiers, window: window)
+    }
+
+    public func rightClick(identifier: String? = nil, label: String? = nil, role: String? = nil) async throws {
+        try await click(identifier: identifier, label: label, role: role, button: .right)
+    }
+
+    /// A keystroke: `"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`. Goes through the menu bar's key equivalents first,
+    /// then the key router, then the first responder. Answers which of them took it.
+    @discardableResult
+    public func key(_ spec: String, window: Int? = nil) async throws -> String {
+        var params: [String: Any] = ["key": spec]
+        if let window { params["window"] = window }
+        return try await client.request("key", params)["via"].string ?? ""
+    }
+
+    /// Type text into the first responder, one key event per character.
+    public func type(_ text: String, window: Int? = nil) async throws {
+        var params: [String: Any] = ["text": text]
+        if let window { params["window"] = window }
+        _ = try await client.request("type", params)
+    }
+
+    /// Find a real menu item (`["Go", "Enclosing Folder"]`), validate it and — unless `perform` is false — perform it.
+    @discardableResult
+    public func menu(_ path: [String], perform: Bool = true) async throws -> MenuResult {
+        let r = try await client.request("menu", ["path": path, "perform": perform])
+        return MenuResult(
+            found: r["found"].bool ?? false, enabled: r["enabled"].bool ?? false, performed: r["performed"].bool ?? false,
+            title: r["title"].string ?? "", checked: r["checked"].bool ?? false)
+    }
+
+    /// Run a registered command by id (skipped when its `when` says it is disabled). Returns whether it ran.
+    @discardableResult
+    public func command(_ id: String) async throws -> Bool {
+        try await client.request("command", ["id": id])["performed"].bool ?? false
+    }
+
+    // MARK: screenshots
+
+    public enum ScreenshotMethod: String, Sendable {
+        /// The window as the system compositor draws it (`screencapture -l`): Liquid Glass, vibrancy, the real toolbar. The
+        /// picture has the display's own scale.
+        case compositor
+        /// AppKit renders the window into a bitmap (`scale` x): no glass. The driver's fallback when the compositor capture fails.
+        case inProcess = "in-process"
+    }
+
+    /// What the last `screenshot` was made with — a test that must show glass can check it.
+    public private(set) var lastScreenshotMethod: ScreenshotMethod?
+    /// Why the compositor capture fell back to the in-process render, when it did.
+    public private(set) var lastScreenshotNote: String?
+
+    /// Save the whole window (title bar, toolbar, sidebar, list, status bar) to `docs/screenshots/<name>.png` of the repo.
+    /// Defaults to the compositor capture (the only picture with Liquid Glass); the driver falls back to the in-process
+    /// render if that fails, and `lastScreenshotMethod` says which one you got. Returns the file.
+    @discardableResult
+    public func screenshot(_ name: String, method: ScreenshotMethod = .compositor, scale: Int = 2) async throws -> URL {
+        let url = Paths.repoRoot.appendingPathComponent("docs/screenshots/\(name).png")
+        let answer = try await client.request("screenshot", ["path": url.path, "scale": scale, "method": method.rawValue])
+        lastScreenshotMethod = answer["method"].string.flatMap(ScreenshotMethod.init(rawValue:))
+        lastScreenshotNote = answer["note"].string
+        return url
+    }
+
+    // MARK: waiting
+
+    /// Poll the app's state until `predicate` holds (like Playwright's `expect.poll`). Throws a timeout carrying the last state.
+    public func waitUntil(
+        timeout: TimeInterval = 5, interval: TimeInterval = 0.05, _ description: String = "the condition",
+        _ predicate: @Sendable (AppState) throws -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last: AppState?
+        while true {
+            let current = try await state()
+            last = current
+            if try predicate(current) { return }
+            if Date() > deadline { break }
+            try await Task.sleep(for: .seconds(interval))
+        }
+        let pane = last?.pane
+        throw E2EError.timeout(
+            "\(description) (\(timeout)s). Last pane: path=\(pane?.path ?? "?") selection=\(pane?.selectedNames ?? []) names=\(pane?.visibleNames ?? [])")
+    }
+
+    /// Poll until an element satisfying `predicate` exists; returns it.
+    @discardableResult
+    public func waitForElement(
+        timeout: TimeInterval = 5, _ description: String = "an element", _ predicate: @Sendable (UIElement) -> Bool
+    ) async throws -> UIElement {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if let found = try await elements().first(where: predicate) { return found }
+            if Date() > deadline { throw E2EError.timeout("\(description) (\(timeout)s)") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Poll until the elements, read as text, satisfy `predicate` (the status bar says "5 items").
+    public func waitForText(identifier: String, timeout: TimeInterval = 5, equals expected: String) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = "<none>"
+        while true {
+            if let e = try await element(identifier: identifier) {
+                last = e.text
+                if e.text == expected { return }
+            }
+            if Date() > deadline { throw E2EError.timeout("\(identifier) to read '\(expected)' (it reads '\(last)')") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    // MARK: ending
+
+    /// Ask the app to quit; kill ITS OWN process if it does not exit within 5 s. Releases the machine-wide slot.
+    public func quit() async {
+        guard !quitDone else { return }
+        quitDone = true
+        _ = try? await client.request("quit")
+        client.close()
+        let deadline = Date().addingTimeInterval(5)
+        while process.isRunning, Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        if process.isRunning {
+            // only the PID this launch recorded — never a pattern
+            kill(pid, SIGKILL)
+            process.waitUntilExit()
+        }
+        slot.release()
+        try? FileManager.default.removeItem(atPath: socketPath)
+        try? FileManager.default.removeItem(atPath: logPath)
+        for url in createdPaths { try? FileManager.default.removeItem(at: url) }
+    }
+}
+
+extension SuperExplorerApp {
+    /// The `minos` and `sdk` versions stamped into the app binary (`LC_BUILD_VERSION`), e.g. `(26, 0)`. macOS runs an app linked against
+    /// an SDK older than 26 in compatibility mode — without Liquid Glass — so a test can guard it. `nil` if `otool` cannot read it.
+    public static func builtAgainstSDK() -> (major: Int, minor: Int)? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/otool")
+        process.arguments = ["-l", Paths.appBinary]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard let text = String(data: data, encoding: .utf8), let range = text.range(of: "LC_BUILD_VERSION") else { return nil }
+        for line in text[range.upperBound...].split(separator: "\n").prefix(8) {
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            if parts.count == 2, parts[0] == "sdk" {
+                let numbers = parts[1].split(separator: ".").compactMap { Int($0) }
+                if numbers.count >= 2 { return (numbers[0], numbers[1]) }
+            }
+        }
+        return nil
+    }
+}
+
+enum Paths {
+    /// The repository root: this file is `<root>/Sources/E2EKit/SuperExplorerApp.swift`.
+    static var repoRoot: URL {
+        if let override = ProcessInfo.processInfo.environment["SE_REPO_ROOT"] { return URL(fileURLWithPath: override, isDirectory: true) }
+        return URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    /// `dist/Super Explorer.app/Contents/MacOS/SuperExplorer` (override with `SE_APP_PATH` = the .app bundle).
+    static var appBinary: String {
+        if let app = ProcessInfo.processInfo.environment["SE_APP_PATH"] { return app + "/Contents/MacOS/SuperExplorer" }
+        return repoRoot.appendingPathComponent("dist/Super Explorer.app/Contents/MacOS/SuperExplorer").path
+    }
+}

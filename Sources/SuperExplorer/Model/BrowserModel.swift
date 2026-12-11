@@ -1,0 +1,80 @@
+import Foundation
+import Observation
+import SuperExplorerCore
+
+/// One window's browsing state: tabs → panes → `{ path, history, selection, viewMode, sort, showHidden }`
+/// (Hap's `store/browser.ts`). A thin `@Observable` wrapper over the pure `BrowserState` (SuperExplorerCore) where the
+/// navigation rules live and are unit-tested. SwiftUI reads it directly; AppKit views follow it with `ObservationLoop`.
+@Observable
+final class BrowserModel {
+    private(set) var state: BrowserState
+
+    @ObservationIgnored private var entriesByPane: [PaneID: PaneEntries] = [:]
+
+    init(startPath: URL) {
+        state = BrowserState(startPath: startPath)
+        for tab in state.tabs { for pane in tab.panes { _ = paneEntries(pane.id) } }
+    }
+
+    // MARK: reading
+
+    var activeTab: TabState { state.activeTab }
+    var activePane: PaneState { state.activePane }
+    func pane(_ id: PaneID) -> PaneState? { state.pane(id) }
+
+    /// The entries the pane's views show (created and bound on first use).
+    func paneEntries(_ id: PaneID) -> PaneEntries {
+        if let existing = entriesByPane[id] { return existing }
+        let entries = PaneEntries(paneID: id, model: self)
+        entriesByPane[id] = entries
+        if let pane = state.pane(id) { entries.bind(pane) }
+        return entries
+    }
+
+    /// The entries the selection names that the pane currently shows, in display order.
+    func selectedEntries(_ id: PaneID) -> [FileEntry] {
+        guard let pane = state.pane(id) else { return [] }
+        let selected = Set(pane.selection)
+        return paneEntries(id).entries.filter { selected.contains($0.url) }
+    }
+
+    // MARK: actions
+
+    func navigate(_ id: PaneID, to url: URL, select: [URL] = [], replace: Bool = false) {
+        state.navigate(id, to: url, select: select, replace: replace)
+        sync(id)
+    }
+
+    func goBack(_ id: PaneID) { if state.goBack(id) { sync(id) } }
+    func goForward(_ id: PaneID) { if state.goForward(id) { sync(id) } }
+    func goUp(_ id: PaneID) { if state.goUp(id) { sync(id) } }
+
+    func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil) {
+        guard let current = state.pane(id), current.selection != urls.map(\.fileNormalized) else { return }
+        state.setSelection(id, urls, anchor: anchor)
+    }
+
+    func setViewMode(_ id: PaneID, _ mode: String) { state.setViewMode(id, mode); sync(id) }
+    func setSort(_ id: PaneID, _ sort: SortSpec) { state.setSort(id, sort); sync(id) }
+    func setShowHidden(_ id: PaneID, _ on: Bool) { state.setShowHidden(id, on); sync(id) }
+
+    func openTab(at url: URL, activate: Bool = true) {
+        state.openTab(at: url, activate: activate)
+        for pane in state.tabs.flatMap(\.panes) { _ = paneEntries(pane.id) }
+    }
+
+    func activatePane(_ id: PaneID) { state.activatePane(id) }
+
+    /// Drop selected paths that no longer exist (a fresh listing says so) — never while only the *filtered* view lacks them
+    /// (a hidden file stays selected if it still exists).
+    func pruneSelection(_ id: PaneID, keeping shown: Set<URL>, allListed: Set<URL>) {
+        guard let pane = state.pane(id) else { return }
+        let kept = pane.selection.filter { allListed.contains($0) && shown.contains($0) }
+        if kept != pane.selection { state.setSelection(id, kept) }
+    }
+
+    private func sync(_ id: PaneID) {
+        guard let pane = state.pane(id) else { return }
+        paneEntries(id).bind(pane)
+    }
+}
