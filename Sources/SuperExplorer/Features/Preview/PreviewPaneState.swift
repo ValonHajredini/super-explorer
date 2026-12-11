@@ -17,6 +17,17 @@ enum PreviewTarget: Equatable {
         default: return nil
         }
     }
+
+    /// `==` without the pass over a big selection: two selections of several are the same when they are the same array (a pointer
+    /// check), else they count as new — comparing 100,000 entries one by one on every listing change would hold the main thread.
+    func isSame(as other: PreviewTarget) -> Bool {
+        if case .multiple(let a) = self, case .multiple(let b) = other { return Self.sameArray(a, b) }
+        return self == other
+    }
+
+    static func sameArray(_ a: [FileEntry], _ b: [FileEntry]) -> Bool {
+        a.count == b.count && a.withUnsafeBufferPointer { pa in b.withUnsafeBufferPointer { pb in pa.baseAddress == pb.baseAddress } }
+    }
 }
 
 /// The pane's observable state: what the SwiftUI views read. `PreviewPaneViewController` writes it.
@@ -27,6 +38,9 @@ final class PreviewPaneState {
     var itemCount: Int?
     /// The user's wish (⇧⌘P), remembered across launches. The pane can still be away (see `PreviewPaneRules`).
     var userWants: Bool
+    /// The size line of a selection of several (`PreviewSelectionSize`): summed off the main thread for a big one, `nil` until then
+    /// (the line shows just the count meanwhile, like the status bar).
+    var multipleSize: PreviewSelectionSize?
     /// The renderer's controller while a renderer claims the target; `nil` = the pane's own info card (large icon).
     var content: NSViewController?
     /// Changes when `content` is a different controller (SwiftUI re-creates its host then).
@@ -63,8 +77,9 @@ extension PreviewPaneState {
                 itemCount: entry.isDirectory ? itemCount : nil)
             return (title, subtitle)
         case .multiple(let entries):
-            let files = entries.reduce(Int64(0)) { $0 + ($1.isDirectoryOnDisk ? 0 : ($1.size ?? 0)) }
-            return PreviewText.multiple(count: entries.count, filesSize: files, hasFolders: entries.contains { $0.isDirectoryOnDisk })
+            // never a pass over the selection here: a body runs on the main thread, and ⌘A in a folder of 100,000 files is a big one
+            guard let size = multipleSize else { return (PreviewText.itemsLabel(entries.count), "") }
+            return PreviewText.multiple(count: entries.count, filesSize: size.filesSize, hasFolders: size.hasFolders)
         }
     }
 

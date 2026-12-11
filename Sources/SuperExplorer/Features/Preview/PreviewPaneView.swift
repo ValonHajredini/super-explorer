@@ -20,6 +20,7 @@ struct PreviewPaneView: View {
         if let controller = state.content {
             // `contentKey` changes with the controller: SwiftUI makes a new host for it
             PreviewContentHost(controller: controller)
+                .clipped()
                 .id(state.contentKey)
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -31,11 +32,15 @@ struct PreviewPaneView: View {
     }
 }
 
-/// Hosts a renderer's view controller.
+/// Hosts a renderer's view controller. The renderer gets exactly the room it is offered, whatever its views would like (a long
+/// line of text, a wide table): it fills the area above the title and can never widen the pane or push the information off it.
 struct PreviewContentHost: NSViewControllerRepresentable {
     let controller: NSViewController
     func makeNSViewController(context: Context) -> NSViewController { controller }
     func updateNSViewController(_ nsViewController: NSViewController, context: Context) {}
+    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: NSViewController, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
 }
 
 // MARK: the info card's picture
@@ -143,8 +148,10 @@ struct PreviewInfoSection: View {
             if let entry = state.target.entry {
                 // blocks other features add under the rows (LB1's "Apps for this folder")
                 ForEach(context.registry.previewSections.items.filter { $0.when?(entry) ?? true }) { section in
+                    // a group of its own (so the identifier does not overwrite the section's own ones)
                     section.view(context, entry)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("preview.section:\(section.id)")
                 }
             }
@@ -219,7 +226,7 @@ struct PreviewActionsBar: View {
         if !buttons.isEmpty || !more.isEmpty {
             PreviewActionButtons(
                 buttons: buttons.map { item(for: $0, ctx) },
-                more: more.map { item(for: $0, ctx) })
+                more: more.map { item(for: $0, ctx) }, selection: { ctx.selection.map(\.url.path) })
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
         }
@@ -244,6 +251,9 @@ struct PreviewActionsBar: View {
 struct PreviewActionButtons: NSViewRepresentable {
     let buttons: [PreviewActionsBar.Item]
     let more: [PreviewActionsBar.Item]
+    /// The paths the actions act on (for the e2e popup seam) — asked only when a menu is kept for the driver: mapping a selection of
+    /// 100,000 entries on every redraw would cost the main thread (L1's ⌘A budget).
+    var selection: @MainActor () -> [String] = { [] }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -260,6 +270,7 @@ struct PreviewActionButtons: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.actions = Dictionary(uniqueKeysWithValues: (buttons + more).map { ($0.id, $0) })
         coordinator.moreItems = more
+        coordinator.selection = selection
         let signature = buttons.map(\.id) + ["|"] + more.map(\.id)
         guard coordinator.signature != signature else { return }
         coordinator.signature = signature
@@ -291,6 +302,8 @@ struct PreviewActionButtons: NSViewRepresentable {
         var moreItems: [PreviewActionsBar.Item] = []
         private var entries: [PreviewMenuEntry] = []
 
+        var selection: @MainActor () -> [String] = { [] }
+
         @objc func press(_ sender: NSButton) {
             guard let id = sender.identifier?.rawValue, let item = actions[id] else { return }
             if let menu = item.menu { popUp(menu(), under: sender, title: item.title) } else { item.run() }
@@ -305,7 +318,12 @@ struct PreviewActionButtons: NSViewRepresentable {
         private func popUp(_ entries: [PreviewMenuEntry], under sender: NSButton, title: String) {
             self.entries = entries
             let menu = NSMenu(title: title)
+            menu.autoenablesItems = false
             for (index, entry) in entries.enumerated() {
+                if entry.isSeparator {
+                    menu.addItem(.separator())
+                    continue
+                }
                 let item = NSMenuItem(title: entry.title, action: entry.enabled ? #selector(pick(_:)) : nil, keyEquivalent: "")
                 item.target = self
                 item.tag = index
@@ -313,7 +331,13 @@ struct PreviewActionButtons: NSViewRepresentable {
                 item.isEnabled = entry.enabled
                 menu.addItem(item)
             }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -2), in: sender)
+            // a popup is modal: an e2e app keeps it for the driver's `menu` verb (["Context Menu", "Copy Path"]) instead of showing it
+            if AppServices.shared.environment.isE2E {
+                ContextMenuBuilder.keepForTests(menu, selection: selection())
+                return
+            }
+            // under the button: its bottom edge, whichever way the button's coordinates run
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height + 4 : -4), in: sender)
         }
 
         @objc private func pick(_ sender: NSMenuItem) {

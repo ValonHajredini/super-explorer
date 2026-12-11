@@ -52,7 +52,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
         let split = MainSplitViewController(context: context)
         window.contentViewController = split
-        window.setContentSize(Metrics.windowSize)
+        // a new window's default size, cut to the screen it opens on (a restored one gets its saved frame afterwards — N2)
+        let size = WindowPlacement.newWindowSize(
+            preferred: (Double(Metrics.windowSize.width), Double(Metrics.windowSize.height)),
+            screen: (NSScreen.main ?? NSScreen.screens.first).map { SessionFrame($0.visibleFrame) },
+            minSize: (Double(Metrics.windowMinSize.width), Double(Metrics.windowMinSize.height)))
+        window.setContentSize(NSSize(width: size.width, height: size.height))
 
         toolbarController = ToolbarController(context: context)
         window.toolbar = toolbarController.toolbar

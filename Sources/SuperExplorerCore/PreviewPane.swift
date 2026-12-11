@@ -132,6 +132,46 @@ public enum PreviewText {
     }
 }
 
+/// What the size line of a selection of several needs: the files' total and whether folders are among them ("2.4 MB · folder
+/// sizes not included"). One pass over the selection — so a big one (⌘A in a folder of 100,000 files) is summed off the main thread.
+public struct PreviewSelectionSize: Equatable, Sendable {
+    /// Up to this many entries are summed on the main thread, at once; a bigger selection off it (the line waits for the sum).
+    public static let inlineLimit = 2_000
+
+    public var filesSize: Int64
+    public var hasFolders: Bool
+
+    public init(filesSize: Int64, hasFolders: Bool) {
+        self.filesSize = filesSize
+        self.hasFolders = hasFolders
+    }
+
+    public init(of entries: [FileEntry]) {
+        var size: Int64 = 0
+        var folders = false
+        for entry in entries {
+            if entry.isDirectoryOnDisk { folders = true } else { size += entry.size ?? 0 }
+        }
+        self.init(filesSize: size, hasFolders: folders)
+    }
+}
+
+/// The words of the launcher's card in the pane (LB1's "Apps for this folder", Hap's `LauncherPreview`).
+public enum PreviewLauncherText {
+    public static func heading() -> String { String(localized: "Apps for this folder") }
+
+    /// "This folder has its own apps: Terminal, Xcode." / "Uses the launcher from **home**: Terminal." — `bold` is the part of `text`
+    /// shown in bold (the folder the set lives on), `nil` for none.
+    public static func summary(isInherited: Bool, sourceName: String, appNames: [String]) -> (text: String, bold: String?) {
+        let names = appNames.isEmpty ? String(localized: "no apps") : appNames.joined(separator: ", ")
+        if isInherited { return (String(localized: "Uses the launcher from \(sourceName): \(names)."), sourceName) }
+        return (String(localized: "This folder has its own apps: \(names)."), nil)
+    }
+
+    /// The link under it: "Set apps just for Projects…".
+    public static func setUp(folderName: String) -> String { String(localized: "Set apps just for \(folderName)…") }
+}
+
 /// Rows of the info list come from several features (Created / Modified / Where from the pane, Tags from the tag feature,
 /// Size from FS1). Two rows with the same label collapse into the one with the highest priority that has a value, so a
 /// feature replaces a placeholder row without any registration-order games.

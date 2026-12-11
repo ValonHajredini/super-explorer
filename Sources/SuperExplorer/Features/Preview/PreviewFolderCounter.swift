@@ -5,7 +5,8 @@ import SuperExplorerCore
 /// Rides the shared directory service (one ref-counted FSEvents watch per folder) and lets it go when the folder changes.
 final class PreviewFolderCounter {
     private var subscription: DirectoryListing.Subscription?
-    private var url: URL?
+    /// The folder being counted (and so watched): the driver's `features.preview.countedFolder`.
+    private(set) var url: URL?
     private var showHidden = false
     private let onChange: @MainActor (Int?) -> Void
 
@@ -30,13 +31,43 @@ final class PreviewFolderCounter {
         }
     }
 
+    private var countTask: Task<Void, Never>?
+    private var generation = 0
+
     private func publish(_ listing: DirectoryListing) {
+        countTask?.cancel()
+        generation += 1
         guard listing.failure == nil, listing.hasLoaded else {
             onChange(nil)
             return
         }
-        onChange(listing.entries.lazy.filter { self.showHidden || !$0.isHidden }.count)
+        let entries = listing.entries
+        if showHidden || entries.count <= Self.inlineLimit {
+            onChange(showHidden ? entries.count : Self.visible(in: entries))
+            return
+        }
+        // a folder of 100,000 files: the pass that leaves out the hidden ones runs off the main thread (the count stays meanwhile)
+        let mine = generation
+        countTask = Task { [weak self] in
+            let count = await Self.countVisible(entries)
+            guard !Task.isCancelled, let self, mine == generation else { return }
+            onChange(count)
+        }
     }
 
-    func stop() { watch(nil, showHidden: false) }
+    /// Up to this many entries are counted at once on the main thread.
+    static let inlineLimit = 5_000
+
+    nonisolated static func visible(in entries: [FileEntry]) -> Int {
+        var count = 0
+        for entry in entries where !entry.isHidden { count += 1 }
+        return count
+    }
+
+    @concurrent private static func countVisible(_ entries: [FileEntry]) async -> Int { visible(in: entries) }
+
+    func stop() {
+        countTask?.cancel()
+        watch(nil, showHidden: false)
+    }
 }

@@ -15,7 +15,7 @@ final class ImagePreviewViewController: NSViewController, PreviewRendering, Prev
     private let zoomInButton = NSButton()
     private let rotateButton = NSButton()
     private let toolbar = NSStackView()
-    private let message = NSTextField(wrappingLabelWithString: "")
+    private let message = PreviewMessage.label()
     /// What is drawn (already turned by `rotation`), in points = pixels; and the picture as it was loaded.
     private var natural: CGSize?
     private var original: NSImage?
@@ -26,14 +26,23 @@ final class ImagePreviewViewController: NSViewController, PreviewRendering, Prev
     private var decodeTask: Task<Void, Never>?
     private var loadState = "loading"
 
+    /// How many of these exist right now (the driver checks that the pane lets go of the ones the selection stepped past).
+    private(set) static var live = 0
+
     init(entry: FileEntry) {
         self.entry = entry
         super.init(nibName: nil, bundle: nil)
+        Self.live += 1
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
-    isolated deinit { decodeTask?.cancel() }
+    /// The pane lets go of a renderer the moment the selection moves on: its decode is cancelled with it (`decodeForPreview` leaves
+    /// the queue, or its result is dropped).
+    isolated deinit {
+        decodeTask?.cancel()
+        Self.live -= 1
+    }
 
     override func loadView() {
         let root = NSView()
@@ -103,12 +112,8 @@ final class ImagePreviewViewController: NSViewController, PreviewRendering, Prev
         toolbar.setAccessibilityLabel(String(localized: "Image controls"))
         root.addSubview(toolbar)
 
-        message.alignment = .center
-        message.textColor = .secondaryLabelColor
-        message.font = .preferredFont(forTextStyle: .callout)
-        message.translatesAutoresizingMaskIntoConstraints = false
         message.isHidden = true
-        root.addSubview(message)
+        PreviewMessage.center(message, in: root)
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: root.topAnchor),
@@ -119,10 +124,6 @@ final class ImagePreviewViewController: NSViewController, PreviewRendering, Prev
             toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             toolbar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             toolbar.heightAnchor.constraint(equalToConstant: 22),
-            message.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            message.centerYAnchor.constraint(equalTo: root.centerYAnchor),
-            message.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 8),
-            message.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -8),
         ])
 
         let center = NotificationCenter.default
@@ -143,9 +144,9 @@ final class ImagePreviewViewController: NSViewController, PreviewRendering, Prev
         let url = entry.url
         decodeTask = Task { [weak self] in
             async let size = ImageDecoding.displaySize(of: url)
-            let decoded = await ImageDecoding.decode(url)
+            let decoded = await ImageDecoding.decodeForPreview(url)
             let headerSize = await size
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let decoded, let self else { return }
             dimensions = headerSize.map { ImageZoom.dimensions(width: Int($0.width), height: Int($0.height)) }
             show(decoded, fileSize: headerSize)
         }

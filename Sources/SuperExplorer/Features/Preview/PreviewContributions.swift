@@ -10,7 +10,11 @@ struct PreviewMenuEntry {
     var title: String
     var icon: NSImage?
     var enabled = true
+    /// A divider (title, icon and `run` are ignored).
+    var isSeparator = false
     var run: @MainActor () -> Void
+
+    static var separator: PreviewMenuEntry { PreviewMenuEntry(title: "", isSeparator: true, run: {}) }
 }
 
 /// A button of the preview pane. Like Finder's preview, the pane has an action area under the information; a renderer or another

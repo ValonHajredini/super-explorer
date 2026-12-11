@@ -13,5 +13,14 @@ final class PreviewImageFeature: Feature {
                     !entry.isDirectoryOnDisk && PreviewKinds.isImage(contentType: entry.contentTypeIdentifier, ext: entry.ext) ? 20 : 0
                 },
                 make: { entry in ImagePreviewViewController(entry: entry) }))
+        // what the decoder did, and how many image renderers are alive (the pane must let go of the ones the selection passed)
+        app.testState.add(
+            TestStateContribution(id: "preview-image") {
+                let stats = ImageDecoding.stats
+                return [
+                    "requests": stats.requests, "decoded": stats.decoded, "cancelled": stats.cancelled, "inFlight": stats.inFlight,
+                    "peakInFlight": stats.peakInFlight, "liveRenderers": ImagePreviewViewController.live,
+                ] as [String: Any]
+            })
     }
 }

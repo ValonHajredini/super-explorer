@@ -1,5 +1,6 @@
 import AppKit
 import SuperExplorerCore
+import SwiftUI
 
 /// The preview pane (⇧⌘P): a native inspector at the right edge of every window that shows what the active pane has selected —
 /// a folder card, several items, or the info card with the large icon, name, kind, size, created / modified and where — and
@@ -72,6 +73,12 @@ final class PreviewFeature: Feature {
                 entry.isDirectoryOnDisk ? .text(Formatting.folderSizePlaceholder) : nil
             })
 
+        // LB1's launcher: which apps the folder the pane describes uses, and a link to set apps just for it (P1 owns the card's words)
+        app.previewSections.add(
+            PreviewSectionContribution(id: "preview.launcher", order: 10, when: { $0.isDirectory }) { ctx, entry in
+                AnyView(PreviewLauncherSection(context: ctx, entry: entry))
+            })
+
         // Finder's preview pane: Open · Open With, then a More… menu (Add to Drop Stack · Copy Path · Show in Finder).
         // Orders leave room: DS1 adds "Add to Drop Stack" at 30, a later story anything else.
         app.previewActions.add(
@@ -81,23 +88,20 @@ final class PreviewFeature: Feature {
         app.previewActions.add(
             PreviewActionContribution(
                 id: "preview.open-with", order: 20, placement: .button, title: String(localized: "Open With"),
-                when: { !$0.selection.isEmpty }, menu: { OpenWith.entries(for: $0.selection.map(\.url)) }))
+                when: { !$0.selection.isEmpty }, menu: { PreviewOpenWith.entries(for: $0.selection.map(\.url), in: $0) }))
+        // Copy Path = Edit ▸ Copy as Pathname (C1's ⌥⌘C): the app's pasteboard (`SE_PASTEBOARD` under e2e, never the developer's
+        // clipboard), one path per line, and a cut that was waiting is no longer on the clipboard
         app.previewActions.add(
             PreviewActionContribution(
                 id: "preview.more.copy-path", order: 40, placement: .more, title: String(localized: "Copy Path"),
                 when: { !$0.selection.isEmpty },
-                run: { ctx in
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(ctx.selection.map(\.url.path).joined(separator: "\n"), forType: .string)
-                }))
+                run: { ctx in CommandDispatcher.shared.run(commandID: "edit.copy-pathname", in: ctx) }))
         app.previewActions.add(
             PreviewActionContribution(
                 id: "preview.more.reveal", order: 50, placement: .more, title: String(localized: "Show in Finder"),
                 when: { !$0.selection.isEmpty },
-                run: { ctx in
-                    // Finder selects them all in one window, like Finder's own ⌘R
-                    NSWorkspace.shared.activateFileViewerSelecting(ctx.selection.map(\.url))
-                }))
+                // Finder selects them all in one window, like Finder's own ⌘R (recorded, not done, under e2e)
+                run: { ctx in ctx.services.opener.reveal(ctx.selection.map(\.url)) }))
         // the icon in the pane's top-right corner (the design's "Open full size"): it runs Q1's `quicklook.toggle`, so the button, ⌘Y and
         // Space never differ (the selection, or the pane's folder when nothing is selected, as in Finder)
         app.previewActions.add(
@@ -105,7 +109,7 @@ final class PreviewFeature: Feature {
                 id: "preview.fullsize", order: 10, placement: .header, title: String(localized: "Open Full Size"),
                 symbol: "arrow.up.left.and.arrow.down.right",
                 when: { $0.registry.command("quicklook.toggle") != nil },
-                run: { ctx in ctx.registry.command("quicklook.toggle")?.run(ctx) }))
+                run: { ctx in CommandDispatcher.shared.run(commandID: "quicklook.toggle", in: ctx) }))
 
         app.testState.add(
             TestStateContribution(id: "preview") {

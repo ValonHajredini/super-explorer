@@ -32,4 +32,17 @@ final class OpenService {
         if recordOnly { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
+
+    /// What was asked to be shown in Finder (several at once: one Finder window selects them all). Recorded, never done, under e2e.
+    private(set) var revealed: [[String]] = []
+
+    /// Show `urls` in Finder, all selected in one window (the preview pane's "Show in Finder").
+    func reveal(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        if recordOnly {
+            revealed.append(urls.map(\.path))
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting(urls)
+        }
+    }
 }

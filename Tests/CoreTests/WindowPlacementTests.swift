@@ -85,4 +85,22 @@ struct WindowPlacementTests {
         let placed = WindowPlacement.place(tiny, screens: [laptop], minSize: (640, 400))
         #expect(placed.width == 640 && placed.height == 400)
     }
+
+    @Test func aNewWindowKeepsItsDefaultWhereItFitsAndShrinksOnASmallerScreen() {
+        // a 13" MacBook Air: 1,470 points wide, menu bar and Dock taken out of the height
+        let air = frame(0, 70, 1470, 853)
+        let onAir = WindowPlacement.newWindowSize(preferred: (1400, 700), screen: air)
+        #expect(onAir.width == 1400 && onAir.height == 700, "fits with room to spare")
+        #expect(air.width - onAir.width >= 2 * WindowPlacement.newWindowMargin)
+        // "Larger Text" on an older Air (1,280 × 800): cut to the screen, never partly off it
+        let small = frame(0, 60, 1280, 715)
+        let onSmall = WindowPlacement.newWindowSize(preferred: (1400, 700), screen: small)
+        #expect(onSmall.width == 1280 - 2 * WindowPlacement.newWindowMargin)
+        #expect(onSmall.height == 715 - 2 * WindowPlacement.newWindowMargin, "and its height, the same margin under the menu bar and over the Dock")
+        // a tiny display: the minimum, unless the display is smaller still
+        let tiny = WindowPlacement.newWindowSize(preferred: (1400, 700), screen: frame(0, 0, 600, 380))
+        #expect(tiny.width == 600 && tiny.height == 380)
+        // no screen known: the default as it is
+        #expect(WindowPlacement.newWindowSize(preferred: (1400, 700), screen: nil).width == 1400)
+    }
 }

@@ -1,11 +1,60 @@
 import AppKit
 import ImageIO
 import QuickLookThumbnailing
+import Synchronization
 import SuperExplorerCore
 import UniformTypeIdentifiers
 
+/// What the image preview's decoder has done (the driver reads it: `features.preview-image`).
+nonisolated struct ImageDecodeStats: Sendable {
+    var requests = 0
+    var decoded = 0
+    var cancelled = 0
+    var inFlight = 0
+    var peakInFlight = 0
+}
+
 /// What the image preview needs to know about a file, read off the main thread.
 nonisolated enum ImageDecoding {
+    /// At most this many pictures are decoded at once, the newest request first (`LIFOGate`): arrowing through a folder of photos
+    /// faster than they decode leaves the ones stepped past in the queue — their renderer is released, its task cancelled, and a
+    /// cancelled request leaves the queue without decoding. One decode that is already running is finished but not shown.
+    static let maxConcurrent = 2
+    private static let gate = LIFOGate(limit: maxConcurrent)
+    private static let statistics = Mutex(ImageDecodeStats())
+    static var stats: ImageDecodeStats { statistics.withLock { $0 } }
+
+    /// e2e only (`SE_E2E=1` + `SE_PREVIEW_DELAY_MS`): every decode waits this long (cancellably) once it has its slot, so a test can
+    /// step on faster than pictures decode and watch the stepped-past ones be cancelled.
+    private static let e2eDelayMilliseconds: Int = {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SE_E2E"] == "1" else { return 0 }
+        return env["SE_PREVIEW_DELAY_MS"].flatMap { Int($0) }.map { max(0, $0) } ?? 0
+    }()
+
+    /// `decode(_:)` for the preview pane: bounded and cancellable. `nil` = the calling task was cancelled (the selection moved on).
+    @concurrent
+    static func decodeForPreview(_ url: URL) async -> Decoded? {
+        statistics.withLock { $0.requests += 1 }
+        do { try await gate.acquire() } catch {
+            statistics.withLock { $0.cancelled += 1 }
+            return nil
+        }
+        statistics.withLock {
+            $0.inFlight += 1
+            $0.peakInFlight = max($0.peakInFlight, $0.inFlight)
+        }
+        if e2eDelayMilliseconds > 0 { try? await Task.sleep(for: .milliseconds(e2eDelayMilliseconds)) }
+        let result: Decoded? = Task.isCancelled ? nil : await decode(url)
+        await gate.release()
+        let cancelled = result == nil || Task.isCancelled
+        statistics.withLock {
+            $0.inFlight -= 1
+            if cancelled { $0.cancelled += 1 } else { $0.decoded += 1 }
+        }
+        return cancelled ? nil : result
+    }
+
     /// Pictures larger than this (pixels on the long side) are decoded smaller: a 20,000-pixel scan does not need 1.6 GB of bitmap
     /// to fill a 300-point pane (4,096 pixels are 64 MB at most, and still hold 400 % of a 1,000-pixel screenshot at full detail;
     /// "Open Full Size" shows every pixel through Quick Look).
@@ -77,7 +126,21 @@ nonisolated enum ImageDecoding {
     private static func quickLookPicture(of url: URL) async -> Decoded {
         let request = QLThumbnailGenerator.Request(
             fileAt: url, size: CGSize(width: quickLookSide, height: quickLookSide), scale: 1, representationTypes: .thumbnail)
-        guard let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return .failed }
-        return .bitmap(representation.cgImage)
+        let carried = RequestBox(request)
+        // a selection that moves on cancels the request in Quick Look too (its process stops drawing a huge picture nobody waits for)
+        return await withTaskCancellationHandler {
+            guard let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: carried.request) else {
+                return .failed
+            }
+            return .bitmap(representation.cgImage)
+        } onCancel: {
+            QLThumbnailGenerator.shared.cancel(carried.request)
+        }
+    }
+
+    /// The request, carried into the `@Sendable` cancel handler (`QLThumbnailGenerator.cancel(_:)` may be called from any thread).
+    private final class RequestBox: @unchecked Sendable {
+        let request: QLThumbnailGenerator.Request
+        init(_ request: QLThumbnailGenerator.Request) { self.request = request }
     }
 }

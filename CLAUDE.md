@@ -148,6 +148,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_THUMBNAIL_DELAY_MS` | **only with `SE_E2E=1`**: every Quick Look thumbnail request waits this long first, so a test can scroll away while requests are still queued and watch them leave the queue (V1) |
 | `SE_ICON_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the icon view's scripted benchmark scroll (`icon-view.bench-scroll`, default 4000) |
 | `SE_GALLERY_DELAY_MS` | **only with `SE_E2E=1`**: every big-preview request of the gallery view waits this long (cancellably) before it decodes, so a test can step on while requests are still queued and watch them be cancelled (V3) |
+| `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1) |
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 | `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
 | `SE_DRAG_IMAGE_DIR` | **only with `SE_E2E=1`**: every drag the app starts writes its drag image (all dragging items, laid out as they are) as a PNG into this folder, and the log says what pieces it is made of — D1 |
@@ -1513,15 +1514,27 @@ Show in Finder: three buttons is what a 300-point pane holds), and the icon in t
   inspector (a drag of the window's edge reaches the line already clamped, so the pane must be gone then). The pane's width follows the window:
   300 pt from a 1100 pt window up, the compact 260 pt below it — the width is re-applied after a resize and after the opening animation's pinned limits are released.
   **The default window is 1400 × 700** (`Metrics.windowSize`): the list's old 1100 + the pane's 300, so with the pane open the list is as wide as before the pane existed
-  (other stories' layouts and tests assume that width). A list that runs under the pane learns of a change of its insets by KVO on `scrollView.contentInsets`
+  (other stories' layouts and tests assume that width). Only a NEW window gets it, cut to the screen it opens on (`WindowPlacement.newWindowSize`: 20 pt to spare on
+  each side — a 13" MacBook Air's 1470 pt holds it as it is, a 1280 pt display gets 1240); a restored window keeps its saved frame (N2). A list that runs under the pane learns of a change of its insets by KVO on `scrollView.contentInsets`
   (`ListViewController`), not only by the clip view's frame.
   The window's native tab bar ends where the pane begins, so the tab bar's "+" (AX label `add`) is not at the window's right edge while the pane is open — find it by label, never by position.
-- **A renderer** is a `previewRenderers` contribution: `match` scores the entry (image 20; 0 = not mine; text / PDF / media / HTML / sheets pick theirs, the
-  info card is the fallback), `make` builds an `NSViewController` that fills the area above the title. The pane keeps the controller while the same file stays
-  selected (`PreviewRendering.update(entry:)` refreshes it in place when the file changes on disk, keeping zoom and scroll) and makes a new one for another file,
-  so its state starts fresh. Adopt `PreviewZoomable` and View ▸ Zoom In / Zoom Out / Zoom to Fit / Actual Size (⌘+ ⌘− ⌘9 ⌘0) act on it; adopt `PreviewRendering`'s
-  `testState` for `features.preview.rendererState` in the driver. A renderer adds its own information as `previewInfoRows`
-  (Tags; a text renderer's "Lines"). Never read the disk on the main thread: decode in a `@concurrent` function (`ImageDecoding`) and show the result when it arrives.
+- **A renderer** is a `previewRenderers` contribution: `match(entry) -> Int` scores the entry (image 20; 0 = not mine; text / PDF / media / HTML / sheets pick theirs, the
+  info card is the fallback), `make(entry) -> NSViewController` builds the controller that fills the area above the title. The rules every renderer (P2–P6) follows:
+  - **Lifetime = the selection.** The pane keeps the controller while the same file stays selected (`PreviewRendering.update(entry:)` refreshes it in place when the
+    file changes on disk, keeping zoom and scroll; return `false` to get a fresh one) and **lets go of it the moment the selection moves on** — a new file gets a new
+    controller, so its state starts fresh. Start the work in `loadView` / `viewDidLoad` (a controller the user arrowed past before it was drawn never loads its view)
+    and cancel it in `isolated deinit` (`task?.cancel()`): nothing may keep running for a file nobody looks at (`features.preview-image.liveRenderers` proves the
+    image renderer is released).
+  - **Never read the disk on the main thread**, and bound the work: read / decode / parse in a `@concurrent` function that checks `Task.isCancelled` before the expensive
+    part and goes through a `LIFOGate` (Core: newest first, a cancelled waiter leaves the queue) — `ImageDecoding.decodeForPreview` is the pattern (2 at a time; holding ↓
+    through 1,000 photos decodes the first and the last, `P1_PreviewPaneTests.fastArrowing`). A Quick Look request is cancelled in Quick Look (`withTaskCancellationHandler`).
+  - **The pane's size is not the renderer's.** `PreviewContentHost` gives the controller's view exactly the room it is offered (its own wishes — a long line, a wide
+    table — are ignored, and what it draws is clipped): it can never widen the pane or push the title off it. Read well from 240 pt up: wrap, or scroll inside.
+  - **Errors are plain words, never a throw or a blank area:** put `PreviewMessage.label("This PDF can’t be shown. It may be damaged.")` in the middle of the view
+    (`PreviewMessage.center(_:in:)`; secondary colour, centred, `preview.message`) — the image renderer does it for a damaged picture.
+  - Adopt `PreviewZoomable` and View ▸ Zoom In / Zoom Out / Zoom to Fit / Actual Size (⌘+ ⌘− ⌘9 ⌘0) act on it; adopt `PreviewRendering`'s `testState` for
+    `features.preview.rendererState` in the driver. A renderer adds its own information as `previewInfoRows` (Tags; a text renderer's "Lines") and its own buttons as
+    `previewActions` (`.more` lines are the cheapest: the bar holds three buttons).
 
 ```swift
 // Features/PreviewText/PreviewTextFeature.swift
@@ -1530,18 +1543,48 @@ final class PreviewTextFeature: Feature {
         app.previewRenderers.add(PreviewRendererContribution(
             id: "preview.text", order: 30,
             match: { isText($0) ? 15 : 0 },          // beat the info card, lose to nothing that is more specific
-            make: { TextPreviewViewController(entry: $0) }))     // class TextPreviewViewController: NSViewController, PreviewRendering
-        app.previewInfoRows.add(PreviewInfoRowContribution(id: "preview.row.lines", order: 26, label: "Lines") { entry in
-            LineCounter.shared.count(for: entry).map { .text("\($0)") }   // nil while it is still counting: no row
+            make: { TextPreviewViewController(entry: $0) }))
+        app.previewInfoRows.add(PreviewInfoRowContribution(id: "preview.row.lines", order: 26, label: String(localized: "Lines")) { entry in
+            LineCounter.shared.count(for: entry).map { .text("\($0)") }   // nil while it is still counting: no row (an @Observable keeps it live)
         })
-        app.previewActions.add(PreviewActionContribution(id: "preview.text.copy", placement: .more, title: "Copy Text",
+        app.previewActions.add(PreviewActionContribution(id: "preview.text.copy", order: 45, placement: .more, title: String(localized: "Copy Text"),
                                                          when: { $0.selection.count == 1 }, run: { … }))
     }
+}
+
+final class TextPreviewViewController: NSViewController, PreviewRendering {
+    private var entry: FileEntry
+    private var task: Task<Void, Never>?
+    private let message = PreviewMessage.label()
+    init(entry: FileEntry) { self.entry = entry; super.init(nibName: nil, bundle: nil) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+    isolated deinit { task?.cancel() }                         // the selection moved on: stop reading
+
+    override func loadView() {
+        view = NSView()                                         // + a scroll view that fills it; never a fixed width
+        message.isHidden = true
+        PreviewMessage.center(message, in: view)
+        load()
+    }
+    private func load() {
+        task?.cancel()
+        task = Task { [weak self, url = entry.url] in
+            let text = await TextLoading.read(url)              // @concurrent, bounded (LIFOGate), checks Task.isCancelled
+            guard !Task.isCancelled, let self else { return }
+            if let text { show(text) } else { message.stringValue = String(localized: "This file can’t be shown."); message.isHidden = false }
+        }
+    }
+    func update(entry new: FileEntry) -> Bool {                 // the same file changed on disk: read it again, keep the scroll
+        if new.modified != entry.modified, isViewLoaded { entry = new; load() } else { entry = new }
+        return true
+    }
+    var testState: [String: Any] { ["lines": …] }              // features.preview.rendererState
 }
 ```
 
 - **Test state** (`state.feature("preview")`): `target` (`none/folder/single/multiple`), `shown`, `userWants`, `width`, `savedWidth`, `title`, `subtitle`, `rows`,
-  `itemCount`, `renderer` (the contribution id), `actions`, `rendererState`. On screen: `preview.pane` (the group), `preview.title`, `preview.subtitle`,
+  `itemCount`, `countedFolder` (the folder the card counts live — one more watch), `renderer` (the contribution id), `actions`, `rendererState`, `openWithApps`, `revealed`; `features.preview-image` = the image decoder's `requests` /
+  `decoded` / `cancelled` / `inFlight` / `peakInFlight` and `liveRenderers`. On screen: `preview.pane` (the group), `preview.title`, `preview.subtitle`,
   `preview.row:<label>` (the text; "Where" is clickable text), buttons `Open` / `Open With` / `More…` / `Open Full Size` (found by label), `toolbar.preview.toggle`;
   the image renderer adds `preview.image.scroll` (double-click it) and the toolbar's buttons `Zoom to Fit` / `Zoom Out` / `Zoom In` / `Rotate` (by label; its line is
   the static text "800 × 600 · Fit"). SwiftUI `Button`s have no frame the in-process driver can click,
@@ -1554,11 +1597,21 @@ final class PreviewTextFeature: Feature {
   then the zoom) and the icon buttons Zoom to Fit (only while zoomed), Zoom Out, Zoom In, Rotate (a quarter turn of the VIEW, never the file; a new
   selection starts unrotated).
 - **Open Full Size** (the corner icon) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing
-  is selected) goes to the system's Quick Look panel and a second press closes it. **Open With** lists the
-  applications `NSWorkspace` knows for every file selected (the default first, marked); under e2e a pick is recorded, not launched.
-- **Seams for later stories**: DS1 adds `PreviewActionContribution(id: "dropstack.add", order: 30, placement: .more, …)`; LB1 adds a `previewSections` entry for
-  folders; T1 adds a `previewInfoRows` "Tags" row of a higher `priority` (the baseline reads `URLResourceValues.tagNames`, colours from `NSWorkspace.fileLabelColors`);
-  FS1 adds a "Size" row of a higher `priority` (and the subtitle's size).
+  is selected) goes to the system's Quick Look panel and a second press closes it. **Open With** is the right-click menu's list (C1's `OpenWithService` /
+  `OpenWithApps`: the default first and marked, the others, "Other…" — `PreviewOpenWith`), opened through `services.opener` (recorded under e2e:
+  `features.openwith.opened`). **Copy Path** runs C1's `edit.copy-pathname` (the app's pasteboard — `SE_PASTEBOARD` under e2e, never the developer's clipboard)
+  and **Show in Finder** is `services.opener.reveal(urls)` (recorded under e2e: `features.preview.revealed`). New actions run commands or services the same
+  way — never `NSPasteboard.general` or `NSWorkspace` directly. **The buttons' menus under e2e:** a popup is modal, so an e2e app does not show Open With's or
+  More…'s menu: it is kept like a right-click menu (`ContextMenuBuilder.keepForTests`), described in `features.contextmenu.last` (`popups` counts them), and
+  the driver runs its real items with `app.menu(["Context Menu", "Copy Path"])` (`P1_PreviewPaneTests.menus`).
+- **LB1's card** (`previewSections` `preview.launcher`, `PreviewLauncherSection`, words in Core `PreviewLauncherText`): for a folder (the selected one, or the folder you
+  are in) "Apps for this folder — Uses the launcher from **home**: Terminal." / "This folder has its own apps: …" and the link "Set apps just for Photos…"
+  (`preview.launcher.setup`; the pane's own folder runs `launcher.setup`, a selected one opens `LauncherSetupSheet` for it). `LauncherStore` is `@Observable`: a
+  set saved in the sheet shows at once.
+- **Seams for later stories**: DS1 adds `PreviewActionContribution(id: "dropstack.add", order: 30, placement: .more, …)` (a line of More…, run through DS1's own
+  command); T1 adds a `previewInfoRows` "Tags" row of a higher `priority` (the baseline reads `URLResourceValues.tagNames`, keyed by path + modification date — a tag
+  change does not move the date, so T1's row must follow its own tag store; colours from `NSWorkspace.fileLabelColors`); FS1 adds a "Size" row of a higher `priority`
+  (it replaces the folder's "Size  --"; an `@Observable` size store keeps it live) and the subtitle's size.
 
 ## Rules of the road (every feature)
 

@@ -395,7 +395,7 @@ struct P1_PreviewPaneTests {
 
         // a new launch with the same settings starts without the pane; ⇧⌘P brings it back
         try await SuperExplorerApp.withApp(startPath: fx.path, userData: ud) { app in
-            var p = Self.preview(try await app.state())
+            let p = Self.preview(try await app.state())
             #expect(!p.shown && !p.userWants, "remembered across launches")
             try await app.click(identifier: Self.entry(fx, "notes.txt"))
             try await app.key("cmd+shift+p")
@@ -514,13 +514,6 @@ struct P1_PreviewPaneTests {
             try await app.click(label: "Open", role: "AXButton")
             try await app.waitUntil("notes.txt was opened") { $0.opened == [fx.path("notes.txt")] }
 
-            // the icon in the corner opens the selection full size: Q1's `quicklook.toggle`, the system's Quick Look panel
-            try await app.click(label: "Open Full Size", role: "AXButton")
-            try await app.waitUntil("Quick Look shows notes.txt") { $0.feature("quicklook")["items"].strings == [fx.path("notes.txt")] }
-            #expect(try await app.state().feature("quicklook")["visible"].bool == true)
-            #expect(try await app.command("quicklook.toggle"), "the same command closes it again")
-            try await app.waitUntil("Quick Look is closed") { $0.feature("quicklook")["visible"].bool == false }
-
             // a folder: Open goes into it, like the Open command
             try await app.click(identifier: Self.entry(fx, "Photos"))
             try await Self.waitForTitle(app, "Photos")
@@ -533,6 +526,113 @@ struct P1_PreviewPaneTests {
             try await app.waitUntil("back in the fixture, Photos selected") {
                 $0.pane.path == fx.path && $0.pane.selectedNames == ["Photos"]
             }
+        }
+    }
+
+    @Test("Open Full Size (the corner icon) is Quick Look: the system's panel opens on the selection and the same command closes it", .needsAwakeDisplay)
+    func openFullSize() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.click(identifier: Self.entry(fx, "notes.txt"))
+            try await Self.waitForTitle(app, "notes.txt")
+            // Q1's `quicklook.toggle`, the same as ⌘Y and Space
+            try await app.click(label: "Open Full Size", role: "AXButton")
+            try await app.waitUntil("Quick Look shows notes.txt") { $0.feature("quicklook")["items"].strings == [fx.path("notes.txt")] }
+            #expect(try await app.state().feature("quicklook")["visible"].bool == true)
+            #expect(try await app.command("quicklook.toggle"), "the same command closes it again")
+            try await app.waitUntil("Quick Look is closed") { $0.feature("quicklook")["visible"].bool == false }
+        }
+    }
+
+    @Test("Open With lists the right-click menu's apps and opens with the one picked; More… copies the path and shows the file in Finder")
+    func menus() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let name = "se.test.\(UUID().uuidString.prefix(8))"
+        defer { fx.delete() }
+        @Sendable func pasteboard() -> NSPasteboard { NSPasteboard(name: NSPasteboard.Name(name)) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_PASTEBOARD": name]) { app in
+            try await app.click(identifier: Self.entry(fx, "notes.txt"))
+            try await Self.waitForTitle(app, "notes.txt")
+
+            // a popup is modal: an e2e app keeps the button's menu for the driver (`["Context Menu", …]`) instead of showing it
+            func popUp(_ label: String) async throws -> [String] {
+                let before = try await app.state().feature("contextmenu")["popups"].int ?? 0
+                try await app.click(label: label, role: "AXButton")
+                try await app.waitUntil("the \(label) menu was built") { ($0.feature("contextmenu")["popups"].int ?? 0) > before }
+                return try await app.state().feature("contextmenu")["last"].array.map { $0["separator"].bool == true ? "-" : ($0["title"].string ?? "?") }
+            }
+
+            // Open With: C1's list — the default app first and marked, a divider, the others, "Other…" last
+            let apps = try await popUp("Open With")
+            let defaultTitle = try #require(apps.first, "\(apps)")
+            #expect(defaultTitle.hasSuffix(" (default)") && apps.last == "Other…", "\(apps)")
+            #expect(try await app.menu(["Context Menu", defaultTitle]).performed)
+            try await app.waitUntil("opened with the default app") { $0.feature("openwith")["opened"].array.count == 1 }
+            #expect(try await app.state().feature("openwith")["opened"].array[0]["paths"].strings == [fx.path("notes.txt")])
+
+            // More…: Copy Path (Edit ▸ Copy as Pathname — the app's pasteboard, never the developer's clipboard) · Show in Finder
+            #expect(try await popUp("More…") == ["Copy Path", "Show in Finder"])
+            #expect(try await app.menu(["Context Menu", "Copy Path"]).performed)
+            try await app.waitUntil("the path is on the clipboard") { _ in pasteboard().string(forType: .string) == fx.path("notes.txt") }
+            _ = try await popUp("More…")
+            #expect(try await app.menu(["Context Menu", "Show in Finder"]).performed)
+            try await app.waitUntil("shown in Finder (recorded under e2e)") { Self.preview($0).json["revealed"].array.map(\.strings) == [[fx.path("notes.txt")]] }
+        }
+    }
+
+    @Test("a folder's card says whose launcher apps it uses (LB1) and its link opens the setup sheet for that folder")
+    func launcherCard() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.click(identifier: Self.entry(fx, "Photos"))
+            try await Self.waitForTitle(app, "Photos")
+            #expect(Self.preview(try await app.state()).json["sections"].strings == ["preview.launcher"])
+            // E2EKit's launcher default is Terminal, set on the (fixture) home and used by every folder
+            let summary = try await app.waitForElement("the launcher card") { $0.identifier == "preview.launcher.summary" }
+            #expect(summary.text.hasPrefix("Uses the launcher from ") && summary.text.hasSuffix(": Terminal."), "\(summary.text)")
+            let link = try #require(try await app.element(identifier: "preview.launcher.setup"))
+            #expect(link.text == "Set apps just for Photos…")
+            // a file has no such card
+            try await app.click(identifier: Self.entry(fx, "notes.txt"))
+            try await Self.waitForTitle(app, "notes.txt")
+            #expect(try await app.element(identifier: "preview.launcher.summary") == nil)
+            // the link opens LB1's sheet for the folder it names
+            try await app.click(identifier: Self.entry(fx, "Photos"))
+            try await Self.waitForTitle(app, "Photos")
+            try await app.click(identifier: "preview.launcher.setup")
+            _ = try await app.waitForSheetElement("the setup sheet") { $0.identifier == "launcher.save" }
+            #expect(try await app.sheetElement(identifier: "launcher.sheet.title")?.text == "Apps for “Photos”")
+            try await app.key("escape")
+        }
+    }
+
+    @Test("arrowing through pictures faster than they decode: the ones stepped past are cancelled, only the last one is drawn, no renderer is left behind")
+    func fastArrowing() async throws {
+        var tree: [String: Fixture.Node] = [:]
+        let picture = Self.png(320, 240)
+        for index in 0..<40 { tree[String(format: "img-%02d.png", index)] = .data(picture) }
+        let fx = try Fixture.make(tree)
+        defer { fx.delete() }
+        // every decode waits 400 ms once it has its slot: far slower than the arrow key
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_PREVIEW_DELAY_MS": "400"]) { app in
+            try await app.click(identifier: Self.entry(fx, "img-00.png"))
+            try await Self.waitForImage(app)
+            let started = Date()
+            for _ in 1..<40 { try await app.key("down") }
+            let elapsed = Date().timeIntervalSince(started)
+            try await Self.waitForTitle(app, "img-39.png")
+            try await Self.waitForImage(app)
+            try await app.waitUntil("the renderers stepped past are gone") { $0.feature("preview-image")["liveRenderers"].int == 1 }
+            let stats = try await app.state().feature("preview-image")
+            let decoded = stats["decoded"].int ?? -1, peak = stats["peakInFlight"].int ?? -1
+            #expect(decoded >= 2 && decoded <= 4, "the first and the last picture, not the 38 in between: \(stats)")
+            #expect(peak <= 2, "never more than two decodes at once: \(stats)")
+            #expect((stats["cancelled"].int ?? 0) + decoded == (stats["requests"].int ?? -1), "every other request was cancelled: \(stats)")
+            #expect(stats["inFlight"].int == 0)
+            // the main thread answered every arrow key at once (39 driver round trips), it never waited for a decode
+            #expect(elapsed < 39 * 0.4, "39 arrow keys took \(elapsed) s")
         }
     }
 

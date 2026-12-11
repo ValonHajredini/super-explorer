@@ -169,4 +169,23 @@ struct PreviewPaneTests {
         ]
         #expect(InfoRowMerge.merge(rows).map(\.label) == ["C", "B", "A"])
     }
+
+    @Test func theLauncherCardSaysWhoseAppsAFolderUses() {
+        let own = PreviewLauncherText.summary(isInherited: false, sourceName: "Projects", appNames: ["Terminal", "Xcode"])
+        #expect(own.text == "This folder has its own apps: Terminal, Xcode." && own.bold == nil)
+        let inherited = PreviewLauncherText.summary(isInherited: true, sourceName: "home", appNames: ["Terminal"])
+        #expect(inherited.text == "Uses the launcher from home: Terminal." && inherited.bold == "home")
+        #expect(PreviewLauncherText.summary(isInherited: false, sourceName: "x", appNames: []).text == "This folder has its own apps: no apps.")
+        #expect(PreviewLauncherText.setUp(folderName: "Projects") == "Set apps just for Projects…")
+    }
+
+    @Test func aSelectionOfSeveralSumsItsFilesAndNotesItsFolders() {
+        let dir = URL(fileURLWithPath: "/tmp/x")
+        func file(_ name: String, _ size: Int64) -> FileEntry {
+            FileEntry(url: dir.appendingPathComponent(name), name: name, isDirectory: false, size: size, modified: nil)
+        }
+        let folder = FileEntry(url: dir.appendingPathComponent("F"), name: "F", isDirectory: true, size: nil, modified: nil)
+        #expect(PreviewSelectionSize(of: [file("a", 1000), file("b", 24)]) == PreviewSelectionSize(filesSize: 1024, hasFolders: false))
+        #expect(PreviewSelectionSize(of: [file("a", 1000), folder]) == PreviewSelectionSize(filesSize: 1000, hasFolders: true))
+    }
 }

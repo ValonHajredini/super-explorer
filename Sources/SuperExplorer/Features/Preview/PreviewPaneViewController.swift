@@ -50,6 +50,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         loop?.cancel()
         counter.stop()
         saveTask?.cancel()
+        sizeTask?.cancel()
         for token in observers { NotificationCenter.default.removeObserver(token) }
     }
 
@@ -104,7 +105,8 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         case 1: target = .single(selection[0])
         default: target = .multiple(selection)
         }
-        if target != state.target { state.target = target }
+        if !target.isSame(as: state.target) { state.target = target }
+        sizeSelection(target)
 
         counter.watch(target.entry.flatMap { $0.isDirectory ? $0.url : nil }, showHidden: pane.showHidden)
         updateContent(for: target)
@@ -131,6 +133,39 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     }
 
     @concurrent private static func stat(_ url: URL) async -> FileEntry? { DirectoryLister.entry(for: url) }
+
+    // MARK: the size line of several items
+
+    private var sizedSelection: [FileEntry] = []
+    private var sizeTask: Task<Void, Never>?
+
+    /// "2.4 MB · folder sizes not included": summed at once for a few items, off the main thread for many (⌘A in a folder of 100,000
+    /// files must not hold the main thread for a pass over all of them — L1's budget). Once per selection (the same array: a pointer check).
+    private func sizeSelection(_ target: PreviewTarget) {
+        guard case .multiple(let entries) = target else {
+            sizeTask?.cancel()
+            sizedSelection = []
+            if state.multipleSize != nil { state.multipleSize = nil }
+            return
+        }
+        if PreviewTarget.sameArray(entries, sizedSelection) { return }
+        sizeTask?.cancel()
+        let sameCount = entries.count == sizedSelection.count
+        sizedSelection = entries
+        if entries.count <= PreviewSelectionSize.inlineLimit {
+            state.multipleSize = PreviewSelectionSize(of: entries)
+            return
+        }
+        // another selection: no size until it is summed (never the old total beside the new count); the same items listed again keep it
+        if !sameCount { state.multipleSize = nil }
+        sizeTask = Task { [weak self] in
+            let size = await Self.sum(entries)
+            guard !Task.isCancelled, let self, PreviewTarget.sameArray(sizedSelection, entries) else { return }
+            state.multipleSize = size
+        }
+    }
+
+    @concurrent private static func sum(_ entries: [FileEntry]) async -> PreviewSelectionSize { PreviewSelectionSize(of: entries) }
 
     /// Pick the renderer for a single entry and keep its controller while the file stays the same.
     private func updateContent(for target: PreviewTarget) {
@@ -374,12 +409,14 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
             "renderer": rendererKey.map { String($0.prefix { $0 != ":" }) } as Any? ?? NSNull(),
             "actions": context.registry.applicablePreviewActions(context.commandContext()).map(\.id),
         ]
-        result["openWithRecorded"] = OpenWith.recorded.map { ["files": $0.files, "app": $0.app] as [String: Any] }
+        result["revealed"] = context.services.opener.revealed
         if case .single(let entry) = state.target {
-            result["openWithApps"] = OpenWith.applications(for: [entry.url]).map(\.name)
+            result["openWithApps"] = PreviewOpenWith.applicationNames(for: [entry.url])
             result["sections"] = context.registry.previewSections.items.filter { $0.when?(entry) ?? true }.map(\.id)
         }
         if let count = state.itemCount { result["itemCount"] = count }
+        // the folder whose items the card counts live — one more FSEvents watch while it is not the pane's own folder
+        result["countedFolder"] = counter.url?.path as Any? ?? NSNull()
         if let renderer = state.renderer { result["rendererState"] = renderer.testState }
         return result
     }
