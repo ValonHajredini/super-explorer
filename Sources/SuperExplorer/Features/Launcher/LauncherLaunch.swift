@@ -74,22 +74,73 @@ enum LauncherLaunch {
         }
     }
 
-    /// `<tmp>/se-launcher-<uid>/<uuid>/<name>.command` (0700, in a 0700 folder of its own) and its `.folder` sidecar (0600).
+    /// `<user temp>/se-launcher-<uid>/<uuid>/<name>.command` (0700) and its `.folder` sidecar (0600), in a 0700 folder of their own
+    /// inside a 0700 root that must be ours. Terminal runs whatever file sits at that path, so nobody else may be able to put one there
+    /// or swap it before Terminal reads it:
+    /// - the root lives in the per-user temp folder (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, `/var/folders/…/T/`, 0700 — never `$TMPDIR`,
+    ///   which may point at the shared `/tmp`), and is used only when `lstat` says it is a real directory of ours that only we can enter;
+    /// - the run folder is made with `mkdir` (fails if anything is there), each file with `O_CREAT | O_EXCL | O_NOFOLLOW` and its final
+    ///   mode from the first byte (`fchmod` on the open descriptor, whatever the umask) — no rename, no chmod by path afterwards.
+    /// Leftovers (Terminal never started it, the app quit in between) are swept a day later; they hold only the folder path and the
+    /// user's own command.
     private static func write(script: String, name: String, folder: URL) throws -> URL {
-        let fm = FileManager.default
+        let root = try ensurePrivateRoot()
         let dir = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard mkdir(dir.path, 0o700) == 0 else { throw posixError("mkdir", dir.path) }
         let file = dir.appendingPathComponent(name)
-        try Data(script.utf8).write(to: file, options: .atomic)
-        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-        let sidecar = URL(fileURLWithPath: file.path + ".folder")
-        try LauncherCommand.folderData(for: folder.path).write(to: sidecar, options: .atomic)
-        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sidecar.path)
+        try create(file.path, contents: Data(script.utf8), mode: 0o700)
+        try create(file.path + ".folder", contents: LauncherCommand.folderData(for: folder.path), mode: 0o600)
         return file
     }
 
+    /// The root folder, made 0700 if it is not there, refused if it is anything but a directory of ours closed to everyone else.
+    private static func ensurePrivateRoot() throws -> URL {
+        let root = self.root
+        if mkdir(root.path, 0o700) != 0, errno != EEXIST { throw posixError("mkdir", root.path) }
+        var info = stat()
+        guard lstat(root.path, &info) == 0 else { throw posixError("lstat", root.path) }
+        guard (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid(), (info.st_mode & 0o077) == 0 else {
+            throw NSError(
+                domain: NSPOSIXErrorDomain, code: Int(EPERM),
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "The folder for launcher scripts is not private: \(root.path)")])
+        }
+        return root
+    }
+
+    /// A new file with exactly `contents` and `mode`; fails if anything (a file, a link) already has the name.
+    private static func create(_ path: String, contents: Data, mode: mode_t) throws {
+        let fd = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
+        guard fd >= 0 else { throw posixError("open", path) }
+        defer { Darwin.close(fd) }
+        guard fchmod(fd, mode) == 0 else { throw posixError("fchmod", path) }
+        try contents.withUnsafeBytes { buffer in
+            var offset = 0
+            while offset < buffer.count {
+                let written = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw posixError("write", path)
+                }
+                offset += written
+            }
+        }
+    }
+
+    private static func posixError(_ call: String, _ path: String) -> NSError {
+        let code = errno
+        return NSError(
+            domain: NSPOSIXErrorDomain, code: Int(code),
+            userInfo: [NSLocalizedDescriptionKey: "\(call) \(path): \(String(cString: strerror(code)))"])
+    }
+
+    /// `<per-user temp folder>/se-launcher-<uid>`. The per-user temp folder comes from the system, not from `$TMPDIR`.
     private static var root: URL {
-        URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("se-launcher-\(getuid())", isDirectory: true)
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
+        let base =
+            length > 0 && length <= buffer.count
+            ? String(decoding: buffer.prefix(length - 1).map { UInt8(bitPattern: $0) }, as: UTF8.self) : NSTemporaryDirectory()
+        return URL(fileURLWithPath: base, isDirectory: true).appendingPathComponent("se-launcher-\(getuid())", isDirectory: true)
     }
 
     /// Scripts remove themselves when they start; one that never started (Terminal was closed first) is swept a day later.

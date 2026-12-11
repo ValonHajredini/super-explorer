@@ -131,7 +131,7 @@ final class LauncherBarView: NSView {
         guard !hidden else { return }
 
         let store = LauncherStore.shared
-        let shown = LauncherShown.current(pane: pane, selection: context.model.selectedEntries(context.paneID))
+        let shown = LauncherShown.current(pane: pane, model: context.model)
         patterns = LauncherRules.patterns(of: shown.resolved.items)
         // the folder is read (off the main thread) when the target changes and when a condition appears that was never checked there
         if lastTarget != shown.target || !store.covers(patterns, in: shown.target) {
@@ -231,7 +231,7 @@ final class LauncherBarView: NSView {
 
     @objc private func openWithChip(_ sender: ChipButton) {
         // the target is read now, not when the button was built: the selection may have changed since
-        let shown = LauncherShown.current(pane: context.pane, selection: context.model.selectedEntries(context.paneID))
+        let shown = LauncherShown.current(pane: context.pane, model: context.model)
         guard let entry = shown.entries.first(where: { $0.item.id == sender.item.id }) else { return }
         LauncherLaunch.run(entry.item, folder: shown.target, in: window)
     }

@@ -1156,9 +1156,13 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   Add Command… (an inline row: name + one-line command), Remove, "Use in all subfolders of …", Cancel (Esc) / Save (Return). Reorder by dragging a row,
   ⌥↑ / ⌥↓, the row's context menu or VoiceOver actions; Delete removes. Editing while "Same as" is on flips to Custom (on a copy). Save refuses a blank
   pattern or a bad command and says why (`launcher.sheet.problem`). `LauncherDraft` (Core) is the pure editing model.
-- **Custom commands never put the folder into shell text.** The folder is the working directory: a 0700 temp `.command` script (`/private/tmp/…/se-launcher-<uid>/<uuid>/`)
-  `cd`s to a folder read as DATA from a 0600 sidecar file (`IFS= read -r -d ''`), runs the user's own one-line command text and `exec`s the login shell;
-  it deletes itself, and leftovers older than a day are swept at launch. Terminal opens it with `NSWorkspace.open([script], withApplicationAt:)`.
+- **Custom commands never put the folder into shell text.** The folder is the working directory: a 0700 `.command` script
+  (`<per-user temp>/se-launcher-<uid>/<uuid>/` — `confstr(_CS_DARWIN_USER_TEMP_DIR)`, never `$TMPDIR`; the root is used only when `lstat` says it is a
+  real 0700 directory of ours; the run folder by `mkdir`, each file by `open(O_CREAT|O_EXCL|O_NOFOLLOW)` with its mode from the first byte, so nothing can be
+  planted or swapped before Terminal reads it) `cd`s to a folder read as DATA from a 0600 sidecar file (`IFS= read -r -d ''`), runs the user's own one-line
+  command text (in `zsh -il`: the user's zsh startup files run; a bash / fish user gets zsh for the command, then their own shell) and `exec`s the login
+  shell; it deletes itself, and leftovers older than a day are swept at launch. Terminal opens it with `NSWorkspace.open([script], withApplicationAt:)` —
+  no Apple Events (no Automation prompt), no shell between the app and Terminal.
   `LauncherCommand` (Core) builds it; its unit test runs it in a real `/bin/zsh` against hostile folder names. Nothing is ever built with `sh -c "… \(path)"`.
 - **Follows moves**: a rename / move of a folder that holds a set (or an ancestor of one) moves the keys (`LauncherFollow.rebase`). **U1 is not on main**,
   so `LauncherStore` watches `FileJournal.didRecord` for `.move` / `.rename` itself; when `FollowMoves.register` exists, replace that one subscription by

@@ -17,6 +17,9 @@ final class LauncherApps {
     static let shared = LauncherApps()
 
     private var byPath: [String: LauncherApp] = [:]
+    /// Apps that were looked for and not found (`path|bundleID`): the bar, the ⌥N menu lines and their validation ask on every
+    /// selection change and key press, and a Launch Services query each time would be main-thread work for nothing. Forgotten when
+    /// the app comes forward (`forgetMissing`), which is when a newly installed app can have appeared.
     private var missing = Set<String>()
 
     /// The app an item stands for, or nil when it is not installed any more (the bar leaves it out; the sheet says so).
@@ -27,14 +30,24 @@ final class LauncherApps {
 
     func app(path: String, bundleID: String?) -> LauncherApp? {
         if let cached = byPath[path], FileManager.default.fileExists(atPath: path) { return cached }
+        let key = path + "|" + (bundleID ?? "")
+        if missing.contains(key) { return nil }
         if let app = read(URL(fileURLWithPath: path, isDirectory: true)) { return app }
         // gone from where it was: the system may know where it went
         if let bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID), let app = read(url) { return app }
+        missing.insert(key)
         return nil
     }
 
+    /// Look for missing apps again next time (the app came forward: something may have been installed meanwhile).
+    func forgetMissing() { missing.removeAll() }
+
     /// An app at `url` (a bundle somebody picked).
-    func app(at url: URL) -> LauncherApp? { read(url) }
+    func app(at url: URL) -> LauncherApp? {
+        guard let app = read(url) else { return nil }
+        missing = missing.filter { !$0.hasPrefix(app.url.path + "|") }
+        return app
+    }
 
     private func read(_ url: URL) -> LauncherApp? {
         let path = url.path

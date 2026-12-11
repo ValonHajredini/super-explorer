@@ -228,9 +228,13 @@ struct LauncherTests {
             try await app.click(identifier: "entry:\(world.fixture.path("Projects/notes.txt"))")
             try await app.key("return")
             try await app.waitUntil("renaming notes.txt") { $0.feature("fileops")["rename"]["path"].string == world.fixture.path("Projects/notes.txt") }
+            let before = try await app.state().feature("fileops")["rename"]["text"].string ?? ""
             try await app.key("opt+1")
             try await Task.sleep(for: .milliseconds(200))
             #expect(try await app.launcher()["launches"].array.count == 2, "⌥1 in the rename field launches nothing")
+            // …and the field gets the key (on a German keyboard ⌥5…⌥9 type [ ] | { }: they must reach the text)
+            let after = try await app.state().feature("fileops")["rename"]["text"].string ?? ""
+            #expect(after != before && after.contains("1"), "⌥1 is typed into the rename field: \(before) → \(after)")
             try await app.key("escape")
             try await app.waitUntil("rename ended") { $0.feature("fileops")["rename"].isNull }
         }

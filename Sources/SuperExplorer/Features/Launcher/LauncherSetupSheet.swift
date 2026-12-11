@@ -615,7 +615,8 @@ final class LauncherTable: NSTableView {
             if special == .upArrow { onMove?(-1); return }
             if special == .downArrow { onMove?(1); return }
         }
-        if flags.isEmpty, event.keyCode == 51 || event.keyCode == 117 {  // delete, forward delete
+        // (forward delete carries .function, so again only the four real modifiers count)
+        if flags.intersection([.command, .shift, .option, .control]).isEmpty, event.keyCode == 51 || event.keyCode == 117 {  // delete, forward delete
             onDelete?()
             return
         }

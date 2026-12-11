@@ -82,17 +82,21 @@ final class LauncherFeature: Feature {
         return (shown.entries[number - 1], shown.target)
     }
 
-    /// ⌥1 typed into a text field is the field's (a search, a rename), and a sheet over the window has the keyboard: the shortcut
-    /// stands back in both.
+    /// ⌥1 typed into a text field is the field's (a search, a rename — and on a German keyboard ⌥5…⌥9 type `[ ] | { }`), and a sheet
+    /// over the window has the keyboard: the shortcut stands back in both. The text field may be in another window of the app that
+    /// has the keyboard (Settings, a popover), so the key window is asked too. A disabled menu line leaves the key to the field.
     @MainActor
     private static func isBlocked(in ctx: CommandContext) -> Bool {
         guard let window = ctx.window.window else { return true }
-        return window.firstResponder is NSText || window.attachedSheet != nil
+        if window.attachedSheet != nil || window.firstResponder is NSText { return true }
+        if let key = NSApp.keyWindow, key !== window, key.firstResponder is NSText || key.attachedSheet != nil { return true }
+        return false
     }
 
     /// The one selected real folder, if that is what is selected.
     @MainActor
     private static func setupFolder(in ctx: CommandContext) -> URL? {
+        guard ctx.pane.selection.count == 1 else { return nil }  // never build a 100,000-entry selection to learn it is not one folder
         let selection = ctx.selection
         guard selection.count == 1, let one = selection.first, one.isDirectory, !one.isPackage else { return nil }
         return one.url
@@ -123,8 +127,7 @@ final class LauncherFeature: Feature {
         var bar: Any = NSNull()
         if let context = AppServices.shared.windows.focused?.context {
             let pane = context.model.activePane
-            let selection = context.model.selectedEntries(pane.id)
-            let shown = LauncherShown.current(pane: pane, selection: selection)
+            let shown = LauncherShown.current(pane: pane, model: context.model)
             let origin = LauncherOrigin.label(for: pane.path.path, resolved: shown.resolved, rootName: String(localized: "Macintosh HD"))
             bar = [
                 "hidden": pane.isSearching, "target": shown.target.path, "setFolder": shown.resolved.folder, "isDefault": shown.resolved.isDefault,

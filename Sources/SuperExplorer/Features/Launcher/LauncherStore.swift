@@ -57,7 +57,10 @@ final class LauncherStore {
         }
         // an app installed while Super Explorer runs shows up in the defaults the next time it comes forward
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshDefaults() }
+            MainActor.assumeIsolated {
+                LauncherApps.shared.forgetMissing()
+                self?.refreshDefaults()
+            }
         }
         if AppServices.shared.environment.isE2E == false { LauncherLaunch.sweepLeftovers() }
     }

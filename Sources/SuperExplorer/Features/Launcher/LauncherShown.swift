@@ -34,6 +34,14 @@ struct LauncherShown {
 
     @MainActor
     static func current(_ ctx: CommandContext) -> LauncherShown {
-        current(pane: ctx.pane, selection: ctx.selection)
+        current(pane: ctx.pane, model: ctx.model)
+    }
+
+    /// The same for a pane of `model`. Only ONE selected entry can be the target, so the selected entries are looked up only then:
+    /// building them for ⌘A in a 100,000-row folder compares every row (~35 ms on the main thread, measured with L1's big folder) —
+    /// work the bar would do on every selection change for an answer that is "the pane's folder" anyway.
+    @MainActor
+    static func current(pane: PaneState, model: BrowserModel, store: LauncherStore = .shared) -> LauncherShown {
+        current(pane: pane, selection: pane.selection.count == 1 ? model.selectedEntries(pane.id) : [], store: store)
     }
 }
