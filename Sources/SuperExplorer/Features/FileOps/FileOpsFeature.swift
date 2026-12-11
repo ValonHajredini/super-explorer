@@ -40,16 +40,18 @@ final class FileOpsFeature: Feature {
         // the right-click menu: Finder's grouping (see CLAUDE.md for the group numbers)
         func add(
             _ id: String, order: Int, group: Int, _ title: @escaping @MainActor (CommandContext) -> String,
-            when: @escaping @MainActor (CommandContext) -> Bool, run: @escaping @MainActor (CommandContext) -> Void
+            when: @escaping @MainActor (CommandContext) -> Bool, run: @escaping @MainActor (CommandContext) -> Void, symbol: String? = nil
         ) {
-            app.contextMenuItems.add(ContextMenuContribution(id: id, order: order, group: group, title: title, when: when, run: run))
+            app.contextMenuItems.add(ContextMenuContribution(id: id, order: order, group: group, title: title, when: when, run: run, symbol: symbol))
         }
-        add("fileops.ctx.new-folder", order: 1, group: 10, { _ in FileMenuTitles.newFolder }, when: { $0.selection.isEmpty }, run: { FileOpsRunner.newFolder($0) })
-        add("fileops.ctx.new-text", order: 2, group: 10, { _ in FileMenuTitles.newTextFile }, when: { $0.selection.isEmpty }, run: { FileOpsRunner.newFile(.text, $0) })
-        add("fileops.ctx.new-markdown", order: 3, group: 10, { _ in FileMenuTitles.newMarkdownFile }, when: { $0.selection.isEmpty }, run: { FileOpsRunner.newFile(.markdown, $0) })
-        add("fileops.ctx.rename", order: 1, group: 20, { _ in FileMenuTitles.rename }, when: { $0.selection.count == 1 }, run: { FileOpsRunner.beginRename($0) })
-        add("fileops.ctx.duplicate", order: 2, group: 20, { _ in FileMenuTitles.duplicate }, when: { !$0.selection.isEmpty }, run: { FileOpsRunner.duplicate($0) })
-        add("fileops.ctx.trash", order: 1, group: 90, { _ in FileMenuTitles.moveToTrash }, when: { !$0.selection.isEmpty }, run: { FileOpsRunner.trash($0) })
+        add("fileops.ctx.new-folder", order: 1, group: 10, { _ in FileMenuTitles.newFolder }, when: { $0.selection.isEmpty }, run: { FileOpsRunner.newFolder($0) }, symbol: "folder.badge.plus")
+        add("fileops.ctx.new-text", order: 2, group: 10, { _ in FileMenuTitles.newTextFile }, when: { $0.selection.isEmpty }, run: { FileOpsRunner.newFile(.text, $0) }, symbol: "doc.badge.plus")
+        add("fileops.ctx.new-markdown", order: 3, group: 10, { _ in FileMenuTitles.newMarkdownFile }, when: { $0.selection.isEmpty }, run: { FileOpsRunner.newFile(.markdown, $0) }, symbol: "doc.badge.plus")
+        // Finder's second block is Get Info 1 · Rename 2 · Compress 3 · Duplicate 4 · Make Alias 5 · Quick Look 6, and Move to Trash sits in the top block
+        // right under Open (`ContextMenuGroup.trash`) — C1
+        add("fileops.ctx.rename", order: 2, group: 20, { _ in FileMenuTitles.rename }, when: { $0.selection.count == 1 }, run: { FileOpsRunner.beginRename($0) }, symbol: "pencil")
+        add("fileops.ctx.duplicate", order: 4, group: 20, { _ in FileMenuTitles.duplicate }, when: { !$0.selection.isEmpty }, run: { FileOpsRunner.duplicate($0) }, symbol: "plus.square.on.square")
+        add("fileops.ctx.trash", order: 1, group: ContextMenuGroup.trash, { _ in FileMenuTitles.moveToTrash }, when: { !$0.selection.isEmpty }, run: { FileOpsRunner.trash($0) }, symbol: "trash")
 
         // the sheets cannot be clicked by the driver: these press their buttons (test seam, see FileOpAlerts)
         for index in 0..<3 {
@@ -85,9 +87,11 @@ final class FileOpsFeature: Feature {
                 ]
                 state["alert"] = FileOpAlerts.shared.testState ?? NSNull()
                 state["rename"] = InlineRename.testState ?? NSNull()
-                // what the right-click menu holds for the active pane right now (the real menu is modal under test)
+                // what this feature's lines of the right-click menu are for the active pane right now (the real menu is modal under test; the
+                // whole menu — Open With, Share… — is `features.contextmenu`, C1)
                 let ctx = AppServices.shared.windows.focused?.context.commandContext()
-                state["contextMenu"] = ctx.flatMap { ContextMenuBuilder.menu(for: $0) }?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
+                state["contextMenu"] =
+                    ctx.flatMap { ContextMenuBuilder.build(for: $0, idPrefixes: ["fileops.", "clipboard."]) }.map(ContextMenuBuilder.outline) ?? []
                 return state
             })
     }

@@ -233,8 +233,8 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `paneTops` | `{ id, order, make: (PaneContext) -> NSView }` | a strip above the view inside a pane (groups strip) |
 | `entryFilters` | `{ id, order, filter: (PaneState) -> (([FileEntry]) -> [FileEntry])? }` | narrows what list views show (groups hide the folders they hold); `nil` = no filter. Applied in `PaneEntries`, before the sort |
 | `previewRenderers` | `{ id, order, match: (FileEntry) -> Int, make: (FileEntry) -> NSViewController }` | preview pane for a single selection; highest score wins, 0 = no. **Declared, not rendered yet** — the preview-pane story adds the pane that reads it; until then registering one has no visible effect |
-| `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run }` | the native context menu (`ContextMenuBuilder`, delegated at the list). Same `group` = adjacent, groups separated by a divider. Group numbers (Finder-like, short): `open` 1–5 · `new` 10 (background menu only) · `file` 20–24 (Get Info, Rename, Duplicate, Compress, Share…) · `clipboard` 30–34 · `extras` 40–44 · `tags` 60 · `trash` 90 (always last). Put an item in the group it belongs to rather than inventing one |
 | `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, menuTitle?, menuHidden?, runWithoutWindow?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ means Open and, since F1, Return means Rename — the first enabled command in `order` wins, and `file.rename` has `order: 50`; neither is a menu line). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command. `menuTitle` / `menuHidden` change the menu line with the window it acts on (⌘W reads "Close Tab" while there are tabs, "Close Window" otherwise; ⇧⌘W shows only with tabs — a hidden line has no key equivalent, so such a command also lists its chord in `extraKeys`); `runWithoutWindow` keeps a command enabled with no window open (File ▸ New Window) |
+| `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run, symbol?, enabled?, alternateOf?, lines? }` | the native context menu (`ContextMenuBuilder`, one shared path for every view — see "The right-click menu (C1)"). Same `group` = adjacent, groups separated by a divider. Group numbers = Finder's blocks (`ContextMenuGroup` in Core): `open` 1 (Open, Open With ▸, Open in New Tab / Window, Show Package Contents, Show Original) · **`trash` 6 (Move to Trash — Finder puts it right under the open block, NOT last)** · `new` 10 (background menu only) · `file` 20 (Get Info 1, Rename 2, Compress 3, Duplicate 4, Make Alias 5, Quick Look 6) · `clipboard` 30 (Copy, Cut, Paste, Share) · `extras` 40–44 · `view` 50 (background menu: as Icons / List / Columns, Sort By ▸, Show View Options) · `tags` 60 · `services` 80 (Services ▸, last). Put an item in the group it belongs to rather than inventing one. `lines` = a submenu / several lines / a native `NSMenuItem`; `alternateOf: "<id>"` = the ⌥ alternate of that item (shown in its place while Option is held) |
 | `settingsPanes` | `SettingsPaneContribution { id, order, title, symbol, view: () -> AnyView }` | one tab of the Settings window (App menu ▸ Settings…, ⌘,); with none registered the window says there is nothing to set up. A feature with preferences adds its own tab |
 | `overlays` | `{ id, order, make: (WindowContext) -> NSViewController }` | sheets / modals / Quick Look over the window; each manages its own visibility |
 | `testState` | `{ id, order, provide: () -> Any }` | what the feature adds to the driver's `state` answer under `features.<id>` (JSON-compatible values only). Give every feature with visible state one, so its e2e asserts on state, not only on pixels |
@@ -383,8 +383,10 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
 - **Driver seams** (`features.fileops`, `features.clipboard` in `state`): `journal`, `alerts` (everything said), `alert` (the sheet that is up: title, detail, buttons — the
   driver cannot click a sheet, so the commands `fileops.alert.button-1…3` press its buttons), `rename` (path, the field's text and selection), `contextMenu` (what the
   right-click menu holds for the active pane — the real one is modal), `trashSounds`, `dimmed` (rows drawn faded), `cut`, `pasteboard`.
-- Context-menu groups used: `new` 10 (background only: New Folder / Text File / Markdown File), `file` 20 (Rename, Duplicate), `clipboard` 30 (Copy, Cut, Paste Item),
-  `trash` 90. File menu groups: 5 new items, 10 open, 20 rename / duplicate, 40 trash.
+- Context-menu groups used: `new` 10 (background only: New Folder / Text File / Markdown File), `file` 20 (Rename 2, Duplicate 4 — Finder's order, gaps for Get Info 1 / Compress 3),
+  `clipboard` 30 (Copy, Cut, Paste Item), `trash` 6 (`ContextMenuGroup.trash`: Move to Trash sits in Finder's top block — C1). File menu groups: 5 new items, 10 open, 20 rename /
+  duplicate, 40 trash. `features.fileops.contextMenu` lists only this feature's own lines (`ContextMenuBuilder.build(for:idPrefixes:)`); the whole menu is `features.contextmenu`.
+
 ### The list view (L1: `Features/ListView/`, Core `ListColumns` / `ListViewSettings` / `RowSelection` / `NameFolding+TypeSelect` / `FastOrder` / `EntryPipeline` / `BulkListing`)
 
 Finder's list on a stock view-based `NSTableView` (`.inset`): sort descriptors with the header indicator, resizable / reorderable columns,
@@ -474,6 +476,44 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   `docs/screenshots/L1-selection-rectangle.png`). The header menu is a stock `NSMenu`: its lines are asserted through `headerMenu`, a picture of it cannot be
   taken (the window server refuses a menu window, even to the app itself). A header drag-reorder with a real mouse and the selection rectangle's autoscroll are
   checked by hand.
+
+### The right-click menu (C1)
+
+Finder's menu, built natively (`NSMenu`) from `contextMenuItems`. Files: `App/ContextMenuBuilder.swift` (build, popup, test seam), `App/ContextMenuLine.swift`
+(the lines a contribution makes), Core `ContextMenuLayout` (pure: stable sort by group / order, a divider between groups, ⌥ alternates glued behind their item) and
+`ContextMenuRules` / `ContextMenuTitles` (which lines a selection gets, the wording), `Features/OpenWith` (the top block), `Features/ContextMenu` (the rest).
+
+- **One shared path for every view.** A view's right-click is `menu(for:)` → `PaneContext.contextMenu(hit:)` (selects what is under the pointer first unless it
+  already is selected; empty space clears the selection and gives the background menu; activates the pane) → `ContextMenuBuilder.menu(for:)`. The list view does
+  it already; the icon and column views (V1 / V2) add one line, nothing else:
+
+      override func menu(for event: NSEvent) -> NSMenu? { context.contextMenu(hit: entryURL(under: event)) }   // nil = empty space
+
+- **Adding a line.** `ContextMenuContribution(id:order:group:title:when:run:symbol:)` for a plain line. A submenu / several lines / a native item:
+  `.lines(id:order:group:when:) { ctx in [ContextMenuLine(…)] }` (`ContextMenuLine` = title, symbol or image, state, enabled, `submenu`, `.separator(id:)`, or a
+  `native:` `NSMenuItem`; `menuWillOpen` / `menuDidClose` run while the menu is open — Services uses them). **A line that belongs to a command another story owns**:
+  `.forCommand("file.get-info", id:order:group:symbol:title:when:)` shows up only while that command is registered and is dimmed per its `when`, so a story
+  that lands later (I1 Get Info `file.get-info`, I2 Compress `file.compress`) makes its line appear by registering the command — no edit here. ⌥ alternate:
+  `alternateOf: "clipboard.ctx.copy"` (Copy as Pathname, ⌥⌘C `edit.copy-pathname`; `MenuPlacement.isAlternate` puts it behind Copy in the Edit menu).
+  A line gives an SF Symbol (`symbol:`) like Finder on this macOS; app lines in Open With carry the app's own 16 pt icon.
+- **Open With ▸** (`OpenWithService` → Core `OpenWithApps`): `NSWorkspace.urlForApplication(toOpen:)` is the default, marked "(default)" and first, then
+  `urlsForApplications(toOpen:)` deduplicated and sorted the way Finder sorts, then "Other…" (an `NSOpenPanel` sheet in /Applications). A selection of several files
+  offers the apps that open ALL of them; two different defaults mark none. Cached per extension for 30 s. Not for folders, applications or links.
+- **Links.** `FileEntry.isAlias` (a Finder alias file; a symbolic link is `isSymlink`) and `isLink` (either): Kind reads "Alias", icons carry the arrow badge
+  (`NSWorkspace.icon(forFile:)` draws it — a path icon, `FileEntry.hasPathIcon`: **a view that picks a type icon vs a path icon must use `hasPathIcon`**, never
+  `isDirectory || isPackage`), and **Open resolves them** (`LinkOpening`, Core `FileLinks` / `OpenPlan`): a folder link enters the folder, a file link opens the original,
+  a broken one says "The alias “x” can’t be opened because the original item can’t be found." Show Original (⌘R) goes to the original's folder and selects it.
+  `Opening.open` (`NavigationFeature`) delegates to it, so ⌘O, ⌘↓ and a double-click all resolve. A bulk lister must set `isAlias` for a regular file with the
+  `com.apple.FinderInfo` alias flag (`FileLinks.hasAliasFlag`) and use kind "Alias" for links.
+- **Open in New Tab / Window** call `WindowOpening.newTab` / `.newWindow` (`Features/OpenWith/WindowOpening.swift`) — closures N2 sets with one line each; the lines
+  and commands `file.open-in-new-tab` / `file.open-in-new-window` stay hidden while they are `nil`.
+- **Share ▸** is `NSSharingServicePicker.standardShareMenuItem`; **Services ▸** is a submenu AppKit fills while the menu is open (`NSApp.servicesMenu`), and
+  `BrowserWindowController` answers `validRequestor(forSendType:)` / `writeSelection(to:types:)` with the selected files.
+- **Test seams** (`features.contextmenu`, `features.openwith`): `lastOutline` / `last` (the menu the last right-click built: titles, `-` for a divider, `⌥ ` for an
+  alternate; as data with ids, enabled, checked, submenus), `popups` (a counter to wait on), `servicesRequestor`, `servicesProbe` (command `contextmenu.services.probe`),
+  `opened` (what `NSWorkspace.open(_:withApplicationAt:)` would have been asked), `picker` (the Other… panel; `openwith.picker.cancel`), and
+  `openwith.seam.install-recorder` (stands in for N2's seam, e2e only). **A real popup cannot be captured**: `screencapture -l` of a menu window comes out blank,
+  so a screenshot shows the window and the items are checked as data. Check the look by hand.
 
 ### Quick Look (Q1)
 
@@ -1365,8 +1405,8 @@ tree, so `elements`, `click` and `screenshot` mean that one. `menu` and `command
 
 E2E-mode quirks you will otherwise lose hours to (all handled by the driver — do not "fix" them in app code):
 the app is an `.accessory` and reports itself active (an inactive app ignores row clicks); a context-menu popup is
-**modal** and blocks the main thread, so drive `contextMenuItems` through their commands or unit-test the menu
-builder; two clicks on the same spot inside `NSEvent.doubleClickInterval` are a double-click to an NSTableView whatever
+**modal** and blocks the main thread, so an e2e app does not show it: `ContextMenuBuilder.menu(for:)` answers `nil` and keeps the menu it built —
+read it through `features.contextmenu` and run its real items with the driver's `menu` verb and the path `["Context Menu", …]` (see "The right-click menu (C1)"); two clicks on the same spot inside `NSEvent.doubleClickInterval` are a double-click to an NSTableView whatever
 their `clickCount` says, so the driver waits that interval between separate clicks on one spot and before any double-click;
 an inactive app still gets a key window from AppKit once launching ends (not necessarily the one just shown), so `WindowManager.restore`
 brings the saved front window forward on the next run-loop turn;

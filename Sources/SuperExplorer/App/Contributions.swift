@@ -194,13 +194,23 @@ struct PreviewRendererContribution: Contribution {
 struct ContextMenuContribution: Contribution {
     let id: String
     var order: Int
-    /// Items of the same group are adjacent; groups are separated by a divider (see CLAUDE.md for the group numbers).
+    /// Items of the same group are adjacent; groups are separated by a divider (see CLAUDE.md for the group numbers, `ContextMenuGroup`).
     var group: Int
     var title: @MainActor (CommandContext) -> String
+    /// Is the item in the menu at all?
     var when: (@MainActor (CommandContext) -> Bool)?
     var checked: (@MainActor (CommandContext) -> Bool)?
     var accelerator: KeyChord?
     var run: @MainActor (CommandContext) -> Void
+    /// An SF Symbol for the line (Finder's menus on macOS 26 carry them).
+    var symbol: String?
+    /// In the menu but dimmed while this says no (default: enabled).
+    var enabled: (@MainActor (CommandContext) -> Bool)?
+    /// The id of the item this one replaces while ⌥ is held (Copy → Copy as Pathname): it sits right behind it, whatever its own
+    /// group and order.
+    var alternateOf: String?
+    /// Instead of `title` / `run`: the lines (submenus, several flat lines, ready-made native items) — see `ContextMenuLine`.
+    var lines: (@MainActor (CommandContext) -> [ContextMenuLine])?
 }
 
 /// Sheets, modals, Quick Look: a view controller added over the window's content. It manages its own visibility.

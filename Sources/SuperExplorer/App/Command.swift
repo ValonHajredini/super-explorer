@@ -86,6 +86,9 @@ struct MenuPlacement {
     var group: Int
     /// Within the group, lower first.
     var order: Int = 100
+    /// An ⌥ alternate: shown instead of the item before it while Option is held (Edit ▸ Copy → Copy as Pathname). The Edit menu
+    /// puts it right behind the standard Copy line; its key equivalent must differ from that line's by a modifier.
+    var isAlternate = false
 
     static func file(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .file, group: group, order: order) }
     static func edit(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .edit, group: group, order: order) }

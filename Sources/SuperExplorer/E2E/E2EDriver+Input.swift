@@ -230,8 +230,18 @@ extension E2EDriver {
     /// `menu`: `{path: ["Go", "Enclosing Folder"], perform: true}` — finds the real `NSMenuItem`, validates it and
     /// (unless `perform` is false) performs it. Answers `{found, enabled, performed, title, key}`.
     func menu(_ p: [String: Any]) throws -> Any {
-        guard let path = p["path"] as? [String], !path.isEmpty else { throw DriverError("menu needs 'path'") }
-        guard var menu = NSApp.mainMenu else { throw DriverError("no main menu") }
+        guard var path = p["path"] as? [String], !path.isEmpty else { throw DriverError("menu needs 'path'") }
+        var menu: NSMenu
+        if path.first == "Context Menu" {
+            // the right-click menu the last right-click built (an e2e app does not show it: a popup is modal) — C1
+            guard let popup = ContextMenuBuilder.lastPopup else { throw DriverError("no context menu was built yet: right-click first") }
+            path.removeFirst()
+            guard !path.isEmpty else { throw DriverError("menu path needs an item after 'Context Menu'") }
+            menu = popup
+        } else {
+            guard let main = NSApp.mainMenu else { throw DriverError("no main menu") }
+            menu = main
+        }
         var item: NSMenuItem?
         // with no window open (every window was closed) the menu still works: File ▸ New Window has a target of its own
         let targetWindow = try? window(p)

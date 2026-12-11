@@ -18,7 +18,7 @@ enum MenuBuilder {
         for placement in MenuPlacement.Menu.allCases {
             let menu = NSMenu(title: placement.title)
             menu.autoenablesItems = true
-            if placement == .edit { addEditBuiltins(menu) }
+            if placement == .edit { addEditBuiltins(menu, alternates: alternates(in: registry), dispatcher: dispatcher) }
             addCommands(for: placement, to: menu, registry: registry, dispatcher: dispatcher)
             switch placement {
             case .file:
@@ -104,20 +104,36 @@ enum MenuBuilder {
 
     /// Standard Edit items: responder-chain selectors, so a text field edits natively and the file list implements
     /// `copy:` / `paste:` … when its story arrives (until then they are dimmed).
-    private static func addEditBuiltins(_ menu: NSMenu) {
+    private static func addEditBuiltins(_ menu: NSMenu, alternates: [Command], dispatcher: CommandDispatcher) {
         menu.addItem(withTitle: String(localized: "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
         let redo = menu.addItem(withTitle: String(localized: "Redo"), action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(.separator())
         menu.addItem(withTitle: String(localized: "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         menu.addItem(withTitle: String(localized: "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        // ⌥ alternates of Copy (Copy as Pathname ⌥⌘C) have to sit right behind it
+        for command in alternates { menu.addItem(commandItem(command, dispatcher: dispatcher, isAlternate: true)) }
         menu.addItem(withTitle: String(localized: "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         menu.addItem(withTitle: String(localized: "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     }
 
+    /// The commands that are ⌥ alternates of the Edit menu's Copy.
+    private static func alternates(in registry: AppRegistry) -> [Command] {
+        registry.commands.items.filter { $0.menu?.menu == .edit && $0.menu?.isAlternate == true }
+    }
+
+    private static func commandItem(_ command: Command, dispatcher: CommandDispatcher, isAlternate: Bool = false) -> NSMenuItem {
+        let item = NSMenuItem(title: command.title, action: #selector(CommandDispatcher.performMenuCommand(_:)), keyEquivalent: command.keys?.key ?? "")
+        item.keyEquivalentModifierMask = command.keys?.modifiers ?? []
+        item.target = dispatcher
+        item.representedObject = command.id
+        item.isAlternate = isAlternate
+        return item
+    }
+
     private static func addCommands(for placement: MenuPlacement.Menu, to menu: NSMenu, registry: AppRegistry, dispatcher: CommandDispatcher) {
         let commands = registry.commands.items
-            .filter { $0.menu?.menu == placement }
+            .filter { $0.menu?.menu == placement && $0.menu?.isAlternate != true }
             .sorted { a, b in
                 let (pa, pb) = (a.menu!, b.menu!)
                 if pa.group != pb.group { return pa.group < pb.group }
@@ -128,11 +144,7 @@ enum MenuBuilder {
         for command in commands {
             if let last = lastGroup, last != command.menu!.group { menu.addItem(.separator()) }
             lastGroup = command.menu!.group
-            let item = NSMenuItem(title: command.title, action: #selector(CommandDispatcher.performMenuCommand(_:)), keyEquivalent: command.keys?.key ?? "")
-            item.keyEquivalentModifierMask = command.keys?.modifiers ?? []
-            item.target = dispatcher
-            item.representedObject = command.id
-            menu.addItem(item)
+            menu.addItem(commandItem(command, dispatcher: dispatcher))
         }
     }
 }
