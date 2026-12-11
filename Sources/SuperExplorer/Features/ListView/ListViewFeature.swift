@@ -16,7 +16,7 @@ final class ListViewFeature: Feature {
         // View ▸ as List (⌘2): the list is this feature's view, so its menu line is too (icons ⌘1 is V1's, columns ⌘3 V2's)
         app.commands.add(
             Command(
-                id: "view.as-list", title: "as List", keys: KeyChord("cmd+2"), menu: .view(20, order: 2), symbol: "list.bullet",
+                id: "view.as-list", title: "as List", keys: KeyChord("cmd+2"), menu: .view(10, order: 2), symbol: "list.bullet",
                 checked: { $0.pane.viewMode == "list" },
                 run: { $0.model.setViewMode($0.paneID, "list") }))
 

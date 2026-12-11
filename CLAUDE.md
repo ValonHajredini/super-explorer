@@ -420,7 +420,7 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   `ListRowStyle.dimmedAlpha`, redrawn on `ClipboardState.cutMarksDidChange`). F1's Rename is `RenameableContent.beginRename(_ url:)` on this controller
   (`InlineRename`, real rename rules; it survives a reload, `updateRows` suspends / resumes it); the closure-based `ListViewHandle.beginRename(_:onCommit:)` above
   is the plain "edit this name, give me the text" version for callers that do the rename themselves.
-- **Menu:** the list owns **View ▸ as List (⌘2)**, command `view.as-list`, `.view(20, order: 2)` (V1 owns `view.as-icons` ⌘1, V2 `view.as-columns` ⌘3, same group).
+- **Menu:** the list owns **View ▸ as List (⌘2)**, command `view.as-list`, `.view(10, order: 2)` (V1 owns `view.as-icons` ⌘1, V2 `view.as-columns` ⌘3, same group).
 - **Test hooks:** the `list` testState reports `rowCount`, `entryCount`, `visibleRange {first,last}` (**a cheap read for a big folder**, no names), `columns`
   (id / title / visible / width, in table order), `sortIndicator`, `headerMenu`, `tooltips`, `dimmed`, `scroll`, `renaming`, `renameCommitted`, `updates {diffs, reloads}`,
   `geometry` and `perf {listMs, processMs, entries}`; E2E-only commands `list.debug.*` (scroll save / restore, rename, dim, move-column, reveal, switch to icon mode)
