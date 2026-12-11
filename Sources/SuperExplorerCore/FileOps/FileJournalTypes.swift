@@ -1,0 +1,50 @@
+import Foundation
+
+/// What an operation did to files (the kinds of `FileJournal` entries).
+public enum JournalOp: String, Sendable, Equatable, CaseIterable {
+    /// Items copied to another folder (paste, ⌘C ⌘V).
+    case copy
+    /// Items moved to another folder (⌘X ⌘V, ⌥⌘V, a drag).
+    case move
+    /// One item given another name in its folder.
+    case rename
+    /// Items copied next to themselves (⌘D).
+    case duplicate
+    /// A new empty folder (`from` is nil).
+    case newFolder
+    /// A new empty file (`from` is nil).
+    case newFile
+    /// Items moved to the Trash: `from` is where an item was, `to` where the Trash put it (what a put-back needs).
+    case trash
+}
+
+/// One item an operation touched: where it was (`from`, nil for a new item) and where it is now (`to`).
+public struct JournalItem: Sendable, Equatable, Hashable {
+    public var from: URL?
+    public var to: URL?
+
+    public init(from: URL?, to: URL?) {
+        self.from = from
+        self.to = to
+    }
+}
+
+/// One thing that happened: an operation and every item it touched. Undo (U1), "follow moved folders" and the transfers card (TR1)
+/// are built on a list of these.
+public struct JournalEntry: Sendable, Equatable, Identifiable {
+    /// 1, 2, 3 … in the order they were recorded; never reused within a run.
+    public let id: Int
+    public let op: JournalOp
+    public let items: [JournalItem]
+    public let date: Date
+    /// The entry is the replay of an earlier one (an undo / redo): it must not become undoable itself.
+    public let isReplay: Bool
+
+    public init(id: Int, op: JournalOp, items: [JournalItem], date: Date = Date(), isReplay: Bool = false) {
+        self.id = id
+        self.op = op
+        self.items = items
+        self.date = date
+        self.isReplay = isReplay
+    }
+}

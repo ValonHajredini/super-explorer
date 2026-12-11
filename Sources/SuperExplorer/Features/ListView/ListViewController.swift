@@ -118,7 +118,9 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         if newEntries != entries {
             entries = newEntries
             rowByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
+            let renaming = InlineRename.suspend()  // a rename in progress survives the reload (F1)
             table.reloadData()
+            if let renaming { InlineRename.resume(renaming, on: nameField(for: renaming.url)) }
         }
 
         // rows the model selects → the table (scrolling the first one into view when the model, not the user, moved it)
@@ -213,5 +215,35 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         cell.identifier = id
         cell.configure(text: text, alignment: alignment)
         return cell
+    }
+}
+
+// MARK: rename in place (F1)
+
+extension ListViewController: RenameableContent {
+    /// Edit the name of the entry at `url` in its row: the name cell's text field becomes the editable field (`InlineRename`).
+    /// A row that is not in the table yet (the folder was only just created and the listing is still catching up) is waited for.
+    func beginRename(_ url: URL) { beginRename(url, attemptsLeft: 40) }
+
+    /// The text field of `url`'s name cell, if the row exists.
+    fileprivate func nameField(for url: URL) -> NSTextField? {
+        guard let row = rowByURL[url.fileNormalized], row < entries.count else { return nil }
+        let nameColumn = table.column(withIdentifier: Column.name)
+        guard nameColumn >= 0 else { return nil }
+        return (table.view(atColumn: nameColumn, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField
+    }
+
+    private func beginRename(_ url: URL, attemptsLeft: Int) {
+        guard let row = rowByURL[url.fileNormalized], row < entries.count else {
+            guard attemptsLeft > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
+            return
+        }
+        table.scrollRowToVisible(row)
+        let nameColumn = table.column(withIdentifier: Column.name)
+        guard nameColumn >= 0, let cell = table.view(atColumn: nameColumn, row: row, makeIfNecessary: true) as? NSTableCellView,
+            let field = cell.textField
+        else { return }
+        InlineRename.begin(field: field, entry: entries[row], restoreFocus: table, context: context)
     }
 }

@@ -1,0 +1,226 @@
+import AppKit
+import SuperExplorerCore
+
+/// Edits the name an entry shows, in place: the text field that displays the name turns into a stock editable field (bezel,
+/// focus ring) with the field editor's selection on the name WITHOUT its extension (`notes.md` → `notes` selected). Return commits,
+/// Esc cancels, a click elsewhere commits (Finder). It validates nothing itself: `onEnd` gets the typed text and the runner applies
+/// Finder's rules (illegal characters, the extension question, a taken name) and, when it must, starts a new session with the text
+/// the user had typed.
+///
+/// A view that shows names (list now, icon / column later) only passes the field that holds the name; nothing else about the
+/// view changes while the field is edited.
+final class InlineRename: NSObject, NSTextFieldDelegate {
+    enum Outcome { case commit(String), cancel }
+
+    /// The session in progress (there is at most one in the app).
+    private(set) static var current: InlineRename?
+
+    let url: URL
+    private let isFolder: Bool
+    private let original: String
+    private var field: NSTextField
+    private weak var restoreFocus: NSView?
+    private let onEnd: (Outcome) -> Void
+    private var finished = false
+    /// Between `suspend()` and `resume(on:)`: the table is reloading its cells, the editor is not there for a moment.
+    private var suspended = false
+    private var saved: Saved
+
+    private struct Saved {
+        let isEditable: Bool
+        let isSelectable: Bool
+        let isBezeled: Bool
+        let isBordered: Bool
+        let drawsBackground: Bool
+        let lineBreak: NSLineBreakMode
+        let identifier: String
+        let focusRing: NSFocusRingType
+        let text: String
+        let textColor: NSColor?
+        let backgroundStyle: NSView.BackgroundStyle
+
+        init(of field: NSTextField) {
+            isEditable = field.isEditable
+            isSelectable = field.isSelectable
+            isBezeled = field.isBezeled
+            isBordered = field.isBordered
+            drawsBackground = field.drawsBackground
+            lineBreak = field.lineBreakMode
+            identifier = field.accessibilityIdentifier()
+            focusRing = field.focusRingType
+            text = field.stringValue
+            textColor = field.textColor
+            backgroundStyle = field.cell?.backgroundStyle ?? .normal
+        }
+
+        func restore(on field: NSTextField) {
+            field.delegate = nil
+            field.isEditable = isEditable
+            field.isSelectable = isSelectable
+            field.isBezeled = isBezeled
+            field.isBordered = isBordered
+            field.drawsBackground = drawsBackground
+            field.lineBreakMode = lineBreak
+            field.focusRingType = focusRing
+            field.textColor = textColor
+            field.cell?.backgroundStyle = backgroundStyle
+            field.setAccessibilityIdentifier(identifier)
+            field.cell?.setAccessibilityIdentifier(identifier)
+            field.stringValue = text  // the row shows the old name until the rename really happened
+        }
+    }
+
+    /// Start editing `field`, which shows the name of `url`. `text` replaces the name in the field (a second attempt after a
+    /// refused name keeps what was typed). `restoreFocus` takes the keyboard back when editing ends (the list).
+    @discardableResult
+    static func begin(
+        field: NSTextField, url: URL, isFolder: Bool, text: String? = nil, restoreFocus: NSView?, onEnd: @escaping (Outcome) -> Void
+    ) -> InlineRename? {
+        current?.end(.cancel)
+        guard let window = field.window else { return nil }
+        let session = InlineRename(field: field, url: url, isFolder: isFolder, text: text, restoreFocus: restoreFocus, onEnd: onEnd)
+        current = session
+        window.makeFirstResponder(field)
+        session.selectName()
+        return session
+    }
+
+    private init(field: NSTextField, url: URL, isFolder: Bool, text: String?, restoreFocus: NSView?, onEnd: @escaping (Outcome) -> Void) {
+        self.field = field
+        self.url = url
+        self.isFolder = isFolder
+        self.original = url.lastPathComponent
+        self.restoreFocus = restoreFocus
+        self.onEnd = onEnd
+        saved = Saved(of: field)
+        super.init()
+        configure(field, text: text ?? original)
+    }
+
+    /// Turn `field` into the editable field.
+    private func configure(_ field: NSTextField, text: String) {
+        field.stringValue = text
+        field.isEditable = true
+        field.isSelectable = true
+        // a flat field on the text background with the system focus ring — what Finder's rename field looks like. (A bezel draws a
+        // translucent fill in dark mode that turns blue on the selected row.)
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = true
+        // the row is selected, so its cells are drawn "emphasized" (white text); the field is a normal text field on a text background
+        field.backgroundColor = .textBackgroundColor
+        field.textColor = .textColor
+        field.cell?.backgroundStyle = .normal
+        field.focusRingType = .exterior
+        field.lineBreakMode = .byClipping
+        field.cell?.isScrollable = true
+        // while a field is edited, accessibility shows its cell (not the view): both carry the identifier
+        field.setAccessibilityIdentifier("rename.field")
+        field.cell?.setAccessibilityIdentifier("rename.field")
+        field.delegate = self
+    }
+
+    // MARK: selection
+
+    /// The name without its extension is selected (a folder's, a dotfile's and an extension-less name: all of it).
+    private func selectName() {
+        guard let editor = field.currentEditor() as? NSTextView else { return }
+        let length = FileNaming.baseNameLength(editor.string, isFolder: isFolder)
+        editor.setSelectedRange(NSRange(location: 0, length: length))
+    }
+
+    // MARK: the list reloads under the editor
+
+    /// What was typed and where the cursor was, kept while the list rebuilds its cells (a file arriving in the folder must not end a
+    /// rename, and must never commit half a name).
+    struct Suspended {
+        fileprivate let session: InlineRename
+        fileprivate let text: String
+        fileprivate let selection: NSRange
+        var url: URL { session.url }
+    }
+
+    /// Call right before the view that shows the field reloads its cells; `nil` when nothing is being edited.
+    static func suspend() -> Suspended? {
+        guard let session = current, !session.finished, !session.suspended else { return nil }
+        let editor = session.field.currentEditor() as? NSTextView
+        let suspended = Suspended(
+            session: session, text: editor?.string ?? session.field.stringValue, selection: editor?.selectedRange() ?? NSRange(location: 0, length: 0))
+        session.suspended = true
+        session.saved.restore(on: session.field)  // the old cell goes back to the reuse queue as the label it was
+        return suspended
+    }
+
+    /// Call after the reload with the field that now shows the same entry (`nil` when the entry is gone: the rename is cancelled).
+    static func resume(_ suspended: Suspended, on field: NSTextField?) {
+        let session = suspended.session
+        guard session.suspended, !session.finished else { return }
+        session.suspended = false
+        guard let field, field.window != nil else {
+            session.end(.cancel)
+            return
+        }
+        session.field = field
+        session.saved = Saved(of: field)
+        session.configure(field, text: suspended.text)
+        field.window?.makeFirstResponder(field)
+        (field.currentEditor() as? NSTextView)?.setSelectedRange(suspended.selection)
+    }
+
+    // MARK: ending
+
+    func end(_ outcome: Outcome) {
+        guard !finished else { return }
+        finished = true
+        if Self.current === self { Self.current = nil }
+        let typed = (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
+        field.delegate = nil
+        if let window = field.window, window.firstResponder === field.currentEditor() || window.firstResponder === field {
+            window.makeFirstResponder(restoreFocus)
+        }
+        saved.restore(on: field)
+        switch outcome {
+        case .commit: onEnd(.commit(typed))
+        case .cancel: onEnd(.cancel)
+        }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            end(.commit(textView.string))
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            end(.cancel)
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// A click elsewhere (or Tab) ends editing too: Finder keeps what was typed.
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard !suspended else { return }
+        end(.commit((notification.object as? NSTextField)?.stringValue ?? field.stringValue))
+    }
+
+    /// What the test driver reports while a rename is open.
+    static var testState: [String: Any]? {
+        guard let session = current, !session.suspended, let editor = session.field.currentEditor() as? NSTextView else { return nil }
+        let range = editor.selectedRange()
+        return [
+            "path": session.url.path, "text": editor.string, "selectionStart": range.location, "selectionLength": range.length,
+        ]
+    }
+}
+
+extension InlineRename {
+    /// What a view calls to rename `entry`: `field` shows its name. The result goes through Finder's rules (`FileOpsRunner.finishRename`).
+    static func begin(field: NSTextField, entry: FileEntry, restoreFocus: NSView?, context: PaneContext) {
+        let draft = InlineRenameDraft.text.removeValue(forKey: entry.url.fileNormalized)
+        let ctx = context.window.commandContext(paneID: context.paneID)
+        begin(field: field, url: entry.url, isFolder: entry.isDirectory, text: draft, restoreFocus: restoreFocus) { outcome in
+            FileOpsRunner.finishRename(outcome, url: entry.url, isFolder: entry.isDirectory, ctx: ctx)
+        }
+    }
+}
