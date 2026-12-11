@@ -1725,6 +1725,48 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   change does not move the date, so T1's row must follow its own tag store; colours from `NSWorkspace.fileLabelColors`); FS1 adds a "Size" row of a higher `priority`
   (it replaces the folder's "Size  --"; an `@Observable` size store keeps it live) and the subtitle's size.
 
+### Text, code and Markdown in the preview (P2: `Features/PreviewText`, Core `TextKinds` / `TextDecoding` / `SyntaxHighlighter` / `SyntaxScanners` / `SyntaxLanguages` / `MarkdownDocument`)
+
+One renderer, `preview.text` (order 30), for every file the tables of `TextKinds` call text. **Scores** (`TextKinds.score`): code 15, Markdown 15, plain text 5, **HTML 8** —
+P4's web renderer must score above 8 to win for `.html`; until then HTML shows as coloured source. `.csv/.tsv/.svg/.rtf/.rtfd/.webarchive` are never claimed (the sheet,
+image and RTF renderers own them). A file with **no extension** (LICENSE, README) is "guessed" text; an extension the tables do not know is believed only when its UTType
+says source code / plain text, else the info card stays. A folder, a package and an alias score 0.
+
+- **Why native TextKit and not a `WKWebView` for Markdown.** The rendered view is an ordinary `NSTextView` (TextKit 1, built from an explicit
+  `NSTextStorage` / `NSLayoutManager` / `NSTextContainer` stack — `NSTextTable` / `NSTextBlock` and the ruler need the old stack): system fonts and colours that follow
+  light / dark / Increase Contrast with no CSS, selection and ⌘A / ⌘C / the find bar / Look Up / VoiceOver for free, no web process or JavaScript engine to lock down, no
+  network stack, instant (a 1 MB log is on screen in 0.2 s), and the test state can read exactly what is drawn. Never move it to a web view: "no scripts, no remote content" is
+  true here by construction. `MarkdownParser` (Core) turns `AttributedString(markdown:)` into a `MarkdownBlock` tree (nesting capped at 24); `MarkdownRenderer` styles it
+  (headings, lists with real tab stops, ☐ / ☑ task items — Foundation does not parse `- [ ]`, `takeTaskMarker` does — `NSTextTable` tables, a rounded `NSTextBlock` for
+  code with the block's own syntax colours, a bar for quotes). Images are **never loaded** (the alt text, "[Image: alt]"); raw HTML is shown as text; a text block needs
+  `setContentWidth(100, .percentageValueType)` or it collapses to one character per line.
+- **Links are shown, never followed.** Only `http`, `https` and `mailto` (with a host, no control characters, ≤ 2,000 chars: `MarkdownLinks.offered`) are links; `javascript:`,
+  `file:`, relative paths and anything else are plain text with a tooltip. A click asks through `PlainAlert` ("Open in Browser / Copy Link / Cancel", the address as the
+  detail): `LinkConfirmation`. Under e2e **nothing is launched** (state `lastLink {url, outcome}`, `openedLinks`), and Copy Link writes to `ClipboardState.shared.pasteboard`.
+- **Caps** (`TextDecoding`): read 1,000,000 bytes (macOS's "1 MB"; the half last line is dropped, a partial UTF-8 character trimmed), show 20,000 lines, cut a line at
+  4,000 characters with "…", colour the first 200,000 UTF-16 units (`SyntaxHighlighter.limit`), render Markdown from the first 300,000 characters (cut at a line). The note under
+  the text says which cap applied ("Showing the first 1 MB" beats "Showing the first 20,000 lines"; the Lines row is "18 421+" only when the READ was cut, exact otherwise).
+  The text shown has **no trailing line break**. Encodings: BOM (UTF-8 / UTF-16 / UTF-32) first, strict UTF-8, then CP1252, then Latin-1 (the "Encoding" row appears when it is not UTF-8).
+  A file with a NUL in its first 8 KB (or > 10 % control bytes) and no BOM is "Binary file"; empty is "This file is empty."; unreadable (permissions, vanished, a pipe) is
+  "This file can’t be read." — all three are a message inside the renderer, never a crash. Reading is `TextFileReader` (`open` + `read`, regular files only) in `@concurrent TextLoader.load`.
+- **The tokenizer** (`SyntaxHighlighter.spans(in:language:limit:)`, Foundation only): one forward pass over UTF-16, no regex, linear time (a unit test feeds it unterminated strings,
+  deep brackets and 150 KB of `/*`). 28 languages share a generic engine configured by `LanguageSpec` (`SyntaxLanguages`) plus hand-written scanners for HTML/XML (with embedded
+  `<script>` / `<style>`), CSS, Markdown source (fences coloured by their language) and diffs. To add a language: a `SyntaxLanguage` case, its extension in `TextKinds`, its spec.
+  Colours are **system colours** (`SyntaxPalette`: keyword pink, type purple, string red, number blue, comment secondary, function indigo…) so light, dark and the accent just work; the
+  font is `monospacedSystemFont` 12 pt.
+- **Line numbers** are an `NSRulerView` (`LineNumberRulerView`) that draws only the visible lines from Core's `TextDecoding.lineStartOffsets`; a wrapped line is numbered once. Code and
+  Markdown Source have it, plain text and rendered Markdown do not. Text wraps (character wrap) — the pane is 240–640 pt wide.
+- **Rendered / Source** is an `NSSegmentedControl` under the text for `.md` files only (also View ▸ Show Markdown Source / Show Rendered Markdown, command `preview.text.toggle-markdown`).
+  The choice is remembered for every Markdown file in settings namespace `previewtext` = `{markdownMode: rendered|source}` (`PreviewTextSettings`).
+- **⌘F** finds in the pane: `PreviewTextView.performKeyEquivalent` takes ⌘F while the text view has the keyboard and shows the text view's own find bar; otherwise ⌘F is S1's "Find"
+  (search this folder). AppKit offers a key equivalent to the window's views before the menu bar, which is why this works — but the driver's `key` goes menu-first, so **⌘F in the pane is a
+  hand check** (e2e asserts `findBar` and `findBarShown` in the state, and that ⌘A / ⌘C through Edit ▸ Select All / Copy work). ⌘C under e2e copies to the private pasteboard (`copy(_:)` override).
+- **Test state** (`rendererState`): `state` (`loading/ready/binary/empty/unreadable`), `kind`, `language`, `label`, `mode` (`code/plain/rendered/source`), `encoding`, `lines`, `shownLines`, `truncated`,
+  `byteLimited`, `lineLimited`, `linesCut`, `note`, `length`, `string` (first 6,000 characters), `selectedLength`, `gutter {visible, digits, lines, width}`, `tokens` (runs per kind), `colors {text, tokens: kind → #RRGGBB,
+  runs[]}` (resolved under the window's appearance), `markdown {headings, tables, codeBlocks, tasksOpen, tasksDone, quotes, lists, rules, links, inertLinks, images, renderCut}`, `linkFrames` (window
+  coordinates, y down: click one with `app.click(x:y:)`), `lastLink`, `openedLinks`, `findBar`, `findBarShown`, `firstResponder`. On screen: `preview.text.view` (the text), `preview.text.gutter`, the radio buttons
+  `Rendered` / `Source` (by label), the note as static text. The info rows "Lines" (order 25) and "Encoding" (26) come from `TextFacts.shared`, filled by the renderer when the read is done.
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and
