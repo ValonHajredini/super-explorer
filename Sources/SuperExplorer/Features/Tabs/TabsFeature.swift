@@ -18,7 +18,15 @@ final class TabsFeature: Feature {
             Command(
                 id: "tab.close", order: 1, title: String(localized: "Close Window"), keys: KeyChord("cmd+w"), menu: .file(90, order: 1),
                 menuTitle: { ctx in Tabs.count(in: ctx.window) > 1 ? String(localized: "Close Tab") : String(localized: "Close Window") },
-                run: { ctx in ctx.window.window?.performClose(nil) }))
+                run: { ctx in
+                    // ⌘W in an auxiliary window (a Get Info window) closes that window, not the browser tab behind it
+                    // (`isKeyWindow` of each window, not `NSApp.keyWindow`: an app that is not active, as under e2e, has none)
+                    if let aux = NSApp.windows.first(where: { $0.isKeyWindow && $0.windowController is CloseableAuxiliaryWindow }) {
+                        aux.performClose(nil)
+                    } else {
+                        ctx.window.window?.performClose(nil)
+                    }
+                }))
 
         // Window ▸ Show Previous / Next Tab, in the system's order (Finder, Safari, TextEdit: Previous first). ⌃Tab is what the
         // system uses; ⇧⌘] / ⇧⌘[ are the same as Finder, Safari and Terminal. The ⌃Tab chords are in `extraKeys` too: the key
@@ -60,6 +68,10 @@ final class TabsFeature: Feature {
                 run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .window) }))
     }
 }
+
+/// A window controller of a window that is not a browser window but closes with ⌘W (Get Info). ⌘W goes through the File menu's
+/// `tab.close`, which acts on the browser window behind the key window unless the key window says so.
+protocol CloseableAuxiliaryWindow: AnyObject {}
 
 enum Tabs {
     enum Target { case tab, window }

@@ -136,6 +136,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_E2E=1` | test mode: the driver starts, the app is an `.accessory` (no Dock icon, no focus stealing), reports itself active, accessibility is switched on (the session lands in `SE_USER_DATA`, so a test starts from `SE_START_PATH` unless it hands the same user-data folder to a second launch) |
 | `SE_WATCH_START_DELAY_MS` | **only with `SE_E2E=1`**: a newly watched folder's FSEvents stream starts this many ms late, so a test can make the "blind until live" gap deterministic |
 | `SE_TRASH_DIR` | **only with `SE_E2E=1`**: "Move to Trash" moves items into this folder instead of the real Trash (default under e2e: `<SE_USER_DATA>/Trash`), so a test never touches the developer's Trash |
+| `SE_GETINFO_MASK_NAMES=1` | **only with `SE_E2E=1`**: Get Info's Sharing & Permissions shows the owner as "demo" and the group as "staff" instead of the account that runs the test, so a screenshot never carries the developer's user name |
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1) |
@@ -1239,6 +1240,61 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   `app.overlay(number).elements()` and takes its picture with `app.screenshot(name, overlay: number)` (E2EKit `SuperExplorerApp+OverlayScreenshot.swift`).
 - **e2e and tracked screenshots.** An e2e run on a locked / asleep display overwrites the committed `docs/screenshots/*.png` with flat
   in-process pictures (no glass): after one, `git status docs/screenshots` and `git checkout --` everything that is not yours.
+
+### Get Info (I1: `Features/GetInfo`, Core `GetInfo*.swift`)
+
+**⌘I** (File ▸ Get Info, command `file.get-info`) opens one Get Info window per selected item — nothing selected = the folder the pane shows —
+**⌃⌘I** (`file.get-summary-info`, a menu line only while two or more items are selected, always a key) one summary window for the selection, **⌥⌘I**
+(`file.show-inspector`, the line reads Show / Hide Inspector) Finder's Inspector: one floating panel that follows the selection of the browser window in front.
+Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears by itself once C1 is on main — never add a context-menu line with C1's id.
+
+- **A Get Info window is its own window** (`GetInfoWindowController`, an `NSWindow` titled "<name> Info", 320 pt wide, never the main window, `tabbingMode = .disallowed`,
+  not restorable, content = an `NSHostingView` — NOT a hosting controller, which puts a frame the code set back). `GetInfoCoordinator.shared` keeps one per item (⌘I again on an
+  item that has one brings it forward), cascades several (`cascadeTopLeft`), and **asks above 10 items** (`askAbove`; `FileOpAlerts` sheet: "Do you want to open N info
+  windows?" — Open N Windows / Show Summary / Cancel). The window is as tall as its sections (`fit`, a turn after the content's height changed, capped by the screen) until the
+  person drags its edge. **⌘W** closes the Get Info window, not the tab behind it: `GetInfoWindow.performKeyEquivalent` (a key window is offered ⌘-keys before the menu bar) and
+  `tab.close` (`TabsFeature`: the window that `isKeyWindow` and whose controller is a `CloseableAuxiliaryWindow` is closed first — **a new auxiliary window that should close with
+  ⌘W adopts that marker protocol**).
+- **One model, three hosts** (`GetInfoModel`, `@Observable`): a window, the Inspector (it just `setTargets`) and the tests read the same state. One item = `facts` (Core
+  `GetInfoReader.read`: lstat + resource values, **everything blocking runs `@concurrent`**, answers are dropped when their `generation` was overtaken), the sections' data
+  (More Info = `GetInfoMetadataReader`: ImageIO for pictures, AVFoundation for movies / sound, PDFKit for PDFs, then Spotlight (`MDItem`) for what is missing and for **Last opened**;
+  Preview = `ThumbnailService` 256 pt; Open with = `NSWorkspace.urlsForApplications(toOpen:)`, the default first), the folder's size state and the edit state. Several items = a `Summary`
+  (kinds "PNG image × 8, Folder × 3", common parent else "Several locations", the sum of the files plus one walk per folder). The wording is Core (`GetInfoFormat`,
+  `GetInfoMoreInfo`, `GetInfoSection` — unit-tested); `GetInfoModel+Rows` builds the label / value lines the view draws AND the driver reports.
+- **Folder size** (`GetInfoFolderSize.measure`, Core): an `fts` walk — physical (links are not followed), same volume, **hard links counted once** (dev + inode), logical bytes of regular files,
+  "on disk" = `st_blocks * 512` including folders, a folder it cannot open counted and said so ("some folders couldn’t be read"), cancellable (checked every 64 entries), progress every
+  150 ms. It shows **"Calculating…" + "N items so far"**, then **"1.2 GB on disk (3,412 items)"** with the exact bytes under it. It is the FIRST folder-size service on main: FS1 should reuse
+  it (`GetInfoFolderTotals`) rather than write another. The window walks again (debounced 400 ms) when something below the folder changes (`SearchTreeWatcher`, S1's recursive FSEvents
+  stream, owned by the window and stopped with it), and **closing the window cancels the walk** (`Task` cancellation; `walkStats.cancelled` in the test state).
+- **Live**: the parent folder is watched (`directories.watcher`), `FileJournal.didRecord` is folded in (`GetInfoFollow.apply`: a rename or move of the item or an ancestor re-targets the
+  window — the SAME window, new title; the trash closes it), and an item changed behind the app's back is found again by a **file-ID bookmark** (`GetInfoLocator`: resolved path first
+  would answer a stranger that took the name, so the file ID is compared; a path in a `.Trash` / `.Trashes` or nothing = gone → the window closes).
+- **Edits**: *Name* goes through the app's `fileOperations.rename` + `journal.record(.rename)` (journaled, undoable once U1 is in, every pane follows) with Finder's rules replicated from F1
+  (`FileNaming.problem` — empty puts the old name back, `hidingName` "Use Dot", `extensionChange` "Keep .txt" default, taken name — through `FileOpAlerts`); *Hide extension* is the file's own
+  `hasHiddenExtension`; *Comments* are Finder's own comment, the `com.apple.metadata:kMDItemFinderComment` extended attribute (a binary plist holding one string; empty removes it), saved when
+  the field loses focus; *Open with* writes `com.apple.LaunchServices.OpenWith` for that file alone (choosing the default removes it), **Change All…** asks, then
+  `NSWorkspace.setDefaultApplication(at:toOpen:)` (under e2e it is only written to `changeAllRequests` — a test must never change what the developer's documents open with); *Locked* is
+  `isUserImmutable`; *Sharing & Permissions* lists owner / group / everyone with Read & Write · Read only · Write only (folders: Drop Box) · No Access, and is editable only on the user's own, unlocked
+  items (`GetInfoPermissions.canChange`; the lock shows which; **no privileged changes**, no ACLs — Finder's "custom" is not modelled). Edits that fail say why in plain words
+  (`GetInfoWriteFailure.sentence`) under the section. Comment, lock and permission writes are not journaled (they are not file moves).
+- **Tags**: T1 was not on main. Get Info shows the tag names the file carries (`URLResourceValues.tagNames`) as a read-only "Tags" line; **T1 replaces it** by setting
+  `GetInfoSeams.shared.tagsRow = { urls in AnyView(…) }` (its coloured dots and the editable field), which then takes the line over.
+- **Sections** are stock `DisclosureGroup`s (found in the accessibility tree by their label = the title; the group has no identifier, SwiftUI would stamp it on every row inside); General,
+  More Info, Name & Extension, Preview and Sharing & Permissions start open, Comments and Open with closed; what the person opened or closed is remembered in settings namespace `get-info`
+  (`GetInfoSectionState`: only the sections changed from their default are stored). More Info and Preview only exist when the file has something to put there. Pop-ups are SwiftUI `Picker(.menu)`
+  (native menus cannot be clicked by the driver; see the e2e commands below).
+- **Test state** `features["get-info"]`: `windows` (each: `targets`, `title`, `windowNumber`, `frame`, `key`, `rows` {id → value: kind, size, where, created, modified, last-opened, dimensions, duration,
+  pages…}, `secondary` {size → "4 KB on disk"}, `headerLine1/2`, `sizeState` none|calculating|done, `itemsSoFar`, `sections`, `open`, `nameDraft`, `comment`, `commentsSaved`, `apps`, `currentApp`, `chosenApp`,
+  `changeAllRequests`, `permissions`, `mode`, `locked`, `hideExtension`, `canChangePermissions`, `summary`, `contentHeight`, `reloads`, `walks`), `count`, `questionsAsked`, `inspector` (the same
+  keys + `shown`), `walkStats` {started, finished, cancelled, held}, `sectionState`. Identifiers: `get-info.header.{name,line1,line2}`, `get-info.row.<id>` (+ `.secondary`), `get-info.name-field`,
+  `get-info.hide-extension`, `get-info.locked`, `get-info.comment`, `get-info.open-with`, `get-info.change-all`, `get-info.privilege.<owner|group|everyone>`, `get-info.lock`, `get-info.preview`,
+  `get-info.error`. e2e commands (`SE_E2E=1`): `get-info.test.hold-walks` / `release-walks` (a walk waits before it starts: look at "Calculating…", close the window mid-walk),
+  `get-info.test.set.<class>.<readWrite|readOnly|writeOnly|none>` (the permission pop-ups), `get-info.test.open-with.other` / `.default`, `get-info.test.change-all`; they act on the newest window.
+  E2EKit: `app.overlay(number).screenshot(name)` (the compositor picture of ONE window; `SuperExplorerApp+OverlayScreenshot.swift`).
+- **Gotchas:** `NSApp.keyWindow` is nil in an e2e app (it is never active) — use `window.isKeyWindow`; a hosting CONTROLLER as `contentViewController` resets a frame the code set (the window never grew);
+  `fit` must not run inside SwiftUI's layout pass (the window and the content chased each other and the main thread stuck) — it is deferred and debounced; a fixture path is long, so the Where line wraps
+  in a screenshot while `~/Documents` does not; `kMDItemTitle` is the file's own name for plain text, so a "Title" equal to the name is not shown.
+- **Not built:** ACLs / Finder's "custom access", the privileged "click the lock" unlock (only the user's own items are editable), editing several items together (the summary window only reads), the Inspector's "follow the pointer" mode.
 
 ## Rules of the road (every feature)
 
