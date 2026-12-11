@@ -14,6 +14,17 @@ colour, SF Symbols, the system font and standard control sizes. The design in `d
 artboard; `FEATURES.txt` maps features to artboards) gives **layout, content, hierarchy and copy**, not the visual
 style: never a hand-picked colour where a system colour exists. Respect Reduce Transparency / Increase Contrast.
 
+**Native first — it must blend in with macOS (the owner's top rule, above Hap and the artboards).** When in doubt, do
+what Finder does on this macOS. Stock controls, never custom-drawn chrome: `NSToolbar` (unified, customisable),
+source-list sidebar, `NSTableView` `.inset` list with the system selection highlight, `NSPathControl`, native window
+tabs, `NSAlert`/sheets, `NSSharingServicePicker`, Quick Look, `NSWorkspace` icons. The standard Apple menu bar (App /
+File / Edit / View / Go / Window / Help, system-managed Window and Help menus, Services) with **Finder's shortcuts
+wherever Finder has one**; standard responder-chain actions (`copy:`, `paste:`, `undo:`…); state restoration and frame
+autosave; full screen / Stage Manager / tiling; system font at standard sizes, sentence-case labels, strings through
+`String(localized:)`; no custom animation beyond what the controls do; the user's accent/highlight colours, Reduce
+Transparency, Increase Contrast and Reduce Motion honoured. A Hap feature macOS has no control for (launcher bar,
+groups, Drop Stack) is built from stock controls so it looks like it shipped with the OS.
+
 Every story is a **vertical slice**: a user can do something new in the running app when it is done.
 
 ## Stack
