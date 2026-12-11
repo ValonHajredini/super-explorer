@@ -38,11 +38,43 @@ final class WindowRegistry {
     private var lastFocused: BrowserWindowController?
 
     /// The key window's controller; else the main window's; else the last one that was focused (an e2e app is never
-    /// the active app, so it has no key window); else the first.
+    /// the active app, so it has no key window) — as the tab that shows in its window; else the first.
     var focused: BrowserWindowController? {
         if let key = NSApp.keyWindow?.windowController as? BrowserWindowController { return key }
         if let main = NSApp.mainWindow?.windowController as? BrowserWindowController { return main }
-        return lastFocused ?? controllers.first
+        if let last = lastFocused { return selectedTab(of: last) }
+        return controllers.first
+    }
+
+    // MARK: native window tabs
+    // A window tab is a window controller (one `NSWindow`, one `BrowserModel`). Several of them form one visible window:
+    // an `NSWindowTabGroup`. `controllers` lists every tab; these helpers see the visible windows.
+
+    /// The tab that is showing in the window `controller` belongs to (the controller itself when it is not in a group).
+    func selectedTab(of controller: BrowserWindowController) -> BrowserWindowController {
+        let shown = controller.window?.tabGroup?.selectedWindow?.windowController as? BrowserWindowController
+        return shown.flatMap { controllers.contains($0) ? $0 : nil } ?? controller
+    }
+
+    /// The tabs of the window `controller` belongs to, in tab-bar order (just itself when it has no tab group).
+    func tabs(of controller: BrowserWindowController) -> [BrowserWindowController] {
+        guard let group = controller.window?.tabGroup else { return [controller] }
+        let tabs = group.windows.compactMap { $0.windowController as? BrowserWindowController }.filter { controllers.contains($0) }
+        return tabs.isEmpty ? [controller] : tabs
+    }
+
+    /// The visible windows: one entry per tab group, its tabs in tab-bar order. Windows are ordered by when their oldest
+    /// tab was created, so the order does not jump around when the user clicks between windows.
+    var tabGroups: [[BrowserWindowController]] {
+        var seen = Set<ObjectIdentifier>()
+        var groups: [[BrowserWindowController]] = []
+        for controller in controllers {
+            if let group = controller.window?.tabGroup {
+                guard seen.insert(ObjectIdentifier(group)).inserted else { continue }
+            }
+            groups.append(tabs(of: controller))
+        }
+        return groups
     }
 
     func add(_ controller: BrowserWindowController) {
@@ -52,8 +84,23 @@ final class WindowRegistry {
 
     func remove(_ controller: BrowserWindowController) {
         controllers.removeAll { $0 === controller }
+        focusStamps[ObjectIdentifier(controller)] = nil
         if lastFocused === controller { lastFocused = controllers.last }
     }
 
-    func markFocused(_ controller: BrowserWindowController) { lastFocused = controller }
+    func markFocused(_ controller: BrowserWindowController) {
+        lastFocused = controller
+        focusCounter += 1
+        focusStamps[ObjectIdentifier(controller)] = focusCounter
+    }
+
+    /// How recently a window group was in front: the highest stamp of its tabs (0 = never). The session saves windows in this
+    /// order, so the window the user was in is the last one — and, unlike the screen's z-order (which AppKit keeps per display), it
+    /// means the same thing on every Mac and in every test.
+    func recency(of group: [BrowserWindowController]) -> Int {
+        group.map { focusStamps[ObjectIdentifier($0)] ?? 0 }.max() ?? 0
+    }
+
+    private var focusCounter = 0
+    private var focusStamps: [ObjectIdentifier: Int] = [:]
 }

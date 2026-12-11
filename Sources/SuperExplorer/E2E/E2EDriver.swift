@@ -89,6 +89,8 @@ final class E2EDriver {
         case "menu": return try menu(p)
         case "command": return try command(p)
         case "screenshot": return try await screenshot(p)
+        case "setFrame": return try setFrame(p)
+        case "moveTab": return try moveTab(p)
         case "tokens": return try tokens(p)
         case "press": return try await press(p)
         case "quit":
@@ -103,15 +105,26 @@ final class E2EDriver {
 
     // MARK: windows
 
-    /// The window a request means: `"window": <index>` or the focused one.
+    /// The window (tab) a request means. `"window": <index>` is a visible window — a native tab group, in the order `state`
+    /// lists them — and `"tab": <index>` one of its tabs in tab-bar order; either alone, or none, means the focused window's
+    /// selected tab. (A window's non-selected tabs are not on screen, so clicks and screenshots mean the selected one.)
     func controller(_ p: [String: Any]) throws -> BrowserWindowController {
         let windows = AppServices.shared.windows
+        let groups = windows.tabGroups
+        var group: [BrowserWindowController]
         if let index = p["window"] as? Int {
-            guard index >= 0, index < windows.controllers.count else { throw DriverError("no window \(index)") }
-            return windows.controllers[index]
+            guard index >= 0, index < groups.count else { throw DriverError("no window \(index)") }
+            group = groups[index]
+        } else {
+            guard let focused = windows.focused else { throw DriverError("no window is open") }
+            group = windows.tabs(of: focused)
+            if p["tab"] == nil { return focused }
         }
-        guard let focused = windows.focused else { throw DriverError("no window is open") }
-        return focused
+        if let tab = p["tab"] as? Int {
+            guard tab >= 0, tab < group.count else { throw DriverError("no tab \(tab) in that window (it has \(group.count))") }
+            return group[tab]
+        }
+        return group.first { windows.selectedTab(of: $0) === $0 } ?? group[0]
     }
 
     func window(_ p: [String: Any]) throws -> NSWindow {

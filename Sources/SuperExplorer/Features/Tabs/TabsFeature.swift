@@ -1,0 +1,96 @@
+import AppKit
+import SuperExplorerCore
+
+/// Tabs (N2): the system's native window tabs. ⌘T opens a tab on the folder you are in (`newWindowForTab:` — the "+" button
+/// of the tab bar — does the same), ⌘W closes it, ⇧⌘[ / ⇧⌘] and ⌃Tab / ⌃⇧Tab switch. Show Tab Bar, Merge All Windows and
+/// Move Tab to New Window come from the system's own menus. A tab is a window controller with its own `BrowserModel`;
+/// opening one from code is `ctx.window.openInNewTab(url)` (`Features/Windows/WindowManager`).
+final class TabsFeature: Feature {
+    override class func register(in app: AppRegistry) {
+        app.commands.add(
+            Command(
+                id: "tab.new", order: 2, title: String(localized: "New Tab"), keys: KeyChord("cmd+t"), menu: .file(1, order: 9),
+                symbol: "plus.square.on.square",
+                run: { ctx in ctx.window.openInNewTab(ctx.path) }))
+
+        // ⌘W: the tab you are looking at (the window, when it is the only tab — the title says which)
+        app.commands.add(
+            Command(
+                id: "tab.close", order: 1, title: String(localized: "Close Window"), keys: KeyChord("cmd+w"), menu: .file(90, order: 1),
+                menuTitle: { ctx in Tabs.count(in: ctx.window) > 1 ? String(localized: "Close Tab") : String(localized: "Close Window") },
+                run: { ctx in ctx.window.window?.performClose(nil) }))
+
+        // Window ▸ Show Next / Previous Tab. ⌃Tab is what the system uses; ⇧⌘] / ⇧⌘[ are the same as Finder, Safari and Terminal.
+        app.commands.add(
+            Command(
+                id: "tab.next", order: 3, title: String(localized: "Show Next Tab"), keys: KeyChord("ctrl+tab"),
+                extraKeys: [KeyChord("cmd+shift+]")].compactMap { $0 }, menu: .window(20, order: 1),
+                when: { Tabs.count(in: $0.window) > 1 }, run: { ctx in Tabs.select(offset: 1, in: ctx.window) }))
+        app.commands.add(
+            Command(
+                id: "tab.previous", order: 4, title: String(localized: "Show Previous Tab"), keys: KeyChord("ctrl+shift+tab"),
+                // a real ⌃⇧Tab carries the back-tab character, the driver and the menu spell it Tab + Shift
+                extraKeys: [KeyChord("cmd+shift+["), KeyChord(key: "\u{19}", modifiers: [.control, .shift])].compactMap { $0 },
+                menu: .window(20, order: 2),
+                when: { Tabs.count(in: $0.window) > 1 }, run: { ctx in Tabs.select(offset: -1, in: ctx.window) }))
+
+        // Open the selected folder(s) in new tabs / a new window (context menu: Finder's "Open in New Tab" / "…Window").
+        app.commands.add(
+            Command(
+                id: "file.open-in-new-tab", order: 20, title: String(localized: "Open in New Tab"), symbol: "plus.square.on.square",
+                when: { !$0.selection.filter(\.isDirectory).isEmpty },
+                run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .tab) }))
+        app.commands.add(
+            Command(
+                id: "file.open-in-new-window", order: 21, title: String(localized: "Open in New Window"), symbol: "macwindow.badge.plus",
+                when: { !$0.selection.filter(\.isDirectory).isEmpty },
+                run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .window) }))
+        app.contextMenuItems.add(
+            ContextMenuContribution(
+                id: "tabs.open-in-new-tab", order: 3, group: 1,
+                title: { _ in String(localized: "Open in New Tab") }, when: { Tabs.isOnlyFolders($0.selection) },
+                run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .tab) }))
+        app.contextMenuItems.add(
+            ContextMenuContribution(
+                id: "tabs.open-in-new-window", order: 4, group: 1,
+                title: { _ in String(localized: "Open in New Window") }, when: { Tabs.isOnlyFolders($0.selection) },
+                run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .window) }))
+    }
+}
+
+enum Tabs {
+    enum Target { case tab, window }
+
+    /// How many tabs the window of `context` has (1 = no tab bar).
+    static func count(in context: WindowContext) -> Int {
+        guard let controller = context.controller else { return 1 }
+        return AppServices.shared.windows.tabs(of: controller).count
+    }
+
+    /// Show the tab `offset` places from the one showing, wrapping round the ends. Done here rather than with `selectNextTab:`, which
+    /// AppKit only honours for a tab window that is the key window and has been on screen (a restored window's other tabs have not).
+    static func select(offset: Int, in context: WindowContext) {
+        guard let controller = context.controller else { return }
+        let tabs = AppServices.shared.windows.tabs(of: controller)
+        guard tabs.count > 1, let index = tabs.firstIndex(where: { AppServices.shared.windows.selectedTab(of: controller) === $0 }) else { return }
+        WindowManager.show(tabs[(index + offset + tabs.count) % tabs.count])
+    }
+
+    /// A selection of folders only (so "Open in New Tab" makes sense for every item).
+    static func isOnlyFolders(_ selection: [FileEntry]) -> Bool {
+        !selection.isEmpty && selection.allSatisfy(\.isDirectory)
+    }
+
+    /// Open every folder of `entries` in its own tab (the last one in front) or window. Files in the list are left alone.
+    static func openFolders(_ entries: [FileEntry], in ctx: CommandContext, as target: Target) {
+        let folders = entries.filter(\.isDirectory)
+        // each one goes after / below the previous, so the order of the selection is the order of the tabs
+        var anchor = ctx.window.controller
+        for (index, folder) in folders.enumerated() {
+            switch target {
+            case .tab: anchor = WindowManager.openTab(at: folder.url, from: anchor, activate: index == folders.count - 1)
+            case .window: anchor = WindowManager.openWindow(at: folder.url, from: anchor)
+            }
+        }
+    }
+}

@@ -2,34 +2,53 @@ import AppKit
 import SuperExplorerCore
 
 /// One Super Explorer window: a unified title bar + toolbar over a split view (sidebar | content), with its own
-/// `BrowserModel`. Every window is a full browser — tabs, panes, selection and view state are per window.
+/// `BrowserModel`. Every window is a full browser — panes, selection and view state are per window.
+///
+/// **A tab is a window controller.** Super Explorer uses the system's native window tabs (`NSWindow` tabbing): ⌘T makes
+/// another controller and `addTabbedWindow`s it, so every tab has its own `BrowserModel` (history, selection, view, sort,
+/// preview state) and the system draws the tab bar. See `Features/Windows/WindowManager` for opening tabs and windows.
 final class BrowserWindowController: NSWindowController, NSWindowDelegate {
-    static let windowIdentifier = NSUserInterfaceItemIdentifier("app.superexplorer.browser-window")
+    /// Windows with this identifier can join each other's tab bar (and nothing else's).
     static let tabbingIdentifier = "app.superexplorer.browser"
-    static let frameAutosaveName = "app.superexplorer.browser-window"
 
     let context: WindowContext
     private let toolbarController: ToolbarController
     private var chromeLoop: ObservationLoop?
+    private var sessionLoop: ObservationLoop?
+    private var tabGroupObservations: [NSKeyValueObservation] = []
+    /// The frame this window's tab group had before it went full screen (set while it is full screen; `Features/Windows`).
+    var frameBeforeFullScreen: NSRect?
+    /// Between `willEnter/ExitFullScreen` and `didEnter/ExitFullScreen`: AppKit ignores another toggle meanwhile (the test driver
+    /// reports it so a test waits for the end of the animation instead of sleeping).
+    private(set) var isChangingFullScreen = false
 
-    init(startPath: URL, services: AppServices = .shared) {
-        let model = BrowserModel(startPath: startPath)
+    convenience init(startPath: URL, services: AppServices = .shared) {
+        self.init(model: BrowserModel(startPath: startPath), services: services)
+    }
+
+    init(model: BrowserModel, services: AppServices = .shared) {
         let context = WindowContext(model: model, registry: services.registry, services: services)
         self.context = context
 
-        let window = BrowserWindow(
+        let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: Metrics.windowSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.minSize = Metrics.windowMinSize
         window.isReleasedWhenClosed = false
-        // native window tabs (N2): windows join one tab group when the user's setting (System Settings ▸ Desktop & Dock ▸
-        // "Prefer tabs when opening documents") says so
+        // native window tabs (N2): the system tab bar, ⇧⌘\ overview, Merge All Windows… — each tab is one of these windows. They
+        // join one group by our own commands (⌘T…) and when the user's setting (System Settings ▸ Desktop & Dock ▸ "Prefer tabs when
+        // opening documents") says so
         window.tabbingMode = .automatic
         window.tabbingIdentifier = BrowserWindowController.tabbingIdentifier
         window.titleVisibility = .visible
         window.toolbarStyle = .unified
-        window.identifier = BrowserWindowController.windowIdentifier
+        // Windows come back from our own session file (Features/Windows): frame, full screen, tabs, folders, selection… So AppKit's
+        // state restoration and frame autosave are off for every window — nothing is restored twice, and it works whatever
+        // "Close windows when quitting an application" says (AppKit skips restoring then; Finder always reopens its windows)
+        window.isRestorable = false
+        window.setFrameAutosaveName("")
+        window.collectionBehavior.insert(.fullScreenPrimary)  // the green button and View ▸ Enter Full Screen (⌃⌘F) go full screen, as in Finder
 
         let split = MainSplitViewController(context: context)
         window.contentViewController = split
@@ -40,20 +59,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
         super.init(window: window)
         context.controller = self
-        window.browser = self
         window.delegate = self
-        // State restoration + frame autosave, the standard way (an e2e app opts out unless a test asks, see AppEnvironment)
-        window.isRestorable = services.environment.restoresWindows
-        window.restorationClass = AppDelegate.self
-        if services.environment.restoresWindows {
-            if !window.setFrameUsingName(BrowserWindowController.frameAutosaveName) { window.center() }
-            window.setFrameAutosaveName(BrowserWindowController.frameAutosaveName)
-        } else {
-            window.center()
-        }
+        window.center()
         window.setAccessibilityIdentifier("window")
         services.windows.add(self)
         installChromeLoop()
+        installSessionLoop()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
@@ -65,9 +76,39 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             let path = context.model.activePane.path
             window.title = FileManager.default.displayName(atPath: path.path)
             window.representedURL = path
-            window.invalidateRestorableState()  // the folder changed: AppKit saves the window's state again
+            updateTabToolTip()
             toolbarController.refresh()
         }
+    }
+
+    /// Every change to this tab's folders, history, selection, view or sort is a reason to write the session again — and so
+    /// is a change of the tab bar (a tab dragged to another place, out into its own window, or merged back).
+    private func installSessionLoop() {
+        sessionLoop = ObservationLoop { [weak self] in
+            guard let self else { return }
+            _ = context.model.state  // read: the loop re-runs on every change
+            SessionRecorder.shared.scheduleSave()
+        }
+        guard let window else { return }
+        tabGroupObservations = [
+            // KVO calls back on the main thread
+            window.observe(\.tabGroup?.windows) { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    self?.updateTabToolTip()  // this window just joined (or left) a tab bar
+                    SessionRecorder.shared.scheduleSave()
+                }
+            },
+            window.observe(\.tabGroup?.selectedWindow) { _, _ in MainActor.assumeIsolated { SessionRecorder.shared.scheduleSave() } },
+        ]
+    }
+
+    /// The full path as the tab's tooltip (the bar itself is the system's).
+    func updateTabToolTip() { window?.tab.toolTip = context.model.activePane.path.path }
+
+    /// The "+" button of the tab bar (and anything else that sends `newWindowForTab:` down the responder chain): a new tab on
+    /// the folder this one shows.
+    override func newWindowForTab(_ sender: Any?) {
+        context.openInNewTab(context.model.activePane.path)
     }
 
     /// Show the window. Under e2e the app is never activated: the window is ordered front without taking focus.
@@ -85,23 +126,43 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: NSWindowDelegate
 
-    func windowDidBecomeKey(_ notification: Notification) { AppServices.shared.windows.markFocused(self) }
+    func windowDidBecomeKey(_ notification: Notification) {
+        AppServices.shared.windows.markFocused(self)
+        SessionRecorder.shared.scheduleSave()  // another tab / window is in front now
+    }
     func windowDidBecomeMain(_ notification: Notification) { AppServices.shared.windows.markFocused(self) }
+
+    func windowDidMove(_ notification: Notification) { SessionRecorder.shared.scheduleSave() }
+    func windowDidResize(_ notification: Notification) { SessionRecorder.shared.scheduleSave() }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        isChangingFullScreen = true
+        // every tab of this window goes full screen with it: remember the frame they all return to
+        let frame = window?.frame
+        for tab in AppServices.shared.windows.tabs(of: self) { tab.frameBeforeFullScreen = frame }
+    }
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        isChangingFullScreen = false
+        SessionRecorder.shared.scheduleSave()
+    }
+    func windowWillExitFullScreen(_ notification: Notification) { isChangingFullScreen = true }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        isChangingFullScreen = false
+        for tab in AppServices.shared.windows.tabs(of: self) { tab.frameBeforeFullScreen = nil }
+        SessionRecorder.shared.scheduleSave()
+    }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        isChangingFullScreen = false
+        for tab in AppServices.shared.windows.tabs(of: self) { tab.frameBeforeFullScreen = nil }
+    }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { isChangingFullScreen = false }
 
     func windowWillClose(_ notification: Notification) {
         chromeLoop?.cancel()
+        sessionLoop?.cancel()
+        tabGroupObservations.removeAll()
+        // the last one: the file keeps it (so a relaunch brings it back); any other: it is gone from the session
+        SessionRecorder.shared.windowIsClosing(isLast: AppServices.shared.windows.controllers.count <= 1)
         AppServices.shared.windows.remove(self)
-    }
-}
-
-/// The browser window. It adds the folder it shows to the state AppKit saves for it (State restoration); `AppDelegate`
-/// (`NSWindowRestoration`) opens the window again at that folder after a relaunch.
-final class BrowserWindow: NSWindow {
-    static let folderKey = "app.superexplorer.folder"
-    weak var browser: BrowserWindowController?
-
-    override func encodeRestorableState(with coder: NSCoder) {
-        super.encodeRestorableState(with: coder)
-        if let path = browser?.context.model.activePane.path.path { coder.encode(path as NSString, forKey: Self.folderKey) }
     }
 }

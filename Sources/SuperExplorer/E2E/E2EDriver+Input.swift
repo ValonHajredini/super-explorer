@@ -221,12 +221,15 @@ extension E2EDriver {
         guard let path = p["path"] as? [String], !path.isEmpty else { throw DriverError("menu needs 'path'") }
         guard var menu = NSApp.mainMenu else { throw DriverError("no main menu") }
         var item: NSMenuItem?
-        let targetWindow = try window(p)
+        // with no window open (every window was closed) the menu still works: File ▸ New Window has a target of its own
+        let targetWindow = try? window(p)
         for (depth, title) in path.enumerated() {
             menu.update()
             // items with no target are validated by the responder chain of the key window, which an e2e app does not have:
             // do it for the focused window, so titles that follow state ("Hide Sidebar" / "Show Sidebar") are current
-            for candidate in menu.items where candidate.target == nil { _ = Self.responderValidates(candidate, window: targetWindow) }
+            if let targetWindow {
+                for candidate in menu.items where candidate.target == nil { _ = Self.responderValidates(candidate, window: targetWindow) }
+            }
             guard let found = menu.items.first(where: { Self.matches($0.title, title) }) else {
                 let titles = menu.items.map(\.title).filter { !$0.isEmpty }
                 throw DriverError("menu item '\(title)' not found in \(menu.title) (has \(titles))")
@@ -239,11 +242,15 @@ extension E2EDriver {
         }
         guard let item else { throw DriverError("empty menu path") }
         menu.update()  // runs validation: `enabled` is what the user would see
-        let window = try window(p)
-        let enabled = item.isEnabled || Self.responderValidates(item, window: window)
+        let window = targetWindow
+        let enabled = item.isEnabled || window.map { Self.responderValidates(item, window: $0) } ?? false
         var performed = false
         if (p["perform"] as? Bool ?? true), enabled {
-            Self.perform(item, in: window)
+            if let window {
+                Self.perform(item, in: window)
+            } else if let action = item.action, let target = item.target {
+                NSApp.sendAction(action, to: target, from: item)
+            }
             performed = true
         }
         return [
@@ -314,7 +321,13 @@ extension E2EDriver {
     func command(_ p: [String: Any]) throws -> Any {
         guard let id = p["id"] as? String else { throw DriverError("command needs 'id'") }
         guard let command = AppRegistry.shared.command(id) else { throw DriverError("no command '\(id)'") }
-        let ctx = try controller(p).context.commandContext()
+        guard let controller = try? controller(p) else {
+            // no window open: only a command that says it can run without one (File ▸ New Window)
+            guard let runWithoutWindow = command.runWithoutWindow else { throw DriverError("no window is open") }
+            runWithoutWindow()
+            return ["enabled": true, "performed": true]
+        }
+        let ctx = controller.context.commandContext()
         let enabled = CommandDispatcher.shared.isEnabled(command, in: ctx)
         if enabled { command.run(ctx) }
         return ["enabled": enabled, "performed": enabled]

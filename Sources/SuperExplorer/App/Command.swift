@@ -113,5 +113,15 @@ struct Command: Contribution {
     var when: (@MainActor (CommandContext) -> Bool)?
     /// A checkmark in the menu while this returns true (the command's `run` still does the toggling).
     var checked: (@MainActor (CommandContext) -> Bool)?
+    /// The menu line's text for the window the menu acts on, when it changes with it (⌘W reads "Close Tab" while the window
+    /// has several tabs and "Close Window" otherwise). `title` stays the palette / default text.
+    var menuTitle: (@MainActor (CommandContext) -> String)?
+    /// Hide the menu line while this returns true (⇧⌘W "Close Window" is a line of its own only while the window has tabs;
+    /// ⌘W already reads "Close Window" otherwise). A hidden line has no key equivalent: give the command `extraKeys`
+    /// as well and the key router still runs it.
+    var menuHidden: (@MainActor (CommandContext) -> Bool)?
+    /// Set it and the command is enabled — and runs this — even when no window is open (File ▸ New Window after the last
+    /// window was closed). Without it a command needs a window and is dimmed when there is none.
+    var runWithoutWindow: (@MainActor () -> Void)?
     var run: @MainActor (CommandContext) -> Void
 }

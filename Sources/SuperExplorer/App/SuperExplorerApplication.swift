@@ -21,6 +21,7 @@ final class SuperExplorerApplication: NSApplication {
         // the KEY window decides: with an alert, Settings or a panel in front, the browser window's shortcuts stay out of it
         // (a modal session has no browser key window either)
         if event.type == .keyDown, modalWindow == nil, KeyRouter.handle(event, window: keyWindow ?? event.window) { return }
+        if event.type == .leftMouseDown, CommandDoubleClick.handle(event) { return }  // ⌘-double-click a folder: new tab (N2)
         super.sendEvent(event)
     }
 }

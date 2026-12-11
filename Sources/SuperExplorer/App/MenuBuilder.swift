@@ -22,10 +22,17 @@ enum MenuBuilder {
             addCommands(for: placement, to: menu, registry: registry, dispatcher: dispatcher)
             switch placement {
             case .file:
-                if !menu.items.isEmpty { menu.addItem(.separator()) }
-                menu.addItem(withTitle: String(localized: "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+                // Close Tab / Close Window (⌘W, ⇧⌘W) are commands of Features/Tabs and Features/Windows
+                break
             case .view:
                 if !menu.items.isEmpty { menu.addItem(.separator()) }
+                // the system's own tab items (NSWindow answers them and flips the title): Show / Hide Tab Bar ⇧⌘T, Show All Tabs ⇧⌘\
+                let tabBar = menu.addItem(
+                    withTitle: String(localized: "Show Tab Bar"), action: #selector(NSWindow.toggleTabBar(_:)), keyEquivalent: "t")
+                tabBar.keyEquivalentModifierMask = [.command, .shift]
+                let overview = menu.addItem(
+                    withTitle: String(localized: "Show All Tabs"), action: #selector(NSWindow.toggleTabOverview(_:)), keyEquivalent: "\\")
+                overview.keyEquivalentModifierMask = [.command, .shift]
                 // `toggleSidebar:` goes to the split view controller, which also flips this title to "Show Sidebar" / "Hide Sidebar"
                 let sidebar = menu.addItem(
                     withTitle: String(localized: "Hide Sidebar"), action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
@@ -44,6 +51,10 @@ enum MenuBuilder {
                     menu.addItem(.separator())
                     fromCommands.forEach { menu.addItem($0) }
                 }
+                // the system's own tab items, as in Finder and Safari (NSWindow answers them)
+                menu.addItem(
+                    withTitle: String(localized: "Move Tab to New Window"), action: #selector(NSWindow.moveTabToNewWindow(_:)), keyEquivalent: "")
+                menu.addItem(withTitle: String(localized: "Merge All Windows"), action: #selector(NSWindow.mergeAllWindows(_:)), keyEquivalent: "")
                 menu.addItem(.separator())
                 menu.addItem(withTitle: String(localized: "Bring All to Front"), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
                 NSApp.windowsMenu = menu

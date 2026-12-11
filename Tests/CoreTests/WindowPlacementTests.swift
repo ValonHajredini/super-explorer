@@ -1,0 +1,88 @@
+import Testing
+
+@testable import SuperExplorerCore
+
+private func frame(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> SessionFrame { SessionFrame(x: x, y: y, width: w, height: h) }
+
+@Suite("Window placement: a frame on a display that is gone")
+struct WindowPlacementTests {
+    // a laptop screen (primary) and a monitor to its right; the visible frames leave room for the menu bar and the Dock
+    private let laptop = frame(0, 80, 1512, 870)
+    private let monitor = frame(1512, 0, 2560, 1415)
+
+    @Test func aFrameOnAConnectedScreenStaysWhereItWas() {
+        let saved = frame(1700, 200, 1100, 700)
+        #expect(WindowPlacement.place(saved, screens: [laptop, monitor]) == saved)
+    }
+
+    @Test func aFrameOnAnUnpluggedDisplayMovesOntoTheRemainingScreen() throws {
+        let saved = frame(2000, 300, 1100, 700)  // lived on the monitor
+        let placed = WindowPlacement.place(saved, screens: [laptop])
+        #expect(placed.width == 1100 && placed.height == 700)
+        #expect(placed.minX >= laptop.minX && placed.maxX <= laptop.maxX && placed.minY >= laptop.minY && placed.maxY <= laptop.maxY)
+        // centred on the primary screen
+        #expect(abs(placed.x - (laptop.x + (laptop.width - 1100) / 2)) < 0.5)
+        #expect(abs(placed.y - (laptop.y + (laptop.height - 700) / 2)) < 0.5)
+    }
+
+    @Test func aWindowTooBigForTheScreenItMovesToIsShrunkToFit() {
+        let saved = frame(2000, 0, 2400, 1300)
+        let placed = WindowPlacement.place(saved, screens: [laptop])
+        #expect(placed.width == laptop.width && placed.height == laptop.height)
+        #expect(placed.x == laptop.x && placed.y == laptop.y)
+    }
+
+    @Test func aWindowOnlyJustReachableKeepsItsPlace() {
+        // most of the window hangs off the left edge, but its title bar is still grabbable
+        let saved = frame(-900, 200, 1100, 700)
+        #expect(WindowPlacement.place(saved, screens: [laptop]) == saved)
+    }
+
+    @Test func aWindowWhoseTitleBarIsOffScreenIsMovedBack() {
+        let belowTheScreen = frame(100, -600, 1100, 700)  // its top edge is below the bottom of the screen
+        let placed = WindowPlacement.place(belowTheScreen, screens: [laptop])
+        #expect(placed.minY >= laptop.minY && placed.maxY <= laptop.maxY)
+        #expect(placed != belowTheScreen)
+    }
+
+    @Test func aTitleBarUnderTheMenuBarIsPulledDown() {
+        let saved = frame(100, 270, 1100, 700)  // its top (970) is above the visible frame's top (950), the menu bar covers it
+        let placed = WindowPlacement.place(saved, screens: [laptop])
+        #expect(placed.maxY == laptop.maxY && placed.x == 100 && placed.height == 700)
+        // all of it above the screen: nothing to grab, so it is moved to the middle instead
+        let above = WindowPlacement.place(frame(100, 600, 1100, 700), screens: [laptop])
+        #expect(above.maxY <= laptop.maxY && above.minY >= laptop.minY)
+    }
+
+    @Test func severalMovedWindowsAreCascadedNotStacked() {
+        let a = WindowPlacement.place(frame(5000, 0, 1000, 600), screens: [laptop], cascadeIndex: 0)
+        let b = WindowPlacement.place(frame(5000, 0, 1000, 600), screens: [laptop], cascadeIndex: 1)
+        let c = WindowPlacement.place(frame(5000, 0, 1000, 600), screens: [laptop], cascadeIndex: 2)
+        #expect(b.x == a.x + WindowPlacement.cascadeStep && b.y == a.y - WindowPlacement.cascadeStep)
+        #expect(c.x == a.x + 2 * WindowPlacement.cascadeStep)
+    }
+
+    @Test func aCascadeNeverLeavesTheScreen() {
+        var f = frame(laptop.x + 100, laptop.y + 100, 1000, 600)
+        for _ in 0..<60 {
+            f = WindowPlacement.cascaded(f, in: laptop)
+            #expect(f.minX >= laptop.minX && f.maxX <= laptop.maxX && f.minY >= laptop.minY && f.maxY <= laptop.maxY)
+        }
+    }
+
+    @Test func nonsenseFramesAndNoScreensAreHandled() {
+        let nan = frame(.nan, 0, 800, 600)
+        let placed = WindowPlacement.place(nan, screens: [laptop])
+        #expect(placed.isUsable && placed.maxX <= laptop.maxX)
+        let zero = frame(0, 0, 0, 0)
+        #expect(WindowPlacement.place(zero, screens: [laptop]).isUsable)
+        let saved = frame(10, 10, 800, 600)
+        #expect(WindowPlacement.place(saved, screens: []) == saved)  // headless: nothing to fit to
+    }
+
+    @Test func theMinimumSizeIsRespectedWhenItFits() {
+        let tiny = frame(100, 200, 100, 80)
+        let placed = WindowPlacement.place(tiny, screens: [laptop], minSize: (640, 400))
+        #expect(placed.width == 640 && placed.height == 400)
+    }
+}
