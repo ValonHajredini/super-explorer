@@ -376,6 +376,41 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
 - Context-menu groups used: `new` 10 (background only: New Folder / Text File / Markdown File), `file` 20 (Rename, Duplicate), `clipboard` 30 (Copy, Cut, Paste Item),
   `trash` 90. File menu groups: 5 new items, 10 open, 20 rename / duplicate, 40 trash.
 
+### Quick Look (Q1)
+
+Space, ⌘Y or File ▸ Quick Look “name” opens **the system's `QLPreviewPanel`** (the one Finder uses: zoom out of the item's icon, full screen,
+share, "Open with …", the ‹ › buttons and the grid when several items are selected) — there is no viewer of our own. Lane `Features/QuickLook`.
+
+- **Commands.** `quicklook.toggle` (⌘Y, File ▸ Quick Look “a.txt” / Quick Look 3 Items / **Close** Quick Look “a.txt” while it is open, dimmed with
+  nothing selected) opens the panel for the active pane's selection or closes it — *this is what the preview pane's "Open Full Size" button runs*.
+  `quicklook.space` is Space, the key only (no menu line, as in Finder): same toggle, but it takes the key only while the keyboard is in the file pane
+  (`CommandContext.keyboardIsInPane`: a toolbar control under Full Keyboard Access keeps its own Space; the sidebar never takes the keyboard) and never while a text field is edited (the KeyRouter's `NSText` guard);
+  with nothing selected it still eats the key, so Space never reaches the list as a typed space (type-to-select). Right-click ▸ Quick Look “name” is
+  `quicklook.ctx` (group 20).
+- **The panel's control lives once, on the window controller** (`BrowserWindowController+QuickLook.swift`: `acceptsPreviewPanelControl` /
+  `begin…` / `end…`), at the end of every pane's responder chain, so the list, the icon grid, the columns and search results need **no panel code**.
+  `QuickLookCoordinator` (one per app, `QLPreviewPanelDataSource` + `Delegate`) takes the items from the model — **the active pane's selection**
+  (`CommandContext.selection`, display order) — and follows it with an `ObservationLoop` while the panel is open: ↓ in the list (one item selected)
+  moves the selection and the panel follows, clicking another file shows it, deselecting empties it; with several items selected the panel steps
+  through exactly those with ← / → (its own keys) and the selection stays. The panel hands us the arrow keys it has no use for (↑ ↓, or ← → with one
+  item); they go to the pane's first responder, so each view moves its selection its own way (Finder: in the list ← / → do nothing, in the icon view all
+  four move). Space / Esc close it — the panel's own keys, and Space in the browser window toggles. The window closing takes the panel with it.
+- **The seam for views — `QuickLookSource`** (`QuickLookSource.swift`): the zoom animation needs the icon's frame on screen (`sourceFrameOnScreen`) and a
+  picture to cross-fade (`transitionImage`). A pane view conforms with **an empty body** — `extension IconViewController: QuickLookSource {}`
+  (`ListViewController` does) — and the defaults find the element by the rule-of-the-road identifier **`entry:<absolute path>`**, its first `NSImageView`
+  (the icon) and clip the frame to the scroll view's visible part (`QuickLookRules.visibleSourceFrame`: mostly scrolled away = the panel fades instead of
+  zooming from nowhere). A view that follows the identifier rule needs nothing at all: the coordinator falls back to the same search through the pane's
+  whole view tree. Implement `quickLookFrame(for:)` / `quickLookTransitionImage(for:)` yourself only when your tiles are drawn some other way.
+  The coordinator looks for the conformer among `PaneViewController.children` of the active pane, so a `paneOverrides` view (search results) conforms the same way.
+- **`Command.menuTitle`** (`App/Command.swift`, applied in `CommandDispatcher.validateMenuItem`): the menu line's text for the window the menu acts
+  on, evaluated whenever the menu validates (the driver's `menu` command validates first, so a test finds the line by its *current* title).
+- **Test state** `features.quicklook`: `visible`, `items` (paths the panel was given), `index`, `current` (the file it shows), `dataSourceIsOurs`,
+  `controlled`, `fullScreen`, `frame` / `windowNumber` (the panel's), `source` (the zoom origin in window coordinates, top-left origin, like `elements`).
+  The panel is a system window: under `SE_E2E=1` the commands `quicklook.test.{left,right,up,down,space,escape}` send a REAL key event to it (what the
+  keyboard does while it is the key window) and `quicklook.test.capture-panel` saves its picture (`screencapture -l <panel window>`) to
+  `<SE_USER_DATA>/quicklook-panel.png`. An e2e app is never active, so it has no key window and the panel's responder-chain lookup finds nothing: `toggle`
+  then hands the panel to the window by hand (`controlled: false`). The real chain path is a check by hand (open Quick Look in a real window).
+
 ### Settings, tokens, metrics
 
 - **Settings:** `SettingsStore` (Core) = one JSON file per namespace, `<SE_USER_DATA>/settings/<ns>.json`:
