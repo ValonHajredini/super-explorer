@@ -9,7 +9,10 @@ final class GalleryViewFeature: Feature {
         app.addView(
             ViewContribution(
                 id: "gallery", order: 40, label: String(localized: "Gallery"), symbol: "square.grid.3x1.below.line.grid.1x2",
-                factory: { GalleryViewController(context: $0) }))
+                factory: { GalleryViewController(context: $0) },
+                // Finder keeps its Preview pane (name, kind, dates, tags, actions) beside the gallery: the gallery's caption is two lines,
+                // never an info card, so P1's preview pane stays wherever the user wants it (only the column view previews by itself)
+                hidesPreviewPane: false))
 
         app.commands.add(
             Command(

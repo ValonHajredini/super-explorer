@@ -39,6 +39,93 @@ func galleryPDF(title: String) -> Data {
     return data as Data
 }
 
+/// A real picture of `width` × `height` pixels in another format (HEIC…); `frames` > 1 makes an animation (GIF).
+func galleryImage(_ type: UTType, width: Int, height: Int, frames: Int = 1) -> Data {
+    let source = CGImageSourceCreateWithData(makePNG(width: width, height: height) as CFData, nil)!
+    let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, frames, nil)!
+    for _ in 0..<frames {
+        CGImageDestinationAddImage(destination, image, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.2]] as CFDictionary)
+    }
+    CGImageDestinationFinalize(destination)
+    return data as Data
+}
+
+/// A valid black 1-bit PNG of `side` × `side` pixels, written by hand: ~50 KB on disk, `side²` bytes (400 MB for 20,000) when a
+/// decoder holds it whole — which ImageIO does for this format.
+func galleryEnormousPNG(side: Int) -> Data {
+    func crc32(_ bytes: [UInt8]) -> UInt32 {
+        var table = [UInt32](repeating: 0, count: 256)
+        for i in 0..<256 {
+            var c = UInt32(i)
+            for _ in 0..<8 { c = (c & 1) != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
+            table[i] = c
+        }
+        var crc: UInt32 = ~0
+        for b in bytes { crc = table[Int((crc ^ UInt32(b)) & 0xFF)] ^ (crc >> 8) }
+        return ~crc
+    }
+    func be(_ v: UInt32) -> [UInt8] { [UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)] }
+    func chunk(_ type: String, _ body: [UInt8]) -> [UInt8] {
+        let typed = [UInt8](type.utf8) + body
+        return be(UInt32(body.count)) + typed + be(crc32(typed))
+    }
+    // every row: a filter byte and the pixels, all zero — so the stream's Adler-32 is (count mod 65521) << 16 | 1
+    let raw = Data(count: (1 + (side + 7) / 8) * side)
+    let deflated = try! (raw as NSData).compressed(using: .zlib) as Data
+    let zlib: [UInt8] = [0x78, 0x01] + [UInt8](deflated) + be((UInt32(raw.count % 65521) << 16) | 1)
+    var png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    png += chunk("IHDR", be(UInt32(side)) + be(UInt32(side)) + [1, 0, 0, 0, 0])
+    png += chunk("IDAT", zlib)
+    png += chunk("IEND", [])
+    return Data(png)
+}
+
+/// A camera RAW file: a minimal DNG (TIFF with `DNGVersion`, photometric LinearRaw, uncompressed 16-bit RGB, a colour matrix and a
+/// neutral white balance) of `width` × `height` pixels — a gradient, so a decode that worked is not one flat colour. ImageIO reads it
+/// as `com.adobe.raw-image` through its RAW pipeline, the path a photo from a camera takes.
+func galleryDNG(width w: Int, height h: Int) -> Data {
+    func u16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8)] }
+    func u32(_ v: UInt32) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8(v >> 24)] }
+    var pixels = [UInt8]()
+    pixels.reserveCapacity(w * h * 6)
+    for y in 0..<h {
+        for x in 0..<w { pixels += u16(UInt16(x * 65535 / max(1, w - 1))) + u16(UInt16(y * 65535 / max(1, h - 1))) + u16(32768) }
+    }
+    // XYZ (D65) → camera = the sRGB matrix, as signed rationals over 10,000; white balance neutral
+    var matrix: [UInt8] = []
+    for v in [3.2406, -1.5372, -0.4986, -0.9689, 1.8758, 0.0415, 0.0557, -0.2040, 1.0570] {
+        matrix += u32(UInt32(bitPattern: Int32((v * 10000).rounded()))) + u32(10000)
+    }
+    let model = Array("Fixture Camera".utf8) + [0]
+    let (byte, ascii, short, long, rational, srational): (UInt16, UInt16, UInt16, UInt16, UInt16, UInt16) = (1, 2, 3, 4, 5, 10)
+    // (tag, type, count, value) in ascending tag order; 273 (StripOffsets) is filled in below
+    let tags: [(UInt16, UInt16, Int, [UInt8])] = [
+        (254, long, 1, u32(0)), (256, long, 1, u32(UInt32(w))), (257, long, 1, u32(UInt32(h))), (258, short, 3, u16(16) + u16(16) + u16(16)),
+        (259, short, 1, u16(1)), (262, short, 1, u16(34892)), (272, ascii, model.count, model), (273, long, 1, []), (274, short, 1, u16(1)),
+        (277, short, 1, u16(3)), (278, long, 1, u32(UInt32(h))), (279, long, 1, u32(UInt32(pixels.count))), (284, short, 1, u16(1)),
+        (50706, byte, 4, [1, 4, 0, 0]), (50707, byte, 4, [1, 1, 0, 0]), (50708, ascii, model.count, model),
+        (50717, long, 3, u32(65535) + u32(65535) + u32(65535)), (50721, srational, 9, matrix),
+        (50728, rational, 3, u32(1) + u32(1) + u32(1) + u32(1) + u32(1) + u32(1)), (50778, short, 1, u16(21)),
+    ]
+    let extraStart = 8 + 2 + tags.count * 12 + 4
+    let pixelOffset = extraStart + tags.reduce(0) { $0 + ($1.3.count > 4 ? ($1.3.count + 1) & ~1 : 0) }
+    var entries: [UInt8] = [], extra: [UInt8] = []
+    for (tag, type, count, raw) in tags {
+        let value = tag == 273 ? u32(UInt32(pixelOffset)) : raw
+        entries += u16(tag) + u16(type) + u32(UInt32(count))
+        if value.count <= 4 {
+            entries += value + [UInt8](repeating: 0, count: 4 - value.count)
+        } else {
+            entries += u32(UInt32(extraStart + extra.count))
+            extra += value
+            if extra.count % 2 == 1 { extra.append(0) }
+        }
+    }
+    return Data([0x49, 0x49, 42, 0] + u32(8) + u16(UInt16(tags.count)) + entries + u32(0) + extra + pixels)
+}
+
 extension SuperExplorerApp {
     func gallery() async throws -> JSONValue { try await state().feature("gallery") }
 
@@ -150,6 +237,13 @@ struct GalleryViewTests {
             // View ▸ as Gallery, with ⌘4 (Finder's), unticked in the list
             let menu = try await app.menu(["View", "as Gallery"], perform: false)
             #expect(menu.found && menu.enabled && !menu.checked)
+            // Finder's block: as Icons ⌘1 · as List ⌘2 · as Columns ⌘3 · as Gallery ⌘4 in one group (`.view(10, order: 1…4)`), the gallery last of it
+            let viewMenu = try #require(try await app.state().menu("View")).items
+            let at = try #require(viewMenu.firstIndex { $0.title == "as Gallery" })
+            #expect(viewMenu[at].key == "cmd+4")
+            #expect(at + 1 == viewMenu.count || viewMenu[at + 1].isSeparator, "as Gallery ends the views' group")
+            let group = viewMenu[..<at].reversed().prefix { !$0.isSeparator }
+            #expect(!group.isEmpty && group.allSatisfy { $0.title.hasPrefix("as ") }, "as Gallery sits with the other views: \(group.map(\.title))")
             #expect(try await app.key("cmd+4") == "menu", "⌘4 is a View-menu key equivalent")
             try await app.waitUntil("the gallery") { $0.pane.viewMode == "gallery" }
             try await app.waitForGallery("the strip") { $0["entries"].int == Self.names.count }
@@ -291,6 +385,12 @@ struct GalleryViewTests {
             try await Self.show(app, fx, "03-panorama.png", content: "picture")
             try await app.waitUntil("one selected") { $0.pane.selectedNames == ["03-panorama.png"] }
             #expect(try await app.element(identifier: Self.entry(fx, "03-panorama.png"))?.selected == true, "the tile reports itself selected")
+            // a press on a tile dragged across the next two selects no range: the icon grid's rubber band has no place in one row
+            let from = try #require(try await app.element(identifier: Self.entry(fx, "03-panorama.png")))
+            let to = try #require(try await app.element(identifier: Self.entry(fx, "05-upright.jpg")))
+            try await app.drag(fromX: from.frame.midX, fromY: from.frame.midY, toX: to.frame.midX, toY: to.frame.midY, steps: 12)
+            try await app.waitForGallery("the strip settled after the drag") { abs($0.centerError) <= 1 }
+            #expect(try await app.state().pane.selectedNames == ["03-panorama.png"], "a drag across tiles is no rubber band")
 
             // ⌘-click adds: three tiles selected, the preview is the last one clicked
             try await Self.pick(app, fx, "01-sunrise.png", [.cmd], showing: "01-sunrise.png")
@@ -300,6 +400,12 @@ struct GalleryViewTests {
             #expect(Set(g.galleryTiles.filter(\.selected).map(\.name)) == ["01-sunrise.png", "03-panorama.png", "05-upright.jpg"], "the strip shows the selection")
             #expect(g.captionName == "05-upright.jpg")
             #expect(try await app.element(identifier: Self.entry(fx, "01-sunrise.png"))?.selected == true)
+            // ⇧↑ / ⇧↓ have nowhere to go in one row: the selection stays as it is (the icon grid's would turn it into a range)
+            try await app.key("shift+up")
+            try await app.key("shift+down")
+            try await app.key("up")
+            #expect(Set(try await app.state().pane.selectedNames) == ["01-sunrise.png", "03-panorama.png", "05-upright.jpg"], "↑ / ↓ leave the selection alone")
+            #expect(try await app.gallery().previewPath == fx.path("05-upright.jpg"))
 
             // ⌘-click on a selected one takes it out; the preview moves to the last one left
             try await app.click(identifier: Self.entry(fx, "05-upright.jpg"), modifiers: [.cmd])
@@ -560,13 +666,164 @@ struct GalleryViewTests {
             try await app.key("right")
             try await app.waitUntil("→ steps from the selection") { $0.pane.selectedNames == ["photo-0001.png"] }
             try await app.waitForGallery(timeout: 20, "and the strip comes back to it") { $0.previewPath == fx.path("photo-0001.png") && abs($0.centerError) <= 1 }
-            try await app.screenshot("V3-gallery-5000")
+            try await Self.glassShot(app, "V3-gallery-5000")
         }
     }
 
     // MARK: how it looks
 
-    @Test("screenshots: light and dark, a picture, several selected")
+    @Test("a 20,000 × 20,000 picture costs no memory, HEIC, an animated GIF and a camera RAW show their picture, a press beside the tiles keeps the item on show, hidden files and an empty folder")
+    func oddFilesAndEdges() async throws {
+        let fx = try Fixture.make([
+            "01-photo.heic": .data(galleryImage(.heic, width: 1600, height: 1200)),
+            "02-anim.gif": .data(galleryImage(.gif, width: 400, height: 300, frames: 3)),
+            "03-enormous.png": .data(galleryEnormousPNG(side: 20000)),
+            "04-Empty": .folder,
+            "05-camera.dng": .data(galleryDNG(width: 600, height: 400)),
+            ".secret.png": .data(makePNG(width: 300, height: 200)),
+        ])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.showGallery(app, expecting: 5)
+            // the strip is one row of tiles with the same room above and below them — also where scroll bars are always shown (a
+            // scroll bar in the strip would take that room: the tiles would sit against its top edge)
+            let geometry = try await app.gallery()
+            #expect(geometry["clipHeight"].double == geometry["stripHeight"].double, "the strip has no scroll bar")
+            let tile = try #require(geometry.galleryTiles.first)
+            let above = tile.json["y"].double ?? -1, below = (geometry["stripHeight"].double ?? 0) - above - (tile.json["height"].double ?? 0)
+            #expect(above == 8 && below == 8, "tiles are centred in the strip's height: \(above) above, \(below) below")
+
+            // HEIC: decoded like any photo, its shape kept
+            try await app.waitForGallery("the HEIC photo is on show as a picture") { $0.previewPath == fx.path("01-photo.heic") && $0.previewContent == "picture" }
+            #expect(abs(try await app.gallery().previewAspect - 4.0 / 3.0) < 0.02)
+            // an animated GIF: its first frame, at its own size
+            try await app.key("right")
+            try await app.waitForGallery("the GIF is on show as a picture") { $0.previewPath == fx.path("02-anim.gif") && $0.previewContent == "picture" }
+            #expect(try await app.gallery().previewSize == CGSize(width: 400, height: 300))
+
+            // the enormous picture: drawn by Quick Look in its own process — this one never holds 400 MB of pixels. (Stepping to the
+            // GIF already asked for it: the neighbours are made ahead, so the memory is watched from before that on.)
+            let before = try await app.gallery()["residentMB"].double ?? 0
+            try await app.key("right")
+            var peak = before
+            var shown = ""
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline {
+                let g = try await app.gallery()
+                peak = max(peak, g["residentMB"].double ?? 0)
+                if g.previewPath == fx.path("03-enormous.png"), g["loader"]["inFlight"].int == 0, g.previewContent != "icon" || g["loader"]["noPicture"].int ?? 0 > 0 {
+                    shown = g.previewContent
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let loader = try await app.gallery()["loader"]
+            print(String(format: "V3 enormous picture: shown as %@, memory %.0f MB before, %.0f MB at most; loader %@", shown, before, peak, loader.description))
+            #expect(shown == "quicklook", "the enormous picture is Quick Look's to draw")
+            #expect(peak < before + 150, "a 20,000 × 20,000 picture must not be decoded whole (400 MB): \(before) → \(peak) MB")
+            #expect(try await app.gallery().captionName == "03-enormous.png")
+
+            // a press beside the tiles (the strip's empty end) changes nothing: the item stays selected and on show
+            let strip = try await app.gallery()
+            let lastTileEnd = strip.galleryTiles.map { ($0.json["x"].double ?? 0) + ($0.json["width"].double ?? 0) }.max() ?? 0
+            let stripElement = try #require(try await app.elements().first { $0.identifier == "entry:\(fx.path("03-enormous.png"))" })
+            let stripWidth = strip["stripWidth"].double ?? 0
+            #expect(lastTileEnd + 60 < stripWidth, "there is empty strip right of the last tile")
+            // the selected tile is centred: its frame gives the strip's place in the window
+            let emptyX = stripElement.frame.midX + (lastTileEnd + 60 - stripWidth / 2)
+            try await app.click(x: emptyX, y: stripElement.frame.midY)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try await app.state().pane.selectedNames == ["03-enormous.png"])
+            #expect(try await app.gallery().previewPath == fx.path("03-enormous.png"))
+            // …and the keyboard is still the strip's
+            try await app.key("left")
+            try await app.waitForGallery("← steps back to the GIF") { $0.previewPath == fx.path("02-anim.gif") && abs($0.centerError) <= 1 }
+
+            // hidden files appear in the strip and leave it; the item on show stays on show, in the middle
+            try await app.key("cmd+shift+.")
+            try await app.waitForGallery("the hidden picture is in the strip") { $0["entries"].int == 6 && $0.galleryTiles.first?.name == ".secret.png" }
+            try await app.waitForGallery("the GIF is still on show, centred") { $0.previewPath == fx.path("02-anim.gif") && abs($0.centerError) <= 1 }
+            try await app.key("cmd+shift+.")
+            try await app.waitForGallery("the hidden picture is gone again") { $0["entries"].int == 5 && $0.previewPath == fx.path("02-anim.gif") && abs($0.centerError) <= 1 }
+
+            // an empty folder: no preview, no caption, the empty-folder line
+            try await app.key("right"); try await app.key("right")
+            try await app.waitForGallery("the empty folder is on show") { $0.previewPath == fx.path("04-Empty") && $0.captionDetail.hasPrefix("Folder") }
+            try await app.key("cmd+down")
+            try await app.waitUntil("inside the empty folder, still a gallery") { $0.pane.folderName == "04-Empty" && $0.pane.viewMode == "gallery" && $0.pane.loadState == "loaded" }
+            try await app.waitForGallery("nothing on show") { $0["entries"].int == 0 && $0.previewContent == "none" && $0.captionName.isEmpty }
+            try await app.waitForText(identifier: "list-message", equals: "This folder is empty")
+            // ⌘↑ brings the folder back with the gallery intact
+            try await app.key("cmd+up")
+            try await app.waitForGallery("back, the folder selected") { $0["entries"].int == 5 && $0.previewPath == fx.path("04-Empty") }
+
+            // a camera RAW (DNG): ImageIO's RAW pipeline draws it at the size on show, its shape kept
+            try await app.key("right")
+            try await app.waitForGallery("the RAW photo is on show as a picture") { $0.previewPath == fx.path("05-camera.dng") && $0.previewContent == "picture" }
+            #expect(abs(try await app.gallery().previewAspect - 1.5) < 0.02)
+            #expect(try await app.gallery().previewSize == CGSize(width: 600, height: 400), "a 600 × 400 RAW is drawn at its own size, not blown up")
+        }
+    }
+
+    // MARK: Quick Look (Q1)
+
+    @Test("Space opens Quick Look on the item on show, out of the big preview; → in the panel steps the gallery; several selected = those items")
+    func quickLook() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.showGallery(app, expecting: Self.names.count)
+            try await Self.show(app, fx, "02-portrait.png", content: "picture")
+            // Space is the key router's (the strip has no type-to-select): the panel opens on the item on show
+            #expect(try await app.key("space") == "router")
+            try await app.waitUntil("Quick Look shows the portrait") { state in
+                let ql = state.feature("quicklook")
+                return ql["visible"].bool == true && ql["current"].string == fx.path("02-portrait.png") && ql["items"].strings == [fx.path("02-portrait.png")]
+            }
+            // the zoom grows out of the big preview's picture, not out of the 64 pt tile (window coordinates, top-left origin)
+            let source = try await app.state().feature("quicklook")["source"]
+            let (x, y, w, h) = (source["x"].double ?? -1, source["y"].double ?? -1, source["width"].double ?? 0, source["height"].double ?? 0)
+            let picture = try #require(try await app.element(identifier: "gallery.preview"))
+            #expect(w > 200 && h > 300, "the zoom starts at the big picture: \(w)×\(h)")
+            #expect(abs(x - picture.frame.minX) <= 2 && abs(y - picture.frame.minY) <= 2 && abs(w - picture.frame.width) <= 2 && abs(h - picture.frame.height) <= 2,
+                "zoom source \(x),\(y) \(w)×\(h) is the preview's picture \(picture.frame)")
+            // → typed in the panel goes to the strip: the next item is selected and on show, and the panel follows
+            #expect(try await app.command("quicklook.test.right"))
+            try await app.waitUntil("→ in the panel selects the panorama") { $0.pane.selectedNames == ["03-panorama.png"] }
+            try await app.waitForGallery("the gallery follows") { $0.previewPath == fx.path("03-panorama.png") && abs($0.centerError) <= 1 }
+            try await app.waitUntil("the panel follows") { $0.feature("quicklook")["current"].string == fx.path("03-panorama.png") }
+            // ↑ in the panel has nowhere to go in the strip
+            #expect(try await app.command("quicklook.test.up"))
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try await app.state().pane.selectedNames == ["03-panorama.png"])
+            #expect(try await app.command("quicklook.test.space"))
+            try await app.waitUntil("the panel is closed") { $0.feature("quicklook")["visible"].bool != true }
+
+            // several selected: the panel gets exactly those, in the folder's order
+            try await Self.pick(app, fx, "06-report.pdf", [.cmd], showing: "06-report.pdf")
+            _ = try await app.key("space")
+            try await app.waitUntil("Quick Look has both items") { state in
+                let ql = state.feature("quicklook")
+                return ql["visible"].bool == true && ql["items"].strings == [fx.path("03-panorama.png"), fx.path("06-report.pdf")]
+            }
+            _ = try await app.key("space")
+            try await app.waitUntil("the panel is closed again") { $0.feature("quicklook")["visible"].bool != true }
+            #expect(Set(try await app.state().pane.selectedNames) == ["03-panorama.png", "06-report.pdf"], "closing the panel keeps the selection")
+        }
+    }
+
+    /// A screenshot as the system draws the window (glass included). The in-process fallback is flat — no sidebar glass, no toolbar
+    /// glyphs — so it fails the test unless `SE_ALLOW_FLAT_SCREENSHOTS=1` (a locked or sleeping display cannot be captured).
+    static func glassShot(_ app: SuperExplorerApp, _ name: String) async throws {
+        try await app.screenshot(name)
+        let method = await app.lastScreenshotMethod
+        let note = await app.lastScreenshotNote ?? ""
+        #expect(
+            method == .compositor || ProcessInfo.processInfo.environment["SE_ALLOW_FLAT_SCREENSHOTS"] == "1",
+            "\(name) was taken with \(String(describing: method)), not by the compositor: no Liquid Glass in it. \(note)")
+    }
+
+    @Test("screenshots: light and dark, a picture, several selected, a folder")
     func screenshots() async throws {
         let fx = try Fixture.make(Self.tree())
         defer { fx.delete() }
@@ -574,20 +831,25 @@ struct GalleryViewTests {
             try await Self.showGallery(app, expecting: Self.names.count)
             try await Self.show(app, fx, "02-portrait.png", content: "picture")
             try await app.waitForGallery("thumbnails") { $0["tilesWithThumbnail"].int ?? 0 >= 5 }
-            try await app.screenshot("V3-gallery")
+            try await Self.glassShot(app, "V3-gallery")
             // a document and several selected
             try await Self.show(app, fx, "06-report.pdf", content: "quicklook")
             try await Self.pick(app, fx, "02-portrait.png", [.cmd], showing: "02-portrait.png")
             try await Self.pick(app, fx, "01-sunrise.png", [.cmd], showing: "01-sunrise.png")
             try await app.waitForGallery("three selected, the last clicked on show, centred") { $0.galleryTiles.filter(\.selected).count == 3 && $0.previewPath == fx.path("01-sunrise.png") && abs($0.centerError) <= 1 }
-            try await app.screenshot("V3-gallery-several")
+            try await Self.glassShot(app, "V3-gallery-several")
+            // a folder: its big icon, "Folder · 3 items"
+            try await Self.show(app, fx, "05-upright.jpg")
+            try await Self.step(to: "09-Archive", app, fx)
+            try await app.waitForGallery("the folder's icon, its count, centred") { $0.previewContent == "icon" && $0.captionDetail.contains("3 items") && abs($0.centerError) <= 1 }
+            try await Self.glassShot(app, "V3-gallery-folder")
         }
         try await SuperExplorerApp.withApp(startPath: fx.path, appearance: .dark) { app in
             try await Self.showGallery(app, expecting: Self.names.count)
             try await Self.show(app, fx, "06-report.pdf", content: "quicklook")
             try await app.waitForGallery("thumbnails") { $0["tilesWithThumbnail"].int ?? 0 >= 5 }
             #expect(try await app.state().focusedWindow?.appearance.lowercased().contains("dark") == true)
-            try await app.screenshot("V3-gallery-dark")
+            try await Self.glassShot(app, "V3-gallery-dark")
         }
     }
 }

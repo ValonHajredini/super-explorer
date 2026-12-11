@@ -38,7 +38,7 @@ nonisolated struct GalleryLoaderStats: Sendable {
 ///
 /// - **Images** are decoded by ImageIO at the size they are drawn at (`CGImageSourceCreateThumbnailAtIndex`, honouring the EXIF
 ///   orientation), never at their own size: a 24-megapixel photo costs a few MB, not 96. `GalleryLayout.decodePixels` says how
-///   many pixels.
+///   many pixels. A picture of more than 120 megapixels is left to Quick Look (its own process): ImageIO decodes some formats whole.
 /// - **Everything else** — a PDF's first page, a video frame, a document — is a Quick Look thumbnail at the preview size
 ///   (`QLThumbnailGenerator`; `ThumbnailService` stops at 256 pt, which is a tile, not a preview). A file Quick Look has nothing
 ///   for gets `nil`: the view draws its big icon.
@@ -176,7 +176,7 @@ nonisolated final class GalleryPreviewLoader: Sendable {
     }
 
     /// ImageIO, at the size the picture is drawn at: the EXIF orientation applied, the colour space kept. `nil` when ImageIO cannot
-    /// read it (an SVG, a broken file): Quick Look is asked next.
+    /// read it (an SVG, a broken file) or the picture is enormous (`GalleryLayout.maxInProcessPixelCount`): Quick Look is asked next.
     private static func decode(_ url: URL, box previewBox: CGSize, scale: CGFloat) -> GalleryPicture? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
             CGImageSourceGetCount(source) > 0
@@ -185,6 +185,8 @@ nonisolated final class GalleryPreviewLoader: Sendable {
         let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
         let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
         guard width > 0, height > 0 else { return nil }
+        // a picture too big to risk decoding here (not every format is decoded in strips): Quick Look draws it, in its own process
+        guard GalleryLayout.decodesInProcess(natural: CGSize(width: width, height: height)) else { return nil }
         // orientations 5…8 turn the picture on its side: what is drawn is height × width
         let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
         let natural = orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)

@@ -91,6 +91,16 @@ struct GalleryTests {
         #expect(GalleryLayout.decodePixels(natural: .zero, box: box, scale: 2) == 256)
     }
 
+    @Test("an enormous picture is not decoded in this process: above 120 megapixels Quick Look draws it")
+    func enormousPicturesGoToQuickLook() {
+        // every camera, a 102 MP medium-format photo included
+        #expect(GalleryLayout.decodesInProcess(natural: CGSize(width: 6000, height: 4000)))
+        #expect(GalleryLayout.decodesInProcess(natural: CGSize(width: 11648, height: 8736)))
+        // a 20,000 × 20,000 scan (400 MP: 1.6 GB as a bitmap), whichever way it lies
+        #expect(!GalleryLayout.decodesInProcess(natural: CGSize(width: 20000, height: 20000)))
+        #expect(!GalleryLayout.decodesInProcess(natural: CGSize(width: 2000, height: 80000)))
+    }
+
     @Test("Quick Look is asked for a document in steps of 128 pt, between 256 and 1024")
     func thumbnailPoints() {
         #expect(GalleryLayout.thumbnailPoints(box: CGSize(width: 700, height: 500)) == 768)

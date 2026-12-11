@@ -62,6 +62,17 @@ public enum GalleryLayout {
     /// No decoded preview is larger than this on its longer side (a 4 K × 4 K bitmap is 64 MB).
     public static let maxDecodedPixels = 3072
 
+    /// A picture with more pixels than this is not opened in this process at all: Quick Look draws it in its own. ImageIO makes a
+    /// small picture from a big JPEG, HEIC or 8-bit PNG without ever holding the whole bitmap (measured: 12,000 × 12,000 RGB PNG,
+    /// 38 MB), but not from every format — a 1-bit 20,000 × 20,000 PNG is decoded whole (measured: 387 MB for one picture), and two
+    /// are made at a time. 120 megapixels is above every camera (a 102 MP medium-format photo is still decoded here).
+    public static let maxInProcessPixelCount: Double = 120_000_000
+
+    /// May a picture of `natural` pixels be decoded in this process (see `maxInProcessPixelCount`)?
+    public static func decodesInProcess(natural: CGSize) -> Bool {
+        natural.width * natural.height <= maxInProcessPixelCount
+    }
+
     /// The longer side, in pixels, a picture of `natural` pixels is decoded at to be drawn in `box` points on a screen of
     /// `scale`: just enough for the size it is drawn at, rounded up to a step, never more than the picture has.
     public static func decodePixels(natural: CGSize, box: CGSize, scale: CGFloat) -> Int {

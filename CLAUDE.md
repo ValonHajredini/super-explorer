@@ -699,10 +699,14 @@ last is the frontmost), each `{ frame, isFullScreen, selectedTab, tabs[] }` (fra
 switch. **Finder's Gallery view:** a big preview of the item on show fills the pane, its **name** (semibold, cut in the middle) and **kind · size** ("PNG image · 24 KB",
 "Folder · 12 items") under it, and under that a horizontal **strip of thumbnails** — an `NSCollectionView` with a stock horizontal flow layout in a 90 pt scroll view
 (a vertical wheel / swipe scrolls it sideways), the item on show **in the middle** (the strip's left / right insets are the centring inset, `GalleryLayout`, Core;
-`center(on:)` scrolls its tile to the middle, never animated). It is not P1's info sidebar: no metadata beyond the two caption lines.
+`center(on:)` scrolls its tile to the middle, never animated). The strip has **no scroll bar** (`GalleryScrollView` keeps it off — where scroll bars are always shown
+it would take 17 pt of the 90 and push the tiles against the strip's top). It is not P1's info sidebar: no metadata beyond the two caption lines, and it registers
+`hidesPreviewPane: false` — Finder keeps its Preview pane beside the gallery, so P1's pane stays as the user left it.
 
 - **Registration:** `app.addView` only, like every view; the pane's `viewMode` is `gallery`. The view choice per folder (`FolderViewMemoryFeature`) needs nothing.
   `GalleryStripView` subclasses V1's `IconCollectionView` (so ⌘-click / ⇧-click / plain-click-collapses are the icon grid's), which is why that class is no longer `final`.
+  What it must NOT inherit is overridden there: ↑ / ↓ and ⇧↑ / ⇧↓ do nothing (the grid's ⇧ + arrow grows a 2-D range), and a press beside the tiles starts no rubber band
+  and keeps the selection (the gallery always shows an item). A press dragged across tiles selects no range either (pinned by `clickingAndSeveralSelected`).
 - **Selection:** a click, ⌘-click, ⇧-click, ⌘A and ← / → (⇧ extends; ↑ / ↓ have nowhere to go in a row; the keyboard is the strip's the moment ⌘4 shows it — the controller
   is `FocusableContent`). The model's `selection` is the truth. **The preview shows the item last clicked / stepped to** (`focusURL`, view-local; `GalleryFocus.previewItem`),
   else the last of the selection: with several selected the strip shows them all and the preview one of them. An empty selection on arrival selects the first item (Finder
@@ -715,13 +719,17 @@ switch. **Finder's Gallery view:** a big preview of the item on show fills the p
   preview are drawn at `ClipboardState.cutAlpha`; the context menu is `ContextMenuBuilder`'s (a right-click on empty space of the strip keeps the selection).
 - **The strip's thumbnails** come from V1's `ThumbnailService` (64 pt bucket, `.icon` style, the shared cache and LIFO gate) with `BakedIcons` as the instant fallback — nothing
   duplicated. **The big preview has its own loader** (`GalleryPreviewLoader`, because `ThumbnailService` stops at 256 pt): an image is **ImageIO-downsampled to the size it is drawn
-  at** (orientation applied, never above 3072 px, never drawn above 1 pt per pixel — a 160 × 100 picture stays 160 × 100); anything else (PDF, text, video, Office…) is a Quick Look
+  at** (orientation applied, never above 3072 px, never drawn above 1 pt per pixel — a 160 × 100 picture stays 160 × 100; HEIC, GIF — its first frame — and camera RAW
+  take the same path); a picture of more than **120 megapixels** is never opened in this process (`GalleryLayout.decodesInProcess`: ImageIO decodes some formats whole —
+  a 1-bit 20,000 × 20,000 PNG costs 387 MB — so Quick Look draws it in its own process); anything else (PDF, text, video, Office…) is a Quick Look
   thumbnail (`QLThumbnailGenerator`, `iconMode = false`) at that size; a folder, a package, an empty file and a file nothing can draw show the big baked icon (a folder also its
   item count, `FolderItemCounts`). **Off the main thread, ≤ 2 at once** (`LIFOGate`), keyed by the box in 256 px steps + mtime + size (so a resize re-asks only when the box really
   changed, and an edited file shows its new picture), 96 MB `NSCache`, the **previous picture stays up for 140 ms** before the icon replaces it, the **next and previous items are
   prefetched**, and a request for an item the user already stepped past is **cancelled** before it decodes.
-- **Test hooks:** `state.features["gallery"]` = `entries`, `visibleTiles`, `tilesWithThumbnail`, `tiles[]` (path, name, selected, dimmed, hasThumbnail, thumbnailPixels, x, width),
-  `stripOffset` / `stripWidth` / `contentWidth` / `inset`, **`centerError`** (how far the item on show is from the strip's middle, points), `selection`, `preview` (`content` =
+- **Quick Look (Q1):** `GalleryViewController` is a `QuickLookSource` whose zoom starts at the **big preview's picture** for the item on show (Finder's gallery), at the
+  strip's tile for another selected item. Space is the key router's (the strip has no type-to-select); ← / → in the panel step the strip and the panel follows.
+- **Test hooks:** `state.features["gallery"]` = `entries`, `visibleTiles`, `tilesWithThumbnail`, `tiles[]` (path, name, selected, dimmed, hasThumbnail, thumbnailPixels, x, y, width, height),
+  `stripOffset` / `stripWidth` / `stripHeight` / `clipHeight` / `contentWidth` / `contentHeight` / `inset`, **`centerError`** (how far the item on show is from the strip's middle, points), `selection`, `preview` (`content` =
   `none` | `icon` | `picture` | `quicklook`, `path`, `frame*`, `area*`, `box`, `pixels`, `dimmed`), `caption` (`name`, `detail`), `loader` (`requests`, `cacheHits`, `decoded`, `quickLook`,
   `noPicture`, `cancelled`, `inFlight`, `peakInFlight`), `residentMB`, `bench`. Accessibility: every tile is an `AXCell` `entry:<path>` (label = name, value = "PNG image, 24 KB"),
   the preview an `AXImage` `gallery.preview` labelled with the item's name, the caption `gallery.name` and `gallery.detail`, the strip `gallery.strip`. e2e-only commands:

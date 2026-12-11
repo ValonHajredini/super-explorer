@@ -3,7 +3,17 @@ import SuperExplorerCore
 
 /// The strip's scroll view. A strip scrolls sideways, so a mouse wheel (or a vertical swipe) over it moves it sideways too — as in
 /// Finder's gallery; a sideways swipe on a trackpad is the scroll view's own.
+///
+/// It has **no scroll bar**, as in Finder's gallery: the strip follows the selection, and a wheel or a swipe moves it. A collection
+/// view with a horizontal layout switches its scroll view's horizontal scroller back on, and where scroll bars are always shown (a
+/// mouse is plugged in, or the user's setting) that bar takes 17 pt of the strip's 90: the tiles no longer fit their row and sit
+/// against the strip's top edge. So the switch is ignored here.
 final class GalleryScrollView: NSScrollView {
+    override var hasHorizontalScroller: Bool {
+        get { super.hasHorizontalScroller }
+        set { super.hasHorizontalScroller = false }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
         guard abs(dy) > abs(dx), let document = documentView else {
@@ -27,6 +37,13 @@ final class GalleryStripView: IconCollectionView {
     private(set) var isMouseSelecting = false
 
     override func mouseDown(with event: NSEvent) {
+        // A press beside the tiles (the strip's ends are empty so that the first and the last tile can sit in the middle) takes the
+        // keyboard and nothing else: the icon grid's rubber band has no meaning in one row, and dropping the selection would blank
+        // the preview — the gallery always shows an item.
+        guard indexPathForItem(at: convert(event.locationInWindow, from: nil)) != nil else {
+            window?.makeFirstResponder(self)
+            return
+        }
         isMouseSelecting = true
         defer { isMouseSelecting = false }
         super.mouseDown(with: event)
@@ -37,6 +54,14 @@ final class GalleryStripView: IconCollectionView {
         defer { isMouseSelecting = false }
         super.mouseUp(with: event)
     }
+
+    // One row: ↑ and ↓ have nowhere to go, with or without ⇧. The icon grid's ⇧ + arrow grows a two-dimensional range (here it turned
+    // a ⌘-click selection into one); the collection view's own ↑ / ↓ find no tile above or below today, and stay that way whatever the
+    // layout does. ← / → are the collection view's.
+    override func moveUp(_ sender: Any?) {}
+    override func moveDown(_ sender: Any?) {}
+    override func moveUpAndModifySelection(_ sender: Any?) {}
+    override func moveDownAndModifySelection(_ sender: Any?) {}
 
     /// Right-click on a tile selects it first (Finder); on empty space of the strip the selection stays — the preview must not go
     /// blank because the menu was opened beside a tile.

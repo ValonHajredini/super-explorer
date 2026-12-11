@@ -112,8 +112,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         scrollView.documentView = collectionView
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = false
-        scrollView.hasHorizontalScroller = true
-        scrollView.autohidesScrollers = true
+        scrollView.hasHorizontalScroller = false  // and it stays off: see `GalleryScrollView`
         scrollView.horizontalScrollElasticity = .allowed
         scrollView.verticalScrollElasticity = .none
         scrollView.automaticallyAdjustsContentInsets = false
@@ -133,6 +132,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         message.maximumNumberOfLines = 3
         message.isHidden = true
         message.setAccessibilityIdentifier("list-message")
+        message.cell?.setAccessibilityIdentifier("list-message")  // a label's accessibility element is its cell
 
         root.setAccessibilityIdentifier("gallery")
         for v in [preview, caption, separator, scrollView, message] as [NSView] {
@@ -565,7 +565,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
             guard let entry = item.entry else { return nil }
             var tile: [String: Any] = [
                 "path": entry.url.path, "name": entry.name, "selected": item.tile.isSelectedLook, "hasThumbnail": item.thumbnail != nil,
-                "dimmed": item.tile.isCutLook, "x": item.view.frame.minX - clip.bounds.origin.x, "width": item.view.frame.width,
+                "dimmed": item.tile.isCutLook, "x": item.view.frame.minX - clip.bounds.origin.x, "y": item.view.frame.minY - clip.bounds.origin.y, "width": item.view.frame.width,
                 "height": item.view.frame.height,
             ]
             if let t = item.thumbnail { tile["thumbnailPixels"] = [t.cgImage.width, t.cgImage.height] }
@@ -596,7 +596,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         return [
             "entries": entries.count, "visibleTiles": visible.count, "tilesWithThumbnail": visible.filter { $0.thumbnail != nil }.count,
             "tiles": tiles, "stripOffset": clip.bounds.origin.x, "stripWidth": clip.bounds.width, "stripHeight": scrollView.frame.height,
-            "contentWidth": collectionView.frame.width, "inset": appliedInset, "centerError": centerError,
+            "contentWidth": collectionView.frame.width, "contentHeight": collectionView.frame.height, "clipHeight": clip.bounds.height, "inset": appliedInset, "centerError": centerError,
             "selection": lastPushedSelection.map(\.path), "preview": previewState,
             "caption": ["name": caption.nameField.stringValue, "detail": caption.detailLabel.stringValue],
             "loader": [
@@ -658,6 +658,28 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         clip.scroll(to: NSPoint(x: x, y: clip.bounds.origin.y))
         scrollView.reflectScrolledClipView(clip)
     }
+}
+
+// MARK: Quick Look (Q1)
+
+/// Space / ⌘Y open the system's Quick Look panel for the selection (Q1 — nothing here but where its zoom starts). As in Finder's gallery
+/// the panel grows out of the **big preview** when the item is the one on show; any other selected item zooms from its tile in the strip
+/// (the default: its `entry:<path>` element), and one scrolled out of the strip fades in.
+extension GalleryViewController: QuickLookSource {
+    func quickLookFrame(for url: URL) -> NSRect {
+        if isOnShow(url), preview.content != .none, let window = preview.window, !preview.isHiddenOrHasHiddenAncestor {
+            let frame = preview.pictureFrame
+            if frame.width > 0, frame.height > 0 { return window.convertToScreen(preview.convert(frame, to: nil)) }
+        }
+        return QuickLookLocator.screenFrame(of: url, in: view)
+    }
+
+    func quickLookTransitionImage(for url: URL) -> NSImage? {
+        if isOnShow(url), preview.content != .none, let image = preview.pictureImage { return image }
+        return QuickLookLocator.image(of: url, in: view)
+    }
+
+    private func isOnShow(_ url: URL) -> Bool { previewURL.map { $0 == url || $0 == url.fileNormalized } ?? false }
 }
 
 // MARK: rename in place (F1)
