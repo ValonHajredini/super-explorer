@@ -67,8 +67,8 @@ final class TableDragDrop: DropSurface {
             let look = DragRowImage(entry: entries[index], appearance: table.effectiveAppearance)
             let cell = table.frameOfCell(atColumn: nameColumn, row: rows[index])
             // where the icon sits in the row, so the picture starts on top of the real one
-            item.draggingFrame = NSRect(x: cell.minX + Metrics.cellSidePadding - DragRowImage.padding, y: cell.midY - look.size.height / 2, width: look.size.width, height: look.size.height)
-            item.imageComponentsProvider = { look.components }
+            item.draggingFrame = NSRect(x: cell.minX + Metrics.cellSidePadding, y: cell.midY - look.size.height / 2, width: look.size.width, height: look.size.height)
+            item.imageComponentsProvider = { look.components() }  // drawn only for the items AppKit shows (a drag of 1,000 rows draws a few)
         }
     }
 
@@ -120,8 +120,11 @@ final class TableDragDrop: DropSurface {
     }
 
     func acceptDrop(_ info: NSDraggingInfo, row: Int, operation: NSTableView.DropOperation) -> Bool {
+        // the same question validation asked, of the same pointer — not the row index AppKit kept from it: the listing may have changed
+        // under the drag since (a file appeared, the folder was re-sorted), and that index would now name another row
         let list = entries()
-        let folder = operation == .on && list.indices.contains(row) && list[row].isDirectory ? list[row].url : context.pane.path
+        let hit = self.row(under: info)
+        let folder = list.indices.contains(hit) && list[hit].isDirectory ? list[hit].url : context.pane.path
         let decision = FileDrop.shared.decide(info, into: folder)
         clearSpring()
         return FileDrop.shared.perform(decision, into: folder, in: context.window)
@@ -221,43 +224,54 @@ final class SpringBlinkView: NSView {
     }
 }
 
-/// The picture of one dragged row: the file's icon and its name on the selection's pill (system colours, drawn in the table's appearance).
+/// The picture of one dragged row, as Finder's list drags it: the file's icon, and its name on the selection's pill (system colours, drawn in
+/// the table's appearance) — the same two pieces a tile of the icon grid drags. Its size is known at once (the dragging frame needs it); the
+/// pieces are made only when AppKit asks for them.
 @MainActor
 struct DragRowImage {
     static let padding: CGFloat = 6
-    static let iconSize: CGFloat = 16
+    static let iconSize: CGFloat = Metrics.rowIconSize
+    static let iconGap: CGFloat = 4
     static let height: CGFloat = 22
     static let maxNameWidth: CGFloat = 280
 
     let size: NSSize
-    let components: [NSDraggingImageComponent]
+    private let entry: FileEntry
+    private let appearance: NSAppearance
+    private let textWidth: CGFloat
 
     init(entry: FileEntry, appearance: NSAppearance) {
-        let font = Metrics.bodyFont
-        let name = NSAttributedString(string: entry.name, attributes: [.font: font, .foregroundColor: NSColor.alternateSelectedControlTextColor])
-        let textWidth = min(ceil(name.size().width), Self.maxNameWidth)
-        let width = Self.padding + Self.iconSize + 5 + textWidth + Self.padding
-        size = NSSize(width: width, height: Self.height)
+        self.entry = entry
+        self.appearance = appearance
+        let name = NSAttributedString(string: entry.name, attributes: [.font: Metrics.bodyFont])
+        textWidth = min(ceil(name.size().width), Self.maxNameWidth)
+        size = NSSize(width: Self.iconSize + Self.iconGap + Self.padding + textWidth + Self.padding, height: Self.height)
+    }
 
-        let pill = NSImage(size: size, flipped: false) { rect in
+    func components() -> [NSDraggingImageComponent] {
+        let font = Metrics.bodyFont
+        let (entry, appearance, textWidth) = (entry, appearance, textWidth)
+        let pillSize = NSSize(width: Self.padding + textWidth + Self.padding, height: Self.height)
+        let pill = NSImage(size: pillSize, flipped: false) { rect in
             appearance.performAsCurrentDrawingAppearance {
                 NSColor.selectedContentBackgroundColor.setFill()
                 NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
-                let textRect = NSRect(x: Self.padding + Self.iconSize + 5, y: (rect.height - ceil(name.size().height)) / 2, width: textWidth, height: ceil(name.size().height))
                 let truncated = NSMutableParagraphStyle()
                 truncated.lineBreakMode = .byTruncatingMiddle
-                NSAttributedString(string: entry.name, attributes: [.font: font, .foregroundColor: NSColor.alternateSelectedControlTextColor, .paragraphStyle: truncated])
-                    .draw(in: textRect)
+                let name = NSAttributedString(
+                    string: entry.name, attributes: [.font: font, .foregroundColor: NSColor.alternateSelectedControlTextColor, .paragraphStyle: truncated])
+                let height = ceil(name.size().height)
+                name.draw(in: NSRect(x: Self.padding, y: (rect.height - height) / 2, width: textWidth, height: height))
             }
             return true
         }
-        let background = NSDraggingImageComponent(key: .label)
-        background.contents = pill
-        background.frame = NSRect(origin: .zero, size: size)
+        let label = NSDraggingImageComponent(key: .label)
+        label.contents = pill
+        label.frame = NSRect(origin: NSPoint(x: Self.iconSize + Self.iconGap, y: 0), size: pillSize)
 
         let icon = NSDraggingImageComponent(key: .icon)
         icon.contents = AppServices.shared.icons.icon(for: entry, size: Self.iconSize)
-        icon.frame = NSRect(x: Self.padding, y: (Self.height - Self.iconSize) / 2, width: Self.iconSize, height: Self.iconSize)
-        components = [background, icon]
+        icon.frame = NSRect(x: 0, y: (Self.height - Self.iconSize) / 2, width: Self.iconSize, height: Self.iconSize)
+        return [icon, label]
     }
 }

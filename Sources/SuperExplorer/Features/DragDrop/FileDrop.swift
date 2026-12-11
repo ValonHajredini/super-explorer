@@ -29,15 +29,28 @@ final class FileDrop {
     /// What a source offers while the drag is inside this app, and outside it (Finder, Mail, the Desktop, the Dock). Outside, `delete` is
     /// there so the Dock's Trash takes the files.
     static let localMask: NSDragOperation = [.move, .copy, .generic]
-    static let outsideMask: NSDragOperation = [.copy, .move, .link, .generic, .delete]
+    ///
+    /// Under e2e nothing outside takes a drag of ours (`[]`): a test's mouse drag starts a REAL session, which the window server then
+    /// follows with the real pointer until a real button is let go — on a Mac someone is using, that release could otherwise drop the
+    /// fixture into their Finder window or the Dock's Trash.
+    static var outsideMask: NSDragOperation {
+        AppServices.shared.environment.isE2E ? [] : [.copy, .move, .link, .generic, .delete]
+    }
 
     /// The drag that ended a moment ago. A SwiftUI drop site (the sidebar) hears of its drop only after loading the dropped URLs, which can
     /// be later than the source's "the drag ended": those URLs are still ours then.
     private var finishedDrag: (urls: [URL], at: Date)?
     private static let graceSeconds: TimeInterval = 3
 
+    /// The drag pasteboard's `changeCount` once our drag had written its items. Every drag that starts — in any app — clears and
+    /// rewrites that system-wide pasteboard, so while it still reads this number the drag in flight is ours; once it moved, the drag
+    /// is somebody else's (Finder's), whatever files it carries and however soon after ours it began.
+    private var ownDragChangeCount: Int?
+
     /// Are `urls` what an in-app drag carries (or carried a moment ago)? For drop sites that are handed URLs and never see the source.
+    /// A drag that is not provably ours is foreign — it copies — so a Finder drag of the same files right after one of ours never moves them.
     func isOwn(urls: [URL]) -> Bool {
+        guard let ownDragChangeCount, dragPasteboard.changeCount == ownDragChangeCount else { return false }
         if ownDrag != nil { return true }
         guard let finishedDrag, Date().timeIntervalSince(finishedDrag.at) < Self.graceSeconds else { return false }
         let carried = Set(finishedDrag.urls.map(\.fileNormalized))
@@ -51,7 +64,9 @@ final class FileDrop {
     /// the file URLs on its pasteboard and the pieces of its drag image — so a test can see what a real drag would carry out of the app.
     func dragBegan(_ urls: [URL], session: NSDraggingSession? = nil, view: NSView? = nil) {
         ownDrag = urls.map(\.fileNormalized)
+        ownDragChangeCount = (session?.draggingPasteboard ?? dragPasteboard).changeCount
         record("began", urls: urls)
+        log[log.count - 1]["changeCount"] = ownDragChangeCount
         if let session, AppServices.shared.environment.isE2E {
             let carried = self.urls(in: session.draggingPasteboard)
             log[log.count - 1]["pasteboard"] = carried.map(\.path)
@@ -66,6 +81,7 @@ final class FileDrop {
         ownDrag = nil
         if !urls.isEmpty { finishedDrag = (urls, Date()) }
         record("ended", urls: urls, operation: operation)
+        log[log.count - 1]["changeCount"] = dragPasteboard.changeCount
         guard operation.contains(.delete), !urls.isEmpty else { return }
         Task { [weak window] in
             try? await Task.sleep(for: .milliseconds(400))
@@ -81,8 +97,34 @@ final class FileDrop {
     var dragPasteboardOverride: NSPasteboard?
     var dragPasteboard: NSPasteboard { dragPasteboardOverride ?? NSPasteboard(name: .drag) }
 
-    /// The file URLs the drag in flight carries: for the SwiftUI drop sites, which are not handed an `NSDraggingInfo` while the pointer moves.
-    func currentDragURLs() -> [URL] { urls(in: dragPasteboard) }
+    private var currentDragCache: (board: NSPasteboard.Name, changeCount: Int, urls: [URL], facts: DropSourceFacts)?
+
+    /// The drag in flight (its file URLs and who they are), for the SwiftUI drop sites, which are not handed an `NSDraggingInfo` while the
+    /// pointer moves. Read once per drag (the pasteboard's `changeCount` moves with every new drag): a SwiftUI row is asked on every
+    /// pointer move, and a drag of 1,000 files must not read the pasteboard and `lstat` every item each time.
+    private func currentDrag() -> (urls: [URL], facts: DropSourceFacts) {
+        let board = dragPasteboard
+        let count = board.changeCount
+        if let cached = currentDragCache, cached.board == board.name, cached.changeCount == count { return (cached.urls, cached.facts) }
+        let urls = urls(in: board)
+        let facts = DropSourceFacts(urls: urls)
+        currentDragCache = (board.name, count, urls, facts)
+        return (urls, facts)
+    }
+
+    /// The decision for the drag in flight onto `folder`, for a drop site that cannot see it (a SwiftUI sidebar row).
+    func decideCurrentDrag(into folder: URL) -> DropDecision {
+        let drag = currentDrag()
+        return DropDecision.decide(facts: drag.facts, into: folder, offered: offeredOperations(from: nil), isOwnDrag: isOwn(urls: drag.urls))
+    }
+
+    /// May the drag in flight spring `folder` open? (`canSpring(_:into:)` for a drop site that cannot see the drag.)
+    func canSpringCurrentDrag(into folder: URL) -> Bool {
+        let drag = currentDrag()
+        guard !drag.urls.isEmpty else { return false }
+        let refusal = drag.facts.resolve(into: folder).refusal
+        return refusal == nil || refusal == .alreadyThere
+    }
 
     /// The file URLs on a pasteboard, normalised, in order.
     func urls(in pasteboard: NSPasteboard) -> [URL] {
@@ -148,12 +190,6 @@ final class FileDrop {
     /// the drag may be on its way deeper.
     func canSpring(_ info: NSDraggingInfo, into folder: URL) -> Bool {
         let refusal = facts(for: info).resolve(into: folder).refusal
-        return refusal == nil || refusal == .alreadyThere
-    }
-
-    func canSpring(urls: [URL], into folder: URL) -> Bool {
-        guard !urls.isEmpty else { return false }
-        let refusal = DropSourceFacts(urls: urls).resolve(into: folder).refusal
         return refusal == nil || refusal == .alreadyThere
     }
 

@@ -29,7 +29,7 @@ final class DragDropFeature: Feature {
                     surface = active.dropState
                 }
                 return [
-                    "ownDrag": drop.ownDrag?.map(\.path) ?? [],
+                    "ownDrag": drop.ownDrag?.map(\.path) ?? [], "dragChangeCount": drop.dragPasteboard.changeCount,
                     "log": drop.log,
                     "e2e": DragDropE2E.lastOutcome, "sidebarSpring": SidebarSpring.shared.state,
                     "surface": surface, "pathControl": DragDropE2E.pathControlState,

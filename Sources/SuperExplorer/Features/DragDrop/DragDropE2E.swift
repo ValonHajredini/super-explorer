@@ -119,7 +119,16 @@ enum DragDropE2E {
         let view: NSView
         let surface: any DropSurface
         if phase == "drop", let held {
+            // the drag a hover left in flight is let go — where the job says, if it names a place (the pointer moved there: a folder that
+            // sprang open shows other rows now), else where it rests
             (info, view, surface) = (held.info, held.view, held.surface)
+            if let entry = job.target.entry {
+                guard let point = surface.dragLocation(forEntry: PathUtil.url(entry)) else { return ["error": "the target is not on screen"] }
+                info.location = point
+            } else if job.target.background == true {
+                guard let point = surface.dragLocationOfBackground() else { return ["error": "the target is not on screen"] }
+                info.location = point
+            }
         } else {
             guard let window = context.window else { return ["error": "no window"] }
             let point: NSPoint?
@@ -155,7 +164,14 @@ enum DragDropE2E {
         var outcome: [String: Any] = [
             "phase": phase, "destination": String(describing: type(of: view)), "types": view.registeredDraggedTypes.map(\.rawValue),
         ]
-        if phase != "drop" || held == nil {
+        if phase == "drop", held != nil {
+            // AppKit keeps asking while a drag rests (periodic `draggingUpdated:`), so the answer the drop goes by is today's — the folder
+            // under the pointer may have sprung open, been deleted or filled up since the hover
+            let updated = view.draggingUpdated(info)
+            outcome["updated"] = updated.rawValue
+            FileDrop.shared.lastE2EAnswer = updated
+            outcome["operation"] = FileDrop.name(updated)
+        } else {
             let entered = view.draggingEntered(info)
             let updated = view.draggingUpdated(info)
             outcome["entered"] = entered.rawValue

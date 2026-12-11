@@ -259,6 +259,10 @@ struct D1_DragDropTests {
             #expect(outcome["surface"]["frame"].bool == false, "the frame goes with the drop")
             try await app.waitUntil("landed and selected") { $0.pane.visibleNames == ["report.pdf"] && $0.pane.selectedNames == ["report.pdf"] }
             #expect(!Self.exists(env.fx.path("report.pdf")))
+            // a drag over an EMPTY grid has no tile to be "on" (AppKit is told "before the first"): the header must stay the header
+            try await app.waitUntil("the grid's summary counts the file") { $0.feature("icon-view")["summary"].string?.hasSuffix("1 file") == true }
+            let summary = try await app.state().feature("icon-view")["summary"].string ?? ""
+            try await app.waitForText(identifier: "icon-grid.summary", equals: summary)
         }
     }
 
@@ -325,6 +329,10 @@ struct D1_DragDropTests {
             #expect(began?["pasteboard"].strings.map { ($0 as NSString).lastPathComponent } == ["Alpha", "notes.md", "report.pdf"], "the pasteboard carries all three: \(log)")
             let image = began?["image"].array ?? []
             #expect(image.count == 3, "one dragging item per file")
+            // the sidebar tells our drag from Finder's by the drag pasteboard's change count: nothing may write it after the drag began
+            // (the session is still in flight here: the window server ends it at the next real button release, or when the app quits)
+            let now = try await Self.dragdrop(app)["dragChangeCount"].int
+            #expect(began?["changeCount"].int != nil && now == began?["changeCount"].int, "\(String(describing: began)) now \(String(describing: now))")
             for item in image {
                 #expect(item["components"].strings.contains { $0.hasPrefix("icon") }, "the drag image has an icon: \(item)")
                 #expect((item["width"].double ?? 0) < 400, "icon and name only — not the whole row: \(item)")
@@ -359,6 +367,7 @@ struct D1_DragDropTests {
     // MARK: the path bar's crumbs (the adapter N1's bar adopts; here proved on a stock NSPathControl the seam hosts)
 
     /// A drop at a crumb of the hosted path control, like `dropOnSidebar`.
+    @discardableResult
     static func dropOnCrumb(
         _ app: SuperExplorerApp, _ env: Env, crumb: String, _ paths: [String], source: String = "own", modifiers: [String] = [], phase: String = "drop"
     ) async throws -> JSONValue {
@@ -450,6 +459,7 @@ struct D1_DragDropTests {
     // MARK: the sidebar
 
     /// A drop (or hover) at the centre of the sidebar row `sidebar:<path>`.
+    @discardableResult
     static func dropOnSidebar(
         _ app: SuperExplorerApp, _ env: Env, row path: String, _ paths: [String], source: String = "own", modifiers: [String] = [], phase: String = "drop"
     ) async throws -> JSONValue {
@@ -516,6 +526,105 @@ struct D1_DragDropTests {
             try await Task.sleep(for: .milliseconds(700))
             #expect(try await app.state().pane.path == docs, "the pane stayed in Documents")
             try await Self.drop(app, env, [], phase: "exit")
+        }
+    }
+}
+
+// MARK: review: what a drag must never get wrong
+
+extension D1_DragDropTests {
+    @Test("A Finder drag of the same files right after one of ours (inside the 3 s the sidebar waits for its URLs) still copies, never moves")
+    func finderDragRightAfterOursCopies() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        let docs = env.home.path("Documents")
+        try await env.launch { app in
+            // our own drag of report.pdf, let go over nothing (it ends: the sidebar's grace for its own late URLs begins)
+            try await Self.drop(app, env, ["report.pdf"], onto: "Beta", phase: "hover")
+            try await Self.drop(app, env, [], phase: "exit")
+            // at once, Finder drags the very same file onto a sidebar row: another app's drag — a copy, the original stays
+            let outcome = try await Self.dropOnSidebar(app, env, row: docs, [env.fx.path("report.pdf")], source: "foreign")
+            #expect(outcome["operation"].string == "copy", "a drag that is not ours copies, however soon after ours: \(outcome)")
+            try await Self.settle("copied into Documents", app) { Self.exists(docs + "/report.pdf") }
+            #expect(Self.exists(env.fx.path("report.pdf")), "Finder's original is never moved away")
+            #expect(try await Self.drops(app).last?["reason"].string == "foreign")
+        }
+    }
+
+    @Test("Spring-loading then letting go: the items land in the folder that sprang open (its background or a folder in it)")
+    func springOpenThenDrop() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        try await env.launch { app in
+            // rest on Alpha until it opens, then let go over the new listing's empty space: into Alpha
+            try await Self.drop(app, env, ["report.pdf"], onto: "Alpha", phase: "hover", spring: "open")
+            try await app.waitUntil("the pane is inside Alpha") { $0.pane.path == env.fx.path("Alpha") }
+            try await app.waitUntil("Alpha is listed") { $0.pane.visibleNames.contains("Deep") }
+            var outcome = try await Self.drop(app, env, [], background: true)
+            #expect(outcome["operation"].string == "move" && outcome["performed"].bool == true, "\(outcome)")
+            try await Self.settle("landed in Alpha", app) { Self.exists(env.fx.path("Alpha/report.pdf")) && !Self.exists(env.fx.path("report.pdf")) }
+            try await app.waitUntil("and selected there") { $0.pane.selectedNames == ["report.pdf"] }
+            // again, deeper: spring Alpha open, then let go ON the folder Deep inside it
+            try await app.key("cmd+up")
+            try await app.waitUntil("back in the fixture") { $0.pane.path == env.fx.path && $0.pane.visibleNames.contains("notes.md") }
+            try await Self.drop(app, env, ["notes.md"], onto: "Alpha", phase: "hover", spring: "open")
+            try await app.waitUntil("the pane is inside Alpha again") { $0.pane.path == env.fx.path("Alpha") && $0.pane.visibleNames.contains("Deep") }
+            outcome = try await Self.drop(app, env, [], onto: "Alpha/Deep")
+            #expect(outcome["operation"].string == "move", "\(outcome)")
+            try await Self.settle("landed in Deep", app) { Self.exists(env.fx.path("Alpha/Deep/notes.md")) && !Self.exists(env.fx.path("notes.md")) }
+        }
+    }
+
+    @Test("A folder deleted while the drag hovers over it takes nothing: the drop is refused and the items stay where they were")
+    func folderDeletedMidDrag() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        try await env.launch { app in
+            var outcome = try await Self.drop(app, env, ["report.pdf"], onto: "Gamma", phase: "hover")
+            #expect(outcome["operation"].string == "move")
+            try env.fx.remove("Gamma")
+            outcome = try await Self.drop(app, env, [], phase: "drop")  // let go where it rests
+            #expect(outcome["performed"].bool != true, "nothing is dropped into a folder that is gone: \(outcome)")
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(Self.exists(env.fx.path("report.pdf")), "the file stays")
+            #expect(!Self.exists(env.fx.path("Gamma")), "the folder is not made again")
+            #expect(try await Self.drops(app).isEmpty)
+            #expect(try await app.state().feature("fileops")["alerts"].array.isEmpty, "no error to show: nothing was tried")
+        }
+    }
+
+    @Test("1,000 files: a drop on a folder row and on a sidebar row is answered at once and lands every item, nothing overwritten")
+    func aThousandFiles() async throws {
+        var tree = D1_DragDropTests.tree
+        let names = (0..<1000).map { String(format: "file-%04d.txt", $0) }
+        for name in names { tree["Many/" + name] = "x" }
+        let env = try Self.makeEnv(tree)
+        defer { env.cleanup() }
+        let docs = env.home.path("Documents")
+        try await env.launch { app in
+            let paths = names.map { env.fx.path("Many/" + $0) }
+            // our own drag: moved into Beta
+            var started = ContinuousClock.now
+            var outcome = try await Self.drop(app, env, paths: paths, onto: env.fx.path("Beta"), phase: "hover")
+            let hover = ContinuousClock.now - started
+            #expect(outcome["operation"].string == "move", "\(outcome["operation"])")
+            #expect(hover < .seconds(2), "the drag is answered at once: \(hover)")
+            outcome = try await Self.drop(app, env, [], phase: "drop")
+            #expect(outcome["performed"].bool == true)
+            try await Self.settle("all 1,000 in Beta", app) { Self.listing(env.fx.path("Beta")).count == 1000 }
+            #expect(Self.listing(env.fx.path("Many")).isEmpty)
+            let entry = try #require(try await app.state().feature("fileops")["journal"].array.last)
+            #expect(entry["op"].string == "move" && entry["items"].array.count == 1000)
+
+            // Finder's drag of the same 1,000 onto a sidebar row: copied (its row is asked on every pointer move — read once per drag)
+            let moved = names.map { env.fx.path("Beta/" + $0) }
+            started = ContinuousClock.now
+            outcome = try await Self.dropOnSidebar(app, env, row: docs, moved, source: "foreign")
+            let sidebar = ContinuousClock.now - started
+            #expect(outcome["operation"].string == "copy", "\(outcome["operation"])")
+            #expect(sidebar < .seconds(3), "\(sidebar)")
+            try await Self.settle("all 1,000 copied into Documents", app) { Self.listing(docs).filter { $0.hasPrefix("file-") }.count == 1000 }
+            #expect(Self.listing(env.fx.path("Beta")).count == 1000, "the originals stay")
         }
     }
 }

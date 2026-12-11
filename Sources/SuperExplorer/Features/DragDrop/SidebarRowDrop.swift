@@ -15,7 +15,7 @@ struct SidebarRowDrop: DropDelegate {
     let folder: URL
     let window: WindowContext
 
-    private var decision: DropDecision { FileDrop.shared.decide(urls: FileDrop.shared.currentDragURLs(), into: folder) }
+    private var decision: DropDecision { FileDrop.shared.decideCurrentDrag(into: folder) }
 
     func validateDrop(info: DropInfo) -> Bool {
         if case .accept = decision { return true }
@@ -62,8 +62,7 @@ final class SidebarSpring {
     func enter(_ url: URL, in window: WindowContext) {
         guard folder != url else { return }
         cancel()
-        let urls = FileDrop.shared.currentDragURLs()
-        guard SpringLoading.isEnabled, FileDrop.shared.canSpring(urls: urls, into: url) else { return }
+        guard SpringLoading.isEnabled, FileDrop.shared.canSpringCurrentDrag(into: url) else { return }
         folder = url
         phase = .counting
         self.window = window
