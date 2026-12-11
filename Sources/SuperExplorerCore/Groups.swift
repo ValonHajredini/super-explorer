@@ -160,6 +160,14 @@ public struct GroupBook: Equatable, Sendable {
         Set(groups(in: parent).flatMap { $0.folders.map { Self.key($0.path) } })
     }
 
+    /// Everything the lists' filter depends on — which folders are hidden in which folder. A rename, a colour or a fresh bookmark
+    /// leaves it alone, so the lists need not be filtered and sorted again for those.
+    public var hidingSignature: [String: Set<String>] {
+        var out: [String: Set<String>] = [:]
+        for group in groups { out[Self.key(group.parent), default: []].formUnion(group.folders.map { Self.key($0.path) }) }
+        return out
+    }
+
     /// The group that holds this folder, if any.
     public func holding(_ path: String) -> FolderGroup? {
         let key = Self.key(path)
@@ -302,10 +310,32 @@ public struct GroupBook: Equatable, Sendable {
     /// Fold in what a lookup found (`GroupBookmarks.resolve`), keyed by the folder's `GroupBook.key`: moved / renamed folders
     /// get their new path (and a fresh bookmark), gone ones leave their group like `forget`. Returns whether anything changed.
     @discardableResult
-    public mutating func apply(_ resolutions: [String: GroupFolderResolution]) -> Bool {
-        guard !resolutions.isEmpty else { return false }
-        var gone: [String] = []
+    public mutating func apply(_ resolutions: [String: GroupFolderResolution]) -> Bool { apply(GroupLookup(folders: resolutions)) }
+
+    /// `apply(_:)` plus the folders groups live in: a group whose folder is gone (renamed or moved behind the app's back — an
+    /// in-app move arrives through `rebase`) moves to where its folders went — the folder most of them are in now — so its tile
+    /// and the hiding follow the renamed folder instead of staying with a path nobody can open.
+    @discardableResult
+    public mutating func apply(_ lookup: GroupLookup) -> Bool {
+        let resolutions = lookup.folders
         var changed = false
+        if !lookup.missingParents.isEmpty {
+            for i in groups.indices where lookup.missingParents.contains(Self.key(groups[i].parent)) {
+                var votes: [String: Int] = [:]
+                var order: [String] = []
+                for folder in groups[i].folders {
+                    guard case .found(let path, _) = resolutions[Self.key(folder.path)] else { continue }
+                    let parent = PathUtil.url(path).parentFolder.path
+                    if votes[parent] == nil { order.append(parent) }
+                    votes[parent, default: 0] += 1
+                }
+                guard let best = order.max(by: { votes[$0]! < votes[$1]! }), Self.key(best) != Self.key(groups[i].parent) else { continue }
+                groups[i].parent = PathUtil.normalize(best)
+                changed = true
+            }
+        }
+        guard !resolutions.isEmpty else { return changed }
+        var gone: [String] = []
         for i in groups.indices {
             for j in groups[i].folders.indices {
                 guard let resolution = resolutions[Self.key(groups[i].folders[j].path)] else { continue }
@@ -433,46 +463,138 @@ public enum GroupDrag {
 
 // MARK: - finding folders again
 
+/// What one look-up pass found: where each folder is (keyed by `GroupBook.key` of the path it had), and the folders groups live in
+/// that are no longer there (renamed or moved behind the app's back: `GroupBook.apply` moves such a group after its folders).
+public struct GroupLookup: Equatable, Sendable {
+    public var folders: [String: GroupFolderResolution]
+    /// `GroupBook.key`s of group parents that are not a folder any more.
+    public var missingParents: Set<String>
+
+    public init(folders: [String: GroupFolderResolution] = [:], missingParents: Set<String> = []) {
+        self.folders = folders
+        self.missingParents = missingParents
+    }
+}
+
 /// Looks a group's folders up again with their bookmarks. File system work: call it off the main thread.
 public enum GroupBookmarks {
-    public static func makeBookmark(forPath path: String) -> Data? { FavoriteBookmarks.makeBookmark(forPath: path) }
+    /// A bookmark that also records the folder's file ID, so a look-up can tell OUR folder from another one that took its name
+    /// (a bookmark looks the path up first — see `resolve`).
+    public static func makeBookmark(forPath path: String) -> Data? {
+        try? URL(fileURLWithPath: path, isDirectory: true).bookmarkData(
+            options: [], includingResourceValuesForKeys: [.fileIdentifierKey], relativeTo: nil)
+    }
 
     /// Where is this folder now? The bookmark answers first (it follows a rename or move made by anybody); a folder still at its
-    /// path counts as found; one that went to the Trash — a bookmark follows it in — or is deleted is `.gone`; one whose parent
-    /// cannot be read (a disk that is not mounted) is `.unreachable`, so its group waits for the disk. Never mounts a volume,
-    /// never shows UI.
+    /// path counts as found; one that went to the Trash — a bookmark follows it in — or is deleted is `.gone`; one whose place
+    /// cannot be asked (a disk that is not mounted, a folder the app may not look into) is `.unreachable`, so its group waits.
+    /// Never mounts a volume, never shows UI.
+    ///
+    /// **A bookmark resolves the PATH first** (measured on macOS 27: rename `A` → `B`, make a new `A`, and the bookmark of the old
+    /// `A` answers the new one). So the file ID the bookmark recorded is checked against what is at that path, and when another
+    /// item took the name, the folder is looked up by its ID on that volume (`fsgetpath`): found there, in the Trash (gone), or
+    /// nowhere (gone) — never the stranger that reused the name. Volumes whose IDs do not survive a remount (FAT, exFAT, some
+    /// network shares) skip that check rather than drop a folder that is still there.
     public static func resolve(_ folder: GroupFolder) -> GroupFolderResolution {
+        let recorded = folder.bookmark.flatMap(fileID(ofBookmark:))
         if let data = folder.bookmark {
             var stale = false
             if let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale) {
                 let path = PathUtil.normalize(url.path)
+                if let recorded, let elsewhere = lookUp(recorded, insteadOf: path, had: folder.path) { return elsewhere }
                 if PinnedFolders.isInTrash(path) { return .gone }
                 if isFolder(path) {
-                    // `/var/x` and `/private/var/x` are one place: keep the spelling we already had
-                    let samePlace = PathUtil.url(path).realPath == PathUtil.url(folder.path).realPath
-                    let kept = samePlace ? PathUtil.normalize(folder.path) : path
-                    return .found(path: kept, bookmark: stale ? makeBookmark(forPath: kept) : nil)
+                    let kept = sameSpelling(path, as: folder.path)
+                    return .found(path: kept, bookmark: stale || recorded == nil ? makeBookmark(forPath: kept) : nil)
                 }
             }
         }
         let path = PathUtil.normalize(folder.path)
         if isFolder(path), !PinnedFolders.isInTrash(path) {
+            if let recorded, let elsewhere = lookUp(recorded, insteadOf: path, had: folder.path) { return elsewhere }
             // no bookmark yet (a folder that just joined) or the old one no longer resolves: make a new one
             return .found(path: path, bookmark: makeBookmark(forPath: path))
         }
-        // not there: deleted if the place it was in can still be read, else we simply cannot tell
-        let parent = PathUtil.url(path).parentFolder.path
-        return isFolder(parent) ? .gone : .unreachable
+        return isGoneForSure(path) ? .gone : .unreachable
     }
 
     /// Every folder of the book, keyed by `GroupBook.key` of the path it had.
-    public static func resolveAll(_ book: GroupBook) -> [String: GroupFolderResolution] {
-        var out: [String: GroupFolderResolution] = [:]
-        for group in book.groups {
-            for folder in group.folders { out[GroupBook.key(folder.path)] = resolve(folder) }
+    public static func resolveAll(_ book: GroupBook) -> [String: GroupFolderResolution] { lookUp(book.groups).folders }
+
+    /// The folders of these groups, and which of the folders they live in are gone.
+    public static func lookUp(_ groups: [FolderGroup]) -> GroupLookup {
+        var out = GroupLookup()
+        for group in groups {
+            for folder in group.folders { out.folders[GroupBook.key(folder.path)] = resolve(folder) }
+            if !isFolder(group.parent) { out.missingParents.insert(GroupBook.key(group.parent)) }
         }
         return out
     }
 
     public static func isFolder(_ path: String) -> Bool { FavoriteBookmarks.isFolder(path) }
+
+    // MARK: identity
+
+    /// The file ID a bookmark was made for (nil for one made without it).
+    static func fileID(ofBookmark data: Data) -> UInt64? {
+        URL.resourceValues(forKeys: [.fileIdentifierKey], fromBookmarkData: data)?.fileIdentifier
+    }
+
+    /// The file ID of what is at `path` now (a fresh `URL`: one that is reused caches what it read).
+    static func fileID(at path: String) -> UInt64? {
+        try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileIdentifierKey]).fileIdentifier
+    }
+
+    /// When the item at `path` is NOT the one with `id` (a folder that took our folder's name), where ours is: `.found` at its
+    /// own place, else `.gone`. Nil when the item there is ours, or when the volume cannot tell (its IDs are not persistent).
+    static func lookUp(_ id: UInt64, insteadOf path: String, had old: String) -> GroupFolderResolution? {
+        guard let here = fileID(at: path), here != id, supportsPersistentIDs(path) else { return nil }
+        guard let real = currentPath(ofFileID: id, onVolumeOf: path) else { return .gone }
+        let found = PathUtil.normalize(real)
+        guard isFolder(found), !PinnedFolders.isInTrash(found) else { return .gone }
+        let kept = sameSpelling(found, as: old)
+        return .found(path: kept, bookmark: makeBookmark(forPath: kept))
+    }
+
+    static func supportsPersistentIDs(_ path: String) -> Bool {
+        (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeSupportsPersistentIDsKey]))?.volumeSupportsPersistentIDs ?? false
+    }
+
+    /// The current path of the item with this file ID on the volume `path` is on (nil: no such item any more).
+    static func currentPath(ofFileID id: UInt64, onVolumeOf path: String) -> String? {
+        var fs = statfs()
+        guard statfs(path, &fs) == 0 else { return nil }
+        var fsid = fs.f_fsid
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let length = fsgetpath(&buffer, buffer.count, &fsid, id)
+        guard length > 0 else { return nil }
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    /// `/var/x` and `/private/var/x` (or a firmlinked `/Users/…`) are one place: keep the spelling the group already had for the
+    /// folder, or for the folder it is in, so the key still matches what the list shows.
+    static func sameSpelling(_ found: String, as old: String) -> String {
+        let foundURL = PathUtil.url(found)
+        let oldURL = PathUtil.url(old)
+        if foundURL.realPath == oldURL.realPath { return PathUtil.normalize(old) }
+        let foundParent = foundURL.parentFolder
+        let oldParent = oldURL.parentFolder
+        if foundParent.path != oldParent.path, foundParent.realPath == oldParent.realPath {
+            return PathUtil.normalize(oldParent.appendingPathComponent(foundURL.lastPathComponent).path)
+        }
+        return found
+    }
+
+    /// Is the folder at `path` gone for sure? Yes when the nearest place above it that exists says so — unless that place is
+    /// `/Volumes`, where a disk that is not mounted leaves nothing. No when something on the way cannot be asked (no permission —
+    /// the privacy settings answer EPERM, not ENOENT —, an I/O error): then the group waits rather than lose the folder.
+    static func isGoneForSure(_ path: String) -> Bool {
+        var place = PathUtil.normalize(path)
+        var info = stat()
+        while true {
+            if lstat(place, &info) == 0 { return place != "/Volumes" }
+            guard errno == ENOENT || errno == ENOTDIR, place != "/" else { return false }
+            place = PathUtil.url(place).parentFolder.path
+        }
+    }
 }

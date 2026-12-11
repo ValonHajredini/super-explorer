@@ -255,7 +255,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit).
+(File ▸ Eject). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -988,8 +988,8 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
 
 ### Groups of folders (G1: `Features/Groups`, Core `Groups.swift`)
 
-A group is a way of SHOWING folders together — never a folder on disk, nothing ever moves. Select folders ▸ File ▸ New Group with Selection (**⌃⌘N**,
-Finder's shortcut for New Folder with Selection — ⇧⌘G is N1's Go to Folder) or right-click ▸ New Group with Selection (N Items) (context menu group 40, order 42):
+A group is a way of SHOWING folders together — never a folder on disk, nothing ever moves. Select folders ▸ File ▸ New Group with Selection (**⌃⌘G** (the design's ⇧⌘G is Finder's Go to Folder) —
+the owner's decision; ⌃⌘N stays free for Finder's New Folder with Selection) or right-click ▸ New Group with Selection (N Items) (context menu group 40, order 42):
 the folders leave the list, one tile appears in the **"Groups in <folder>" strip** above it and the group's popover opens with its name ready to type over.
 Packages and files in the selection are left out (the title counts the folders).
 
@@ -997,11 +997,22 @@ Packages and files in the selection are left out (the title counts the folders).
   blue → orange → green… per parent, `uniqueName` ("New Group", "New Group 2"), a blank rename is ignored, `forget(trashed:)` / `apply(resolutions)` drop what is
   gone — and a group the user emptied himself stays while one whose folders all vanished goes. `GroupMoves.rebase` = U1's rule for the paths a group keeps (the
   innermost move wins, never a chain). `GroupFile` decodes leniently (a damaged group is dropped, an unknown colour is blue). `GroupViews.hidesHeldFolders` — list,
-  icon and gallery hide the held folders, **the column view does not** (a folder there is a path to walk).
+  icon and gallery hide the held folders, **the column view does not, on purpose** (G1 review): a column is a path to walk — the column that lists a folder must be
+  able to select the one the next column shows (`ColumnPlan`), and opening a group's folder from the popover in column view selects it in its parent's column; a
+  filter that hid it there would leave that selection nothing to point at. The strip still shows above the columns.
 - **`GroupsStore.shared`** (app-wide `@Observable`; every window and tab shows the same groups) persists settings namespace `groups` (`GroupFile`, saved on
   every change). Each folder carries a **file-ID bookmark** (made off the main thread right after it joined), so a folder renamed / moved by anybody is still the
-  member and one that was deleted drops out. `refresh()` (coalesced, `@concurrent` look-up, `GroupBookmarks.resolve`) runs: when the folder a group lives in changes on
-  disk (the strip subscribes to that folder's listing while it is on screen, so nothing is watched without a group), when the app comes forward, and after every change.
+  member and one that was deleted drops out. **A bookmark resolves the PATH first** (measured: rename `A` → `B`, make a new `A`, and the old bookmark answers the new
+  `A`), so `GroupBookmarks.makeBookmark` records the folder's `fileIdentifierKey` in it and `resolve` checks it: when another item took the name, the folder is looked up
+  by its ID on that volume (`fsgetpath`) — found there, in the Trash (gone) or nowhere (gone), never the stranger (skipped on volumes without persistent IDs). A folder
+  is `.gone` only when the nearest existing place above it says so (`isGoneForSure`: `lstat` ENOENT up to a folder that exists and is not `/Volumes`); a place that
+  cannot be asked (EPERM from the privacy settings, EACCES, a disk that is not mounted) is `.unreachable` and the group waits. A group whose own folder is gone while its
+  folders were found elsewhere (the folder it lives in was renamed behind the app's back) moves to where most of them are (`GroupLookup.missingParents`,
+  `GroupBook.apply(_: GroupLookup)`); one whose folder cannot be found at all is **away** (`GroupsStore.isAway`): dimmed in the sidebar, a click opens nothing, it is kept.
+  `refresh(in:)` (coalesced, `@concurrent` look-up) runs: for the groups of ONE folder when that folder's listing changes (the strip subscribes while it is on screen, so
+  nothing is watched without a group and a busy folder never makes every group of the app be looked up), for all of them when the app comes forward, a disk is
+  mounted / unmounted, and after every change. Panes filter again (`PaneEntries.filtersDidChange`) only when what is hidden where changed
+  (`GroupBook.hidingSignature`) — a new name, colour or bookmark leaves a 100,000-file list alone.
   Moves, renames and trashes made INSIDE the app arrive through `FileJournal.didRecord` and are folded in at once (`followMoves`, `forget`), so the folder never flashes back
   into the list. **U1:** replace that listener with `FollowMoves.shared.register("groups") { moves in GroupsStore.shared.followMoves(moves.map { ($0.from.path, $0.to.path) }) }`
   (`followMoves` is the seam; `GroupMoves.rebase` can then be `PathRebase`).
@@ -1023,10 +1034,12 @@ Packages and files in the selection are left out (the title counts the folders).
 - **Pending on other stories:** D1 (`FileDrop.shared`) — "drag a folder onto another folder makes a group" and "a file dropped on a group tile moves into the group's first folder"
   (+ "Add Folder · or drop one here"): the pure parts are done (`GroupDrag.name(target:dropped:)` / `GroupDrag.plan(group:folders:others:)`), the tiles need only to become drop
   sites. C1: New Group is a `contextMenuItems` contribution today (group 40); move it if C1 restructures the menu.
-- **Test state** `features.groups`: `groups` (id, name, color, parent, folders, showInSidebar, bookmarks), `saved`, `refreshCount`, `strip` (`groups`, `count`), `open` (the focused window's open
+- **Test state** `features.groups`: `groups` (id, name, color, parent, folders, showInSidebar, bookmarks, away), `saved`, `refreshCount`, `strip` (`groups`, `count`), `open` (the focused window's open
   group), `popover` (`windowNumber`, `frame`). Identifiers: `groups.strip-title`, `groups.tile:<id>`, `groups.new-tile`, `sidebar.group:<id>`; in the popover `groups.popover`, `groups.name`,
   `groups.name-field`, `groups.rename-button`, `groups.subtitle`, `groups.folder:<path>`, `groups.remove:<path>`, `groups.add-folder`, `groups.color:<name>`, `groups.show-in-sidebar`,
-  `groups.ungroup`. e2e commands (`SE_E2E=1`): `groups.test.close-popover`; "Add Folder" reads its answer from `<SE_USER_DATA>/e2e-groups-pick.json` (`{"paths": [...]}`).
+  `groups.ungroup`. e2e commands (`SE_E2E=1`): `groups.test.close-popover`, `groups.test.app-came-forward` (the look-up the app makes when it comes forward — an e2e app never
+  does); a test that needs groups up front writes `<SE_USER_DATA>/settings/groups.json` before launching (`manyAndBigGroupsStayResponsive`: 50 groups, one of 200
+  folders — the popover of 200 is up in ~0.3 s, its lazy grid builds ~12 tiles); "Add Folder" reads its answer from `<SE_USER_DATA>/e2e-groups-pick.json` (`{"paths": [...]}`).
 - **The popover is a window of its own** — the driver reaches it with `"windowNumber"` (new, additive: `click`, `press`, `key`, `type`, `elements`, `screenshot` accept it; `window(p)` in
   `E2EDriver.swift`) and E2EKit has `app.overlay(number)` → `OverlayWindow` (`SuperExplorerApp+Overlay.swift`: `elements`, `element`, `click`, `press`, `key`, `type`, `waitForElement`).
   `state.feature("groups")["popover"]["windowNumber"]` says which window.

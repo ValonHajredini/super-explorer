@@ -3,7 +3,7 @@ import SuperExplorerCore
 
 /// Groups of folders (G1): a way of showing folders together, never a folder on disk.
 ///
-/// Select folders and File ▸ New Group with Selection (⌃⌘N) — or right-click ▸ New Group with Selection — and the folders leave the
+/// Select folders and File ▸ New Group with Selection (⌃⌘G) — or right-click ▸ New Group with Selection — and the folders leave the
 /// list and become one tile in the "Groups in <folder>" strip above it (`GroupsStrip`, a `paneTops` contribution; the hiding is an
 /// `entryFilters` contribution). A tile opens the group in a system popover (`GroupPopoverView`): open a folder, rename the group
 /// right there, pick its colour, take a folder out, Ungroup. Groups are also in the sidebar (`Groups`, shown by default, hideable per
@@ -34,10 +34,11 @@ final class GroupsFeature: Feature {
         StatusBarSeams.shared.groupCount = { context in GroupsActions.visibleCount(in: context.pane) }
         IconViewSeams.groupCount = { pane in GroupsActions.visibleCount(in: pane) }
 
-        // File ▸ New Group with Selection (⌃⌘N, Finder's shortcut for New Folder with Selection) and the right-click menu
+        // File ▸ New Group with Selection (⌃⌘G — the owner's decision, docs/plan/slices.md: the design's ⇧⌘G is Finder's Go to Folder,
+        // and ⌃⌘N stays free for Finder's own New Folder with Selection) and the right-click menu
         app.commands.add(
             Command(
-                id: "groups.new", order: 100, title: String(localized: "New Group with Selection"), keys: KeyChord("ctrl+cmd+n"),
+                id: "groups.new", order: 100, title: String(localized: "New Group with Selection"), keys: KeyChord("ctrl+cmd+g"),
                 menu: .file(5, order: 4), symbol: "square.stack.3d.up",
                 when: { GroupsActions.canMakeGroup($0) },
                 menuTitle: { GroupText.newGroupTitle(folders: GroupsActions.selectedFolders($0).count) },
@@ -71,10 +72,15 @@ final class GroupsFeature: Feature {
             GroupsStore.shared.ungroup(group.id)
         }
         let parent = PathUtil.folderTitle(PathUtil.url(group.parent), rootName: String(localized: "Macintosh HD"))
+        // a group whose folder is away (its disk is not connected) is dimmed and opens nothing — it is kept, and back with the disk
+        let away = GroupsStore.shared.isAway(group)
         var item = SidebarItem(
             id: "group.\(group.id)", title: group.name, icon: group.color.dotImage, accessibilityID: "sidebar.group:\(group.id)",
-            activate: { GroupsActions.open(group, in: $0) },
-            help: String(localized: "\(GroupText.folderCount(group.folders.count)) · in \(parent)"),
+            activate: { if !away { GroupsActions.open(group, in: $0) } },
+            isDimmed: away,
+            help: away
+                ? String(localized: "“\(parent)” is not available. Connect its disk to see this group.")
+                : String(localized: "\(GroupText.folderCount(group.folders.count)) · in \(parent)"),
             menu: [
                 SidebarMenuItem(id: "groups.open", title: String(localized: "Open Group")) { GroupsActions.open(group, in: $0) },
                 hide, ungroup,

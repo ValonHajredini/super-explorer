@@ -80,7 +80,7 @@ final class GroupsStripView: NSView {
                 first = false
                 return
             }
-            Task { await GroupsStore.shared.refresh() }
+            Task { await GroupsStore.shared.refresh(in: folder.path) }
         }
     }
 }

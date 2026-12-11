@@ -206,6 +206,46 @@ struct GroupsTests {
         #expect(r19 && b.group("w")?.paths == ["/p/Projects"])
     }
 
+    @Test func aGroupWhoseFolderIsGoneMovesWhereItsFoldersWent() {
+        var b = book()
+        // /p was renamed /p2 behind the app's back: its folders are found there, /p is no folder any more
+        let moved = b.apply(
+            GroupLookup(
+                folders: [
+                    "/p/Projects": .found(path: "/p2/Projects", bookmark: nil), "/p/Clients": .found(path: "/p2/Clients", bookmark: nil),
+                    "/p/Photos": .found(path: "/elsewhere/Photos", bookmark: nil),
+                ],
+                missingParents: ["/p"]))
+        #expect(moved)
+        #expect(b.group("w")?.parent == "/p2" && b.hiddenKeys(in: "/p2") == ["/p2/Projects", "/p2/Clients"])
+        #expect(b.group("m")?.parent == "/elsewhere")  // most of its folders are there (all one of them)
+        #expect(b.group("o")?.parent == "/q")  // its folder is still there: not named
+        // a missing folder whose folders were not found (a disk that is away) keeps its place
+        var away = book()
+        let r = away.apply(GroupLookup(folders: ["/q/A": .unreachable], missingParents: ["/q"]))
+        #expect(!r && away.group("o")?.parent == "/q")
+        // a tie goes to the first folder's new place
+        var tie = book()
+        _ = tie.apply(
+            GroupLookup(
+                folders: ["/p/Projects": .found(path: "/x/Projects", bookmark: nil), "/p/Clients": .found(path: "/y/Clients", bookmark: nil)],
+                missingParents: ["/p"]))
+        #expect(tie.group("w")?.parent == "/x")
+    }
+
+    @Test func onlyWhatIsHiddenWhereChangesTheHidingSignature() {
+        var b = book()
+        let before = b.hidingSignature
+        #expect(before["/p"] == ["/p/Projects", "/p/Clients", "/p/Photos"] && before["/q"] == ["/q/A"])
+        b.rename("w", to: "Jobs")
+        b.recolor("w", to: .red)
+        b.setShowInSidebar("w", false)
+        _ = b.apply(["/p/Projects": .found(path: "/p/Projects", bookmark: Data([1]))])
+        #expect(b.hidingSignature == before)
+        b.removeFolder("w", path: "/p/Clients")
+        #expect(b.hidingSignature != before)
+    }
+
     @Test func aFreshBookmarkIsKeptForTheSamePlace() {
         var b = GroupBook()
         b.create(id: "g", name: "G", color: .blue, parent: "/p", folders: ["/p/a"])
@@ -344,6 +384,88 @@ struct GroupBookmarksTests {
         #expect(GroupBookmarks.resolve(GroupFolder(path: a.path)) == .gone)  // no bookmark: the place it was in answers
         // its whole place is missing too (an unmounted drive): wait for it
         #expect(GroupBookmarks.resolve(GroupFolder(path: "/Volumes/se-g1-no-such-drive-\(UUID().uuidString.prefix(6))/x/y")) == .unreachable)
+    }
+
+    @Test func aFolderThatTookTheNameOfOursIsNeverTakenForIt() throws {
+        // a bookmark looks the PATH up first: rename a → b, make a new a, and the old bookmark names the new a
+        let root = try temp()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = root.appendingPathComponent("a")
+        let b = root.appendingPathComponent("b")
+        try FileManager.default.createDirectory(at: a, withIntermediateDirectories: true)
+        let bookmark = try #require(GroupBookmarks.makeBookmark(forPath: a.path))
+        try FileManager.default.moveItem(at: a, to: b)
+        try FileManager.default.createDirectory(at: a, withIntermediateDirectories: true)
+        guard case .found(let path, let fresh) = GroupBookmarks.resolve(GroupFolder(path: a.path, bookmark: bookmark)) else {
+            Issue.record("lost it")
+            return
+        }
+        #expect(path == b.path, "the group must follow its own folder, not the new one that took its name")
+        #expect(fresh != nil)  // a bookmark for where it is now
+        // ours deleted, the stranger still there: ours is gone — never the stranger
+        try FileManager.default.removeItem(at: b)
+        #expect(GroupBookmarks.resolve(GroupFolder(path: a.path, bookmark: bookmark)) == .gone)
+        // the same with no bookmark for the new name: still found where it is now through the old one
+        let c = root.appendingPathComponent("c")
+        try FileManager.default.createDirectory(at: c, withIntermediateDirectories: true)
+        let cBookmark = try #require(GroupBookmarks.makeBookmark(forPath: c.path))
+        let trash = root.appendingPathComponent(".Trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: c, to: trash.appendingPathComponent("c"))
+        try FileManager.default.createDirectory(at: c, withIntermediateDirectories: true)
+        #expect(GroupBookmarks.resolve(GroupFolder(path: c.path, bookmark: cBookmark)) == .gone)  // ours is in the Trash
+    }
+
+    @Test func theSameFolderUnderAnotherSpellingKeepsTheSpellingWeHad() throws {
+        let root = try temp()  // /private/tmp/…
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = root.appendingPathComponent("a")
+        try FileManager.default.createDirectory(at: a, withIntermediateDirectories: true)
+        let bookmark = try #require(GroupBookmarks.makeBookmark(forPath: a.path))
+        let spelled = "/tmp/" + root.lastPathComponent + "/a"
+        #expect(GroupBookmarks.resolve(GroupFolder(path: spelled, bookmark: bookmark)) == .found(path: spelled, bookmark: nil))
+        // renamed: the new name under the spelling of the folder it is in
+        try FileManager.default.moveItem(at: a, to: root.appendingPathComponent("b"))
+        guard case .found(let path, _) = GroupBookmarks.resolve(GroupFolder(path: spelled, bookmark: bookmark)) else {
+            Issue.record("lost it")
+            return
+        }
+        #expect(path == "/tmp/" + root.lastPathComponent + "/b")
+    }
+
+    @Test func aFolderInAPlaceThatIsGoneIsGoneButOneThatCannotBeAskedWaits() throws {
+        let root = try temp()
+        defer {
+            chmod(root.appendingPathComponent("locked").path, 0o755)
+            try? FileManager.default.removeItem(at: root)
+        }
+        // the folder it was in was deleted too (rm -rf from a shell): gone, not "a disk that is away"
+        #expect(GroupBookmarks.resolve(GroupFolder(path: root.appendingPathComponent("parent/x").path)) == .gone)
+        // a place the app may not look into (the privacy settings, no permission): it waits rather than lose the folder
+        let locked = root.appendingPathComponent("locked")
+        try FileManager.default.createDirectory(at: locked.appendingPathComponent("x"), withIntermediateDirectories: true)
+        chmod(locked.path, 0)
+        #expect(GroupBookmarks.resolve(GroupFolder(path: locked.appendingPathComponent("x").path)) == .unreachable)
+    }
+
+    @Test func aGroupFollowsTheFolderItLivesInWhenThatIsRenamedOutsideTheApp() throws {
+        let root = try temp()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let p = root.appendingPathComponent("p")
+        for name in ["a", "b", "c"] {
+            try FileManager.default.createDirectory(at: p.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        var book = GroupBook()
+        book.create(id: "g", name: "G", color: .blue, parent: p.path, folders: [p.appendingPathComponent("a").path, p.appendingPathComponent("b").path])
+        _ = book.apply(GroupBookmarks.lookUp(book.groups))  // their bookmarks
+        let renamed = root.appendingPathComponent("p renamed")
+        try FileManager.default.moveItem(at: p, to: renamed)
+        let lookup = GroupBookmarks.lookUp(book.groups)
+        #expect(lookup.missingParents == [GroupBook.key(p.path)])
+        let changed = book.apply(lookup)
+        #expect(changed)
+        #expect(book.group("g")?.parent == renamed.path)
+        #expect(book.hiddenKeys(in: renamed.path) == [renamed.appendingPathComponent("a").path, renamed.appendingPathComponent("b").path])
     }
 
     @Test func aFolderInTheTrashIsGone() throws {

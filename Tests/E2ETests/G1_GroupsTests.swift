@@ -56,11 +56,11 @@ struct G1_GroupsTests {
         try await app.waitUntil("\(names) selected") { Set($0.pane.selectedNames) == expected }
     }
 
-    /// Select `names` and press ⌃⌘N: the group exists and its popover is up. Returns its id.
+    /// Select `names` and press ⌃⌘G: the group exists and its popover is up. Returns its id.
     @discardableResult
     static func makeGroup(_ app: SuperExplorerApp, _ env: Env, _ names: [String] = ["Alpha", "Beta"]) async throws -> String {
         try await select(app, env, names)
-        #expect(try await app.key("ctrl+cmd+n") == "menu")
+        #expect(try await app.key("ctrl+cmd+g") == "menu")
         try await app.waitUntil("the group exists and its popover is up") {
             $0.feature("groups")["groups"].array.count == 1 && $0.feature("groups")["popover"]["windowNumber"].int != nil
         }
@@ -113,7 +113,7 @@ struct G1_GroupsTests {
 
     // MARK: making a group
 
-    @Test("Select two folders, ⌃⌘N: they leave the list, one tile appears in 'Groups in <folder>', the status bar counts it — and the disk is untouched")
+    @Test("Select two folders, ⌃⌘G: they leave the list, one tile appears in 'Groups in <folder>', the status bar counts it — and the disk is untouched")
     func newGroupFromSelection() async throws {
         let env = try Self.makeEnv()
         defer { env.cleanup() }
@@ -127,7 +127,15 @@ struct G1_GroupsTests {
             // File ▸ New Group with Selection (2 Items), with Finder's own spelling of the count
             let item = try await app.menu(["File", "New Group with Selection (2 Items)"], perform: false)
             #expect(item.found && item.enabled)
-            #expect(try await app.key("ctrl+cmd+n") == "menu")
+            // ⌃⌘G on the line (the owner's choice: ⇧⌘G is Finder's Go to Folder, ⌃⌘N Finder's New Folder with Selection)
+            let line = try await app.state().menu("File")?.items.first { $0.title.hasPrefix("New Group with Selection") }
+            let key = line?.key ?? ""
+            #expect(key.contains("ctrl") && key.contains("cmd") && key.hasSuffix("+g") && !key.contains("shift"), "the line's shortcut is \(key)")
+            // ⇧⌘G stays Finder's Go to Folder: no line of the menu bar but Go ▸ Go to Folder… (N1, once it is on main) carries it
+            let shiftCmdG = try await app.state().mainMenu.flatMap { menu in menu.items.map { (menu.title, $0) } }
+                .filter { $0.1.key.contains("shift") && $0.1.key.contains("cmd") && !$0.1.key.contains("ctrl") && $0.1.key.hasSuffix("+g") }
+            #expect(shiftCmdG.allSatisfy { $0.0 == "Go" && $0.1.title.hasPrefix("Go to Folder") }, "⇧⌘G is on \(shiftCmdG.map { "\($0.0) ▸ \($0.1.title)" })")
+            #expect(try await app.key("ctrl+cmd+g") == "menu")
             try await app.waitUntil("the group exists") { $0.feature("groups")["groups"].array.count == 1 }
 
             let state = try await Self.groups(app)
@@ -202,14 +210,14 @@ struct G1_GroupsTests {
             try await Self.select(app, env, ["notes.md"])
             item = try await app.menu(["File", "New Group with Selection"], perform: false)
             #expect(item.found && !item.enabled)
-            _ = try await app.key("ctrl+cmd+n")
+            _ = try await app.key("ctrl+cmd+g")
             try await Task.sleep(for: .milliseconds(300))
             #expect(try await Self.groups(app)["groups"].array.isEmpty)
             // a folder with a file: the folder makes the group, the file stays in the list
             try await Self.select(app, env, ["Gamma", "notes.md"])
             item = try await app.menu(["File", "New Group with Selection (1 Item)"], perform: false)
             #expect(item.found && item.enabled)
-            #expect(try await app.key("ctrl+cmd+n") == "menu")
+            #expect(try await app.key("ctrl+cmd+g") == "menu")
             try await app.waitUntil("the group exists") { $0.feature("groups")["groups"].array.count == 1 }
             #expect(try await Self.folders(app, try #require(try await Self.groups(app)["groups"][0]["id"].string)) == [env.path("Gamma")])
             try await Self.expectVisible(app, ["Alpha", "Beta", "Delta", "Epsilon", "notes.md", "report.pdf"], "only Gamma is in the group")
@@ -302,7 +310,8 @@ struct G1_GroupsTests {
             let pop = try await Self.popover(app)
             let els = try await pop.elements()
             let swatches = els.filter { $0.identifier.hasPrefix("groups.color:") }
-            #expect(swatches.map(\.label) == ["Blue", "Orange", "Green", "Purple", "Red", "Yellow", "Gray"])
+            // Finder's order (its Tags menu); a new group still starts blue
+            #expect(swatches.map(\.label) == ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"])
             #expect(swatches.first { $0.identifier == "groups.color:blue" }?.value == "selected")
             #expect(swatches.filter { !$0.value.isEmpty }.count == 1)
             try await pop.click(identifier: "groups.color:purple")
@@ -362,7 +371,7 @@ struct G1_GroupsTests {
         try await Self.launch(env) { app in
             let names = (1...14).map { String(format: "Folder %02d", $0) }
             try await Self.select(app, env, names)
-            try await app.key("ctrl+cmd+n")
+            try await app.key("ctrl+cmd+g")
             try await app.waitUntil("a group of 14") { $0.feature("groups")["groups"][0]["folders"].array.count == 14 }
             _ = try await Self.popover(app)
             let height = try #require(try await Self.groups(app)["popover"]["frame"]["height"].double)
@@ -526,6 +535,137 @@ struct G1_GroupsTests {
         }
     }
 
+    @Test("A folder renamed behind the app's back and a NEW folder given its old name at once: the group keeps its own folder, the new one is listed")
+    func aNewFolderWithTheOldNameIsNotTheGroups() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        try await Self.launch(env) { app in
+            let id = try await Self.makeGroup(app, env, ["Alpha", "Beta", "Gamma"])
+            try await app.waitUntil("bookmarks") { $0.feature("groups")["groups"][0]["bookmarks"].int == 3 }
+            try await app.command("groups.test.close-popover")
+            try await Self.expectVisible(app, ["Delta", "Epsilon", "notes.md", "report.pdf"], "the group holds three")
+            // `mv Gamma "Gamma old" && mkdir Gamma`: both land before the app hears of either (a bookmark looks the PATH up first,
+            // so it would answer the new Gamma)
+            try env.fx.rename("Gamma", to: "Gamma old")
+            try env.fx.mkdir("Gamma")
+            try await app.waitUntil(timeout: 15, "the group follows its own folder") {
+                Set($0.feature("groups")["groups"][0]["folders"].strings) == [env.path("Alpha"), env.path("Beta"), env.path("Gamma old")]
+            }
+            try await Self.expectVisible(app, ["Delta", "Epsilon", "Gamma", "notes.md", "report.pdf"], "the new Gamma is nobody's")
+            #expect(try await Self.tileLabel(app, id) == "New Group, group, 3 folders")
+        }
+    }
+
+    @Test("The folder a group lives in renamed behind the app's back: when the app comes forward the group is in the renamed folder")
+    func followsAnOutsideRenameOfItsFolder() async throws {
+        var wrapped: [String: Fixture.Node] = [:]
+        for (key, node) in Self.tree { wrapped["Work/" + key] = node }
+        let env = Env(fx: try Fixture.make(wrapped), home: try Fixture.makeHome(), userData: try Fixture.make([:], prefix: "se-ud"), sub: "Work")
+        defer { env.cleanup() }
+        let renamed = env.fx.path("Renamed")
+        try await Self.launch(env) { app in
+            let id = try await Self.makeGroup(app, env)
+            try await app.waitUntil("bookmarks") { $0.feature("groups")["groups"][0]["bookmarks"].int == 2 }
+            try await app.command("groups.test.close-popover")
+            try await app.key("cmd+up")
+            try await app.waitUntil("in the wrapper") { $0.pane.path == env.fx.path }
+            try env.fx.rename("Work", to: "Renamed")  // the Finder, a shell
+            try await app.waitUntil("the wrapper lists the new name") { $0.pane.visibleNames == ["Renamed"] }
+            try await app.command("groups.test.app-came-forward")
+            try await app.waitUntil(timeout: 15, "the group moved with its folder") {
+                let g = $0.feature("groups")["groups"][0]
+                return g["parent"].string == renamed && Set(g["folders"].strings) == ["\(renamed)/Alpha", "\(renamed)/Beta"]
+            }
+            try await app.doubleClick(identifier: "entry:\(renamed)")
+            try await app.waitUntil("inside the renamed folder") { $0.pane.path == renamed }
+            try await Self.expectVisible(app, ["Delta", "Epsilon", "Gamma", "notes.md", "report.pdf"], "the group came along")
+            #expect(try await Self.tileLabel(app, id) == "New Group, group, 2 folders")
+        }
+    }
+
+    @Test("A group whose folder cannot be reached (a disk that is not connected): it is kept, dimmed in the sidebar, and back when the place is")
+    func aGroupOnADiskThatIsAwayWaits() async throws {
+        let env = try Self.makeEnv()
+        defer {
+            chmod(env.fx.path("Drive"), 0o755)
+            env.cleanup()
+        }
+        try env.fx.mkdir("Drive/Inside/A")
+        try env.fx.mkdir("Drive/Inside/B")
+        let inside = env.fx.path("Drive/Inside")
+        let saved: [String: Any] = [
+            "version": 1,
+            "groups": [["id": "grp-away", "name": "On the drive", "color": "purple", "parent": inside, "folders": [["path": "\(inside)/A"], ["path": "\(inside)/B"]]]],
+        ]
+        let settings = URL(fileURLWithPath: env.userData.path("settings"))
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: saved).write(to: settings.appendingPathComponent("groups.json"))
+        // the place cannot be looked into (what an unmounted disk or a privacy refusal looks like to a look-up)
+        chmod(env.fx.path("Drive"), 0)
+        try await Self.launch(env) { app in
+            try await app.waitUntil("looked up") { $0.feature("groups")["refreshCount"].int ?? 0 >= 1 }
+            try await app.waitUntil("the group is away, not dropped") {
+                let g = $0.feature("groups")["groups"][0]
+                return g["away"].bool == true && g["folders"].strings.count == 2
+            }
+            let rows = try await app.state().feature("sidebar")["sections"].array.first { $0["id"].string == "groups" }?["rows"].array ?? []
+            #expect(rows.first?["dimmed"].bool == true, "the sidebar dims a group that is away: \(rows)")
+            // clicking it opens nothing (there is nothing to show)
+            try await app.click(identifier: "sidebar.group:grp-away")
+            try await app.waitUntil("still home") { $0.pane.path == env.folder && $0.feature("groups")["open"].isNull }
+            // the place is back: so is the group
+            chmod(env.fx.path("Drive"), 0o755)
+            try await app.command("groups.test.app-came-forward")
+            try await app.waitUntil(timeout: 10, "the group is back") { $0.feature("groups")["groups"][0]["away"].bool == false }
+            #expect(try await Self.folders(app, "grp-away") == ["\(inside)/A", "\(inside)/B"])
+        }
+    }
+
+    @Test("Fifty groups in one folder, one of them holding 200 folders: the strip shows them all, the big group's popover opens at once and scrolls")
+    func manyAndBigGroupsStayResponsive() async throws {
+        var tree: [String: Fixture.Node] = ["notes.md": "n"]
+        let big = (1...200).map { String(format: "Big %03d", $0) }
+        let small = (1...49).map { String(format: "Small %02d", $0) }
+        for name in big + small { tree[name] = .folder }
+        let env = Env(fx: try Fixture.make(tree), home: try Fixture.makeHome(), userData: try Fixture.make([:], prefix: "se-ud"))
+        defer { env.cleanup() }
+        // the groups as the app saves them (no bookmarks yet: the app makes them, off the main thread, as it starts)
+        var groups: [[String: Any]] = [
+            ["id": "grp-big", "name": "Big", "color": "blue", "parent": env.folder, "folders": big.map { ["path": env.path($0)] }]
+        ]
+        for (i, name) in small.enumerated() {
+            groups.append(["id": "grp-\(i)", "name": "Group \(i + 1)", "color": "green", "parent": env.folder, "folders": [["path": env.path(name)]]])
+        }
+        let settings = URL(fileURLWithPath: env.userData.path("settings"))
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["version": 1, "groups": groups]).write(to: settings.appendingPathComponent("groups.json"))
+        try await Self.launch(env) { app in
+            try await app.waitUntil("fifty tiles") { $0.feature("groups")["strip"]["count"].int == 50 }
+            try await Self.expectVisible(app, ["notes.md"], "every folder is in a group")
+            try await app.waitUntil(timeout: 20, "every folder has its bookmark") {
+                $0.feature("groups")["groups"].array.reduce(0) { $0 + ($1["bookmarks"].int ?? 0) } == 249
+            }
+            #expect(try await app.elements().filter { $0.identifier.hasPrefix("groups.tile:") }.count == 50)
+            // the big group: the popover is up quickly, stays a popover, and the folders that fit are drawn
+            let clicked = Date()
+            try await app.click(identifier: "groups.tile:grp-big")
+            let pop = try await Self.popover(app)
+            try await pop.waitForElement(identifier: "groups.folder:\(env.path("Big 001"))")
+            let opened = Date().timeIntervalSince(clicked)
+            #expect(opened < 3, "the popover of a group of 200 took \(opened) s")
+            let height = try #require(try await Self.groups(app)["popover"]["frame"]["height"].double)
+            #expect(height < 560, "the popover is \(height) points tall")
+            let tiles = try await pop.elements().filter { $0.identifier.hasPrefix("groups.folder:") }
+            #expect(tiles.count >= 6 && tiles.count < 200, "the grid is lazy: \(tiles.count) folder tiles exist")
+            // the app answers at once while it is up
+            let asked = Date()
+            _ = try await app.state(light: true)
+            let answered = Date().timeIntervalSince(asked)
+            #expect(answered < 1, "a state round trip took \(answered) s with the popover up")
+            print("G1 perf: popover of 200 up in \(Int(opened * 1000)) ms, height \(Int(height)), \(tiles.count) tiles built, state in \(Int(answered * 1000)) ms")
+        }
+    }
+
     @Test("Renaming the folder a group lives in, inside the app, takes the group along — nothing waits for the disk to be looked at again")
     func followsAnInAppRename() async throws {
         var wrapped: [String: Fixture.Node] = [:]
@@ -567,7 +707,7 @@ struct G1_GroupsTests {
             try await app.command("groups.test.close-popover")
             try await Self.popoverGone(app)
             try await Self.select(app, env, ["Delta", "Gamma"])
-            try await app.key("ctrl+cmd+n")
+            try await app.key("ctrl+cmd+g")
             try await app.waitUntil("two groups") { $0.feature("groups")["groups"].array.count == 2 }
             let groups = try await Self.groups(app)["groups"].array
             #expect(groups.map { $0["name"].string } == ["New Group", "New Group 2"])

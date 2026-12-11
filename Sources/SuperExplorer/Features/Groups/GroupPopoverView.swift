@@ -4,7 +4,7 @@ import SwiftUI
 
 /// An open group (the GroupOpen artboard), in a system popover on its tile: the colour dot and name (click the name or the pencil to
 /// rename it right there), "3 folders · in valon", the folders as tiles with their item counts, an "Add Folder" tile, the colour
-/// row (the system tag colours), "Show in Sidebar" and "Ungroup". Clicking a folder goes there. A folder tile's ✕ takes the folder out
+/// row (the system tag colours, in Finder's order), "Show in sidebar" and "Ungroup". Clicking a folder goes there. A folder tile's ✕ takes the folder out
 /// of the group — the folder itself stays exactly where it is.
 struct GroupPopoverView: View {
     let groupID: String
@@ -32,7 +32,8 @@ struct GroupPopoverView: View {
             folderGrid(group)
             Divider()
             colourRow(group)
-            Toggle(String(localized: "Show in Sidebar"), isOn: Binding(
+            // a checkbox is labelled in sentence case (the menus' "Add to Sidebar" / "Hide from Sidebar" are title case)
+            Toggle(String(localized: "Show in sidebar"), isOn: Binding(
                 get: { group.showInSidebar }, set: { GroupsStore.shared.setShowInSidebar(group.id, $0) }))
                 .toggleStyle(.checkbox)
                 .accessibilityIdentifier("groups.show-in-sidebar")
@@ -142,7 +143,8 @@ struct GroupPopoverView: View {
             Text(String(localized: "Colour"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            ForEach(GroupColor.pickOrder, id: \.self) { colour in
+            // Finder's order (its Tags menu): red, orange, yellow, green, blue, purple, gray — `pickOrder` is only what new groups take
+            ForEach(GroupColor.allCases, id: \.self) { colour in
                 Button { GroupsStore.shared.recolor(group.id, to: colour) } label: {
                     ZStack {
                         Circle().fill(colour.color)

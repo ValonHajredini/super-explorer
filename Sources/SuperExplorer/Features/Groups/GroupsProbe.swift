@@ -11,6 +11,7 @@ enum GroupsProbe {
                 [
                     "id": group.id, "name": group.name, "color": group.color.rawValue, "parent": group.parent,
                     "folders": group.paths, "showInSidebar": group.showInSidebar, "bookmarks": group.folders.filter { $0.bookmark != nil }.count,
+                    "away": store.isAway(group),
                 ]
             },
             "saved": store.hasSavedFile, "refreshCount": store.refreshCount,
@@ -47,5 +48,10 @@ enum GroupsProbe {
             Command(
                 id: "groups.test.close-popover", order: 931, title: "Close the group popover",
                 run: { GroupsWindowState.state(for: $0.window).close() }))
+        // what the app does when it comes forward (an e2e app is never brought forward): look every folder up again
+        app.commands.add(
+            Command(
+                id: "groups.test.app-came-forward", order: 932, title: "Look the groups' folders up again",
+                run: { _ in Task { await GroupsStore.shared.refresh() } }))
     }
 }

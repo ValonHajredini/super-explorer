@@ -8,8 +8,9 @@ import SuperExplorerCore
 ///
 /// **Following the disk.** Each folder carries a file-ID bookmark (made right after it joined, off the main thread), so a folder
 /// that was renamed or moved by anybody — this app, the Finder, a shell — is still the same member, and one that was deleted drops
-/// out. `refresh()` looks every folder up again: when the folder a group lives in changes on disk (the strip listens while it is on
-/// screen), when the app comes forward, and when a group opens. Moves and renames made inside the app are folded in at once from
+/// out — and since a bookmark looks the path up first, its recorded file ID makes sure a NEW folder that took the old name is never
+/// taken for ours (`GroupBookmarks.resolve`). `refresh(in:)` looks the folders up again: the groups of one folder when its listing
+/// changes (the strip listens while it is on screen), all of them when the app comes forward, a disk comes or goes, and after a change. Moves and renames made inside the app are folded in at once from
 /// the `FileJournal` (so the folder never flashes back into the list), trashes the same way.
 @Observable
 final class GroupsStore {
@@ -20,12 +21,19 @@ final class GroupsStore {
     private(set) var hasSavedFile = false
     /// How many look-ups ran (the test state reports it: a quiet app looks nothing up).
     private(set) var refreshCount = 0
+    /// `GroupBook.key`s of the folders groups live in that the last look-up could not find and no folder of the group led to (a
+    /// disk that is not connected): the sidebar dims those groups, the way Favorites dims a pin that is away.
+    private(set) var awayParents = Set<String>()
 
     var groups: [FolderGroup] { book.groups }
 
     @ObservationIgnored private var started = false
     @ObservationIgnored private var refreshing = false
-    @ObservationIgnored private var refreshAgain = false
+    /// What the next look-up pass covers: every group, or only the groups living in these folders (`GroupBook.key`s).
+    @ObservationIgnored private var queuedAll = false
+    @ObservationIgnored private var queuedParents = Set<String>()
+    /// What the lists' filter last saw (`GroupBook.hidingSignature`): only a change of it makes every pane filter again.
+    @ObservationIgnored private var hiding: [String: Set<String>] = [:]
 
     private init() {}
 
@@ -37,15 +45,24 @@ final class GroupsStore {
         started = true
         let file: GroupFile? = AppServices.shared.settings.get("groups")
         book = GroupBook(restoring: file)
+        hiding = book.hidingSignature
         hasSavedFile = file != nil
         let center = NotificationCenter.default
         center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in await GroupsStore.shared.refresh() }
         }
+        // a disk that comes or goes: the groups on it come back (or wait for it)
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in await GroupsStore.shared.refresh() }
+            }
+        }
         // inside the app a move, a rename or a trash is known the moment it happened (the folder must not flash back into the list
         // while a bookmark is being resolved); U1's `FollowMoves` takes this over when it lands
+        // (the entry is taken out of the note here, as a Sendable value: the note itself must not cross into the main actor, and
+        // `Notification.journalEntry` / `FileJournal.entryKey` are main-actor isolated — "entry" is that key)
         center.addObserver(forName: FileJournal.didRecord, object: nil, queue: .main) { note in
-            guard let entry = note.journalEntry else { return }
+            guard let entry = note.userInfo?["entry"] as? JournalEntry else { return }
             MainActor.assumeIsolated { GroupsStore.shared.follow(entry) }
         }
         Task { await refresh() }
@@ -118,38 +135,57 @@ final class GroupsStore {
 
     // MARK: following the disk
 
-    /// Look every folder up again (off the main thread) and fold in what moved and what is gone. Coalesced: a call while a pass
-    /// runs makes exactly one more pass.
-    func refresh() async {
+    /// Look the folders up again (off the main thread) and fold in what moved and what is gone: every group, or with `parent` only
+    /// the groups living in that folder (its listing changed — the strip asks — so a busy folder never makes every group of the app
+    /// be looked at). Coalesced: what is asked for while a pass runs makes exactly one more pass, a beat later.
+    func refresh(in parent: String? = nil) async {
         guard started, !book.groups.isEmpty else { return }
-        if refreshing {
-            refreshAgain = true
-            return
-        }
+        if let parent { queuedParents.insert(GroupBook.key(parent)) } else { queuedAll = true }
+        guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
-        repeat {
-            if refreshAgain { try? await Task.sleep(for: .milliseconds(250)) }  // a folder that changes all the time is looked at a few times a second
-            refreshAgain = false
-            let answers = await Self.lookUp(book)
+        var again = false
+        while queuedAll || !queuedParents.isEmpty {
+            if again { try? await Task.sleep(for: .milliseconds(250)) }  // a folder that changes all the time is looked at a few times a second
+            again = true
+            let all = queuedAll
+            let parents = queuedParents
+            queuedAll = false
+            queuedParents = []
+            let groups = all ? book.groups : book.groups.filter { parents.contains(GroupBook.key($0.parent)) }
+            guard !groups.isEmpty else { continue }
+            let answers = await Self.lookUp(groups)
             refreshCount += 1
+            var away = all ? Set<String>() : awayParents.subtracting(groups.map { GroupBook.key($0.parent) })
             if book.apply(answers) {
                 GroupsWindowState.pruneOpen(keeping: Set(book.groups.map(\.id)))
                 changed(lookUp: false)
             }
-        } while refreshAgain
+            // what is still missing after the book followed its folders (a moved parent is not missing any more)
+            let living = Set(book.groups.map { GroupBook.key($0.parent) })
+            away.formUnion(answers.missingParents.intersection(living))
+            if away != awayParents { awayParents = away }
+        }
     }
 
+    /// Is this group's folder away (its disk is not connected, or it is gone and none of its folders led anywhere)?
+    func isAway(_ group: FolderGroup) -> Bool { awayParents.contains(GroupBook.key(group.parent)) }
+
     @concurrent
-    private nonisolated static func lookUp(_ book: GroupBook) async -> [String: GroupFolderResolution] {
-        GroupBookmarks.resolveAll(book)
+    private nonisolated static func lookUp(_ groups: [FolderGroup]) async -> GroupLookup {
+        GroupBookmarks.lookUp(groups)
     }
 
     // MARK: saving
 
     private func changed(lookUp: Bool = true) {
-        // every list of a folder with a group in it shows (or stops showing) the folders it holds
-        NotificationCenter.default.post(name: PaneEntries.filtersDidChange, object: nil)
+        // every list of a folder with a group in it shows (or stops showing) the folders it holds — only when that changed: a new
+        // name, colour or bookmark must not make every pane (a folder of 100,000 files among them) filter and sort again
+        let signature = book.hidingSignature
+        if signature != hiding {
+            hiding = signature
+            NotificationCenter.default.post(name: PaneEntries.filtersDidChange, object: nil)
+        }
         do {
             try AppServices.shared.settings.set("groups", book.file)
             hasSavedFile = true
