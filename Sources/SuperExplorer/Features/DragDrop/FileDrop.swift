@@ -256,17 +256,27 @@ final class FileDrop {
 /// Runs a drop: `FileOperations` off the main thread (never overwrites; a move to another disk copies, verifies, then removes the
 /// original), the journal, failures as a sheet, then the landed items are selected in every pane that shows the folder.
 ///
-/// This is the ONE place a drop copies bytes — and the only line is `ops.paste`. (TR1 wraps it in a transfer like `FileOpsRunner.paste`.)
+/// This is the ONE place a drop copies bytes — and the only line is `ops.paste`, run as a **transfer** (TR1) exactly like
+/// `FileOpsRunner.paste`: the toolbar's progress ring and its row with Cancel, turns with every other transfer that touches the same
+/// folders, the quit's clean cancel. A cancelled drop keeps what finished (journaled) and removes the item in progress.
 @MainActor
 enum DropPerformer {
     static func perform(_ items: [URL], mode: DropMode, into folder: URL, window: WindowContext?) {
-        let ops = AppServices.shared.fileOperations
         let journal = AppServices.shared.journal
         let target = folder.fileNormalized
+        let pasteMode: PasteMode = mode == .copy ? .copy : .move
+        // `begin` at the drop, synchronously: transfers keep the order of the user's actions
+        let center = TransferCenter.shared
+        let transfer = center.begin(kind: pasteMode == .move ? .move : .copy, sources: items, destination: target, window: window?.window)
         Task {
-            let result = await Task.detached { ops.paste(items, into: target, mode: mode == .copy ? .copy : .move) }.value
-            journal.record(.copy, items: result.copied)
-            journal.record(.move, items: result.moved)
+            let result = await center.run(
+                transfer, sources: items, mode: pasteMode,
+                work: { ops, tracker in ops.paste(items, into: target, mode: pasteMode, transfer: tracker) },
+                finished: { result in
+                    // before the next transfer in these folders starts: the journal keeps their order
+                    journal.record(.copy, items: result.copied)
+                    journal.record(.move, items: result.moved)
+                })
             FileOpAlerts.shared.showFailures(result.failures, action: mode == .copy ? .paste : .move, on: window?.window)
             await select(result.landed, in: target)
         }

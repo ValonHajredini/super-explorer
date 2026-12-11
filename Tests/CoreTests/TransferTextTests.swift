@@ -8,8 +8,8 @@ struct TransferTextTests {
     typealias Snapshot = TransferTracker.Snapshot
 
     @Test func theTitleNamesTheVerbTheItemsAndTheDestination() {
-        #expect(TransferText.title(kind: .copy, items: 3, destinationName: "Downloads") == "Copying 3 items to Downloads")
-        #expect(TransferText.title(kind: .move, items: 1, destinationName: "Documents") == "Moving 1 item to Documents")
+        #expect(TransferText.title(kind: .copy, items: 3, destinationName: "Downloads") == "Copying 3 items to “Downloads”")
+        #expect(TransferText.title(kind: .move, items: 1, destinationName: "Documents") == "Moving 1 item to “Documents”")
         #expect(TransferText.title(kind: .duplicate, items: 2, destinationName: "ignored") == "Duplicating 2 items")
     }
 

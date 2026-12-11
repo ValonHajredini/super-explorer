@@ -99,7 +99,7 @@ final class E2EDriver {
             // from a run-loop timer, not from a Swift task or a main-queue block: `terminate` waits inside AppKit (a nested run loop)
             // when the delegate answered "later", and a main-queue block that is still running there would keep the main queue — and with
             // it every main-actor task, the delegate's included — from running until the quit is over. A real ⌘Q is an event, which is fine.
-            let timer = Timer(timeInterval: 0.05, repeats: false) { _ in NSApp.terminate(nil) }
+            let timer = Timer(timeInterval: 0.05, repeats: false) { _ in MainActor.assumeIsolated { NSApp.terminate(nil) } }  // fires on the main run loop
             RunLoop.main.add(timer, forMode: .common)
             return "bye"
         default: throw DriverError("unknown command '\(cmd)'")

@@ -30,6 +30,9 @@ struct TR1_TransfersTests {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasPrefix(".se-copy") || $0.hasPrefix(".se-") }
     }
 
+    /// Every name in `folder`, hidden ones included (a working folder `.se-copy-…` would show here).
+    static func listing(_ folder: String) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted() }
+
     static func transfers(_ app: SuperExplorerApp) async throws -> JSONValue { try await app.state().feature("transfers") }
 
     static func select(_ app: SuperExplorerApp, _ fx: Fixture, _ names: [String]) async throws {
@@ -47,6 +50,12 @@ struct TR1_TransfersTests {
         try await app.doubleClick(identifier: row(fx, dest))
         try await app.waitUntil("\(dest) is open") { $0.pane.path == fx.path(dest) }
         try await app.key("cmd+v")
+    }
+
+    /// Open the transfers popover the way the user does: a click on the toolbar's ring (it never opens by itself).
+    static func openPopover(_ app: SuperExplorerApp) async throws {
+        if try await transfers(app)["popoverShown"].bool != true { try await app.click(identifier: "toolbar.transfers.progress") }
+        try await app.waitUntil("the popover is open") { $0.feature("transfers")["popoverShown"].bool == true }
     }
 
     /// Does `text` match `pattern` (a regular expression — sizes are written with the system's decimal separator)?
@@ -71,7 +80,7 @@ struct TR1_TransfersTests {
 
             try await app.waitUntil("the transfer is shown") { $0.feature("transfers")["visible"].int == 1 }
             let first = try await Self.transfers(app)["transfers"][0]
-            #expect(first["title"].string == "Copying 1 item to Dst")
+            #expect(first["title"].string == "Copying 1 item to “Dst”")
             #expect(first["kind"].string == "copy")
             #expect(first["published"].bool == true, "an NSProgress is published for the system")
             #expect(first["current"].string == "big.bin" || first["current"].string == "")
@@ -91,10 +100,11 @@ struct TR1_TransfersTests {
             #expect(button["hidden"].bool == false)
             #expect(button["ring"].double != nil)
 
-            // the popover opened by itself and lists the transfer
-            try await app.waitUntil("the popover is open") { $0.feature("transfers")["popoverShown"].bool == true }
+            // the popover stays out of the way until it is asked for (the keyboard stays in the list); a click on the ring opens it
+            #expect(mid["popoverShown"].bool == false, "the popover did not open by itself")
+            try await Self.openPopover(app)
             let elements = try await app.elements(target: "transfers")
-            #expect(elements.text(identifier: "transfers.row.0.title") == "Copying 1 item to Dst")
+            #expect(elements.text(identifier: "transfers.row.0.title") == "Copying 1 item to “Dst”")
             #expect(Self.says(elements.text(identifier: "transfers.row.0.line") ?? "", "of 6[.,]3 MB"))
             #expect(elements.with(identifier: "transfers.row.0.cancel") != nil)
 
@@ -121,7 +131,8 @@ struct TR1_TransfersTests {
         defer { fx.delete(); home.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path, env: Self.env()) { app in
             try await Self.copy(app, fx, ["a-small.bin", "b-big.bin"], into: "Dst")
-            try await app.waitUntil("the popover is open") { $0.feature("transfers")["popoverShown"].bool == true }
+            try await app.waitUntil("the transfer is shown") { $0.feature("transfers")["visible"].int == 1 }
+            try await Self.openPopover(app)
             // into the second (big) item
             try await app.waitUntil("the big item is being written") { ($0.feature("transfers")["transfers"][0]["bytesDone"].double ?? 0) > Double(Self.mib + 600 * 1024) }
             #expect(Self.exists(fx.path("Dst/a-small.bin")), "the first item has landed")
@@ -184,7 +195,7 @@ struct TR1_TransfersTests {
             #expect(rows[0]["waiting"].bool == false)
 
             // the waiting one shows its own Cancel in the popover and can be cancelled; the first goes on
-            try await app.waitUntil("the popover lists both") { $0.feature("transfers")["popoverShown"].bool == true }
+            try await Self.openPopover(app)
             let elements = try await app.elements(target: "transfers")
             #expect(elements.text(identifier: "transfers.row.1.line") == Self.waitingText)
             try await app.click(identifier: "transfers.row.1.cancel", target: "transfers")
@@ -236,7 +247,7 @@ struct TR1_TransfersTests {
             }
             let rows = try await Self.transfers(app)["transfers"].array
             #expect(rows.allSatisfy { $0["waiting"].bool == false }, "neither waits for the other")
-            #expect(Set(rows.compactMap { $0["title"].string }) == ["Copying 1 item to D1", "Copying 1 item to D2"])
+            #expect(Set(rows.compactMap { $0["title"].string }) == ["Copying 1 item to “D1”", "Copying 1 item to “D2”"])
             try await app.command("transfers.test.cancel-1")
             try await app.command("transfers.test.cancel-1")
             try await Self.waitUntilIdle(app, timeout: 5)
@@ -280,6 +291,46 @@ struct TR1_TransfersTests {
     }
 
     // MARK: duplicate and quick copies
+
+    /// A drop through D1's seam (`dragdrop.e2e-drop`: what AppKit hands the list during a native drag — a test cannot start one), as from Finder.
+    static func drop(_ app: SuperExplorerApp, userData: Fixture, _ paths: [String], onto folder: String) async throws {
+        let job: [String: Any] = ["urls": paths, "target": ["entry": folder], "source": "foreign", "phase": "drop"]
+        try JSONSerialization.data(withJSONObject: job).write(to: URL(fileURLWithPath: userData.path("e2e-drop.json")))
+        #expect(try await app.command("dragdrop.e2e-drop"))
+        let outcome = try await app.state().feature("dragdrop")["e2e"]
+        #expect(outcome["error"].string == nil, "the drop seam failed: \(outcome)")
+    }
+
+    @Test("A drop is a transfer too: a big file dropped from Finder shows its ring and row, and Cancel leaves no half file")
+    func aDropIsATransferAndCanBeCancelled() async throws {
+        let fx = try Fixture.make(["Dst": .folder, "Dst/mine.txt": "mine", "big.bin": .sized(6 * Self.mib), "small.txt": "small"])
+        let home = try Fixture.makeHome()
+        let userData = try Fixture.make([:], prefix: "se-fixture-userdata")
+        defer { fx.delete(); home.delete(); userData.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path, userData: userData.path, env: Self.env()) { app in
+            // a drag from Finder copies (D1's rules): small.txt lands first, then big.bin is written slowly
+            try await Self.drop(app, userData: userData, [fx.path("small.txt"), fx.path("big.bin")], onto: fx.path("Dst"))
+            try await app.waitUntil("the drop is a transfer that is shown") { $0.feature("transfers")["visible"].int == 1 }
+            let row = try await Self.transfers(app)["transfers"][0]
+            #expect(row["kind"].string == "copy")
+            #expect(row["title"].string == "Copying 2 items to “Dst”")
+            #expect(row["published"].bool == true)
+            try await app.waitUntil("big.bin is being written") {
+                ($0.feature("transfers")["transfers"][0]["bytesDone"].double ?? 0) > Double(600 * 1024)
+            }
+            #expect(try await Self.transfers(app)["buttons"][0]["hidden"].bool == false, "the ring is in the toolbar")
+
+            try await app.command("transfers.test.cancel-1")
+            try await Self.waitUntilIdle(app, timeout: 5)
+            // what finished stays, the item in progress is gone, nothing half-written or hidden is left, the originals are whole
+            #expect(Self.listing(fx.path("Dst")) == ["mine.txt", "small.txt"], "\(Self.listing(fx.path("Dst")))")
+            #expect(Self.size(fx.path("big.bin")) == 6 * Self.mib)
+            #expect(Self.exists(fx.path("small.txt")))
+            let journal = try await app.state().feature("fileops")["journal"].array
+            #expect(journal.count == 1 && journal[0]["op"].string == "copy", "only the finished item is journaled: \(journal)")
+            #expect(try await Self.transfers(app)["buttons"][0]["hidden"].bool == true, "the ring goes when nothing is left")
+        }
+    }
 
     @Test("A duplicate is a transfer too")
     func duplicateShowsProgress() async throws {
@@ -349,7 +400,7 @@ struct TR1_TransfersTests {
                 return rows.count == 3 && rows.allSatisfy { $0["visible"].bool == true } && rows.contains { $0["waiting"].bool == true }
                     && rows.filter { $0["waiting"].bool == false }.allSatisfy { ($0["bytesDone"].double ?? 0) > Double(2 * Self.mib) }
             }
-            // a click elsewhere closes a transient popover: open it again the way the user would (Window ▸ Show Transfers)
+            // the other way to it: Window ▸ Show Transfers
             if try await Self.transfers(app)["popoverShown"].bool != true { try await app.menu(["Window", "Show Transfers"]) }
             try await app.waitUntil("the popover is open") { $0.feature("transfers")["popoverShown"].bool == true }
             // the popover on its own, then the window with its ring (the popover put away again)
@@ -357,6 +408,10 @@ struct TR1_TransfersTests {
             try await app.menu(["Window", "Show Transfers"])
             try await app.waitUntil("the popover is closed") { $0.feature("transfers")["popoverShown"].bool == false }
             try await app.screenshot("TR1-transfers-toolbar\(suffix)")
+            // the window as the system draws it (the flat in-process fallback has no glass and washed-out toolbar glyphs)
+            let method = await app.lastScreenshotMethod
+            let note = await app.lastScreenshotNote ?? ""
+            #expect(method == .compositor || Display.flatScreenshotsAllowed, "TR1-transfers-toolbar\(suffix) was not taken by the compositor. \(note)")
             // end it quickly
             for _ in 0..<3 { try await app.command("transfers.test.cancel-1") }
             try await Self.waitUntilIdle(app, timeout: 8)

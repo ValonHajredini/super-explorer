@@ -6,7 +6,7 @@ import SuperExplorerCore
 ///
 /// - the toolbar's ring button (`TransferToolbarButton`) and the popover it opens (`TransferPopover`), there while a transfer is shown;
 /// - Window ▸ Show Transfers;
-/// - test seams: `transfers.test.cancel-1…3` press the Cancel of the n-th transfer (the driver cannot click a popover), and the
+/// - test seams: `transfers.test.cancel-1…3` (registered only under `SE_E2E=1`) press the Cancel of the n-th transfer (the driver cannot click a popover), and the
 ///   `transfers` entry of the driver's state lists every transfer.
 final class TransfersFeature: Feature {
     override class func register(in app: AppRegistry) {
@@ -35,7 +35,8 @@ final class TransfersFeature: Feature {
                     TransferPopover.shared.toggle(from: button)
                 }))
 
-        for index in 0..<3 {
+        // test seams only under e2e (no palette line, no menu line for the user to find)
+        for index in 0..<3 where AppServices.shared.environment.isE2E {
             app.commands.add(
                 Command(
                     id: "transfers.test.cancel-\(index + 1)", order: 910 + index, title: "Cancel transfer \(index + 1)",

@@ -11,7 +11,7 @@ import Foundation
 /// the bytes are counted and where a Cancel is noticed (the callback answers `COPYFILE_QUIT` and the copy stops, promptly, in the
 /// middle of a file).
 ///
-/// Four things `copyfile` does that a caller would not expect, each handled here:
+/// Five things `copyfile` does that a caller would not expect, each handled here:
 /// - with `COPYFILE_RECURSIVE` an existing destination is **skipped without an error** (`COPYFILE_EXCL` is not honoured), so the
 ///   "nothing is there yet" check is ours, and a single file is copied without `COPYFILE_RECURSIVE` (then `EXCL` is atomic);
 /// - an error while copying a file of a folder reaches the callback as `COPYFILE_ERR`; if the callback does not answer `QUIT` the
@@ -19,7 +19,10 @@ import Foundation
 /// - a cloned file reports no progress at all (nothing is read), so its size is counted when it finishes;
 /// - a read-only (or locked, `uchg`) folder is created with its final mode before its contents are copied into it, which then fails
 ///   with `EACCES`; `FileManager` lifts the lock for the time the folder is filled, and so does the callback here (`copyfile` puts mode,
-///   flags and dates back itself when the folder is complete).
+///   flags and dates back itself when the folder is complete);
+/// - it does not copy the **creation date** unless the file was cloned (`COPYFILE_STAT` is mode, flags, access and modification time —
+///   `FileManager.copyItem` has the same gap), so a copy to another disk, and with it a move there, was "created" at its modification
+///   date. Finder keeps it; so does `keepCreationDate`, for every file, link and folder as it is finished.
 public enum CopyEngine {
     /// Copy `source` (a file, a folder with everything in it, a package, a link) to `destination`, which must NOT exist (`EEXIST`).
     /// On a failure — a cancel included, which throws `TransferCancelled` — a partial `destination` may remain: the caller owns the
@@ -64,7 +67,27 @@ public enum CopyEngine {
             throw FileSystem.posixError(run.failure != 0 ? run.failure : code)
         }
         // a single file has no "file finished" callback of its own: it is the whole call
-        if !isFolder { run.fileDone(source: source.path, info: info) }
+        if !isFolder {
+            keepCreationDate(from: source.path, to: destination.path)
+            run.fileDone(source: source.path, info: info)
+        }
+    }
+
+    /// Give `destination` the creation date of `source` (see the type's comment). Nothing is followed; a locked (`uchg`) copy is unlocked
+    /// for the moment it takes. Best effort: a volume that keeps no creation date says no, and the copy is no worse for it.
+    static func keepCreationDate(from source: UnsafePointer<CChar>, to destination: UnsafePointer<CChar>) {
+        var original = stat()
+        var copy = stat()
+        guard lstat(source, &original) == 0, lstat(destination, &copy) == 0 else { return }
+        var created = original.st_birthtimespec
+        guard created.tv_sec != copy.st_birthtimespec.tv_sec || created.tv_nsec != copy.st_birthtimespec.tv_nsec else { return }  // a clone
+        var wanted = attrlist()
+        wanted.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        wanted.commonattr = attrgroup_t(ATTR_CMN_CRTIME)
+        let locked = (copy.st_flags & UInt32(UF_IMMUTABLE)) != 0
+        if locked { lchflags(destination, copy.st_flags & ~UInt32(UF_IMMUTABLE)) }
+        _ = setattrlist(destination, &wanted, &created, MemoryLayout<timespec>.size, UInt32(FSOPT_NOFOLLOW))
+        if locked { lchflags(destination, copy.st_flags) }
     }
 
     /// With a throttle a chunk is this big (the system default is 1 MiB).
@@ -98,6 +121,10 @@ public enum CopyEngine {
             }
             // the folder exists with its final mode now: let us put things into it
             if what == COPYFILE_RECURSE_DIR, stage == COPYFILE_FINISH, let destination { Self.makeWritable(destination) }
+            // a file, a link or a whole folder is complete (its mode, flags and other dates are on it): now its creation date
+            if stage == COPYFILE_FINISH, what == COPYFILE_RECURSE_FILE || what == COPYFILE_RECURSE_DIR_CLEANUP, let source, let destination {
+                CopyEngine.keepCreationDate(from: source, to: destination)
+            }
             guard let tracker else { return Int32(COPYFILE_CONTINUE) }
             switch (what, stage) {
             case (COPYFILE_RECURSE_FILE, COPYFILE_START):

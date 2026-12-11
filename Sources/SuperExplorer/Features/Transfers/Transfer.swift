@@ -69,6 +69,8 @@ final class Transfer: Identifiable {
 
     /// Take a look at the counters. `now` is a monotonic clock in seconds.
     func refresh(now: TimeInterval) {
+        // cancelled from outside the popover (Finder's × on the published progress, the quit): the row says so too
+        if !isCancelling, tracker.isCancelled { isCancelling = true }
         let current = tracker.snapshot()
         if current != snapshot { snapshot = current }
         rate.add(bytes: current.bytesDone, at: now)

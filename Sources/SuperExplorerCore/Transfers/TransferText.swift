@@ -14,12 +14,12 @@ public enum TransferText {
     /// No "time left" until a transfer has run this long: the first seconds say nothing.
     public static let etaAfter: TimeInterval = 1.5
 
-    /// "Copying 3 items to Downloads" · "Moving 1 item to Documents" · "Duplicating 2 items".
+    /// "Copying 3 items to “Downloads”" · "Moving 1 item to “Documents”" · "Duplicating 2 items" — Finder's words, the folder in its quotes.
     public static func title(kind: TransferKind, items: Int, destinationName: String) -> String {
         let count = Formatting.itemCount(items)
         switch kind {
-        case .copy: return String(localized: "Copying \(count) to \(destinationName)")
-        case .move: return String(localized: "Moving \(count) to \(destinationName)")
+        case .copy: return String(localized: "Copying \(count) to “\(destinationName)”")
+        case .move: return String(localized: "Moving \(count) to “\(destinationName)”")
         case .duplicate: return String(localized: "Duplicating \(count)")
         }
     }

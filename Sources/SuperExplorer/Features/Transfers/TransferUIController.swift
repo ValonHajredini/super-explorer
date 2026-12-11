@@ -1,13 +1,16 @@
 import AppKit
 
-/// Opens the transfers popover by itself when the first transfer becomes visible (like Safari's downloads list), in the window that
-/// started it, and takes it down when none is left. Whatever the user does with it in between (closing it, opening it again) is theirs.
+/// Takes the transfers popover down when no transfer is left to show.
+///
+/// It does NOT open it: a transfer that is shown makes the ring appear in the toolbar, and the list is one click (or Window ▸ Show
+/// Transfers) away — what Safari does for a download. A popover that opened by itself 0.4 s after ⌘V would become the key window under
+/// the user's hands: the arrow keys and the letters typed to go on working in the list would land in it, and the next click would only
+/// close it.
 @MainActor
 final class TransferUIController {
     static let shared = TransferUIController()
 
     private var loop: ObservationLoop?
-    private var lastVisibleCount = 0
 
     func start() {
         guard loop == nil else { return }
@@ -15,27 +18,6 @@ final class TransferUIController {
     }
 
     private func visibleChanged() {
-        let shown = TransferCenter.shared.visible
-        defer { lastVisibleCount = shown.count }
-        if shown.isEmpty {
-            TransferPopover.existing?.close()
-        } else if lastVisibleCount == 0 {
-            open(from: shown[0].window)
-        }
-    }
-
-    /// The button may not be in its window yet (it was hidden until this very moment): ask for a second or so.
-    private func open(from window: NSWindow?) {
-        Task { @MainActor in
-            for _ in 0..<20 {
-                if TransferCenter.shared.visible.isEmpty { return }
-                if TransferPopover.existing?.isShown == true { return }
-                if let button = TransferToolbarButton.button(for: window), button.window != nil {
-                    TransferPopover.shared.show(from: button)
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-        }
+        if TransferCenter.shared.visible.isEmpty { TransferPopover.existing?.close() }
     }
 }

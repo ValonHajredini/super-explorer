@@ -235,6 +235,38 @@ struct TransferEngineTests {
         let mode = try FileManager.default.attributesOfItem(atPath: box.url("B/Proj/Locked").path)[.posixPermissions] as? Int
         #expect(mode == 0o555, "the folder is read-only again once it is full")
     }
+
+    // MARK: the creation date
+
+    /// `copyfile` keeps the creation date only when it clones. A copy that is really written — another disk, and so every move there —
+    /// came out "created" at its modification date (a throttled copy is such a copy: it never clones).
+    @Test func aCopyThatIsNotACloneKeepsTheCreationDateOfEveryFileAndFolder() throws {
+        let box = try Sandbox()
+        try box.file("Proj/sub/a.txt", String(repeating: "a", count: 300_000))
+        try box.file("Proj/sub/locked.txt", "locked")
+        try box.file("single.txt", "single")
+        let created = Date(timeIntervalSince1970: 1_000_000_000)
+        let modified = Date(timeIntervalSince1970: 1_200_000_000)
+        for rel in ["Proj/sub/a.txt", "Proj/sub/locked.txt", "Proj/sub", "Proj", "single.txt"] {
+            try FileManager.default.setAttributes([.creationDate: created, .modificationDate: modified], ofItemAtPath: box.url(rel).path)
+        }
+        #expect(lchflags(box.url("Proj/sub/locked.txt").path, UInt32(UF_IMMUTABLE)) == 0)
+        defer {
+            lchflags(box.url("Proj/sub/locked.txt").path, 0)
+            lchflags(box.url("B/Proj/sub/locked.txt").path, 0)
+        }
+        try box.folder("B")
+
+        let r = ops.paste([box.url("Proj"), box.url("single.txt")], into: box.url("B"), mode: .copy, transfer: TransferTracker(throttleMilliseconds: 1))
+        #expect(r.failures.isEmpty && r.copied.count == 2, "\(r.failures)")
+        for rel in ["Proj/sub/a.txt", "Proj/sub/locked.txt", "Proj/sub", "Proj", "single.txt"] {
+            let attrs = try FileManager.default.attributesOfItem(atPath: box.url("B/" + rel).path)
+            #expect(attrs[.creationDate] as? Date == created, "\(rel) was created \(String(describing: attrs[.creationDate]))")
+            #expect(attrs[.modificationDate] as? Date == modified, "\(rel) was modified \(String(describing: attrs[.modificationDate]))")
+        }
+        var info = stat()
+        #expect(lstat(box.url("B/Proj/sub/locked.txt").path, &info) == 0 && (info.st_flags & UInt32(UF_IMMUTABLE)) != 0, "the locked file is locked again")
+    }
 }
 
 @Suite("Transfers — the tracker")

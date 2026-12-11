@@ -633,7 +633,7 @@ share, "Open with …", the ‹ › buttons and the grid when several items are 
 
 ### Transfers (TR1): progress, Cancel, turns
 
-Every paste (⌘V, ⌥⌘V) and Duplicate (⌘D) is a **transfer** — Hap's E2.10, natively. `FileOpsRunner` does `TransferCenter.shared.begin(…)` (synchronous, so transfers keep the
+Every paste (⌘V, ⌥⌘V), Duplicate (⌘D) and drop (D1's `DropPerformer`) is a **transfer** — Hap's E2.10, natively. `FileOpsRunner` does `TransferCenter.shared.begin(…)` (synchronous, so transfers keep the
 order of the user's actions) then `await center.run(transfer, sources:, mode:, work:, finished:)`: `work` is a blocking `FileOperations` call that takes the `TransferTracker`
 (`ops.paste(…, transfer: tracker)` / `ops.duplicate(…, transfer: tracker)`), `finished` runs on the main thread with its result — **record the journal and read the clipboard
 there**, because the transfers waiting for this one start only after it returns. **Any new code that copies bytes must go through `CopyEngine.copy(from:to:tracker:)`** (never
@@ -644,8 +644,9 @@ there**, because the transfers waiting for this one start only after it returns.
     callback: bytes per 1 MiB step (`COPYFILE_STATE_COPIED` is cumulative per file), files, the current name, and `COPYFILE_QUIT` the moment the tracker is cancelled (`copyfile` then removes
     its own partial file). Measured traps, all handled in `CopyEngine`: the `ERR` stage MUST answer `QUIT` (else `copyfile` returns 0 with a partial copy), `COPYFILE_EXCL` with
     `RECURSIVE` silently SKIPS an existing destination (so it `lstat`s first and throws `EEXIST`; a single file is copied without `RECURSIVE`, so `EXCL` is atomic), a clone has no data
-    callbacks (the file's size is credited when it finishes), and a read-only / `uchg` folder is made writable at the `RECURSE_DIR` finish callback while it is being filled (`copyfile` restores mode,
-    flags and times itself). Names stay atomic: the copy goes into F1's hidden `.se-copy-…` working folder and is renamed onto the first free name, so **a cancel removes only the partial
+    callbacks (the file's size is credited when it finishes), a read-only / `uchg` folder is made writable at the `RECURSE_DIR` finish callback while it is being filled (`copyfile` restores mode,
+    flags and times itself), and **the creation date is NOT copied unless the file was cloned** (neither by `copyfile` nor by `FileManager.copyItem`: a copy to another disk came out "created" at its
+    modification date) — `CopyEngine.keepCreationDate` sets it (`setattrlist` `ATTR_CMN_CRTIME`) on every file, link and folder as it is finished, as Finder does. Names stay atomic: the copy goes into F1's hidden `.se-copy-…` working folder and is renamed onto the first free name, so **a cancel removes only the partial
     item and never anything that was there before**, finished items stay (journaled by the caller), the originals of a move are deleted only after a complete, verified copy and a cancel never interrupts that delete.
   - `TransferTracker` (thread-safe: bytes, files, current name, totals, `isWaiting`, an atomic cancel flag + handlers, the throttle) is what the copying thread writes and the UI reads; `nil` = nobody
     watches (the plain 2-argument functions of F1). `PasteResult.cancelled` / `OperationResult.cancelled`: a cancel is **not a failure** — no alert, the unfinished items are in neither list.
@@ -653,18 +654,18 @@ there**, because the transfers waiting for this one start only after it returns.
   - `TransferLanes` (Hap's `lanes.ts`): transfers that touch the same folders take turns — a transfer waits for every earlier one when a path of the one (its sources, its destination) is the
     same as, inside or around a path of the other (resolved with `realpath`, NFC, lower-case; > 32 sources in one folder collapse to the folder). `arrive` is synchronous and FIFO, `ready(ticket, cancel:)`
     waits (a cancel ends the wait, the ticket keeps its place until `release`). Otherwise two transfers run side by side. `TransferPlan.unfinishedSources` says what a cancelled cut-move leaves cut.
-  - `TransferText` (title "Copying 3 items to Downloads", "1.2 GB of 4.8 GB — about 2 min left", "Waiting for another transfer to finish…", shown after 0.4 s, a time left after 1.5 s from an EMA rate)
+  - `TransferText` (title "Copying 3 items to “Downloads”" — Finder's words and quotes, "1.2 GB of 4.8 GB — about 2 min left", "Waiting for another transfer to finish…", shown after 0.4 s, a time left after 1.5 s from an EMA rate)
     and `TransferProgressPublisher` (the `NSProgress`: file kind, `fileOperationKind` copying / duplicating, `fileURL` = the destination folder, cancellable — Finder's cancel reaches the tracker).
 - **App (`Features/Transfers/`):** `TransferCenter` (app-wide `@Observable`, not per window: closing the window that started a transfer does not stop it) owns the list, runs the work on a GCD queue
   (a copy blocks its thread), looks at every tracker 8×/s and publishes the `NSProgress` once a transfer is shown. The toolbar item `transfers.progress` (`toolbarItems`, order 900) is a ring button
-  (`progress.indicator` symbol, value = everything running; it turns when no total is known) that is **hidden while no transfer is shown** and opens `TransferPopover` (`NSPopover` + SwiftUI list;
-  also Window ▸ Show Transfers, `transfers.show`); the popover opens by itself when the first transfer is shown and closes when none is left. A row: title, bar, line, current file, ×.
+  (`progress.indicator` symbol, value = everything running; with no total known it plays the system's iterative variable-colour symbol effect — an image view inside the button draws the ring, because only `NSImageView` plays symbol effects; no timer animation of our own, and the system tones it down for Reduce Motion) that is **hidden while no transfer is shown** and opens `TransferPopover` (`NSPopover` + SwiftUI list;
+  also Window ▸ Show Transfers, `transfers.show`); the popover **never opens by itself** (it would take the keyboard from the list 0.4 s after ⌘V — Safari's downloads do not either) and closes when none is left. A row: title, bar, line, current file, ×.
   **Cancel** stops the copy at its next chunk (≤ one 256 KiB piece, so promptly); a cancelled **cut** keeps the items it did not move cut (`TransferPlan`).
 - **⌘Q holds** while transfers run: `AppDelegate.applicationShouldTerminate` answers `.terminateLater`, cancels every transfer like its button and waits (≤ 5 s) until each has cleaned up. A **new
   `applicationShouldTerminate` hook must keep that call** (and anything that terminates the app from code must do so from an event or a run-loop timer, not from inside a Swift task or a main-queue block:
   the nested run loop AppKit spins for `.terminateLater` cannot run another main-queue block while it is inside one — the driver's `quit` therefore uses a `Timer`).
 - **Test seams:** `SE_COPY_THROTTLE_MS` (above); `features.transfers` in `state` (every transfer: title, kind, visible, waiting, cancelling, line, current, bytes / files, fraction, `published`; `visible`, `ring`,
-  `popoverShown`, `buttons` = each window's ring: hidden, spinning, value); commands `transfers.test.cancel-1…3` (Cancel of the n-th transfer — the popover is not a browser window); and the driver's **`target`
+  `popoverShown`, `buttons` = each window's ring: hidden, spinning, value); commands `transfers.test.cancel-1…3` (only under `SE_E2E=1`: Cancel of the n-th transfer — the popover is not a browser window); and the driver's **`target`
   parameter** (below), which lets `click` / `elements` / `screenshot` address the popover (`target: "transfers"`) — register such a window with `E2EAuxiliaryWindows.register(name) { window }`.
 - Not covered by e2e (hand check): a real ⌘Q (the driver's quit is a timer), the ring next to other toolbar items in a very narrow window, a copy to another volume.
 
@@ -1210,8 +1211,9 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   not on every pointer move — 1,000 files stay instant), `pasteboardWriter(for:)`
   (the file URL — what Finder writes), `dragBegan` / `dragEnded` (a drag that ends with `.delete` = dropped on the Dock's Trash: the items are trashed,
   through `FileOperations`). While a drag that started in this app runs, `FileDrop.ownDrag` holds its paths (it is in the driver state).
-- **`DropPerformer.perform` has exactly ONE `ops.paste(items, into:, mode:)` call** (inside a `Task.detached`): that is the line TR1 wraps in a transfer
-  (progress card, cancel) like `FileOpsRunner.paste`. It never copies bytes itself. It journals through F1's `FileJournal` (copy / move), reports
+- **`DropPerformer.perform` has exactly ONE `ops.paste(items, into:, mode:, transfer:)` call**, run as a TR1 transfer exactly like `FileOpsRunner.paste`
+  (`TransferCenter.begin` at the drop, `run` with the work, the journal in `finished`): a big drop shows the toolbar's ring and its row with Cancel, takes
+  turns with other transfers in the same folders, and is cancelled cleanly by ⌘Q. It never copies bytes itself. It journals through F1's `FileJournal` (copy / move), reports
   failures through `FileOpAlerts`, and — once the destination listing shows them — selects the items that landed in every pane showing that folder.
 - **Adapters (one per kind of view, each ~250 lines; a new view copies one):**
   - `TableDragDrop` (list, `NSTableView`; a row drags by its NAME cell only — L1's selection rectangle owns the other cells, as in Finder; tests drag
@@ -1272,7 +1274,7 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   quits), so under `SE_E2E=1` the source offers nothing outside the app (`FileDrop.outsideMask` = `[]`) — a release on the owner's Finder window or the
   Dock's Trash takes nothing. Driver state `features.dragdrop`: `ownDrag`, `dragChangeCount`, `log` (began / drop / spring events with the decision), `e2e`,
   `sidebarSpring`, `surface` (what the active pane's view shows: the highlighted row / tile, the blink, the frame), `pathControl`.
-- **Not in the app yet:** ⌘Z for a drag (U1); the transfer card (TR1) — until then a big drop blocks only its own background task, not the UI.
+- **Not in the app yet:** ⌘Z for a drag (U1). A drop is a transfer (TR1): progress ring, Cancel, turns.
 
 ### The "Open here" launcher bar (LB1: `Features/Launcher`, rules in `SuperExplorerCore/Launcher*.swift`)
 
