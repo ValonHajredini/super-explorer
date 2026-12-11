@@ -30,6 +30,19 @@ public enum RowSelection {
         return first <= lastRow ? IndexSet(integersIn: first...lastRow) : []
     }
 
+    /// Where a ⇧-click or ⇧-arrow range starts after the selection went from `old` to `new`: a single row is its own anchor, a
+    /// range keeps the anchor it grew from (⇧), a row added with ⌘ or a rectangle becomes the anchor, and an anchor that is no
+    /// longer selected falls back to the first selected row.
+    public static func anchor(after old: IndexSet, new: IndexSet, previous: Int?, extending: Bool) -> Int? {
+        if new.isEmpty { return nil }
+        if new.count == 1 { return new.first }
+        if extending, let previous, new.contains(previous) { return previous }
+        let added = new.subtracting(old)
+        if added.count == 1 { return added.first }  // ⌘-click added this row
+        if let previous, new.contains(previous) { return previous }
+        return new.first
+    }
+
     /// The `FileEntry` selection a set of rows stands for, in row order.
     public static func urls(of rows: IndexSet, in entries: [FileEntry]) -> [URL] {
         if rows.count == entries.count { return entries.map(\.url) }  // ⌘A: no per-row work

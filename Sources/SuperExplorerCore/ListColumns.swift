@@ -72,7 +72,7 @@ public enum ListColumnID: String, CaseIterable, Codable, Sendable {
 
 /// Which columns a list shows, in which order and how wide. A pure value so the rules — the name stays first and visible, an
 /// unknown column in a settings file is dropped, a new column shows up at the end — are unit-tested.
-public struct ListColumnLayout: Equatable, Sendable {
+public struct ListColumnLayout: Sendable {
     /// Every column, in display order (hidden ones keep their place, so showing one again puts it back).
     public var order: [ListColumnID]
     public var hidden: Set<ListColumnID>
@@ -86,6 +86,12 @@ public struct ListColumnLayout: Equatable, Sendable {
     }
 
     public static let `default` = ListColumnLayout()
+
+    /// Two layouts are the same when they show the same columns in the same order at the same widths — a width nobody set and
+    /// the column's default width are the same width.
+    public static func == (a: ListColumnLayout, b: ListColumnLayout) -> Bool {
+        a.order == b.order && a.hidden == b.hidden && ListColumnID.allCases.allSatisfy { a.width(of: $0) == b.width(of: $0) }
+    }
 
     public func isVisible(_ column: ListColumnID) -> Bool { !hidden.contains(column) }
     public var visibleColumns: [ListColumnID] { order.filter(isVisible) }
@@ -116,6 +122,13 @@ public struct ListColumnLayout: Equatable, Sendable {
         normalize()
     }
 
+    /// May the user drag the column at table position `from` to position `to`? The table holds every column (hidden ones too)
+    /// followed by one blank filler: the name never moves and nothing goes in front of it or behind the filler.
+    public static func allowsMove(from: Int, to: Int, columnCount: Int) -> Bool {
+        let filler = columnCount - 1
+        return from > 0 && to > 0 && from < filler && to < filler
+    }
+
     /// The name first, every column exactly once, the name never hidden, no width below a column's minimum.
     public mutating func normalize() {
         var seen = Set<ListColumnID>()
@@ -128,6 +141,8 @@ public struct ListColumnLayout: Equatable, Sendable {
         for (column, width) in widths { widths[column] = max(column.minWidth, min(width, 4000)) }
     }
 }
+
+extension ListColumnLayout: Equatable {}
 
 extension ListColumnLayout: Codable {
     private enum CodingKeys: String, CodingKey { case order, hidden, widths }

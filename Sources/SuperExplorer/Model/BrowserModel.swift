@@ -39,6 +39,12 @@ final class BrowserModel {
         return entries
     }
 
+    /// How long the pane's folder took to list the last time, in ms (the test driver reports it).
+    func listingMilliseconds(_ id: PaneID) -> Double {
+        guard let pane = state.pane(id) else { return 0 }
+        return AppServices.shared.directories.listing(for: pane.path).lastListMilliseconds
+    }
+
     /// The entries the selection names that the pane currently shows, in display order.
     func selectedEntries(_ id: PaneID) -> [FileEntry] {
         guard let pane = state.pane(id) else { return [] }

@@ -223,3 +223,51 @@ struct SelectionAndDiffTests {
         #expect(ColumnFit.widest((0..<100_000).map { String(repeating: "x", count: $0 % 50) }, limit: 5).allSatisfy { $0.count == 49 })
     }
 }
+
+@Suite("Selection anchor and layout equality")
+struct AnchorTests {
+    @Test func theAnchorFollowsTheWayTheSelectionGrew() {
+        // a click selects one row: it is the anchor
+        #expect(RowSelection.anchor(after: [], new: [4], previous: nil, extending: false) == 4)
+        // ⇧-click / ⇧-arrow: the range grows from the old anchor
+        #expect(RowSelection.anchor(after: [4], new: [4, 5, 6], previous: 4, extending: true) == 4)
+        #expect(RowSelection.anchor(after: [4], new: [2, 3, 4], previous: 4, extending: true) == 4)
+        // ⌘-click adds one row: it becomes the anchor
+        #expect(RowSelection.anchor(after: [1, 2], new: [1, 2, 9], previous: 1, extending: false) == 9)
+        // a rectangle selected several rows at once: the old anchor stays when it is still selected, else the first row
+        #expect(RowSelection.anchor(after: [], new: [3, 4, 5], previous: nil, extending: false) == 3)
+        #expect(RowSelection.anchor(after: [4], new: [3, 4, 5], previous: 4, extending: false) == 4)
+        #expect(RowSelection.anchor(after: [7], new: [3, 4, 5], previous: 7, extending: false) == 3)
+        #expect(RowSelection.anchor(after: [1], new: [], previous: 1, extending: false) == nil)
+    }
+
+    @Test func aWidthNobodySetEqualsTheDefaultWidth() {
+        var explicit = ListColumnLayout.default
+        for column in ListColumnID.allCases { explicit.widths[column] = column.defaultWidth }
+        #expect(explicit == .default)
+        explicit.setWidth(250, of: .kind)
+        #expect(explicit != .default)
+    }
+
+    @Test func rowsOfUrlsFindsEachSelectedEntry() {
+        let list = (0..<50).map { FileEntry(url: URL(fileURLWithPath: "/t/f\($0)"), isDirectory: false) }
+        #expect(RowSelection.rows(of: [list[7].url, list[30].url], in: list) == [7, 30])
+        let many = Array(list[10..<30].map(\.url))
+        #expect(RowSelection.rows(of: many, in: list) == IndexSet(10..<30))
+        #expect(RowSelection.rows(of: [URL(fileURLWithPath: "/t/none")], in: list).isEmpty)
+        #expect(RowSelection.rows(of: [], in: list).isEmpty)
+    }
+}
+
+@Suite("Column drag rule")
+struct ColumnMoveTests {
+    @Test func theNameStaysFirstAndTheFillerLast() {
+        // 8 real columns + the filler = 9 table columns (indexes 0…8)
+        #expect(!ListColumnLayout.allowsMove(from: 0, to: 3, columnCount: 9), "the name cannot be dragged away")
+        #expect(!ListColumnLayout.allowsMove(from: 3, to: 0, columnCount: 9), "nothing goes in front of the name")
+        #expect(!ListColumnLayout.allowsMove(from: 8, to: 3, columnCount: 9), "the filler is not a column")
+        #expect(!ListColumnLayout.allowsMove(from: 3, to: 8, columnCount: 9), "nothing goes behind the filler")
+        #expect(ListColumnLayout.allowsMove(from: 3, to: 1, columnCount: 9))
+        #expect(ListColumnLayout.allowsMove(from: 1, to: 7, columnCount: 9))
+    }
+}

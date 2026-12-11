@@ -1,0 +1,100 @@
+import AppKit
+import SuperExplorerCore
+
+/// What the list adds to the test driver's `state` (`features.list`) so an e2e asserts on state, not only on pixels — and the two
+/// debug commands that exercise the scroll-state seam (registered only under `SE_E2E`).
+enum ListTestState {
+    private static var savedScroll: ListScrollState?
+    private static var lastRenameCommit: String?
+
+    private static var active: ListViewController? {
+        guard let model = AppServices.shared.windows.focused?.context.model else { return nil }
+        return ListViews.handle(for: model.activePane.id) as? ListViewController
+    }
+
+    static func snapshot() -> Any {
+        guard let list = active else { return ["active": false] }
+        let table = list.table
+        var tooltips: [String: String] = [:]
+        var dimmed: [String] = []
+        table.enumerateAvailableRowViews { rowView, row in
+            guard row < list.entries.count else { return }
+            for cellIndex in 0..<rowView.numberOfColumns {
+                if let cell = rowView.view(atColumn: cellIndex) as? NameCellView {
+                    if let tip = cell.nameToolTip { tooltips[list.entries[row].name] = tip }
+                    if cell.alphaValue < 1 { dimmed.append(list.entries[row].name) }
+                }
+            }
+        }
+        let scroll = list.scrollState
+        let model = list.context.model
+        let entries = model.paneEntries(list.context.paneID)
+        let indicator = table.sortDescriptors.first
+        return [
+            "active": true,
+            "rowCount": table.numberOfRows,
+            // what is on screen: rows `first…last` of `entryCount` (a cheap read for a 100,000-row folder: no names)
+            "entryCount": list.entries.count,
+            "visibleRange": visibleRange(of: list),
+            "columns": table.tableColumns.compactMap { column -> [String: Any]? in
+                guard let id = ListColumnID(rawValue: column.identifier.rawValue) else { return nil }
+                return ["id": id.rawValue, "title": id.title, "visible": !column.isHidden, "width": Double(column.width)]
+            },
+            "sortIndicator": ["key": indicator?.key ?? "", "ascending": indicator?.ascending ?? true],
+            "headerMenu": list.headerMenu().items.map { ["title": $0.title, "checked": $0.state == .on, "enabled": $0.isEnabled] },
+            "tooltips": tooltips,
+            "scroll": ["topEntry": scroll.topEntry?.lastPathComponent ?? "", "topOffset": Double(scroll.topOffset), "offsetY": Double(scroll.offsetY)],
+            "renaming": list.renameSession != nil,
+            "renameCommitted": lastRenameCommit ?? NSNull(),
+            "dimmed": dimmed.sorted(),
+            "updates": ["diffs": list.diffUpdates, "reloads": list.reloads],
+            "perf": ["listMs": list.context.model.listingMilliseconds(list.context.paneID), "processMs": entries.lastProcessMilliseconds, "entries": entries.entries.count],
+        ] as [String: Any]
+    }
+
+    private static func visibleRange(of list: ListViewController) -> [String: Int] {
+        let rows = list.table.rows(in: list.table.visibleRect)
+        return ["first": rows.length > 0 ? rows.location : -1, "last": rows.length > 0 ? rows.location + rows.length - 1 : -1]
+    }
+
+    static func registerDebugCommands(in app: AppRegistry) {
+        app.commands.add(
+            Command(
+                id: "list.debug.save-scroll", title: "Debug: remember scroll position",
+                run: { savedScroll = (ListViews.handle(for: $0.paneID))?.scrollState }))
+        app.commands.add(
+            Command(
+                id: "list.debug.restore-scroll", title: "Debug: restore scroll position",
+                run: { ctx in if let saved = savedScroll { ListViews.handle(for: ctx.paneID)?.scrollState = saved } }))
+        // a header drag cannot be made with synthetic events (AppKit follows the real mouse); this is the same table call
+        app.commands.add(
+            Command(
+                id: "list.debug.move-size-before-date", title: "Debug: move the Size column before Date Modified",
+                run: { ctx in
+                    guard let list = ListViews.handle(for: ctx.paneID) as? ListViewController else { return }
+                    let all = list.table.tableColumns.map(\.identifier.rawValue)
+                    if let from = all.firstIndex(of: "size"), let to = all.firstIndex(of: "date") { list.table.moveColumn(from, toColumn: to) }
+                }))
+        app.commands.add(
+            Command(
+                id: "list.debug.begin-rename", title: "Debug: rename the selected entry in place",
+                run: { ctx in
+                    lastRenameCommit = nil
+                    if let entry = ctx.selection.first { ListViews.handle(for: ctx.paneID)?.beginRename(entry.url) { lastRenameCommit = $0 } }
+                }))
+        app.commands.add(
+            Command(
+                id: "list.debug.dim-selection", title: "Debug: dim the selected entries (a row-style hook)",
+                run: { ctx in
+                    let urls = Set(ctx.selection.map(\.url))
+                    ListViewHooks.shared.rowStyles.remove(id: "debug.dim")
+                    ListViewHooks.shared.rowStyles.add(
+                        ListRowStyleContribution(id: "debug.dim", style: { urls.contains($0.url) ? ListRowStyle(dimmed: true) : nil }))
+                    ListViewHooks.shared.invalidateRowStyles()
+                }))
+        app.commands.add(
+            Command(
+                id: "list.debug.reveal-last", title: "Debug: reveal the last entry",
+                run: { ctx in if let last = ctx.model.paneEntries(ctx.paneID).entries.last { ListViews.handle(for: ctx.paneID)?.reveal(last.url) } }))
+    }
+}

@@ -7,6 +7,11 @@ final class NameCellView: NSTableCellView {
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
 
+    /// The name's text field (F1's rename puts it into edit mode through `ListViewHandle.beginRename`).
+    var nameField: NSTextField { label }
+    /// The tooltip the name currently carries: the full name while it is cut off, else none.
+    var nameToolTip: String? { label.toolTip }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -33,15 +38,25 @@ final class NameCellView: NSTableCellView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(with entry: FileEntry, icon: NSImage) {
+    func configure(with entry: FileEntry, icon: NSImage, style: ListRowStyle = ListRowStyle()) {
         label.stringValue = entry.name
         iconView.image = icon
         setAccessibilityLabel(entry.name)
         label.toolTip = nil
+        alphaValue = style.dimmed ? ListRowStyle.dimmedAlpha : 1
+        needsLayout = true
+    }
+
+    /// A name that does not fit shows its full text in a tooltip (Q2.7) — set once the label has its final width, so a column
+    /// dragged wider takes the tooltip away and one dragged narrower brings it back.
+    override func layout() {
+        super.layout()
+        let tip = CellTips.truncatedText(of: label)
+        if label.toolTip != tip { label.toolTip = tip }
     }
 }
 
-/// Date / Kind / Size columns: one line of secondary text (system secondary label colour).
+/// Date / Kind / Size / Tags columns: one line of secondary text (system secondary label colour).
 final class TextCellView: NSTableCellView {
     private let label = NSTextField(labelWithString: "")
 
@@ -62,9 +77,28 @@ final class TextCellView: NSTableCellView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(text: String, alignment: NSTextAlignment) {
+    func configure(text: String, alignment: NSTextAlignment, style: ListRowStyle = ListRowStyle()) {
         label.stringValue = text
         label.alignment = alignment
+        label.toolTip = nil
         setAccessibilityLabel(text)
+        alphaValue = style.dimmed ? ListRowStyle.dimmedAlpha : 1
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let tip = CellTips.truncatedText(of: label)
+        if label.toolTip != tip { label.toolTip = tip }
+    }
+}
+
+enum CellTips {
+    /// The label's text when it is wider than the label (it is being cut off), else `nil`.
+    static func truncatedText(of label: NSTextField) -> String? {
+        let text = label.stringValue
+        guard !text.isEmpty, label.bounds.width > 0 else { return nil }
+        let needed = label.attributedStringValue.size().width
+        return needed > label.bounds.width + 0.5 ? text : nil
     }
 }
