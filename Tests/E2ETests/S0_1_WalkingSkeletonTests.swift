@@ -56,7 +56,7 @@ struct S0_1_WalkingSkeletonTests {
             #expect(els.with(identifier: "toolbar.go.forward")?.enabled == false)
             #expect(els.with(identifier: "toolbar.go.enclosing")?.enabled == true)
             let switchLabels = els.filter { $0.role == "AXRadioButton" }.map(\.label)
-            #expect(switchLabels == ["Icons", "List", "Columns"])
+            #expect(switchLabels == ["Icons", "List", "Columns", "Gallery"])
             #expect(els.first { $0.role == "AXRadioButton" && $0.label == "List" }?.value == "1", "List is the selected view")
 
             // sidebar: Favorites with the fixture home as Home, in order
