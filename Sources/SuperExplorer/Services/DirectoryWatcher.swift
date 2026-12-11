@@ -28,6 +28,8 @@ final class DirectoryWatcher {
         let stream: FSEventStreamRef
         let box: Unmanaged<Box>
         var handlers: [UUID: @MainActor () -> Void] = [:]
+        /// `FSEventStreamStart` was called (a stream that never started must not be stopped).
+        var started = false
         init(stream: FSEventStreamRef, box: Unmanaged<Box>) {
             self.stream = stream
             self.box = box
@@ -87,10 +89,10 @@ final class DirectoryWatcher {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(delay))
                 // the watch may have ended (and its stream been released) while it waited
-                if let self, let current = self.watches[key], current === watch { FSEventStreamStart(stream) }
+                if let self, let current = self.watches[key], current === watch { watch.started = FSEventStreamStart(stream) }
             }
         } else {
-            FSEventStreamStart(stream)
+            watch.started = FSEventStreamStart(stream)
         }
         return Token(key: key, id: id, owner: self)
     }
@@ -104,11 +106,15 @@ final class DirectoryWatcher {
         guard let watch = watches[key] else { return }
         watch.handlers[id] = nil
         guard watch.handlers.isEmpty else { return }
-        FSEventStreamStop(watch.stream)
+        watches[key] = nil
+        if watch.started { FSEventStreamStop(watch.stream) }
         FSEventStreamInvalidate(watch.stream)
         FSEventStreamRelease(watch.stream)
-        watch.box.release()
-        watches[key] = nil
+        // The callback runs on `queue` and may be in the middle of a batch right now: it reads the box. The queue is serial,
+        // so releasing the box ON it happens strictly after any callback that is still running (releasing it here, on the
+        // main thread, was a use-after-free waiting for a busy folder).
+        let box = watch.box
+        queue.async { box.release() }
     }
 }
 

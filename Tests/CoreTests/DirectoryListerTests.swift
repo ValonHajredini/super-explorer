@@ -91,3 +91,25 @@ struct DirectoryListerTests {
         #expect(DirectoryLister.modificationStamp(of: URL(fileURLWithPath: "/private/tmp/se-nope-\(UUID().uuidString)")) == nil)
     }
 }
+
+@Suite("Directory listing through a symlink")
+struct DirectoryListerSymlinkTests {
+    @Test func entriesAreNamedUnderTheFolderThatWasAskedFor() throws {
+        // /tmp is a symlink to /private/tmp: Foundation lists it with resolved URLs
+        let name = "se-core-\(UUID().uuidString.prefix(8))"
+        let real = URL(fileURLWithPath: "/private/tmp/\(name)", isDirectory: true)
+        try FileManager.default.createDirectory(at: real.appendingPathComponent("Sub"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: real.appendingPathComponent("a.txt"))
+        defer { try? FileManager.default.removeItem(at: real) }
+
+        let asked = PathUtil.url("/tmp/\(name)")
+        let entries = try DirectoryLister.listSync(asked)
+        #expect(Set(entries.map(\.url.path)) == ["/tmp/\(name)/Sub", "/tmp/\(name)/a.txt"])
+        #expect(entries.allSatisfy { $0.url.parentFolder == asked }, "every entry sits in the folder the pane names")
+        #expect(entries.first { $0.name == "Sub" }?.isDirectory == true)
+
+        // and the plain case is untouched
+        let direct = try DirectoryLister.listSync(PathUtil.url(real.path))
+        #expect(Set(direct.map(\.url.path)) == ["/private/tmp/\(name)/Sub", "/private/tmp/\(name)/a.txt"])
+    }
+}

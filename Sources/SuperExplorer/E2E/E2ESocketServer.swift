@@ -17,29 +17,63 @@ nonisolated final class E2ESocketServer: Sendable {
         self.handler = handler
     }
 
-    /// Bind, listen and start accepting on a background thread. Returns false when the socket cannot be created.
-    func start() -> Bool {
-        unlink(path)
+    /// Why `start()` refused (for the app's log).
+    enum StartError: Error, CustomStringConvertible {
+        case notPrivate(String)
+        case inTheWay(String)
+        case system(String)
+        var description: String {
+            switch self {
+            case .notPrivate(let dir): return "the socket's folder \(dir) must belong to this user and be closed to everyone else (mode 0700)"
+            case .inTheWay(let path): return "\(path) exists and is not a socket"
+            case .system(let call): return "\(call) failed: \(String(cString: strerror(errno)))"
+            }
+        }
+    }
+
+    /// Bind, listen and start accepting on a background thread.
+    ///
+    /// Whoever can connect can click, type and read file names in this app, so the socket is private twice over: its
+    /// folder must be ours alone (0700 — E2EKit makes one per run), the socket itself is 0600, and a connection from
+    /// another user is dropped. Nothing that is not a socket is ever unlinked.
+    func start() throws {
+        let directory = (path as NSString).deletingLastPathComponent
+        var info = stat()
+        guard lstat(directory, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == geteuid(), info.st_mode & 0o077 == 0
+        else { throw StartError.notPrivate(directory) }
+        if lstat(path, &info) == 0 {
+            guard (info.st_mode & S_IFMT) == S_IFSOCK else { throw StartError.inTheWay(path) }
+            unlink(path)  // a stale socket of ours
+        }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return false }
+        guard fd >= 0 else { throw StartError.system("socket") }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8CString)
-        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { close(fd); return false }
+        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else {
+            close(fd)
+            throw StartError.system("the socket path is too long (\(bytes.count) bytes) —")
+        }
         withUnsafeMutableBytes(of: &address.sun_path) { buffer in
             for (i, b) in bytes.enumerated() { buffer[i] = UInt8(bitPattern: b) }
         }
+        let previousMask = umask(0o177)  // the socket is born 0600: there is no moment it is open to others
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard bound == 0, listen(fd, 8) == 0 else { close(fd); return false }
+        umask(previousMask)
+        guard bound == 0 else { close(fd); throw StartError.system("bind") }
+        guard chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
+            close(fd)
+            unlink(path)
+            throw StartError.system("listen")
+        }
         listenFD.withLock { $0 = fd }
         let thread = Thread { [self] in acceptLoop(fd) }
         thread.name = "e2e-accept"
         thread.start()
-        return true
     }
 
     func stop() {
@@ -56,7 +90,17 @@ nonisolated final class E2ESocketServer: Sendable {
     private func acceptLoop(_ fd: Int32) {
         while !stopped.withLock({ $0 }) {
             let client = accept(fd, nil, nil)
-            if client < 0 { return }
+            if client < 0 {
+                if errno == EINTR || errno == ECONNABORTED { continue }
+                return
+            }
+            // only this user's processes may drive the app
+            var uid: uid_t = 0
+            var gid: gid_t = 0
+            guard getpeereid(client, &uid, &gid) == 0, uid == geteuid() else {
+                close(client)
+                continue
+            }
             var one: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
             let thread = Thread { [self] in serve(client) }

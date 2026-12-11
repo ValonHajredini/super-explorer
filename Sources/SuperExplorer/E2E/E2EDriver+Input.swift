@@ -284,7 +284,11 @@ extension E2EDriver {
             responder = r.nextResponder
         }
         if window.responds(to: action) { return true }
-        if let controller = window.windowController, controller.responds(to: action) { return true }
+        if let controller = window.windowController, controller.responds(to: action) {
+            // the window controller answers the Edit actions for the file panes and says itself whether one applies
+            if let validating = controller as? NSMenuItemValidation { return validating.validateMenuItem(item) }
+            return true
+        }
         return false
     }
 

@@ -21,7 +21,7 @@ public final class SlotLock: @unchecked Sendable {
         while true {
             for slot in 0..<slotCount {
                 let path = "/private/tmp/se-e2e-slot-\(slot).lock"
-                let fd = open(path, O_CREAT | O_RDWR, 0o666)
+                let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o666)
                 guard fd >= 0 else { continue }
                 if flock(fd, LOCK_EX | LOCK_NB) == 0 { return SlotLock(fd: fd, slot: slot) }
                 close(fd)

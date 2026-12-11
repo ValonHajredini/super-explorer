@@ -73,7 +73,7 @@ extension E2EDriver {
                 "opened": services.opener.recorded,
                 "watchedFolders": services.directories.watchedFolderCount,
                 "cachedListings": services.directories.cachedListingCount,
-                "featureClasses": FeatureLoader.discover().map { NSStringFromClass($0) },
+                "featureClasses": FeatureLoader.loadedFeatureNames,
                 "commands": services.registry.commands.items.map(\.id),
                 "trace": E2ETrace.lines,
                 // windows that are not browser windows (Settings…), by title

@@ -45,13 +45,20 @@ public enum DirectoryLister {
     public static func listSync(_ url: URL) throws -> [FileEntry] {
         let urls = try FileManager.default.contentsOfDirectory(
             at: url, includingPropertiesForKeys: resourceKeys, options: [])
-        return urls.compactMap { entry(for: $0) }
+        let folder = url.fileNormalized
+        return urls.compactMap { entry(for: $0, listedIn: folder) }
     }
 
     /// Build the entry for one URL (`nil` when it cannot even be read — it vanished between listing and reading).
-    public static func entry(for url: URL) -> FileEntry? {
+    ///
+    /// `folder` is the folder that was ASKED for. Foundation answers with resolved paths when the folder was reached through
+    /// a symlink (`/tmp/x` lists as `/private/tmp/x/…`, `~/Projects` → `/Volumes/Work/Projects/…`), and then nothing agrees any
+    /// more: the pane is at one path, its rows, its selection and its `entry:` identifiers at another. So an entry's URL is
+    /// always `<the folder as asked>/<name>` — `entry.url.parentFolder` IS the pane's path.
+    public static func entry(for url: URL, listedIn folder: URL? = nil) -> FileEntry? {
         guard let v = try? url.resourceValues(forKeys: Set(resourceKeys)) else { return nil }
         let name = v.name ?? url.lastPathComponent
+        let entryURL = folder.map { $0.appendingPathComponent(url.lastPathComponent, isDirectory: false).fileNormalized } ?? url.fileNormalized
         let isSymlink = v.isSymbolicLink ?? false
         var isDir = v.isDirectory ?? false
         if isSymlink && !isDir {
@@ -75,7 +82,7 @@ public enum DirectoryLister {
             kind = Kinds.kind(forName: name, isDirectory: false)
         }
         return FileEntry(
-            url: url.fileNormalized, name: name, isDirectory: isFolder, isPackage: isPackage, isSymlink: isSymlink,
+            url: entryURL, name: name, isDirectory: isFolder, isPackage: isPackage, isSymlink: isSymlink,
             isHidden: hidden, size: size, modified: v.contentModificationDate, created: v.creationDate,
             kind: kind, contentTypeIdentifier: v.contentType?.identifier)
     }

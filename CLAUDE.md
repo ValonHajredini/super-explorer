@@ -132,7 +132,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_E2E=1` | test mode: the driver starts, the app is an `.accessory` (no Dock icon, no focus stealing), reports itself active, accessibility is switched on, and **no window state is saved or restored** (a test starts from `SE_START_PATH`) |
 | `SE_RESTORE=1` | **only with `SE_E2E=1`**: window restoration and frame autosave stay on (a relaunch test; the app is then a regular one, still never activated). A normal launch always restores |
 | `SE_WATCH_START_DELAY_MS` | **only with `SE_E2E=1`**: a newly watched folder's FSEvents stream starts this many ms late, so a test can make the "blind until live" gap deterministic |
-| `SE_E2E_SOCKET` | path of the Unix socket the driver listens on (E2EKit makes `/private/tmp/se-e2e-run-<id>.sock`) |
+| `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
@@ -195,6 +195,9 @@ final class ItemCountFeature: Feature {                       // subclass of `Fe
 
 `FeatureLoader` (`App/Feature.swift`) lists the classes of the app's own executable and keeps the `Feature`
 subclasses, sorted by name, so registration order is deterministic (`state.app.featureClasses` shows them).
+It costs about 1 ms at launch (measured: 44 classes, 6 features) and asks the runtime for the image by the name the runtime
+itself uses (`class_getImageName(Feature.self)`) — not `Bundle.main.executablePath`, which differs when the app is started
+through a symlink (`swift run`, `.build/debug/…`) and then found no feature at all.
 Every contribution has a **unique `id`** (`ContributionList.add` asserts in debug builds and ignores the second one in
 release — two features picking the same id is a bug; prefix ids with your feature: `launcher.bar`, `search.scope`) and an `order` (lower first; ties keep registration order).
 
@@ -215,6 +218,20 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `settingsPanes` | `SettingsPaneContribution { id, order, title, symbol, view: () -> AnyView }` | one tab of the Settings window (App menu ▸ Settings…, ⌘,); with none registered the window says there is nothing to set up. A feature with preferences adds its own tab |
 | `overlays` | `{ id, order, make: (WindowContext) -> NSViewController }` | sheets / modals / Quick Look over the window; each manages its own visibility |
 | `testState` | `{ id, order, provide: () -> Any }` | what the feature adds to the driver's `state` answer under `features.<id>` (JSON-compatible values only). Give every feature with visible state one, so its e2e asserts on state, not only on pixels |
+
+**Edit ▸ Cut / Copy / Paste for files are commands too.** Those menu lines are responder-chain actions (`cut:` `copy:`
+`paste:`): a text field that is being edited answers them natively. When a file view has the keyboard, nothing in the
+chain does, and the action reaches the window controller (`Shell/BrowserWindowController+EditCommands.swift`), which runs
+the command `edit.cut` / `edit.copy` / `edit.paste`. So the clipboard feature registers those three ids **without `menu:`
+and without `keys`** (the Edit menu already has the lines and ⌘X ⌘C ⌘V) and they work in the list, the icon grid and the
+columns alike — no view implements `copy:`. A line is dimmed while its command is missing or its `when` says no.
+
+```swift
+app.commands.add(Command(id: "edit.copy", title: "Copy", when: { !$0.selection.isEmpty }, run: { Clipboard.copy($0.selection) }))
+```
+
+The **KeyRouter only routes keys of a browser window that has no sheet** (and never during a modal session or while a
+text field is edited): Return in an alert, a sheet, Settings or an open panel belongs to that window, not to "Open".
 
 `KeyChord("cmd+shift+.")` parses the spec the menus and the driver share (`cmd`/`command`, `shift`, `opt`/`alt`,
 `ctrl`; keys: a character, or `up down left right return enter escape tab space delete`).
@@ -251,7 +268,11 @@ modelled (S1+) but have no UI yet. Selection is a list of normalised file URLs (
   `showHidden`, **Finder-sorted** by `pane.sort`), `loadState` (`.loading / .loaded / .message(text, code)`). A list view
   reads `entries` and pushes the user's selection back with `setSelection` (NSTableView's
   `selectionIndexesForProposedSelection` does it synchronously, so the model is never a tick behind).
-  Selected paths that vanish from disk are pruned; a hidden file stays selected while it still exists.
+  **The selection never names a row the pane does not show:** selected paths that vanish from disk are pruned by the next
+  fresh listing, and an entry the pane stops showing (hidden files turned off, an `entryFilters` filter) leaves the selection
+  at once. A selected path the listing does not have *yet* (`navigate(select:)`, Up, a file just created) is kept until a
+  fresh listing decides. `PaneEntries.display(raw, for: pane)` is the same hidden → filters → sort pipeline for a view that
+  lists other folders than the pane's own (parent columns).
 - **Sorting** (`FinderOrder.sorted(_, by: SortSpec, foldersFirst: false)`): `localizedStandardCompare`, so
   "file2" < "file10", case/diacritics-insensitive, **folders mixed with files** (Finder's default; Hap's too).
   Packages sort with the files. A size `nil` (a folder) sorts first ascending.
@@ -264,6 +285,13 @@ modelled (S1+) but have no UI yet. Selection is a list of normalised file URLs (
 
 `AppServices.shared.directories` (`DirectoryStore`) hands out one **`DirectoryListing`** per folder (LRU of 40;
 stale-while-revalidate: a revisited folder shows its old entries at once and re-lists in the background).
+After a file operation `directories.refresh(folder)` lists a shown / cached folder again at once (FSEvents would say so
+~150 ms later anyway); `directories.cached(folder)` is the listing if there is one, never a new one.
+**An entry's URL is always `<the folder as the pane names it>/<name>`** (`entry.url.parentFolder == pane.path`): Foundation
+lists a folder reached through a symlink with resolved paths (`/tmp/x` → `/private/tmp/x/…`, a linked `~/Projects`), and
+then a pane's rows, selection and `entry:` identifiers named another path than the pane — `DirectoryLister` puts the
+asked-for folder back, and listings are cached by that path (two panes at `/tmp/x` and `/private/tmp/x` have a listing
+each and share ONE FSEvents stream, which goes by real path).
 A pane subscribes (`listing.subscribe { … }` → cancel on unbind); the **ref-counted FSEvents watcher**
 (`DirectoryWatcher`, per-folder stream, 150 ms latency, file-level events, events filtered to the folder's direct
 children, `WatchRoot`) runs while someone is subscribed, so an external create / rename / delete shows within ~0.5 s
@@ -383,7 +411,12 @@ their `clickCount` says, so the driver waits that interval between separate clic
 a plain click on a row inside a multi-selection collapses the selection only after that interval (the driver waits it out);
 shifted letters need an upper-case `charactersIgnoringModifiers` (else ⇧⌘H is ⌘H = Hide); the SwiftUI accessibility tree
 only exists after `AXEnhancedUserInterface` is set (the app does it under `SE_E2E`); a menu item with no target (Hide Sidebar, Select All) is validated by the driver against the focused window's responder chain, because an e2e app has no key window; a process that dies takes its app with it
-(`SE_E2E_PARENT_PID`).
+(`SE_E2E_PARENT_PID`; the kernel tells the app, so it also goes while its main thread is busy).
+
+**The driver is private.** It starts only under `SE_E2E=1` (pinned by `E2EGateTests`), listens on a socket of mode `0600`
+inside a `0700` folder E2EKit makes per run (`/private/tmp/se-e2e-run-<id>/`), refuses a folder anyone else can enter,
+never unlinks anything that is not a socket, and drops a connection from another user (`getpeereid`). No command of the
+driver or of E2EKit goes through a shell (`Process` with an argument array only).
 
 ### Writing an e2e test (Swift Testing, `Tests/E2ETests/<StoryId>*.swift`, depends on `E2EKit` only)
 
@@ -413,7 +446,10 @@ struct WalkingSkeletonTests {
 `SuperExplorerApp` (an actor): `withApp` / `launch(startPath:home:userData:appearance:env:)`, `state()`, `elements()`,
 `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `key`, `type`, `menu`, `command`, `screenshot`,
 `waitUntil(timeout:_:_:)` (polls `state`, the timeout message carries the last pane), `waitForElement`, `waitForText`,
-`quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there). Helpers on the `[UIElement]` list:
+`quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
+it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
+answer within 60 s (its main thread is stuck — usually a modal menu or alert the test opened) fails with that reason
+instead of hanging the suite. Helpers on the `[UIElement]` list:
 `with(identifier:)`, `text(identifier:)`, `subtree(of:)`, `cells(ofRow:)`, `identifiers(withPrefix:)`.
 `Fixture.make([relative path: .folder / "text" / .data / .sized(bytes)])`, `Fixture.makeHome()`; `fx.path("Beta/b.md")`;
 `fx.write / mkdir / remove / rename` act on the disk while the app runs (live-update tests); `fx.delete()` removes the fixture —

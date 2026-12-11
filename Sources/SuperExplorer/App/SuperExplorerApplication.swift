@@ -12,7 +12,9 @@ final class SuperExplorerApplication: NSApplication {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, KeyRouter.handle(event, window: keyWindow ?? mainWindow ?? event.window) { return }
+        // the KEY window decides: with an alert, Settings or a panel in front, the browser window's shortcuts stay out of it
+        // (a modal session has no browser key window either)
+        if event.type == .keyDown, modalWindow == nil, KeyRouter.handle(event, window: keyWindow ?? event.window) { return }
         super.sendEvent(event)
     }
 }

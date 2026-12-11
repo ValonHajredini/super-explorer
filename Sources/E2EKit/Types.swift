@@ -7,6 +7,7 @@ public enum E2EError: Error, CustomStringConvertible {
     case launchFailed(String)
     case timeout(String)
     case notFound(String)
+    case appDied(String)
 
     public var description: String {
         switch self {
@@ -15,6 +16,7 @@ public enum E2EError: Error, CustomStringConvertible {
         case .launchFailed(let why): return "the app did not start: \(why)"
         case .timeout(let what): return "timed out waiting for \(what)"
         case .notFound(let what): return "not found: \(what)"
+        case .appDied(let why): return "the app died during the test: \(why)"
         }
     }
 }

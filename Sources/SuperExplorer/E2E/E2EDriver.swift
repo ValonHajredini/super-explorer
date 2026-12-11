@@ -11,6 +11,7 @@ import Foundation
 final class E2EDriver {
     private let socketPath: String
     private var server: E2ESocketServer?
+    private var parentWatch: DispatchSourceProcess?
 
     init(socketPath: String) { self.socketPath = socketPath }
 
@@ -18,25 +19,39 @@ final class E2EDriver {
         let server = E2ESocketServer(path: socketPath) { [self] line in
             await handle(line)
         }
-        if !server.start() { FileHandle.standardError.write(Data("e2e: cannot listen on \(socketPath)\n".utf8)) }
-        self.server = server
+        do {
+            try server.start()
+            self.server = server
+        } catch {
+            // an e2e app nobody can drive is of no use to its test and would only linger: say why and leave
+            FileHandle.standardError.write(Data("e2e: the test driver cannot listen on \(socketPath): \(error)\n".utf8))
+            exit(2)
+        }
     }
 
-    func stop() { server?.stop() }
+    func stop() {
+        server?.stop()
+        parentWatch?.cancel()
+        parentWatch = nil
+    }
 
     /// A test process that dies (a crash, a ^C) cannot quit its app. `E2EKit` passes its own PID as `SE_E2E_PARENT_PID`;
     /// the app watches it and exits when it is gone, so a crashed suite never leaves apps running on the machine.
+    /// The kernel tells us (a process source on a background queue), so this works at once and also while the main
+    /// thread is busy — inside a modal context menu, a sheet's run loop or a long layout.
     func watchParent() {
         guard let raw = ProcessInfo.processInfo.environment["SE_E2E_PARENT_PID"], let parent = pid_t(raw), parent > 1 else { return }
-        Task { @MainActor in
-            while true {
-                try? await Task.sleep(for: .seconds(1))
-                if kill(parent, 0) != 0, errno == ESRCH {
-                    server?.stop()
-                    exit(0)
-                }
-            }
+        let socketPath = self.socketPath
+        let leave: @Sendable () -> Void = {
+            unlink(socketPath)
+            exit(0)
         }
+        let source = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global(qos: .utility))
+        source.setEventHandler(handler: leave)
+        source.resume()
+        parentWatch = source
+        // it may have gone before the source existed (no event comes for that)
+        if kill(parent, 0) != 0, errno == ESRCH { leave() }
     }
 
     struct DriverError: Error, CustomStringConvertible {

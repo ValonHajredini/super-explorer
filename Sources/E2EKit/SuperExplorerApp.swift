@@ -23,7 +23,10 @@ public actor SuperExplorerApp {
             await app.quit()
             return result
         } catch {
+            // an app that died under the test explains more than "the connection closed": say so, with its last words
+            let crash = await app.crashReport()
             await app.quit()
+            if let crash { throw E2EError.appDied("\(error)\n\(crash)") }
             throw error
         }
     }
@@ -54,9 +57,15 @@ public actor SuperExplorerApp {
                 created.append(url)
                 userDataPath = url.path
             }
+            // The driver's socket and the app's log live in a folder only this user can enter (0700, made here — `mkdir`
+            // fails if the name is taken, so nobody can have put a link in its place): whoever reaches the socket can
+            // drive the app. The app refuses to listen anywhere less private.
             let runID = String(UUID().uuidString.lowercased().prefix(8))
-            let socketPath = "/private/tmp/se-e2e-run-\(runID).sock"
-            let logPath = "/private/tmp/se-e2e-run-\(runID).log"
+            let runDirectory = "/private/tmp/se-e2e-run-\(runID)"
+            guard mkdir(runDirectory, 0o700) == 0 else { throw E2EError.launchFailed("cannot create \(runDirectory): \(String(cString: strerror(errno)))") }
+            created.append(URL(fileURLWithPath: runDirectory, isDirectory: true))
+            let socketPath = runDirectory + "/driver.sock"
+            let logPath = runDirectory + "/app.log"
 
             var environment = ProcessInfo.processInfo.environment
             // nothing of the developer's environment may steer the app under test
@@ -71,7 +80,7 @@ public actor SuperExplorerApp {
             environment["SE_E2E_PARENT_PID"] = String(getpid())
             for (k, v) in env { environment[k] = v }
 
-            FileManager.default.createFile(atPath: logPath, contents: nil)
+            FileManager.default.createFile(atPath: logPath, contents: nil, attributes: [.posixPermissions: 0o600])
             let log = try FileHandle(forWritingTo: URL(fileURLWithPath: logPath))
             let process = Process()
             process.executableURL = URL(fileURLWithPath: binary)
@@ -109,10 +118,11 @@ public actor SuperExplorerApp {
     // MARK: state
 
     public nonisolated let pid: Int32
+    /// Where this app's test driver listens: `<private 0700 folder>/driver.sock` (its log is `app.log` next to it).
+    public nonisolated let socketPath: String
     private let process: Process
     private let client: SocketClient
     private let slot: SlotLock
-    private let socketPath: String
     private let logPath: String
     private let createdPaths: [URL]
     private var quitDone = false
@@ -146,6 +156,13 @@ public actor SuperExplorerApp {
             try await Task.sleep(for: .milliseconds(50))
         }
         throw E2EError.timeout("the app's test driver (30 s)")
+    }
+
+    /// `nil` while the app runs; else how it ended and the tail of its log (read BEFORE `quit()` removes the log).
+    func crashReport() -> String? {
+        guard !quitDone, !process.isRunning else { return nil }
+        let how = process.terminationReason == .uncaughtSignal ? "signal \(process.terminationStatus)" : "exit status \(process.terminationStatus)"
+        return "the app is no longer running (\(how)).\n--- app log ---\n\(logTail())"
     }
 
     /// The last lines the app wrote to stdout / stderr (crash reasons end up here).

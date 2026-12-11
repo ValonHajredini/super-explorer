@@ -8,13 +8,18 @@ final class SocketClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "e2e.socket-client")
     private var fd: Int32 = -1
     private var buffer = Data()
+    /// How long one request may take. The slowest ones (a click that waits 3 s for its element, typing a long text) stay far below.
+    static let answerTimeoutSeconds = 60
 
     enum ClientError: Error, CustomStringConvertible {
         case cannotConnect(String)
         case closed
         case driver(String)
+        case noAnswer(Int)
         var description: String {
             switch self {
+            case .noAnswer(let seconds):
+                return "the app did not answer its test driver within \(seconds) s — its main thread is busy (is a context menu, an alert or another modal thing open?)"
             case .cannotConnect(let path): return "cannot connect to the app's test driver at \(path)"
             case .closed: return "the app closed the test-driver connection (did it crash? see its log)"
             case .driver(let message): return "driver error: \(message)"
@@ -42,6 +47,10 @@ final class SocketClient: @unchecked Sendable {
         }
         var one: Int32 = 1
         setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        // an app whose main thread is stuck (a modal menu or alert the test opened, a hang) never answers: fail the test
+        // with a reason instead of hanging the whole suite
+        var patience = timeval(tv_sec: Self.answerTimeoutSeconds, tv_usec: 0)
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
         queue.sync { fd = s }
     }
 
@@ -96,6 +105,14 @@ final class SocketClient: @unchecked Sendable {
                 return line
             }
             let n = read(fd, &chunk, chunk.count)
+            if n < 0, errno == EINTR { continue }
+            if n < 0, errno == EAGAIN || errno == EWOULDBLOCK {
+                // the answer to this request may still come and would be read as the answer to the next one: give the
+                // connection up
+                Darwin.close(fd)
+                fd = -1
+                throw ClientError.noAnswer(Self.answerTimeoutSeconds)
+            }
             if n <= 0 { throw ClientError.closed }
             buffer.append(chunk, count: n)
         }

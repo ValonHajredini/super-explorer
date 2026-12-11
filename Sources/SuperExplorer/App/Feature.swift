@@ -14,8 +14,12 @@ enum FeatureLoader {
     /// Uses `objc_copyClassNamesForImage` (names of the classes in ONE image) rather than `objc_copyClassList`: the full
     /// list contains system root classes (`JSExport`…) that crash when merely retained, and walking thousands of AppKit /
     /// WebKit classes is wasted work for features that all live in this executable.
+    ///
+    /// The image is asked for by the name the RUNTIME knows it under (`class_getImageName` of a class that lives in it), not
+    /// by `Bundle.main.executablePath`: the two differ as soon as the app is started through a symlink (`swift run`,
+    /// `.build/debug/…`, a linked `.app`), and then the lookup found no class at all — an app with no features.
     static func discover() -> [Feature.Type] {
-        guard let image = Bundle.main.executablePath else { return [] }
+        guard let image = class_getImageName(Feature.self) else { return [] }
         var count: UInt32 = 0
         guard let names = objc_copyClassNamesForImage(image, &count) else { return [] }
         defer { free(UnsafeMutableRawPointer(mutating: names)) }
@@ -34,11 +38,15 @@ enum FeatureLoader {
         return found.sorted { NSStringFromClass($0) < NSStringFromClass($1) }
     }
 
-    /// Register every feature. Returns the class names, in order (the test driver reports them).
+    /// The class names of the features `loadAll` registered, in registration order (the test driver reports them).
+    private(set) static var loadedFeatureNames: [String] = []
+
+    /// Register every feature. Returns the class names, in order.
     @discardableResult
     static func loadAll(into registry: AppRegistry) -> [String] {
         let features = discover()
         for feature in features { feature.register(in: registry) }
-        return features.map { NSStringFromClass($0) }
+        loadedFeatureNames = features.map { NSStringFromClass($0) }
+        return loadedFeatureNames
     }
 }

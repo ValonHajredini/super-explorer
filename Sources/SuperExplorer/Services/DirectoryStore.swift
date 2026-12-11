@@ -126,7 +126,11 @@ final class DirectoryListing {
     }
 }
 
-/// All listings, by real path. A small LRU keeps recently visited folders for instant Back.
+/// All listings, by the path the pane names (normalised, NOT symlink-resolved: a pane at `/tmp/x` and one at
+/// `/private/tmp/x` each get entries whose URLs start with their own path — keyed by real path the second pane got the
+/// first one's URLs, so its selection and its `entry:` identifiers named a different path than its folder. They still
+/// share ONE FSEvents stream: the watcher is the one that goes by real path). A small LRU keeps recently visited folders
+/// for instant Back.
 final class DirectoryStore {
     let watcher: DirectoryWatcher
 
@@ -138,21 +142,29 @@ final class DirectoryStore {
     private let capacity = 40
 
     func listing(for url: URL) -> DirectoryListing {
-        let key = url.realPath
+        let folder = url.fileNormalized
+        let key = folder.path
         if let l = listings[key] {
             l.lastUsed = Date()
             return l
         }
         if listings.count >= capacity {
             // evict the least recently used listing nobody is looking at
-            if let victim = listings.values.filter({ $0.subscriberCount == 0 }).min(by: { $0.lastUsed < $1.lastUsed }) {
-                listings[victim.url.realPath] = nil
+            if let victim = listings.filter({ $0.value.subscriberCount == 0 }).min(by: { $0.value.lastUsed < $1.value.lastUsed }) {
+                listings[victim.key] = nil
             }
         }
-        let l = DirectoryListing(url: url, watcher: watcher)
+        let l = DirectoryListing(url: folder, watcher: watcher)
         listings[key] = l
         return l
     }
+
+    /// The listing of `url` if the folder was visited recently — never creates one (file operations use it to refresh
+    /// a folder somebody may be showing: `directories.cached(url)?.refresh()`).
+    func cached(_ url: URL) -> DirectoryListing? { listings[url.fileNormalized.path] }
+
+    /// List `url` again if somebody shows it or it is cached (after a file operation; FSEvents would also say so ~150 ms later).
+    func refresh(_ url: URL) { cached(url)?.refresh() }
 
     var watchedFolderCount: Int { watcher.watchedFolderCount }
     var cachedListingCount: Int { listings.count }
