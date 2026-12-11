@@ -84,6 +84,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         collectionView.onRangeClick = { [weak self] hit in self?.selectRange(to: hit.item) }
         collectionView.onPressed = { [weak self] hit, flags in self?.pressed(hit, flags) }
         collectionView.onExtend = { [weak self] direction in self?.extendSelection(direction) }
+        collectionView.dragDrop = GridDragDrop(collectionView: collectionView, context: context) { [weak self] in self?.entries ?? [] }  // D1
 
         scrollView.documentView = collectionView
         scrollView.hasVerticalScroller = true
@@ -268,6 +269,9 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     func collectionView(
         _ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind, at indexPath: IndexPath
     ) -> NSView {
+        // the header is the only supplementary view; AppKit also asks for its drop-gap indicator (a drag proposing "before" an item —
+        // D1 does so in an empty grid). Answering that with a header view made the app die in the layer display (SIGSEGV, D1's review)
+        guard kind == NSCollectionView.elementKindSectionHeader else { return NSView() }
         let view = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: IconSectionHeaderView.identifier, for: indexPath)
         if let made = view as? IconSectionHeaderView {
             header = made

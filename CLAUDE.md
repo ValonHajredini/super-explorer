@@ -142,6 +142,8 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_ICON_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the icon view's scripted benchmark scroll (`icon-view.bench-scroll`, default 4000) |
 | `SE_GALLERY_DELAY_MS` | **only with `SE_E2E=1`**: every big-preview request of the gallery view waits this long (cancellably) before it decodes, so a test can step on while requests are still queued and watch them be cancelled (V3) |
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
+| `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
+| `SE_DRAG_IMAGE_DIR` | **only with `SE_E2E=1`**: every drag the app starts writes its drag image (all dragging items, laid out as they are) as a PNG into this folder, and the log says what pieces it is made of — D1 |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
 holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
@@ -595,10 +597,12 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
   "120 GB available of 494 GB" from `volumeAvailableCapacityForImportantUsage` (what Finder calls available, purgeable space included). Re-read
   when the pane goes somewhere and every 30 s while the sidebar is on screen (`VolumesStore.refreshCapacity`).
 - **Collapse state**: settings ns `sidebar` = `{collapsed: [section id]}` (`SidebarState`, all windows).
-- **Drop targets for D1.** Every `SidebarItem` with a `url` is a folder drop target once D1 installs `SidebarDropSeam.shared.handler`
-  (`Shell/SidebarState.swift`): the handler receives `SidebarDrop { urls, folder, window }` — `folder` is the row's `url`, nothing else to
-  look up — and returns whether it took the drop. Without a handler rows accept nothing. A drop *between* the rows of a section is that
-  section's own `dropURLs` (Favorites pins the folders), never the seam. D1 owns the drop logic (move / copy, spring-loading, drag image).
+- **Drop targets for D1.** Every `SidebarItem` with a `url` is a folder drop target through `SidebarDropSeam` (`Shell/SidebarState.swift`).
+  D1 installs `SidebarDropSeam.shared.delegate` (a factory `(folder, window) → DropDelegate`: `SidebarRowDrop`, which can refuse, choose
+  the cursor and count down for spring-loading); `handler` is only the fallback a plain `dropDestination` uses when no delegate is
+  installed (it can neither refuse nor choose the operation). `SidebarView.dropOnRow` prefers the delegate and overlays
+  `SidebarSpringBlink`. A drop *between* the rows of a section is that section's own `dropURLs` (Favorites pins the folders), never the
+  seam. D1 owns the drop logic (see "Drag and drop (D1)").
 - **Tests.** The sidebar rows are `sidebar:<path>` (a Locations row for `/` is `sidebar:/`), the eject button `sidebar.eject:<mount path>`
   (a real `NSButton`, role `AXButton`, label "Eject <name>"), the disk card texts `sidebar.disk-card.name` / `.caption`. State:
   `features.favorites` (items with `missing`), `features.volumes` (`locations`, `disk`, `ejects`), `features.sidebar` (sections with their
@@ -817,7 +821,7 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
 - **Links**: a linked folder is a branch and lists what it points to under its own path (`DirectoryLister.listSync` lists the real folder
   when the folder that was asked for IS a link — Foundation answers "Not a directory" there); a link back up opens one column per click,
   nothing walks a loop by itself; a link to nothing is a file.
-- **Dragging a row out** puts the file itself on the pasteboard (`pasteboardWriterForRow:column:` on macOS 27, `writeRowsWith…` before), so a drop in Finder / Mail / a Terminal is a real file. Dropping *onto* the browser is the drag-and-drop story's.
+- **Dragging a row out** puts the file itself on the pasteboard (`pasteboardWriterForRow:column:` on macOS 27, `writeRowsWith…` before), so a drop in Finder / Mail / a Terminal is a real file. Dropping *onto* the browser, spring-loading and the drag's session are D1's (`ColumnDragDrop`, see Drag and drop).
 - **Rename in place** (F1's `RenameableContent` seam, `ColumnRename.swift`): Return on a row lays a stock `NSTextField` over the row's name inside
   its column's table and hands it to `InlineRename` (the browser draws names itself, so there is no cell field to turn editable). A column
   reloading under the field parks the session (`InlineRename.suspend`), puts the field back on its row and resumes it a turn later, after
@@ -1043,6 +1047,92 @@ Packages and files in the selection are left out (the title counts the folders).
 - **The popover is a window of its own** — the driver reaches it with `"windowNumber"` (new, additive: `click`, `press`, `key`, `type`, `elements`, `screenshot` accept it; `window(p)` in
   `E2EDriver.swift`) and E2EKit has `app.overlay(number)` → `OverlayWindow` (`SuperExplorerApp+Overlay.swift`: `elements`, `element`, `click`, `press`, `key`, `type`, `waitForElement`).
   `state.feature("groups")["popover"]["windowNumber"]` says which window.
+
+### Drag and drop (D1, `Features/DragDrop`)
+
+Finder is the model: everything is AppKit's own drag and drop (system drag image with the count badge, system cursors, system
+spring-loading delay), so a drag works into Finder, Mail and the Desktop and a drop from them works here. The shared logic is one facade,
+`FileDrop.shared`; views never decide a drop themselves.
+
+- **The rules are in Core** (`SuperExplorerCore/DragDrop/DropRules.swift`, `DropRulesTests`): `DropRules.choose(offered:isOwnDrag:crossesVolumes:)`
+  (move by default; ⌥ copy; ⌘ move even across volumes; another app's items and another volume copy), `DropSourceFacts(urls:).resolve(into:)` /
+  `DropRules.decide` → `DropDecision` = `.refuse(DropRefusal)` or `.accept(items:choice:)`. **Identity is `st_dev` + `st_ino` (`FileIdentity`),
+  never path strings**: "the items are already there", "a folder into itself / into its own subfolder (also through a link)", "another volume"
+  are all decided by inode, so `/var` vs `/private/var`, an NFD name or a symlinked folder cannot fool them. Repeats collapse, an item inside
+  another dragged folder is not a second thing to move, items already in the target are skipped, nothing left = refused. A dragged folder that
+  holds the target refuses the WHOLE drop (Finder shows no target either). ⌥-dropping into the folder the items are in is refused (no duplicate-by-drag).
+- **`FileDrop` (`FileDrop.swift`)**: `decide(info, into:)` / `decide(urls:into:)`, `operation(for:)` (the `NSDragOperation` to answer), `perform(_:into:in:)`
+  (→ `DropPerformer`), `canSpring(…)`, `isOwn(info)` (an AppKit view: `draggingSource != nil`) and `isOwn(urls:)` (a SwiftUI site, which has no source:
+  the tracker `ownDrag` + a 3 s grace after the drag ended, because SwiftUI loads the dropped URLs after the source says "ended" — and only while the
+  system-wide drag pasteboard's `changeCount` is still the one our drag left: every drag that starts, in any app, rewrites it, so a Finder drag of the
+  same files a second after ours is foreign and COPIES; a drag that is not provably ours never moves anything), `decideCurrentDrag(into:)` /
+  `canSpringCurrentDrag(into:)` (a SwiftUI site asks about the drag in flight; its URLs and their inodes are read once per drag, by that `changeCount`,
+  not on every pointer move — 1,000 files stay instant), `pasteboardWriter(for:)`
+  (the file URL — what Finder writes), `dragBegan` / `dragEnded` (a drag that ends with `.delete` = dropped on the Dock's Trash: the items are trashed,
+  through `FileOperations`). While a drag that started in this app runs, `FileDrop.ownDrag` holds its paths (it is in the driver state).
+- **`DropPerformer.perform` has exactly ONE `ops.paste(items, into:, mode:)` call** (inside a `Task.detached`): that is the line TR1 wraps in a transfer
+  (progress card, cancel) like `FileOpsRunner.paste`. It never copies bytes itself. It journals through F1's `FileJournal` (copy / move), reports
+  failures through `FileOpAlerts`, and — once the destination listing shows them — selects the items that landed in every pane showing that folder.
+- **Adapters (one per kind of view, each ~250 lines; a new view copies one):**
+  - `TableDragDrop` (list, `NSTableView`; a row drags by its NAME cell only — L1's selection rectangle owns the other cells, as in Finder; tests drag
+    from `frame.minX + 44`): `pasteboardWriterForRow` (file URL), `draggingSession(willBeginAt:)` → `FileDrop.dragBegan`, the Finder-style drag image
+    (`DragRowImage`: the icon, and the name on the selection pill — what Finder's list drags; the pieces are made only for the items AppKit draws; the
+    system adds the badge — never the whole row), `validateDrop` / `acceptDrop`, spring-loading
+    (`NSSpringLoadingDestination` on `ListTableView`, `SpringBlinkView`). **A folder row under the pointer DECIDES**: it takes the drop (row highlight) or the
+    drag is refused (`[]`, nothing lights up) — it never falls through to the pane's folder; anywhere else the pane's folder is the target (accent frame:
+    `DropFrameView`). `ListTableView.dragDrop` and one line in `ListViewController` are the whole hook in L1's files.
+  - `GridDragDrop` (icon view, `NSCollectionView`): same policy and the same calls; the drag image of a tile is `IconItem.draggingImageComponents`
+    (`IconItem+DragImage.swift`: icon + name pill). **Always propose `.on` a tile, never `.before`** — a `.before` proposal makes AppKit open its
+    insertion gap between the tiles (the look of a reorder; a drop here never reorders). An EMPTY grid has no tile to be on: there it is `.before` the first
+    (`gridBackgroundDrop`). A `.before` used to kill the app (SIGSEGV in the layer display): AppKit asks the data source for the gap indicator
+    (`elementKindInterItemGapIndicator`) and the icon view answered with its section header — it now answers any kind but the header with an empty view
+    (D1's review; a collection view with supplementary views must do the same). For the background the proposal is `.on` a tile that does NOT look like a target (`IconItem.refreshSelection` lights a tile only when
+    `GridDragDrop.isDropTarget(entry)` says so) and the drop goes to the pane's folder. `IconCollectionView.dragDrop` + one line in `IconViewController`.
+  - `SidebarRowDrop` (SwiftUI sidebar rows, see SB1 above) and `PathBarDrop` (below) are the same rules behind a different API.
+- **Spring-loading** (E2.9 in Hap): a drag resting on a folder blinks it (`data-spring` look) and opens it — a folder row / tile in its own pane, a sidebar row or a
+  path-bar crumb in the active pane — as a normal `navigate`. AppKit views answer `springLoadingEntered/Updated/HighlightChanged/Activated` (the
+  system counts down and honours "Spring-loading delay" and Force Touch); the SwiftUI row and the crumb count themselves (`SidebarSpring`, `SpringLoading.delay` =
+  the system's `com.apple.springing.delay`, a timer in `.common` run-loop mode because a drag runs the run loop in its tracking mode). A folder that is being
+  dragged never springs open (it would open the thing being carried).
+- **Path bar crumbs — the seam for N1 (`PathBarDrop.swift`).** The path bar is a stock `NSPathControl`, which takes drops through its `NSPathControlDelegate`
+  (`validateDrop` / `acceptDrop`; it registers the file types itself once the delegate is set). N1 adopts it with ONE line after creating the control,
+  keeping the result (the control's `delegate` is weak): `dropAdapter = PathBarDrop.install(on: control, window: context)`. The adapter finds the crumb under
+  the pointer by the cell's own hit test, asks `FileDrop`, answers the cursor, performs the drop, and springs the crumb's folder open. An `NSPathControlDelegate`
+  hears of no exit, so a control that wants the countdown to end the moment the drag leaves forwards `draggingExited(_:)` to `dropAdapter?.draggingExited()` (a
+  2-line override in `PathBarControl`; without it the countdown ends when the control stops being asked, 0.6 s later).
+- **Any new list / grid view.** A view built on `NSTableView` / `NSCollectionView` copies `TableDragDrop` / `GridDragDrop`
+  (`init(table:context:entries:)`; forward the data-source / delegate methods as `ListViewController+DragDrop.swift` does, adopt
+  `NSSpringLoadingDestination` as `extension ListTableView` does, and register the `DropSurface` the adapter is so the e2e seam finds it).
+- **The column view (V2's `NSBrowser`, `ColumnDragDrop.swift` + `ColumnViewController+DragDrop.swift`).** `NSBrowser` has its own drag API: the
+  controller (the browser's delegate) forwards `validateDrop` / `acceptDrop` and macOS 27's `draggingSession(willBeginAt:forRowsWith:column:)` /
+  `(endedAt:operation:)` to its `dropAdapter` (one stored property + one line in `viewDidLoad`; V2's own `pasteboardWriterForRow` already writes the
+  file URL). A folder row under the pointer DECIDES (the browser's own drop pill on it, or nothing); anywhere else in a column the drop goes into that
+  column's folder (`row −1, .on`) and the column gets the grid's accent `DropFrameView` — the browser draws nothing for a whole-column drop
+  (screenshots `D1-drop-on-folder-columns` / `D1-drop-on-column`). **AppKit's destination is the column's own `NSBrowserTableView`, not the browser**
+  (measured: `features.dragdrop.e2e.destination`), so no `NSSpringLoadingDestination` of ours is asked and the browser never hears that a drag left: the
+  countdown is ours (`SpringLoading.delay`, the user's setting) and, while the frame or countdown is up, a 0.1 s watch asks where the drag is
+  (`dragPoint`: the real pointer — button down, over this window — or the seam's fake drag until `E2EDraggingInfo.isFinished`). A folder held long
+  enough blinks and opens (the pane navigates; its column opens; the drag goes on into it); a folder whose column is already open does not open again.
+  Drag-out sessions are reported only through macOS 27's delegate calls (on 26 a drag out of the columns is not known as ours: the SwiftUI sidebar
+  then COPIES it — the safe side). Tests: `D1_DragDropColumnTests.swift` (point drops reach the real `NSBrowserTableView`).
+- **Window tabs are not a drop target — checked, not built.** AppKit's native tab bar (`NSTitlebar` tab buttons) is not a view anyone can register for
+  dragged types: probing every view of the window at the tab centres found none that is registered, `NSWindowTab` has no drop or spring-loading API, and
+  the hit view there is AppKit's private tab view. So dropping on a tab and springing a tab open are not offered (the tab bar still accepts drags of
+  tabs themselves). A window-level destination with accessibility frames of the tab buttons would be a private-layout guess — not done.
+- **Test seam (`SE_E2E=1` only; `DragDropE2E.swift`).** A test cannot start a native drag session, so the command `dragdrop.e2e-drop` hands the REAL
+  destination (the pane's `NSTableView` / `NSCollectionView`, a SwiftUI row's drop view, an `NSPathControl`) what AppKit hands it — a fake `NSDraggingInfo` with a
+  real pasteboard (`draggingEntered/Updated` → AppKit's own hit-testing and our `validateDrop`, then `prepare/performDragOperation`, or `draggingExited`; the spring
+  calls) — and a refused drag is never dropped, like AppKit. The job is `<SE_USER_DATA>/e2e-drop.json`: `{urls, target: {entry | background | point:[x,y]},
+  source: own|foreign, modifiers: [opt|cmd|ctrl], phase: drop|hover|exit, spring: blink|open, pane}` (`hover` keeps the drag in flight so a screenshot can show
+  the highlight; a `drop` after a `hover` lets that drag go — at the job's `entry` / `background` if it names one, as if the pointer moved there, else where it
+  rests — and asks `draggingUpdated` again first, as AppKit's periodic updates would: a folder may have sprung open or been deleted since). The outcome is `features.dragdrop.e2e` (`destination`, `types`, `operation`, `performed`, `surface`). `dragdrop.e2e-pathcontrol` hosts a stock
+  `NSPathControl` with `PathBarDrop` at the bottom of the window (`features.dragdrop.pathControl.crumbs` has each crumb's position) until N1's real bar exists.
+  The drag SOURCE is tested with a real mouse drag (`app.drag`): AppKit starts its session and the log (`features.dragdrop.log`, event `began`) records the
+  pasteboard and the pieces of the drag image. Such a session is REAL: the window server follows the real pointer until a real button is released (or the app
+  quits), so under `SE_E2E=1` the source offers nothing outside the app (`FileDrop.outsideMask` = `[]`) — a release on the owner's Finder window or the
+  Dock's Trash takes nothing. Driver state `features.dragdrop`: `ownDrag`, `dragChangeCount`, `log` (began / drop / spring events with the decision), `e2e`,
+  `sidebarSpring`, `surface` (what the active pane's view shows: the highlighted row / tile, the blink, the frame), `pathControl`.
+- **Not in the app yet:** ⌘Z for a drag (U1); the transfer card (TR1) — until then a big drop blocks only its own background task, not the UI.
 
 ## Rules of the road (every feature)
 

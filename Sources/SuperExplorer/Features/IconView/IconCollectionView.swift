@@ -17,8 +17,15 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
     var onExtend: ((GridSelection.Direction) -> Void)?
     /// Called after the selection was changed by something the controller did not do itself (the menu selecting an item).
     var onSelectionChanged: (() -> Void)?
+    /// Drag and drop (D1, `Features/DragDrop`): the files dragged out of the tiles, the drops onto them, spring-loading.
+    var dragDrop: GridDragDrop?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        super.draggingExited(sender)
+        dragDrop?.draggingExited()  // D1: the drop frame and the spring blink go
+    }
 
     /// The tiles on screen, in reading order, as the list's children. (AppKit wraps each item in an empty group of its own, which
     /// VoiceOver would stop on before the tile and which carries no frame; the tile itself is the element.)

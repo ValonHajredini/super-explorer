@@ -46,4 +46,9 @@ final class SidebarDropSeam {
 
     /// Return true when the drop was accepted (the row's highlight and the drag image then settle like a drop).
     var handler: (@MainActor (SidebarDrop) -> Bool)?
+
+    /// Optional, and preferred over `handler` when set: the row's `DropDelegate`, for a drop site that wants to REFUSE a drag (no
+    /// highlight where the items already are), say move or copy (the cursor's badge) and spring open on a hover (D1). Given the row's
+    /// folder and the window.
+    var delegate: (@MainActor (_ folder: URL, _ window: WindowContext) -> any DropDelegate)?
 }

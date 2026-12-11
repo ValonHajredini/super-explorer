@@ -134,6 +134,14 @@ private final class FakeDraggingInfo: NSObject, NSDraggingInfo {
     func enumerateDraggingItems(
         options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?, classes classArray: [AnyClass],
         searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
-    ) {}
+    ) {
+        // the items on the pasteboard, as AppKit hands them to a destination that reads them one by one (a SwiftUI drop destination does)
+        let found = (pasteboard.readObjects(forClasses: classArray, options: searchOptions) ?? []).compactMap { $0 as? NSPasteboardWriting }
+        var stop = ObjCBool(false)
+        for (index, object) in found.enumerated() {
+            block(NSDraggingItem(pasteboardWriter: object), index, &stop)
+            if stop.boolValue { break }
+        }
+    }
     func resetSpringLoading() {}
 }
