@@ -36,7 +36,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
 
     init(context: PaneContext) {
         self.context = context
-        self.root = context.pane.path.fileNormalized
+        self.root = ColumnRoots.take(for: context.paneID, path: context.pane.path) ?? context.pane.path.fileNormalized
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -110,6 +110,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     isolated deinit {
         loop?.cancel()
         for folder in folders.values { folder.stop() }
+        // put away because the pane's folder cannot be listed (R1's empty state replaced this view): remember the root for the one that follows
+        if case .failed = model.paneEntries(paneID).loadState { ColumnRoots.park(root, for: paneID) }
     }
 
     // MARK: model → browser
@@ -520,6 +522,25 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
 }
 
 /// The column views that exist (the test driver reports them).
+/// The root of a column view whose pane's folder cannot be listed (R1: the unreadable-folder state takes over the pane's view while that
+/// lasts, so this view is torn down). The column view that comes back for the pane — access was given, or the pane stepped to a folder
+/// above the dead one — takes the root up again while the path is still inside it, so the columns to the left are not lost.
+/// Parked only when the view goes away while the listing is failed, and only for 30 s: a view switch long after starts over from the pane's folder.
+@MainActor
+enum ColumnRoots {
+    private static var parked: [PaneID: (root: URL, at: Date)] = [:]
+    private static let lifetime: TimeInterval = 30
+
+    static func park(_ root: URL, for pane: PaneID) { parked[pane] = (root, Date()) }
+
+    /// The parked root for `pane`, if it is fresh and `path` is its folder or below it (it is used up).
+    static func take(for pane: PaneID, path: URL) -> URL? {
+        guard let entry = parked.removeValue(forKey: pane), Date().timeIntervalSince(entry.at) < lifetime else { return nil }
+        let kept = ColumnLayout.root(keeping: entry.root, for: path)
+        return kept == entry.root.fileNormalized ? kept : nil
+    }
+}
+
 enum ColumnViews {
     private static var all: [Weak] = []
     private final class Weak { weak var controller: ColumnViewController?; init(_ c: ColumnViewController) { controller = c } }

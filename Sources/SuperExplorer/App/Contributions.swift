@@ -193,6 +193,9 @@ struct PaneOverrideContribution: Contribution {
     var order: Int
     var when: @MainActor (PaneState) -> Bool
     var make: @MainActor (PaneContext) -> NSViewController
+    /// A second way to match, for a condition that lives outside `PaneState` — it also sees the pane's window and so its
+    /// `PaneEntries` (R1: an unreadable folder). It runs inside the pane's observation, so what it reads of an `@Observable` re-runs it.
+    var matches: (@MainActor (PaneContext) -> Bool)? = nil
 }
 
 /// A strip above the view inside a pane (the groups strip).
