@@ -215,7 +215,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
             let kept = (browser.selectedRowIndexes(inColumn: index) ?? IndexSet())
                 .compactMap { (browser.item(atRow: $0, inColumn: index) as? ColumnNode)?.url }
             browser.reloadColumn(index)
-            reloads[url.path, default: 0] += 1
+            reloads[parent.url.path, default: 0] += 1
             let listed = folder(at: url)
             let rows = IndexSet(kept.compactMap { listed.row(of: $0) })
             if (browser.selectedRowIndexes(inColumn: index) ?? IndexSet()) != rows { browser.selectRowIndexes(rows, inColumn: index) }
