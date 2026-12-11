@@ -62,5 +62,7 @@
     <string>Super Explorer shows the files on external drives when you open them.</string>
     <key>NSNetworkVolumesUsageDescription</key>
     <string>Super Explorer shows the files on network volumes when you open them.</string>
+    <key>NSFileProviderDomainUsageDescription</key>
+    <string>Super Explorer shows the files that cloud storage apps keep on this Mac when you open their folders.</string>
 </dict>
 </plist>

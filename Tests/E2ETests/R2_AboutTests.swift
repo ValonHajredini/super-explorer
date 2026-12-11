@@ -82,6 +82,13 @@ struct R2_AboutTests {
         #expect(folder["CFBundleTypeRole"] as? String == "Viewer", "a viewer, not an editor")
         #expect(folder["LSHandlerRank"] as? String == "Alternate", "never the default app for folders (Finder stays that)")
         #expect((folder["LSItemContentTypes"] as? [String])?.contains("public.directory") == true)
+        // every privacy prompt the app can raise by listing a folder explains itself (macOS shows the string under its question)
+        for key in [
+            "NSDesktopFolderUsageDescription", "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription",
+            "NSRemovableVolumesUsageDescription", "NSNetworkVolumesUsageDescription", "NSFileProviderDomainUsageDescription",
+        ] {
+            #expect((plist[key] as? String)?.hasPrefix("Super Explorer ") == true, "\(key) is a sentence that names the app")
+        }
         // the bundle the e2e suite drives (make app) is not a distribution build: it would ignore SE_E2E, and nothing could drive it
         #expect(plist["SEDistributionBuild"] == nil, "only make release / make dmg stamp SEDistributionBuild")
     }

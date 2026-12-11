@@ -33,6 +33,8 @@ mkdir -p "$STAGE" "$MNT"
 ditto "$APP" "$STAGE/$APP_FILE"          # keeps the signature, xattrs and symlinks of the bundle
 ln -s /Applications "$STAGE/Applications"
 cp "$APP/Contents/Resources/icon.icns" "$STAGE/.VolumeIcon.icns"
+# fseventsd writes its log onto a volume when it unmounts (deleting it first does not help); this file tells it not to
+mkdir "$STAGE/.fseventsd" && touch "$STAGE/.fseventsd/no_log"
 if [ "${DMG_LAYOUT:-1}" != "0" ]; then
   swiftc -O "$ROOT/scripts/dmg-layout.swift" -o "$WORK/dmg-layout" 2>&1 | { grep -v '^$' || true; }
   "$WORK/dmg-layout" write "$STAGE/.DS_Store" "$APP_FILE" Applications
@@ -51,7 +53,7 @@ if ! xattr -wx com.apple.FinderInfo "00 00 00 00 00 00 00 00 04 00 00 00 00 00 0
   echo "make-dmg: could not give the volume its icon (the disk image is fine without it)" >&2
 fi
 # what the system added while it was mounted has no place in the download
-rm -rf "$MNT/.fseventsd" "$MNT/.Spotlight-V100" "$MNT/.Trashes" 2>/dev/null || true
+rm -rf "$MNT/.Spotlight-V100" "$MNT/.Trashes" 2>/dev/null || true
 sync
 hdiutil detach -quiet "$MNT" || { sleep 2; hdiutil detach -quiet "$MNT" -force; }
 ATTACHED=""

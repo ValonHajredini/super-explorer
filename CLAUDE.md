@@ -1207,15 +1207,18 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   has `DistributionBuild.scrubEnvironment(info:)` — the **first statement of `main.swift`** — unset every `SE_*` variable, so a stray
   `SE_E2E=1` (a shell profile, `launchctl setenv`) can not start the driver or move the Trash, wherever it came from. Not `#if DEBUG`: the e2e
   suite also runs against release builds (`make app CONFIG=release`, `SE_APP_PATH=…`; the benchmarks do) and that is **not** a distribution
-  build. **A test must never launch a distribution bundle** (it ignores `SE_E2E`: it would run as an ordinary app on the real folders and defaults);
-  `scripts/verify-dmg.sh` only reads its Info.plist and signature. A new variable needs nothing: it is dropped by prefix. Pinned by
+  build. **A test must never launch a distribution bundle** (it ignores `SE_E2E`: it would run as an ordinary app on the real folders and defaults
+  — `SuperExplorerApp.launch` refuses one, and `CFFIXED_USER_HOME` does NOT keep it off the real defaults domain); `scripts/verify-dmg.sh` only
+  reads its Info.plist and signature. A new variable needs nothing: it is dropped by prefix. Pinned by
   `Tests/CoreTests/ReleaseBuildTests.swift` and `R2_AboutTests.bundleIdentity` (`make app` must not stamp `SEDistributionBuild`).
 - **`make dmg`** = `make release` + `scripts/make-dmg.sh`: `ditto` the app into a staging folder with an `Applications` symlink and the
   volume icon, `hdiutil create` (HFS+, read-write), attach it (`-nobrowse`, no Finder window), give the volume its custom-icon flag
-  (`xattr com.apple.FinderInfo`), detach, `hdiutil convert -format UDZO` → `dist/Super Explorer-<version>.dmg` (~2.3 MB). The volume is named
+  (`xattr com.apple.FinderInfo`), detach, `hdiutil convert -format UDZO` → `dist/Super Explorer-<version>.dmg` (~2.5 MB). The volume is named
   "Super Explorer <version>". **The window layout** (window size / place, icon size 128, the app left and Applications right, no toolbar or
   sidebar) is a `.DS_Store` that `scripts/dmg-layout.swift` writes by hand — Finder offers no API for it and AppleScript would drive the
-  owner's Finder; `dmg-layout check` re-reads it (the verify script runs that). Nothing but a real Finder can confirm it draws, so it is a
+  owner's Finder; its allocator is laid out like Finder's own files (block 0 = the root block, the header's 2048, Finder's header bytes, free lists
+  that cover the whole address space — checked against the `ds_store` library dmgbuild uses), and `dmg-layout check` re-reads the records AND
+  verifies those allocator invariants (the verify script runs it). Nothing but a real Finder can confirm it draws, so it is a
   **hand check** (a file Finder rejects just opens the disk with its default window; `DMG_LAYOUT=0` skips it). `SIGN_ID` also signs the .dmg.
 - **`scripts/verify-dmg.sh [dmg]`** attaches the image read-only at `/private/tmp/se-verify-dmg.XXXXXX` (`SE_VERIFY_PREFIX` renames it),
   checks `hdiutil verify`, the contents (app, `Applications` link, layout), `codesign --verify --deep --strict`, the Info.plist (version = `VERSION`,
@@ -1224,7 +1227,9 @@ order 44: one selected folder — the background menu stays Finder's short one, 
 - **Info.plist identity:** `LSApplicationCategoryType` productivity, `NSHumanReadableCopyright` ("Copyright © 2026 Super Explorer"),
   `LSMinimumSystemVersion` 26.0 (= the SDK target), and `CFBundleDocumentTypes` "Folder" (`public.folder` / `public.directory`, role **Viewer**,
   rank **Alternate** — never the default app): that is what makes the Dock accept a dropped folder and Finder list the app under Open With
-  (R1 builds the handling). Add a new key beside these, never instead.
+  (R1 builds the handling). The privacy prompts listing a folder can raise all have a usage string (Desktop / Documents / Downloads, removable
+  and network volumes, File Provider — cloud storage folders); `R2_AboutTests.bundleIdentity` and `verify-dmg.sh` pin them, so a new prompt
+  the app starts raising needs its key here too. Add a new key beside these, never instead.
 - **About** (App menu ▸ About Super Explorer, no shortcut): the system's `NSApp.orderFrontStandardAboutPanel(options:)` — the app icon, the
   name, "Version 0.1.0 (212)", the credits line "A file explorer for macOS — Finder's calm, Explorer's power." and the copyright line; no custom window.
   The words are Core `AboutInfo` (read from `Bundle.main.infoDictionary`, with fallbacks so an unbundled `swift run` still has a panel);

@@ -9,7 +9,8 @@
 #   * the disk has the app, a link to /Applications and the window layout (.DS_Store, re-read by scripts/dmg-layout.swift)
 #   * codesign --verify --deep --strict on the app inside the image
 #   * the Info.plist: the version from VERSION, a numeric build, the category, the minimum macOS, the copyright, the folder document
-#     type (Viewer, rank Alternate), and SEDistributionBuild (the installed app ignores every SE_* variable)
+#     type (Viewer, rank Alternate), the folder privacy usage descriptions, and SEDistributionBuild (the installed app ignores
+#     every SE_* variable)
 #   * the binary is arm64, linked against SDK 26 or newer (older SDKs run in compatibility mode: no Liquid Glass)
 # Exit status 0 = every check passed.
 set -uo pipefail
@@ -94,6 +95,12 @@ esac
 [ "$(plist CFBundleDocumentTypes:0:CFBundleTypeRole)" = "Viewer" ] && [ "$(plist CFBundleDocumentTypes:0:LSHandlerRank)" = "Alternate" ] \
   && [ "$(plist CFBundleDocumentTypes:0:LSItemContentTypes:0)" = "public.folder" ] \
   && pass "opens folders: Viewer, rank Alternate (never the default app)" || fail "the folder document type is missing or not Viewer / Alternate"
+MISSING=""
+for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription \
+  NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSFileProviderDomainUsageDescription; do
+  [ -n "$(plist "$key")" ] || MISSING="$MISSING $key"
+done
+[ -z "$MISSING" ] && pass "every folder privacy prompt explains itself (usage descriptions)" || fail "usage descriptions missing:$MISSING"
 check "the icon is in the bundle" test -f "$APP/Contents/Resources/icon.icns"
 
 # ---- the binary

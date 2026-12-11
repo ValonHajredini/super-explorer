@@ -9,7 +9,7 @@ power user want: search scoped to the folder you are in, groups of folders, big 
 
 It is the native successor of Hap, the Electron prototype this started as; Hap's behaviour is the specification.
 
-![Super Explorer, list view](docs/screenshots/S0.1-walking-skeleton.png)
+![Super Explorer, list view](docs/screenshots/L1-list.png)
 
 ## What it does today
 
@@ -17,7 +17,7 @@ Everything in this list is on `main` and has an end-to-end test that drives the 
 
 | | |
 |---|---|
-| **Browse** | One window per folder: back / forward / enclosing folder (⌘[ ⌘] ⌘↑, Up selects the folder you came from), Go ▸ Home / Desktop / Documents / Downloads / Applications with Finder's shortcuts, hidden files hidden until you ask (⇧⌘.), packages (`.app`) open instead of being entered. The list updates itself when files change on disk. |
+| **Browse** | Back / forward / enclosing folder (⌘[ ⌘] ⌘↑; going up selects the folder you came from), Go ▸ Home / Desktop / Documents / Downloads / Applications with Finder's shortcuts, hidden files hidden until you ask (⇧⌘.), packages (`.app`) open instead of being entered. The list updates itself when files change on disk. |
 | **Four views** | List (⌘2), Icons (⌘1, Quick Look thumbnails, an icon-size slider), Columns (⌘3, with a preview column), Gallery (⌘4, a big preview and a strip). The choice is remembered per folder. |
 | **A list you can read and sort** | Click a header to sort (Finder's order: "file2" before "file10"), resize / reorder / hide columns, type a name to jump (accents ignored), drag a rectangle to select, a folder of 100,000 files shows its first rows at once. |
 | **Tabs and windows** | Native window tabs (⌘T, ⌘W, ⇧⌘[ ⇧⌘], ⌃Tab), ⌘N for a new window. Quit and relaunch: every window and tab is back with its folder, size and place, full screen too. |
@@ -50,17 +50,23 @@ Requires a Mac with **Apple silicon** running **macOS 26 (Tahoe) or newer**.
 
 1. Open `Super Explorer-<version>.dmg`.
 2. Drag **Super Explorer** onto **Applications** in the window that opens, then eject the disk image.
-3. Open Super Explorer from Applications, Launchpad or Spotlight.
+3. Open Super Explorer from Applications or Spotlight.
 
-The app is signed ad hoc and **not notarized** (there is no Apple Developer ID behind it). On the Mac that built it, it opens with a
-normal double-click. A copy that reached another Mac by download, AirDrop or chat is quarantined, so macOS refuses the first
-launch: try to open it once, then open **System Settings ▸ Privacy & Security**, scroll to the message about Super Explorer and choose
-**Open Anyway**. After that it starts normally. (Terminal alternative:
-`xattr -dr com.apple.quarantine "/Applications/Super Explorer.app"`.)
+The app is signed ad hoc and **not notarized** (a default build uses no Apple Developer ID). On the Mac that built it, it opens with a
+normal double-click. A copy that reached another Mac by download, AirDrop or chat is quarantined, so the first launch stops at
+"“Super Explorer” Not Opened" (Apple could not verify it is free of malware): click **Done**, open **System Settings ▸ Privacy &
+Security**, scroll down to the Security section, where it says "“Super Explorer” was blocked to protect your Mac", and click
+**Open Anyway**. Confirm with your password or Touch ID, then click **Open Anyway** once more. After that it starts normally.
+If macOS instead says the app "is damaged and can't be opened", or offers no **Open Anyway**, the app is fine — that is how macOS
+words it for an app without a Developer ID; clear the quarantine in Terminal and open it again:
+`xattr -dr com.apple.quarantine "/Applications/Super Explorer.app"`.
+
+The first time you open your Desktop, Documents or Downloads folder, an external drive, a network volume or a folder of a cloud
+storage app, macOS asks whether Super Explorer may access it; allow it to browse that place.
 
 ## Build it
 
-Needs Xcode 27 (Swift 6.2 toolchain, macOS 27 SDK) and nothing else — there is no `.xcodeproj`; `Package.swift` is the project.
+Needs Xcode 27 (Swift 6.2 or newer, macOS 27 SDK) and nothing else — there is no `.xcodeproj`; `Package.swift` is the project.
 
 ```sh
 make app        # build + assemble dist/Super Explorer.app (debug, ad-hoc signed)
