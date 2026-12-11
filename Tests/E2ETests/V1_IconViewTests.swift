@@ -118,7 +118,7 @@ struct IconViewTests {
 
             // the toolbar's view switch is live now (it was a dimmed placeholder in S0.1)
             let switchButtons = try await app.elements().filter { $0.role == "AXRadioButton" }
-            #expect(switchButtons.map(\.label) == ["Icons", "List", "Columns"])
+            #expect(switchButtons.map(\.label) == ["Icons", "List", "Columns", "Gallery"])
             #expect(switchButtons.first { $0.label == "Icons" }?.enabled == true)
             try await Self.showIcons(app, expecting: Self.visible.count)
 

@@ -139,6 +139,8 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
 | `SE_THUMBNAIL_DELAY_MS` | **only with `SE_E2E=1`**: every Quick Look thumbnail request waits this long first, so a test can scroll away while requests are still queued and watch them leave the queue (V1) |
 | `SE_ICON_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the icon view's scripted benchmark scroll (`icon-view.bench-scroll`, default 4000) |
+| `SE_GALLERY_DELAY_MS` | **only with `SE_E2E=1`**: every big-preview request of the gallery view waits this long (cancellably) before it decodes, so a test can step on while requests are still queued and watch them be cancelled (V3) |
+| `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
 holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
@@ -252,7 +254,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). (`state.app.commands` lists every registered id).
+(File ▸ Eject). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). (`state.app.commands` lists every registered id).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -690,6 +692,44 @@ last is the frontmost), each `{ frame, isFullScreen, selectedTab, tabs[] }` (fra
 - Every window has `collectionBehavior.fullScreenPrimary` (the green button, View ▸ Enter Full Screen ⌃⌘F). Full screen is the one thing a
   routine `make e2e` must not do (it switches the owner's display to a new Space): that test is opt-in, `SE_E2E_FULLSCREEN=1 swift test
   --filter N2_TabsAndWindowsTests/fullScreenComesBack`.
+
+### Gallery view (V3, `Features/GalleryView`, rules in `SuperExplorerCore/Gallery.swift`)
+
+`views` contribution `gallery` (order 40, after list and columns): ⌘4 (`view.as-gallery`, View ▸ as Gallery, ticked while the pane shows it), the toolbar's view
+switch. **Finder's Gallery view:** a big preview of the item on show fills the pane, its **name** (semibold, cut in the middle) and **kind · size** ("PNG image · 24 KB",
+"Folder · 12 items") under it, and under that a horizontal **strip of thumbnails** — an `NSCollectionView` with a stock horizontal flow layout in a 90 pt scroll view
+(a vertical wheel / swipe scrolls it sideways), the item on show **in the middle** (the strip's left / right insets are the centring inset, `GalleryLayout`, Core;
+`center(on:)` scrolls its tile to the middle, never animated). It is not P1's info sidebar: no metadata beyond the two caption lines.
+
+- **Registration:** `app.addView` only, like every view; the pane's `viewMode` is `gallery`. The view choice per folder (`FolderViewMemoryFeature`) needs nothing.
+  `GalleryStripView` subclasses V1's `IconCollectionView` (so ⌘-click / ⇧-click / plain-click-collapses are the icon grid's), which is why that class is no longer `final`.
+- **Selection:** a click, ⌘-click, ⇧-click, ⌘A and ← / → (⇧ extends; ↑ / ↓ have nowhere to go in a row; the keyboard is the strip's the moment ⌘4 shows it — the controller
+  is `FocusableContent`). The model's `selection` is the truth. **The preview shows the item last clicked / stepped to** (`focusURL`, view-local; `GalleryFocus.previewItem`),
+  else the last of the selection: with several selected the strip shows them all and the preview one of them. An empty selection on arrival selects the first item (Finder
+  does), once per folder; when the item on show is deleted the one that took its place is selected.
+- **A click's centring waits out `NSEvent.doubleClickInterval`** (`GalleryStripView.isMouseSelecting` + `centerSoon`): moving the strip under the pointer would send the
+  second click of a double-click to another tile. The keyboard and the model re-centre at once. A listing change that shifts the item's index re-centres only if the user has
+  not scrolled the strip since.
+- **Open / rename / cut:** double-click on a tile or on the big preview, ⌘O / ⌘↓ open through `file.open` (a folder opens in the gallery, ⌘↑ leaves it selected); Return
+  renames **on the caption** (`RenameableContent` → `InlineRename.begin(field: caption.nameField …)`; an item that is not on show is selected first); a cut item's tile and the
+  preview are drawn at `ClipboardState.cutAlpha`; the context menu is `ContextMenuBuilder`'s (a right-click on empty space of the strip keeps the selection).
+- **The strip's thumbnails** come from V1's `ThumbnailService` (64 pt bucket, `.icon` style, the shared cache and LIFO gate) with `BakedIcons` as the instant fallback — nothing
+  duplicated. **The big preview has its own loader** (`GalleryPreviewLoader`, because `ThumbnailService` stops at 256 pt): an image is **ImageIO-downsampled to the size it is drawn
+  at** (orientation applied, never above 3072 px, never drawn above 1 pt per pixel — a 160 × 100 picture stays 160 × 100); anything else (PDF, text, video, Office…) is a Quick Look
+  thumbnail (`QLThumbnailGenerator`, `iconMode = false`) at that size; a folder, a package, an empty file and a file nothing can draw show the big baked icon (a folder also its
+  item count, `FolderItemCounts`). **Off the main thread, ≤ 2 at once** (`LIFOGate`), keyed by the box in 256 px steps + mtime + size (so a resize re-asks only when the box really
+  changed, and an edited file shows its new picture), 96 MB `NSCache`, the **previous picture stays up for 140 ms** before the icon replaces it, the **next and previous items are
+  prefetched**, and a request for an item the user already stepped past is **cancelled** before it decodes.
+- **Test hooks:** `state.features["gallery"]` = `entries`, `visibleTiles`, `tilesWithThumbnail`, `tiles[]` (path, name, selected, dimmed, hasThumbnail, thumbnailPixels, x, width),
+  `stripOffset` / `stripWidth` / `contentWidth` / `inset`, **`centerError`** (how far the item on show is from the strip's middle, points), `selection`, `preview` (`content` =
+  `none` | `icon` | `picture` | `quicklook`, `path`, `frame*`, `area*`, `box`, `pixels`, `dimmed`), `caption` (`name`, `detail`), `loader` (`requests`, `cacheHits`, `decoded`, `quickLook`,
+  `noPicture`, `cancelled`, `inFlight`, `peakInFlight`), `residentMB`, `bench`. Accessibility: every tile is an `AXCell` `entry:<path>` (label = name, value = "PNG image, 24 KB"),
+  the preview an `AXImage` `gallery.preview` labelled with the item's name, the caption `gallery.name` and `gallery.detail`, the strip `gallery.strip`. e2e-only commands:
+  `gallery.bench-scroll`, `gallery.scroll-to-end`, `gallery.scroll-to-start`. **E2E launches the bundle `make app` built**, so run `make app` after a source edit before `swift test`.
+- **Measured** (`V3_GalleryViewTests/fiveThousandImagesScrollSmoothly`, debug build, 5,000 PNGs, the strip scrolled end to end at 20,000 pt/s = 250 tiles a second): first screen
+  with thumbnails and the big picture after 0.27 s; 1,169 frames, **1 late (0.1 %)**, p50 / p95 16.7 ms, worst gap 33 ms; 4,990 thumbnails generated, never more than 8 at once;
+  the big-picture loader was not asked for anything by the scroll; memory 250 MB afterwards (thumbnail cache limit 192 MB). `fastSteppingCancelsTheLoads`: 25 quick steps with every
+  decode delayed 400 ms made 27 requests, **24 cancelled**, 3 decoded.
 
 ## Rules of the road (every feature)
 

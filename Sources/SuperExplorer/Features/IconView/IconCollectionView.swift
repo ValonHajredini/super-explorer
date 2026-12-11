@@ -4,7 +4,7 @@ import SuperExplorerCore
 /// The grid's collection view. Selection, rubber-band, ⌘/⇧ clicks and arrow-key navigation in two dimensions are
 /// `NSCollectionView`'s own; this adds what the list also has: the first click works in an inactive window, a double-click
 /// opens, and the right-click menu comes from the `contextMenuItems` contributions.
-final class IconCollectionView: NSCollectionView {
+class IconCollectionView: NSCollectionView {  // not final: the gallery's strip (V3) is one with another layout
     /// Builds the context menu for a right-click on the item at `indexPath` (`nil` = empty space).
     var menuProvider: ((IndexPath?) -> NSMenu?)?
     /// Called after a double-click on an item (the selection is already the clicked item).
