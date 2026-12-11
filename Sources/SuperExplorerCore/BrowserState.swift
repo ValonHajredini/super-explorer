@@ -241,10 +241,12 @@ public struct BrowserState: Sendable, Equatable {
         return changed
     }
 
-    public mutating func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil) {
+    /// `normalized: true` says the URLs already went through `fileNormalized` (they came from a listing): the 100,000 URLs of a
+    /// ⌘A are then stored as they are instead of being rebuilt one by one (~0.4 s).
+    public mutating func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil, normalized: Bool = false) {
         mutatePane(id) {
-            $0.selection = urls.map(\.fileNormalized)
-            $0.anchor = anchor?.fileNormalized ?? $0.selection.last
+            $0.selection = normalized ? urls : urls.map(\.fileNormalized)
+            $0.anchor = (normalized ? anchor : anchor?.fileNormalized) ?? $0.selection.last
         }
     }
 

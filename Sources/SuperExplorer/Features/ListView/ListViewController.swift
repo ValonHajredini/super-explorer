@@ -1,25 +1,45 @@
 import AppKit
 import SuperExplorerCore
 
-/// The details list of one pane: an `NSTableView` (view-based, virtualised — only the rows on screen exist) over the
-/// pane's `PaneEntries`. The model is the source of truth: selection and rows are pushed into the table whenever the model
-/// changes, and what the user does in the table (click, arrows, ⌘/⇧) is pushed back into the model.
+/// The details list of one pane: a view-based `NSTableView` (virtualised — only the rows on screen exist) over the pane's
+/// `PaneEntries`. The model is the source of truth: rows, selection, sort and columns are pushed into the table whenever the
+/// model (or the list settings) change, and what the user does in the table — click, arrows, ⌘ / ⇧, a header click, a column
+/// drag, a selection rectangle — is pushed back.
+///
+/// The controller is split by concern, one file each, so that stories that add a seam (N1 scroll state, F1 rename in place)
+/// edit their own part:
+/// - this file: setup, model → table, table → model, the cells;
+/// - `ListViewController+Columns`: layout, header menu, fit to content, persistence;
+/// - `ListViewController+Handle`: the `ListViewHandle` API (scroll state, reveal, row styles);
+/// - `ListTableView`: the table, the selection rectangle, the header.
 final class ListViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, FocusableContent {
-    private enum Column {
-        static let name = NSUserInterfaceItemIdentifier("name")
-        static let date = NSUserInterfaceItemIdentifier("date")
-        static let kind = NSUserInterfaceItemIdentifier("kind")
-        static let size = NSUserInterfaceItemIdentifier("size")
-    }
+    static let fillerID = NSUserInterfaceItemIdentifier("filler")
 
-    private let context: PaneContext
-    private let scrollView = NSScrollView()
-    private let table = ListTableView()
-    private let message = NSTextField(labelWithString: "")
-    private var entries: [FileEntry] = []
-    private var rowByURL: [URL: Int] = [:]
-    private var applyingModel = false
-    private var loop: ObservationLoop?
+    let context: PaneContext
+    let scrollView = NSScrollView()
+    let table = ListTableView()
+    let header = ListHeaderView()
+    let message = NSTextField(labelWithString: "")
+    var entries: [FileEntry] = []
+    /// URL → row of `entries` (the pane's `PaneEntries.index` for exactly these rows): the model's selection becomes rows with one
+    /// lookup per selected item.
+    private var rowIndex: EntryIndex?
+    /// One `NSTableColumn` per `ListColumnID` (hidden ones included) + the filler that takes the space the columns leave.
+    var columns: [ListColumnID: NSTableColumn] = [:]
+    var applyingModel = false
+    var applyingLayout = false
+    var loop: ObservationLoop?
+    /// The folder `entries` were laid out for (a different one reloads instead of diffing).
+    var appliedPath: URL?
+    // what the table last told the model — the table's selection is trusted over the model's while they agree
+    var lastPushedRows = IndexSet()
+    var lastPushedURLs: [URL] = []
+    var anchorRow: Int?
+    var needsSelectionRestore = false
+    private var clipObserver: NSObjectProtocol?
+    /// How the rows were last brought up to date — a refresh that touched a few files should be a diff, not a reload (e2e checks).
+    private(set) var diffUpdates = 0
+    private(set) var reloads = 0
 
     var focusTarget: NSView { table }
 
@@ -33,26 +53,32 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     // MARK: setup
 
     override func loadView() {
-        func column(_ id: NSUserInterfaceItemIdentifier, _ title: String, width: CGFloat, min: CGFloat, align: NSTextAlignment = .left) -> NSTableColumn {
-            let c = NSTableColumn(identifier: id)
-            c.title = title
-            c.headerCell.alignment = align
-            c.width = width
-            c.minWidth = min
-            c.resizingMask = [.userResizingMask, .autoresizingMask]
-            return c
+        for id in ListColumnID.allCases {
+            let column = makeColumn(id)
+            columns[id] = column
+            table.addTableColumn(column)
         }
-        let name = column(Column.name, String(localized: "Name"), width: 400, min: Metrics.nameColumnMinWidth)
-        let date = column(Column.date, String(localized: "Date Modified"), width: Metrics.dateColumnWidth, min: 100)
-        let kind = column(Column.kind, String(localized: "Kind"), width: Metrics.kindColumnWidth, min: 80)
-        let size = column(Column.size, String(localized: "Size"), width: Metrics.sizeColumnWidth, min: 60, align: .right)
-        for c in [name, date, kind, size] { table.addTableColumn(c) }
-        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        // the filler takes whatever width the columns leave, so the table always fills the window (a press on the blank part to
+        // the right of the last column is a press on the table: it deselects, it draws a rectangle) and no real column stretches
+        let filler = NSTableColumn(identifier: Self.fillerID)
+        filler.title = ""
+        filler.minWidth = 0
+        filler.width = 0
+        filler.maxWidth = 100_000
+        filler.resizingMask = .autoresizingMask
+        filler.isEditable = false
+        table.addTableColumn(filler)
+        // the filler is fitted by hand (`fitFiller`): the table's own autoresizing does not know about the sidebar inset
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.allowsColumnReordering = true
+        table.allowsColumnResizing = true
+        table.allowsColumnSelection = false
 
         // stock `.inset` list (Finder's), stock header, system selection highlight, system colours
         table.style = .inset
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
+        table.allowsTypeSelect = true
         table.usesAlternatingRowBackgroundColors = false
         table.gridStyleMask = []
         table.focusRingType = .none
@@ -63,10 +89,19 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         table.setAccessibilityIdentifier("list")
         table.setAccessibilityLabel(String(localized: "Files"))
         table.menuProvider = { [weak self] row in self?.contextMenu(row: row) }
+        table.marqueeDidEnd = { [weak self] rows in self?.pushSelection(rows) }
+        table.doubleClicked = { [weak self] _ in self?.openSelection() }
+
+        header.menuProvider = { [weak self] in self?.headerMenu() }
+        header.fitColumn = { [weak self] index in self?.fit(columnAt: index) }
+        table.headerView = header
+        // the folder's columns before the first draw: no wide table that shrinks a moment later
+        syncLayout(to: ListSettingsStore.shared.settings.columns(for: context.pane.path.path))
 
         scrollView.documentView = table
         scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
+        scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
         scrollView.automaticallyAdjustsContentInsets = true
 
         message.font = Metrics.bodyFont
@@ -94,9 +129,36 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         view = root
     }
 
+    private func makeColumn(_ id: ListColumnID) -> NSTableColumn {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id.rawValue))
+        column.title = id.title
+        column.headerCell.alignment = id.isRightAligned ? .right : .left
+        column.width = id.defaultWidth
+        column.minWidth = id.minWidth
+        column.maxWidth = 4000
+        column.resizingMask = .userResizingMask
+        if let key = id.sortKey {
+            // the direction of the first click on the header: A → Z, but newest / biggest first (Finder)
+            column.sortDescriptorPrototype = NSSortDescriptor(key: id.rawValue, ascending: SortSpec.firstClick(on: key).ascending)
+        }
+        return column
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        ListViews.register(self)
+        // the visible width changes when the vertical scroller comes and goes (a folder that outgrew the window), without the
+        // controller's own view changing size: the filler column has to follow
+        scrollView.contentView.postsFrameChangedNotifications = true
+        clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fitFiller() }
+        }
         loop = ObservationLoop { [weak self] in self?.applyModel() }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        fitFiller()  // the window was resized
     }
 
     override func viewDidAppear() {
@@ -112,23 +174,16 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         let newEntries = paneEntries.entries
         let loadState = paneEntries.loadState
         let selection = pane.selection
+        let wantedLayout = ListSettingsStore.shared.settings.columns(for: pane.path.path)
         applyingModel = true
         defer { applyingModel = false }
 
-        if newEntries != entries {
-            entries = newEntries
-            rowByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
-            let renaming = InlineRename.suspend()  // a rename in progress survives the reload (F1)
-            table.reloadData()
-            if let renaming { InlineRename.resume(renaming, on: nameField(for: renaming.url)) }
-        }
-
-        // rows the model selects → the table (scrolling the first one into view when the model, not the user, moved it)
-        let wanted = IndexSet(selection.compactMap { rowByURL[$0] })
-        if wanted != table.selectedRowIndexes {
-            table.selectRowIndexes(wanted, byExtendingSelection: false)
-            if let first = wanted.first { table.scrollRowToVisible(first) }
-        }
+        if newEntries != entries { updateRows(to: newEntries, in: pane.path) }
+        rowIndex = paneEntries.index  // for these very rows (`entries` is `newEntries` now)
+        appliedPath = pane.path
+        syncLayout(to: wantedLayout)
+        syncSortDescriptor(to: pane.sort)
+        syncSelection(to: selection, anchor: pane.anchor)
 
         switch loadState {
         case .failed(let text, _):
@@ -140,6 +195,76 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         default:
             message.isHidden = true
         }
+    }
+
+    /// Put `new` on screen. A refresh that added, removed or changed a few files updates just those rows (nothing flickers, the
+    /// selection stays where it is); a different folder, or a re-sort that moved everything, reloads.
+    private func updateRows(to new: [FileEntry], in path: URL) {
+        let old = entries
+        entries = new
+        rowIndex = nil  // the caller hands over the index of the new rows
+        var plan: ListDiff?
+        if appliedPath == path, !old.isEmpty, !new.isEmpty, let diff = ListDiff.between(old, new),
+            old.count - diff.removed.count + diff.inserted.count == new.count
+        {
+            plan = diff
+        }
+        // a rename in progress survives a rebuild of its cell (F1); rows inserted or removed around it keep their cells as they are
+        let rebuildsCells = plan.map { !$0.changed.isEmpty } ?? true
+        let renaming = rebuildsCells ? InlineRename.suspend() : nil
+        defer { if let renaming { InlineRename.resume(renaming, on: nameField(for: renaming.url)) } }
+
+        if let diff = plan {
+            diffUpdates += 1
+            table.beginUpdates()
+            if !diff.removed.isEmpty { table.removeRows(at: IndexSet(diff.removed), withAnimation: []) }
+            if !diff.inserted.isEmpty { table.insertRows(at: IndexSet(diff.inserted), withAnimation: []) }
+            table.endUpdates()
+            if !diff.changed.isEmpty {
+                table.reloadData(forRowIndexes: IndexSet(diff.changed), columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
+            }
+            // the table moved its selection along with the rows; the model may disagree about which rows those are now
+            lastPushedRows = table.selectedRowIndexes
+            if !diff.removed.isEmpty || !diff.inserted.isEmpty { anchorRow = nil }
+        } else {
+            reloads += 1
+            table.reloadData()  // clears the selection: it is put back from the model below
+            needsSelectionRestore = true
+            anchorRow = nil
+        }
+    }
+
+    private func syncSortDescriptor(to spec: SortSpec) {
+        guard let column = ListColumnID(sortKey: spec.key) else { return }
+        if let current = table.sortDescriptors.first, current.key == column.rawValue, current.ascending == spec.ascending { return }
+        table.sortDescriptors = [NSSortDescriptor(key: column.rawValue, ascending: spec.ascending)]
+    }
+
+    private func syncSelection(to selection: [URL], anchor: URL?) {
+        if !needsSelectionRestore, selection == lastPushedURLs { return }
+        needsSelectionRestore = false
+        let wanted = rows(of: selection)
+        lastPushedURLs = selection
+        lastPushedRows = wanted
+        anchorRow = anchor.flatMap { row(of: $0) } ?? wanted.last
+        if wanted != table.selectedRowIndexes {
+            table.selectRowIndexes(wanted, byExtendingSelection: false)
+            // the model, not the user, moved the selection (Up, a pasted file…): bring it into view
+            if let first = wanted.first { table.scrollRowToVisible(first) }
+        }
+    }
+
+    /// The rows of `urls` among `entries` (the ones the list has).
+    func rows(of urls: [URL]) -> IndexSet {
+        if urls.isEmpty || entries.isEmpty { return [] }
+        if RowSelection.isWholeList(urls, of: entries) { return IndexSet(integersIn: 0..<entries.count) }  // ⌘A
+        if let rowIndex, rowIndex.count == entries.count { return rowIndex.rowSet(of: urls) }
+        return RowSelection.rows(of: urls, in: entries)
+    }
+
+    func row(of url: URL) -> Int? {
+        if let rowIndex, rowIndex.count == entries.count { return rowIndex.row(of: url) }
+        return RowSelection.rows(of: [url], in: entries).first
     }
 
     // MARK: table → model
@@ -157,20 +282,56 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         pushSelection(table.selectedRowIndexes)
     }
 
-    private func pushSelection(_ rows: IndexSet) {
-        let urls = rows.compactMap { $0 < entries.count ? entries[$0].url : nil }
-        context.model.setSelection(context.paneID, urls)
+    func pushSelection(_ rows: IndexSet) {
+        if rows == lastPushedRows, !needsSelectionRestore {
+            context.model.activatePane(context.paneID)
+            return
+        }
+        let extending = table.handlingModifiers.contains(.shift) || (NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false)
+        // the model keeps the anchor too: it is what a refresh or a re-sort cannot take away from a range that grows
+        let previous = anchorRow ?? context.pane.anchor.flatMap { row(of: $0) }
+        anchorRow = RowSelection.anchor(after: lastPushedRows, new: rows, previous: previous, extending: extending)
+        let urls = RowSelection.urls(of: rows, in: entries)
+        lastPushedRows = rows
+        lastPushedURLs = urls
+        let anchorURL = anchorRow.flatMap { $0 < entries.count ? entries[$0].url : nil }
+        context.model.setSelection(context.paneID, urls, anchor: anchorURL, normalized: true)
         context.model.activatePane(context.paneID)
     }
 
     @objc private func openClickedRow() {
         guard table.clickedRow >= 0 else { return }
+        openSelection()
+    }
+
+    private func openSelection() {
         pushSelection(table.selectedRowIndexes)
         CommandDispatcher.shared.run(commandID: "file.open", in: context.window.commandContext(paneID: context.paneID))
     }
 
     private func contextMenu(row: Int) -> NSMenu? {
         ContextMenuBuilder.menu(for: context.window.commandContext(paneID: context.paneID))
+    }
+
+    // MARK: sort (header clicks)
+
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard !applyingModel, let descriptor = tableView.sortDescriptors.first, let key = descriptor.key,
+            let column = ListColumnID(rawValue: key), let sortKey = column.sortKey
+        else { return }
+        context.model.setSort(context.paneID, SortSpec(sortKey, ascending: descriptor.ascending))
+    }
+
+    // MARK: type to select
+
+    /// Finder jumps to the first name that starts with what is typed — ignoring case and accents ("resume" finds "Résumé.pdf"),
+    /// from the top of the list each time, not onwards from the selection.
+    func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
+        row >= 0 && row < entries.count ? entries[row].name : nil
+    }
+
+    func tableView(_ tableView: NSTableView, nextTypeSelectMatchFromRow startRow: Int, toRow endRow: Int, for searchString: String) -> Int {
+        NameFolding.firstMatch(in: entries, typed: searchString) ?? -1
     }
 
     // MARK: data source / delegate
@@ -191,30 +352,38 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let column = tableColumn, row < entries.count else { return nil }
+        guard let column = tableColumn, row < entries.count, let id = ListColumnID(rawValue: column.identifier.rawValue) else { return nil }
         let entry = entries[row]
-        switch column.identifier {
-        case Column.name:
-            let cell = (tableView.makeView(withIdentifier: Column.name, owner: nil) as? NameCellView) ?? NameCellView()
-            cell.identifier = Column.name
-            cell.configure(with: entry, icon: AppServices.shared.icons.icon(for: entry))
+        let style = ListViewHooks.shared.style(for: entry)
+        if id == .name {
+            let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? NameCellView) ?? NameCellView()
+            cell.identifier = column.identifier
+            cell.configure(with: entry, icon: AppServices.shared.icons.icon(for: entry), style: style)
             return cell
-        case Column.date:
-            return textCell(tableView, Column.date, Formatting.dateText(for: entry), .left)
-        case Column.kind:
-            return textCell(tableView, Column.kind, entry.kind, .left)
-        case Column.size:
-            return textCell(tableView, Column.size, Formatting.sizeText(for: entry), .right)
-        default:
-            return nil
         }
+        let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? TextCellView) ?? TextCellView()
+        cell.identifier = column.identifier
+        cell.configure(text: Self.text(for: id, of: entry, style: style), alignment: id.isRightAligned ? .right : .left, style: style)
+        return cell
     }
 
-    private func textCell(_ table: NSTableView, _ id: NSUserInterfaceItemIdentifier, _ text: String, _ alignment: NSTextAlignment) -> TextCellView {
-        let cell = (table.makeView(withIdentifier: id, owner: nil) as? TextCellView) ?? TextCellView()
-        cell.identifier = id
-        cell.configure(text: text, alignment: alignment)
-        return cell
+    /// What a cell says: the row style's text for the column when a feature supplies one (T1's tags), else the entry's own.
+    static func text(for column: ListColumnID, of entry: FileEntry, style: ListRowStyle) -> String {
+        style.columnText[column] ?? text(for: column, of: entry)
+    }
+
+    static func text(for column: ListColumnID, of entry: FileEntry) -> String {
+        func date(_ d: Date?) -> String { d.map { Formatting.formatDate($0) } ?? "" }
+        switch column {
+        case .name: return entry.name
+        case .date: return date(entry.modified)
+        case .created: return date(entry.created)
+        case .opened: return date(entry.lastOpened)
+        case .added: return date(entry.dateAdded)
+        case .kind: return entry.kind
+        case .size: return Formatting.sizeText(for: entry)
+        case .tags: return ""  // T1 fills this column through a row style (`ListRowStyle.columnText`)
+        }
     }
 }
 
@@ -251,3 +420,4 @@ extension ListViewController: RenameableContent {
         InlineRename.begin(field: field, entry: entries[row], restoreFocus: table, context: context)
     }
 }
+

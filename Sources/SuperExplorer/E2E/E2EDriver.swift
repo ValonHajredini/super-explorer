@@ -80,7 +80,7 @@ final class E2EDriver {
     private func run(_ cmd: String, _ p: [String: Any]) async throws -> Any {
         switch cmd {
         case "ping": return "pong"
-        case "state": return stateJSON()
+        case "state": return stateJSON(light: (p["light"] as? Bool) ?? false)
         case "elements": return try elementsJSON(window: try window(p), verbose: (p["verbose"] as? Bool) ?? false)
         case "click": return try await click(p)
         case "drag": return try await drag(p)

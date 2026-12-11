@@ -14,7 +14,20 @@ final class PaneEntries {
     }
 
     /// Sorted, filtered entries — exactly the rows to draw, in order.
-    private(set) var entries: [FileEntry] = []
+    private(set) var entries: [FileEntry] = [] {
+        didSet { entriesVersion += 1 }
+    }
+    /// Counts every replacement of `entries` (a cache of something computed from them knows when it is stale).
+    @ObservationIgnored private(set) var entriesVersion = 0
+    @ObservationIgnored private var indexStore: (version: Int, index: EntryIndex)?
+    /// URL → row of `entries`: a big listing brings it from the background with its rows; a small one builds it on first use.
+    /// Turning a selection into rows or entries goes through it (one lookup per selected item, never a pass over every row).
+    var index: EntryIndex {
+        if let stored = indexStore, stored.version == entriesVersion { return stored.index }
+        let built = EntryIndex(entries)
+        indexStore = (entriesVersion, built)
+        return built
+    }
     private(set) var loadState: LoadState = .loading
 
     @ObservationIgnored private let paneID: PaneID
@@ -27,6 +40,18 @@ final class PaneEntries {
     /// While a search is open (S1) the pane shows its results, not its folder: the results ARE the entries (so the selection,
     /// the status bar, Open, Copy and Quick Look work on them like on any row). `nil` = the folder's own listing.
     @ObservationIgnored private var override: [FileEntry]?
+    /// Listings at least this long are filtered and sorted off the main thread (100,000 entries sort in ~0.2 s).
+    static let backgroundThreshold = 3_000
+    /// Which `recompute` is the newest; an answer from the background is used only if nothing newer has been applied since.
+    @ObservationIgnored private var requested = 0
+    @ObservationIgnored private var applied = 0
+    /// The folder `entries` belongs to (a result for another folder is never shown).
+    @ObservationIgnored private var entriesPath: URL?
+    /// A check of the selection that was asked for and has not been made yet — its result was overtaken by a newer one, or the
+    /// user changed the selection while it was worked out. The next result makes it (a stronger check covers a weaker one).
+    @ObservationIgnored private var owedPrune: EntryPipeline.PruneMode = .none
+    /// How long the last filter + sort took, in ms (the test driver reports it; the list's 100,000-file budget is measured with it).
+    @ObservationIgnored private(set) var lastProcessMilliseconds: Double = 0
 
     init(paneID: PaneID, model: BrowserModel) {
         self.paneID = paneID
@@ -39,6 +64,7 @@ final class PaneEntries {
         if boundPath != pane.path {
             override = nil  // another folder cannot be showing the results of a search in the old one
             boundPath = pane.path
+            owedPrune = .none  // another folder: its first fresh listing decides about the selection
             subscription?.cancel()
             let listing = AppServices.shared.directories.listing(for: pane.path)
             self.listing = listing
@@ -48,42 +74,92 @@ final class PaneEntries {
             subscription = listing.subscribe { [weak self] in self?.listingChanged() }
             return
         }
-        recompute(pane)
-        dropHiddenSelection()
+        // the pane changed what it shows of the SAME folder (hidden files off, a filter): an entry the folder has but the pane now
+        // hides must not stay selected — the status bar would say "1 selected" with nothing highlighted. No listing will ever say so
+        // (nothing changed on disk), so the pane lets go of it here; a selected path the listing does not have (yet) is not touched.
+        let settled = listing.map { $0.hasLoaded && $0.failure == nil } ?? false
+        recompute(pane, prune: settled ? .hiddenOnly : .none)
     }
 
     /// Show `entries` instead of the folder's listing (a search's results, in the order they are drawn), or — `nil` — the folder
-    /// again. The one who sets them keeps the selection in step: nothing here prunes it (hits live in other folders).
+    /// again. The one who sets them keeps the selection in step: nothing here prunes it (hits live in other folders); when the
+    /// folder comes back, only what it has but the pane hides leaves the selection.
     func setOverride(_ entries: [FileEntry]?) {
         override = entries
         guard let pane = lastPane else { return }
-        recompute(pane)
-        if entries == nil { dropHiddenSelection() }
+        let settled = listing.map { $0.hasLoaded && $0.failure == nil } ?? false
+        recompute(pane, prune: entries == nil && settled ? .hiddenOnly : .none)
     }
 
     var hasOverride: Bool { override != nil }
 
     private func listingChanged() {
         guard let pane = lastPane else { return }
-        recompute(pane)
-        guard override == nil else { return }  // results are not the folder: its listing prunes nothing
         // a listing finished AFTER we subscribed is fresh: entries the selection names that are gone can be dropped
-        if let listing, listing.hasLoaded, listing.completedRefreshes > refreshesAtSubscribe, listing.failure == nil {
-            model?.pruneSelection(paneID, keeping: Set(entries.map(\.url)), allListed: Set(listing.entries.map(\.url)))
-        }
+        var fresh = false
+        if let listing, listing.hasLoaded, listing.completedRefreshes > refreshesAtSubscribe, listing.failure == nil { fresh = true }
+        recompute(pane, prune: fresh ? .goneAndHidden : .none)
     }
 
-    /// The pane changed what it shows of the SAME folder (hidden files off, a filter): an entry the folder has but the pane
-    /// now hides must not stay selected — the status bar would say "1 selected" with nothing highlighted. No listing will
-    /// ever say so (nothing changed on disk), so the pane lets go of it here. A selected path the listing does not have
-    /// (yet) is not touched: the next fresh listing decides about it, as before.
-    private func dropHiddenSelection() {
-        guard override == nil, let listing, listing.hasLoaded, listing.failure == nil, let model,
-            let selection = model.pane(paneID)?.selection, !selection.isEmpty
-        else { return }
-        let listed = Set(listing.entries.map(\.url))
-        let pending = selection.filter { !listed.contains($0) }
-        model.pruneSelection(paneID, keeping: Set(entries.map(\.url)).union(pending), allListed: listed.union(pending))
+    private func recompute(_ pane: PaneState, prune asked: EntryPipeline.PruneMode = .none) {
+        if let override {
+            // a search's results (S1) take the folder's place as they are, in their order: no sort, no selection check (the hits
+            // live in other folders), and a listing of the folder still worked out in the background must not replace them
+            requested += 1
+            applied = requested
+            owedPrune = .none
+            entriesPath = nil
+            if override != entries { entries = override }
+            if loadState != .loaded { loadState = .loaded }
+            return
+        }
+        guard let listing else { return }
+        let prune = asked.covering(owedPrune)
+        owedPrune = prune
+        let state = Self.loadState(of: listing)
+        let raw = listing.entries
+        // `entryFilters` are main-actor closures: they run here, on whatever the hidden-files rule leaves
+        let filters = AppRegistry.shared.entryFilters.items.compactMap { $0.filter(pane) }
+        var source = raw
+        var hide = !pane.showHidden
+        if !filters.isEmpty {
+            if hide { source = source.filter { !$0.isHidden } }
+            hide = false
+            for filter in filters { source = filter(source) }
+        }
+        requested += 1
+        let ticket = requested
+        let path = pane.path
+        let sort = pane.sort
+        let selection = prune != .none ? (model?.pane(paneID)?.selection ?? []) : []
+        let previous = entriesPath == path ? entries : []
+        // `Output.unchanged` compares with `previous`; it only means "keep what is shown" while what is shown still IS `previous`
+        let shownVersion = entriesVersion
+
+        if source.count < Self.backgroundThreshold {
+            let started = ContinuousClock.now
+            let out = EntryPipeline.prepare(
+                source: source, listed: raw, hideHidden: hide, sort: sort, previous: previous, selection: selection,
+                prune: prune)
+            lastProcessMilliseconds = started.duration(to: .now).milliseconds
+            apply(out, state: state, path: path, ticket: ticket, pane: pane.id, selection: selection, prune: prune, shownVersion: shownVersion)
+            return
+        }
+        // a big folder: nothing is shown for a folder we are only now arriving in (its rows would be the old folder's)
+        if entriesPath != path {
+            entriesPath = nil
+            if !entries.isEmpty { entries = [] }
+            if loadState != .loading { loadState = .loading }
+        }
+        let started = ContinuousClock.now
+        Task { [weak self] in
+            let out = await EntryPipeline.prepareInBackground(
+                source: source, listed: raw, hideHidden: hide, sort: sort, previous: previous, selection: selection,
+                prune: prune)
+            guard let self else { return }
+            self.lastProcessMilliseconds = started.duration(to: .now).milliseconds
+            self.apply(out, state: state, path: path, ticket: ticket, pane: pane.id, selection: selection, prune: prune, shownVersion: shownVersion)
+        }
     }
 
     /// What a view of `pane` shows of a raw listing: hidden entries dropped unless the pane shows them, the `entryFilters`
@@ -97,24 +173,40 @@ final class PaneEntries {
         return FinderOrder.sorted(shown, by: pane.sort)
     }
 
-    private func recompute(_ pane: PaneState) {
-        if let override {
-            if override != entries { entries = override }
-            if loadState != .loaded { loadState = .loaded }
-            return
+    /// Show a result — unless the pane went to another folder meanwhile, or a newer result is already on screen.
+    private func apply(
+        _ out: EntryPipeline.Output, state: LoadState, path: URL, ticket: Int, pane id: PaneID, selection: [URL],
+        prune: EntryPipeline.PruneMode, shownVersion: Int
+    ) {
+        guard boundPath == path, ticket > applied else { return }
+        applied = ticket
+        // "unchanged" was judged against the rows shown when the work began. If another result went on screen since (two header
+        // clicks in a row on a big folder: descending is shown, and ascending comes back "same as before"), it says nothing.
+        let sameAsShown = out.unchanged && entriesVersion == shownVersion && entriesPath == path
+        if !sameAsShown {
+            entries = out.entries
+            if let index = out.index { indexStore = (entriesVersion, index) }
         }
-        guard let listing else { return }
-        let sorted = Self.display(listing.entries, for: pane)
-        if sorted != entries { entries = sorted }
-        let state: LoadState
-        if let f = listing.failure, case .message(let m, let code) = f {
-            state = .failed(message: m, code: code)
-        } else if listing.hasLoaded {
-            state = .loaded
-        } else {
-            state = .loading
-        }
+        entriesPath = path
         if state != loadState { loadState = state }
+        guard prune != .none else { return }
+        if let current = model?.pane(id), current.selection == selection {
+            if let kept = out.prunedSelection {
+                model?.setSelection(id, kept, normalized: true)
+            } else if let reordered = out.reorderedSelection {
+                model?.setSelection(id, reordered, anchor: current.anchor, normalized: true)
+            }
+            if ticket == requested { owedPrune = .none }  // (a newer request in flight carries the check itself)
+        } else if ticket == requested, let pane = lastPane, pane.path == path {
+            // the user changed the selection while this was worked out — on rows that may be gone now. Theirs is kept as it is
+            // and checked against the rows that are shown, in a round of its own.
+            recompute(pane, prune: prune)
+        }
+    }
+
+    private static func loadState(of listing: DirectoryListing) -> LoadState {
+        if let f = listing.failure, case .message(let m, let code) = f { return .failed(message: m, code: code) }
+        return listing.hasLoaded ? .loaded : .loading
     }
 
     /// Release the listing (the pane went away).
@@ -123,5 +215,14 @@ final class PaneEntries {
         subscription = nil
         listing = nil
         boundPath = nil
+        entriesPath = nil
+    }
+}
+
+extension Duration {
+    /// The duration in milliseconds.
+    var milliseconds: Double {
+        let (seconds, attoseconds) = components
+        return Double(seconds) * 1000 + Double(attoseconds) / 1e15
     }
 }

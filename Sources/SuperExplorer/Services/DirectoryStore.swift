@@ -14,6 +14,8 @@ final class DirectoryListing {
     private(set) var failure: Failure?
     /// Increments after every finished listing.
     private(set) var completedRefreshes = 0
+    /// How long the last listing took to read the folder, in ms (reported by the test driver).
+    private(set) var lastListMilliseconds: Double = 0
     /// Last time somebody subscribed (the store evicts the least recently used).
     fileprivate(set) var lastUsed = Date()
 
@@ -77,9 +79,11 @@ final class DirectoryListing {
         }
         inFlight = true
         let target = url
+        let started = ContinuousClock.now
         Task { [weak self] in
             let result: Result<DirectoryLister.Stamped, Error>
             do { result = .success(try await DirectoryLister.listStamped(target)) } catch { result = .failure(error) }
+            self?.lastListMilliseconds = started.duration(to: .now).milliseconds
             self?.finish(result)
         }
     }

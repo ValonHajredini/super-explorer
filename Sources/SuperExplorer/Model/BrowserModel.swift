@@ -30,6 +30,8 @@ final class BrowserModel {
     var activePane: PaneState { state.activePane }
     func pane(_ id: PaneID) -> PaneState? { state.pane(id) }
 
+    @ObservationIgnored private var selectedCache: [PaneID: (version: Int, selection: [URL], result: [FileEntry])] = [:]
+
     /// The entries the pane's views show (created and bound on first use).
     func paneEntries(_ id: PaneID) -> PaneEntries {
         if let existing = entriesByPane[id] { return existing }
@@ -39,11 +41,36 @@ final class BrowserModel {
         return entries
     }
 
+    /// How long the pane's folder took to list the last time, in ms (the test driver reports it).
+    func listingMilliseconds(_ id: PaneID) -> Double {
+        guard let pane = state.pane(id) else { return 0 }
+        return AppServices.shared.directories.listing(for: pane.path).lastListMilliseconds
+    }
+
     /// The entries the selection names that the pane currently shows, in display order.
     func selectedEntries(_ id: PaneID) -> [FileEntry] {
         guard let pane = state.pane(id) else { return [] }
-        let selected = Set(pane.selection)
-        return paneEntries(id).entries.filter { selected.contains($0.url) }
+        let shown = paneEntries(id)
+        // Menu validation and every command's `when` ask this on each key press: with 100,000 rows selected, hashing the selection and
+        // the listing each time costs ~0.3 s. The answer only changes with the selection or the entries (an array compares in O(1)
+        // while both sides share one buffer, which is the usual case).
+        // `entries` is read FIRST, on every call, cache hit or not: an observer of the selection (Quick Look's panel, a SwiftUI view)
+        // must be told when the selected entries change on disk too — `entriesVersion` is not observed, so a hit that skipped this
+        // read would leave such an observer following the selection only (a file saved under the panel was never drawn again).
+        let entries = shown.entries
+        if let cached = selectedCache[id], cached.version == shown.entriesVersion, cached.selection == pane.selection { return cached.result }
+        let result: [FileEntry]
+        if pane.selection.isEmpty {
+            result = []
+        } else if RowSelection.isWholeList(pane.selection, of: entries) {
+            result = entries  // ⌘A: everything, no hashing
+        } else {
+            // one lookup per selected item (an arrow key in a 100,000-row folder used to hash every row's URL: ~50 ms a key)
+            let rows = shown.index.rows(of: pane.selection)
+            result = rows.count == entries.count ? entries : rows.map { entries[$0] }
+        }
+        selectedCache[id] = (shown.entriesVersion, pane.selection, result)
+        return result
     }
 
     // MARK: actions
@@ -57,9 +84,14 @@ final class BrowserModel {
     func goForward(_ id: PaneID) { if state.goForward(id) { sync(id) } }
     func goUp(_ id: PaneID) { if state.goUp(id) { sync(id) } }
 
-    func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil) {
-        guard let current = state.pane(id), current.selection != urls.map(\.fileNormalized) else { return }
-        state.setSelection(id, urls, anchor: anchor)
+    /// `normalized: true` = the URLs come from a listing (already normal), so a 100,000-row ⌘A neither rebuilds nor re-compares them.
+    func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil, normalized: Bool = false) {
+        guard let current = state.pane(id) else { return }
+        let wanted = normalized ? urls : urls.map(\.fileNormalized)
+        // an unchanged selection (the same array, usually: equal arrays sharing one buffer compare in O(1)) changes nothing — unless
+        // the caller names another anchor
+        if current.selection == wanted, anchor == nil || anchor?.fileNormalized == current.anchor { return }
+        state.setSelection(id, wanted, anchor: anchor, normalized: true)
     }
 
     func setViewMode(_ id: PaneID, _ mode: String) { state.setViewMode(id, mode); sync(id) }

@@ -200,7 +200,11 @@ public actor SuperExplorerApp {
     // MARK: reading
 
     /// Windows → tabs → panes, plus each feature's `testState`.
-    public func state() async throws -> AppState { AppState(json: try await client.request("state")) }
+    /// `light: true` leaves out every pane's `visibleNames` and `selection` paths (use `visibleCount` / `selectionCount`): for folders
+    /// of 100,000 entries, where those lists are megabytes a poll.
+    public func state(light: Bool = false) async throws -> AppState {
+        AppState(json: try await client.request("state", light ? ["light": true] : [:]))
+    }
 
     /// The accessibility tree of a window, flattened depth-first. `window` is an index into `state.windows` (default: the
     /// focused window); `tab` picks one of its tabs (default: the one that shows — only that one has a visible tree).
@@ -353,17 +357,23 @@ public actor SuperExplorerApp {
         return url
     }
 
+    /// What a driver command that took a picture on the way (a `drag` with `screenshotWhileDown`) said about it.
+    func noteScreenshot(_ answer: JSONValue) {
+        lastScreenshotMethod = answer["method"].string.flatMap(ScreenshotMethod.init(rawValue:))
+        lastScreenshotNote = answer["note"].string
+    }
+
     // MARK: waiting
 
     /// Poll the app's state until `predicate` holds (like Playwright's `expect.poll`). Throws a timeout carrying the last state.
     public func waitUntil(
-        timeout: TimeInterval = 5, interval: TimeInterval = 0.05, _ description: String = "the condition",
+        timeout: TimeInterval = 5, interval: TimeInterval = 0.05, light: Bool = false, _ description: String = "the condition",
         _ predicate: @Sendable (AppState) throws -> Bool
     ) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         var last: AppState?
         while true {
-            let current = try await state()
+            let current = try await state(light: light)
             last = current
             if try predicate(current) { return }
             if Date() > deadline { break }

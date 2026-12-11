@@ -24,11 +24,27 @@ enum CommandDoubleClick {
     static func entryURL(under point: NSPoint, in window: NSWindow) -> URL? {
         var view = window.contentView?.superview?.hitTest(point)
         while let current = view {
-            let id = current.accessibilityIdentifier()
-            if id.hasPrefix("entry:") { return PathUtil.url(String(id.dropFirst("entry:".count))) }
+            if let url = entryURL(of: current) { return url }
+            // While a mouse-down is being dispatched, a table subclass that takes its own presses (the list's: the selection
+            // rectangle) is hit-tested as the table itself, never its rows — the row under the point names the entry then.
+            if let table = current as? NSTableView {
+                let local = table.convert(point, from: nil)
+                let row = table.row(at: local), column = table.column(at: local)
+                if row >= 0 {
+                    if let rowView = table.rowView(atRow: row, makeIfNecessary: false), let url = entryURL(of: rowView) { return url }
+                    if column >= 0, let cell = table.view(atColumn: column, row: row, makeIfNecessary: false), let url = entryURL(of: cell) {
+                        return url
+                    }
+                }
+            }
             view = current.superview
         }
         return nil
+    }
+
+    private static func entryURL(of view: NSView) -> URL? {
+        let id = view.accessibilityIdentifier()
+        return id.hasPrefix("entry:") ? PathUtil.url(String(id.dropFirst("entry:".count))) : nil
     }
 
     /// The entry for `url` when one of the window's panes lists it and it is a folder (a package is a file).

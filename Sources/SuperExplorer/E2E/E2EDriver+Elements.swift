@@ -78,7 +78,8 @@ struct AccessibilityWalker {
     private mutating func walkRows(of table: NSTableView, depth: Int) {
         // the column headers (the system keeps them out of the table's children)
         if let header = table.headerView {
-            for (index, column) in table.tableColumns.enumerated() {
+            // (a hidden column and the list's blank filler column are not headers anyone sees)
+            for (index, column) in table.tableColumns.enumerated() where !column.isHidden && !column.title.isEmpty {
                 let rect = header.convert(header.headerRect(ofColumn: index), to: nil)
                 elements.append(
                     E2EElement(

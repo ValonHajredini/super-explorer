@@ -358,8 +358,8 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
 - **The clipboard is the system pasteboard** (`ClipboardState`): ⌘C writes file URLs (one pasteboard item each, what Finder writes and reads), ⌘V reads whatever file
   URLs are there — from Finder too. ⌘X writes the same and marks the items cut (`CutMark` + the pasteboard's `changeCount`): they are drawn faded until a ⌘V moves them;
   a ⌘C in another app in between turns that ⌘V into a plain copy and clears the mark. ⌥⌘V (Edit ▸ Move Item Here) moves what ⌘C copied. After a move the stale URLs
-  leave the pasteboard. **Dimming seam:** a row / tile asks `ClipboardState.shared.isCut(url)` and repaints on `ClipboardState.cutMarksDidChange` (`EntryRowView` does; the
-  icon view's tiles use `ClipboardState.cutAlpha` the same way).
+  leave the pasteboard. **Dimming seam:** a row / tile asks `ClipboardState.shared.isCut(url)` and repaints on `ClipboardState.cutMarksDidChange` (the list does it as a **row style**,
+  `clipboard.cut` in `ListViewFeature`, so a cut and any other row style share one mechanism — see "The list view"; the icon view's tiles use `ClipboardState.cutAlpha` directly).
 - **Edit ▸ Cut / Copy / Paste** are the foundation's responder-chain seam (`Shell/BrowserWindowController+EditCommands.swift`, see "Contribution points"): the
   clipboard feature only registers `edit.cut` / `edit.copy` / `edit.paste`, and their `when` dims the menu lines.
 - **Rename in place — the seam `PaneViewController.beginRename(_ url:)`**: it hands the request to the pane's view if it conforms to `RenameableContent`
@@ -378,6 +378,95 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
   right-click menu holds for the active pane — the real one is modal), `trashSounds`, `dimmed` (rows drawn faded), `cut`, `pasteboard`.
 - Context-menu groups used: `new` 10 (background only: New Folder / Text File / Markdown File), `file` 20 (Rename, Duplicate), `clipboard` 30 (Copy, Cut, Paste Item),
   `trash` 90. File menu groups: 5 new items, 10 open, 20 rename / duplicate, 40 trash.
+### The list view (L1: `Features/ListView/`, Core `ListColumns` / `ListViewSettings` / `RowSelection` / `NameFolding+TypeSelect` / `FastOrder` / `EntryPipeline` / `BulkListing`)
+
+Finder's list on a stock view-based `NSTableView` (`.inset`): sort descriptors with the header indicator, resizable / reorderable columns,
+a blank **filler column** last (it takes the width the real columns leave, so the table always fills the window: a press right of the last
+column is a press on the table — `fitFiller()` sets it by hand, `columnAutoresizingStyle` is `.noColumnAutoresizing`).
+- **Sorting.** A header click sets `pane.sort` (`SortKey`: name, dateModified, dateCreated, dateLastOpened = access time, dateAdded, kind,
+  size); the same header again reverses; the first click is Finder's direction (`SortSpec.firstClick`: A→Z for Name / Kind, newest / biggest first
+  for dates / Size). Commands `list.sort.<key>` do the same from the menu. Order is `FinderOrder` (`localizedStandardCompare`); above 2000 entries
+  `FastOrder` sorts by an ASCII comparator and then the exact pass fixes any difference, so the result is **always exactly Finder order**.
+- **Columns.** Ids in `ListColumnID`: `name date created opened added kind size tags` (Tags is a placeholder until T1). Right-click a header for
+  Finder's column menu — its lines in Finder's order (`ListColumnID.headerMenu`: Date Modified, Date Created, Date Last Opened, Date Added,
+  Size, Kind, Tags; no line for Name, which cannot hide) — whose lines run the commands `list.column.<id>`; a divider drag resizes, a double-click on it fits the widest
+  name (`ColumnFit`), a header drag reorders (`ListColumnLayout.allowsMove`: Name stays first). A name that is cut off has its full text as a tooltip.
+- **Per-folder memory** (settings namespace `list-view`, `ListViewSettings`, `ListSettingsStore.shared`): each folder keeps its own sort and column
+  layout; a folder you never touched starts with the **last used** ones. LRU of 5000 folders, `rebase(from:to:)` follows a renamed folder.
+  `FolderMemoryController` (an overlay) applies the remembered sort when a pane arrives in a folder and records user changes; writes are
+  immediate except column widths (debounced) and everything is flushed at quit.
+- **Selection and keys** (as Finder): click, ⌘-click, ⇧-click, ⌘A, arrows, ⇧-arrows; **⌥↑ / ⌥↓** select the first / last row; **Home / End / Page Up /
+  Page Down only scroll** (the selection stays); typing selects the first name that starts with the text, **ignoring case and accents**
+  (S1's `NameFolding` — the one folding of the app, so type-to-select and search agree; the prefix part is `NameFolding+TypeSelect`:
+  "resume" finds "Résumé", NFC or NFD), scanning from the top each time, and a name that matches *as typed* beats one that only matches
+  without its accents. The model's `pane.anchor` is the ⇧ anchor (`RowSelection.anchor`); the list reads ⇧ from `ListTableView.handlingModifiers`
+  (the event the table is handling), not `NSApp.currentEvent` (stale for events the driver hands to the window). A press on empty space — or
+  on a non-name cell — and a drag of 4 pt draws a **selection rectangle** (`ListTableView.trackRectangle`; ⌘ toggles, ⇧ adds, Esc cancels, it autoscrolls;
+  drawn in the neutral grey of Finder's and the icon view's rubber band, never the accent colour — that vanishes on the rows it selects). A plain press on
+  an unselected row's non-name cell selects the row on the press, without waiting for the release to rule out a drag.
+  **`ListTableView` must never override `mouseDown(with:)`** — an `NSTableView` subclass that does (even one that only calls `super`) gets AppKit's older
+  click handling for every press (measured on macOS 27: a ⌘-click selects on the press, and the second press of a ⌘-double-click toggles the row off
+  again, so N2's ⌘-double-click on a file opened the rest of the selection). A press that may start a rectangle is routed by hit-testing instead: while a
+  left mouse-down is dispatched, `ListTableView.hitTest` answers with a private `PressCatcher` subview for such presses; the catcher runs the rectangle, a
+  press that was only a click goes on to the table's own `mouseDown`, and the second press of a double-click there opens the selection through
+  `doubleClicked` (the same as `doubleAction`). Every other press — the name cell, a control in a cell — is the stock table's, untouched. (A local event
+  monitor that ran the rectangle before the window saw the press was tried: AppKit stopped dispatching events after a double-click through it.)
+  Code that hit-tests under a press (N2's `CommandDoubleClick`, F1's slow-click rename) must walk up to the table and ask it for the row — the hit
+  view may be the catcher or the table itself, never a row; `CommandDoubleClick.entryURL(under:in:)` does.
+  **D1 (drag and drop):** a press on the *name* cell goes straight to the stock table, so a file drag needs only the data-source methods —
+  `tableView(_:pasteboardWriterForRow:)`, `validateDrop`, `acceptDrop` in an extension of `ListViewController` in D1's own file, plus
+  `table.registerForDraggedTypes` / `setDraggingSourceOperationMask` — nothing in `ListTableView` has to change; the other cells keep drawing the rectangle.
+- **Live update.** A refresh is a diff (`ListDiff.between`: common prefix / suffix + `CollectionDifference` on the middle, ≤ 3000 changed): rows are
+  inserted / removed / reloaded in place, so the selection, anchor and scroll position stay and nothing flickers; a different folder or a re-sort that moved
+  everything `reloadData`s and puts the selection back from the model.
+- **Big folders** (measured, 100,300 entries, debug build; numbers are in the L1 report): `getattrlistbulk` listing (`BulkListing`) ≈ 0.2–0.3 s. It answers
+  **only on APFS and HFS+**, and returns `nil` — the caller then lists with `FileManager`, as before L1 — for every other volume (exFAT / FAT / SMB / NFS: the raw
+  call also returns the AppleDouble `._name` files that `FileManager` and Finder never list — measured on exFAT, 6,024 names for 3,012 files), a folder it may not
+  open, a read that fails (`EINTR` is retried), an entry the kernel reports an error for (`ATTR_CMN_ERROR`), a name that is not UTF-8 or a record that does not fit
+  its buffer. It reads the Finder flags too (`ATTR_CMN_FNDRINFO`): a folder with the bundle bit is a package, a file with the alias bit has the Kind "Alias" whatever its
+  extension. A name the kernel hands back twice because the folder changed mid-read is listed once. `BulkListingTests` compares both routes field for field on a mixed
+  folder (NFD / NFC names, a line break in a name, 255 bytes, links, aliases, packages, hidden flags) — and on any folder you name: `SE_TEST_LISTING_DIR=<path> swift
+  test --filter CoreTests.BulkListingTests` (a mounted volume, a 100,000-file folder; it prints both times). **A field added to `FileEntry` is set on BOTH
+  routes** (`DirectoryLister.entries(from:in:)` and `entry(for:listedIn:)`) and compared in `expectSameEntries` — C1's `isAlias` is
+  `!isSymlink && raw.finderFlags & BulkListing.aliasFinderFlag != 0` there, with C1's Kind rule for links (a link to a folder says "Alias" too); the *Kind* text is resolved once per extension / UTI under a budget (`KindResolver.Session`) — never
+  `localizedTypeDescription` per file; filter + sort run **off the main thread** from 3000 entries (`PaneEntries.backgroundThreshold`, `EntryPipeline.prepareInBackground`,
+  ticketed so a stale result is dropped — and a result's "nothing changed" only counts while the rows it was compared with are still the rows on screen
+  (`entriesVersion`), and a selection check whose result was dropped or overtaken by the user is owed to the next result (`owedPrune`)); ⌘A pushes the selection as one array equality (`setSelection(..., normalized: true)` skips 100k path normalisations).
+  `ctx.selection` (`BrowserModel.selectedEntries`) is cached per pane (entries version + the selection array), because every menu validation and every command's `when`
+  asks for it on each key press: with 100,300 rows selected an uncached answer cost ~0.3 s a time. A `when` may use it freely; per-entry work in a `when` is still a bug.
+  (The cache reads `entries` on every call, hit or not, so an observer of the selection — Q1's panel — also hears when the selected files change on disk.)
+  **Selection ↔ rows go through `PaneEntries.index`** (`EntryIndex`, Core: URL → row, built off the main thread with a big listing, lazily for a small one): one
+  lookup per selected item — a pass over the rows hashed 100,000 URLs (~50 ms) on every arrow key. ⌘A is recognised as `RowSelection.isWholeList` (identity
+  compares in Core), and a whole-list selection follows a re-sort in the new order (`EntryPipeline.Output.reorderedSelection`). Type-to-select scans in Core
+  (`NameFolding.firstMatch(in:typed:)`) and folds Latin letters with accents letter by letter without Foundation (`latinPrefixMatch`, checked against `fold` for
+  every letter U+00C0–U+024F). **Main-thread stalls** (the longest stretch without a frame, `MainThreadStalls`, measured with nobody polling the app) on
+  100,300 entries: see the L1 report / `L1 STALL` lines of `L1_BigFolderTests`.
+  The Core target is built `-O` even in debug (`Package.swift`) so a debug app measures like release. A new place that lists many entries must use
+  `BulkListing` / `EntryPipeline`, never `contentsOfDirectory` + per-file resource values.
+- **The API other stories use** (`ListViewAPI.swift`; `ListViews.handle(for: paneID)` is `nil` while the pane shows another view):
+  `scrollState` (get / set a `ListScrollState`: top entry + offset, survives re-listing — N1 saves it on Back / Forward), `reveal(url)`,
+  `refreshRowStyles()` (in place: no reload, so a name being edited and the selection are untouched; every row the table holds, also the ones it keeps ready
+  just off screen). **Rename in place has ONE seam, F1's** — `RenameableContent.beginRename(_ url:)`, which this controller conforms to (`InlineRename`, real
+  rename rules; it survives a reload, `updateRows` suspends / resumes it); the list has no rename API of its own.
+  **Row styles — how a feature decorates rows without touching the table:**
+  `ListViewHooks.shared.rowStyles.add(ListRowStyleContribution(id:, order:, style: { entry in ListRowStyle(…) }))` and
+  `ListViewHooks.shared.invalidateRowStyles()` when what the style depends on changes. A `ListRowStyle` carries `dimmed` (F1's cut items are the
+  `clipboard.cut` style: faded to `ListRowStyle.dimmedAlpha`, redrawn on `ClipboardState.cutMarksDidChange`), `nameAccessory` (+ `nameAccessoryLabel` for
+  VoiceOver: a small image at the trailing edge of the name cell, where Finder's list draws tag dots — the name is cut off before it) and `columnText`
+  (the text of a column the entry has no data for). **T1 (tags)** is one contribution: `ListRowStyle(nameAccessory: <the dots, one NSImage>,
+  nameAccessoryLabel: "Red, Work", columnText: [.tags: "Red, Work"])`, looked up from a dictionary by `entry.url` (the closure runs for every cell that
+  scrolls into view), with `invalidateRowStyles()` when tags change; the Tags column and its header-menu line already exist. Contributions are merged in
+  `order`: any may dim, a later accessory / column text replaces an earlier one. Sorting by Tags needs a `SortKey` (T1's to add: `ListColumnID.tags.sortKey` is `nil`).
+- **Menu:** the list owns **View ▸ as List (⌘2)**, command `view.as-list`, `.view(10, order: 2)` (V1 owns `view.as-icons` ⌘1, V2 `view.as-columns` ⌘3, same group).
+- **Test hooks:** the `list` testState reports `rowCount`, `entryCount`, `visibleRange {first,last}` (**a cheap read for a big folder**, no names), `columns`
+  (id / title / visible / width, in table order), `sortIndicator`, `headerMenu`, `tooltips`, `dimmed`, `accessories` (rows with a name accessory), `scroll`, `updates {diffs, reloads}`,
+  `geometry` and `perf {listMs, processMs, entries, longestStallMs, stallsOverFrame}` (the stall numbers count since the E2E-only command
+  `list.debug.reset-stalls`; a rename in progress is F1's `features.fileops.rename`); E2E-only commands `list.debug.*` (scroll save /
+  restore, dim, decorate = a name accessory + a Tags text, move-column, reveal, switch to icon mode) exist because a header drag and a second view cannot be
+  made with synthetic events. The selection rectangle is pictured while the button is down (`drag(…, screenshotWhileDown:)` →
+  `docs/screenshots/L1-selection-rectangle.png`). The header menu is a stock `NSMenu`: its lines are asserted through `headerMenu`, a picture of it cannot be
+  taken (the window server refuses a menu window, even to the app itself). A header drag-reorder with a real mouse and the selection rectangle's autoscroll are
+  checked by hand.
 
 ### Quick Look (Q1)
 
@@ -850,9 +939,9 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   `goForward` clear it; `goBack` closes it first and stays in the folder (`canGoBack` is true while searching, Hap's Q2.9). Only the pure rules are in Core
   (`SearchStateTests`).
 - **`NameFolding`** (Core, unit-tested): `fold(_:)` = case- and accent-insensitive key (ß→ss, æ→ae, ø→o, ł→l, composed = decomposed), `matchRanges(of:in:)` (what to
-  highlight on the ORIGINAL text), `NameMatcher` (UTF-8 fast path for ASCII names). **L1 / anything that matches names must use it, not its own copy.** L1's branch
-  carries `Core/FoldName.swift` (same rules + type-select's `Needle` / `hasFoldedPrefix`): when L1 merges, its `fold` becomes `NameFolding.fold`, the prefix
-  helpers move into a `NameFolding` extension and `FoldName.swift` / `FoldNameTests` go (keep their test cases).
+  highlight on the ORIGINAL text), `NameMatcher` (UTF-8 fast path for ASCII names). **L1 / anything that matches names must use it, not its own copy.** L1's
+  type-to-select does: `Core/NameFolding+TypeSelect.swift` (`Needle`, `hasFoldedPrefix`, `firstMatch`, and a letter-by-letter fast path for Latin names whose
+  table is built from `fold` and checked against it for every letter U+00C0–U+024F, `NameFoldingTypeSelectTests`).
 - **Back / navigate around a search (merge notes):** `navigate` keeps only the selected hits that sit directly in the folder before it ends a search (so a history
   that remembers the selection — N1's `rememberLeaving` — never stores hits from deeper down), and `sessionSnapshot` saves a searching pane's folder, never the
   search, with the same folder-only selection. **N1** (`go(to:)` replaces `goBack` / `goForward`): `goBack` must still close an open search first and stay put,
@@ -938,13 +1027,13 @@ permission** and cannot touch any other app:
 
 | Driver command | Parameters | Does |
 |---|---|---|
-| `state` | – | **windows** (each a visible window = a native tab group: `frame`, `isFullScreen`, `onScreen`, `tabBarVisible`, `isRestorable`, `tabbingIdentifier`, `frameAutosaveName`, `toolbarCustomizable`, `sidebarCollapsed`) → **tabs** (the window controllers of the group in tab-bar order, `active` = the one showing, `title`) → panes (path, history, selection, `visibleNames`, `loadState`, sort, flags), toolbar items with their enabled state, `features.<id>` from `testState`, and `app` (pid, feature classes, command ids, `opened` = what `NSWorkspace` was asked to open, watched folders, cached listings, `screens` = the connected displays' visible frames, `tabCount`, userData, home, `mainMenu` = the menu bar as titles + shortcuts, `otherWindows` = visible non-browser windows such as Settings) |
+| `state` | `light?` | **windows** (each a visible window = a native tab group: `frame`, `isFullScreen`, `onScreen`, `tabBarVisible`, `isRestorable`, `tabbingIdentifier`, `frameAutosaveName`, `toolbarCustomizable`, `sidebarCollapsed`) → **tabs** (the window controllers of the group in tab-bar order, `active` = the one showing, `title`) → panes (path, history, selection, `visibleNames`, `loadState`, sort, flags), toolbar items with their enabled state, `features.<id>` from `testState` (`light: true` leaves out `visibleNames` and a selection of more than 50 paths and gives `visibleCount` / `selectionCount` instead — use it for folders of thousands of entries; E2EKit `app.state(light: true)`, `waitUntil(light: true)`), and `app` (pid, feature classes, command ids, `opened` = what `NSWorkspace` was asked to open, watched folders, cached listings, `screens` = the connected displays' visible frames, `tabCount`, userData, home, `mainMenu` = the menu bar as titles + shortcuts, `otherWindows` = visible non-browser windows such as Settings) |
 | `elements` | `window?`, `tab?`, `verbose?` | the window's accessibility tree, flattened: `{ role, identifier, label, value, frame (window coords, top-left origin), enabled, selected, depth }`. Table rows and column headers are synthesised (`entry:`/`column:`) because AppKit's row proxies are opaque |
 | `click` | `identifier` \| `label`[+`role`] \| `x`,`y`; `count`, `modifiers` (`shift`,`cmd`,`opt`,`ctrl`), `button`, `index`, `timeout` (ms, default 3000), `window?` | a **real mouse event** at the element's centre through the app's event queue. Waits up to `timeout` for the element to exist (like Playwright) |
 | `press` | `identifier` \| `label`[+`role`], `index`, `timeout`, `window?` | the element's own accessibility **press** (VoiceOver's activate) — for what a mouse click cannot reach: a hover-only button (a sidebar section's `Hide` / `Show`, role `AXUnknown`) |
 | `key` | `key` (`"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`), `window?` | a real key event: menu key equivalents first, then the KeyRouter, then the first responder. Answers `{via: menu|router|responder}` |
 | `type` | `text` | one key event per character into the first responder |
-| `drag` | `from {x,y}` \| `fromIdentifier`, `to {x,y}` \| `toIdentifier`, `modifiers`, `steps` (default 8), `window?` | a real press at `from`, `steps` mouse-dragged events along the line, a real release at `to`, all queued through the app's event queue (`app.drag(fromX:fromY:toX:toY:modifiers:steps:)`, `SuperExplorerApp+Drag.swift`): a collection view's rubber band, a slider knob, a column divider, a table's drag |
+| `drag` | `from {x,y}` \| `{identifier}` \| `fromIdentifier`, `to` likewise, `modifiers`, `steps` (default 8), `escape` (Esc just before the release), `capture` (a PNG path: a screenshot while the button is still down at `to` — E2EKit `drag(…, screenshotWhileDown: "<name>")`), `window?` | a real press at `from`, `steps` mouse-dragged events along the line, a real release at `to`, all queued through the app's event queue (`app.drag(fromX:fromY:toX:toY:…)`, `app.drag(from: .point(x:y:) \| .element(identifier:), to:, modifiers:, steps:, pressEscape:)`, `SuperExplorerApp+Drag.swift`): a collection view's rubber band, a slider knob, a column divider, a table's drag, a selection rectangle. A header drag-to-**reorder** does not work with synthetic events (AppKit reads the real mouse) |
 | `menu` | `path` (`["Go","Enclosing Folder"]`), `perform` (default true) | finds the **real menu bar item**, validates it, performs it; answers `{found, enabled, checked, performed, title, key}` |
 | `command` | `id` | runs a registered command (skipped if its `when` is false); `{performed}` |
 | `screenshot` | `path`, `method` (`compositor` default \| `in-process`), `scale` (in-process only) | the whole window — title bar, toolbar, sidebar, list, status bar — as a PNG. `compositor` = `screencapture -l <window>`: the real picture, **with Liquid Glass**; `in-process` = AppKit renders a bitmap, flat. The answer's `method` says which one you got (the driver falls back to in-process if the capture fails) |

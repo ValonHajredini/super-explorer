@@ -4,7 +4,8 @@ import SuperExplorerCore
 
 extension E2EDriver {
     private static var eventCounter = 100_000
-    private static var lastClick: (point: NSPoint, at: TimeInterval)?
+    /// The last click or drag (a press close in time to it would be read as a double-click): `click` and `drag` both wait it out.
+    static var lastClick: (point: NSPoint, at: TimeInterval)?
 
     // MARK: click
 
@@ -49,6 +50,8 @@ extension E2EDriver {
         Self.lastClick = (point, ProcessInfo.processInfo.systemUptime)
         return ["x": point.x, "y": window.frame.height - point.y]
     }
+
+    // MARK: drag
 
     private func resolvePointWaiting(_ p: [String: Any], window: NSWindow) async throws -> NSPoint {
         let timeout = Double((p["timeout"] as? Int) ?? 3000) / 1000
@@ -101,7 +104,7 @@ extension E2EDriver {
     }
 
     private func post(mouse type: NSEvent.EventType, at point: NSPoint, window: NSWindow, clickCount: Int, flags: NSEvent.ModifierFlags) {
-        let pressed = type == .leftMouseDown || type == .rightMouseDown
+        let pressed = type == .leftMouseDown || type == .rightMouseDown || type == .leftMouseDragged
         // real events carry an increasing event number; a table ignores a repeat of the number it last handled
         Self.eventCounter += 1
         guard

@@ -64,8 +64,16 @@ public struct PaneSnapshot: Sendable {
     /// Full paths of the selected entries, in selection order.
     public var selection: [String] { json["selection"].strings }
     public var selectedNames: [String] { selection.map { ($0 as NSString).lastPathComponent } }
+    /// The entry a ⇧-click range starts from (nil when nothing is selected).
+    public var anchor: String? { json["anchor"].string }
+    public var anchorName: String? { anchor.map { ($0 as NSString).lastPathComponent } }
+    public var sortKey: String { json["sort"]["key"].string ?? "" }
+    public var sortAscending: Bool { json["sort"]["ascending"].bool ?? true }
     /// The names the list shows, in order.
     public var visibleNames: [String] { json["visibleNames"].strings }
+    /// How many rows the pane lists / entries are selected (also in a `light` state, which leaves the names out).
+    public var visibleCount: Int { json["visibleCount"].int ?? 0 }
+    public var selectionCount: Int { json["selectionCount"].int ?? 0 }
     public var showHidden: Bool { json["showHidden"].bool ?? false }
     public var canGoBack: Bool { json["canGoBack"].bool ?? false }
     public var canGoForward: Bool { json["canGoForward"].bool ?? false }
