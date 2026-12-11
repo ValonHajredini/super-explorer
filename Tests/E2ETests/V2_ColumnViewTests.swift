@@ -70,6 +70,12 @@ struct V2_ColumnViewTests {
             let els = try await app.elements()
             #expect(els.first { $0.role == "AXRadioButton" && $0.label == "Columns" }?.value == "1", "Columns is the selected view")
             #expect(try await app.menu(["View", "as Columns"], perform: false).checked)
+            // the columns live in the space the glass chrome leaves: right of the sidebar, above the status bar
+            let browser = try #require(els.with(identifier: "column-view")?.frame)
+            let sidebar = try #require(els.with(identifier: "sidebar")?.frame)
+            let status = try #require(els.with(identifier: "statusbar")?.frame)
+            #expect(browser.minX >= sidebar.maxX - 1, "the first column starts where the sidebar ends: \(browser) / \(sidebar)")
+            #expect(browser.maxY <= status.minY + 1, "the columns end above the status bar: \(browser) / \(status)")
 
             // back to the list through the same switch, then ⌘3 again
             try await app.click(label: "List", role: "AXRadioButton")
