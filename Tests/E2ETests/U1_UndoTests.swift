@@ -28,6 +28,7 @@ struct U1_UndoTests {
     static func names(_ path: String) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).sorted() }
     static func text(_ path: String) -> String? { try? String(contentsOfFile: path, encoding: .utf8) }
     static func undo(_ app: SuperExplorerApp) async throws -> JSONValue { try await app.state().feature("undo") }
+    static func fileops(_ app: SuperExplorerApp) async throws -> JSONValue { try await app.state().feature("fileops") }
 
     static func select(_ app: SuperExplorerApp, _ fx: Fixture, _ names: [String]) async throws {
         for (i, name) in names.enumerated() { try await app.click(identifier: row(fx, name), modifiers: i == 0 ? [] : [.cmd]) }
@@ -81,6 +82,297 @@ struct U1_UndoTests {
             let journal = try await app.state().feature("fileops")["journal"].array
             #expect(journal.map { $0["op"].string } == ["rename", "rename", "rename"])
             #expect(journal.map { $0["replay"].bool } == [false, true, true], "an undo and a redo are replays: never undoable themselves")
+        }
+    }
+
+    // MARK: every kind of operation
+
+    @Test("⌘⌫ then ⌘Z puts items back from the Trash (a folder too, with what is in it); ⇧⌘Z trashes them again")
+    func trashPutBack() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["report.pdf", "Alpha"])
+            try await app.key("cmd+delete")
+            try await app.waitUntil("trashed") { !$0.pane.visibleNames.contains("report.pdf") && !$0.pane.visibleNames.contains("Alpha") }
+            try await app.waitUntil("Undo names it") { $0.feature("undo")["undoTitle"].string == "Undo Move to Trash" }
+            let menu = try await Self.editMenu(app, undo: "Undo Move to Trash", redo: "Redo")
+            #expect(menu.undo.enabled && !menu.redo.enabled)
+
+            try await app.key("cmd+z")
+            try await app.waitUntil("both are back, selected") {
+                $0.pane.visibleNames.contains("report.pdf") && $0.pane.visibleNames.contains("Alpha") && Set($0.pane.selectedNames) == ["report.pdf", "Alpha"]
+            }
+            #expect(Self.text(fx.path("Alpha/inside.txt")) == "inside" && Self.text(fx.path("report.pdf")) == "pdf")
+            #expect(Self.names(t.trash.path).isEmpty, "the Trash is empty again")
+            try await app.waitUntil("Redo names it") { $0.feature("undo")["redoTitle"].string == "Redo Move to Trash" }
+
+            try await app.key("cmd+shift+z")
+            try await app.waitUntil("trashed again") { !$0.pane.visibleNames.contains("report.pdf") && !$0.pane.visibleNames.contains("Alpha") }
+            #expect(Set(Self.names(t.trash.path)) == ["report.pdf", "Alpha"])
+            try await app.key("cmd+z")
+            try await app.waitUntil("and back once more") { $0.pane.visibleNames.contains("report.pdf") && $0.pane.visibleNames.contains("Alpha") }
+        }
+    }
+
+    @Test("a cut and paste is undone as “Move of N Items”, back to where each item came from; redo moves them again")
+    func moveUndoRedo() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["report.pdf", "notes.md"])
+            try await app.key("cmd+x")
+            try await app.doubleClick(identifier: Self.row(fx, "Beta"))
+            try await app.waitUntil("in Beta") { $0.pane.path == fx.path("Beta") }
+            try await app.key("cmd+v")
+            try await app.waitUntil("moved here") { Set($0.pane.visibleNames) == ["report.pdf", "notes.md"] }
+            try await app.waitUntil("Undo names it") { $0.feature("undo")["undoTitle"].string == "Undo Move of 2 Items" }
+
+            try await app.key("cmd+z")
+            try await app.waitUntil("Beta is empty again") { $0.pane.visibleNames.isEmpty }
+            #expect(Self.text(fx.path("report.pdf")) == "pdf" && Self.text(fx.path("notes.md")) == "notes", "both are where they came from")
+            try await app.waitUntil("Redo names it") { $0.feature("undo")["redoTitle"].string == "Redo Move of 2 Items" }
+            try await app.key("cmd+shift+z")
+            try await app.waitUntil("moved again") { Set($0.pane.visibleNames) == ["report.pdf", "notes.md"] }
+            #expect(!Self.exists(fx.path("report.pdf")))
+        }
+    }
+
+    @Test("⌘D and ⇧⌘N are undone: the copy and the new folder go to the Trash; the original is never touched")
+    func duplicateAndNewFolder() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["report.pdf"])
+            try await app.key("cmd+d")
+            try await app.waitUntil("the copy") { $0.pane.visibleNames.contains("report copy.pdf") }
+            try await app.waitUntil("Undo Duplicate") { $0.feature("undo")["undoTitle"].string == "Undo Duplicate" }
+            try await app.key("cmd+z")
+            try await app.waitUntil("the copy is gone") { !$0.pane.visibleNames.contains("report copy.pdf") }
+            #expect(Self.text(fx.path("report.pdf")) == "pdf", "the original stays")
+            #expect(Self.names(t.trash.path) == ["report copy.pdf"], "the copy is in the Trash, not deleted")
+            try await app.key("cmd+shift+z")
+            try await app.waitUntil("the copy is back") { $0.pane.visibleNames.contains("report copy.pdf") }
+            #expect(Self.names(t.trash.path).isEmpty)
+
+            try await app.key("cmd+shift+n")
+            try await app.waitUntil("naming it") { $0.feature("fileops")["rename"]["path"].string == fx.path("untitled folder") }
+            try await app.type("Projects")
+            try await app.key("return")
+            try await app.waitUntil("named") { $0.pane.visibleNames.contains("Projects") && $0.feature("fileops")["rename"].isNull }
+            try await app.waitUntil("Undo Rename is first") { $0.feature("undo")["undoTitle"].string == "Undo Rename" }
+            try await app.key("cmd+z")
+            try await app.waitUntil("untitled folder again") { $0.pane.visibleNames.contains("untitled folder") && !$0.pane.visibleNames.contains("Projects") }
+            try await app.waitUntil("then Undo New Folder") { $0.feature("undo")["undoTitle"].string == "Undo New Folder" }
+            try await app.key("cmd+z")
+            try await app.waitUntil("the folder is gone") { !$0.pane.visibleNames.contains("untitled folder") }
+            #expect(Self.names(t.trash.path) == ["untitled folder"])
+        }
+    }
+
+    // MARK: refusals
+
+    @Test("never overwrites: a taken name refuses the undo with a plain sentence, and it works once the name is free")
+    func takenNameIsRefused() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["old.txt"])
+            try await Self.rename(app, to: "new", expecting: "new.txt")
+            try fx.write("old.txt", "someone else made this")
+            try await app.waitUntil("the other old.txt is listed") { $0.pane.visibleNames.contains("old.txt") }
+
+            try await app.key("cmd+z")
+            try await app.waitUntil("the sheet says why") { $0.feature("fileops")["alert"]["title"].string != nil }
+            let alert = try await Self.fileops(app)["alert"]
+            #expect(alert["title"].string == "Couldn’t undo the rename.")
+            #expect(alert["detail"].string == "An item named “old.txt” already exists in “\(fx.name)”.")
+            #expect(Self.text(fx.path("old.txt")) == "someone else made this" && Self.text(fx.path("new.txt")) == "one", "nothing was overwritten or moved")
+            try await app.command("fileops.alert.button-1")
+            try await app.waitUntil("the sheet is gone") { $0.feature("fileops")["alert"].isNull }
+            // the refused undo is still the next one, and Redo did not appear
+            try await app.waitUntil("Undo is still offered") { $0.feature("undo")["undoTitle"].string == "Undo Rename" && $0.feature("undo")["canRedo"].bool == false }
+
+            try fx.remove("old.txt")
+            try await app.waitUntil("the name is free") { !$0.pane.visibleNames.contains("old.txt") }
+            try await app.key("cmd+z")
+            try await app.waitUntil("renamed back") { $0.pane.visibleNames.contains("old.txt") && !$0.pane.visibleNames.contains("new.txt") }
+            #expect(Self.text(fx.path("old.txt")) == "one")
+            try await app.waitUntil("and Redo is offered") { $0.feature("undo")["redoTitle"].string == "Redo Rename" }
+        }
+    }
+
+    @Test("an item that is gone makes its entry stale: it is dropped, with a short message, and the next ⌘Z undoes the one before")
+    func staleEntryIsDropped() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["old.txt"])
+            try await Self.rename(app, to: "first", expecting: "first.txt")
+            try await Self.rename(app, to: "second", expecting: "second.txt")
+            try fx.remove("second.txt")  // gone behind the app's back
+            try await app.waitUntil("it is gone from the list") { !$0.pane.visibleNames.contains("second.txt") }
+
+            try await app.key("cmd+z")
+            try await app.waitUntil("the sheet says it is not there") { $0.feature("fileops")["alert"]["title"].string != nil }
+            let alert = try await Self.fileops(app)["alert"]
+            #expect(alert["title"].string == "Couldn’t undo the rename.")
+            #expect(alert["detail"].string == "“second.txt” is not there any more.")
+            try await app.command("fileops.alert.button-1")
+            try await app.waitUntil("dropped: nothing to redo, and the older rename is next") {
+                $0.feature("undo")["canRedo"].bool == false && $0.feature("undo")["undoTitle"].string == "Undo Rename"
+            }
+            #expect(try await Self.undo(app)["levels"].int == 50)
+        }
+    }
+
+    @Test("a duplicated folder the user worked in is refused, in plain words, and stays in place")
+    func changedFolderIsKept() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["Alpha"])
+            try await app.key("cmd+d")
+            try await app.waitUntil("the copy") { $0.pane.visibleNames.contains("Alpha copy") }
+            try await app.waitUntil("its identity is captured") { $0.feature("undo")["undoTitle"].string == "Undo Duplicate" }
+            try await Task.sleep(for: .milliseconds(400))
+            try fx.write("Alpha copy/my-work.txt", "hours of work")
+
+            try await app.key("cmd+z")
+            try await app.waitUntil("the sheet says why") { $0.feature("fileops")["alert"]["title"].string != nil }
+            let alert = try await Self.fileops(app)["alert"]
+            #expect(alert["title"].string == "Couldn’t undo the duplicate.")
+            #expect(alert["detail"].string == "“Alpha copy” has changed since, so it was left alone.")
+            #expect(Self.text(fx.path("Alpha copy/my-work.txt")) == "hours of work" && Self.names(t.trash.path).isEmpty)
+            try await app.command("fileops.alert.button-1")
+        }
+    }
+
+    // MARK: text fields keep their own undo
+
+    @Test("⌘Z in the rename field undoes typing, never a file operation")
+    func textFieldKeepsItsOwnUndo() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["report.pdf"])
+            try await app.key("cmd+d")
+            try await app.waitUntil("the copy") { $0.pane.visibleNames.contains("report copy.pdf") }
+            try await app.waitUntil("Undo Duplicate") { $0.feature("undo")["undoTitle"].string == "Undo Duplicate" }
+
+            try await Self.select(app, fx, ["notes.md"])
+            try await app.key("return")
+            try await app.waitUntil("renaming") { !$0.feature("fileops")["rename"].isNull }
+            try await app.type("abc")
+            try await app.waitUntil("typed") { $0.feature("fileops")["rename"]["text"].string == "abc.md" }
+            try await app.key("cmd+z")
+            try await app.waitUntil("the typing was undone") { $0.feature("fileops")["rename"]["text"].string != "abc.md" }
+            #expect(Self.exists(fx.path("report copy.pdf")), "the duplicate was NOT undone")
+            #expect(try await Self.undo(app)["undoTitle"].string == "Undo Duplicate")
+            try await app.key("escape")
+            try await app.waitUntil("renaming ended") { $0.feature("fileops")["rename"].isNull }
+        }
+    }
+
+    // MARK: follow moved folders
+
+    @Test("a pane inside a folder that undo renames follows it; Back and Forward are rebased; redo follows too")
+    func paneFollowsRename() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["Alpha"])
+            try await Self.rename(app, to: "Alpha2", expecting: "Alpha2")
+            try await app.doubleClick(identifier: Self.row(fx, "Alpha2"))
+            try await app.waitUntil("inside Alpha2") { $0.pane.path == fx.path("Alpha2") && $0.pane.visibleNames == ["inside.txt"] }
+
+            try await app.key("cmd+z")  // renames Alpha2 back to Alpha — under the pane
+            try await app.waitUntil("the pane followed to Alpha") { $0.pane.path == fx.path("Alpha") && $0.pane.visibleNames == ["inside.txt"] }
+            try await app.key("cmd+[")
+            try await app.waitUntil("Back goes to the folder we came from") { $0.pane.path == fx.path }
+            try await app.key("cmd+]")
+            try await app.waitUntil("Forward goes to Alpha, not to the old name") { $0.pane.path == fx.path("Alpha") }
+
+            try await app.key("cmd+shift+z")
+            try await app.waitUntil("redo carries the pane along again") { $0.pane.path == fx.path("Alpha2") && $0.pane.visibleNames == ["inside.txt"] }
+            #expect(try await app.state().feature("followMoves")["followers"].strings.contains("panes"))
+        }
+    }
+
+    @Test("a pane inside a folder that is trashed goes to its parent")
+    func paneLeavesTrashedFolder() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await app.key("cmd+shift+n")
+            try await app.waitUntil("naming it") { $0.feature("fileops")["rename"]["path"].string == fx.path("untitled folder") }
+            try await app.key("return")
+            try await app.waitUntil("created") { $0.pane.visibleNames.contains("untitled folder") && $0.feature("fileops")["rename"].isNull }
+            try await app.doubleClick(identifier: Self.row(fx, "untitled folder"))
+            try await app.waitUntil("inside it") { $0.pane.path == fx.path("untitled folder") }
+            try await app.waitUntil("Undo New Folder") { $0.feature("undo")["undoTitle"].string == "Undo New Folder" }
+
+            try await app.key("cmd+z")  // the folder goes to the Trash with the pane inside
+            try await app.waitUntil("the pane left for the parent") { $0.pane.path == fx.path && !$0.pane.visibleNames.contains("untitled folder") }
+            #expect(Self.names(t.trash.path) == ["untitled folder"])
+            let state = try await app.state()
+            #expect(state.pane.canGoBack == false || !state.pane.path.hasSuffix("untitled folder"))
+        }
+    }
+
+    @Test("a new operation after an undo clears Redo; an undo is never itself undoable")
+    func newOperationClearsRedo() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["old.txt"])
+            try await Self.rename(app, to: "new", expecting: "new.txt")
+            try await app.waitUntil("Undo Rename") { $0.feature("undo")["undoTitle"].string == "Undo Rename" }
+            try await app.key("cmd+z")
+            try await app.waitUntil("undone, Redo offered") { $0.pane.visibleNames.contains("old.txt") && $0.feature("undo")["redoTitle"].string == "Redo Rename" }
+            try await app.waitUntil("the undo finished") { $0.feature("undo")["busy"].bool == false }
+
+            try await Self.rename(app, to: "other", expecting: "other.txt")
+            try await app.waitUntil("a new operation clears Redo") { $0.feature("undo")["canRedo"].bool == false && $0.feature("undo")["undoTitle"].string == "Undo Rename" }
+            let menu = try await Self.editMenu(app, undo: "Undo Rename", redo: "Redo")
+            #expect(menu.undo.enabled && !menu.redo.enabled)
+            try await app.key("cmd+z")
+            try await app.waitUntil("only the new rename was undone") { $0.pane.visibleNames.contains("old.txt") && !$0.pane.visibleNames.contains("other.txt") }
+            try await app.waitUntil("nothing older to undo") { $0.feature("undo")["canUndo"].bool == false }
+            #expect(!Self.exists(fx.path("new.txt")))
+        }
+    }
+
+    // MARK: the screenshot
+
+    @Test("screenshot: an undo refused because the name is taken — light and dark", arguments: [Appearance.light, Appearance.dark])
+    func screenshot(appearance: Appearance) async throws {
+        let fx = try Fixture.make([
+            "Invoices": .folder, "Photos": .folder, "Archive": .folder, "budget.xlsx": .sized(42_000), "invoice-2026-11.pdf": .sized(184_000),
+            "notes.md": .sized(6_000), "readme.txt": .sized(900),
+        ])
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, appearance: appearance, env: t.env) { app in
+            try await Self.select(app, fx, ["readme.txt"])
+            try await Self.rename(app, to: "about", expecting: "about.txt")
+            try await app.waitUntil("Undo Rename") { $0.feature("undo")["undoTitle"].string == "Undo Rename" }
+            try fx.write("readme.txt", "someone else made this")
+            try await app.waitUntil("the other readme.txt is listed") { $0.pane.visibleNames.contains("readme.txt") }
+            try await app.key("cmd+z")
+            try await app.waitUntil("the sheet says why") { $0.feature("fileops")["alert"]["title"].string == "Couldn’t undo the rename." }
+            try await app.screenshot(appearance == .dark ? "U1-undo-dark" : "U1-undo")
+            try await app.command("fileops.alert.button-1")
         }
     }
 }
