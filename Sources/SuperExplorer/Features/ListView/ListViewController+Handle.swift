@@ -38,6 +38,21 @@ extension ListViewController: ListViewHandle {
         table.scrollRowToVisible(row)
     }
 
+    // MARK: what is on screen
+
+    func visibleRows() -> Range<Int> {
+        let range = table.rows(in: table.visibleRect)
+        guard range.length > 0, range.location < entries.count else { return 0..<0 }
+        return range.location..<min(range.location + range.length, entries.count)
+    }
+
+    func visibleEntries() -> [FileEntry] { Array(entries[visibleRows()]) }
+
+    /// Tell whoever cares (FS1) that the rows on screen may be other ones now.
+    func visibleRowsMayHaveChanged() {
+        NotificationCenter.default.post(name: ListViewHooks.visibleRowsDidChange, object: nil, userInfo: [ListViewHooks.paneKey: paneID])
+    }
+
     // MARK: row styles
 
     func refreshRowStyles() {

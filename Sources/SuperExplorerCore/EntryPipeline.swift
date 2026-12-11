@@ -41,12 +41,19 @@ public enum EntryPipeline {
     ///   - previous: what the caller shows now, to tell `unchanged`.
     ///   - selection: the current selection; with a `prune` mode it is cut down (see `PruneMode`).
     ///   - buildIndex: also build the rows' `EntryIndex` (a big list, prepared off the main thread: the index then costs the main thread nothing).
+    ///   - folderSizes: FS1 — the measured size of every folder, when the list is sorted by Size with Show Folder Sizes on: folders then
+    ///     sort by it (`FolderSizeRanking`), unmeasured ones last. `nil` = the folders sort by what the listing says.
     public static func prepare(
         source: [FileEntry], listed: [FileEntry], hideHidden: Bool, sort: SortSpec, previous: [FileEntry],
-        selection: [URL], prune: PruneMode, buildIndex: Bool = false
+        selection: [URL], prune: PruneMode, buildIndex: Bool = false, folderSizes: [URL: Int64]? = nil
     ) -> Output {
         let visible = hideHidden ? source.filter { !$0.isHidden } : source
-        let sorted = FinderOrder.sorted(visible, by: sort)
+        let sorted: [FileEntry]
+        if let folderSizes, sort.key == .size {
+            sorted = FolderSizeRanking.sorted(visible, by: sort, sizes: folderSizes)
+        } else {
+            sorted = FinderOrder.sorted(visible, by: sort)
+        }
         var pruned: [URL]?
         if prune != .none, !selection.isEmpty {
             // What the view leaves out of the listing is usually nothing or a handful of dot-files, so the check is "is it one of those?" —
@@ -86,11 +93,11 @@ public enum EntryPipeline {
     @concurrent
     public static func prepareInBackground(
         source: [FileEntry], listed: [FileEntry], hideHidden: Bool, sort: SortSpec, previous: [FileEntry],
-        selection: [URL], prune: PruneMode
+        selection: [URL], prune: PruneMode, folderSizes: [URL: Int64]? = nil
     ) async -> Output {
         prepare(
             source: source, listed: listed, hideHidden: hideHidden, sort: sort, previous: previous, selection: selection,
-            prune: prune, buildIndex: true)
+            prune: prune, buildIndex: true, folderSizes: folderSizes)
     }
 }
 

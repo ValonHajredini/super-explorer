@@ -56,6 +56,11 @@ final class PaneEntries {
     @ObservationIgnored private(set) var lastProcessMilliseconds: Double = 0
     @ObservationIgnored private var filtersObserver: NSObjectProtocol?
 
+    /// FS1 (folder sizes): the measured size of every folder, for a pane whose list is sorted by Size with View ▸ Show Folder Sizes on —
+    /// the folders then sort by their real size, the ones not measured yet last (`FolderSizeRanking`). `nil` = the folders sort by
+    /// what the listing says. Set once by `FolderSizeFeature`; when what it answers changes, post `filtersDidChange`.
+    static var folderSizesForSort: ((PaneState) -> [URL: Int64]?)?
+
     /// Post this when what an `entryFilters` contribution answers changed on its own (a group was made: its folders leave every list
     /// of its folder): every bound pane computes what it shows again, and lets go of a selected entry it now hides (G1).
     static let filtersDidChange = Notification.Name("SuperExplorer.PaneEntries.filtersDidChange")
@@ -191,6 +196,7 @@ final class PaneEntries {
         let path = pane.path
         let sort = pane.sort
         let selection = prune != .none ? (model?.pane(paneID)?.selection ?? []) : []
+        let folderSizes = sort.key == .size ? Self.folderSizesForSort?(pane) : nil
         let previous = entriesPath == path ? entries : []
         // `Output.unchanged` compares with `previous`; it only means "keep what is shown" while what is shown still IS `previous`
         let shownVersion = entriesVersion
@@ -199,7 +205,7 @@ final class PaneEntries {
             let started = ContinuousClock.now
             let out = EntryPipeline.prepare(
                 source: source, listed: raw, hideHidden: hide, sort: sort, previous: previous, selection: selection,
-                prune: prune)
+                prune: prune, folderSizes: folderSizes)
             lastProcessMilliseconds = started.duration(to: .now).milliseconds
             apply(out, state: state, path: path, ticket: ticket, pane: pane.id, selection: selection, prune: prune, shownVersion: shownVersion)
             return
@@ -214,7 +220,7 @@ final class PaneEntries {
         Task { [weak self] in
             let out = await EntryPipeline.prepareInBackground(
                 source: source, listed: raw, hideHidden: hide, sort: sort, previous: previous, selection: selection,
-                prune: prune)
+                prune: prune, folderSizes: folderSizes)
             guard let self else { return }
             self.lastProcessMilliseconds = started.duration(to: .now).milliseconds
             self.apply(out, state: state, path: path, ticket: ticket, pane: pane.id, selection: selection, prune: prune, shownVersion: shownVersion)

@@ -20,15 +20,20 @@ struct DiskCardView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .accessibilityIdentifier("sidebar.disk-card.name")
-                    Gauge(value: fraction) { EmptyView() }
-                        .gaugeStyle(.linearCapacity)
-                        .tint(.accentColor)
-                        .accessibilityLabel(String(localized: "\(volume.name) capacity"))
-                        .accessibilityValue(String(localized: "\(Int((fraction * 100).rounded())) percent used"))
+                    if let bar = DiskCardSeams.shared.bar?(context, volume) {
+                        bar  // FS1: the same bar with the folder's slice in it
+                    } else {
+                        Gauge(value: fraction) { EmptyView() }
+                            .gaugeStyle(.linearCapacity)
+                            .tint(.accentColor)
+                            .accessibilityLabel(String(localized: "\(volume.name) capacity"))
+                            .accessibilityValue(String(localized: "\(Int((fraction * 100).rounded())) percent used"))
+                    }
                     Text(caption)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("sidebar.disk-card.caption")
+                    if let footer = DiskCardSeams.shared.footer?(context, volume) { footer }  // FS1: "Selected folder · Documents · 3.2 GB"
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)

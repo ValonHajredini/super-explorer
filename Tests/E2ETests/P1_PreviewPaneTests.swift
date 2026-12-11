@@ -133,8 +133,9 @@ struct P1_PreviewPaneTests {
             var p = Self.preview(try await app.state())
             #expect(p.title == fx.name)
             #expect(p.subtitle == "Folder · 6 items")
-            #expect(p.rowLabels == ["Created", "Modified", "Where", "Size"], "folders have a Size row — FS1 fills it; until then it is the placeholder")
-            #expect(p.rows["Size"] == "--", "Finder's two hyphens")
+            #expect(p.rowLabels == ["Created", "Modified", "Where", "Size"], "folders have a Size row — FS1 fills it")
+            // (FS1 is on main: the row is "Calculating…" and then the folder's size, never the placeholder's two hyphens — FS1's own tests read the numbers)
+            try await app.waitUntil(timeout: 15, "FS1 filled the Size row") { !["", "--", "Calculating…"].contains(Self.preview($0).rows["Size"] ?? "") }
             #expect(p.rows["Where"] == "/private/tmp")
             #expect(p.renderer == nil, "a folder is the pane's own card")
             #expect(p.actions == ["preview.fullsize"], "nothing selected: only Open Full Size, which previews the folder you are in, as Finder does")
@@ -158,7 +159,7 @@ struct P1_PreviewPaneTests {
             #expect(els.text(identifier: "preview.title") == "Photos", "what is on screen, not only what the model says")
             #expect(els.text(identifier: "preview.subtitle") == "Folder · 3 items")
             #expect(els.text(identifier: "preview.row:Where") == fx.path)
-            #expect(els.text(identifier: "preview.row:Size") == "--")
+            #expect(els.text(identifier: "preview.row:Size") != nil, "the Size row is on screen (FS1 fills it)")
 
             try await app.click(identifier: Self.entry(fx, "Solo"))
             try await app.waitUntil("Solo card") { Self.preview($0).subtitle == "Folder · 1 item" }
