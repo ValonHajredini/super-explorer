@@ -5,8 +5,8 @@ extension E2EDriver {
     /// what VoiceOver's "activate" does. For controls a mouse click cannot reach: a hover-only button (a sidebar section's
     /// Hide / Show), or one SwiftUI draws with no frame of its own. Answers `{pressed, role, label}`.
     func press(_ p: [String: Any]) async throws -> Any {
-        let controller = try controller(p)
-        guard let window = controller.window, let root = window.contentView?.superview else { throw DriverError("no window") }
+        let window = try window(p)
+        guard let root = window.contentView?.superview else { throw DriverError("no window") }
         let id = p["identifier"] as? String
         let label = p["label"] as? String
         let role = p["role"] as? String
