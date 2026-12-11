@@ -58,10 +58,10 @@ struct LauncherWorld {
     }
 
     func run<T: Sendable>(
-        startPath: String? = nil, appearance: Appearance = .light, _ body: (SuperExplorerApp) async throws -> T
+        startPath: String? = nil, appearance: Appearance = .light, env: [String: String] = [:], _ body: (SuperExplorerApp) async throws -> T
     ) async throws -> T {
         try await SuperExplorerApp.withApp(
-            startPath: startPath ?? fixture.path, home: home.path, userData: userData.path, appearance: appearance, body)
+            startPath: startPath ?? fixture.path, home: home.path, userData: userData.path, appearance: appearance, env: env, body)
     }
 }
 
@@ -535,7 +535,8 @@ struct LauncherTests {
         defer { world.delete() }
         try world.home.create("Projects/readme.md", "x")
         let folder = world.home.path("Projects")
-        try await world.run(startPath: folder) { app in
+        // this test is ABOUT the real detection: every other test pins the defaults to Terminal (E2EKit)
+        try await world.run(startPath: folder, env: ["SE_LAUNCHER_DEFAULTS": "installed"]) { app in
             try await app.waitForLauncher("a bar") { !$0["bar"]["items"].array.isEmpty }
             let launcher = try await app.launcher()
             #expect(launcher["bar"]["isDefault"].bool == true)
