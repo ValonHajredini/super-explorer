@@ -35,6 +35,9 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     /// and anything that takes the folder's place while a search runs (the launcher bar, LB1) reads `isSearching`.
     /// Navigating anywhere ends it; Back closes it first (Hap's Q2.9).
     public var search: SearchSpec?
+    /// The pane lists every file tagged with this Finder tag instead of its folder (T1, Hap's "Files tagged Red"); `nil` = its folder.
+    /// Navigating anywhere ends it, Back closes it first and stays in the folder (Hap's Q2.9), and it is never restored with a session.
+    public internal(set) var taggedFiles: String?
 
     public init(
         id: PaneID = PaneID(), path: URL, viewMode: String = "list", sort: SortSpec = .default,
@@ -52,13 +55,17 @@ public struct PaneState: Sendable, Equatable, Identifiable {
         self.sort = sort
         self.showHidden = showHidden
         self.search = nil
+        self.taggedFiles = nil
     }
 
     /// A search is open in this pane (S1).
     public var isSearching: Bool { search != nil }
 
-    /// Back is available while a search is open even at the start of the history: it closes the search (Q2.9).
-    public var canGoBack: Bool { historyIndex > 0 || isSearching }
+    /// An overlay takes the folder's place: a search's results (S1) or the files of a Finder tag (T1). At most one is open — opening
+    /// one ends the other. **Back closes it first**, and the pane stays in its folder; only then does Back go on in the history (Q2.9).
+    public var hasOverlay: Bool { search != nil || taggedFiles != nil }
+
+    public var canGoBack: Bool { historyIndex > 0 || hasOverlay }
     public var canGoForward: Bool { historyIndex < history.count - 1 }
     public var canGoUp: Bool { !path.isFilesystemRoot }
 
@@ -67,6 +74,7 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     /// drops what lay ahead of it, and the oldest ones past `historyLimit`.
     public mutating func navigate(to url: URL, select: [URL] = [], replace: Bool = false) {
         endSearch()  // going anywhere (even to the folder we are in) ends a search
+        taggedFiles = nil  // ... and the list of a tag's files
         let target = url.fileNormalized
         if target != path {
             if replace {
@@ -99,6 +107,12 @@ public struct PaneState: Sendable, Equatable, Identifiable {
             search = nil
             return true
         }
+        if taggedFiles != nil {  // Q2.9: Back closes the tag's list too, and stays in the folder
+            taggedFiles = nil
+            selection = []
+            anchor = nil
+            return true
+        }
         return go(to: historyIndex - 1)
     }
 
@@ -112,6 +126,7 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     public mutating func go(to index: Int) -> Bool {
         guard history.indices.contains(index), index != historyIndex else { return false }
         endSearch()
+        taggedFiles = nil
         rememberLeaving()
         historyIndex = index
         path = history[index]
@@ -140,6 +155,15 @@ public struct PaneState: Sendable, Equatable, Identifiable {
 
     /// Where this entry was scrolled when it was left; `nil` for a fresh folder.
     public var rememberedScroll: ScrollState? { historyMemory[historyIndex].scroll }
+
+    /// List the files tagged `name` in this pane (`nil` = back to the folder). What was selected is not on screen any more.
+    public mutating func setTaggedFiles(_ name: String?) {
+        guard taggedFiles != name else { return }
+        if name != nil { search = nil }  // one overlay at a time
+        taggedFiles = name
+        selection = []
+        anchor = nil
+    }
 
     /// Up one folder, leaving the folder we came from selected.
     @discardableResult
@@ -288,6 +312,11 @@ public struct BrowserState: Sendable, Equatable {
 
     /// Open, change or (`nil`) close the pane's search. A blank text closes it.
     public mutating func setSearch(_ id: PaneID, _ spec: SearchSpec?) {
-        mutatePane(id) { $0.search = (spec?.isBlank ?? true) ? nil : spec }
+        mutatePane(id) {
+            $0.search = (spec?.isBlank ?? true) ? nil : spec
+            if $0.search != nil { $0.taggedFiles = nil }  // one overlay at a time: a search takes a tag's list's place
+        }
     }
+
+    public mutating func setTaggedFiles(_ id: PaneID, _ name: String?) { mutatePane(id) { $0.setTaggedFiles(name) } }
 }

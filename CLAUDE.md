@@ -141,7 +141,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
-| `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1) |
+| `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1). The Finder tags (T1) use it the same way: the sidebar's tags in use and "files tagged X" walk this folder (`TagWalk`) instead of asking Spotlight. |
 | `SE_SUGGEST_DELAY_MS` | **only with `SE_E2E=1`**: Go to Folder and the path bar's field hold every folder-suggestion answer back this long (a busy machine, a slow disk), so a test can prove Enter never takes a late, older answer (Q2.12) |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
@@ -351,7 +351,7 @@ lists a folder reached through a symlink with resolved paths (`/tmp/x` → `/pri
 then a pane's rows, selection and `entry:` identifiers named another path than the pane — `DirectoryLister` puts the
 asked-for folder back, and listings are cached by that path (two panes at `/tmp/x` and `/private/tmp/x` have a listing
 each and share ONE FSEvents stream, which goes by real path).
-A pane subscribes (`listing.subscribe { … }` → cancel on unbind); the **ref-counted FSEvents watcher**
+A pane subscribes (`listing.subscribe { … }` → cancel on unbind; **`subscribe` lists the folder again — a listener that only follows a folder a pane already shows passes `refreshing: false`**, or every such listener reloads the pane's tiles and asks Quick Look for every thumbnail twice: T1's tags did, `followingTagsDoesNotRelist` and V1's thumbnail request count caught it); the **ref-counted FSEvents watcher**
 (`DirectoryWatcher`, per-folder stream, 150 ms latency, file-level events, events filtered to the folder's direct
 children, `WatchRoot`) runs while someone is subscribed, so an external create / rename / delete shows within ~0.5 s
 (measured 0.06 s). Two things bit us — both have tests: FSEvents reports **`realpath`** (`/private/tmp/x`), so the
@@ -426,7 +426,7 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   size); the same header again reverses; the first click is Finder's direction (`SortSpec.firstClick`: A→Z for Name / Kind, newest / biggest first
   for dates / Size). Commands `list.sort.<key>` do the same from the menu. Order is `FinderOrder` (`localizedStandardCompare`); above 2000 entries
   `FastOrder` sorts by an ASCII comparator and then the exact pass fixes any difference, so the result is **always exactly Finder order**.
-- **Columns.** Ids in `ListColumnID`: `name date created opened added kind size tags` (Tags is a placeholder until T1). Right-click a header for
+- **Columns.** Ids in `ListColumnID`: `name date created opened added kind size tags` (Tags: T1's `TagsListStyle` fills it). Right-click a header for
   Finder's column menu — its lines in Finder's order (`ListColumnID.headerMenu`: Date Modified, Date Created, Date Last Opened, Date Added,
   Size, Kind, Tags; no line for Name, which cannot hide) — whose lines run the commands `list.column.<id>`; a divider drag resizes, a double-click on it fits the widest
   name (`ColumnFit`), a header drag reorders (`ListColumnLayout.allowsMove`: Name stays first). A name that is cut off has its full text as a tooltip.
@@ -810,6 +810,85 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
   `NSDraggingInfo` — on the sidebar's real outline-view data source, so SwiftUI's own `onInsert` / `onMove` wiring is what is tested
   (`SB1_SidebarDragTests`). D1 can reuse it to prove drops on rows. It is not a second pointer-drag helper: moving the mouse with the
   button down (a marquee, a column divider) is the driver's `drag` command; this seam only stands in for the DROP of a native drag session.
+
+### Tags — Finder colour tags (T1: `Features/Tags`, `SuperExplorerCore/FinderTags|TagEditing|TagStorage|TagWalk`)
+
+The tags are **the real Finder tags**: the extended attribute `com.apple.metadata:_kMDItemUserTags` (a binary plist array of `"Name\nN"`
+strings, N = 0 none, 1 gray, 2 green, 3 purple, 4 blue, 5 yellow, 6 red, 7 orange) — the same data Finder, Spotlight and every other app read,
+and the data a copy keeps (F1 proved it). What was measured on macOS 27 and decides the design:
+- **`URLResourceValues.tagNames` reads names only and its setter is lossy**: it writes the seven standard names with their digit, and **every
+  other name with `\n0`, wiping the colour a custom tag had** (`Urgent\n6` → `Urgent\n0`). It also sets the legacy label (FinderInfo
+  `labelNumber`), which a raw `setxattr` does not. So `TagStorage.write` calls the setter (FinderInfo + the system's own bookkeeping) and then, when the
+  attribute differs from the strings we meant, puts those exact strings back with `setxattr`. Reads use the attribute directly (names and digits);
+  a file whose attribute cannot be parsed is **never rewritten** (`Raw.unreadable`).
+- **There is no readable list of tag colours.** `~/Library/SyncedPreferences/com.apple.finder.plist` does not exist; `defaults read
+  com.apple.finder FavoriteTagNames` has names and order only; `NSWorkspace.fileLabelColors` are the legacy pastel colours (not used: the dots use
+  the adaptive `NSColor.systemRed` … so they follow Increase Contrast and dark mode). The colour of a tag: the standard name's colour (names come
+  from `NSWorkspace.fileLabels`, so a German Mac's "Rot" is red; English names still count), else the digit the tag carries on a file
+  (`TagColorBook`, learned as files are read and by one probe per sidebar tag, persisted in settings ns `tags` = `{colors: {name: digit}}`), else
+  **no colour** (a hollow ring in the sidebar / menus / popover, no dot beside a file name — Finder draws none either).
+- **Spotlight** indexes tags (`kMDItemUserTags`, names only, no colour) a second or two after a change and **does not index `/private/tmp`**.
+  `NSMetadataQuery` with `valueListAttributes = ["kMDItemUserTags"]` answers "which tags are in use, how many files each" in ~40 ms without
+  reading a single result; `kMDItemUserTags == "name"` lists the files. Hence `TagIndex` (`SpotlightTagIndex`; under e2e `WalkTagIndex` for
+  `SE_SPOTLIGHT_ROOT`, else `NoTagIndex`).
+
+**The seam every view uses — `TagStore.shared` + `TagDotsView`.**
+- `TagStore.shared.tags(for: url)` → the file's tags with colours resolved, from a cache, `nil` while the first read is on its way (reads are
+  batched, ≤ 400 paths, off the main thread). It follows changes made behind our back: a folder whose files are cached keeps a `DirectoryListing`
+  subscription (≤ 8 folders, LRU) and re-reads what it holds when FSEvents says something in the folder changed (xattr writes included). That subscription is `refreshing: false` (see "Directory service" above).
+  `TagStore.didChange` (userInfo `paths`) is posted after every change; `generation` is `@Observable`.
+- **Writes** go through `TagStore.shared.apply(.add(tag) | .remove(name) | .set(names), to: urls)` — one write at a time for the whole app
+  (`TagWriter` actor: a read-modify-write per file, so two quick toggles never lose one), never a "set all tags" of a stale list, so a tag the
+  popover does not show survives. A file that cannot be changed gives a sheet in plain words (`TagAlerts`), the others are still done.
+- **`TagDotsView`** (a plain `NSView`, hidden and zero-sized when the file has no coloured tag): `dots.url = entry.url`; it reads the store, repaints
+  itself when the tags change and draws ≤ 3 distinct colours overlapping like Finder's (`ringColor` = the row's background, the selection colour on a
+  selected row; `onChange` for the owner's layout). **The icon view** puts one in the info row in front of the size / item count (`IconItemView.tagDots`,
+  the tile's VoiceOver value gets "Tags: Red, Urgent"). **The list** needs no view: `TagsListStyle` is a `ListViewHooks.shared.rowStyles` contribution (L1's seam) that gives a tagged row
+  `nameAccessory` = `TagImages.dots(colors)` (one image of the dots, parted by a transparent ring instead of a background colour, so it reads on a
+  selected row; L1 draws it at the trailing edge of the Name cell), `nameAccessoryLabel` "Tags: Red, Urgent" and `columnText[.tags]` = "Red, Urgent"
+  (every name, with or without a colour). `TagStore.didChange` → `invalidateRowStyles()` restyles the rows in place (no reload). **Not done: sorting
+  by the Tags column** (`ListColumnID.tags.sortKey` is still `nil`; it needs a `SortKey` in Core). The gallery and column views ask the same two
+  things (`TagDotsView` or `TagsListStyle.style(for:)`) — nothing else to write.
+- Colours of a tag: `TagColor.nsColor`, `TagImages.chip(for:)` (menus, popover, banner).
+
+**Sidebar ▸ Tags** (`TagSidebarModel`, `SidebarSectionContribution` order 40): the seven colours in Finder's order, Finder's other favourite tags,
+then the named tags in use (Spotlight's value list, most files first, ≤ 12), each with a **coloured dot** — `SidebarItem.tint: NSColor?` (new,
+additive: the symbol's colour through SwiftUI's `.listItemTint(.fixed)`, kept by the system when the row is selected). `SidebarItem.isCurrent`
+(new) highlights a row that has no `url` to compare with the pane (the tag whose list the pane shows). Refreshed when the app comes forward and
+2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>`.
+
+**"Files tagged X" — a pane state, not a view.** `PaneState.taggedFiles: String?` (Core) is the tag the pane lists instead of its folder.
+It is one of two **overlays** a pane can have (the other is S1's `search`): at most one is open — `setTaggedFiles(name)` ends a search and
+`setSearch(…)` ends a tag's list — and **Back closes whichever is open before it touches the history** (`PaneState.hasOverlay`, `canGoBack`,
+`goBack`; the folder, history and — for the tag list — the selection are left as they were: Hap's Q2.9). `navigate` / `goForward` end both.
+Escape (`tags.close`) and the banner's ✕ close the list too. The entries are not a custom view: `PaneEntrySources` (new, `Model/`) is
+a tiny seam where a feature says "while this pane is in my state, **`PaneEntries.entries` are mine**" — so the list, the icon view, selection,
+the status bar's count, Quick Look, the preview, Open, drag and the right-click menu all work on the listed files with no code of their own, and
+the folder's listing stays subscribed underneath (it is back, fresh, the moment the list closes). It is asked synchronously on every
+`PaneEntries.bind`, i.e. whenever the pane's state changes, and the entries get the pane's own sort, hidden-files rule and `entryFilters`
+(`PaneEntries.display`). **S1's search results do not use it**: they are pushed with `PaneEntries.setOverride(entries)` in the order they
+are ranked. While a source is answering, `setOverride` / the selection pruning of the folder's listing stand aside (a search that is ending
+in the same breath as a tag's list opens must not put the folder back).
+`TagPanes` answers it: the files come from the `TagIndex` (Spotlight `== tag`, ≤ 2,000, Trash dropped), **every file is re-checked against its own
+tags** (Spotlight can be a second behind) and a write of ours patches the list at once (a file that gains / loses the tag joins / leaves).
+`TagListBanner` (`paneTops`) is the strip above ("Files tagged “Urgent” · 2 items", `tags.banner.*`).
+
+**File ▸ Tags… (`tags.edit`, no shortcut — Finder has none)** opens `TagsPopover` on the selection: an `NSTokenField` whose tokens are the tags EVERY
+selected file has (what is typed stays a `String` until Return / a comma / leaving the field turns it into a `TagToken` — `tokenField(shouldAdd:)`),
+completion from the known tags, and under it the list of tags to click (check = all have it, dash = some do). Changes are applied as they are made
+(a `TagStore.apply` per added / removed name) and when the popover closes. Laid out by hand: Auto Layout in a popover that sizes itself from its
+content loops for ever with a token field's height. The table refuses the keyboard, so typing and Delete keep working after a click in the list.
+
+**Right-click ▸ Tags ▸ is not built yet**: it needs C1's `ContextMenuContribution.lines` / `ContextMenuLine` (not on this branch's base). The plan:
+group `ContextMenuGroup.tags` (60), one **Tags** line with a submenu of the seven colours (+ the selection's own named tags) as lines with
+`TagImages.chip` images, `.on` when every selected file has the tag, `.mixed` when some do, then a divider and "Tags…" (`TagsPopover.show`); a
+click calls `TagStore.apply(.add / .remove)` by `TagCoverage.choosing`.
+
+**Tests.** `Tests/E2ETests/T1_TagsTests.swift` tags fixtures with the system's own setter (`Tagging.set`, restoring a custom colour by hand) and
+starts the app with `SE_SPOTLIGHT_ROOT` = the fixture. State `features.tags`: `dots` (every dots view on screen: path, colours, names), `store` (cache
+size, read batches, writes, re-reads, tracked folders, `listings` = how many listings each followed folder finished), `sidebar` (rows: name, colour), `index` (`spotlight` / `walk` / `none`), `pane` (`tag`,
+`count`, `loading`, `canGoBack`), `popover` (open, title, tokens, suggestions, keyboard). The list's side: `features.list.accessories` (rows wearing dots). Popover: `app.popoverClick(identifier: "tags.popover.row:<name>")`,
+`popoverType`, `popoverKey` (identifiers `tags.popover.field`, `.list`, `.row:<name>` with value on / off / mixed).
 
 ### Thumbnails — `ThumbnailService` (V1, `Features/Thumbnails`)
 
@@ -1784,6 +1863,7 @@ permission** and cannot touch any other app:
 | `tokens` | – | every Hap colour token as `{light, dark, current}` under the window's appearance (the window's `appearance` name is also in `state`) |
 | `setFrame` | `x`,`y`,`width`,`height` (screen coordinates, origin bottom-left), `window?`, `tab?` | moves / resizes a window as a drag would (the delegate callbacks run, so the session notices) |
 | `moveTab` | `to`, `window?`, `tab?` | the tab goes to this position of its window's tab bar (what dragging it within the bar does) |
+| (any of `elements`, `click`, `key`, `type`, `screenshot`) | `target: "popover"` | aims the command at the popover that is open instead of the window (a popover is a window of its own; File ▸ Tags… draws one). E2EKit: `popoverElements`, `popoverElement`, `popoverClick`, `popoverKey`, `popoverType`, `popoverScreenshot` (`SuperExplorerApp+Popover.swift`). The popover screenshot is the in-process render (the compositor capture of a glass popover has garbage corners) |
 | `quit` | – | terminates the app (through `applicationShouldTerminate`, so the session is saved — from a run-loop timer, so a delegate that answers `.terminateLater`, a transfer being cancelled, can finish; see "Transfers (TR1)") |
 
 Every command that acts on a window takes `window` (an index into `state.windows` — a visible window, i.e. a tab group) and `tab` (an index

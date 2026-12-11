@@ -152,6 +152,8 @@ struct SidebarView: View {
                 Image(nsImage: icon)
             }
         }
+        // a coloured symbol (a tag's dot): the system's own per-row tint, which it also keeps while the row is selected
+        .listItemTint(item.tint.map { ListItemTint.fixed(Color(nsColor: $0)) })
         .opacity(item.isDimmed ? 0.45 : 1)  // a folder that is gone
         .help(item.help ?? "")
         .contextMenu {
