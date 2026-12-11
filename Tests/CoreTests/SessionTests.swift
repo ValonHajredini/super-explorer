@@ -159,6 +159,51 @@ struct SessionSanitizerTests {
         #expect(result.path == "/" && result.history == ["/"] && result.historyIndex == 0)
     }
 
+    @Test func aFolderOnADiskThatIsGoneReopensAtHome() {
+        let home = u("/Users/me")
+        let mounted = exists(["/", "/Users", "/Users/me", "/Volumes", "/Volumes/Backup"])
+        let saved = SessionPane(
+            path: "/Volumes/Stick/Photos/2024", history: ["/Users/me", "/Volumes/Stick", "/Volumes/Stick/Photos/2024"], historyIndex: 2,
+            selection: ["/Volumes/Stick/Photos/2024/a.jpg"])
+        let result = SessionSanitizer.sanitize(saved, home: home, isFolder: mounted)
+        // not "/Volumes": the disk is gone, so the pane is where a new window would be, and Back does not lead onto the disk
+        #expect(result.path == "/Users/me" && result.history == ["/Users/me"] && result.historyIndex == 0)
+        #expect(result.selection.isEmpty)
+
+        // a folder that is gone on a disk that is still there: its nearest parent, as before
+        let onBackup = SessionPane(path: "/Volumes/Backup/Old/x")
+        #expect(SessionSanitizer.sanitize(onBackup, home: home, isFolder: mounted).path == "/Volumes/Backup")
+        // a pane that really was on /Volumes stays there
+        #expect(SessionSanitizer.sanitize(SessionPane(path: "/Volumes"), home: home, isFolder: mounted).path == "/Volumes")
+        // nothing of the path is left at all (only "/"): home too; and with no home to go to, the nearest folder
+        #expect(SessionSanitizer.reopenFolder(u("/gone/deep/er"), home: home, isFolder: mounted) == home)
+        #expect(SessionSanitizer.reopenFolder(u("/gone/deep/er"), home: u("/Users/nobody"), isFolder: mounted) == u("/"))
+        // the test fixture's own "/Volumes"
+        #expect(
+            SessionSanitizer.reopenFolder(u("/tmp/vol/Stick/x"), home: home, mountRoots: [u("/tmp/vol")], isFolder: exists(["/", "/tmp", "/tmp/vol", "/Users/me"]))
+                == home)
+    }
+
+    @Test func aFileFromAnotherVersionKeepsItsWindows() throws {
+        // an older build's file: no selection, sort, view or full-screen keys, and a sort this build cannot read
+        let json = """
+            {"version":1,"windows":[{"frame":{"x":10,"y":20,"width":900,"height":600},
+              "tabs":[{"panes":[{"path":"/a/b","sort":{"key":"a column from the future","ascending":"yes"},"futureField":[1,2]}],"future":true},
+                      {"panes":[{"path":"/a","history":["/", "/a"],"historyIndex":1,"showHidden":true}],"activePane":0}]}]}
+            """
+        let snapshot = try JSONDecoder().decode(SessionSnapshot.self, from: Data(json.utf8))
+        let window = try #require(snapshot.restorableWindows.first)
+        #expect(window.tabs.count == 2 && !window.isFullScreen && window.selectedTab == 0)
+        let first = window.tabs[0].panes[0]
+        #expect(first.path == "/a/b" && first.history == ["/a/b"] && first.sort == .default && first.viewMode == "list" && !first.showHidden)
+        let second = window.tabs[1].panes[0]
+        #expect(second.history == ["/", "/a"] && second.historyIndex == 1 && second.showHidden)
+        // what a window cannot come back without is still required
+        #expect(throws: (any Error).self) {
+            try JSONDecoder().decode(SessionSnapshot.self, from: Data(#"{"version":1,"windows":[{"tabs":[]}]}"#.utf8))
+        }
+    }
+
     @Test func eachFolderIsAskedAboutOnce() {
         var asked: [String: Int] = [:]
         let saved = SessionPane(path: "/a/b", history: ["/a", "/a/b", "/a", "/a/b"], historyIndex: 3)

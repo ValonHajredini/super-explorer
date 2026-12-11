@@ -87,7 +87,8 @@ public actor SuperExplorerApp {
             environment["SE_APPEARANCE"] = appearance.rawValue
             // the app exits by itself if this test process dies (see E2EDriver.watchParent)
             environment["SE_E2E_PARENT_PID"] = String(getpid())
-            for (k, v) in env { environment[k] = v }
+            // (an `env` key that starts with "-" is a user default for this launch, not an environment variable — see below)
+            for (k, v) in env where !k.hasPrefix("-") { environment[k] = v }
 
             FileManager.default.createFile(atPath: logPath, contents: nil, attributes: [.posixPermissions: 0o600])
             let log = try FileHandle(forWritingTo: URL(fileURLWithPath: logPath))
@@ -98,10 +99,14 @@ public actor SuperExplorerApp {
             // never changes what the next test sees, and nothing a test does reaches the developer's own preferences.
             // AppKit's window restoration is off in the app anyway (the session file is N2's); "Prefer tabs when opening
             // documents" (System Settings ▸ Desktop & Dock) must not decide what ⌘N does in a test either.
-            process.arguments = [
-                "-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser", "NO", "-ApplePersistenceIgnoreState", "YES",
-                "-AppleWindowTabbingMode", "manual",
+            // A test that is ABOUT one of these settings passes it in `env` with the leading dash of the argument domain:
+            // `env: ["-AppleWindowTabbingMode": "always"]` (N2: saved windows come back as windows even then).
+            var defaults = [
+                "-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser": "NO", "-ApplePersistenceIgnoreState": "YES",
+                "-AppleWindowTabbingMode": "manual",
             ]
+            for (k, v) in env where k.hasPrefix("-") { defaults[k] = v }
+            process.arguments = defaults.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
             process.environment = environment
             process.standardOutput = log
             process.standardError = log

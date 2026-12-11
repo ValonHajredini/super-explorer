@@ -117,7 +117,7 @@ ours look the same: a full-height glass column) — compare with a first-party a
 Notes: there is **no `.xcodeproj`** — `Package.swift` is the project, new files are picked up by folder. One `.build`
 per worktree (the Mac is short on disk — never copy it between worktrees). The e2e suite needs a logged-in GUI session
 (it opens real windows) but **no macOS permission**: no Accessibility, no Screen Recording (see "Test driver").
-E2EKit launches every app with argument-domain overrides for the window state AppKit keeps in the shared defaults domain (`-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser NO`, `-ApplePersistenceIgnoreState YES`, and `-AppleWindowTabbingMode manual` so "Prefer tabs when opening documents" never turns a test's ⌘N into a tab): a test must not toggle View ▸ Show Tab Bar — AppKit writes it to the REAL defaults domain, argument-domain override or not — show the tab bar in a test with a second tab instead. At most **4 e2e apps run at once on the whole machine** (`/private/tmp/se-e2e-slot-{0..3}.lock`, `flock`; `SE_E2E_SLOTS=<1-8>` overrides): E2EKit takes
+E2EKit launches every app with argument-domain overrides for the window state AppKit keeps in the shared defaults domain (`-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser NO`, `-ApplePersistenceIgnoreState YES`, and `-AppleWindowTabbingMode manual` so "Prefer tabs when opening documents" never turns a test's ⌘N into a tab; a test that is ABOUT such a setting overrides it for its launch with an `env` key that starts with a dash — `env: ["-AppleWindowTabbingMode": "always"]` is an argument-domain default, not an environment variable): a test must not toggle View ▸ Show Tab Bar — AppKit writes it to the REAL defaults domain, argument-domain override or not — show the tab bar in a test with a second tab instead. At most **4 e2e apps run at once on the whole machine** (`/private/tmp/se-e2e-slot-{0..3}.lock`, `flock`; `SE_E2E_SLOTS=<1-8>` overrides): E2EKit takes
 a slot before launching and waits for one, so several agents may run `make e2e` side by side without stalling the Mac.
 
 ### Environment variables the app honours
@@ -588,7 +588,9 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
   window. A test shows the bar with a second tab, and asserts a lone window has no `AXRadioButton` of its own title (S0.1's
   `windowMatchesTheArtboard` does the same by listing the toolbar's radio buttons).
 - A tab's switching (⌃Tab, ⇧⌘], ⌃⇧Tab, ⇧⌘[) is `Tabs.select(offset:)`, not `selectNextTab:` — AppKit only honours that for a key window
-  whose tabs have all been on screen (a restored window's other tabs have not).
+  whose tabs have all been on screen (a restored window's other tabs have not). All four chords are in the commands' `extraKeys`, so
+  the KeyRouter takes them before any view sees the key (the list's type-select, the key-view loop); the Window menu lists them in
+  the system's order (Show Previous Tab, Show Next Tab, Move Tab to New Window, Merge All Windows).
 - Under e2e `-AppleWindowTabbingMode manual` is passed to the app (E2EKit), so a developer's "Prefer tabs when opening documents" never
   turns a test's ⌘N into a tab.
 
@@ -598,14 +600,27 @@ last is the frontmost), each `{ frame, isFullScreen, selectedTab, tabs[] }` (fra
 `{ layout, activePane, panes[] }`, each pane `{ path, history (±50), historyIndex, selection (≤ 500), anchor, viewMode, sort, showHidden }`.
 - *Written* ~350 ms after any change (a model's state, a window move / resize, full screen, the tab bar: KVO on `tabGroup.windows` /
   `selectedWindow`), and **last thing on quit** (`applicationShouldTerminate` → `saveForTermination`; after that nothing writes, so the
-  windows closing at exit never empty it). Closing the last window keeps the session as it was just before (`windowIsClosing`,
-  `whilePaused`) — the next launch brings that window back (Hap's E14.4); an empty session is never written.
+  windows closing at exit never empty it). Closing the last window keeps the session as it was just before — the next launch
+  brings that window back **with every tab it had** (Hap's E14.4); an empty session is never written. The red close button of a
+  window with tabs closes every tab, and by `windowWillClose` AppKit has already taken the tab out of its tab bar, so the
+  session is noted in `windowShouldClose` (`SessionRecorder.windowMayClose`: the tab bar is still whole) and written by
+  `windowIsClosing` once no window is left; ⇧⌘W does the same through `whilePaused`. The file is replaced in one step
+  (`SettingsStore.set` writes atomically): a crash mid-write leaves the previous session.
 - *Read* at launch before the first window: every window and tab comes back — frame, tab order and grouping, the tab that was showing,
   full screen (toggled last, once every window exists), stacking (the window that was in front is in front). A saved frame goes through
   `WindowPlacement.place`: a frame whose title bar is on a connected display stays; one on an unplugged display is centred on the main
   screen, shrunk to fit, and cascaded when several had to move. A folder that no longer exists reopens at its **nearest existing parent**
   (`SessionSanitizer`, run off the main thread right after the windows appear; history entries that are gone are dropped, a selection in a
-  vanished folder too). A damaged file, a newer `version`, or windows without tabs: the normal first window opens.
+  vanished folder too) — and a folder on a **disk that is no longer mounted reopens at home** (`reopenFolder`: when the nearest
+  parent would be `/Volumes`, the e2e `SE_VOLUMES_DIR`, or `/`, that says nothing about where the user was). A damaged file, a newer
+  `version`, or windows without tabs: the normal first window opens. Saved windows come back as the windows they were even with
+  System Settings ▸ "Prefer tabs when opening documents: Always" (each one is ordered in with `tabbingMode = .disallowed`, then
+  `.automatic` again — that setting is about new windows; ⌘N still follows it).
+- **Adding a field to the session** (a pane's column widths, a tab's split, a window's preview state): decoding asks only for what a
+  window cannot come back without (frame + tabs, panes, path). Give the new field a default in the memberwise `init` and read it
+  with `(try? c.decodeIfPresent(…)) ?? default` in the struct's `init(from:)` — a file written by the build before yours must still
+  bring the user's windows back (`SessionTests.aFileFromAnotherVersionKeepsItsWindows`). Bump `SessionSnapshot.currentVersion` only
+  when an OLDER build must not read the new file at all.
 - **Why our own file and not `NSWindowRestoration` / `encodeRestorableState`** (S0.1 first used AppKit's; N2 replaced it — `SE_RESTORE`,
   `AppEnvironment.restoresWindows`, `AppDelegate: NSWindowRestoration`, `BrowserWindow.encodeRestorableState`, the `NSQuitAlwaysKeepsWindows`
   default and `setFrameAutosaveName` are gone). AppKit restoration is skipped when System Settings ▸ "Close windows when quitting an
@@ -710,7 +725,9 @@ struct WalkingSkeletonTests {
 ```
 
 `SuperExplorerApp` (an actor): `withApp` / `launch(startPath:home:userData:appearance:env:)` (pass the same `userData` to a second `launch`
-to test a relaunch), `state()` (`windows[i].tabs[j]`, `.tabTitles`, `.frame`, `.isFullScreen`, `.onScreen`; `state.screens`, `.tabCount`),
+to test a relaunch — **the session comes with it**: the second launch brings the first one's windows back and ignores `startPath`. A test
+that reuses the folder only for a *setting* and wants a fresh window removes `<userData>/settings/session.json` in between, as
+`V1_IconViewTests.eachFolderRemembersItsView` does), `state()` (`windows[i].tabs[j]`, `.tabTitles`, `.frame`, `.isFullScreen`, `.onScreen`; `state.screens`, `.tabCount`),
 `elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `key`, `type`, `menu`, `command`, `setFrame`
 (all take `window:` and `tab:`), `screenshot`,
 `waitUntil(timeout:_:_:)` (polls `state`, the timeout message carries the last pane), `waitForElement`, `waitForText`,

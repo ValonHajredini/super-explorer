@@ -351,6 +351,10 @@ struct N2_TabsAndWindowsTests {
             for line in [["View", "Show Tab Bar"], ["View", "Show All Tabs"], ["Window", "Move Tab to New Window"], ["Window", "Merge All Windows"]] {
                 #expect(await Self.menuLineExists(app, line), "\(line.joined(separator: " ▸ ")) is in the menu bar")
             }
+            // …in the system's order (Finder, Safari, TextEdit): Show Previous Tab, Show Next Tab, Move Tab to New Window, Merge All Windows
+            let windowMenu = try #require(try await app.state().menu("Window")).items.map(\.title)
+            let tabLines = ["Show Previous Tab", "Show Next Tab", "Move Tab to New Window", "Merge All Windows"]
+            #expect(windowMenu.filter(tabLines.contains) == tabLines, "the Window menu's tab lines: \(windowMenu)")
             #expect(try await app.menu(["Window", "Move Tab to New Window"], perform: false).enabled == false)
             #expect(try await app.menu(["Window", "Merge All Windows"], perform: false).enabled == false, "one window: nothing to merge")
 
@@ -555,6 +559,143 @@ struct N2_TabsAndWindowsTests {
             #expect(gone.selection.isEmpty, "a selection in a folder that is gone is dropped")
             #expect(gone.history == [fx.path("Beta"), fx.path("Alpha/Deep")], "history keeps the entries that still exist")
             #expect(one.tabs[1].activePane?.path == fx.path("Beta") && one.tabs[1].activePane?.selectedNames == ["b.txt"])
+        }
+    }
+
+    @Test("a folder on a disk that is no longer connected reopens at home, not at the list of disks")
+    func folderOnAMissingDiskReopensAtHome() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let home = try Fixture.makeHome()
+        let volumes = try Fixture.make(["Backup/Old": .folder], prefix: "se-vol")
+        let userData = try Self.makeUserData()
+        defer { fx.delete(); home.delete(); volumes.delete(); try? FileManager.default.removeItem(at: userData) }
+
+        // two tabs: one deep on "Stick" (not mounted any more; it had been reached from the fixture), one in a folder that is gone
+        // on "Backup" (still mounted). An older build's file: no sort, view, selection or full-screen keys — it still restores.
+        let stick = volumes.path("Stick/Photos/2024")
+        let session: [String: Any] = [
+            "version": 1,
+            "windows": [
+                [
+                    "frame": ["x": 200, "y": 200, "width": 900, "height": 600], "selectedTab": 0,
+                    "tabs": [
+                        ["panes": [["path": stick, "history": [fx.path, volumes.path("Stick"), stick], "historyIndex": 2]]],
+                        ["panes": [["path": volumes.path("Backup/Old/gone")]]],
+                    ],
+                ]
+            ],
+        ]
+        try FileManager.default.createDirectory(at: userData.appendingPathComponent("settings"), withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: session).write(to: userData.appendingPathComponent("settings/session.json"))
+
+        try await SuperExplorerApp.withApp(
+            startPath: fx.path, home: home.path, userData: userData.path, env: ["SE_VOLUMES_DIR": volumes.path]
+        ) { app in
+            try await app.waitUntil("the tab that was on the missing disk is at home") {
+                $0.windows.count == 1 && $0.windows[0].tabs.count == 2 && $0.windows[0].tabs[0].activePane?.path == home.path
+            }
+            let window = try #require(try await app.state().windows.first)
+            let lost = try #require(window.tabs[0].activePane)
+            #expect(lost.history == [fx.path, home.path] && lost.canGoBack && !lost.canGoForward, "Back never leads onto the missing disk: \(lost.history)")
+            #expect(window.tabs[1].activePane?.path == volumes.path("Backup/Old"), "a disk that is there: the nearest folder on it")
+        }
+    }
+
+    @Test("the red close button closes every tab; when that was the last window, all of its tabs come back")
+    func theLastWindowComesBackWholeAfterItsCloseButton() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let home = try Fixture.makeHome()
+        let userData = try Self.makeUserData()
+        defer { fx.delete(); home.delete(); try? FileManager.default.removeItem(at: userData) }
+
+        /// The window's own close button (the leftmost of the three title-bar buttons).
+        func closeButton(_ app: SuperExplorerApp, window: Int) async throws -> CGPoint {
+            let buttons = try await app.elements(window: window).filter {
+                $0.role == "AXButton" && $0.identifier.isEmpty && $0.label.isEmpty && $0.frame.minY < 30 && $0.frame.width < 20
+            }
+            let close = try #require(buttons.min { $0.frame.minX < $1.frame.minX }, "the title bar's buttons")
+            return CGPoint(x: close.frame.midX, y: close.frame.midY)
+        }
+
+        let first = try await SuperExplorerApp.launch(startPath: fx.path, home: home.path, userData: userData.path)
+        do {
+            // window 0: three tabs (the fixture, Alpha, Beta), Alpha showing; window 1: one tab in Gamma
+            try await first.key("cmd+t")
+            try await first.doubleClick(identifier: Self.entry(fx, "Alpha"))
+            try await first.waitUntil("tab 1 is in Alpha") { $0.pane.path == fx.path("Alpha") }
+            try await first.key("cmd+t")
+            try await first.key("cmd+up")
+            try await first.doubleClick(identifier: Self.entry(fx, "Beta"))
+            try await first.waitUntil("tab 2 is in Beta") { $0.pane.path == fx.path("Beta") }
+            try await first.key("cmd+shift+[")
+            try await first.waitUntil("Alpha shows") { $0.focusedWindow?.activeTab?.index == 1 }
+            try await first.key("cmd+n")
+            try await first.waitUntil("a second window") { $0.windows.count == 2 && $0.focusedWindow?.tabs.count == 1 }
+            try await first.doubleClick(identifier: Self.entry(fx, "Alpha/Deep"))
+            try await first.waitUntil("the second window is in Deep") { $0.pane.path == fx.path("Alpha/Deep") }
+            try await Self.waitForSession(userData, "two windows") { Self.sessionWindows($0).count == 2 }
+
+            // the one-tab window first: closed by the user, it stays closed
+            var state = try await first.state()
+            let lone = try #require(state.windows.first { $0.tabs.count == 1 })
+            var point = try await closeButton(first, window: lone.index)
+            try await first.click(x: point.x, y: point.y, window: lone.index)
+            try await first.waitUntil("one window left") { $0.windows.count == 1 }
+
+            // then, at once, the three-tab window by its red button: every tab closes
+            state = try await first.state()
+            #expect(state.windows[0].tabs.count == 3)
+            point = try await closeButton(first, window: 0)
+            try await first.click(x: point.x, y: point.y, window: 0)
+            try await first.waitUntil("no window is left") { $0.windows.isEmpty && $0.tabCount == 0 }
+            let file = try #require(Self.sessionFile(userData))
+            #expect(
+                Self.sessionWindows(file).map { Self.sessionTabs($0).compactMap(Self.sessionPath) } == [[fx.path, fx.path("Alpha"), fx.path("Beta")]],
+                "the file keeps the last window whole — not its last tab alone, and not the window closed before it")
+        } catch {
+            await first.quit()
+            throw error
+        }
+        await first.quit()
+
+        try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path, userData: userData.path) { app in
+            let state = try await app.state()
+            #expect(state.windows.count == 1)
+            #expect(state.windows.first?.tabTitles == [fx.name, "Alpha", "Beta"], "all three tabs, in order")
+            #expect(state.windows.first?.activeTab?.index == 1, "…and the one that was showing shows")
+        }
+    }
+
+    @Test("with \"Prefer tabs when opening documents: Always\", saved windows still come back as the windows they were")
+    func savedWindowsStayWindowsWhenTheSystemPrefersTabs() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let home = try Fixture.makeHome()
+        let userData = try Self.makeUserData()
+        defer { fx.delete(); home.delete(); try? FileManager.default.removeItem(at: userData) }
+
+        let first = try await SuperExplorerApp.launch(startPath: fx.path, home: home.path, userData: userData.path)
+        do {
+            try await first.key("cmd+t")
+            try await first.key("cmd+n")
+            try await first.waitUntil("two windows") { $0.windows.count == 2 }
+            try await first.doubleClick(identifier: Self.entry(fx, "Beta"))
+            try await first.waitUntil("the second window is in Beta") { $0.pane.path == fx.path("Beta") }
+            try await Self.waitForSession(userData, "two windows, two tabs and one") {
+                Self.sessionWindows($0).map { Self.sessionTabs($0).count } == [2, 1]
+            }
+        } catch {
+            await first.quit()
+            throw error
+        }
+        await first.quit()
+
+        // the setting is the system's (System Settings ▸ Desktop & Dock); the argument domain sets it for this launch only
+        try await SuperExplorerApp.withApp(
+            startPath: fx.path, home: home.path, userData: userData.path, env: ["-AppleWindowTabbingMode": "always"]
+        ) { app in
+            let state = try await app.state()
+            #expect(state.windows.map(\.tabs.count) == [2, 1], "two windows, not one window with three tabs: \(state.windows.map(\.tabTitles))")
+            #expect(state.focusedWindow?.tabs.count == 1 && state.pane.path == fx.path("Beta"), "the window that was in front is in front")
         }
     }
 

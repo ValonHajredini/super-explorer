@@ -60,7 +60,22 @@ public struct SessionWindow: Codable, Equatable, Sendable {
 
     /// The selected tab's index, always valid for `tabs`.
     public var validSelectedTab: Int { tabs.isEmpty ? 0 : min(max(selectedTab, 0), tabs.count - 1) }
+
+    /// Only `frame` and `tabs` are needed to bring a window back (see "A file from another version" below).
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        frame = try c.decode(SessionFrame.self, forKey: .frame)
+        tabs = try c.decode([SessionTab].self, forKey: .tabs)
+        isFullScreen = (try? c.decodeIfPresent(Bool.self, forKey: .isFullScreen)) ?? false
+        selectedTab = (try? c.decodeIfPresent(Int.self, forKey: .selectedTab)) ?? 0
+    }
 }
+
+// A file from another version. The session is written by one build and read by the next, and other stories add what
+// they need to remember to these values. So decoding asks only for what a window cannot come back without (a window's
+// frame and tabs, a tab's panes, a pane's path): **anything else that is missing, or has a shape this build does not
+// know, takes its default** — a new field never costs the user the windows an older build saved. Add a field as
+// `decodeIfPresent` + a default in the `init(from:)` of its struct (and to the memberwise `init` with a default value).
 
 /// One tab = one window controller with its own `BrowserModel`: its panes (split layouts live here, later).
 public struct SessionTab: Codable, Equatable, Sendable {
@@ -72,6 +87,13 @@ public struct SessionTab: Codable, Equatable, Sendable {
         self.layout = layout
         self.activePane = activePane
         self.panes = panes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        panes = try c.decode([SessionPane].self, forKey: .panes)
+        layout = (try? c.decodeIfPresent(String.self, forKey: .layout)) ?? TabLayout.single.rawValue
+        activePane = (try? c.decodeIfPresent(Int.self, forKey: .activePane)) ?? 0
     }
 }
 
@@ -99,6 +121,19 @@ public struct SessionPane: Codable, Equatable, Sendable {
         self.viewMode = viewMode
         self.sort = sort
         self.showHidden = showHidden
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let path = try c.decode(String.self, forKey: .path)
+        self.init(
+            path: path, history: try? c.decodeIfPresent([String].self, forKey: .history),
+            historyIndex: (try? c.decodeIfPresent(Int.self, forKey: .historyIndex)) ?? 0,
+            selection: (try? c.decodeIfPresent([String].self, forKey: .selection)) ?? [],
+            anchor: try? c.decodeIfPresent(String.self, forKey: .anchor),
+            viewMode: (try? c.decodeIfPresent(String.self, forKey: .viewMode)) ?? "list",
+            sort: (try? c.decodeIfPresent(SortSpec.self, forKey: .sort)) ?? .default,
+            showHidden: (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false)
     }
 }
 
@@ -204,9 +239,27 @@ public enum SessionSanitizer {
         return candidate
     }
 
-    /// The pane with its folder resolved, vanished history entries dropped (adjacent duplicates collapsed) and the selection
-    /// kept only while the folder is the same one (the listing prunes selected files that are gone by itself).
-    public static func sanitize(_ pane: SessionPane, isFolder: (URL) -> Bool) -> SessionPane {
+    /// Where disks are mounted: a folder whose nearest surviving ancestor is one of these was on a disk that is gone.
+    public static let mountRoots: [URL] = [PathUtil.url("/Volumes")]
+
+    /// The folder a pane reopens at. Its own folder when that still exists, else the nearest existing parent — unless that
+    /// "parent" is only where disks are mounted or the root of the file system: then the whole disk (or everything the path
+    /// named) is gone, `/Volumes` or `/` says nothing about where the user was, and the pane goes `home` (when given and there).
+    public static func reopenFolder(
+        _ path: URL, home: URL? = nil, mountRoots: [URL] = SessionSanitizer.mountRoots, isFolder: (URL) -> Bool
+    ) -> URL {
+        let wanted = path.fileNormalized
+        let nearest = nearestExistingFolder(wanted, isFolder: isFolder)
+        guard nearest != wanted, let home = home?.fileNormalized else { return nearest }
+        let lostItsDisk = nearest.isFilesystemRoot || mountRoots.contains { $0.fileNormalized == nearest }
+        return lostItsDisk && isFolder(home) ? home : nearest
+    }
+
+    /// The pane with its folder resolved (`reopenFolder`), vanished history entries dropped (adjacent duplicates collapsed) and
+    /// the selection kept only while the folder is the same one (the listing prunes selected files that are gone by itself).
+    public static func sanitize(
+        _ pane: SessionPane, home: URL? = nil, mountRoots: [URL] = SessionSanitizer.mountRoots, isFolder: (URL) -> Bool
+    ) -> SessionPane {
         var known: [URL: Bool] = [:]
         func folder(_ url: URL) -> Bool {
             if let cached = known[url] { return cached }
@@ -215,7 +268,7 @@ public enum SessionSanitizer {
             return value
         }
         let current = PathUtil.url(pane.path)
-        let resolved = nearestExistingFolder(current, isFolder: folder)
+        let resolved = reopenFolder(current, home: home, mountRoots: mountRoots, isFolder: folder)
 
         var out: [URL] = []
         var index = 0

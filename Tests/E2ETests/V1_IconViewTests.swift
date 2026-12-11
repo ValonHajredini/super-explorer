@@ -543,10 +543,15 @@ struct IconViewTests {
             try await app.waitUntil("the top folder is a list again") { $0.pane.path == fx.path && $0.pane.viewMode == "list" }
         }
 
-        // after a relaunch: Photos opens as icons, the top folder as a list
+        // after a relaunch: Photos opens as icons, the top folder as a list. (The same settings folder also holds the session —
+        // N2 brings the last run's windows back, whatever the start folder says — so it is put away: these launches are about a
+        // NEW window on a folder, which only the folder's own remembered view decides.)
+        let session = userData + "/settings/session.json"
+        try? FileManager.default.removeItem(atPath: session)
         try await SuperExplorerApp.withApp(startPath: fx.path("Photos"), userData: userData) { app in
-            try await app.waitUntil("Photos opens as icons") { $0.pane.viewMode == "icon" }
+            try await app.waitUntil("Photos opens as icons") { $0.pane.path == fx.path("Photos") && $0.pane.viewMode == "icon" }
         }
+        try? FileManager.default.removeItem(atPath: session)
         try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData) { app in
             let mode = try await app.state().pane.viewMode
             #expect(mode == "list")

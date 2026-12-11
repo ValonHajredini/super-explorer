@@ -56,10 +56,36 @@ final class SessionRecorder {
         if !AppServices.shared.windows.controllers.isEmpty { scheduleSave() }
     }
 
-    /// The last window is closing (not the app quitting): write the session as it is NOW, with that window still in it, so a
-    /// relaunch brings it back. Called before the window leaves the registry.
-    func windowIsClosing(isLast: Bool) {
-        if isLast, pauseDepth == 0 { saveNow() } else { scheduleSave() }
+    // MARK: closing
+    //
+    // Any tab but the app's last one: it is gone from the session (written a moment later). **The last one: the file keeps the
+    // window it belonged to, whole** — a relaunch brings it back (Hap's E14.4). "Whole" is the hard part: the red close button of
+    // a window with tabs closes every tab, and by the time a tab's `windowWillClose` runs AppKit has already taken it out of its
+    // tab bar — the last one to close is alone, in a window of one. So the session is noted when a window is ASKED to close
+    // (`windowShouldClose`: the tab bar is still whole), kept while that window's other tabs follow, and written if the closing
+    // goes on until no window is left.
+
+    /// The session as it was when the window that is closing was asked to, and that window's tabs.
+    private var closing: (before: SessionSnapshot, tabs: Set<ObjectIdentifier>)?
+
+    /// `controller`'s window is about to close (it is still in its tab bar). The first tab of a window to be asked notes the
+    /// session; a tab of ANOTHER window starts over — the window closed before it was closed by the user and stays closed.
+    func windowMayClose(_ controller: BrowserWindowController) {
+        guard !isRestoring, !isTerminating, pauseDepth == 0 else { return }
+        if closing?.tabs.contains(ObjectIdentifier(controller)) == true { return }
+        closing = (currentSnapshot(), Set(AppServices.shared.windows.tabs(of: controller).map(ObjectIdentifier.init)))
+    }
+
+    /// `controller`'s window is closing (not the app quitting). Called before it leaves the registry.
+    func windowIsClosing(_ controller: BrowserWindowController) {
+        guard !isRestoring, !isTerminating, pauseDepth == 0 else { return }
+        windowMayClose(controller)  // closed without being asked (`close()`): what is on screen now is all there is to note
+        if AppServices.shared.windows.controllers.count <= 1, let whole = closing?.before {
+            closing = nil
+            write(whole)
+        } else {
+            scheduleSave()  // the write that follows forgets `closing`: the tabs of one window close well within one debounce
+        }
     }
 
     /// Write the session now. Never an empty one: with no window open the file keeps what it had (the next launch restores
@@ -70,6 +96,13 @@ final class SessionRecorder {
         pending = nil
         guard !AppServices.shared.windows.controllers.isEmpty else { return }
         let snapshot = currentSnapshot()
+        if closing?.before != snapshot { closing = nil }  // something changed since a window was asked to close: that note is stale
+        write(snapshot)
+    }
+
+    /// The file is replaced in one step (`SettingsStore.set` writes a temporary file and renames it): a crash or a power cut
+    /// mid-write leaves the previous session, never half of one.
+    private func write(_ snapshot: SessionSnapshot) {
         do {
             try settings.set(Self.namespace, snapshot)
             lastWrite = Date()

@@ -157,12 +157,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
     func windowDidFailToExitFullScreen(_ window: NSWindow) { isChangingFullScreen = false }
 
+    /// The close button, ⌘W and ⇧⌘W ask first — while this window is still in its tab bar. The session notes what the window
+    /// looks like now: if this turns out to be the app's last window, that is what comes back (`SessionRecorder.windowMayClose`).
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        SessionRecorder.shared.windowMayClose(self)
+        return true
+    }
+
     func windowWillClose(_ notification: Notification) {
         chromeLoop?.cancel()
         sessionLoop?.cancel()
         tabGroupObservations.removeAll()
-        // the last one: the file keeps it (so a relaunch brings it back); any other: it is gone from the session
-        SessionRecorder.shared.windowIsClosing(isLast: AppServices.shared.windows.controllers.count <= 1)
+        // the app's last window: the file keeps it, with every tab it had (a relaunch brings it back); any other: gone from the session
+        SessionRecorder.shared.windowIsClosing(self)
         AppServices.shared.windows.remove(self)
     }
 }

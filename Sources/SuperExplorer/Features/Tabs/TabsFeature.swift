@@ -20,18 +20,21 @@ final class TabsFeature: Feature {
                 menuTitle: { ctx in Tabs.count(in: ctx.window) > 1 ? String(localized: "Close Tab") : String(localized: "Close Window") },
                 run: { ctx in ctx.window.window?.performClose(nil) }))
 
-        // Window ▸ Show Next / Previous Tab. ⌃Tab is what the system uses; ⇧⌘] / ⇧⌘[ are the same as Finder, Safari and Terminal.
+        // Window ▸ Show Previous / Next Tab, in the system's order (Finder, Safari, TextEdit: Previous first). ⌃Tab is what the
+        // system uses; ⇧⌘] / ⇧⌘[ are the same as Finder, Safari and Terminal. The ⌃Tab chords are in `extraKeys` too: the key
+        // router sees a key before any view does, so the list (type-select, the key-view loop) can never take it first.
         app.commands.add(
             Command(
                 id: "tab.next", order: 3, title: String(localized: "Show Next Tab"), keys: KeyChord("ctrl+tab"),
-                extraKeys: [KeyChord("cmd+shift+]")].compactMap { $0 }, menu: .window(20, order: 1),
+                extraKeys: [KeyChord("cmd+shift+]"), KeyChord("ctrl+tab")].compactMap { $0 }, menu: .window(20, order: 2),
                 when: { Tabs.count(in: $0.window) > 1 }, run: { ctx in Tabs.select(offset: 1, in: ctx.window) }))
         app.commands.add(
             Command(
                 id: "tab.previous", order: 4, title: String(localized: "Show Previous Tab"), keys: KeyChord("ctrl+shift+tab"),
                 // a real ⌃⇧Tab carries the back-tab character, the driver and the menu spell it Tab + Shift
-                extraKeys: [KeyChord("cmd+shift+["), KeyChord(key: "\u{19}", modifiers: [.control, .shift])].compactMap { $0 },
-                menu: .window(20, order: 2),
+                extraKeys: [KeyChord("cmd+shift+["), KeyChord("ctrl+shift+tab"), KeyChord(key: "\u{19}", modifiers: [.control, .shift])]
+                    .compactMap { $0 },
+                menu: .window(20, order: 1),
                 when: { Tabs.count(in: $0.window) > 1 }, run: { ctx in Tabs.select(offset: -1, in: ctx.window) }))
 
         // Open the selected folder(s) in new tabs / a new window (context menu: Finder's "Open in New Tab" / "…Window").

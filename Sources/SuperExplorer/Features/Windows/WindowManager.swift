@@ -28,15 +28,17 @@ enum WindowManager {
     static func openTab(
         at url: URL, from source: BrowserWindowController?, select: [URL] = [], activate: Bool = true
     ) -> BrowserWindowController {
-        let services = AppServices.shared
-        let model = model(at: url, like: source?.context.model.activePane, select: select)
         guard let host = source?.window, host.tabbingMode != .disallowed else {
             return openWindow(at: url, from: source, select: select)
         }
-        let controller = BrowserWindowController(model: model, services: services)
+        let model = model(at: url, like: source?.context.model.activePane, select: select)
+        let controller = BrowserWindowController(model: model, services: AppServices.shared)
         guard let tab = controller.window else { return controller }
+        // a tab opened in the background leaves the tab that shows showing — which need not be `host` (several folders opened
+        // as tabs go one after the other, each behind the one before)
+        let showing = host.tabGroup?.selectedWindow ?? host
         host.addTabbedWindow(tab, ordered: .above)
-        if activate { show(controller) } else { host.tabGroup?.selectedWindow = host }
+        if activate { show(controller) } else if host.tabGroup?.selectedWindow !== showing { host.tabGroup?.selectedWindow = showing }
         SessionRecorder.shared.scheduleSave()
         return controller
     }
@@ -136,8 +138,13 @@ enum WindowManager {
             if frame != window.frame { movedCount += 1 }
             firstWindow.setFrame(NSRect(frame), display: false)
 
-            // the tabs, in tab-bar order: each one goes right after the previous
+            // A window of its own, whatever System Settings ▸ Desktop & Dock ▸ "Prefer tabs when opening documents" says: with
+            // "Always", AppKit puts a window that comes on screen into the tab bar of the one in front — every saved window
+            // would come back as a tab of the first. That setting is about NEW windows; these are the user's own arrangement.
+            firstWindow.tabbingMode = .disallowed
             firstWindow.orderFront(nil)
+            firstWindow.tabbingMode = .automatic
+            // the tabs, in tab-bar order: each one goes right after the previous
             var previous = firstWindow
             for tab in tabs.dropFirst() {
                 guard let tabWindow = tab.controller.window else { continue }
@@ -179,8 +186,11 @@ enum WindowManager {
         let paneIDs = model.state.activeTab.panes.map(\.id)
         guard paneIDs.count == saved.panes.count else { return }
         let jobs = Array(zip(paneIDs, saved.panes))
+        let environment = AppServices.shared.environment
+        // a folder on a disk that is no longer mounted reopens at home, not at "/Volumes" (under e2e: the fixture that stands for it)
+        let mountRoots = SessionSanitizer.mountRoots + [environment.volumesDir].compactMap { $0 }
         Task { @MainActor [weak model] in
-            let resolved = await SessionFolders.sanitize(jobs.map { $0.1 })
+            let resolved = await SessionFolders.sanitize(jobs.map { $0.1 }, home: environment.home, mountRoots: mountRoots)
             guard let model else { return }
             for ((id, original), sanitized) in zip(jobs, resolved) {
                 model.applyRestoredPane(id, from: original, sanitized: sanitized)
@@ -193,8 +203,8 @@ enum WindowManager {
 /// volume that went away can make a `stat` wait.
 enum SessionFolders {
     @concurrent
-    static func sanitize(_ panes: [SessionPane]) async -> [SessionPane] {
-        panes.map { SessionSanitizer.sanitize($0, isFolder: isFolder) }
+    static func sanitize(_ panes: [SessionPane], home: URL?, mountRoots: [URL]) async -> [SessionPane] {
+        panes.map { SessionSanitizer.sanitize($0, home: home, mountRoots: mountRoots, isFolder: isFolder) }
     }
 
     nonisolated static func isFolder(_ url: URL) -> Bool {
