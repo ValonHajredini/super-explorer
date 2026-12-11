@@ -173,9 +173,10 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     }
 }
 
-public enum TabLayout: String, Sendable, Codable {
-    case single
-    // E9 adds right / down / quad
+/// How a tab arranges its panes (SP1; the rules are in `SplitLayout.swift`): one pane, two side by side, two stacked, or four
+/// in a grid (a grid with three panes lays them out as two on top and one spanning the bottom).
+public enum TabLayout: String, Sendable, Codable, CaseIterable {
+    case single, right, down, quad
 }
 
 public struct TabState: Sendable, Equatable, Identifiable {
@@ -183,13 +184,18 @@ public struct TabState: Sendable, Equatable, Identifiable {
     public var panes: [PaneState]
     public var activePaneID: PaneID
     public var layout: TabLayout
+    /// Where the dividers of a split tab sit (SP1): the shares of the first column and the first row. Kept per tab and saved with the session.
+    public var split: SplitSizes
 
-    public init(id: TabID = TabID(), panes: [PaneState], activePaneID: PaneID? = nil, layout: TabLayout = .single) {
+    public init(
+        id: TabID = TabID(), panes: [PaneState], activePaneID: PaneID? = nil, layout: TabLayout = .single, split: SplitSizes = .equal
+    ) {
         precondition(!panes.isEmpty, "a tab has at least one pane")
         self.id = id
         self.panes = panes
         self.activePaneID = activePaneID ?? panes[0].id
         self.layout = layout
+        self.split = split
     }
 
     public var activePane: PaneState {
@@ -260,6 +266,14 @@ public struct BrowserState: Sendable, Equatable {
     }
 
     // MARK: pane actions
+
+    /// Run `body` on the tab with this id (the split rules of `SplitLayout.swift` change a tab as a whole). Returns whether it exists.
+    @discardableResult
+    public mutating func mutateTab(_ id: TabID, _ body: (inout TabState) -> Void) -> Bool {
+        guard let ti = tabs.firstIndex(where: { $0.id == id }) else { return false }
+        body(&tabs[ti])
+        return true
+    }
 
     /// Run `body` on the pane with this id. Returns whether it exists.
     @discardableResult

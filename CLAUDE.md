@@ -304,7 +304,7 @@ historyIndex, selection [URL], anchor, viewMode, sort, showHidden }`. Actions (a
 `navigate(_, to:, select:, replace:)` (to the current folder adds no history), `goBack / goForward / goUp`
 (**`goUp` leaves the folder you came from selected**), `setSelection(_, _, anchor:)`, `setViewMode`, `setSort`,
 `setShowHidden`, `activatePane`. **A tab is a native window tab, i.e. a window controller with its own `BrowserModel`** (N2):
-the model's `state` holds exactly one `TabState` — the panes of that tab (E9's split layouts live there) — and `BrowserModel.openTab`
+the model's `state` holds exactly one `TabState` — the panes of that tab (its `layout` and `split` sizes: see "Split panes") — and `BrowserModel.openTab`
 / `BrowserState.openTab` are not used by the shell (new tabs are new controllers, see "Windows, tabs and the session").
 Selection is a list of normalised file URLs (`PathUtil.normalize`), not row indexes.
 
@@ -1581,6 +1581,87 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   insets); a Sendable notification closure cannot read a MainActor value — observe `FileJournal.didRecord` and read `journal.entries` inside `MainActor.assumeIsolated`.
 - **Not done here (hand checks)**: the real "Add app" `NSOpenPanel`, a real app launch / a real Terminal running a command, and a mouse-driven row drag in the sheet
   (the e2e covers the table's drop logic through the seam above).
+
+### Split panes (SP1: `Features/SplitView`, `Shell/PaneAreaViewController`, Core `SplitLayout.swift`)
+
+A tab shows **one, two or four panes** (Hap's E9). Each pane is a full browser — its own folder, view, selection, sort, history
+(Back / Forward per pane), search and scroll — and the window's chrome follows the **active** pane: title, proxy icon, path bar, status
+bar, toolbar view switch, ⌘F, Get Info / Inspector, Quick Look, New Folder, Copy / Paste, the preview pane (P1, see below). Never
+write "the pane" as `panes[0]` or `model.activePane` baked in at creation: a command takes `ctx.paneID` (the active one unless
+a caller says another), a view takes its own `PaneContext`.
+
+- **The rules are Core's, pure and unit-tested** (`SplitLayout.swift`, `SplitLayoutTests`): `TabLayout` = `single / right / down /
+  quad` (`paneCount` 1 / 2 / 2 / 4); `TabState.setLayout(_:)` appends **copies of the active pane** (folder, view mode, sort, hidden
+  flag — no history, no selection) or, going smaller, keeps the active pane plus the earliest others in their order
+  (`TabState.keptPanes`) — **Single keeps the pane you were in**; `closePane(_:)` never closes the last pane, a grid of four keeps its
+  grid with three (two on top, one spanning the bottom), a grid of three becomes Split Right when the spanning pane went and Split Down
+  otherwise, and a closed active pane hands over to the one **before** it (the first when it was first). `SplitShape` = the grid as rows of
+  pane ids (the numbers 1…4 are the reading order; `next(after:)` / `previous(before:)` wrap). `SplitSizes {col,row}` (0…1, the share of
+  the first column / row; a damaged number reads 0.5) and `SplitRatio` (clamp to the 240 × 160 pt minimums, 2 % key steps, four decimals;
+  too little room = the middle). `BrowserModel.setLayout / closePane / setSplitSizes` call them and bring up / let go of the
+  `PaneEntries` and scroll savers of panes that came / went — **a new way to remove a pane must go through them**.
+- **Session** (N2): `SessionTab.split` (`{col,row}`) next to `layout` and `activePane`; an older file without it reads as 50 / 50, a layout
+  that does not fit the panes the file holds becomes the one that does (`TabLayout.fitting`), more than four panes are cut at four.
+- **The grid** (`SplitGridView`, hosted by `PaneAreaViewController`, which owns the `PaneViewController`s): **stock `NSSplitView`s with thin
+  dividers** — one pane is just its container; right = a vertical-divider split; down = a horizontal one; four / three = an outer split of
+  rows whose rows are inner splits. So the dividers are the system's (the resize cursor, AX `AXSplitter` elements, the delegate's
+  minimums). **The tab owns the positions, not the split views**: every layout puts each divider back at its share (`place`), a drag writes
+  the share back when the mouse goes up (`DividerSplitView.onDragEnded` → `BrowserModel.setSplitSizes` → the session), and in a grid the
+  vertical divider is **one line through both rows** (the inner splits follow each other while one is dragged). Shares are shares of the
+  **safe area** — the content runs under the floating sidebar, the toolbar and the bottom bars, so "50 %" is half of what the user sees
+  (hiding the sidebar re-lays the panes out and the shares stay). **Double-click** a divider = back to 50 / 50 on its axis.
+- **A narrow window — decision: panes keep a 240 × 160 pt minimum and the window's minimum size grows with the layout** (two columns:
+  ~691 pt wide with the sidebar; four panes also ~481 pt high), never a fallback to fewer panes. `SplitGridView.updateWindowMinimum` sets
+  `NSWindow.minSize` (so the user cannot drag the window smaller than its panes) and `ensureRoom` grows a window that is already too small
+  when a bigger layout is chosen. `minSize` only stops the user's own drag, so the grid also checks at every layout (`growIfTooSmall`): a
+  visible window that shows a split tab and is smaller than its panes need — made small behind another tab of the window (native tabs
+  share one frame), set by code, restored — grows to the minimum (once per minimum, never in a live resize or full screen; a hidden tab's
+  window is measured again when it comes forward, on `didChangeOcclusionState`). The divider delegate keeps every pane at its minimum.
+  The state says `windowMinSize`.
+- **The active pane is marked twice, quietly** — `ActivePaneMarker`: a 2 pt `controlAccentColor` frame inside the pane's visible area
+  (its safe area: below the toolbar, above the bars; a grey `tertiaryLabelColor` while the window is not key; shown only while the tab is
+  split; takes no clicks), and its **header** is tinted with the accent (12 %) with a filled number badge. Colours are system colours:
+  light / dark / accent / Increase Contrast follow. Under `SE_E2E` the frame is drawn as for a key window (an e2e app never is).
+- **The pane header** (`PaneHeaderView`, a `paneTops` contribution, order 0 — above the groups strip and the launcher bar; hidden, no
+  height, with one pane): the number (`N.square` SF Symbol), **Back of THIS pane** (`go.back` with this pane's context), "parent › folder",
+  "N items · M selected" (it goes first when the pane is narrow) and ✕ (`split.close:N`, `PaneCloseButton`). Accessibility identifiers
+  `split.header`, `split.back:N`, `split.crumbs`, `split.count`, `split.close:N`, `split.badge`; labels "Close Pane N", "Pane N".
+- **A click anywhere in a pane activates it** (`PaneActivation`, one local `NSEvent` monitor for left / right / other mouse-down: the view
+  under the pointer in the whole window, so the toolbar, sidebar and bars are not "in" a pane): rows already did, this covers empty space
+  and the strip. The ✕ of a pane never activates it (closing an inactive pane keeps the active one). `BrowserModel.activatePane` is the
+  only state change; whoever activates by keyboard also gives the pane the keyboard (`SplitActions.activate`). After the grid is rebuilt
+  (a layout change moves views, and AppKit drops the first responder with them) `onRearranged` gives the keyboard back to the active pane.
+- **Keys — none is Finder's, none collides with another command here** (verified against the registry): **⌃⌘1 / 2 / 3 / 4** Single / Split
+  Right / Split Down / Four Panes (⌘1–4 are the views, ⌥1–9 the launcher; ⌃ + ⌘ is the pair Finder leaves alone), **Tab / ⇧Tab** next /
+  previous pane (the dual-pane file managers' key — ForkLift, Commander One, Total Commander; a hidden shortcut, **never a menu key
+  equivalent**: that would take Tab from every text field; it runs only with ≥ 2 panes, no text being edited and the keyboard in a pane
+  — `keyboardIsInPane` — so Tab stays the key-view key in the path field, the sidebar, the toolbar with Full Keyboard Access, and in a
+  single pane), **⌥⌘→ / ⌥⌘←** next / previous (menu lines), **⌥⌘1–4** go to pane N (the number in its header), **⌃⌥⌘ ← → ↑ ↓** move the
+  divider 2 % (the accessible, keyboard way to resize), **⌃⌥⌘ =** equalize. All of them are lines of **View ▸ Split ▸ …** — the first
+  **submenu** of the menu bar: `MenuPlacement.view(group, order:, submenu: "Split")` (`MenuBuilder` puts the submenu where its first command
+  would be; groups inside it are separated by dividers; a submenu line is an ordinary command line with a key equivalent). The toolbar
+  has the same four layouts as a segmented `NSToolbarItemGroup` (`split-switch`, order 15, `.selectOne`, SF Symbols
+  `rectangle` / `rectangle.split.2x1` / `rectangle.split.1x2` / `rectangle.split.2x2`; its value follows the tab's layout, the keyboard too).
+- **The status bar** says which pane the bar is about: `status.panes` (left region, order 30) "4 panes · active: 1 (Projects)", short
+  "4 panes", absent with one pane. The count and selection items are the active pane's (the header strip says each pane's own).
+- **Files between panes** are D1's, unchanged: a pane's list is a `DropSurface` (a drop on its background = its folder, on a folder row = in
+  it; move by default, ⌥ copies; a TR1 transfer). Copy in one pane, activate the other, Paste: `ctx.path` is the active pane's folder.
+  An e2e drop names the pane (`"pane": "<id>"` in the `dragdrop.e2e-drop` job; `state.features.split.panes[].id`).
+- **The preview pane (P1) is not on main yet.** It must read the ACTIVE pane's selection — `model.activePane` / `ctx.selection` inside an
+  `ObservationLoop` — and nothing in SP1 stands in its way (the window already has exactly one place that follows the active pane).
+  When P1 merges: do not cache a pane id at creation; do check that a click in another pane re-targets it.
+- **Test state** `features.split` = `{ layout, paneCount, active (1…4), sizes {col,row} (the tab's), gridSizes (the grid's), panes [{ number, id,
+  active, path, frame (window coordinates, top-left) }], dividers [{ axis, share, x, yFromTop }], windowMinSize, activeMarkVisible }`.
+  A tab's own panes (path, view mode, selection, history…) are in `state.windows[].tabs[].panes`.
+- **Writing an e2e test with panes**: two panes in one folder show the **same** `entry:<path>` identifiers — pick a row by its frame
+  inside the pane's frame (`SplitViewTests.row(_:_:inPane:)`; a list row is wider than its pane, so click 60 pt in from its left edge, not
+  its middle), or give each pane its own folder. A new pane is a copy of the active one, so after Split Right both panes show the same
+  folder. The toolbar buttons are `AXRadioButton`s labelled "Single Pane" / "Split Right" / "Split Down" / "Four Panes" (the selected one has
+  `value == "1"`).
+- **Known limits (hand check)**: the "Open here" launcher bar (LB1) lives in every pane and is wide for a 240 pt pane (its chips clip and
+  the origin text truncates) — a story of LB1's for narrow panes; Quick Look and Get Info act on the active pane as it is when they
+  open (`ctx.paneID`), so changing pane with the panel open is a P1 / Q1 question; a click on the toolbar or the sidebar never changes
+  the active pane (they are not in a pane).
 
 ### Release builds, the DMG and About (R2: `scripts/`, `Makefile`, `VERSION`, `Features/About`, Core `DistributionBuild` / `AboutInfo`)
 

@@ -119,6 +119,33 @@ final class BrowserModel {
 
     func activatePane(_ id: PaneID) { state.activatePane(id) }
 
+    // MARK: split panes (SP1: `Features/SplitView`; the rules are Core's `SplitLayout`)
+
+    /// Show the tab as one, two or four panes. A new pane copies the active pane; fewer panes keep the active one.
+    func setLayout(_ layout: TabLayout) { release(state.setLayout(layout)) }
+
+    /// Close a pane (never the last one); the pane before it becomes the active one when it was.
+    func closePane(_ id: PaneID) {
+        guard let change = state.closePane(id) else { return }
+        release(change)
+    }
+
+    /// Where the tab's dividers sit (the share of the first column / row). The panes' views follow.
+    func setSplitSizes(_ sizes: SplitSizes) {
+        guard sizes != state.activeTab.split else { return }
+        state.setSplitSizes(sizes)
+    }
+
+    /// Panes that came get their listing; panes that went let go of theirs (and of their scroll memory).
+    private func release(_ change: TabState.PaneChange) {
+        for id in change.added { _ = paneEntries(id) }
+        for id in change.removed {
+            entriesByPane.removeValue(forKey: id)?.unbind()
+            scrollSavers[id] = nil
+            selectedCache[id] = nil
+        }
+    }
+
     /// A restored pane whose folder (or history) turned out to be gone: swap in the sanitized one — unless the user has
     /// already gone somewhere else in the few milliseconds the check took. The selection they may have made stays.
     func applyRestoredPane(_ id: PaneID, from original: SessionPane, sanitized: SessionPane) {
