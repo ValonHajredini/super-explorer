@@ -1,0 +1,478 @@
+import AppKit
+import Observation
+import SuperExplorerCore
+
+/// **The Drop Stack's one state (DS1)** — one stack for the whole app, so every window and tab shows the same one. The paths live in
+/// settings namespace `dropstack` (`DropStackFile`); the rules are `DropStack` (Core). The stack holds REFERENCES: collecting never
+/// touches a file, only "Move all to…" / "Copy all to…" and dragging the stack out do.
+///
+/// **Staying correct.** An item is a path, and paths change under the stack:
+/// - *inside the app* a move, rename or trash is known from the `FileJournal` the moment it happened (the item follows, or leaves when it
+///   went to the Trash). U1's `FollowMoves` takes this over when it is on main (`followMoves(_:)` is its entry);
+/// - *outside the app* each source folder is watched (FSEvents, a watcher of its own — the panes' count is untouched), and the items are
+///   looked at again when the app comes forward and when a disk comes or goes;
+/// - an item that is **gone** is dimmed with "Missing" for a moment and then dropped from the stack, with a line that says so (the
+///   moment is there so a file that is being replaced, saved by an editor or moved back is not lost); an item on a disk that is **not
+///   connected** only looks gone — it stays, dimmed, until the disk returns; an item the app is not allowed to look at is kept.
+@MainActor
+@Observable
+final class DropStackStore {
+    static let shared = DropStackStore()
+
+    /// What is known of one item, read off the main thread.
+    struct Probe: Sendable {
+        var entry: FileEntry?
+        var facts: DropStackFacts
+        var status: DropStackCheck.Status
+    }
+
+    /// The card's status line: what the last action did, or why something stayed.
+    struct Notice: Equatable {
+        let id: Int
+        let text: String
+        let isProblem: Bool
+    }
+
+    private(set) var stack = DropStack()
+    private(set) var probes: [String: Probe] = [:]
+    /// Why an item stayed after a transfer, in plain words, by path.
+    private(set) var reasons: [String: String] = [:]
+    private(set) var notice: Notice?
+    /// A move or copy of the whole stack is running.
+    private(set) var busy = false
+    private(set) var keepAfterMove = false
+    private(set) var expanded = true
+    /// `dropstack.json` was written (the test state reports it).
+    private(set) var hasSavedFile = false
+    /// How many look-ups of the items ran (a quiet app looks nothing up).
+    private(set) var checkCount = 0
+    /// Items that did not fit (`DropStack.maxItems`) the last time something was added.
+    private(set) var leftOut = 0
+
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var noticeCounter = 0
+    @ObservationIgnored private var checkTask: Task<Void, Never>?
+    @ObservationIgnored private var checkGeneration = 0
+    /// When an item was first seen missing (by `DropStack.key`), and the moment it is let go.
+    @ObservationIgnored private var missingSince: [String: Date] = [:]
+    @ObservationIgnored private var vanishTask: Task<Void, Never>?
+    @ObservationIgnored private let watcher = DirectoryWatcher()
+    @ObservationIgnored private var watches: [String: DirectoryWatcher.Token] = [:]
+    /// The most source folders watched at once; items from further folders are still looked at when the app comes forward.
+    @ObservationIgnored static let maxWatchedFolders = 24
+    /// The drag of the whole stack that is in flight or ended a moment ago (see `follow`).
+    @ObservationIgnored private var stackDrag: (keys: Set<String>, endedAt: Date?)?
+
+    private init() {}
+
+    // MARK: start
+
+    /// Load the saved stack and start following the disk. Idempotent; called once at launch by `DropStackFeature`.
+    func start() {
+        guard !started else { return }
+        started = true
+        let file: DropStackFile? = AppServices.shared.settings.get("dropstack")
+        stack = DropStack(restoring: file)
+        keepAfterMove = file?.keepAfterMove ?? false
+        expanded = file?.expanded ?? true
+        hasSavedFile = file != nil
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in DropStackStore.shared.scheduleCheck(after: 0) }
+        }
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in DropStackStore.shared.scheduleCheck(after: 300) }
+            }
+        }
+        // the entry is taken out of the note as a Sendable value (the note itself must not cross into the main actor)
+        center.addObserver(forName: FileJournal.didRecord, object: nil, queue: .main) { note in
+            guard let entry = note.userInfo?["entry"] as? JournalEntry else { return }
+            MainActor.assumeIsolated { DropStackStore.shared.follow(entry) }
+        }
+        syncWatches()
+        scheduleCheck(after: 0)
+    }
+
+    // MARK: asking
+
+    var isEmpty: Bool { stack.isEmpty }
+    var count: Int { stack.count }
+    var paths: [String] { stack.paths }
+
+    var summary: DropStackSummary { DropStackSummary(paths: stack.paths, facts: probes.mapValues(\.facts)) }
+
+    func status(of path: String) -> DropStackCheck.Status { probes[path]?.status ?? .present }
+
+    /// The items a transfer or a drag can hand over: not missing, not on a disk that is away (nothing known yet counts as there).
+    var available: [String] { stack.paths.filter { status(of: $0) == .present } }
+
+    /// The top-most available items — what is moved, copied or dragged (an item inside another travels with it).
+    var roots: [String] { DropStackOutcome.roots(of: available) }
+
+    func contains(_ url: URL) -> Bool { stack.contains(url.path) }
+
+    // MARK: changing
+
+    /// Collect `urls` (references only: nothing is moved or copied). Returns the paths that were new.
+    @discardableResult
+    func add(_ urls: [URL]) -> [String] {
+        var next = stack
+        let result = next.add(urls.map(\.path))
+        leftOut = result.leftOut
+        guard !result.added.isEmpty else {
+            if !urls.isEmpty, result.leftOut == 0 { post(String(localized: "Already in the Drop Stack."), isProblem: false) }
+            if result.leftOut > 0 { post(Self.fullText(leftOut: result.leftOut), isProblem: true) }
+            return []
+        }
+        stack = next
+        var text = result.added.count == 1
+            ? String(localized: "Added “\(((result.added[0]) as NSString).lastPathComponent)” to the Drop Stack.")
+            : String(localized: "Added \(Formatting.itemCount(result.added.count)) to the Drop Stack.")
+        if result.leftOut > 0 { text += " " + Self.fullText(leftOut: result.leftOut) }
+        post(text, isProblem: result.leftOut > 0)
+        changed()
+        return result.added
+    }
+
+    private static func fullText(leftOut: Int) -> String {
+        String(localized: "The Drop Stack holds \(DropStack.maxItems) items at most; \(Formatting.itemCount(leftOut)) did not fit.")
+    }
+
+    func remove(_ path: String) {
+        var next = stack
+        guard next.remove(path) else { return }
+        stack = next
+        reasons[path] = nil
+        changed()
+    }
+
+    func clear() {
+        var next = stack
+        guard next.clear() else { return }
+        stack = next
+        reasons = [:]
+        notice = nil
+        changed()
+    }
+
+    func setKeepAfterMove(_ keep: Bool) {
+        guard keep != keepAfterMove else { return }
+        keepAfterMove = keep
+        save()
+    }
+
+    func setExpanded(_ open: Bool) {
+        guard open != expanded else { return }
+        expanded = open
+        save()
+    }
+
+    // MARK: following moves
+
+    /// What a journal entry means for the stack: a move or rename carries every item under it, a trash lets go. Ignored while the stack's own
+    /// transfer is running (it applies its own outcome, item by item).
+    private func follow(_ entry: JournalEntry) {
+        guard !busy else { return }
+        switch entry.op {
+        case .move, .rename:
+            let moves = entry.items.compactMap { item in item.from.flatMap { from in item.to.map { (from: from.path, to: $0.path) } } }
+            guard !moves.isEmpty else { return }
+            if entry.op == .move, consumeStackDrag(moves) { return }
+            followMoves(moves)
+        case .trash:
+            var next = stack
+            if next.forget(subtreesOf: entry.items.compactMap { $0.from?.path }) {
+                stack = next
+                changed()
+            }
+        default: break
+        }
+    }
+
+    /// Files went `from` → `to`: the items under them follow. `FollowMoves` (U1) calls this once it is on main; until then `follow(_:)` does.
+    func followMoves(_ moves: [(from: String, to: String)]) {
+        var next = stack
+        guard next.rebase(moves) else { return }
+        stack = next
+        changed()
+    }
+
+    // MARK: dragging the stack out
+
+    /// The drag of the whole stack started: `urls` are what it carries.
+    func stackDragBegan(_ urls: [URL]) {
+        stackDrag = (Set(urls.map { DropStack.key($0.path) }), nil)
+    }
+
+    func stackDragEnded() {
+        guard let drag = stackDrag else { return }
+        stackDrag = (drag.keys, Date())
+        // the drop's journal entry is recorded off a Task that loads the dropped URLs: it may come a moment after the drag ended
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            if let current = stackDrag, let ended = current.endedAt, Date().timeIntervalSince(ended) >= 5.9 { stackDrag = nil }
+        }
+    }
+
+    /// A move that took (some of) the items of the stack drag to a folder: with "Keep the stack after moving" the items follow, without it
+    /// they leave the stack — the same answer "Move all to…" gives. One drop, one match.
+    private func consumeStackDrag(_ moves: [(from: String, to: String)]) -> Bool {
+        guard let drag = stackDrag else { return false }
+        if let ended = drag.endedAt, Date().timeIntervalSince(ended) > 6 {
+            stackDrag = nil
+            return false
+        }
+        let froms = Set(moves.map { DropStack.key($0.from) })
+        guard !froms.isEmpty, froms.isSubset(of: drag.keys) else { return false }
+        stackDrag = nil
+        var next = stack
+        if keepAfterMove {
+            _ = next.rebase(moves)
+        } else {
+            _ = next.forget(subtreesOf: moves.map(\.from))
+        }
+        let folder = ((moves[0].to as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        let moved = Formatting.itemCount(moves.count)
+        post(String(localized: "Moved \(moved) to \(folder)."), isProblem: false)
+        if next != stack {
+            stack = next
+            changed()
+        }
+        return true
+    }
+
+    // MARK: moving and copying the whole stack
+
+    /// Hand the available items to `FileOperations` (never overwrites; journaled, so ⌘Z undoes it) and apply the outcome to the stack.
+    /// A copy never changes the stack. A move empties it unless "Keep the stack after moving" is on, then the items follow to their new
+    /// place. An item that failed stays, with the reason on its row.
+    func transfer(_ mode: DropStackMode, into folder: URL, window: WindowContext?) async {
+        guard !busy else { return }
+        let attempted = available
+        let away = stack.count - attempted.count
+        guard !attempted.isEmpty else {
+            post(String(localized: "Nothing in the Drop Stack can be \(mode == .move ? "moved" : "copied") right now."), isProblem: true)
+            return
+        }
+        let roots = DropStackOutcome.roots(of: attempted)
+        let sources = roots.map { URL(fileURLWithPath: $0) }
+        let target = folder.fileNormalized
+        let ops = AppServices.shared.fileOperations
+        let journal = AppServices.shared.journal
+        busy = true
+        reasons = [:]
+        let fileMode: PasteMode = mode == .copy ? .copy : .move
+        let result = await Task.detached { ops.paste(sources, into: target, mode: fileMode) }.value
+        // recorded while `busy`: the journal's own follow-up is ours to apply, item by item, below
+        journal.record(.copy, items: result.copied)
+        journal.record(.move, items: result.moved)
+        let outcome = DropStackOutcome(stack: attempted, result: result)
+        var next = stack
+        _ = next.replace(with: outcome.updated(stack: stack.paths, mode: mode, keep: keepAfterMove))
+        for failure in outcome.failures { reasons[failure.path] = failure.sentence }
+        stack = next
+        busy = false
+        var text = outcome.message(mode: mode, destination: Self.name(of: target))
+        if away > 0 {
+            text += " " + (away == 1 ? String(localized: "1 item was left out: it is not available.") : String(localized: "\(away) items were left out: they are not available."))
+        }
+        post(text, isProblem: outcome.failedCount > 0 || away > 0)
+        changed()
+        await Self.select(outcome.arrivedPaths.map { URL(fileURLWithPath: $0) }, in: target)
+    }
+
+    private static func name(of folder: URL) -> String {
+        let name = FileManager.default.displayName(atPath: folder.path)
+        return name.isEmpty ? folder.lastPathComponent : name
+    }
+
+    /// Once the folder's listing shows them, select the new items in every pane (of every window) that is looking at the folder.
+    private static func select(_ landed: [URL], in folder: URL) async {
+        guard !landed.isEmpty else { return }
+        let showing = AppServices.shared.windows.controllers.filter { controller in
+            controller.context.model.state.tabs.contains { $0.panes.contains { $0.path == folder } }
+        }
+        guard !showing.isEmpty else { return }
+        // a landed item inside a moved folder is not a direct child of the folder: wait for the ones that are
+        let direct = landed.filter { $0.deletingLastPathComponent().fileNormalized == folder }
+        await ListingWaiter.wait(for: direct, in: folder)
+        for controller in showing {
+            let model = controller.context.model
+            for pane in model.state.tabs.flatMap(\.panes) where pane.path == folder { model.setSelection(pane.id, direct) }
+        }
+    }
+
+    // MARK: keeping the stack true
+
+    /// Something about the stack changed: save it, watch the right folders and look the items up again.
+    private func changed() {
+        save()
+        syncWatches()
+        scheduleCheck(after: 0)
+    }
+
+    private func save() {
+        var file = stack.file
+        file.keepAfterMove = keepAfterMove
+        file.expanded = expanded
+        do {
+            try AppServices.shared.settings.set("dropstack", file)
+            hasSavedFile = true
+        } catch {
+            NSLog("dropstack: could not save: \(error)")
+        }
+    }
+
+    /// Watch the folders the items come from (each once, at most `maxWatchedFolders`), and let go of the ones nothing needs now.
+    private func syncWatches() {
+        let wanted = stack.watchedFolders(limit: Self.maxWatchedFolders)
+        let keys = Dictionary(wanted.map { (DropStack.key($0), $0) }, uniquingKeysWith: { first, _ in first })
+        for key in watches.keys where keys[key] == nil {
+            watches[key]?.cancel()
+            watches[key] = nil
+        }
+        for (key, folder) in keys where watches[key] == nil {
+            watches[key] = watcher.watch(URL(fileURLWithPath: folder)) { [weak self] in self?.scheduleCheck(after: 300) }
+        }
+    }
+
+    /// How many source folders are watched (the test state reports it).
+    var watchedFolderCount: Int { watches.count }
+
+    func scheduleCheck(after milliseconds: Int) {
+        checkTask?.cancel()
+        checkTask = Task { [weak self] in
+            if milliseconds > 0 { try? await Task.sleep(for: .milliseconds(milliseconds)) }
+            guard !Task.isCancelled else { return }
+            await self?.runCheck()
+        }
+    }
+
+    /// Look every item up again (off the main thread) and fold in what the disk says.
+    func runCheck() async {
+        guard !busy else { return }
+        let paths = stack.paths
+        checkGeneration += 1
+        let generation = checkGeneration
+        let found = await Task.detached(priority: .utility) { Self.probe(paths) }.value
+        guard generation == checkGeneration, !busy else { return }
+        checkCount += 1
+        apply(found)
+    }
+
+    private func apply(_ found: [String: Probe]) {
+        let current = Set(stack.paths)
+        var next: [String: Probe] = [:]
+        for path in current { next[path] = found[path] ?? probes[path] }
+        probes = next
+        reasons = reasons.filter { current.contains($0.key) }
+        var anyMissing = false
+        for path in current {
+            let key = DropStack.key(path)
+            if found[path]?.status == .missing {
+                anyMissing = true
+                if missingSince[key] == nil { missingSince[key] = Date() }
+            } else if found[path] != nil {
+                missingSince[key] = nil
+            }
+        }
+        let keys = Set(current.map(DropStack.key))
+        missingSince = missingSince.filter { keys.contains($0.key) }
+        if anyMissing, vanishTask == nil { scheduleVanish() }
+    }
+
+    /// How long an item that is gone stays on the card, dimmed and marked "Missing", before it is let go (`SE_DROPSTACK_LINGER_MS` shortens
+    /// or stretches it for tests, `SE_E2E=1` only).
+    static var lingerSeconds: Double {
+        if AppServices.shared.environment.isE2E, let raw = ProcessInfo.processInfo.environment["SE_DROPSTACK_LINGER_MS"], let ms = Double(raw) {
+            return ms / 1000
+        }
+        return 1.8
+    }
+
+    /// Is the item still marked missing? (for the card: it dims and says so)
+    func isVanishing(_ path: String) -> Bool { missingSince[DropStack.key(path)] != nil && status(of: path) == .missing }
+
+    private func scheduleVanish() {
+        vanishTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.lingerSeconds))
+            guard !Task.isCancelled else { return }
+            await self?.finishVanishing()
+        }
+    }
+
+    /// The linger is over: look once more, and let go of what is still gone.
+    private func finishVanishing() async {
+        vanishTask = nil
+        let now = Date()
+        let due = stack.paths.filter { path in
+            guard isVanishing(path), let since = missingSince[DropStack.key(path)] else { return false }
+            return now.timeIntervalSince(since) >= Self.lingerSeconds - 0.05
+        }
+        guard !due.isEmpty else {
+            if stack.paths.contains(where: { isVanishing($0) }) { scheduleVanish() }
+            return
+        }
+        let fresh = await Task.detached(priority: .utility) { Self.probe(due) }.value
+        apply(fresh)
+        let gone = due.filter { fresh[$0]?.status == .missing }
+        var next = stack
+        let before = next.count
+        for path in gone { _ = next.remove(path) }
+        if next.count < before {
+            stack = next
+            for path in gone { reasons[path] = nil }
+            let text =
+                gone.count == 1
+                ? String(localized: "“\((gone[0] as NSString).lastPathComponent)” is not there any more and left the Drop Stack.")
+                : String(localized: "\(Formatting.itemCount(gone.count)) are not there any more and left the Drop Stack.")
+            post(text, isProblem: true)
+            changed()
+        }
+        if vanishTask == nil, stack.paths.contains(where: { isVanishing($0) }) { scheduleVanish() }
+    }
+
+    /// `lstat` every path, read what the card shows (icon source, size, folder or not). Pure file-system work: off the main thread.
+    nonisolated static func probe(_ paths: [String]) -> [String: Probe] {
+        var out: [String: Probe] = [:]
+        var mounted: [String: Bool] = [:]
+        for path in paths {
+            var info = stat()
+            let error: Int32? = lstat(path, &info) == 0 ? nil : errno
+            var volumeMounted = true
+            if let root = DropStackCheck.volumeRoot(of: path) {
+                if let known = mounted[root] {
+                    volumeMounted = known
+                } else {
+                    volumeMounted = FileManager.default.fileExists(atPath: root)
+                    mounted[root] = volumeMounted
+                }
+            }
+            let status = DropStackCheck.status(errorNumber: error, volumeMounted: volumeMounted)
+            var entry: FileEntry?
+            var facts = DropStackFacts(isDirectoryOnDisk: false, size: nil)
+            if error == nil, let found = DirectoryLister.entry(for: URL(fileURLWithPath: path)) {
+                entry = found
+                facts = DropStackFacts(isDirectoryOnDisk: found.isDirectoryOnDisk, size: found.size)
+            }
+            out[path] = Probe(entry: entry, facts: facts, status: status)
+        }
+        return out
+    }
+
+    // MARK: the status line
+
+    func post(_ text: String, isProblem: Bool) {
+        noticeCounter += 1
+        let mine = noticeCounter
+        notice = Notice(id: mine, text: text, isProblem: isProblem)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(isProblem ? 14 : 7))
+            guard let self, self.notice?.id == mine else { return }
+            self.notice = nil
+        }
+    }
+
+    func dismissNotice() { notice = nil }
+}
