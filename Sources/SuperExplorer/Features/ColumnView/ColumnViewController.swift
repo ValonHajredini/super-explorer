@@ -349,7 +349,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
             model.activatePane(paneID)
         }
         let menu = ContextMenuBuilder.menu(for: context.window.commandContext(paneID: paneID))
-        lastMenu = menu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
+        // what was built — under e2e `menu(for:)` keeps the menu (`lastPopup`) instead of showing it (C1)
+        lastMenu = ContextMenuBuilder.lastPopup?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
         return menu
     }
 

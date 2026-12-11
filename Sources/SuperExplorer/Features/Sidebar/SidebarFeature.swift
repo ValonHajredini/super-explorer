@@ -25,7 +25,7 @@ final class SidebarFeature: Feature {
                 Command(id: "sidebar.e2e-context-menu", order: 903, title: "E2E Context Menu") { ctx in
                     let file = AppServices.shared.environment.userData.appendingPathComponent("e2e-context-menu.json")
                     let title = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0)["title"] }
-                    let menu = ContextMenuBuilder.menu(for: ctx)
+                    let menu = ContextMenuBuilder.build(for: ctx)  // (`menu(for:)` shows nothing under e2e, C1)
                     let items = menu?.items.filter { !$0.isSeparatorItem } ?? []
                     SidebarE2EDrag.contextMenuTitles = items.map(\.title)
                     if let title, let item = items.first(where: { $0.title == title }), let action = item.action {

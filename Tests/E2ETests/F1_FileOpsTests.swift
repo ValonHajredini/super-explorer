@@ -644,17 +644,28 @@ struct F1_FileOpsTests {
             paste = try await app.menu(["Edit", "Paste"], perform: false)
             #expect(paste.enabled, "a file on the pasteboard")
 
-            // the right-click menu (the real one is modal under test: the app reports what it would hold)
+            // the right-click menu (the real one is modal under test: the app reports what it would hold) — this feature's lines of it, in
+            // order, a divider where a block ends (Move to Trash is in Finder's top block, C1; the other stories' lines are left out)
+            func ours(_ menu: [String]) -> [String] {
+                let titles = ["Move to Trash", "Rename", "Duplicate", "Copy “", "Copy 2", "Cut ", "New Folder", "New Text File", "New Markdown File", "Paste Item", "-"]
+                var out: [String] = []
+                for title in menu where titles.contains(where: { title.hasPrefix($0) }) {
+                    if title == "-", out.last == "-" || out.isEmpty { continue }
+                    out.append(title)
+                }
+                while out.last == "-" { out.removeLast() }
+                return out
+            }
             var menu = try await Self.fileops(app)["contextMenu"].strings
-            #expect(menu == ["Rename", "Duplicate", "Quick Look “notes.md”", "-", "Copy “notes.md”", "Cut “notes.md”", "-", "Move to Trash"], "\(menu)")
+            #expect(ours(menu) == ["Move to Trash", "-", "Rename", "Duplicate", "-", "Copy “notes.md”", "Cut “notes.md”"], "\(menu)")
             try await Self.select(app, fx, ["notes.md", "data.csv"])
             menu = try await Self.fileops(app)["contextMenu"].strings
-            #expect(menu == ["Duplicate", "Quick Look 2 Items", "-", "Copy 2 Items", "Cut 2 Items", "-", "Move to Trash"], "\(menu)")
+            #expect(ours(menu) == ["Move to Trash", "-", "Duplicate", "-", "Copy 2 Items", "Cut 2 Items"], "\(menu)")
             // the background: new things and Paste
             try await app.click(x: 400, y: 560)  // below the rows
             try await app.waitUntil("nothing selected") { $0.pane.selection.isEmpty }
             menu = try await Self.fileops(app)["contextMenu"].strings
-            #expect(menu == ["New Folder", "New Text File", "New Markdown File", "-", "Paste Item"], "\(menu)")
+            #expect(ours(menu) == ["New Folder", "New Text File", "New Markdown File", "-", "Paste Item"], "\(menu)")
         }
     }
 

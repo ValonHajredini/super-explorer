@@ -2,8 +2,9 @@ import AppKit
 import SuperExplorerCore
 import UniformTypeIdentifiers
 
-/// File icons for rows. Folders, packages, apps and links have icons of their own (`NSWorkspace.icon(forFile:)`, cached
-/// by path); ordinary files share the icon of their content type (cached by type), so scrolling a 10,000-file folder
+/// File icons for rows. Folders, packages, apps and links (`FileEntry.hasPathIcon`) have icons of their own
+/// (`NSWorkspace.icon(forFile:)`, cached by path — for an alias or a symbolic link that icon already carries the small arrow
+/// badge); ordinary files share the icon of their content type (cached by type), so scrolling a 10,000-file folder
 /// asks the disk for nothing per row.
 final class IconProvider {
     private var byPath: [String: NSImage] = [:]
@@ -12,7 +13,8 @@ final class IconProvider {
 
     /// The icon for a listing entry, sized for a row.
     func icon(for entry: FileEntry, size: CGFloat = Metrics.rowIconSize) -> NSImage {
-        if entry.isDirectory || entry.isPackage || entry.isSymlink {
+        // by path: folders, packages and links (a link's icon carries the alias arrow, which only the path icon has — C1)
+        if entry.hasPathIcon {
             return pathIcon(entry.url.path, size: size)
         }
         let typeKey = "\(entry.contentTypeIdentifier ?? "ext:\(entry.ext)")@\(Int(size))"

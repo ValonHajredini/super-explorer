@@ -553,7 +553,8 @@ struct I1_GetInfoTests {
             for window in try await Self.windows(app) { try await app.overlay(try #require(window["windowNumber"].int)).key("cmd+w") }
             try await Self.waitCount(app, 0)
             try await Self.select(app, paths: ["f01.txt", "f02.txt", "f03.txt"].map { env.path("many/\($0)") })
-            #expect(try await app.key("ctrl+cmd+i") == "menu")
+            // ⌃⌘I is in the command's extraKeys: the key router takes it before the menu bar does, as in the app (`sendEvent`)
+            #expect(try await app.key("ctrl+cmd+i") == "router")
             try await Self.waitCount(app, 1)
             w = try #require(try await Self.windows(app).first)
             #expect(w["isSummary"].bool == true && w["name"].string == "3 items")

@@ -25,13 +25,13 @@ final class ClipboardFeature: Feature {
 
         func add(
             _ id: String, order: Int, _ title: @escaping @MainActor (CommandContext) -> String,
-            when: @escaping @MainActor (CommandContext) -> Bool, run: @escaping @MainActor (CommandContext) -> Void
+            when: @escaping @MainActor (CommandContext) -> Bool, run: @escaping @MainActor (CommandContext) -> Void, symbol: String? = nil
         ) {
-            app.contextMenuItems.add(ContextMenuContribution(id: id, order: order, group: 30, title: title, when: when, run: run))
+            app.contextMenuItems.add(ContextMenuContribution(id: id, order: order, group: 30, title: title, when: when, run: run, symbol: symbol))
         }
-        add("clipboard.ctx.copy", order: 1, { FileMenuTitles.copy($0.selection.map(\.name)) }, when: { !$0.selection.isEmpty }, run: { clipboard.copy($0.selection.map(\.url)) })
-        add("clipboard.ctx.cut", order: 2, { FileMenuTitles.cut($0.selection.map(\.name)) }, when: { !$0.selection.isEmpty }, run: { clipboard.cut($0.selection.map(\.url)) })
-        add("clipboard.ctx.paste", order: 3, { _ in FileMenuTitles.paste(count: clipboard.pastedURLs.count) }, when: { $0.selection.isEmpty && clipboard.hasFiles }, run: { FileOpsRunner.paste($0) })
+        add("clipboard.ctx.copy", order: 1, { FileMenuTitles.copy($0.selection.map(\.name)) }, when: { !$0.selection.isEmpty }, run: { clipboard.copy($0.selection.map(\.url)) }, symbol: "doc.on.doc")
+        add("clipboard.ctx.cut", order: 2, { FileMenuTitles.cut($0.selection.map(\.name)) }, when: { !$0.selection.isEmpty }, run: { clipboard.cut($0.selection.map(\.url)) }, symbol: "scissors")
+        add("clipboard.ctx.paste", order: 3, { _ in FileMenuTitles.paste(count: clipboard.pastedURLs.count) }, when: { $0.selection.isEmpty && clipboard.hasFiles }, run: { FileOpsRunner.paste($0) }, symbol: "doc.on.clipboard")
 
         // another app's copy makes our cut mark stale: look again whenever we come to the front
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in

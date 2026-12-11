@@ -5,6 +5,8 @@ import AppKit
 /// the driver's `state` (`opened`).
 final class OpenService {
     private(set) var recorded: [String] = []
+    /// What was asked to open with a chosen app (Open With ▸): `app` is the bundle's path. Recorded, never launched, under e2e.
+    private(set) var recordedWith: [(app: String, paths: [String])] = []
     private let recordOnly: Bool
 
     init(recordOnly: Bool) { self.recordOnly = recordOnly }
@@ -14,6 +16,15 @@ final class OpenService {
             recorded.append(url.path)
         } else {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Open `urls` with the app at `appURL` (Open With ▸).
+    func open(_ urls: [URL], withApplicationAt appURL: URL) {
+        if recordOnly {
+            recordedWith.append((appURL.path, urls.map(\.path)))
+        } else {
+            NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
         }
     }
 

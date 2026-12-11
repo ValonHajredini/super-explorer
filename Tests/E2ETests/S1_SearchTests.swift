@@ -419,9 +419,11 @@ struct SearchTests {
             try await app.key("cmd+x")
             try await app.waitUntil("cut") { $0.feature("clipboard")["cut"].strings == [authTSX] }
 
-            // the right-click menu is the list's menu with Show in Enclosing Folder on top (no background menu on empty space)
+            // the right-click menu is the list's menu with Show in Enclosing Folder in its own block right under Open / Open With (C1's
+            // top block), above Move to Trash (no background menu on empty space)
             let menu = try await app.state().feature("fileops")["contextMenu"].strings
-            #expect(menu.first == "Show in Enclosing Folder", "\(menu)")
+            let reveal = try #require(menu.firstIndex(of: "Show in Enclosing Folder"), "\(menu)")
+            #expect(menu.first == "Open" && reveal < (menu.firstIndex(of: "Move to Trash") ?? .max), "\(menu)")
             #expect(menu.contains { $0.hasPrefix("Copy") } && menu.contains { $0.hasPrefix("Move to Trash") || $0.contains("Trash") }, "\(menu)")
             #expect(try await app.menu(["File", "Show in Enclosing Folder"], perform: false).enabled)
 

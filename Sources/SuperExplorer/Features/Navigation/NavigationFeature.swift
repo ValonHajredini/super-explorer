@@ -43,12 +43,7 @@ final class NavigationFeature: Feature {
 /// open as tabs / windows once those exist.)
 enum Opening {
     static func open(_ entries: [FileEntry], in ctx: CommandContext) {
-        if entries.count == 1, let only = entries.first, only.isDirectory {
-            ctx.model.navigate(ctx.paneID, to: only.url)
-            return
-        }
-        for entry in entries where !entry.isDirectory {
-            ctx.services.opener.open(entry.url)
-        }
+        // the rule — and what an alias / symbolic link opens (its original) — is `OpenPlan` (Core), carried out by `LinkOpening` (C1)
+        LinkOpening.open(entries, in: ctx)
     }
 }

@@ -176,6 +176,10 @@ extension E2EDriver {
         // enabled or not — ever sees it.
         let optionOnly = flags.contains(.option) && !flags.contains(.command) && !flags.contains(.control)
         let menuFirst = flags.contains(.command) || flags.contains(.control) || (optionOnly && !(window.firstResponder is NSText))
+        // the real app's order (`SuperExplorerApplication.sendEvent`): the key router sees a key down BEFORE AppKit offers it to the menu
+        // bar — a chord a command lists in `extraKeys` (⌃Tab, ⇧⌘W, the ⌘R that Show Original and Show in Enclosing Folder share) is the
+        // router's, whatever menu line also carries it
+        if NSApp.modalWindow == nil, KeyRouter.handle(down, window: window) { return "router" }
         if menuFirst, let item = Self.menuItem(matching: down), let menu = item.menu {
             menu.update()
             if item.isEnabled || Self.responderValidates(item, window: window) {
@@ -183,7 +187,6 @@ extension E2EDriver {
             }
             return "menu"
         }
-        if KeyRouter.handle(down, window: window) { return "router" }
         window.sendEvent(down)
         window.sendEvent(up)
         return "responder"
@@ -230,8 +233,18 @@ extension E2EDriver {
     /// `menu`: `{path: ["Go", "Enclosing Folder"], perform: true}` — finds the real `NSMenuItem`, validates it and
     /// (unless `perform` is false) performs it. Answers `{found, enabled, performed, title, key}`.
     func menu(_ p: [String: Any]) throws -> Any {
-        guard let path = p["path"] as? [String], !path.isEmpty else { throw DriverError("menu needs 'path'") }
-        guard var menu = NSApp.mainMenu else { throw DriverError("no main menu") }
+        guard var path = p["path"] as? [String], !path.isEmpty else { throw DriverError("menu needs 'path'") }
+        var menu: NSMenu
+        if path.first == "Context Menu" {
+            // the right-click menu the last right-click built (an e2e app does not show it: a popup is modal) — C1
+            guard let popup = ContextMenuBuilder.lastPopup else { throw DriverError("no context menu was built yet: right-click first") }
+            path.removeFirst()
+            guard !path.isEmpty else { throw DriverError("menu path needs an item after 'Context Menu'") }
+            menu = popup
+        } else {
+            guard let main = NSApp.mainMenu else { throw DriverError("no main menu") }
+            menu = main
+        }
         var item: NSMenuItem?
         // with no window open (every window was closed) the menu still works: File ▸ New Window has a target of its own
         let targetWindow = try? window(p)

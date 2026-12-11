@@ -27,7 +27,7 @@ final class BakedIcons {
     /// read per path for the life of the app.
     func icon(for entry: FileEntry, points: CGFloat, scale: CGFloat) -> NSImage {
         let pixels = Int((points * scale).rounded())
-        let byPath = entry.isDirectory || entry.isPackage || entry.isSymlink
+        let byPath = entry.hasPathIcon  // folders, packages and links (aliases carry the arrow badge — C1)
         let identity: String
         if byPath {
             let path = entry.url.path

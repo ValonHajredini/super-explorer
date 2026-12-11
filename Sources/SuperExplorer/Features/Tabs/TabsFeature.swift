@@ -59,13 +59,13 @@ final class TabsFeature: Feature {
         app.contextMenuItems.add(
             ContextMenuContribution(
                 id: "tabs.open-in-new-tab", order: 3, group: 1,
-                title: { _ in String(localized: "Open in New Tab") }, when: { Tabs.isOnlyFolders($0.selection) },
-                run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .tab) }))
+                title: { ContextMenuTitles.openInNewTab(count: $0.selection.count) }, when: { Tabs.isOnlyFolders($0.selection) },
+                run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .tab) }, symbol: "plus.square.on.square"))
         app.contextMenuItems.add(
             ContextMenuContribution(
                 id: "tabs.open-in-new-window", order: 4, group: 1,
-                title: { _ in String(localized: "Open in New Window") }, when: { Tabs.isOnlyFolders($0.selection) },
-                run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .window) }))
+                title: { ContextMenuTitles.openInNewWindow(count: $0.selection.count) }, when: { Tabs.isOnlyFolders($0.selection) },
+                run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .window) }, symbol: "macwindow.badge.plus"))
     }
 }
 
