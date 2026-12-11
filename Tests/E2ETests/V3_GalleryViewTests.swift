@@ -767,7 +767,7 @@ struct GalleryViewTests {
 
     // MARK: Quick Look (Q1)
 
-    @Test("Space opens Quick Look on the item on show, out of the big preview; → in the panel steps the gallery; several selected = those items")
+    @Test("Space opens Quick Look on the item on show, out of the big preview; → in the panel steps the gallery; several selected = those items", .needsAwakeDisplay)
     func quickLook() async throws {
         let fx = try Fixture.make(Self.tree())
         defer { fx.delete() }
@@ -819,7 +819,7 @@ struct GalleryViewTests {
         let method = await app.lastScreenshotMethod
         let note = await app.lastScreenshotNote ?? ""
         #expect(
-            method == .compositor || ProcessInfo.processInfo.environment["SE_ALLOW_FLAT_SCREENSHOTS"] == "1",
+            method == .compositor || Display.flatScreenshotsAllowed,
             "\(name) was taken with \(String(describing: method)), not by the compositor: no Liquid Glass in it. \(note)")
     }
 
