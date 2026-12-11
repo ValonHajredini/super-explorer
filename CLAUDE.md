@@ -1724,7 +1724,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   - **Find** runs on PDFKit's own thread (`PDFDocument.beginFindString`, `PDFFinder`), case-insensitive, matches arrive one at a time ("1 of 3+" while it runs), capped at
     2,000 ("1 of 2000+", the search is cancelled). Highlights are handed over in 60 ms batches, the current match is orange and scrolled to (`go(to: rect, on: page)` with a little
     of what is above it). The field is debounced 200 ms; Return / ⇧Return = next / previous; Esc clears; a new file or a rewritten one cancels and re-runs the search.
-    Commands: `preview.pdf.find` (⌥⌘F, Edit ▸ Find in PDF), `preview.pdf.find-next` / `-previous` (⌘G / ⇧⌘G, only with matches), `preview.pdf.next-page` / `previous-page` (View).
+    Commands: `preview.pdf.find` (⌥⌘F, Edit ▸ Find in PDF), `preview.pdf.find-next` (⌘G) / `find-previous` (no key — ⇧⌘G is Go to Folder; ⇧Return in the field and ▲ do it; both only with matches), `preview.pdf.next-page` / `previous-page` (View).
   - **Zoom**: Fit (the default, `autoScales`), ⌘+ ⌘− ⌘9 ⌘0 through `PreviewZoomable` with the image preview's steps (`ImageZoom.stepZoom`), pinch (PDFView's own), range 5 – 800 %.
   - **Locked PDF**: a lock, "This PDF is locked", a secure field and Unlock; a wrong one says "That password isn't right."; the field is emptied at once and the password is passed to
     `PDFDocument.unlock(withPassword:)` and nowhere else (never stored, logged or put in test state). Selecting another file and coming back asks again.

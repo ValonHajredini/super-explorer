@@ -27,7 +27,8 @@ final class PreviewPDFFeature: Feature {
             return pane.state.renderer as? PDFPreviewViewController
         }
 
-        // Edit ▸ Find in PDF (⌥⌘F — ⌘F is the folder search), Find Next (⌘G), Find Previous (⇧⌘G)
+        // Edit ▸ Find in PDF (⌥⌘F — ⌘F is the folder search), Find Next (⌘G), Find Previous (no key: ⇧⌘G is Finder's Go to Folder, the owner's
+        // decision in N1 / G1; ⇧Return in the field and the ▲ button do the same)
         app.commands.add(
             Command(
                 id: "preview.pdf.find", order: 60, title: String(localized: "Find in PDF"), keys: KeyChord("cmd+opt+f"), menu: .edit(61, order: 1),
@@ -38,8 +39,7 @@ final class PreviewPDFFeature: Feature {
                 when: { pdf($0)?.hasMatches == true }, run: { pdf($0)?.findNext() }))
         app.commands.add(
             Command(
-                id: "preview.pdf.find-previous", order: 62, title: String(localized: "Find Previous in PDF"), keys: KeyChord("cmd+shift+g"),
-                menu: .edit(61, order: 3), when: { pdf($0)?.hasMatches == true }, run: { pdf($0)?.findPrevious() }))
+                id: "preview.pdf.find-previous", order: 62, title: String(localized: "Find Previous in PDF"), menu: .edit(61, order: 3), when: { pdf($0)?.hasMatches == true }, run: { pdf($0)?.findPrevious() }))
         // View ▸ Hide / Show Page Thumbnails
         app.commands.add(
             Command(

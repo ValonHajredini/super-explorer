@@ -234,12 +234,16 @@ struct P3_PreviewPDFTests {
             try await Self.pressButton(app, "Next Match")
             try await Self.waitForPDF(app, "Next Match") { $0.findLabel == "2 of 2" }
 
-            // ⌘G / ⇧⌘G are Edit ▸ Find Next / Find Previous
+            // ⌘G is Edit ▸ Find Next in PDF; Find Previous in PDF has no key (⇧⌘G is Go to Folder) but is on the menu
             #expect(try await app.menu(["Edit", "Find Next in PDF"], perform: false).enabled)
             try await app.key("cmd+g")
             try await Self.waitForPDF(app, "⌘G wraps to 1 of 2") { $0.findLabel == "1 of 2" }
-            try await app.key("cmd+shift+g")
-            try await Self.waitForPDF(app, "⇧⌘G goes back to 2 of 2") { $0.findLabel == "2 of 2" }
+            let previous = try await app.menu(["Edit", "Find Previous in PDF"], perform: false)
+            #expect(previous.found && previous.enabled)
+            try await app.menu(["Edit", "Find Previous in PDF"])
+            try await Self.waitForPDF(app, "Find Previous goes back (wrapping) to 2 of 2") { $0.findLabel == "2 of 2" }
+            let lines = try await app.state().mainMenu.flatMap { $0.items }.filter { $0.key.contains("shift") && $0.key.contains("cmd") && !$0.key.contains("ctrl") && $0.key.hasSuffix("+g") }
+            #expect(lines.isEmpty, "⇧⌘G is left to Go to Folder: \(lines.map(\.title))")
 
             // case-insensitive; a query with no hit says so
             try await Self.focusField(app)
