@@ -108,19 +108,22 @@ public enum DirectoryLister {
                 }
             }
             let isFolder = isDir && !isPackage
+            // a Finder alias file: the `kIsAlias` Finder flag the kernel already handed over (a symbolic link is `isSymlink`) — C1
+            let isAlias = !isSymlink && raw.finderFlags & BulkListing.aliasFinderFlag != 0
             let kind: String
             var contentType: String?
-            if isPackage {
+            if isSymlink || isAlias {
+                // C1's rule, as in `entry(for:listedIn:)`: a link or a Finder alias says "Alias" — also one to a folder or an app, and
+                // whatever extension its name ends in
+                let asked = KindResolver.ask(url)
+                kind = asked?.kind ?? "Alias"
+                contentType = asked?.contentType
+            } else if isPackage {
                 kind = Packages.kind(forName: name) ?? "Package"
                 contentType = nil
             } else if isFolder {
                 kind = "Folder"
-                contentType = isSymlink ? "public.symlink" : "public.folder"
-            } else if isSymlink || raw.finderFlags & BulkListing.aliasFinderFlag != 0 {
-                // a link or a Finder alias: its Kind is its own ("Alias"), whatever extension its name ends in
-                let asked = KindResolver.ask(url)
-                kind = asked?.kind ?? Kinds.kind(forName: name, isDirectory: false)
-                contentType = asked?.contentType
+                contentType = "public.folder"
             } else {
                 let resolved = kinds.resolve(name: name, directory: directory)
                 kind = resolved.kind
@@ -131,7 +134,7 @@ public enum DirectoryLister {
                     url: url, name: name, isDirectory: isFolder, isPackage: isPackage, isSymlink: isSymlink,
                     isHidden: raw.flags & BulkListing.hiddenFlag != 0 || name.hasPrefix("."),
                     size: (isFolder || isPackage) ? nil : raw.size, modified: raw.modified, created: raw.created,
-                    lastOpened: raw.accessed, dateAdded: raw.added, kind: kind, contentTypeIdentifier: contentType))
+                    lastOpened: raw.accessed, dateAdded: raw.added, kind: kind, contentTypeIdentifier: contentType, isAlias: isAlias))
         }
         return out
     }

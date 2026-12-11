@@ -510,14 +510,16 @@ Finder's menu, built natively (`NSMenu`) from `contextMenuItems`. Files: `App/Co
   (`NSWorkspace.icon(forFile:)` draws it — a path icon, `FileEntry.hasPathIcon`: **a view that picks a type icon vs a path icon must use `hasPathIcon`**, never
   `isDirectory || isPackage`), and **Open resolves them** (`LinkOpening`, Core `FileLinks` / `OpenPlan`): a folder link enters the folder, a file link opens the original,
   a broken one says "The alias “x” can’t be opened because the original item can’t be found." Show Original (⌘R) goes to the original's folder and selects it;
-  its right-click line sits where Finder has it, after Make Alias and before Quick Look (`file` block). A chain of links is followed up to 16 steps and a loop
+  its right-click line sits where Finder has it, after Make Alias and before Quick Look (`file` block). ⌘R is shared with S1's `search.reveal` (Show in Enclosing
+  Folder, enabled only in search results), as in Finder: that line comes first in the File menu, so in results ⌘R reveals, elsewhere it shows the original. A chain of links is followed up to 16 steps and a loop
   (symbolic links or aliases pointing at each other) is reported as broken, never followed for ever (`FileLinksTests`).
   `Opening.open` (`NavigationFeature`) delegates to it, so ⌘O, ⌘↓ and a double-click all resolve.
   **Every lister must fill `isAlias`, and say "Alias" as the kind of a link — both paths.** `DirectoryLister.entry` (URL resource values) does: `.isAliasFileKey`,
-  minus symbolic links (the key is true for those too). A bulk reader (L1's `getattrlistbulk` path) has the flag for free in the FinderInfo it already reads:
-  `isAlias: !isSymlink && raw.finderFlags & BulkListing.aliasFinderFlag != 0` (`kIsAlias`, 0x8000 — `FileLinks.hasAliasFlag` is the same test with one `getxattr`,
-  for a single path) passed to `FileEntry(…, isAlias:)`. Whichever of C1 / L1 merges second adds that one argument in the bulk path; `FileLinksTests` and
-  `AliasMakerTests` (a made alias must list as `isAlias`) fail if a path forgets it — run them against both listers.
+  minus symbolic links (the key is true for those too). The bulk reader (L1's `getattrlistbulk` path, `DirectoryLister.entries(from:in:)`) takes the flag from the
+  FinderInfo it already reads: `isAlias = !isSymlink && raw.finderFlags & BulkListing.aliasFinderFlag != 0` (`kIsAlias`, 0x8000 — `FileLinks.hasAliasFlag` is the
+  same test with one `getxattr`, for a single path), and both routes test "link or alias" FIRST for the Kind (the system's words, else "Alias" — a link to a folder or
+  an app too). `BulkListingTests.expectSameEntries` compares `isAlias`; it, `FileLinksTests` and `AliasMakerTests` (a made alias must list as `isAlias`) fail
+  if a route forgets it (checked by breaking the bulk route).
 - **Open in New Tab / Window** are the tabs feature's (N2, `Features/Tabs/TabsFeature.swift`): it owns the commands `file.open-in-new-tab` /
   `file.open-in-new-window` and the two lines (`tabs.open-in-new-tab` / `-window`, block `open`, orders 3 and 4; "…Tabs" / "…Windows" for several folders).
   C1 registers nothing for them (the first cut had its own commands with the same ids — a duplicate id asserts at launch).
@@ -540,8 +542,10 @@ Finder's menu, built natively (`NSMenu`) from `contextMenuItems`. Files: `App/Co
   `opened` (what `NSWorkspace.open(_:withApplicationAt:)` would have been asked), `picker` (the Other… panel; `openwith.picker.cancel`).
   **The real popup** (`contextmenu.popup-probe`, e2e only, `Features/ContextMenu/PopupProbe.swift`): shows the real menu for the selection for one second, notes
   what it holds (`popupProbe`) and closes it — the one test where AppKit really tracks the menu and asks the window for the files. With `SE_POPUP_CAPTURE=<png>`
-  it takes a picture of the open menu (`screencapture -l` of the MENU's window number, found by pid and window level — that works; only the app's own windows are
-  in it), with `SE_POPUP_SUBMENU="Open With"` of that submenu. `docs/screenshots/C1-context-menu-popup.png` is that picture: look at it after touching the menu.
+  it takes a picture of the open menu (`screencapture -l` of the MENU's window number, found by pid and window level; only that window is in it), with
+  `SE_POPUP_SUBMENU="Open With"` of that submenu. `docs/screenshots/C1-context-menu-popup.png` is that picture: the lines, their order and what AppKit appended
+  are right, but **not the look** — taken alone, the menu window has nothing behind its glass and comes out flat grey. The menu's real material, and whether the
+  system shows item symbols, are checked by hand.
 
 ### Quick Look (Q1)
 

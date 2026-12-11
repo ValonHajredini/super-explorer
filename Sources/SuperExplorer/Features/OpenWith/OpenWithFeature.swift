@@ -25,7 +25,9 @@ final class OpenWithFeature: Feature {
         // Finder's File ▸ Show Original (⌘R): from an alias to the thing it points at
         app.commands.add(
             Command(
-                id: "file.show-original", order: 83, title: String(localized: "Show Original"), keys: KeyChord("cmd+r"), menu: .file(30, order: 1),
+                id: "file.show-original", order: 83, title: String(localized: "Show Original"), keys: KeyChord("cmd+r"),
+                // ⌘R is also S1's Show in Enclosing Folder, whose menu line comes first: through the key router, the first enabled one runs
+                extraKeys: [KeyChord("cmd+r")].compactMap { $0 }, menu: .file(30, order: 1),
                 symbol: "arrow.turn.up.left", when: { typing($0) && ContextMenuRules.showsShowOriginal($0.selection) },
                 run: { ctx in
                     guard let link = ctx.selection.first else { return }

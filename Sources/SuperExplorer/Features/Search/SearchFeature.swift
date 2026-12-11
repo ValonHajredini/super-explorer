@@ -77,7 +77,10 @@ final class SearchFeature: Feature {
         let canReveal: @MainActor (CommandContext) -> Bool = { $0.pane.isSearching && !$0.selection.isEmpty }
         app.commands.add(
             Command(
-                id: "search.reveal", order: 50, title: String(localized: "Show in Enclosing Folder"), keys: KeyChord("cmd+r"), menu: .file(10, order: 5),
+                id: "search.reveal", order: 50, title: String(localized: "Show in Enclosing Folder"), keys: KeyChord("cmd+r"),
+                // ⌘R is Show Original's too (C1): the key router runs the first ENABLED one (this, in results), the menu would stop at this
+                // line even while it is dimmed
+                extraKeys: [KeyChord("cmd+r")].compactMap { $0 }, menu: .file(10, order: 5),
                 when: canReveal, run: { SearchFeature.reveal($0) }))
         app.contextMenuItems.add(
             ContextMenuContribution(

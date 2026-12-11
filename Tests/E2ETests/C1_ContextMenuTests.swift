@@ -23,7 +23,8 @@ struct C1_ContextMenuTests {
     /// where a block ends — lines other stories add later (Get Info, Compress, Tags…) are left out, so this keeps holding as they arrive.
     static func ours(_ outline: [String]) -> [String] {
         let known = [
-            "Open", "Show ", "Move to Trash", "Rename", "Duplicate", "Make Alias", "Quick Look", "Copy ", "⌥ Copy ", "Cut ", "Paste", "Share", "New ", "as ",
+            "Open", "Show ", "Move to Trash", "Rename", "Duplicate", "Make Alias", "Quick Look", "Copy ", "⌥ Copy ", "Cut ", "Paste", "Share", "New Folder",
+            "New Text File", "New Markdown File", "as ",
             "Sort By", "-",
         ]
         var out: [String] = []
