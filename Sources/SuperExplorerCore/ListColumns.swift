@@ -48,7 +48,7 @@ public enum ListColumnID: String, CaseIterable, Codable, Sendable {
 
     public var defaultWidth: Double {
         switch self {
-        case .name: return 400
+        case .name: return 360
         case .date, .created, .opened, .added: return 170
         case .kind: return 120
         case .size: return 90

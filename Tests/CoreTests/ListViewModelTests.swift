@@ -13,7 +13,7 @@ struct ListColumnsTests {
         let layout = ListColumnLayout.default
         #expect(layout.visibleColumns == [.name, .date, .kind, .size])
         #expect(layout.order.first == .name && Set(layout.order) == Set(ListColumnID.allCases))
-        #expect(layout.width(of: .name) == 400 && layout.width(of: .size) == 90)
+        #expect(layout.width(of: .name) == 360 && layout.width(of: .size) == 90)
     }
 
     @Test func theNameCannotBeHiddenOrMoved() {
@@ -269,5 +269,39 @@ struct ColumnMoveTests {
         #expect(!ListColumnLayout.allowsMove(from: 3, to: 8, columnCount: 9), "nothing goes behind the filler")
         #expect(ListColumnLayout.allowsMove(from: 3, to: 1, columnCount: 9))
         #expect(ListColumnLayout.allowsMove(from: 1, to: 7, columnCount: 9))
+    }
+}
+
+
+@Suite("Entry pipeline")
+struct EntryPipelineTests {
+    private func e(_ name: String, hidden: Bool = false) -> FileEntry {
+        FileEntry(url: URL(fileURLWithPath: "/t/\(name)"), isDirectory: false, isHidden: hidden)
+    }
+
+    @Test func hidesAndSorts() {
+        let raw = [e("b"), e(".h", hidden: true), e("a")]
+        let out = EntryPipeline.prepare(source: raw, listed: raw, hideHidden: true, sort: .default, previous: [], selection: [], prune: .none)
+        #expect(out.entries.map(\.name) == ["a", "b"] && !out.unchanged)
+        let shown = EntryPipeline.prepare(source: raw, listed: raw, hideHidden: false, sort: .default, previous: out.entries, selection: [], prune: .none)
+        #expect(shown.entries.map(\.name) == [".h", "a", "b"] || shown.entries.count == 3)
+        let same = EntryPipeline.prepare(source: raw, listed: raw, hideHidden: true, sort: .default, previous: out.entries, selection: [], prune: .none)
+        #expect(same.unchanged, "equal to what is shown: keep the array")
+    }
+
+    @Test func aFreshListingDropsWhatIsGoneAndWhatIsHidden() {
+        let raw = [e("a"), e("b"), e(".h", hidden: true)]
+        let sel = [raw[0].url, raw[1].url, raw[2].url, URL(fileURLWithPath: "/t/gone")]
+        let out = EntryPipeline.prepare(source: raw, listed: raw, hideHidden: true, sort: .default, previous: [], selection: sel, prune: .goneAndHidden)
+        #expect(out.prunedSelection == [raw[0].url, raw[1].url])
+        let none = EntryPipeline.prepare(source: raw, listed: raw, hideHidden: true, sort: .default, previous: [], selection: [raw[0].url], prune: .goneAndHidden)
+        #expect(none.prunedSelection == nil, "nothing to drop: no change is reported")
+    }
+
+    @Test func changingWhatIsShownOnlyDropsWhatTheFolderHasButTheViewHides() {
+        let raw = [e("a"), e(".h", hidden: true)]
+        let pending = URL(fileURLWithPath: "/t/not-listed-yet")
+        let out = EntryPipeline.prepare(source: raw, listed: raw, hideHidden: true, sort: .default, previous: [], selection: [raw[0].url, raw[1].url, pending], prune: .hiddenOnly)
+        #expect(out.prunedSelection == [raw[0].url, pending], "the pending path stays: the next listing decides")
     }
 }

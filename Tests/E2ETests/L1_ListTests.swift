@@ -95,6 +95,31 @@ struct L1_ListTests {
         }
     }
 
+    @Test("View ▸ as List (⌘2) is in the View menu, ticked while the list shows, and brings the list back")
+    func viewAsList() async throws {
+        let fx = try Fixture.make(["a.txt": "x", "b.txt": "x"])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            let item = try await app.menu(["View", "as List"], perform: false)
+            #expect(item.found && item.enabled, "View ▸ as List exists and is enabled")
+            #expect(item.checked, "ticked while the pane shows the list")
+
+            // another view mode (the toolbar's other segments are placeholders): the item is no longer ticked, ⌘2 brings the list back
+            #expect(try await app.command("list.debug.view-as-icons"))
+            try await app.waitUntil("the pane left the list") { $0.pane.viewMode == "icon" }
+            #expect(try await app.menu(["View", "as List"], perform: false).checked == false)
+            try await app.key("cmd+2")
+            try await app.waitUntil("⌘2 shows the list") { $0.pane.viewMode == "list" }
+            #expect(try await app.menu(["View", "as List"], perform: false).checked)
+
+            try await app.command("list.debug.view-as-icons")
+            try await app.waitUntil("left again") { $0.pane.viewMode == "icon" }
+            #expect(try await app.menu(["View", "as List"]).performed, "the menu line does the same")
+            try await app.waitUntil("the menu shows the list") { $0.pane.viewMode == "list" }
+            try await app.waitForElementList("the rows are back") { $0.contains { $0.identifier == Self.entry(fx, "a.txt") } }
+        }
+    }
+
     @Test("each folder remembers its sort; a folder you never sorted starts with the last one you chose; relaunch keeps it all")
     func sortIsRememberedPerFolder() async throws {
         let fx = try Fixture.make([
@@ -216,8 +241,14 @@ struct L1_ListTests {
         }
 
         try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData) { app in
-            // a name wider than its column shows its full text in a tooltip (Q2.7); short names have none
+            // the default columns fit the window: the table is as wide as what is visible and nothing scrolls sideways
             var list = try await app.state().feature("list")
+            let geometry = list["geometry"]
+            #expect(geometry["horizontalScrollerVisible"].bool == false, "no sideways scroller by default: \(geometry)")
+            #expect(abs((geometry["table"].double ?? 0) - (geometry["visible"].double ?? -1)) < 1, "the table fills the visible width: \(geometry)")
+            #expect((geometry["filler"].double ?? 0) > 0, "the blank filler column takes the rest: \(geometry)")
+
+            // a name wider than its column shows its full text in a tooltip (Q2.7); short names have none
             #expect(list["tooltips"][longName].string == longName, "tooltips: \(list["tooltips"])")
             #expect(list["tooltips"]["short.txt"].string == nil)
 
@@ -379,6 +410,15 @@ struct L1_ListTests {
             try await app.key("shift+down")
             try await app.waitUntil("⇧↓ shrinks towards the anchor") { Set($0.pane.selectedNames) == Set((26...30).map { String(format: "f%03d.txt", $0) }) }
             #expect(try await app.state().pane.anchorName == "f030.txt")
+            // and again, a few times: the anchor must not drift with each ⇧-click / ⇧-arrow (it once jumped to the range's top end)
+            for round in 1...4 {
+                try await app.click(identifier: Self.entry(fx, "f024.txt"), modifiers: [.shift])
+                try await app.waitUntil("round \(round): range from the anchor") { Set($0.pane.selectedNames) == Set((24...30).map { String(format: "f%03d.txt", $0) }) }
+                try await app.key("shift+down")
+                try await app.key("shift+down")
+                try await app.waitUntil("round \(round): ⇧↓ ⇧↓ shrinks") { Set($0.pane.selectedNames) == Set((26...30).map { String(format: "f%03d.txt", $0) }) }
+                #expect(try await app.state().pane.anchorName == "f030.txt", "round \(round)")
+            }
         }
     }
 

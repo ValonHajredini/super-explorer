@@ -33,6 +33,14 @@ enum ListTestState {
         return [
             "active": true,
             "rowCount": table.numberOfRows,
+            // how the table sits in its scroll view: it fills the visible width (the filler column takes what the real columns
+            // leave) and a list that fits shows no sideways scroller
+            "geometry": [
+                "table": Double(table.frame.width),
+                "visible": Double(list.scrollView.contentView.bounds.width - list.scrollView.contentInsets.left - list.scrollView.contentInsets.right),
+                "filler": Double(table.tableColumns.last?.width ?? 0),
+                "horizontalScrollerVisible": !(list.scrollView.horizontalScroller?.isHidden ?? true),
+            ],
             // what is on screen: rows `first…last` of `entryCount` (a cheap read for a 100,000-row folder: no names)
             "entryCount": list.entries.count,
             "visibleRange": visibleRange(of: list),
@@ -66,6 +74,11 @@ enum ListTestState {
             Command(
                 id: "list.debug.restore-scroll", title: "Debug: restore scroll position",
                 run: { ctx in if let saved = savedScroll { ListViews.handle(for: ctx.paneID)?.scrollState = saved } }))
+        // the toolbar's other view segments are placeholders until V1 / V2 land: this puts the pane in another view mode
+        app.commands.add(
+            Command(
+                id: "list.debug.view-as-icons", title: "Debug: switch the pane to the icon view mode",
+                run: { $0.model.setViewMode($0.paneID, "icon") }))
         // a header drag cannot be made with synthetic events (AppKit follows the real mouse); this is the same table call
         app.commands.add(
             Command(

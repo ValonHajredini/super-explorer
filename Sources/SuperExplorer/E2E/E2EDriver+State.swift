@@ -9,7 +9,7 @@ extension E2EDriver {
     /// own panes — and `active` marks the tab that shows. Everything the pre-tab shape had (`windows[i].tabs[0].panes`,
     /// `AppState.pane`) still means the same for a window with one tab.
     ///
-    /// `light`: leave out the names and selection paths of every pane (`visibleNames`, `selection`) and say how many there are
+    /// `light`: leave out the names of every pane (`visibleNames`) and a selection of more than 50 paths, and say how many there are
     /// (`visibleCount`, `selectionCount`) — a 100,000-file folder makes those two lists megabytes a poll.
     func stateJSON(light: Bool = false) -> [String: Any] {
         let services = AppServices.shared
@@ -58,7 +58,7 @@ extension E2EDriver {
                                 "active": pane.id == tab.activePaneID,
                                 "path": pane.path.path,
                                 "viewMode": pane.viewMode,
-                                "selection": light ? [] : pane.selection.map(\.path),
+                                "selection": (light && pane.selection.count > 50) ? [] : pane.selection.map(\.path),
                                 "selectionCount": pane.selection.count,
                                 "anchor": pane.anchor?.path as Any? ?? NSNull(),
                                 "visibleNames": light ? [] : entries.entries.map(\.name),

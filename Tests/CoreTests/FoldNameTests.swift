@@ -52,3 +52,25 @@ struct FoldNameTests {
         #expect(FoldName.firstMatch(count: 3, typed: "resume") { loose[$0] } == 1)
     }
 }
+
+@Suite("Type-to-select speed")
+struct TypeSelectSpeedTests {
+    @Test func aHundredThousandNamesAreScannedInMilliseconds() {
+        let names = (0..<100_000).map { i in i % 3 == 0 ? "Résumé \(i).pdf" : "report \(i).txt" } + ["Zürich 1.png"]
+        let started = ContinuousClock.now
+        let hit = FoldName.firstMatch(count: names.count, typed: "zurich") { names[$0] }
+        let took = started.duration(to: .now)
+        #expect(hit == names.count - 1)
+        #expect(took < .milliseconds(400), "took \(took)")
+    }
+
+    @Test func onlyAsManyLettersAsTheNeedleAreFolded() {
+        // ß folds to two letters, so "stras" (5) is found in "Straße" (6 letters, 7 after folding)
+        #expect(FoldName.firstMatch(count: 1, typed: "strass") { _ in "Straße" } == 0)
+        #expect(FoldName.firstMatch(count: 1, typed: "stra") { _ in "Straße" } == 0)
+        #expect(FoldName.firstMatch(count: 1, typed: "straßen") { _ in "Straße" } == nil)
+        // a typed accent against a plain name, and the reverse
+        #expect(FoldName.firstMatch(count: 1, typed: "résu") { _ in "resume" } == 0)
+        #expect(FoldName.firstMatch(count: 1, typed: "resu") { _ in "Re\u{0301}sume\u{0301}" } == 0)
+    }
+}

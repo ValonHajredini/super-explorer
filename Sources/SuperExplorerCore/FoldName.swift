@@ -40,38 +40,67 @@ public enum FoldName {
 
     // MARK: type to select
 
-    /// Does `name` start with what was typed, ignoring case, accents and Unicode form?
-    /// `foldedPrefix` is `fold(typed)`, computed once per search.
-    public static func hasFoldedPrefix(_ name: String, foldedPrefix: String) -> Bool {
-        if foldedPrefix.isEmpty { return false }
-        if isASCII(name) && isASCII(foldedPrefix) {
-            // no allocation: compare bytes, lower-casing the name's on the fly
-            var matched = 0
-            let needle = Array(foldedPrefix.utf8)
-            for byte in name.utf8 {
-                if matched == needle.count { return true }
-                let lower = (byte >= 0x41 && byte <= 0x5A) ? byte + 0x20 : byte
-                if lower != needle[matched] { return false }
-                matched += 1
-            }
-            return matched == needle.count
+    /// What was typed, folded once per search (not once per name).
+    public struct Needle: Sendable {
+        let folded: String
+        let bytes: [UInt8]
+        let isASCII: Bool
+        /// Letters (grapheme clusters) in the folded text: the first this-many letters of a name decide whether it matches.
+        let length: Int
+        /// The text as typed, composed and lower-cased: a name that starts with it spelt exactly so is the best match.
+        let exact: String
+
+        public init(_ typed: String) {
+            folded = FoldName.fold(typed)
+            bytes = Array(folded.utf8)
+            isASCII = bytes.allSatisfy { $0 < 0x80 }
+            length = folded.count
+            exact = typed.precomposedStringWithCanonicalMapping.lowercased()
         }
-        return fold(name).hasPrefix(foldedPrefix)
+
+        public var isEmpty: Bool { folded.isEmpty }
     }
 
-    /// The first entry (in the order `names` gives them) that starts with `typed` — ignoring case, accents and Unicode form: "res"
+    /// Does `name` start with what was typed, ignoring case, accents and Unicode form?
+    public static func hasFoldedPrefix(_ name: String, needle: Needle) -> Bool {
+        if needle.isEmpty { return false }
+        var plain = true
+        var matched = 0
+        var matchedAll = needle.isASCII
+        if needle.isASCII {
+            for byte in name.utf8 {
+                if byte >= 0x80 { plain = false; break }
+                if matched == needle.bytes.count { return true }
+                let lower = (byte >= 0x41 && byte <= 0x5A) ? byte + 0x20 : byte
+                if lower != needle.bytes[matched] { matchedAll = false; break }
+                matched += 1
+            }
+            if plain { return matchedAll && matched == needle.bytes.count }
+        }
+        // an accented name (or an accented prefix typed): fold only as many letters as the prefix needs — a letter never folds to
+        // fewer than one, so the first `length` letters are enough
+        return fold(String(name.prefix(needle.length))).hasPrefix(needle.folded)
+    }
+
+    /// Does `name` start with the folded prefix? (One-off form of `hasFoldedPrefix(_:needle:)`.)
+    public static func hasFoldedPrefix(_ name: String, foldedPrefix: String) -> Bool {
+        var needle = Needle(foldedPrefix)
+        if needle.folded != foldedPrefix { needle = Needle(foldedPrefix) }
+        return hasFoldedPrefix(name, needle: needle)
+    }
+
+    /// The first entry (in the order `name(i)` gives them) that starts with `typed` — ignoring case, accents and Unicode form: "res"
     /// finds Résumé.pdf whether macOS stored it as é or as e + ◌́. A name that starts with the prefix as typed, accents and all,
     /// wins over one that only matches without them: with resume.pdf and résumé.pdf side by side "resume" picks the first and
     /// "résumé" the second.
     public static func firstMatch(count: Int, typed: String, name: (Int) -> String) -> Int? {
-        let folded = fold(typed)
-        if folded.isEmpty { return nil }
-        let exactPrefix = typed.precomposedStringWithCanonicalMapping.lowercased()
+        let needle = Needle(typed)
+        if needle.isEmpty { return nil }
         var loose: Int?
         for i in 0..<count {
             let candidate = name(i)
-            guard hasFoldedPrefix(candidate, foldedPrefix: folded) else { continue }
-            if candidate.precomposedStringWithCanonicalMapping.lowercased().hasPrefix(exactPrefix) { return i }
+            guard hasFoldedPrefix(candidate, needle: needle) else { continue }
+            if candidate.precomposedStringWithCanonicalMapping.lowercased().hasPrefix(needle.exact) { return i }
             if loose == nil { loose = i }
         }
         return loose

@@ -42,9 +42,9 @@ struct BulkListingTests {
         #expect(viaBulk.map(\.name) == viaFileManager.map(\.name))
         for (b, f) in zip(viaBulk, viaFileManager) {
             let label = b.name
-            // the folder path stays the one the user opened (`/var/…`), where FileManager hands back its real path (`/private/var/…`)
+            // the folder path stays the one the user opened (`/var/…`), never the real path (`/private/var/…`), on both routes
             #expect(b.url == PathUtil.url(root.path + "/" + label), "url of \(label)")
-            #expect(b.url.lastPathComponent == f.url.lastPathComponent, "name of \(label)")
+            #expect(b.url == f.url, "url of \(label): \(b.url.path) vs \(f.url.path)")
             #expect(b.isDirectory == f.isDirectory, "isDirectory of \(label)")
             #expect(b.isPackage == f.isPackage, "isPackage of \(label)")
             #expect(b.isSymlink == f.isSymlink, "isSymlink of \(label)")

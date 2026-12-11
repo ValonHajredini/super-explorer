@@ -34,6 +34,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     var anchorRow: Int?
     var needsSelectionRestore = false
     var renameSession: RenameSession?
+    private var clipObserver: NSObjectProtocol?
     /// How the rows were last brought up to date — a refresh that touched a few files should be a diff, not a reload (e2e checks).
     private(set) var diffUpdates = 0
     private(set) var reloads = 0
@@ -65,7 +66,8 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         filler.resizingMask = .autoresizingMask
         filler.isEditable = false
         table.addTableColumn(filler)
-        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        // the filler is fitted by hand (`fitFiller`): the table's own autoresizing does not know about the sidebar inset
+        table.columnAutoresizingStyle = .noColumnAutoresizing
         table.allowsColumnReordering = true
         table.allowsColumnResizing = true
         table.allowsColumnSelection = false
@@ -142,6 +144,12 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     override func viewDidLoad() {
         super.viewDidLoad()
         ListViews.register(self)
+        // the visible width changes when the vertical scroller comes and goes (a folder that outgrew the window), without the
+        // controller's own view changing size: the filler column has to follow
+        scrollView.contentView.postsFrameChangedNotifications = true
+        clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fitFiller() }
+        }
         loop = ObservationLoop { [weak self] in self?.applyModel() }
     }
 
@@ -254,7 +262,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
             context.model.activatePane(context.paneID)
             return
         }
-        let extending = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+        let extending = table.handlingModifiers.contains(.shift) || (NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false)
         // the model keeps the anchor too: it is what a refresh or a re-sort cannot take away from a range that grows
         let previous = anchorRow ?? context.pane.anchor.flatMap { RowSelection.rows(of: [$0], in: entries).first }
         anchorRow = RowSelection.anchor(after: lastPushedRows, new: rows, previous: previous, extending: extending)

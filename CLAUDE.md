@@ -358,8 +358,8 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
 - **The clipboard is the system pasteboard** (`ClipboardState`): ⌘C writes file URLs (one pasteboard item each, what Finder writes and reads), ⌘V reads whatever file
   URLs are there — from Finder too. ⌘X writes the same and marks the items cut (`CutMark` + the pasteboard's `changeCount`): they are drawn faded until a ⌘V moves them;
   a ⌘C in another app in between turns that ⌘V into a plain copy and clears the mark. ⌥⌘V (Edit ▸ Move Item Here) moves what ⌘C copied. After a move the stale URLs
-  leave the pasteboard. **Dimming seam:** a row / tile asks `ClipboardState.shared.isCut(url)` and repaints on `ClipboardState.cutMarksDidChange` (`EntryRowView` does; the
-  icon view's tiles use `ClipboardState.cutAlpha` the same way).
+  leave the pasteboard. **Dimming seam:** a row / tile asks `ClipboardState.shared.isCut(url)` and repaints on `ClipboardState.cutMarksDidChange` (the list does it as a **row style**,
+  `clipboard.cut` in `ListViewFeature`, so a cut and any other row style share one mechanism — see "The list view"; the icon view's tiles use `ClipboardState.cutAlpha` directly).
 - **Edit ▸ Cut / Copy / Paste** are the foundation's responder-chain seam (`Shell/BrowserWindowController+EditCommands.swift`, see "Contribution points"): the
   clipboard feature only registers `edit.cut` / `edit.copy` / `edit.paste`, and their `when` dims the menu lines.
 - **Rename in place — the seam `PaneViewController.beginRename(_ url:)`**: it hands the request to the pane's view if it conforms to `RenameableContent`
@@ -378,6 +378,52 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
   right-click menu holds for the active pane — the real one is modal), `trashSounds`, `dimmed` (rows drawn faded), `cut`, `pasteboard`.
 - Context-menu groups used: `new` 10 (background only: New Folder / Text File / Markdown File), `file` 20 (Rename, Duplicate), `clipboard` 30 (Copy, Cut, Paste Item),
   `trash` 90. File menu groups: 5 new items, 10 open, 20 rename / duplicate, 40 trash.
+### The list view (L1: `Features/ListView/`, Core `ListColumns` / `ListViewSettings` / `RowSelection` / `FoldName` / `FastOrder` / `EntryPipeline` / `BulkListing`)
+
+Finder's list on a stock view-based `NSTableView` (`.inset`): sort descriptors with the header indicator, resizable / reorderable columns,
+a blank **filler column** last (it takes the width the real columns leave, so the table always fills the window: a press right of the last
+column is a press on the table — `fitFiller()` sets it by hand, `columnAutoresizingStyle` is `.noColumnAutoresizing`).
+- **Sorting.** A header click sets `pane.sort` (`SortKey`: name, dateModified, dateCreated, dateLastOpened = access time, dateAdded, kind,
+  size); the same header again reverses; the first click is Finder's direction (`SortSpec.firstClick`: A→Z for Name / Kind, newest / biggest first
+  for dates / Size). Commands `list.sort.<key>` do the same from the menu. Order is `FinderOrder` (`localizedStandardCompare`); above 2000 entries
+  `FastOrder` sorts by an ASCII comparator and then the exact pass fixes any difference, so the result is **always exactly Finder order**.
+- **Columns.** Ids in `ListColumnID`: `name date created opened added kind size tags` (Tags is a placeholder until T1). Right-click a header for
+  Finder's column menu (commands `list.column.<id>` toggle one; Name cannot hide); a divider drag resizes, a double-click on it fits the widest
+  name (`ColumnFit`), a header drag reorders (`ListColumnLayout.allowsMove`: Name stays first). A name that is cut off has its full text as a tooltip.
+- **Per-folder memory** (settings namespace `list-view`, `ListViewSettings`, `ListSettingsStore.shared`): each folder keeps its own sort and column
+  layout; a folder you never touched starts with the **last used** ones. LRU of 5000 folders, `rebase(from:to:)` follows a renamed folder.
+  `FolderMemoryController` (an overlay) applies the remembered sort when a pane arrives in a folder and records user changes; writes are
+  immediate except column widths (debounced) and everything is flushed at quit.
+- **Selection and keys** (as Finder): click, ⌘-click, ⇧-click, ⌘A, arrows, ⇧-arrows; **⌥↑ / ⌥↓** select the first / last row; **Home / End / Page Up /
+  Page Down only scroll** (the selection stays); typing selects the first name that starts with the text, **ignoring case and accents**
+  (`FoldName`: "resume" finds "Résumé", NFC or NFD), scanning from the top each time, and a name that matches *as typed* beats one that only matches
+  without its accents. The model's `pane.anchor` is the ⇧ anchor (`RowSelection.anchor`); the list reads ⇧ from `ListTableView.handlingModifiers`
+  (the event the table is handling), not `NSApp.currentEvent` (stale for events the driver hands to the window). A press on empty space — or
+  on a non-name cell — and a drag of 4 pt draws a **selection rectangle** (`ListTableView.trackRectangle`; ⌘ toggles, ⇧ adds, Esc cancels, it autoscrolls).
+- **Live update.** A refresh is a diff (`ListDiff.between`: common prefix / suffix + `CollectionDifference` on the middle, ≤ 3000 changed): rows are
+  inserted / removed / reloaded in place, so the selection, anchor and scroll position stay and nothing flickers; a different folder or a re-sort that moved
+  everything `reloadData`s and puts the selection back from the model.
+- **Big folders** (measured, 100,300 entries, debug build; numbers are in the L1 report): `getattrlistbulk` listing (`BulkListing`, falls back to `FileManager`
+  on any failure) ≈ 0.2–0.45 s; the *Kind* text is resolved once per extension / UTI under a budget (`KindResolver.Session`) — never
+  `localizedTypeDescription` per file; filter + sort run **off the main thread** from 3000 entries (`PaneEntries.backgroundThreshold`, `EntryPipeline.prepareInBackground`,
+  ticketed so a stale result is dropped); ⌘A pushes the selection as one array equality (`setSelection(..., normalized: true)` skips 100k path normalisations).
+  The Core target is built `-O` even in debug (`Package.swift`) so a debug app measures like release. A new place that lists many entries must use
+  `BulkListing` / `EntryPipeline`, never `contentsOfDirectory` + per-file resource values.
+- **The API other stories use** (`ListViewAPI.swift`; `ListViews.handle(for: paneID)` is `nil` while the pane shows another view):
+  `scrollState` (get / set a `ListScrollState`: top entry + offset, survives re-listing — N1 saves it on Back / Forward), `reveal(url)`,
+  `beginRename(url) { newName in … }` (in-place edit, name selected without its extension, Return / click-away commit, Esc cancels — F1 does the rename),
+  `refreshRowStyles()` (in place: no reload, so a name being edited and the selection are untouched); **row styles**:
+  `ListViewHooks.shared.rowStyles.add(ListRowStyleContribution(id:, style: { entry in ListRowStyle(dimmed: …) }))` and
+  `ListViewHooks.shared.invalidateRowStyles()` when what the style depends on changes — F1's cut items are the `clipboard.cut` row style (faded to
+  `ListRowStyle.dimmedAlpha`, redrawn on `ClipboardState.cutMarksDidChange`). F1's Rename is `RenameableContent.beginRename(_ url:)` on this controller
+  (`InlineRename`, real rename rules; it survives a reload, `updateRows` suspends / resumes it); the closure-based `ListViewHandle.beginRename(_:onCommit:)` above
+  is the plain "edit this name, give me the text" version for callers that do the rename themselves.
+- **Menu:** the list owns **View ▸ as List (⌘2)**, command `view.as-list`, `.view(20, order: 2)` (V1 owns `view.as-icons` ⌘1, V2 `view.as-columns` ⌘3, same group).
+- **Test hooks:** the `list` testState reports `rowCount`, `entryCount`, `visibleRange {first,last}` (**a cheap read for a big folder**, no names), `columns`
+  (id / title / visible / width, in table order), `sortIndicator`, `headerMenu`, `tooltips`, `dimmed`, `scroll`, `renaming`, `renameCommitted`, `updates {diffs, reloads}`,
+  `geometry` and `perf {listMs, processMs, entries}`; E2E-only commands `list.debug.*` (scroll save / restore, rename, dim, move-column, reveal, switch to icon mode)
+  exist because a header drag, an inline edit and a second view cannot be made with synthetic events. A header drag-reorder with a real mouse and the
+  selection rectangle's autoscroll are checked by hand.
 
 ### Quick Look (Q1)
 
@@ -938,7 +984,7 @@ permission** and cannot touch any other app:
 
 | Driver command | Parameters | Does |
 |---|---|---|
-| `state` | – | **windows** (each a visible window = a native tab group: `frame`, `isFullScreen`, `onScreen`, `tabBarVisible`, `isRestorable`, `tabbingIdentifier`, `frameAutosaveName`, `toolbarCustomizable`, `sidebarCollapsed`) → **tabs** (the window controllers of the group in tab-bar order, `active` = the one showing, `title`) → panes (path, history, selection, `visibleNames`, `loadState`, sort, flags), toolbar items with their enabled state, `features.<id>` from `testState`, and `app` (pid, feature classes, command ids, `opened` = what `NSWorkspace` was asked to open, watched folders, cached listings, `screens` = the connected displays' visible frames, `tabCount`, userData, home, `mainMenu` = the menu bar as titles + shortcuts, `otherWindows` = visible non-browser windows such as Settings) |
+| `state` | `light?` | **windows** (each a visible window = a native tab group: `frame`, `isFullScreen`, `onScreen`, `tabBarVisible`, `isRestorable`, `tabbingIdentifier`, `frameAutosaveName`, `toolbarCustomizable`, `sidebarCollapsed`) → **tabs** (the window controllers of the group in tab-bar order, `active` = the one showing, `title`) → panes (path, history, selection, `visibleNames`, `loadState`, sort, flags), toolbar items with their enabled state, `features.<id>` from `testState` (`light: true` leaves out `visibleNames` and a selection of more than 50 paths and gives `visibleCount` / `selectionCount` instead — use it for folders of thousands of entries; E2EKit `app.state(light: true)`, `waitUntil(light: true)`), and `app` (pid, feature classes, command ids, `opened` = what `NSWorkspace` was asked to open, watched folders, cached listings, `screens` = the connected displays' visible frames, `tabCount`, userData, home, `mainMenu` = the menu bar as titles + shortcuts, `otherWindows` = visible non-browser windows such as Settings) |
 | `elements` | `window?`, `tab?`, `verbose?` | the window's accessibility tree, flattened: `{ role, identifier, label, value, frame (window coords, top-left origin), enabled, selected, depth }`. Table rows and column headers are synthesised (`entry:`/`column:`) because AppKit's row proxies are opaque |
 | `click` | `identifier` \| `label`[+`role`] \| `x`,`y`; `count`, `modifiers` (`shift`,`cmd`,`opt`,`ctrl`), `button`, `index`, `timeout` (ms, default 3000), `window?` | a **real mouse event** at the element's centre through the app's event queue. Waits up to `timeout` for the element to exist (like Playwright) |
 | `press` | `identifier` \| `label`[+`role`], `index`, `timeout`, `window?` | the element's own accessibility **press** (VoiceOver's activate) — for what a mouse click cannot reach: a hover-only button (a sidebar section's `Hide` / `Show`, role `AXUnknown`) |
@@ -1009,7 +1055,7 @@ struct WalkingSkeletonTests {
 to test a relaunch — **the session comes with it**: the second launch brings the first one's windows back and ignores `startPath`. A test
 that reuses the folder only for a *setting* and wants a fresh window removes `<userData>/settings/session.json` in between, as
 `V1_IconViewTests.eachFolderRemembersItsView` does), `state()` (`windows[i].tabs[j]`, `.tabTitles`, `.frame`, `.isFullScreen`, `.onScreen`; `state.screens`, `.tabCount`),
-`elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `drag`, `key`, `type`, `menu`, `command`, `setFrame`
+`elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `drag(from:to:modifiers:steps:pressEscape:)`, `key`, `type`, `menu`, `command`, `setFrame`
 (all take `window:` and `tab:`), `screenshot`,
 `waitUntil(timeout:_:_:)` (polls `state`, the timeout message carries the last pane), `waitForElement`, `waitForText`,
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails

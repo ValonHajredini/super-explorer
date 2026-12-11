@@ -34,14 +34,27 @@ extension ListViewController {
         table.headerView?.needsDisplay = true
     }
 
-    /// The filler column takes whatever width the real columns leave, so the table is exactly as wide as the window (and wider only
-    /// when the columns do not fit: then the list scrolls sideways).
+    /// The filler column takes whatever width the real columns leave, so the table is exactly as wide as the visible area (and wider
+    /// only when the columns do not fit: then the list scrolls sideways). Worked out here rather than left to
+    /// `sizeLastColumnToFit`, which does not know about the sidebar's inset or a vertical scroller that just appeared.
     func fitFiller() {
+        guard let filler = table.tableColumns.last, filler.identifier == Self.fillerID else { return }
         let wasApplying = applyingLayout
         applyingLayout = true  // a filler that changes width is not a column the user resized
         defer { applyingLayout = wasApplying }
+        let insets = scrollView.contentInsets
+        let available = scrollView.contentView.bounds.width - insets.left - insets.right
         table.tile()
-        table.sizeLastColumnToFit()
+        // the columns end where the filler ends; the table's own frame is no help (it is never narrower than the visible area).
+        // `margin` is what the style adds after the last column.
+        let fillerIndex = table.tableColumns.count - 1
+        let end = table.rect(ofColumn: fillerIndex).maxX
+        let margin = max(0, table.intercellSpacing.width)
+        let wanted = max(0, (filler.width + available - end - margin).rounded(.down))
+        if abs(filler.width - wanted) >= 0.5 {
+            filler.width = wanted
+            table.tile()
+        }
     }
 
     /// The user dragged a divider or a header: remember it for this folder (and as the choice new folders start with).

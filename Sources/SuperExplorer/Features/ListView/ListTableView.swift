@@ -31,7 +31,14 @@ final class ListTableView: NSTableView {
     override func pageDown(_ sender: Any?) { scrollByPage(1) }
     override func pageUp(_ sender: Any?) { scrollByPage(-1) }
 
+    /// The modifiers of the key or mouse event the table is handling right now (empty between events). The selection delegate
+    /// reads them to tell "⇧ extends the range" from "⌘ added a row": `NSApp.currentEvent` is the same for a real event but
+    /// not for one the test driver hands to the window directly.
+    private(set) var handlingModifiers: NSEvent.ModifierFlags = []
+
     override func keyDown(with event: NSEvent) {
+        handlingModifiers = event.modifierFlags
+        defer { handlingModifiers = [] }
         // the table itself ignores these two keys; take them by key code so a plain key and fn+↑ / fn+↓ both page
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers.isEmpty, event.keyCode == 116 || event.keyCode == 121 {
@@ -67,6 +74,8 @@ final class ListTableView: NSTableView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        handlingModifiers = event.modifierFlags
+        defer { handlingModifiers = [] }
         guard startsRectangle(event) else {
             super.mouseDown(with: event)
             return
