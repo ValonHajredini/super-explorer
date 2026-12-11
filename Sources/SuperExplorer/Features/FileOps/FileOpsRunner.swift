@@ -16,17 +16,41 @@ enum FileOpsRunner {
         let read = clipboard.readForPaste(forceMove: forceMove)
         guard !read.urls.isEmpty else { return }
         let folder = ctx.path
-        let ops = services.fileOperations
         let (urls, mode) = (read.urls, read.mode)
+        // every paste is a transfer (progress, Cancel, turns between transfers that share folders): `begin` is synchronous so
+        // transfers keep the order of the user's actions
+        let center = TransferCenter.shared
+        let transfer = center.begin(kind: mode == .move ? .move : .copy, sources: urls, destination: folder, window: ctx.window.window)
         Task {
-            let result = await Task.detached { ops.paste(urls, into: folder, mode: mode) }.value
-            services.journal.record(.copy, items: result.copied)
-            services.journal.record(.move, items: result.moved)
-            if mode == .move, !result.moved.isEmpty || !result.copied.isEmpty || !result.skipped.isEmpty {
-                clipboard.pasted(mode, readAtChangeCount: read.changeCount)
-            }
+            let result = await center.run(
+                transfer, sources: urls, mode: mode,
+                work: { ops, tracker in ops.paste(urls, into: folder, mode: mode, transfer: tracker) },
+                finished: { result in
+                    // before the next transfer in these folders starts: the journal keeps their order
+                    services.journal.record(.copy, items: result.copied)
+                    services.journal.record(.move, items: result.moved)
+                    if mode == .move { afterMove(result, sources: urls, clipboard: clipboard, readAtChangeCount: read.changeCount) }
+                })
             FileOpAlerts.shared.showFailures(result.failures, action: mode == .move ? .move : .paste, on: ctx.window.window)
             await follow(result.landed, in: ctx, folder: folder)
+        }
+    }
+
+    /// A move is over: the cut mark goes (and the stale URLs on the pasteboard, if nobody wrote there since). A move the user cancelled
+    /// keeps what was not moved cut, so ⌘V picks it up again where it stopped.
+    private static func afterMove(_ result: PasteResult, sources: [URL], clipboard: ClipboardState, readAtChangeCount: Int) {
+        guard !result.moved.isEmpty || !result.copied.isEmpty || !result.skipped.isEmpty || result.cancelled else { return }
+        guard result.cancelled else {
+            clipboard.pasted(.move, readAtChangeCount: readAtChangeCount)
+            return
+        }
+        let remaining = TransferPlan.unfinishedSources(sources, after: result)
+        // somebody else wrote to the pasteboard meanwhile: their copy is not ours to take over
+        guard clipboard.pasteboard.changeCount == readAtChangeCount else { return }
+        if remaining.isEmpty {
+            clipboard.pasted(.move, readAtChangeCount: readAtChangeCount)
+        } else if remaining.count < sources.count {
+            clipboard.cut(remaining)
         }
     }
 
@@ -36,10 +60,13 @@ enum FileOpsRunner {
         let urls = ctx.selection.map(\.url)
         guard !urls.isEmpty else { return }
         let folder = ctx.path
-        let ops = services.fileOperations
+        let center = TransferCenter.shared
+        let transfer = center.begin(kind: .duplicate, sources: urls, destination: folder, window: ctx.window.window)
         Task {
-            let result = await Task.detached { ops.duplicate(urls) }.value
-            services.journal.record(.duplicate, items: result.items)
+            let result = await center.run(
+                transfer, sources: urls, mode: .copy,
+                work: { ops, tracker in ops.duplicate(urls, transfer: tracker) },
+                finished: { result in services.journal.record(.duplicate, items: result.items) })
             FileOpAlerts.shared.showFailures(result.failures, action: .duplicate, on: ctx.window.window)
             await follow(result.landed, in: ctx, folder: folder)
         }

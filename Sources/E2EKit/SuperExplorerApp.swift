@@ -218,10 +218,14 @@ public actor SuperExplorerApp {
 
     /// The accessibility tree of a window, flattened depth-first. `window` is an index into `state.windows` (default: the
     /// focused window); `tab` picks one of its tabs (default: the one that shows — only that one has a visible tree).
-    public func elements(window: Int? = nil, tab: Int? = nil, verbose: Bool = false) async throws -> [UIElement] {
+    ///
+    /// `target` names a window that is not a browser window and that a feature registered for the driver (`"transfers"`: the transfers
+    /// popover) — its tree is read instead; it throws while that window is not open.
+    public func elements(window: Int? = nil, tab: Int? = nil, verbose: Bool = false, target: String? = nil) async throws -> [UIElement] {
         var params: [String: Any] = ["verbose": verbose]
         if let window { params["window"] = window }
         if let tab { params["tab"] = tab }
+        if let target { params["target"] = target }
         return try await client.request("elements", params).array.map(UIElement.init)
     }
 
@@ -242,10 +246,11 @@ public actor SuperExplorerApp {
     }
 
     /// Click an element (by `identifier`, or `label` [+ `role`]) or a point (`x`, `y` in window coordinates). A real mouse
-    /// event goes through the app's event queue at the element's centre.
+    /// event goes through the app's event queue at the element's centre. `target`: a feature's own window (`"transfers"`, the popover).
     public func click(
         identifier: String? = nil, label: String? = nil, role: String? = nil, x: Double? = nil, y: Double? = nil,
-        count: Int = 1, modifiers: [Modifier] = [], button: Button = .left, index: Int = 0, hold: Int = 0, window: Int? = nil, tab: Int? = nil
+        count: Int = 1, modifiers: [Modifier] = [], button: Button = .left, index: Int = 0, hold: Int = 0, window: Int? = nil, tab: Int? = nil,
+        target: String? = nil
     ) async throws {
         var params: [String: Any] = ["count": count, "modifiers": modifiers.map(\.rawValue), "button": button.rawValue, "index": index]
         if hold > 0 { params["hold"] = hold }  // keep the button down this many ms (a press-and-hold)
@@ -255,6 +260,7 @@ public actor SuperExplorerApp {
         if let x, let y { params["x"] = x; params["y"] = y }
         if let window { params["window"] = window }
         if let tab { params["tab"] = tab }
+        if let target { params["target"] = target }
         _ = try await client.request("click", params)
     }
 
@@ -391,13 +397,17 @@ public actor SuperExplorerApp {
     /// Defaults to the compositor capture (the only picture with Liquid Glass); the driver falls back to the in-process
     /// render if that fails, and `lastScreenshotMethod` says which one you got. Returns the file.
     @discardableResult
+    ///
+    /// `target` names a window that is not a browser window and that a feature registered for the driver (`"transfers"`: the transfers
+    /// popover) — the shot is of that window instead. It throws while that window is not open.
     public func screenshot(
-        _ name: String, method: ScreenshotMethod = .compositor, scale: Int = 2, window: Int? = nil, tab: Int? = nil
+        _ name: String, method: ScreenshotMethod = .compositor, scale: Int = 2, window: Int? = nil, tab: Int? = nil, target: String? = nil
     ) async throws -> URL {
         let url = Paths.repoRoot.appendingPathComponent("docs/screenshots/\(name).png")
         var params: [String: Any] = ["path": url.path, "scale": scale, "method": method.rawValue]
         if let window { params["window"] = window }
         if let tab { params["tab"] = tab }
+        if let target { params["target"] = target }
         let answer = try await client.request("screenshot", params)
         lastScreenshotMethod = answer["method"].string.flatMap(ScreenshotMethod.init(rawValue:))
         lastScreenshotNote = answer["note"].string

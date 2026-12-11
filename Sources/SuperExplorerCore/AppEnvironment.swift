@@ -27,6 +27,9 @@ public struct AppEnvironment: Sendable, Equatable {
     /// never reads or overwrites the developer's clipboard. Under e2e without it a private one named after the socket is used;
     /// outside e2e it is `nil` (the general pasteboard, shared with Finder).
     public var pasteboardName: String?
+    /// `SE_COPY_THROTTLE_MS` — **only with `SE_E2E=1`**: every copy pauses this long after each 256 KiB it writes (and never clones), so a
+    /// test can watch and cancel a copy of a few megabytes (TR1). 0 otherwise — a real run cannot be slowed by a stray variable.
+    public var copyThrottleMilliseconds: Int
 
     /// `SE_VOLUMES_DIR` — **only with `SE_E2E=1`**: the Locations section lists this folder's contents as the mounted volumes
     /// (a symlink to `/` names the boot volume, every other folder is a drive) instead of the real ones, so a test never
@@ -49,7 +52,7 @@ public struct AppEnvironment: Sendable, Equatable {
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
         e2eSocketPath: String? = nil, watchStartDelayMilliseconds: Int = 0,
         trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil, suggestDelayMilliseconds: Int = 0,
-        spotlightRoot: URL? = nil
+        spotlightRoot: URL? = nil, copyThrottleMilliseconds: Int = 0
     ) {
         self.startPath = startPath
         self.userData = userData
@@ -63,6 +66,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.volumesDir = volumesDir
         self.spotlightRoot = spotlightRoot
         self.suggestDelayMilliseconds = suggestDelayMilliseconds
+        self.copyThrottleMilliseconds = isE2E ? max(0, copyThrottleMilliseconds) : 0
     }
 
     public init(env: [String: String], realHome: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -76,6 +80,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.appearance = nonEmpty("SE_APPEARANCE").flatMap { Appearance(rawValue: $0.lowercased()) }
         self.isE2E = env["SE_E2E"] == "1"
         self.e2eSocketPath = nonEmpty("SE_E2E_SOCKET")
+        self.copyThrottleMilliseconds = (env["SE_E2E"] == "1" ? nonEmpty("SE_COPY_THROTTLE_MS").flatMap { Int($0) } : nil).map { max(0, $0) } ?? 0
         self.watchStartDelayMilliseconds = (env["SE_E2E"] == "1" ? nonEmpty("SE_WATCH_START_DELAY_MS").flatMap { Int($0) } : nil).map { max(0, $0) } ?? 0
         if env["SE_E2E"] == "1" {
             self.trashDirectory =

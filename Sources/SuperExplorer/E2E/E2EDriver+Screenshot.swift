@@ -1,7 +1,7 @@
 import AppKit
 
 extension E2EDriver {
-    /// `screenshot`: `{path, method?: "compositor" | "in-process", scale?: 2}` — the whole window as the user sees it (title bar,
+    /// `screenshot`: `{path, method?: "compositor" | "in-process", scale?: 2, target?: "<auxiliary window>"}` — the whole window as the user sees it (title bar,
     /// toolbar, sidebar, list, status bar).
     ///
     /// - `compositor` (default): the window as the system compositor draws it, via `screencapture -l <window number>` — the only way
@@ -29,7 +29,8 @@ extension E2EDriver {
                 }
             }
         }
-        var result = try inProcessScreenshot(window: window, path: path, scale: max(1, min(3, (p["scale"] as? Int) ?? 2)))
+        var result = try inProcessScreenshot(
+            window: window, path: path, scale: max(1, min(3, (p["scale"] as? Int) ?? 2)), contentOnly: p["target"] != nil)
         result["method"] = "in-process"
         if wanted != "in-process" { result["note"] = "the compositor capture failed (\(failure)); this picture has no glass / vibrancy" }
         return result
@@ -65,8 +66,10 @@ extension E2EDriver {
         return .success(["path": path, "width": rep.pixelsWide, "height": rep.pixelsHigh, "method": "compositor"])
     }
 
-    private func inProcessScreenshot(window: NSWindow, path: String, scale: Int) throws -> [String: Any] {
-        guard let frameView = window.contentView?.superview else { throw DriverError("window has no content") }
+    /// `contentOnly`: draw the window's content view on the window background colour, not the whole frame view — for an auxiliary window
+    /// such as a popover, whose frame is a blur material that cannot be drawn into a bitmap (it comes out as garbage).
+    private func inProcessScreenshot(window: NSWindow, path: String, scale: Int, contentOnly: Bool = false) throws -> [String: Any] {
+        guard let frameView = contentOnly ? window.contentView : window.contentView?.superview else { throw DriverError("window has no content") }
 
         var vibrancy: [(NSVisualEffectView, NSVisualEffectView.State)] = []
         func collect(_ view: NSView) {
@@ -88,8 +91,14 @@ extension E2EDriver {
             let context = NSGraphicsContext(bitmapImageRep: rep)
         else { throw DriverError("cannot allocate a bitmap") }
         rep.size = bounds.size  // points; the pixel size is what carries the scale
+        // a fresh bitmap holds whatever was in that memory: clear it, or the transparent corners of a popover show garbage
+        context.cgContext.clear(CGRect(x: 0, y: 0, width: pixelsWide, height: pixelsHigh))
         context.cgContext.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            if contentOnly {
+                context.cgContext.setFillColor(NSColor.windowBackgroundColor.cgColor)
+                context.cgContext.fill(CGRect(origin: .zero, size: bounds.size))
+            }
             frameView.displayIgnoringOpacity(bounds, in: context)
         }
         // an attached sheet is a window of its own: draw it on top, where it sits (macOS 26 centres a sheet in its window)

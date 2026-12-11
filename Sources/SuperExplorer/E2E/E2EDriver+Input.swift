@@ -9,7 +9,7 @@ extension E2EDriver {
 
     // MARK: click
 
-    /// `click`: `{identifier | label [, role] | x, y} [, index, count, modifiers, button, window]`.
+    /// `click`: `{identifier | label [, role] | x, y} [, index, count, modifiers, button, window | target]`.
     /// A real `NSEvent` mouse down/up pair at the element's centre goes through the app's event queue, so hit-testing,
     /// table selection and double-click actions all run for real.
     func click(_ p: [String: Any]) async throws -> Any {
