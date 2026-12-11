@@ -7,14 +7,24 @@
 #   make e2e     make app, then run Tests/E2ETests against the bundle
 #   make clean   remove .build and dist
 #
+#   make release       an optimised, ad-hoc signed dist/release/Super Explorer.app that ignores every SE_* variable (R2)
+#   make dmg           release + dist/Super Explorer-<version>.dmg (the app and an Applications link)
+#   make verify-dmg    attach the .dmg, check the signature, the Info.plist and the layout, detach
+#   (SIGN_ID="Developer ID Application: …" signs with that identity instead of ad hoc; nothing is notarized or uploaded)
+#
 # CONFIG=release for an optimised app (default: debug).
 
-CONFIG   ?= debug
-APP_NAME := Super Explorer
-EXE      := SuperExplorer
-APP      := dist/$(APP_NAME).app
+CONFIG      ?= debug
+APP_NAME    := Super Explorer
+EXE         := SuperExplorer
+APP         := dist/$(APP_NAME).app
+VERSION     := $(shell tr -d '[:space:]' < VERSION)
+RELEASE_APP := dist/release/$(APP_NAME).app
+DMG         := dist/$(APP_NAME)-$(VERSION).dmg
+# set by `make release` only: stamps SEDistributionBuild into the Info.plist
+STAMP_FLAGS :=
 
-.PHONY: build test app run e2e clean
+.PHONY: build test app run e2e clean release dmg verify-dmg
 
 build:
 	swift build -c $(CONFIG)
@@ -29,6 +39,7 @@ app: build
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"; \
 	cp "$$BIN/$(EXE)" "$(APP)/Contents/MacOS/$(EXE)"; \
 	cp Resources/Info.plist "$(APP)/Contents/Info.plist"; \
+	scripts/stamp-version.sh "$(APP)/Contents/Info.plist" $(STAMP_FLAGS); \
 	cp Resources/icon.icns "$(APP)/Contents/Resources/icon.icns"; \
 	for d in Resources/*.lproj; do [ -d "$$d" ] && cp -R "$$d" "$(APP)/Contents/Resources/"; done; true; \
 	printf 'APPL????' > "$(APP)/Contents/PkgInfo"; \
@@ -44,3 +55,18 @@ e2e: app
 
 clean:
 	rm -rf .build dist
+
+# R2 · Ship it. Same recipe as `app`, with a release configuration, in its own folder (so it never replaces the bundle the e2e
+# suite drives), marked as an installed app (SEDistributionBuild) and signed by scripts/sign-app.sh.
+release: CONFIG      := release
+release: APP         := $(RELEASE_APP)
+release: STAMP_FLAGS := --distribution
+release: app
+	@scripts/sign-app.sh "$(RELEASE_APP)" "$(SIGN_ID)"
+	@echo "release build $(VERSION): $(RELEASE_APP)"
+
+dmg: release
+	@scripts/make-dmg.sh "$(RELEASE_APP)" "$(DMG)" "$(SIGN_ID)"
+
+verify-dmg:
+	@scripts/verify-dmg.sh "$(DMG)"

@@ -73,7 +73,9 @@ enum MenuBuilder {
 
     private static func appMenu(named appName: String) -> NSMenu {
         let menu = NSMenu(title: appName)
-        menu.addItem(withTitle: String(localized: "About \(appName)"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        // the system's About panel, filled in by Features/About (name, version + build, credits, copyright)
+        let about = menu.addItem(withTitle: String(localized: "About \(appName)"), action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
+        about.target = NSApp.delegate
         menu.addItem(.separator())
         let settings = menu.addItem(withTitle: String(localized: "Settings…"), action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         settings.target = NSApp.delegate

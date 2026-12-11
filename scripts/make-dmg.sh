@@ -1,0 +1,67 @@
+#!/bin/bash
+# Package a built Super Explorer.app into a disk image: the app, a link to /Applications, and a window that says "drag the app
+# onto Applications" (a .DS_Store written by scripts/dmg-layout.swift). Only tools macOS and Xcode bring: hdiutil, ditto, xattr, swiftc.
+#
+#   scripts/make-dmg.sh <app> <out.dmg> [identity]
+#
+# `identity` (make dmg SIGN_ID=…) also signs the .dmg itself. Nothing is notarized and nothing is uploaded.
+# DMG_LAYOUT=0 leaves the window to Finder's defaults (no .DS_Store).
+set -euo pipefail
+
+APP="${1:?usage: make-dmg.sh <app> <out.dmg> [identity]}"
+OUT="${2:?usage: make-dmg.sh <app> <out.dmg> [identity]}"
+IDENTITY="${3:-}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+APP_FILE="$(basename "$APP")"
+VOLNAME="${APP_FILE%.app} $VERSION"
+
+[ -d "$APP" ] || { echo "make-dmg: $APP is not a built app (run make release)" >&2; exit 1; }
+mkdir -p "$(dirname "$OUT")"
+WORK="$(mktemp -d "$(cd "$(dirname "$OUT")" && pwd)/.dmg-work.XXXXXX")"
+MNT="$WORK/mnt"
+ATTACHED=""
+cleanup() {
+  if [ -n "$ATTACHED" ]; then hdiutil detach "$MNT" -force >/dev/null 2>&1 || true; fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# 1. what goes on the disk
+STAGE="$WORK/stage"
+mkdir -p "$STAGE" "$MNT"
+ditto "$APP" "$STAGE/$APP_FILE"          # keeps the signature, xattrs and symlinks of the bundle
+ln -s /Applications "$STAGE/Applications"
+cp "$APP/Contents/Resources/icon.icns" "$STAGE/.VolumeIcon.icns"
+# fseventsd writes its log onto a volume when it unmounts (deleting it first does not help); this file tells it not to
+mkdir "$STAGE/.fseventsd" && touch "$STAGE/.fseventsd/no_log"
+if [ "${DMG_LAYOUT:-1}" != "0" ]; then
+  swiftc -O "$ROOT/scripts/dmg-layout.swift" -o "$WORK/dmg-layout" 2>&1 | { grep -v '^$' || true; }
+  "$WORK/dmg-layout" write "$STAGE/.DS_Store" "$APP_FILE" Applications
+fi
+
+# 2. a writable image big enough for it (+ 25 % and 8 MB of room), so the volume can get its icon flag
+KB="$(du -sk "$STAGE" | awk '{print $1}')"
+SIZE_MB="$(( (KB * 125 / 100) / 1024 + 8 ))"
+hdiutil create -quiet -srcfolder "$STAGE" -volname "$VOLNAME" -fs HFS+ -format UDRW -size "${SIZE_MB}m" -ov "$WORK/rw.dmg"
+
+# 3. mount it (not in Finder's sidebar, no window), tell Finder the volume has its own icon, unmount
+hdiutil attach -quiet "$WORK/rw.dmg" -readwrite -nobrowse -noverify -noautoopen -mountpoint "$MNT"
+ATTACHED=1
+# com.apple.FinderInfo, 32 bytes: the custom-icon flag (0x0400) sits in bytes 8–9
+if ! xattr -wx com.apple.FinderInfo "00 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" "$MNT" 2>/dev/null; then
+  echo "make-dmg: could not give the volume its icon (the disk image is fine without it)" >&2
+fi
+# what the system added while it was mounted has no place in the download
+rm -rf "$MNT/.Spotlight-V100" "$MNT/.Trashes" 2>/dev/null || true
+sync
+hdiutil detach -quiet "$MNT" || { sleep 2; hdiutil detach -quiet "$MNT" -force; }
+ATTACHED=""
+
+# 4. compress it into the read-only image people download
+rm -f "$OUT"
+hdiutil convert -quiet "$WORK/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$OUT"
+if [ -n "$IDENTITY" ]; then
+  codesign --force --sign "$IDENTITY" --timestamp=none "$OUT"
+fi
+echo "built $OUT ($(du -h "$OUT" | awk '{print $1}'))"

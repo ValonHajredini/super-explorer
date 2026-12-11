@@ -1,4 +1,10 @@
 import AppKit
+import SuperExplorerCore
+
+// FIRST of all, before anything reads the environment: an installed app (`make release` / `make dmg`, stamped
+// `SEDistributionBuild`) drops every SE_* variable, so no test seam can switch on in it (CLAUDE.md "Release builds").
+// A plain build — debug, or `CONFIG=release make app` for the e2e suite — keeps them.
+DistributionBuild.scrubEnvironment(info: Bundle.main.infoDictionary)
 
 // Entry point. `SuperExplorerApplication` is the principal class (also named in Info.plist).
 let application = SuperExplorerApplication.shared

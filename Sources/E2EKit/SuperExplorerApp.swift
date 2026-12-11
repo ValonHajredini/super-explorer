@@ -39,6 +39,15 @@ public actor SuperExplorerApp {
     ) async throws -> SuperExplorerApp {
         let binary = Paths.appBinary
         guard FileManager.default.isExecutableFile(atPath: binary) else { throw E2EError.appNotBuilt(binary) }
+        // A distribution bundle (`make release` / `make dmg`, R2) drops every SE_* variable: it would run as the user's own app, on the
+        // real folders and the real defaults domain, and no driver would ever answer. Refuse it before anything starts.
+        let infoPlist = URL(fileURLWithPath: binary).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+        if let data = try? Data(contentsOf: infoPlist),
+            let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+            info["SEDistributionBuild"] as? Bool == true
+        {
+            throw E2EError.launchFailed("\(binary) is a distribution build (make release / make dmg): it ignores SE_E2E; test a `make app` bundle")
+        }
         Cleanup.sweepOnce()
 
         let slot = try await SlotLock.acquire()

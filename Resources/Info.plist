@@ -25,7 +25,25 @@
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>LSApplicationCategoryType</key>
-    <string>public.app-category.utilities</string>
+    <string>public.app-category.productivity</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Super Explorer</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Folder</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.folder</string>
+                <string>public.directory</string>
+            </array>
+        </dict>
+    </array>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>
@@ -44,5 +62,7 @@
     <string>Super Explorer shows the files on external drives when you open them.</string>
     <key>NSNetworkVolumesUsageDescription</key>
     <string>Super Explorer shows the files on network volumes when you open them.</string>
+    <key>NSFileProviderDomainUsageDescription</key>
+    <string>Super Explorer shows the files that cloud storage apps keep on this Mac when you open their folders.</string>
 </dict>
 </plist>
