@@ -84,6 +84,13 @@ public actor SuperExplorerApp {
             let log = try FileHandle(forWritingTo: URL(fileURLWithPath: logPath))
             let process = Process()
             process.executableURL = URL(fileURLWithPath: binary)
+            // Every e2e app shares the real app's defaults domain (`app.superexplorer.SuperExplorer`): pin the window
+            // state AppKit keeps there through the argument domain, so one test toggling View ▸ Show Tab Bar (or a hand run)
+            // never changes what the next test sees, and nothing a test does reaches the developer's own preferences.
+            process.arguments = [
+                "-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser", "NO",
+                "-ApplePersistenceIgnoreState", "YES",
+            ]
             process.environment = environment
             process.standardOutput = log
             process.standardError = log
