@@ -72,6 +72,13 @@ struct ListColumnsTests {
         #expect(ListColumnID.tags.sortKey == nil)
         #expect(Set(SortKey.allCases) == Set(ListColumnID.allCases.compactMap(\.sortKey)), "every sort key has a column")
     }
+
+    @Test func theHeaderMenuIsFindersLinesInFindersOrder() {
+        // Finder: Date Modified, Date Created, Date Last Opened, Date Added, Size, Kind, (Version, Comments,) Tags — and no Name
+        #expect(ListColumnID.headerMenu.map(\.title) == ["Date Modified", "Date Created", "Date Last Opened", "Date Added", "Size", "Kind", "Tags"])
+        #expect(!ListColumnID.headerMenu.contains(.name))
+        #expect(Set(ListColumnID.headerMenu) == Set(ListColumnID.allCases.filter(\.canHide)), "every column that can be hidden has a line")
+    }
 }
 
 @Suite("Per-folder list memory")
@@ -324,5 +331,14 @@ struct EntryPipelineTests {
         let pending = URL(fileURLWithPath: "/t/not-listed-yet")
         let out = EntryPipeline.prepare(source: raw, listed: raw, hideHidden: true, sort: .default, previous: [], selection: [raw[0].url, raw[1].url, pending], prune: .hiddenOnly)
         #expect(out.prunedSelection == [raw[0].url, pending], "the pending path stays: the next listing decides")
+    }
+
+    @Test func aStrongerSelectionCheckCoversAWeakerOne() {
+        // a check that was owed (its result was overtaken) is made by the next result: the two are merged, never lost
+        typealias Mode = EntryPipeline.PruneMode
+        #expect(Mode.none.covering(.none) == .none)
+        #expect(Mode.none.covering(.hiddenOnly) == .hiddenOnly && Mode.hiddenOnly.covering(.none) == .hiddenOnly)
+        #expect(Mode.hiddenOnly.covering(.goneAndHidden) == .goneAndHidden && Mode.goneAndHidden.covering(.hiddenOnly) == .goneAndHidden)
+        #expect(Mode.goneAndHidden.covering(.none) == .goneAndHidden)
     }
 }

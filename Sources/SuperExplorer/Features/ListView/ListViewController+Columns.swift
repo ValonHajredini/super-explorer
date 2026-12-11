@@ -75,19 +75,19 @@ extension ListViewController {
 
     // MARK: header menu
 
-    /// Finder's column menu: every column with a check mark for the ones shown; the name cannot be switched off. Each line
-    /// runs the column's command (`list.column.<id>`), so the menu, the test driver and — later — the palette share one path.
+    /// Finder's column menu: every column that can be hidden, in Finder's order, with a check mark for the ones shown (no line
+    /// for the name — it cannot be switched off). Each line runs the column's command (`list.column.<id>`), so the menu, the
+    /// test driver and — later — the palette share one path.
     func headerMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let layout = ListSettingsStore.shared.settings.columns(for: folder.path)
-        for id in ListColumnID.allCases {
+        for id in ListColumnID.headerMenu {
             let ctx = context.window.commandContext(paneID: context.paneID)
             let item = MenuClosureTarget.item(title: id.title) {
                 CommandDispatcher.shared.run(commandID: ListViewFeature.columnCommandID(id), in: ctx)
             }
             item.state = layout.isVisible(id) ? .on : .off
-            item.isEnabled = id.canHide
             item.identifier = NSUserInterfaceItemIdentifier("list.header-menu.\(id.rawValue)")
             menu.addItem(item)
         }

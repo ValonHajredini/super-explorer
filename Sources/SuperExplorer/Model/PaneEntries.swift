@@ -38,6 +38,9 @@ final class PaneEntries {
     @ObservationIgnored private var applied = 0
     /// The folder `entries` belongs to (a result for another folder is never shown).
     @ObservationIgnored private var entriesPath: URL?
+    /// A check of the selection that was asked for and has not been made yet — its result was overtaken by a newer one, or the
+    /// user changed the selection while it was worked out. The next result makes it (a stronger check covers a weaker one).
+    @ObservationIgnored private var owedPrune: EntryPipeline.PruneMode = .none
     /// How long the last filter + sort took, in ms (the test driver reports it; the list's 100,000-file budget is measured with it).
     @ObservationIgnored private(set) var lastProcessMilliseconds: Double = 0
 
@@ -52,6 +55,7 @@ final class PaneEntries {
         if boundPath != pane.path {
             override = nil  // another folder cannot be showing the results of a search in the old one
             boundPath = pane.path
+            owedPrune = .none  // another folder: its first fresh listing decides about the selection
             subscription?.cancel()
             let listing = AppServices.shared.directories.listing(for: pane.path)
             self.listing = listing
@@ -88,18 +92,21 @@ final class PaneEntries {
         recompute(pane, prune: fresh ? .goneAndHidden : .none)
     }
 
-    private func recompute(_ pane: PaneState, prune: EntryPipeline.PruneMode = .none) {
+    private func recompute(_ pane: PaneState, prune asked: EntryPipeline.PruneMode = .none) {
         if let override {
             // a search's results (S1) take the folder's place as they are, in their order: no sort, no selection check (the hits
             // live in other folders), and a listing of the folder still worked out in the background must not replace them
             requested += 1
             applied = requested
+            owedPrune = .none
             entriesPath = nil
             if override != entries { entries = override }
             if loadState != .loaded { loadState = .loaded }
             return
         }
         guard let listing else { return }
+        let prune = asked.covering(owedPrune)
+        owedPrune = prune
         let state = Self.loadState(of: listing)
         let raw = listing.entries
         // `entryFilters` are main-actor closures: they run here, on whatever the hidden-files rule leaves
@@ -117,6 +124,8 @@ final class PaneEntries {
         let sort = pane.sort
         let selection = prune != .none ? (model?.pane(paneID)?.selection ?? []) : []
         let previous = entriesPath == path ? entries : []
+        // `Output.unchanged` compares with `previous`; it only means "keep what is shown" while what is shown still IS `previous`
+        let shownVersion = entriesVersion
 
         if source.count < Self.backgroundThreshold {
             let started = ContinuousClock.now
@@ -124,7 +133,7 @@ final class PaneEntries {
                 source: source, listed: raw, hideHidden: hide, sort: sort, previous: previous, selection: selection,
                 prune: prune)
             lastProcessMilliseconds = started.duration(to: .now).milliseconds
-            apply(out, state: state, path: path, ticket: ticket, pane: pane.id, selection: selection)
+            apply(out, state: state, path: path, ticket: ticket, pane: pane.id, selection: selection, prune: prune, shownVersion: shownVersion)
             return
         }
         // a big folder: nothing is shown for a folder we are only now arriving in (its rows would be the old folder's)
@@ -140,7 +149,7 @@ final class PaneEntries {
                 prune: prune)
             guard let self else { return }
             self.lastProcessMilliseconds = started.duration(to: .now).milliseconds
-            self.apply(out, state: state, path: path, ticket: ticket, pane: pane.id, selection: selection)
+            self.apply(out, state: state, path: path, ticket: ticket, pane: pane.id, selection: selection, prune: prune, shownVersion: shownVersion)
         }
     }
 
@@ -156,15 +165,26 @@ final class PaneEntries {
     }
 
     /// Show a result — unless the pane went to another folder meanwhile, or a newer result is already on screen.
-    private func apply(_ out: EntryPipeline.Output, state: LoadState, path: URL, ticket: Int, pane id: PaneID, selection: [URL]) {
+    private func apply(
+        _ out: EntryPipeline.Output, state: LoadState, path: URL, ticket: Int, pane id: PaneID, selection: [URL],
+        prune: EntryPipeline.PruneMode, shownVersion: Int
+    ) {
         guard boundPath == path, ticket > applied else { return }
         applied = ticket
-        if !out.unchanged || entriesPath != path { entries = out.entries }
+        // "unchanged" was judged against the rows shown when the work began. If another result went on screen since (two header
+        // clicks in a row on a big folder: descending is shown, and ascending comes back "same as before"), it says nothing.
+        let sameAsShown = out.unchanged && entriesVersion == shownVersion && entriesPath == path
+        if !sameAsShown { entries = out.entries }
         entriesPath = path
         if state != loadState { loadState = state }
-        // the selection as it was when the result was asked for: if the user moved on since, theirs wins
-        if let kept = out.prunedSelection, model?.pane(id)?.selection == selection {
-            model?.setSelection(id, kept, normalized: true)
+        guard prune != .none else { return }
+        if model?.pane(id)?.selection == selection {
+            if let kept = out.prunedSelection { model?.setSelection(id, kept, normalized: true) }
+            if ticket == requested { owedPrune = .none }  // (a newer request in flight carries the check itself)
+        } else if ticket == requested, let pane = lastPane, pane.path == path {
+            // the user changed the selection while this was worked out — on rows that may be gone now. Theirs is kept as it is
+            // and checked against the rows that are shown, in a round of its own.
+            recompute(pane, prune: prune)
         }
     }
 

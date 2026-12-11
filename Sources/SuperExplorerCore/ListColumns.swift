@@ -46,6 +46,10 @@ public enum ListColumnID: String, CaseIterable, Codable, Sendable {
     /// The name is the one column that is always there.
     public var canHide: Bool { self != .name }
 
+    /// The lines of the header's right-click menu, in the order Finder lists them (Size before Kind, whatever order the columns
+    /// stand in). Name is not in it: Finder offers no way to hide the name, so it offers no line for it either.
+    public static let headerMenu: [ListColumnID] = [.date, .created, .opened, .added, .size, .kind, .tags]
+
     public var defaultWidth: Double {
         switch self {
         case .name: return 360

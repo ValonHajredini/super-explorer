@@ -1,12 +1,13 @@
 import AppKit
 
 extension E2EDriver {
-    /// `drag`: `{from: {x, y} | {identifier} | fromIdentifier, to: {x, y} | {identifier} | toIdentifier [, modifiers, steps, escape, window]}` — a real left-button
+    /// `drag`: `{from: {x, y} | {identifier} | fromIdentifier, to: {x, y} | {identifier} | toIdentifier [, modifiers, steps, escape, capture, window]}` — a real left-button
     /// drag: a mouse-down at `from`, `steps` dragged events along the straight line, a mouse-up at `to`. Points are window
     /// coordinates (origin top-left, points), the same space `click {x, y}` and `elements` frames use; an identifier means the
     /// centre of that element. Everything is queued first and the app's own event tracking loops (a column divider, a
     /// selection rectangle, a table's drag) consume it in order, exactly as they do a real drag. `escape: true` presses Esc just
-    /// before the release (a tracking loop that honours Esc cancels).
+    /// before the release (a tracking loop that honours Esc cancels). `capture: <png path>` saves a screenshot of the window while
+    /// the button is still down at `to` (a selection rectangle, a divider mid-drag) — the only moment such a picture exists.
     func drag(_ p: [String: Any]) async throws -> Any {
         let controller = try controller(p)
         guard let window = controller.window else { throw DriverError("no window") }
@@ -31,10 +32,18 @@ extension E2EDriver {
             else { return }
             NSApp.postEvent(event, atStart: false)
         }
+        var captured: [String: Any]?
         post(.leftMouseDown, start, pressure: 1)
         for step in 1...steps {
             let t = CGFloat(step) / CGFloat(steps)
             post(.leftMouseDragged, NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t), pressure: 1)
+        }
+        if let capture = p["capture"] as? String {
+            // let the tracking loop take the press and every dragged event, then picture what it drew; the release comes after
+            await settle(150)
+            var shot = p
+            shot["path"] = capture
+            captured = (try? await screenshot(shot)) as? [String: Any]
         }
         if (p["escape"] as? Bool) == true, let escape = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -46,7 +55,9 @@ extension E2EDriver {
         post(.leftMouseUp, end, pressure: 0)
         await settle(150)
         Self.lastClick = (end, ProcessInfo.processInfo.systemUptime)
-        return ["from": ["x": start.x, "y": window.frame.height - start.y], "to": ["x": end.x, "y": window.frame.height - end.y]]
+        var answer: [String: Any] = ["from": ["x": start.x, "y": window.frame.height - start.y], "to": ["x": end.x, "y": window.frame.height - end.y]]
+        if let captured { answer["capture"] = captured }  // what `screenshot` answers: `method`, and a `note` on a fallback
+        return answer
     }
 
     private static var dragEventNumber = 500_000

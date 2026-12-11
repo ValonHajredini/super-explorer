@@ -41,11 +41,16 @@ extension SuperExplorerApp {
     }
 
     /// The same drag with both ends given as `DragPoint`s. `pressEscape`: Esc goes down just before the release (cancels a selection
-    /// rectangle).
+    /// rectangle). `screenshotWhileDown`: save `docs/screenshots/<name>.png` while the button is still down at `to` — the picture
+    /// of a selection rectangle, which is gone the moment the button is released (`lastScreenshotMethod` says how it was taken,
+    /// `nil` if it could not be).
     public func drag(
-        from: DragPoint, to: DragPoint, modifiers: [Modifier] = [], steps: Int = 8, pressEscape: Bool = false, window: Int? = nil
+        from: DragPoint, to: DragPoint, modifiers: [Modifier] = [], steps: Int = 8, pressEscape: Bool = false,
+        screenshotWhileDown: String? = nil, window: Int? = nil
     ) async throws {
-        try await sendDrag(["from": from.json, "to": to.json], modifiers: modifiers, steps: steps, window: window, escape: pressEscape)
+        var params: [String: Any] = ["from": from.json, "to": to.json]
+        if let name = screenshotWhileDown { params["capture"] = Paths.repoRoot.appendingPathComponent("docs/screenshots/\(name).png").path }
+        try await sendDrag(params, modifiers: modifiers, steps: steps, window: window, escape: pressEscape)
     }
 }
 
@@ -56,6 +61,7 @@ extension SuperExplorerApp {
         params["modifiers"] = modifiers.map(\.rawValue)
         params["steps"] = steps
         if let window { params["window"] = window }
-        _ = try await driverRequest("drag", params)
+        let answer = try await driverRequest("drag", params)
+        if params["capture"] != nil { noteScreenshot(answer["capture"]) }
     }
 }

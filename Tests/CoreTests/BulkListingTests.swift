@@ -31,14 +31,66 @@ struct BulkListingTests {
         var values = URLResourceValues()
         values.isHidden = true
         try hidden.setResourceValues(values)
+        // names the kernel hands back byte for byte: decomposed accents (NFD) next to composed ones (NFC), a line break, the longest
+        // name the file system takes (255 bytes)
+        for name in ["Cafe\u{301} menu.txt", "Caf\u{E9} card.txt", "line\nbreak.txt", String(repeating: "x", count: 251) + ".txt", "tab\there.md"] {
+            try Data("n".utf8).write(to: root.appendingPathComponent(name))
+        }
+        // Finder aliases: one named as Finder names them, one that kept a real extension (its Kind is still "Alias")
+        for name in ["Alpha alias", "alias-of-notes.pdf"] {
+            let bookmark = try root.appendingPathComponent(name == "Alpha alias" ? "Alpha" : "notes.txt")
+                .bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+            try URL.writeBookmarkData(bookmark, to: root.appendingPathComponent(name))
+        }
+        // Finder flags kept in the FinderInfo attribute: a folder with the bundle bit (a package without an extension), a file with
+        // the invisible bit (hidden without a dot and without the `hidden` flag)
+        try fm.createDirectory(at: root.appendingPathComponent("Bundled"), withIntermediateDirectories: false)
+        try Self.setFinderFlags(0x2000, at: root.appendingPathComponent("Bundled"))
+        try Data("i".utf8).write(to: root.appendingPathComponent("invisible.txt"))
+        try Self.setFinderFlags(0x4000, at: root.appendingPathComponent("invisible.txt"))
+        try fm.createSymbolicLink(at: root.appendingPathComponent("link-to-app"), withDestinationURL: root.appendingPathComponent("Foo.app"))
         return root
+    }
+
+    /// Write the 16-bit Finder flags (big-endian, at offset 8 of the 32-byte FinderInfo) of a file or folder.
+    private static func setFinderFlags(_ flags: UInt16, at url: URL) throws {
+        var info = [UInt8](repeating: 0, count: 32)
+        info[8] = UInt8(flags >> 8)
+        info[9] = UInt8(flags & 0xFF)
+        guard setxattr(url.path, "com.apple.FinderInfo", &info, info.count, 0, 0) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 
     @Test func bulkAndFileManagerAgreeOnEveryField() throws {
         let root = try makeFolder()
         defer { try? FileManager.default.removeItem(at: root) }
-        let viaBulk = try DirectoryLister.listSync(root).sorted { $0.name < $1.name }
-        let viaFileManager = try DirectoryLister.listWithFileManager(root).sorted { $0.name < $1.name }
+        // the bulk reader itself answered (`listSync` would quietly have used FileManager otherwise, and the test would compare
+        // FileManager with FileManager)
+        let raws = try #require(BulkListing.read(root.path))
+        expectSameEntries(DirectoryLister.entries(from: raws, in: root.fileNormalized), try DirectoryLister.listWithFileManager(root), in: root)
+    }
+
+    /// Any folder, named by `SE_TEST_LISTING_DIR` — a mounted exFAT / FAT / network volume, a folder of 100,000 files: both routes
+    /// must agree there too (or the bulk reader must say "not me" and leave the folder to FileManager). Prints how long each took.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SE_TEST_LISTING_DIR"] != nil))
+    func bulkAndFileManagerAgreeOnTheFolderTheEnvironmentNames() throws {
+        let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SE_TEST_LISTING_DIR"] ?? "/", isDirectory: true)
+        let clock = ContinuousClock()
+        var raws: [BulkListing.Raw]?
+        let readTime = clock.measure { raws = BulkListing.read(root.fileNormalized.path) }
+        var viaBulk: [FileEntry] = []
+        let buildTime = clock.measure { viaBulk = raws.map { DirectoryLister.entries(from: $0, in: root.fileNormalized) } ?? [] }
+        var viaFileManager: [FileEntry] = []
+        let fileManagerTime = try clock.measure { viaFileManager = try DirectoryLister.listWithFileManager(root) }
+        print("SE_TEST_LISTING_DIR \(root.path): bulk \(raws.map { "\($0.count) entries" } ?? "declined") read \(readTime) + entries \(buildTime); FileManager \(viaFileManager.count) entries \(fileManagerTime)")
+        if raws != nil { expectSameEntries(viaBulk, viaFileManager, in: root) }
+        #expect(try DirectoryLister.listSync(root).count == viaFileManager.count)
+    }
+
+    private func expectSameEntries(_ bulk: [FileEntry], _ fileManager: [FileEntry], in root: URL) {
+        let viaBulk = bulk.sorted { $0.name < $1.name }
+        let viaFileManager = fileManager.sorted { $0.name < $1.name }
         #expect(viaBulk.map(\.name) == viaFileManager.map(\.name))
         for (b, f) in zip(viaBulk, viaFileManager) {
             let label = b.name
@@ -53,7 +105,7 @@ struct BulkListingTests {
             #expect(b.kind == f.kind, "kind of \(label): \(b.kind) vs \(f.kind)")
             // (a package's icon comes from its path, never from a type, so the bulk reader does not look the type up)
             #expect(b.isPackage || b.contentTypeIdentifier == f.contentTypeIdentifier, "type of \(label): \(String(describing: b.contentTypeIdentifier)) vs \(String(describing: f.contentTypeIdentifier))")
-            for (x, y, what) in [(b.modified, f.modified, "modified"), (b.created, f.created, "created"), (b.dateAdded, f.dateAdded, "added")] {
+            for (x, y, what) in [(b.modified, f.modified, "modified"), (b.created, f.created, "created"), (b.dateAdded, f.dateAdded, "added"), (b.lastOpened, f.lastOpened, "last opened")] {
                 #expect(
                     (x == nil) == (y == nil) && abs((x ?? .distantPast).timeIntervalSince(y ?? .distantPast)) < 0.001,
                     "\(what) of \(label)")
@@ -80,6 +132,50 @@ struct BulkListingTests {
         let missing = URL(fileURLWithPath: "/private/tmp/se-does-not-exist-\(UUID().uuidString)")
         #expect(BulkListing.read(missing.path) == nil)
         #expect(throws: (any Error).self) { try DirectoryLister.listSync(missing) }
+    }
+
+    @Test func aFolderThatMayNotBeReadFallsBackToFileManagersError() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("se-core-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: root.appendingPathComponent("a.txt"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: root.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        #expect(BulkListing.read(root.path) == nil, "permission denied is not the bulk reader's to explain")
+        #expect(throws: (any Error).self) { try DirectoryLister.listSync(root) }
+    }
+
+    @Test func aFolderThatChangesWhileItIsReadNeverListsANameTwice() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("se-core-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for i in 0..<3000 { try Data().write(to: root.appendingPathComponent("steady-\(i).txt")) }
+        // files come and go while the folder is read, again and again
+        let churn = Task.detached {
+            var round = 0
+            while !Task.isCancelled {
+                for i in 0..<200 { try? Data().write(to: root.appendingPathComponent("churn-\(round)-\(i).tmp")) }
+                for i in 0..<200 { try? FileManager.default.removeItem(at: root.appendingPathComponent("churn-\(round)-\(i).tmp")) }
+                round += 1
+            }
+        }
+        defer { churn.cancel() }
+        for _ in 0..<40 {
+            let entries = try DirectoryLister.listSync(root)
+            #expect(Set(entries.map(\.url)).count == entries.count, "a URL listed twice")
+            #expect(entries.filter { $0.name.hasPrefix("steady-") }.count == 3000, "a file that was there all along is listed")
+        }
+        churn.cancel()
+        _ = await churn.value
+    }
+
+    @Test func repeatedNamesAreDroppedInOrder() {
+        func raw(_ name: String) -> BulkListing.Raw {
+            BulkListing.Raw(name: name, objectType: BulkListing.regular, created: nil, modified: nil, accessed: nil, added: nil, flags: 0, finderFlags: 0, size: 1)
+        }
+        #expect(BulkListing.withoutRepeats([raw("a"), raw("b"), raw("a"), raw("c"), raw("b")]).map(\.name) == ["a", "b", "c"])
     }
 
     @Test func oneAnswerPerExtensionNotPerFile() throws {

@@ -357,6 +357,12 @@ public actor SuperExplorerApp {
         return url
     }
 
+    /// What a driver command that took a picture on the way (a `drag` with `screenshotWhileDown`) said about it.
+    func noteScreenshot(_ answer: JSONValue) {
+        lastScreenshotMethod = answer["method"].string.flatMap(ScreenshotMethod.init(rawValue:))
+        lastScreenshotNote = answer["note"].string
+    }
+
     // MARK: waiting
 
     /// Poll the app's state until `predicate` holds (like Playwright's `expect.poll`). Throws a timeout carrying the last state.

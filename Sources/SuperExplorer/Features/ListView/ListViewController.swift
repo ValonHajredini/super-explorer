@@ -10,9 +10,9 @@ import SuperExplorerCore
 /// edit their own part:
 /// - this file: setup, model → table, table → model, the cells;
 /// - `ListViewController+Columns`: layout, header menu, fit to content, persistence;
-/// - `ListViewController+Handle`: the `ListViewHandle` API (scroll state, reveal, rename);
+/// - `ListViewController+Handle`: the `ListViewHandle` API (scroll state, reveal, row styles);
 /// - `ListTableView`: the table, the selection rectangle, the header.
-final class ListViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, FocusableContent {
+final class ListViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, FocusableContent {
     static let fillerID = NSUserInterfaceItemIdentifier("filler")
 
     let context: PaneContext
@@ -33,7 +33,6 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     var lastPushedURLs: [URL] = []
     var anchorRow: Int?
     var needsSelectionRestore = false
-    var renameSession: RenameSession?
     private var clipObserver: NSObjectProtocol?
     /// How the rows were last brought up to date — a refresh that touched a few files should be a diff, not a reload (e2e checks).
     private(set) var diffUpdates = 0
@@ -341,8 +340,13 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         }
         let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? TextCellView) ?? TextCellView()
         cell.identifier = column.identifier
-        cell.configure(text: Self.text(for: id, of: entry), alignment: id.isRightAligned ? .right : .left, style: style)
+        cell.configure(text: Self.text(for: id, of: entry, style: style), alignment: id.isRightAligned ? .right : .left, style: style)
         return cell
+    }
+
+    /// What a cell says: the row style's text for the column when a feature supplies one (T1's tags), else the entry's own.
+    static func text(for column: ListColumnID, of entry: FileEntry, style: ListRowStyle) -> String {
+        style.columnText[column] ?? text(for: column, of: entry)
     }
 
     static func text(for column: ListColumnID, of entry: FileEntry) -> String {
@@ -355,7 +359,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         case .added: return date(entry.dateAdded)
         case .kind: return entry.kind
         case .size: return Formatting.sizeText(for: entry)
-        case .tags: return ""  // the tags story fills this column
+        case .tags: return ""  // T1 fills this column through a row style (`ListRowStyle.columnText`)
         }
     }
 }

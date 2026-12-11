@@ -12,6 +12,13 @@ public enum EntryPipeline {
         /// The pane only changed what it shows of the same folder (hidden files off, a filter): drop what the folder has but the
         /// view now hides; a selected path the listing does not have (yet) stays — the next fresh listing decides about it.
         case hiddenOnly
+
+        /// The check that does the work of both (`goneAndHidden` drops everything `hiddenOnly` drops).
+        public func covering(_ other: PruneMode) -> PruneMode {
+            if self == .goneAndHidden || other == .goneAndHidden { return .goneAndHidden }
+            if self == .hiddenOnly || other == .hiddenOnly { return .hiddenOnly }
+            return .none
+        }
     }
 
     public struct Output: Sendable {

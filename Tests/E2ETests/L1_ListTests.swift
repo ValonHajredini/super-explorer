@@ -183,11 +183,12 @@ struct L1_ListTests {
             var els = try await app.elements()
             #expect(Self.headerTitles(els) == ["Name", "Date Modified", "Kind", "Size"])
 
-            // the menu lists every column, checks the shown ones, and the name cannot be switched off
+            // the menu is Finder's: the columns that can be hidden, in Finder's order (Size before Kind), the shown ones ticked —
+            // and no line for the name, which cannot be switched off
             var menu = try await app.state().feature("list")["headerMenu"].array
-            #expect(menu.map { $0["title"].string ?? "" } == ["Name", "Date Modified", "Date Created", "Date Last Opened", "Date Added", "Kind", "Size", "Tags"])
-            #expect(menu.map { $0["checked"].bool ?? false } == [true, true, false, false, false, true, true, false])
-            #expect(menu[0]["enabled"].bool == false && menu[2]["enabled"].bool == true)
+            #expect(menu.map { $0["title"].string ?? "" } == ["Date Modified", "Date Created", "Date Last Opened", "Date Added", "Size", "Kind", "Tags"])
+            #expect(menu.map { $0["checked"].bool ?? false } == [true, false, false, false, true, true, false])
+            #expect(menu.allSatisfy { $0["enabled"].bool == true })
 
             #expect(try await app.command("list.column.created"))
             els = try await app.waitForElementList("Date Created appears") { Self.headerTitles($0).contains("Date Created") }
@@ -195,7 +196,7 @@ struct L1_ListTests {
             let row = els.cells(ofRow: Self.entry(fx, "a.txt"))
             #expect(row.count == 5 && row[1].hasPrefix("Today"), "the row has a cell for the new column: \(row)")
             menu = try await app.state().feature("list")["headerMenu"].array
-            #expect(menu[2]["checked"].bool == true)
+            #expect(menu[1]["checked"].bool == true, "Date Created is ticked now")
 
             #expect(try await app.command("list.column.kind"))
             #expect(try await app.command("list.column.tags"))
@@ -436,9 +437,14 @@ struct L1_ListTests {
             let blankX = try #require(els.with(identifier: "column:size")).frame.maxX + 8  // right of the last column
             #expect(blankBelow < list.maxY - 30 && blankX < list.maxX)
 
-            // from below the rows, up to the middle of "b.txt": everything from b.txt down is touched
-            try await app.drag(from: .point(x: blankX, y: blankBelow), to: .point(x: blankX, y: try row("b.txt").midY))
+            // from below the rows, up and left to the middle of "b.txt": everything from b.txt down is touched — pictured while the
+            // button is still down, the rectangle on screen
+            let dateColumn = try #require(els.with(identifier: "column:date")).frame
+            try await app.drag(
+                from: .point(x: blankX, y: blankBelow), to: .point(x: dateColumn.minX + 30, y: try row("b.txt").midY),
+                screenshotWhileDown: "L1-selection-rectangle")
             try await app.waitUntil("b … f selected") { Set($0.pane.selectedNames) == ["b.txt", "c.txt", "d.txt", "e.txt", "f.txt"] }
+            #expect(await app.lastScreenshotMethod != nil, "the picture of the rectangle was taken")
 
             // a plain rectangle replaces the selection
             try await app.drag(from: .point(x: blankX, y: try row("A-folder").minY - 1), to: .point(x: blankX, y: try row("a.txt").midY))
@@ -504,7 +510,7 @@ struct L1_ListTests {
 
     // MARK: the seams other stories use
 
-    @Test("the list view's API: scroll state, rename in place, row styles")
+    @Test("the list view's seams: scroll state, rename in place through F1's seam, row styles (dimmed, a name accessory, a column's text)")
     func listViewAPI() async throws {
         var tree = Self.manyFiles(100)
         tree["notes.final.txt"] = "x"
@@ -522,29 +528,43 @@ struct L1_ListTests {
             try await app.waitUntil("back where it was") { $0.feature("list")["scroll"]["topEntry"].string == bottom["topEntry"].string }
             #expect(try await app.state().feature("list")["scroll"]["topOffset"].double == bottom["topOffset"].double)
 
-            // rename in place: the name is edited, Return hands the text to the caller
+            // rename in place — ONE seam, F1's (`RenameableContent`): Return edits the name in its row, the name selected up to the
+            // LAST dot, and the row is scrolled into view first (it is at the far end of the list from where we are)
             try await app.type("notes.final")
             try await app.waitUntil("notes.final.txt selected") { $0.pane.selectedNames == ["notes.final.txt"] }
-            try await app.command("list.debug.begin-rename")
-            try await app.waitUntil("editing") { $0.feature("list")["renaming"].bool == true }
+            try await app.key("home")
+            try await app.waitUntil("scrolled away from it") { ($0.feature("list")["visibleRange"]["last"].int ?? 999) < 99 }
+            #expect(try await app.key("return") == "router")
+            try await app.waitUntil("renaming notes.final.txt") { $0.feature("fileops")["rename"]["path"].string == fx.path("notes.final.txt") }
+            let rename = try await app.state().feature("fileops")["rename"]
+            #expect(rename["selectionStart"].int == 0 && rename["selectionLength"].int == "notes.final".count, "the name without its extension: \(rename)")
+            #expect(try await app.elements().with(identifier: "rename.field") != nil, "the row was scrolled into view and its name is the field")
             try await app.type("renamed")
             try await app.key("return")
-            try await app.waitUntil("committed") { $0.feature("list")["renameCommitted"].string != nil }
-            #expect(try await app.state().feature("list")["renameCommitted"].string == "renamed.txt", "typing replaced the name and kept the extension")
-            #expect(try await app.state().feature("list")["renaming"].bool == false)
-            #expect(try await app.state().pane.visibleNames.contains("notes.final.txt"), "the list itself renames nothing")
+            try await app.waitUntil("renamed.txt, selected") { $0.pane.visibleNames.contains("renamed.txt") && $0.pane.selectedNames == ["renamed.txt"] }
+            #expect(try await app.state().pane.visibleNames.contains("notes.final.txt") == false)
 
             // Esc cancels
-            try await app.command("list.debug.begin-rename")
-            try await app.waitUntil("editing again") { $0.feature("list")["renaming"].bool == true }
+            try await app.key("return")
+            try await app.waitUntil("editing again") { $0.feature("fileops")["rename"]["path"].string == fx.path("renamed.txt") }
             try await app.type("zzz")
             try await app.key("escape")
-            try await app.waitUntil("not editing") { $0.feature("list")["renaming"].bool == false }
-            #expect(try await app.state().feature("list")["renameCommitted"].string == nil, "Esc commits nothing")
+            try await app.waitUntil("not editing") { $0.feature("fileops")["rename"].isNull }
+            #expect(try await app.state().pane.visibleNames.contains("renamed.txt"), "Esc renames nothing")
 
-            // row styles: a hook can dim rows (cut items)
+            // row styles: a hook can dim rows (cut items)…
             try await app.command("list.debug.dim-selection")
-            try await app.waitUntil("the selected row is dimmed") { $0.feature("list")["dimmed"].strings == ["notes.final.txt"] }
+            try await app.waitUntil("the selected row is dimmed") { $0.feature("list")["dimmed"].strings == ["renamed.txt"] }
+            // …and decorate them — what T1 needs for tags: an image after the name and the text of the Tags column, applied in
+            // place (no reload) to a row that is already on screen
+            #expect(try await app.command("list.column.tags"))
+            _ = try await app.waitForElementList("the Tags column shows") { Self.headerTitles($0).contains("Tags") }
+            let reloads = try await app.state().feature("list")["updates"]["reloads"].int
+            try await app.command("list.debug.decorate-selection")
+            try await app.waitUntil("the selected row has its accessory") { $0.feature("list")["accessories"].strings == ["renamed.txt"] }
+            let cells = try await app.elements().cells(ofRow: Self.entry(fx, "renamed.txt"))
+            #expect(cells.last == "Debug tag", "the Tags cell says what the row style says: \(cells)")
+            #expect(try await app.state().feature("list")["updates"]["reloads"].int == reloads, "restyled in place, not reloaded")
         }
     }
 

@@ -13,7 +13,8 @@ final class ListViewFeature: Feature {
                 id: "list", order: 20, label: String(localized: "List"), symbol: "list.bullet",
                 factory: { ListViewController(context: $0) }))
 
-        // View ▸ as List (⌘2): the list is this feature's view, so its menu line is too (icons ⌘1 is V1's, columns ⌘3 V2's)
+        // View ▸ as List (⌘2): the list is this feature's view, so its menu line is too. One group for the view lines, in Finder's
+        // order: icons (10, 1) is V1's, list (10, 2) ours, columns (10, 3) V2's, gallery (10, 4) V3's
         app.commands.add(
             Command(
                 id: "view.as-list", title: "as List", keys: KeyChord("cmd+2"), menu: .view(10, order: 2), symbol: "list.bullet",

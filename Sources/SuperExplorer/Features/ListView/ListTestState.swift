@@ -5,7 +5,6 @@ import SuperExplorerCore
 /// debug commands that exercise the scroll-state seam (registered only under `SE_E2E`).
 enum ListTestState {
     private static var savedScroll: ListScrollState?
-    private static var lastRenameCommit: String?
 
     private static var active: ListViewController? {
         guard let model = AppServices.shared.windows.focused?.context.model else { return nil }
@@ -17,12 +16,14 @@ enum ListTestState {
         let table = list.table
         var tooltips: [String: String] = [:]
         var dimmed: [String] = []
+        var accessories: [String] = []
         table.enumerateAvailableRowViews { rowView, row in
             guard row < list.entries.count else { return }
             for cellIndex in 0..<rowView.numberOfColumns {
                 if let cell = rowView.view(atColumn: cellIndex) as? NameCellView {
                     if let tip = cell.nameToolTip { tooltips[list.entries[row].name] = tip }
                     if cell.alphaValue < 1 { dimmed.append(list.entries[row].name) }
+                    if cell.hasAccessory { accessories.append(list.entries[row].name) }
                 }
             }
         }
@@ -52,9 +53,8 @@ enum ListTestState {
             "headerMenu": list.headerMenu().items.map { ["title": $0.title, "checked": $0.state == .on, "enabled": $0.isEnabled] },
             "tooltips": tooltips,
             "scroll": ["topEntry": scroll.topEntry?.lastPathComponent ?? "", "topOffset": Double(scroll.topOffset), "offsetY": Double(scroll.offsetY)],
-            "renaming": list.renameSession != nil,
-            "renameCommitted": lastRenameCommit ?? NSNull(),
             "dimmed": dimmed.sorted(),
+            "accessories": accessories.sorted(),
             "updates": ["diffs": list.diffUpdates, "reloads": list.reloads],
             "perf": ["listMs": list.context.model.listingMilliseconds(list.context.paneID), "processMs": entries.lastProcessMilliseconds, "entries": entries.entries.count],
         ] as [String: Any]
@@ -90,19 +90,26 @@ enum ListTestState {
                 }))
         app.commands.add(
             Command(
-                id: "list.debug.begin-rename", title: "Debug: rename the selected entry in place",
-                run: { ctx in
-                    lastRenameCommit = nil
-                    if let entry = ctx.selection.first { ListViews.handle(for: ctx.paneID)?.beginRename(entry.url) { lastRenameCommit = $0 } }
-                }))
-        app.commands.add(
-            Command(
                 id: "list.debug.dim-selection", title: "Debug: dim the selected entries (a row-style hook)",
                 run: { ctx in
                     let urls = Set(ctx.selection.map(\.url))
                     ListViewHooks.shared.rowStyles.remove(id: "debug.dim")
                     ListViewHooks.shared.rowStyles.add(
                         ListRowStyleContribution(id: "debug.dim", style: { urls.contains($0.url) ? ListRowStyle(dimmed: true) : nil }))
+                    ListViewHooks.shared.invalidateRowStyles()
+                }))
+        // what T1 does with tags: an image after the name and the text of the Tags column, both from one row style
+        app.commands.add(
+            Command(
+                id: "list.debug.decorate-selection", title: "Debug: give the selected entries a name accessory and a Tags text (a row-style hook)",
+                run: { ctx in
+                    let urls = Set(ctx.selection.map(\.url))
+                    let dot = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
+                    ListViewHooks.shared.rowStyles.remove(id: "debug.decorate")
+                    ListViewHooks.shared.rowStyles.add(
+                        ListRowStyleContribution(
+                            id: "debug.decorate",
+                            style: { urls.contains($0.url) ? ListRowStyle(nameAccessory: dot, nameAccessoryLabel: "Debug tag", columnText: [.tags: "Debug tag"]) : nil }))
                     ListViewHooks.shared.invalidateRowStyles()
                 }))
         app.commands.add(

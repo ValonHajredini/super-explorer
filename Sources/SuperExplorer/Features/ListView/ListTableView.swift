@@ -94,6 +94,17 @@ final class ListTableView: NSTableView {
         let overlay = MarqueeView()
         var started = false
         var last = down
+        // The stock table selects a row when the button goes DOWN; waiting for the release to learn whether this is a drag would
+        // make a click on a date or size cell feel late. A plain press on a row that is not selected selects it now — the
+        // release replays the click on a row that is already selected, and a drag starts its rectangle on that very row.
+        // (⌘ / ⇧ presses and a press inside the selection wait for the release, as a stock table's do.)
+        if mode == .replace {
+            let pressed = row(at: origin)
+            if pressed >= 0, !base.contains(pressed) {
+                window?.makeFirstResponder(self)
+                selectRowIndexes([pressed], byExtendingSelection: false)
+            }
+        }
 
         func hits(at event: NSEvent) -> IndexSet {
             let point = convert(event.locationInWindow, from: nil)
@@ -150,15 +161,16 @@ final class ListTableView: NSTableView {
     }
 }
 
-/// The rectangle drawn while dragging: the accent colour, translucent, with a thin edge — it follows the user's accent colour
-/// and the appearance because it is drawn with dynamic system colours.
+/// The rectangle drawn while dragging: Finder's and the icon view's rubber band — a neutral translucent grey with a thin edge, not
+/// the accent colour (the rows it touches are already highlighted in it, and a rectangle of the same colour vanishes on them).
+/// The label colour is black in the light appearance and white in the dark one, so it reads on both and on selected rows.
 private final class MarqueeView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.selectedContentBackgroundColor.withAlphaComponent(0.18).setFill()
-        bounds.fill()
-        NSColor.selectedContentBackgroundColor.withAlphaComponent(0.65).setStroke()
+        NSColor.labelColor.withAlphaComponent(0.1).setFill()
+        bounds.fill(using: .sourceOver)
+        NSColor.labelColor.withAlphaComponent(0.4).setStroke()
         let edge = NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5))
         edge.lineWidth = 1
         edge.stroke()

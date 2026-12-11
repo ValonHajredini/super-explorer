@@ -74,7 +74,10 @@ public enum DirectoryLister {
         var kinds = KindResolver.Session()
         // the folder path is normalised and a child name has no slash, so "<folder>/<name>" is already in normal form
         let prefix = directory.path == "/" ? "" : directory.path
+        // LaunchServices decides "is this folder a package?" by the extension (or by the bundle bit, which the kernel already told us):
+        // one question per extension, and a budget so that 100,000 folders named `log.<number>` are not 100,000 questions
         var packageQuestions = 200
+        var packageByExtension: [String: Bool] = [:]
         var out: [FileEntry] = []
         out.reserveCapacity(raws.count)
         for raw in raws {
@@ -90,10 +93,17 @@ public enum DirectoryLister {
             }
             var isPackage = false
             if isDir {
-                isPackage = Packages.isPackageName(name)
-                if !isPackage, !isSymlink, packageQuestions > 0, name.utf8.contains(0x2E) {
-                    packageQuestions -= 1  // a folder LaunchServices calls a package although we do not list its extension
-                    isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false
+                isPackage = Packages.isPackageName(name) || (!isSymlink && raw.finderFlags & BulkListing.bundleFinderFlag != 0)
+                if !isPackage, !isSymlink, name.utf8.contains(0x2E) {
+                    // a folder LaunchServices calls a package although we do not list its extension
+                    let ext = Kinds.ext(of: name)
+                    if let known = packageByExtension[ext] {
+                        isPackage = known
+                    } else if packageQuestions > 0 {
+                        packageQuestions -= 1
+                        isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false
+                        packageByExtension[ext] = isPackage
+                    }
                 }
             }
             let isFolder = isDir && !isPackage
@@ -105,7 +115,8 @@ public enum DirectoryLister {
             } else if isFolder {
                 kind = "Folder"
                 contentType = isSymlink ? "public.symlink" : "public.folder"
-            } else if isSymlink {
+            } else if isSymlink || raw.finderFlags & BulkListing.aliasFinderFlag != 0 {
+                // a link or a Finder alias: its Kind is its own ("Alias"), whatever extension its name ends in
                 let asked = KindResolver.ask(url)
                 kind = asked?.kind ?? Kinds.kind(forName: name, isDirectory: false)
                 contentType = asked?.contentType

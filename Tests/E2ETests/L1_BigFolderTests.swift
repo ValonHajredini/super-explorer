@@ -104,6 +104,21 @@ struct L1_BigFolderTests {
             }
             print("L1 PERF sort by name: \(ms(clock.now - byName)) ms")
 
+            // --- two more sorts before the first of them is done (a double-click on the header): the rows must end in the order
+            // the header says. Z → A is worked out first and A → Z comes back "same rows as when I started" — which was true
+            // when it started and is not any more.
+            let twice = clock.now
+            try await app.command("list.sort.name")
+            try await app.command("list.sort.name")
+            try await app.waitUntil(timeout: 60, light: true, "ascending again") { $0.pane.sortKey == "name" && $0.pane.sortAscending }
+            var settled = false
+            while !settled {
+                // both results have long arrived after 1.5 s; from then on the first row has to be the A → Z one
+                let first = try await firstRow(app)
+                settled = ms(clock.now - twice) > 1_500 && first == beforeSort
+                if ms(clock.now - twice) > 15_000 { throw E2EError.timeout("rows in A → Z order after two quick sorts (first row: \(first ?? "-"))") }
+            }
+
             // --- click one row (drops the 100,300-row selection), then type to select a name near the end of the list
             try await app.click(identifier: try #require(try await firstRow(app)))
             try await app.waitUntil(light: true, "one row selected") { $0.pane.selectionCount == 1 }
