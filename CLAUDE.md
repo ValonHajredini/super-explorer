@@ -1708,6 +1708,39 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   Also: a "can't be shown" message for a damaged file. Under the picture the **image toolbar**: "800 × 600 · Fit" (the dimensions from the file's header,
   then the zoom) and the icon buttons Zoom to Fit (only while zoomed), Zoom Out, Zoom In, Rotate (a quarter turn of the VIEW, never the file; a new
   selection starts unrotated).
+- **PDFs** (P3: `Features/PreviewPDF`, rules in `SuperExplorerCore/PreviewPDF.swift` — `PDFPreview`, `PDFFindState`; score 20, like images): a PDFKit `PDFView`
+  (subclass `PreviewPDFView`) fitted to the pane, continuous scroll, transparent background (the pane's own material shows), above a **page bar**
+  ("Page 2 of 12", ▲ ▼ previous / next page, Fit while zoomed, − +) and a **find bar** ("Find in PDF" `NSSearchField`, "3 of 12", ▲ ▼).
+  - **Thumbnails.** `PDFThumbnailView` in a 60 pt column LEFT of the page (the design's strip). macOS has no horizontal `PDFThumbnailView` (a wide short one lays
+    out one centred column; `layoutMode` is iOS-only), and PDFKit draws each page 28 pt smaller than `thumbnailSize` (so `thumbnailSize` is 60 × 76 for ~32 pt pages),
+    so the strip is **vertical only**, steps aside when the renderer is under 250 pt wide (the narrowest pane, 208 pt, with a 12 pt hysteresis: `PDFPreview.showsThumbnails`)
+    and View ▸ Show / Hide Page Thumbnails (`preview.pdf.toggle-thumbnails`) overrides it; the choice is kept in settings namespace `preview-pdf` = `{thumbnails: Bool?}`.
+    The strip never changes the pane's width, it takes room from the page. Its inner scroll view is forced to overlay scrollers (a legacy one eats a third of 60 pt).
+    PDFKit makes thumbnails lazily (a 2,000-page file has a handful of images).
+  - **Which page is "Page N"**: `PDFPreview.currentPage` (Hap's rule: stay on the page while it is fully in view, else the page with most area in view). A page the app itself
+    scrolled to (Next / Previous Page, Page Up / Down, a Find match) is **pinned** until the user moves the view (`Pin`: the clip view's origin at the end of `go(to:)`), because
+    in a short pane two pages are in view at once and the rule alone would keep naming the first. Page Up / Page Down (plain, with the PDF focused) = previous / next page, never
+    a screenful; arrows scroll as PDFKit does.
+  - **Find** runs on PDFKit's own thread (`PDFDocument.beginFindString`, `PDFFinder`), case-insensitive, matches arrive one at a time ("1 of 3+" while it runs), capped at
+    2,000 ("1 of 2000+", the search is cancelled). Highlights are handed over in 60 ms batches, the current match is orange and scrolled to (`go(to: rect, on: page)` with a little
+    of what is above it). The field is debounced 200 ms; Return / ⇧Return = next / previous; Esc clears; a new file or a rewritten one cancels and re-runs the search.
+    Commands: `preview.pdf.find` (⌥⌘F, Edit ▸ Find in PDF), `preview.pdf.find-next` / `-previous` (⌘G / ⇧⌘G, only with matches), `preview.pdf.next-page` / `previous-page` (View).
+  - **Zoom**: Fit (the default, `autoScales`), ⌘+ ⌘− ⌘9 ⌘0 through `PreviewZoomable` with the image preview's steps (`ImageZoom.stepZoom`), pinch (PDFView's own), range 5 – 800 %.
+  - **Locked PDF**: a lock, "This PDF is locked", a secure field and Unlock; a wrong one says "That password isn't right."; the field is emptied at once and the password is passed to
+    `PDFDocument.unlock(withPassword:)` and nowhere else (never stored, logged or put in test state). Selecting another file and coming back asks again.
+  - **Security: a PDF is shown, never followed.** PDFKit has no JavaScript. Links, jumps and named actions do nothing: `PreviewPDFView` answers a press over an action annotation
+    itself (`hitTest` / `mouseDown`, counted in `blockedActions`), `perform(_ action:)` is a no-op, and the `PDFViewDelegate` refuses link, print, find, go-to and remote-go-to requests.
+    The driver cannot see PDFKit's own `NSWorkspace` calls, so the e2e proves the refusal through `blockedActions` (removing every layer makes it fail).
+  - **Loading** (`PDFLoading.open`, `@concurrent`): a file up to 48 MB (`PDFPreview.inMemoryLimit`) is read into `Data` first, so a PDF rewritten in place can never pull the
+    pages from under the viewer (a mapped file that shrinks is a bus error); a bigger one is opened by URL and read lazily by PDFKit. Empty / unreadable / not a PDF →
+    "This PDF can't be shown. It may be damaged or in a format the preview doesn't support." `update(entry:)` reloads when the file changed, keeping page, zoom and search.
+    The "Pages" row of the info card comes from `PDFPageCounts` (filled when a document opens; no row until then).
+  - **Test state** `rendererState`: `state` (`loading/loaded/locked/failed`), `pageCount`, `page`, `pageLabel`, `thumbnails` (frame, `hidden`, `choice`), `pages`, `fit`, `zoomPercent`,
+    `zoomLabel`, `find` (`query`, `state` idle/searching/done, `count`, `current`, `currentPage`, `label`, `capped`, `highlighted`), `blockedActions`, `locked`, `lockError`, `message`,
+    `keyboardInPDF`, `openMilliseconds`, `pane`. The AppKit controls' accessibility identifiers (`preview.pdf.*`) do not reach the driver (an `NSButton`'s proxy answers none): find
+    them by label (`Next Page`, `Previous Page`, `Zoom Out`, `Zoom In`, `Zoom to Fit`, `Next Match`, `Previous Match`, `Unlock`) and by role (`AXTextField` below the toolbar).
+    **The driver walks at most 4,000 elements**, depth-first, and PDFKit exposes every page's text: in a PDF of a few hundred pages the footer (find field, buttons) is past the limit —
+    drive Find through the menu (`Edit ▸ Find in PDF`) there.
 - **Open Full Size** (the corner icon) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing
   is selected) goes to the system's Quick Look panel and a second press closes it. **Open With** is the right-click menu's list (C1's `OpenWithService` /
   `OpenWithApps`: the default first and marked, the others, "Other…" — `PreviewOpenWith`), opened through `services.opener` (recorded under e2e:
