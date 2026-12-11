@@ -646,10 +646,10 @@ struct F1_FileOpsTests {
 
             // the right-click menu (the real one is modal under test: the app reports what it would hold)
             var menu = try await Self.fileops(app)["contextMenu"].strings
-            #expect(menu == ["Rename", "Duplicate", "-", "Copy “notes.md”", "Cut “notes.md”", "-", "Move to Trash"], "\(menu)")
+            #expect(menu == ["Rename", "Duplicate", "Quick Look “notes.md”", "-", "Copy “notes.md”", "Cut “notes.md”", "-", "Move to Trash"], "\(menu)")
             try await Self.select(app, fx, ["notes.md", "data.csv"])
             menu = try await Self.fileops(app)["contextMenu"].strings
-            #expect(menu == ["Duplicate", "-", "Copy 2 Items", "Cut 2 Items", "-", "Move to Trash"], "\(menu)")
+            #expect(menu == ["Duplicate", "Quick Look 2 Items", "-", "Copy 2 Items", "Cut 2 Items", "-", "Move to Trash"], "\(menu)")
             // the background: new things and Paste
             try await app.click(x: 400, y: 560)  // below the rows
             try await app.waitUntil("nothing selected") { $0.pane.selection.isEmpty }
