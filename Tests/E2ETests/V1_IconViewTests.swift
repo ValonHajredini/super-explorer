@@ -38,6 +38,7 @@ struct TileInfo {
     var name: String { json["name"].string ?? "" }
     var path: String { json["path"].string ?? "" }
     var info: String { json["info"].string ?? "" }
+    var badge: String { json["badge"].string ?? "" }
     var hasThumbnail: Bool { json["hasThumbnail"].bool ?? false }
     var thumbnailAspect: Double { json["thumbnailAspect"].double ?? 0 }
     var iconWidth: Double { json["iconWidth"].double ?? 0 }
@@ -129,15 +130,31 @@ struct IconViewTests {
             #expect(try await app.state().pane.visibleNames == Self.visible)
 
             // names under icons; item counts under folders (hidden files never counted), a singular for one
-            try await app.waitForGrid("the folders' counts arrive") { $0["tiles"].array.filter { !($0["info"].string ?? "").isEmpty }.count == 5 }
+            try await app.waitForGrid("the folders' counts arrive") { $0["tiles"].array.filter { ($0["info"].string ?? "").contains("item") }.count == 5 }
             let tiles = try await app.tiles()
             #expect(tiles["Desktop"]?.info == "18 items")
             #expect(tiles["Documents"]?.info == "12 items")
             #expect(tiles["Public"]?.info == "1 item", ".DS_Store does not count")
             #expect(tiles["Empty"]?.info == "0 items")
             #expect(tiles["Pictures"]?.info == "1 item")
-            #expect(tiles["wide.png"]?.info == "", "files have no second line")
             #expect(els.with(identifier: Self.entry(fx, "Desktop"))?.value == "18 items", "VoiceOver reads the count with the name")
+
+            // GridView artboard: a file says its size under its name and wears its kind badge; a picture is its own badge
+            #expect(tiles["notes.md"]?.info == "19 bytes", "the size, as Finder writes it: \(tiles["notes.md"]?.info ?? "")")
+            #expect(tiles["budget.csv"]?.info == "12 bytes")
+            #expect((tiles["wide.png"]?.info ?? "").hasSuffix("KB") || (tiles["wide.png"]?.info ?? "").hasSuffix("bytes"))
+            #expect(tiles["notes.md"]?.badge == "MD")
+            #expect(tiles["budget.csv"]?.badge == "CSV")
+            #expect(tiles["mystery.xyz123"]?.badge == "XYZ1", "at most four letters")
+            #expect(tiles["wide.png"]?.badge == "" && tiles["Desktop"]?.badge == "", "no badge on a picture or a folder")
+            #expect(els.with(identifier: Self.entry(fx, "notes.md"))?.value == "MD, 19 bytes", "VoiceOver reads the kind and the size")
+
+            // the header line: what the folder holds, the sort pull-down, the section's title
+            #expect(els.text(identifier: "icon-grid.summary") == "5 folders · 6 files")
+            #expect(els.text(identifier: "icon-grid.section-title") == "Folders and files")
+            let sortButton = try #require(els.with(identifier: "icon-grid.sort"))
+            #expect(["AXMenuButton", "AXPopUpButton"].contains(sortButton.role) && sortButton.enabled, "a stock pull-down: \(sortButton)")
+            #expect(try await app.grid()["sortTitle"].string == "Sort: Name")
 
             // the long name wraps to two lines and the rest is cut in the middle, as Finder does
             let long = try #require(tiles.values.first { $0.name.hasPrefix("a-name-that") })
@@ -290,10 +307,16 @@ struct IconViewTests {
             try await app.key("cmd+a")
             try await app.waitUntil("everything") { $0.pane.selectedNames.count == 31 }
 
-            // Return and ⌘↓ open, as in the list: a file goes to its app, a folder is entered
+            // Return renames in place and ⌘O / ⌘↓ open, as in Finder and in the list (F1)
             try await app.click(identifier: Self.entry(fx, "item-05.txt"))
             try await app.key("return")
-            try await app.waitUntil("the file was opened") { $0.opened == [fx.path("item-05.txt")] }
+            try await app.waitUntil("the tile's name is being edited") { $0.feature("fileops")["rename"]["path"].string == fx.path("item-05.txt") }
+            try await app.type("renamed")
+            try await app.key("return")
+            try await app.waitUntil("renamed, still selected") { $0.pane.selectedNames == ["renamed.txt"] && $0.feature("fileops")["rename"].isNull }
+            try await app.waitForGrid("the tile shows the new name") { $0["tiles"].array.contains { $0["name"].string == "renamed.txt" } }
+            try await app.key("cmd+o")
+            try await app.waitUntil("the file was opened") { $0.opened == [fx.path("renamed.txt")] }
             try await app.click(identifier: Self.entry(fx, "Folder"))
             try await app.key("cmd+down")
             try await app.waitUntil("⌘↓ entered the folder") { $0.pane.path == fx.path("Folder") }
@@ -303,6 +326,86 @@ struct IconViewTests {
             try await app.waitUntil("back, with Folder selected") { $0.pane.path == fx.path && $0.pane.selectedNames == ["Folder"] }
             try await app.waitForGrid("Folder is highlighted in the grid") { grid in grid["entries"].int == 31 }
             #expect(try await app.element(identifier: Self.entry(fx, "Folder"))?.selected == true)
+        }
+    }
+
+    @Test("the header's sort pull-down sorts the grid — and the list agrees, because it is the pane's sort")
+    func theSortPullDownSortsThePane() async throws {
+        let fx = try Fixture.make(["Zeta": .folder, "Alpha": .folder, "b.txt": "bb", "a.pdf": "aaaa", "c.md": "c"])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.showIcons(app, expecting: 5)
+            #expect(try await app.state().pane.visibleNames == ["a.pdf", "Alpha", "b.txt", "c.md", "Zeta"], "by name, folders mixed in")
+            #expect(try await app.elements().text(identifier: "icon-grid.summary") == "2 folders · 3 files")
+
+            // the pull-down's items are commands (a pull-down's menu is modal, so the test runs what the items run)
+            #expect(try await app.command("icon-view.sort.kind"))
+            try await app.waitUntil("sorted by kind") { $0.pane.json["sort"]["key"].string == "kind" }
+            try await app.waitForGrid("the pull-down says so") { $0["sortTitle"].string == "Sort: Kind, then name" }
+            let byKind = try await app.state().pane.visibleNames
+            #expect(byKind.firstIndex(of: "Alpha")! + 1 == byKind.firstIndex(of: "Zeta")!, "the folders sit together, by name: \(byKind)")
+            // the tiles are in that order on screen, row by row
+            try await app.waitForGrid("the tiles are in that order") { $0["tiles"].array.map { $0["name"].string ?? "" } == byKind }
+            let sortElement = try #require(try await app.element(identifier: "icon-grid.sort"))
+            #expect("\(sortElement.label) \(sortElement.value) \(sortElement.text)".contains("Kind, then name"), "the pull-down's title is readable: \(sortElement)")
+
+            #expect(try await app.command("icon-view.sort.size"))
+            #expect(try await app.command("icon-view.sort.descending"))
+            try await app.waitForGrid("size, descending") { $0["sortTitle"].string == "Sort: Size (descending)" }
+            let bySize = try await app.state().pane.visibleNames.filter { $0.contains(".") }
+            #expect(bySize == ["a.pdf", "b.txt", "c.md"], "largest first: \(bySize)")
+
+            // the list shows the same order: one sort per pane
+            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.waitUntil("list") { $0.pane.viewMode == "list" }
+            #expect(try await app.state().pane.visibleNames.filter { $0.contains(".") } == ["a.pdf", "b.txt", "c.md"])
+            #expect(try await app.command("icon-view.sort.name") == false, "the grid's sort commands belong to the icon view")
+        }
+    }
+
+    @Test("⌘X fades the cut tiles until they are pasted, as in the list")
+    func cutTilesAreFaded() async throws {
+        let fx = try Fixture.make(["Alpha": .folder, "a.txt": "a", "b.txt": "b"])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.showIcons(app, expecting: 3)
+            try await app.click(identifier: Self.entry(fx, "a.txt"))
+            try await app.waitUntil("a.txt selected") { $0.pane.selectedNames == ["a.txt"] }
+            try await app.key("cmd+x")
+            try await app.waitForGrid("a.txt is faded, the others are not") { grid in
+                let dimmed = grid["tiles"].array.filter { $0["dimmed"].bool == true }.map { $0["name"].string ?? "" }
+                return dimmed == ["a.txt"]
+            }
+            // pasting it into Alpha moves it: the tile leaves this folder
+            try await app.doubleClick(identifier: Self.entry(fx, "Alpha"))
+            try await app.waitUntil("in Alpha") { $0.pane.path == fx.path("Alpha") }
+            try await app.key("cmd+v")
+            try await app.waitForGrid("a.txt arrived, not faded") { grid in
+                grid["tiles"].array.contains { $0["name"].string == "a.txt" && $0["dimmed"].bool == false }
+            }
+        }
+    }
+
+    @Test("a folder's custom icon shows as soon as it is set, and goes when it is removed")
+    func aCustomFolderIconIsFollowed() async throws {
+        let fx = try Fixture.make(Self.gridTree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.showIcons(app, expecting: Self.visible.count)
+            try await app.waitForGrid("counts") { $0["tiles"].array.filter { ($0["info"].string ?? "").contains("item") }.count == 5 }
+            try await Task.sleep(for: .milliseconds(900))  // the child-folder stream is live
+            let before = try await app.grid()["iconBakes"].int ?? 0
+            // what Finder's Get Info does when a picture is pasted on a folder's icon: an "Icon\r" file inside it
+            var iconFile = URL(fileURLWithPath: fx.path("Desktop") + "/Icon\r")
+            FileManager.default.createFile(atPath: iconFile.path, contents: Data())
+            var hidden = URLResourceValues()
+            hidden.isHidden = true
+            try iconFile.setResourceValues(hidden)
+            try await app.waitForGrid("the folder's icon was read again") { ($0["iconBakes"].int ?? 0) > before }
+            try await app.waitForGrid("the invisible icon file does not count") { $0["tiles"].array.contains { $0["name"].string == "Desktop" && $0["info"].string == "18 items" } }
+            let after = try await app.grid()["iconBakes"].int ?? 0
+            #expect(after - before <= 2, "only the folder that changed is drawn again (once per change): \(after - before)")
+            #expect(after > before)
         }
     }
 
@@ -518,6 +621,10 @@ struct IconViewTests {
             #expect((bench["maxIntervalMs"].double ?? 0) < 400, "no single hitch over 0.4 s: \(bench)")
             // never more than 8 requests at once, and not one request per tile EVER shown more than once
             #expect((thumbs["peakInFlight"].int ?? 99) <= 8)
+            // 5,000 pictures went past: the thumbnail cache has a cost limit, so the app's memory does not grow with the folder
+            let memory = thumbs["residentMB"].double ?? 9999
+            print("V1-BENCH memory after the scroll: \(Int(memory)) MB (thumbnail cache limit \(thumbs["cacheLimitMB"]) MB)")
+            #expect(memory < 500, "memory stays bounded after scrolling through 5,000 images: \(memory) MB")
             #expect((thumbs["requests"].int ?? 99999) <= 5000 + 100, "each tile asked at most about once: \(thumbs)")
 
             // at the very end the last row is fully above the status bar (the grid's bottom inset is the bar's height)

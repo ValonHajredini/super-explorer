@@ -250,7 +250,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `go.applications` ⇧⌘A, `view.toggle-hidden` ⇧⌘. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` (icon view only). (`state.app.commands` lists every registered id).
+(File ▸ Eject). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). (`state.app.commands` lists every registered id).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -494,6 +494,8 @@ tile.image = t?.image ?? icon                                                  /
   of sizes, not one per pixel; `cached(for:size:)` answers the exact bucket or the nearest other one (`isExact == false`) so a slider drag
   never blanks the grid. `isKnownWithout(_:size:)` remembers "Quick Look has nothing" (no second request for a `.xyz123` file).
 - **Cache: memory only** (`NSCache`, 192 MB of decoded pixels, key = path + mtime + size + bucket, so an edited file gets a new thumbnail).
+  The limit is a cost limit, so memory does not grow with the folder — measured: after scrolling through 5,000 PNGs at 64 pt the app's
+  footprint is ~260 MB (debug build; `state.features.thumbnails.residentMB`, asserted < 500 MB by `fiveThousandImagesScrollSmoothly`).
   **No private disk cache — measured:** Quick Look's own cache is on disk and survives restarts. 400 PNGs (640 × 400), 64 pt, one request
   at a time: cold 14.9 ms/file, warm (same run) and warm in a **new process** 2.0 ms/file; 8 at a time 0.4 ms/file. Twelve 12-megapixel
   JPEGs at 96 pt: cold 18 ms/file serial, 5.5 ms/file with 8 at a time, warm 1.3 ms/file. A private disk cache would decode a PNG/JPEG per
@@ -503,7 +505,10 @@ tile.image = t?.image ?? icon                                                  /
 - **File icons (`BakedIcons`, `Features/IconView`).** `NSWorkspace` icons are lazy `NSISIconImageRep`s: every `NSImageView` that receives one goes
   through IconServices again (a placeholder, a locale lookup, a render) — **half of the main thread's time while a big folder scrolled**
   (profiled with `sample`). `BakedIcons.shared.icon(for:points:scale:)` renders each icon once into a `CGImage`-backed `NSImage`. A view that
-  puts many file icons on screen should use it (or its idea) rather than `IconProvider.icon` directly.
+  puts many file icons on screen should use it (or its idea) rather than `IconProvider.icon` directly. **A folder's or package's own
+  icon can change** (a custom icon pasted in Get Info is an `Icon\r` file inside it; an app is updated): the baked icon's key carries the
+  item's modification time, and the icon view's `ChildFolderWatcher` calls `BakedIcons.shared.invalidate(path:)` for a child folder
+  something happened in, then redraws that tile — so the new icon shows without a relaunch (`iconBakes` in the icon view's test state).
 
 ### Icon view (V1, `Features/IconView`)
 
@@ -516,11 +521,29 @@ costs a `stat`; `ChildFolderWatcher` is one FSEvents stream on the shown folder 
 Selection looks like Finder's: a grey rounded square behind the icon and an accent-coloured pill behind the name (system colours only;
 grey while the window is inactive).
 
+- **The header and the tiles follow the GridView artboard** (every feature of the design ships; the style is macOS'):
+  - *Header* — the top of the grid's section header (`IconSectionHeaderView`, a flow-layout supplementary view, so it scrolls with the tiles
+    and under the toolbar like them): **"4 folders · 5 files"** in secondary text (`GridSummary`, Core: a folder of apps says "53 apps",
+    nothing while the folder loads or cannot be read) and the **sort pull-down** "Sort: Kind, then name" — a small stock `NSPopUpButton`
+    (`pullsDown`) listing Name / Kind / Date Modified / Size and Ascending / Descending, the current ones ticked (`GridSort`, Core). Its items
+    run the commands `icon-view.sort.<name|kind|dateModified|size>` and `icon-view.sort.ascending|descending` (no menu line, no key, icon
+    view only), which set **the pane's sort** — the list shows the same order. Under it the section's title, **"Folders and files"**.
+  - *Seams for G1 (groups)* — `IconViewSeams.groupCount = { pane in … }` puts "3 groups · " in front of the line;
+    `IconViewSeams.headerAccessories.append { ctx in <one stock control> }` adds a control after the sort pull-down ("Groups first");
+    a "Groups" section is one more section of the collection view with the same header view and its own title.
+  - *Tiles* — under the name, in secondary text: a folder's "12 items", a **file's size** ("184 KB", the system's formatter), a package's
+    kind ("Application"). A file wears its **kind badge** — the extension in capitals, at most four letters ("PDF", "MD", "XLSX", "SH"),
+    white on a small rounded rectangle in a system colour (`KindBadge`, Core: PDF red, sheets green, code and office documents blue,
+    archives purple, audio teal, the rest grey) at the bottom right of its picture. No badge on a folder, a package, a name without an
+    extension, a photo or a video (the picture is the content), nor on icons under 48 pt. VoiceOver reads a file as name + "PDF, 184 KB".
+  - *Rename and cut are F1's seams* — the controller is `RenameableContent` (Return / File ▸ Rename / a new folder edit the tile's name
+    label through `InlineRename`, a reload under it is survived with `suspend` / `resume`), the grid is `EntryNameHitTesting` (the slow
+    click on a name), and a cut tile is drawn at `ClipboardState.cutAlpha` until it is pasted.
 - **Selection:** click, ⌘-click (toggle), ⇧-click (the range from the anchor — `IconCollectionView` does it itself, the collection view only adds the one
   tile), ⌘A, arrows in two dimensions (native; ⇧ + arrow extends in reading order, `GridSelection` in Core), the **rubber band** from empty
   space (native; ⌘ adds), a plain click inside a multi-selection collapses it on mouse-up (also ours — the collection view does not).
   The controller pushes the selection into the model and follows the model back (Up, ⌘A…); the anchor/focus of ⇧ are view-local.
-  Return / ⌘↓ / double-click open through `file.open`, as in the list.
+  ⌘O / ⌘↓ / double-click open through `file.open`, as in the list (Return renames since F1).
 - **Icon size:** the slider at the right of the status bar (a `statusItems` contribution, `status.icon-size`, only while the active pane shows icons;
   32–256 pt, default 64 like Finder) + View ▸ Make Icons Bigger / Smaller (±16). One value for the whole app, remembered in settings namespace
   `icon-view` (`IconViewPreferences`; written 250 ms after the last change).
@@ -528,9 +551,11 @@ grey while the window is inactive).
   go first; `FolderViewMemory` in Core). It works for **every** registered view (list, columns…) and needs no edit anywhere: one invisible
   `overlays` contribution per window watches the panes. Arriving in a folder shows its remembered view; choosing another view while in a
   folder remembers it for that folder. A folder nobody chose a view for keeps the view the pane already has.
-- **Test hooks:** `state.features["icon-view"]` = `iconSize`, `columns`, `entries`, `visibleTiles`, `tilesWithThumbnail`, `scrollY`, `bench`, and
-  `tiles[]` (name, path, `info` = the count text, `label` = the name as shown, `labelLines`, `hasThumbnail`, `thumbnailAspect`, `thumbnailPixels`, frame).
-  Each tile is ONE accessibility element: role `AXCell`, identifier `entry:<path>`, label = name, value = "18 items", `selected` = its selection. The
+- **Test hooks:** `state.features["icon-view"]` = `iconSize`, `columns`, `entries`, `visibleTiles`, `tilesWithThumbnail`, `scrollY`, `bench`,
+  `summary`, `sortTitle`, `sectionTitle`, `iconBakes`, and `tiles[]` (name, path, `info` = the count / size text, `badge`, `dimmed`, `label` = the name as shown, `labelLines`, `hasThumbnail`, `thumbnailAspect`, `thumbnailPixels`, frame).
+  Each tile is ONE accessibility element: role `AXCell`, identifier `entry:<path>`, label = name, value = "18 items" / "PDF, 184 KB", `selected` = its selection.
+  The header's elements are `icon-grid.summary`, `icon-grid.sort` (an `AXMenuButton` whose label is its title — its menu is modal, so a test runs the
+  `icon-view.sort.*` commands) and `icon-grid.section-title`. The
   list's own `identifier` is `icon-grid` (E2EKit's launch waits for `list` **or** `icon-grid` — a folder may open in icons straight away).
   e2e-only commands: `icon-view.bench-scroll` (a scripted top-to-bottom scroll on the display link, falling back to a 60 Hz timer when the
   display is asleep, recording frame intervals into `bench`), `icon-view.scroll-to-end` / `icon-view.scroll-to-start`. Never ask the app for `state`

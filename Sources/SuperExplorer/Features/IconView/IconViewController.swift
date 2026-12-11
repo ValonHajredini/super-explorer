@@ -37,7 +37,13 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private var anchorURL: URL?
     private var focusURL: URL?
     private let observers = ObserverBag()
+    private let cutObservers = ObserverBag()
     private var bench: ScrollBench?
+    /// The grid's header as the collection view currently shows it (it makes a new one when it reloads).
+    private weak var header: IconSectionHeaderView?
+    private var summary: String?
+    private var sectionTitle: String?
+    private var sort = SortSpec.default
 
     var focusTarget: NSView { collectionView }
 
@@ -65,6 +71,11 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         collectionView.allowsEmptySelection = true
         collectionView.backgroundColors = [.controlBackgroundColor]
         collectionView.register(IconItem.self, forItemWithIdentifier: IconItem.identifier)
+        collectionView.register(
+            IconSectionHeaderView.self, forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
+            withIdentifier: IconSectionHeaderView.identifier)
+        flow.headerReferenceSize = NSSize(width: 0, height: IconSectionHeaderView.height)
+        collectionView.headerParts = { [weak self] in self?.header?.accessibilityParts ?? [] }
         collectionView.setAccessibilityIdentifier("icon-grid")
         collectionView.setAccessibilityLabel(String(localized: "Files"))
         collectionView.menuProvider = { [weak self] hit in self?.contextMenu(hit) }
@@ -107,6 +118,13 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     override func viewDidLoad() {
         super.viewDidLoad()
         loop = ObservationLoop { [weak self] in self?.applyModel() }
+        cutObservers.add(
+            NotificationCenter.default.addObserver(forName: ClipboardState.cutMarksDidChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    for case let item as IconItem in self.collectionView.visibleItems() { item.refreshCut() }
+                }
+            })
     }
 
     override func viewDidAppear() {
@@ -158,9 +176,24 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         if newEntries != entries {
             entries = newEntries
             indexByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
+            let renaming = isRenamingHere ? InlineRename.suspend() : nil  // a rename in progress survives the reload (F1)
             collectionView.reloadData()
+            if let renaming {
+                collectionView.layoutSubtreeIfNeeded()
+                InlineRename.resume(renaming, on: nameField(for: renaming.url))
+            }
             reloaded = true
         }
+
+        // the header: "4 folders · 5 files", the sort pull-down, the section's title
+        sort = pane.sort
+        switch loadState {
+        case .failed: summary = nil
+        case .loading where newEntries.isEmpty: summary = nil
+        default: summary = GridSummary.text(entries: entries, groups: IconViewSeams.groupCount?(pane) ?? 0)
+        }
+        sectionTitle = entries.isEmpty ? nil : String(localized: "Folders and files")
+        if let header { fill(header) }
 
         // the items the model selects → the grid (scrolling the first one into view when the model, not the user, moved it)
         let wanted = Set(selection.compactMap { indexByURL[$0] }.map { IndexPath(item: $0, section: 0) })
@@ -206,10 +239,41 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     }
 
     private func recount(names: Set<String>?) {
+        // something happened directly inside these folders: a custom icon may have been set or removed (an `Icon\r` file in it)
+        for name in names ?? [] { BakedIcons.shared.invalidate(path: (watchedFolder ?? context.pane.path).appendingPathComponent(name).path) }
         for case let item as IconItem in collectionView.visibleItems() {
-            guard let entry = item.entry, entry.isDirectory else { continue }
-            if names == nil || names?.contains(entry.name) == true { item.loadCount() }
+            guard let entry = item.entry, entry.isDirectoryOnDisk else { continue }
+            guard names == nil || names?.contains(entry.name) == true else { continue }
+            if names != nil { item.refreshIcon() }
+            if entry.isDirectory { item.loadCount() }
         }
+    }
+
+    // MARK: the header
+
+    private func fill(_ header: IconSectionHeaderView) {
+        header.bar.show(summary: summary)
+        header.bar.show(sort: sort)
+        header.show(title: sectionTitle)
+        header.bar.onCommand = { [weak self] id in
+            guard let self else { return }
+            CommandDispatcher.shared.run(commandID: id, in: self.context.window.commandContext(paneID: self.context.paneID))
+        }
+        if !header.accessoriesAdded {
+            header.accessoriesAdded = true
+            for make in IconViewSeams.headerAccessories { header.bar.addAccessory(make(context)) }
+        }
+    }
+
+    func collectionView(
+        _ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind, at indexPath: IndexPath
+    ) -> NSView {
+        let view = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: IconSectionHeaderView.identifier, for: indexPath)
+        if let made = view as? IconSectionHeaderView {
+            header = made
+            fill(made)
+        }
+        return view
     }
 
     // MARK: grid → model
@@ -260,6 +324,33 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         selectRange(to: GridSelection.move(focus, direction, count: entries.count, columns: columns))
     }
 
+    // MARK: rename in place (F1's seam)
+
+    /// Is the name being edited one of this grid's? (`InlineRename` has one session for the whole app.)
+    private var isRenamingHere: Bool {
+        guard InlineRename.current != nil, let editor = view.window?.firstResponder as? NSView else { return false }
+        return editor.isDescendant(of: collectionView)
+    }
+
+    /// The label that shows `url`'s name, if its tile is on screen.
+    private func nameField(for url: URL) -> NSTextField? {
+        guard let index = indexByURL[url.fileNormalized] else { return nil }
+        return (collectionView.item(at: IndexPath(item: index, section: 0)) as? IconItem)?.tile.nameLabel
+    }
+
+    private func beginRename(_ url: URL, attemptsLeft: Int) {
+        guard let index = indexByURL[url.fileNormalized] else {
+            // the item was only just created and the listing is still catching up
+            guard attemptsLeft > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
+            return
+        }
+        collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
+        collectionView.layoutSubtreeIfNeeded()
+        guard let field = nameField(for: url) else { return }
+        InlineRename.begin(field: field, entry: entries[index], restoreFocus: collectionView, context: context)
+    }
+
     private func openSelection() {
         pushSelection()
         CommandDispatcher.shared.run(commandID: "file.open", in: context.window.commandContext(paneID: context.paneID))
@@ -298,6 +389,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
                 "path": entry.url.path, "name": entry.name, "info": item.infoText, "hasThumbnail": item.thumbnail != nil,
                 "x": item.view.frame.minX, "y": item.view.frame.minY, "width": item.view.frame.width, "height": item.view.frame.height,
                 "iconWidth": item.tile.iconRect.width, "label": item.tile.nameLabel.stringValue,
+                "badge": item.tile.showsBadge ? (item.tile.badgeText ?? "") : "", "dimmed": item.tile.isCutLook,
                 "labelLines": Int(round(item.tile.nameLabel.frame.height / IconItemView.nameLineHeight)),
             ]
             if let t = item.thumbnail {
@@ -313,7 +405,9 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
             "columns": metrics.columnCount(forWidth: collectionView.bounds.width, spacing: flow.minimumInteritemSpacing, inset: flow.sectionInset.left),
             "entries": entries.count, "visibleTiles": visible.count, "tilesWithThumbnail": visible.filter { $0.thumbnail != nil }.count,
             "scrollY": clip.bounds.origin.y, "insetTop": scrollView.contentInsets.top, "insetBottom": scrollView.contentInsets.bottom, "contentHeight": collectionView.frame.height, "viewportHeight": clip.bounds.height,
-            "tiles": tiles, "countsPerformed": FolderItemCounts.shared.countsPerformed,
+            "tiles": tiles, "countsPerformed": FolderItemCounts.shared.countsPerformed, "iconBakes": BakedIcons.shared.bakes,
+            "summary": summary ?? "", "sortTitle": GridSort.title(for: sort), "sectionTitle": sectionTitle ?? "",
+            "headerShown": header?.window != nil,
             "bench": bench?.json ?? [:] as [String: Any],
         ]
     }
@@ -368,4 +462,9 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         clip.scroll(to: NSPoint(x: 0, y: y))
         scrollView.reflectScrolledClipView(clip)
     }
+}
+
+extension IconViewController: RenameableContent {
+    /// Edit the name of the entry at `url` on its tile: the name label becomes the editable field (`InlineRename`).
+    func beginRename(_ url: URL) { beginRename(url, attemptsLeft: 40) }
 }

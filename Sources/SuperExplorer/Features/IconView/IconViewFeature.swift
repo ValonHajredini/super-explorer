@@ -5,6 +5,10 @@ import SwiftUI
 /// View ▸ as Icons (⌘1) and the icon grid: `views` contribution `icon` (it replaces the view switch's placeholder), the
 /// icon-size slider in the status bar, Bigger / Smaller Icons, and the test state.
 final class IconViewFeature: Feature {
+    static func sortCommandID(_ key: SortKey) -> String { "icon-view.sort.\(key.rawValue)" }
+    static let sortAscendingID = "icon-view.sort.ascending"
+    static let sortDescendingID = "icon-view.sort.descending"
+
     override class func register(in app: AppRegistry) {
         app.addView(
             ViewContribution(
@@ -27,6 +31,24 @@ final class IconViewFeature: Feature {
                 id: "view.icons-smaller", order: 21, title: String(localized: "Make Icons Smaller"), menu: .view(20, order: 11),
                 when: { $0.pane.viewMode == "icon" },
                 run: { _ in IconViewPreferences.shared.stepIconSize(by: -16) }))
+
+        // the header's sort pull-down: the pane's own sort, so the list agrees (no menu line and no key — View ▸ Sort By is the list's)
+        for key in GridSort.keys {
+            app.commands.add(
+                Command(
+                    id: sortCommandID(key), order: 30, title: String(localized: "Sort Icons by \(GridSort.label(key))"),
+                    when: { $0.pane.viewMode == "icon" },
+                    checked: { $0.pane.sort.key == key },
+                    run: { $0.model.setSort($0.paneID, SortSpec(key, ascending: $0.pane.sort.ascending)) }))
+        }
+        for (id, title, ascending) in [(sortAscendingID, String(localized: "Sort Icons Ascending"), true), (sortDescendingID, String(localized: "Sort Icons Descending"), false)] {
+            app.commands.add(
+                Command(
+                    id: id, order: 31, title: title,
+                    when: { $0.pane.viewMode == "icon" },
+                    checked: { $0.pane.sort.ascending == ascending },
+                    run: { $0.model.setSort($0.paneID, SortSpec($0.pane.sort.key, ascending: ascending)) }))
+        }
 
         app.statusItems.add(
             StatusItemContribution(id: "status.icon-size", order: 5, region: .right) { ctx in

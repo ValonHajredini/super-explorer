@@ -19,14 +19,44 @@ final class RoundedFillView: NSView {
     }
 }
 
+/// A tile's name: a two-line wrapping label. Rename in place (F1's `InlineRename`) borrows it as its editable field and gives it
+/// back as a single-line, scrolling one — so it turns itself into the label again when the editing ends.
+final class TileNameField: NSTextField {
+    var onEditingEnded: (() -> Void)?
+
+    func beLabel() {
+        cell?.isScrollable = false
+        cell?.wraps = true
+        lineBreakMode = .byWordWrapping
+        maximumNumberOfLines = 2
+        usesSingleLineMode = false
+        isSelectable = false
+        isEditable = false
+        drawsBackground = false
+        cell?.truncatesLastVisibleLine = true
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        // after `InlineRename` has put back what it saved
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.currentEditor() == nil else { return }
+            self.beLabel()
+            self.onEditingEnded?()
+        }
+    }
+}
+
 /// One tile: the icon (or its Quick Look thumbnail), the name under it — wrapped to two lines, cut in the middle when it is
-/// longer, as Finder does — and, under a folder, "12 items" in secondary text. Laid out by hand: the grid shows hundreds of
-/// these while scrolling and a tile has five subviews that never change.
+/// longer, as Finder does — and under it, in secondary text, "12 items" for a folder and the size for a file. A file also wears
+/// its kind badge ("PDF", "MD"…, GridView artboard) at the bottom right of its picture. Laid out by hand: the grid shows hundreds
+/// of these while scrolling and a tile has six subviews that never change.
 final class IconItemView: NSView {
     let backdrop = RoundedFillView()
     let imageView = NSImageView()
+    let badge = KindBadgeView()
     let pill = RoundedFillView()
-    let nameLabel = NSTextField(wrappingLabelWithString: "")
+    let nameLabel = TileNameField(wrappingLabelWithString: "")
     let infoLabel = NSTextField(labelWithString: "")
 
     static let nameFont = NSFont.systemFont(ofSize: 12)
@@ -86,7 +116,13 @@ final class IconItemView: NSView {
 
     /// The whole tile is one target: a press on its picture or its name is a press on the tile (never on the image view or the
     /// label), and the first click in an inactive window selects it, as in Finder.
-    override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(convert(point, from: superview)) ? self : nil }
+    /// (While the name is being edited, a click inside the field belongs to the field: it places the caret.)
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if nameLabel.currentEditor() != nil, nameLabel.frame.contains(local) { return super.hitTest(point) }
+        return self
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override init(frame: NSRect) {
@@ -99,18 +135,15 @@ final class IconItemView: NSView {
         imageView.animates = false
         nameLabel.font = Self.nameFont
         nameLabel.alignment = .center
-        nameLabel.lineBreakMode = .byWordWrapping
-        nameLabel.maximumNumberOfLines = 2
-        nameLabel.usesSingleLineMode = false
-        nameLabel.isSelectable = false
-        nameLabel.drawsBackground = false
-        nameLabel.cell?.truncatesLastVisibleLine = true
+        nameLabel.beLabel()
+        nameLabel.onEditingEnded = { [weak self] in self?.showName(); self?.needsLayout = true }
         infoLabel.font = Self.infoFont
         infoLabel.alignment = .center
         infoLabel.textColor = .secondaryLabelColor
         infoLabel.lineBreakMode = .byTruncatingTail
         infoLabel.drawsBackground = false
-        for v in [backdrop, imageView, pill, nameLabel, infoLabel] as [NSView] {
+        badge.isHidden = true
+        for v in [backdrop, imageView, badge, pill, nameLabel, infoLabel] as [NSView] {
             addSubview(v)
             v.setAccessibilityElement(false)
         }
@@ -123,6 +156,7 @@ final class IconItemView: NSView {
 
     func setName(_ name: String, path: String) {
         fullName = name
+        if nameLabel.currentEditor() == nil { nameLabel.beLabel() }
         showName()
         setAccessibilityIdentifier("entry:\(path)")
         setAccessibilityLabel(name)
@@ -136,6 +170,28 @@ final class IconItemView: NSView {
     }
 
     func setImage(_ image: NSImage?) { imageView.image = image }
+
+    /// The kind badge ("PDF"); `nil` = none (a folder, a package, a photo).
+    func setBadge(_ text: String?, tone: KindBadge.Tone = .gray) {
+        badgeText = text
+        if let text { badge.show(text, tone: tone) }
+        needsLayout = true
+    }
+    private(set) var badgeText: String?
+    /// Is the badge on screen? (Not on icons too small to carry one.)
+    var showsBadge: Bool { badgeText != nil && metrics.iconSize >= Self.smallestBadgedIcon }
+    static let smallestBadgedIcon: CGFloat = 48
+
+    /// A cut item is drawn faded until it is pasted (F1's `ClipboardState`), like a cut row of the list.
+    func setCut(_ cut: Bool) {
+        let alpha: CGFloat = cut ? ClipboardState.cutAlpha : 1
+        guard imageView.alphaValue != alpha else { return }
+        for v in [imageView, badge, nameLabel, infoLabel] as [NSView] { v.alphaValue = alpha }
+    }
+    var isCutLook: Bool { imageView.alphaValue < 1 }
+
+    /// Is `point` (window coordinates) on the name's text? (The slow-click rename asks.)
+    func isOnName(windowPoint point: NSPoint) -> Bool { pill.frame.contains(convert(point, from: nil)) }
 
     /// The selection look. `emphasized` = the window is the active one (an inactive window draws its selection grey).
     func applySelection(selected: Bool, emphasized: Bool) {
@@ -159,6 +215,14 @@ final class IconItemView: NSView {
         let rect = iconRect
         imageView.frame = rect
         backdrop.frame = rect
+        badge.isHidden = !showsBadge
+        if let badgeText, showsBadge {
+            // at the bottom right of the picture, reaching past the page's edge as on the artboard
+            let size = KindBadgeView.size(for: badgeText)
+            badge.frame = NSRect(
+                x: rect.maxX - (metrics.iconSize * 0.04).rounded() - size.width, y: rect.maxY - (metrics.iconSize * 0.12).rounded() - size.height,
+                width: size.width, height: size.height)
+        }
         let labelWidth = metrics.labelWidth
         nameLabel.preferredMaxLayoutWidth = labelWidth
         let fit = nameLabel.intrinsicContentSize
@@ -176,7 +240,11 @@ final class IconItemView: NSView {
     override func accessibilityRole() -> NSAccessibility.Role? { .cell }
     override func isAccessibilitySelected() -> Bool { isSelectedLook }
     override func accessibilityChildren() -> [Any]? { [] }
-    override func accessibilityValue() -> Any? { infoLabel.isHidden ? nil : infoLabel.stringValue }
+    /// "18 items" for a folder, "PDF, 184 KB" for a file.
+    override func accessibilityValue() -> Any? {
+        let parts = [showsBadge ? badgeText : nil, infoLabel.isHidden ? nil : infoLabel.stringValue].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
 }
 
 /// A tile of the icon grid: owns the view and the background work for its file (the thumbnail, a folder's item count), which
@@ -208,6 +276,8 @@ final class IconItem: NSCollectionViewItem {
         thumbnail = nil
         tile.setImage(nil)
         tile.setInfo(nil)
+        tile.setBadge(nil)
+        tile.setCut(false)
     }
 
     /// The tile left the screen (or is being reused): drop the background work for its file.
@@ -227,7 +297,16 @@ final class IconItem: NSCollectionViewItem {
         self.scale = scale
         tile.metrics = metrics
         tile.setName(entry.name, path: entry.url.path)
-        tile.setInfo(nil)
+        // under the name: a folder's item count (counted in the background), a file's size, a package's kind (its size needs a walk)
+        if entry.isDirectory {
+            tile.setInfo(nil)
+        } else if entry.isPackage {
+            tile.setInfo(entry.kind)
+        } else {
+            tile.setInfo(entry.size.map(Formatting.formatSize))
+        }
+        tile.setBadge(KindBadge.label(for: entry), tone: KindBadge.tone(forExtension: entry.ext))
+        refreshCut()
         showImage()
         if entry.isDirectory { loadCount() }
         refreshSelection()
@@ -275,6 +354,17 @@ final class IconItem: NSCollectionViewItem {
         thumbnail = made
         thumbnailIsExact = exact
         tile.setImage(made.image)
+    }
+
+    func refreshCut() {
+        guard let entry else { return }
+        tile.setCut(ClipboardState.shared.isCut(entry.url))
+    }
+
+    /// The folder's own icon may have changed (a custom icon was set or removed): draw it again.
+    func refreshIcon() {
+        guard let entry, thumbnail == nil else { return }
+        showPlainIcon(for: entry)
     }
 
     /// Count (or recount) what a folder holds. Shows the remembered count at once, then the fresh one.

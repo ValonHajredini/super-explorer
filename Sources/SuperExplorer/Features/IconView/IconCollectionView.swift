@@ -23,11 +23,16 @@ final class IconCollectionView: NSCollectionView {
     /// The tiles on screen, in reading order, as the list's children. (AppKit wraps each item in an empty group of its own, which
     /// VoiceOver would stop on before the tile and which carries no frame; the tile itself is the element.)
     override func accessibilityChildren() -> [Any]? {
-        visibleItems()
+        // a control's accessibility element is its cell: `unignoredChildren` finds it (the pull-down then says "menu button")
+        NSAccessibility.unignoredChildren(from: (headerParts?() ?? []).filter { $0.window != nil })
+            + visibleItems()
             .compactMap { item in indexPath(for: item).map { ($0, item.view) } }
             .sorted { $0.0 < $1.0 }
             .map(\.1)
     }
+
+    /// The header's elements (the count line, the sort pull-down, the section's title), before the tiles in reading order.
+    var headerParts: (() -> [NSView])?
 
     override func mouseDown(with event: NSEvent) {
         let hit = indexPathForItem(at: convert(event.locationInWindow, from: nil))
@@ -79,5 +84,13 @@ final class IconCollectionView: NSCollectionView {
             onSelectionChanged?()
         }
         return menuProvider?(hit)
+    }
+}
+
+/// The slow-click rename (F1) asks which entry's NAME is under the mouse: the tile's name, never its picture.
+extension IconCollectionView: EntryNameHitTesting {
+    func entryNameURL(atWindowPoint point: NSPoint) -> URL? {
+        guard let hit = indexPathForItem(at: convert(point, from: nil)), let item = item(at: hit) as? IconItem, let entry = item.entry else { return nil }
+        return item.tile.isOnName(windowPoint: point) ? entry.url : nil
     }
 }
