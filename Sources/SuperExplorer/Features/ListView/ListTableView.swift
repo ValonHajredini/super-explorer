@@ -12,6 +12,9 @@ final class ListTableView: NSTableView {
     /// A row was double-clicked outside its name (where a press may start a rectangle): open the selection, as `doubleAction` does.
     var doubleClicked: ((_ row: Int) -> Void)?
 
+    /// Drag and drop (D1, `Features/DragDrop`): the files dragged out of the rows, the drops onto them, spring-loading.
+    var dragDrop: TableDragDrop?
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func menu(for event: NSEvent) -> NSMenu? {

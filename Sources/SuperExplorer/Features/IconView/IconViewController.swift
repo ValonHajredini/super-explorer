@@ -84,6 +84,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         collectionView.onRangeClick = { [weak self] hit in self?.selectRange(to: hit.item) }
         collectionView.onPressed = { [weak self] hit, flags in self?.pressed(hit, flags) }
         collectionView.onExtend = { [weak self] direction in self?.extendSelection(direction) }
+        collectionView.dragDrop = GridDragDrop(collectionView: collectionView, context: context) { [weak self] in self?.entries ?? [] }  // D1
 
         scrollView.documentView = collectionView
         scrollView.hasVerticalScroller = true

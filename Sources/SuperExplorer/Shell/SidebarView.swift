@@ -183,7 +183,10 @@ extension View {
     /// A drop ON a row: D1's seam (`SidebarDropSeam`). Rows only take drops while a handler is installed.
     @ViewBuilder
     fileprivate func dropOnRow(_ item: SidebarItem, context: WindowContext) -> some View {
-        if let url = item.url, let handler = SidebarDropSeam.shared.handler {
+        if let url = item.url, let delegate = SidebarDropSeam.shared.delegate {
+            self.onDrop(of: [UTType.fileURL], delegate: delegate(url, context))
+                .overlay { SidebarSpringBlink(folder: url) }
+        } else if let url = item.url, let handler = SidebarDropSeam.shared.handler {
             // `-> Bool` spelled out: the SDK also has an overload whose action returns nothing, which would drop the handler's answer
             self.dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in
                 handler(SidebarDropSeam.SidebarDrop(urls: urls.map(\.fileNormalized), folder: url, window: context))

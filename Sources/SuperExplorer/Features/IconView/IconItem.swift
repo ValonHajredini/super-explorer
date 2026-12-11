@@ -387,6 +387,10 @@ final class IconItem: NSCollectionViewItem {
     private var isEmphasized: Bool { (view.window?.isKeyWindow ?? false) || AppServices.shared.environment.isE2E }
 
     func refreshSelection() {
+        if highlightState == .asDropTarget, (collectionView as? IconCollectionView)?.dragDrop?.isDropTarget(entry) == true {  // a drag is over this folder (D1)
+            tile.applyDropTarget()
+            return
+        }
         let selected = (isSelected && highlightState != .forDeselection) || highlightState == .forSelection
         tile.applySelection(selected: selected, emphasized: isEmphasized)
     }

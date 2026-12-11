@@ -98,6 +98,8 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         // the folder's columns before the first draw: no wide table that shrinks a moment later
         syncLayout(to: ListSettingsStore.shared.settings.columns(for: context.pane.path.path))
 
+        table.dragDrop = TableDragDrop(table: table, context: context) { [weak self] in self?.entries ?? [] }  // D1
+
         scrollView.documentView = table
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
