@@ -68,6 +68,8 @@ final class SearchSession {
     }
     @ObservationIgnored var runKey: SearchRunKey?
     @ObservationIgnored private var orderingTask: Task<Void, Never>?
+    /// Which ordering pass `orderingTask` is (see `scheduleOrdering`).
+    @ObservationIgnored private var orderingRun = 0
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private var urgent = false
     @ObservationIgnored private var waiter: CheckedContinuation<Void, Never>?
@@ -185,6 +187,11 @@ final class SearchSession {
             wake()
         }
         guard orderingTask == nil else { return }
+        // a pass cancelled by `cancel()` may still be waiting (or ordering) when the next run starts its own: it must not clear the new
+        // one's handle on its way out — the new pass could then no longer be cancelled, and a third could run beside it and draw an
+        // older snapshot over a newer one
+        orderingRun &+= 1
+        let run = orderingRun
         orderingTask = Task { [weak self] in
             while let self, self.dirty, !Task.isCancelled {
                 self.dirty = false
@@ -202,7 +209,7 @@ final class SearchSession {
                 // a click on a column header or on a folder in the sidebar never waits
                 if self.status != .done, self.dirty, !self.urgent { await self.waitForInterval() }
             }
-            self?.orderingTask = nil
+            if let self, self.orderingRun == run { self.orderingTask = nil }
         }
     }
 }

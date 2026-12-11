@@ -1179,13 +1179,18 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
 The scope bar gains a second strip under S1's row (`SearchMatchBar`, `search.match-bar`): a stock segmented control **Name | Name and contents** (`search.match`) and a
 **+ Add Filter** button (`search.filter.add`), and under that the Finder-style filter rows (`SearchFilterPanel`, `search.filters`; one row per attribute, ⊖ removes it, hidden
 while there are none). Both are `SearchScopeBar.panels` contributions: S1's row is already full at the default 1100 pt window (scopes, skip switch, "Indexed N subfolders"),
-so S2 adds no accessories to it. Everything is applied live to the walk: a change restarts it at once.
+so S2 adds no accessories to it. Everything is applied live to the walk: a change restarts it at once. **In a narrow pane they give way, never widen the window**
+(S1's rule): the strip clips, a row's value controls sit in a stack of their own whose pop-ups shorten to `SearchFilterRow.minPopUpWidth` (56 pt) before it clips, and the
+⊖ stays at the row's edge (`S2_SearchContentsTests.narrowWindow`: a 640 pt window with all three rows and a custom date range).
 
 - **Contents** (`ContentReader` in Core, called from the walk's workers — never the main thread): `probe` looks at the extension (`TextSniffer.isBinaryExtension`: images, archives,
   media… are never opened) and the filters first, then reads at most `ContentSearchOptions.maxFileBytes` (8 MB; a bigger file is **not** searched and is counted in
   `SearchSummary.contentTooLarge` → footer note "1 file over 8 MB was not searched inside.") and sniffs the first 8 KB (NUL byte / control-character ratio = binary, skipped). A
   whole search reads at most `budgetBytes` (500 MB; then `SearchSummary.contentLimited`). Encodings: UTF-8 (BOM or not), UTF-16 only with a BOM, else Latin-1. Matching is
-  `NameFolding` (accents, case, composed/decomposed) on the decoded text; a line of megabytes is looked at in pieces. Packages and folders are never read. A name match still
+  `NameFolding` (accents, case, composed/decomposed) on the decoded text; a line of megabytes is looked at in pieces; a line with non-ASCII letters is folded letter by letter
+  through `ContentScanner.FoldCache` (the file's letters folded once each — `NameFolding.fold` per line read a text with an accent on every line at ~3 MB/s, the cache at
+  ~80 MB/s on a debug build). The file is opened `O_NOFOLLOW | O_NONBLOCK` and `fstat`ed: one swapped for a FIFO since the walk's `lstat` never blocks a worker. Measured
+  (reviewer): 20,000 files + six 100 MB logs + 24 accented 7 MB texts — the app's memory rose 26 MB during the search. Packages and folders are never read. A name match still
   gets its snippet when the text also holds the query. `SearchHit.note` = the one-line snippet (≈ 28 characters before the match, 90 after, whitespace collapsed, "…" at cut
   ends), `matchCount` / `matchLine` feed the row's tooltip ("3 matches, the first on line 12").
 - **Results view**: with contents on, rows are 40 pt tall: the name, and under it the snippet (`search.snippet`, 11 pt secondary label, one line, tail-truncated, the match in
@@ -1200,12 +1205,14 @@ so S2 adds no accessories to it. Everything is applied live to the walk: a chang
 - **Seams I added to S1's files (all additive)**: `SearchScopeBar.panels` (`[(PaneContext) -> NSView]`: strips under the scope row, next to `.accessories` which stays the place for
   small controls ON the row — S2 does not use it), `SearchResultsViewController.viewWillAppear` pins the results view's width to the pane (the pane's stack gave it only its fitting
   width — the scope row's — so with a short row the view sat narrower than the pane, with a gap beside the sidebar and the header clicks landing elsewhere), `SearchRunKey.match` / `.filters`, `SearchRequest.contents` / `.filters`, `SearchHit.matchCount` / `.matchLine`, the magnifier's "Search Names Only /
-  Names and Contents" items (tags `2000 + index`), `SearchSession.folderGroups` (the sidebar's list, refreshed with the order, not per batch).
+  Names and Contents" items (tags `2000 + index`), `SearchSession.folderGroups` (the sidebar's list, refreshed with the order, not per batch), `SearchSession.orderingRun` (a
+  cancelled ordering pass never clears the next pass's handle), the "nothing found" message's width bounded by the safe area (the view runs under the sidebar: a long sentence
+  hung out under it and past the window's edge instead of wrapping), `spotlightHits(limit:)` (no stat or snippet read past the 5,000 cap).
 - **Commands** (Edit, group 61): `search.match.name`, `search.match.contents` (both `checked`), `search.filter.add` (Add Search Filter, adds the next unused attribute with its
   starter value), `search.filters.clear`. Everything the panel does is therefore reachable from the keyboard / menu bar; the controls carry VoiceOver labels ("Search matches",
   "Filter by", "Kind", "Date Modified", "Size comparison", "Size unit", "Remove Kind filter"…) and identifiers `search.filter.<attribute>` (the row), `.attribute`, `.value`, `.operator`,
   `.amount`, `.unit`, `.from`, `.to`, `.remove` (attribute = `kind` | `modified` | `size`).
-- **This Mac**: the predicate is `kMDItemFSName CONTAINS[cd]` OR (contents) `kMDItemTextContent BEGINSWITH[cd]` (Spotlight's content index is word-prefix based); every hit is judged
+- **This Mac**: the predicate is `kMDItemFSName CONTAINS[cd]` OR (contents) `kMDItemTextContent CONTAINS[cd]` (a substring like the folder walk's match — `BEGINSWITH` would only match the start of a word); every hit is judged
   by `SpotlightJudge` (the filters, and the snippet read with `ContentReader`), so the filters mean the same in both scopes. Under e2e `SE_SPOTLIGHT_ROOT` still stands the index in.
 - **Cost control while results stream (do not undo — measured)**: the table redraws at most every 250 ms while a walk runs (`SearchResultsViewController.shouldRedraw`; the last
   redraw is immediate once the walk is done) and when the visible rows are unchanged only `noteNumberOfRowsChanged()` runs (no `reloadData()`, no new cells);

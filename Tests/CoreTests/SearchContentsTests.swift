@@ -102,6 +102,23 @@ struct SearchContentsTests {
         #expect(Self.scan(accented, "needle")?.count == 1)
     }
 
+    @Test func textWithAnAccentOnEveryLineIsFoldedLikeANameAndQuickly() throws {
+        var cache = ContentScanner.FoldCache()
+        for text in ["Résumé für Straße", "re\u{0301}sume\u{0301}", "ÆØÅ æøå Œuvre", "ΣΊΣΥΦΟΣ Σίσυφος", "日本語のテキスト", "İstanbul", "a\r\nb", "😀 emoji 👍🏽", "MiXeD CaSe 123"] {
+            #expect(String(decoding: cache.fold(text), as: UTF8.self) == NameFolding.fold(text), Comment(rawValue: text))
+        }
+        // ~6 MB of French / German prose: every line goes the non-ASCII way. Folding each letter through Foundation read this at
+        // ~3 MB/s (2 s and more); remembering the letters of the file reads it at ~80 MB/s on a debug build.
+        let line = "Le café de la gare, un résumé naïf — Übergröße im Büro, ça va\n"
+        let text = String(repeating: line, count: 100_000) + "the needle\n"
+        let started = ContinuousClock.now
+        let match = try #require(Self.scan(text, "needle"))
+        let took = ContinuousClock.now - started
+        #expect(match.line == 100_001 && match.count == 1)
+        #expect(Self.scan(text, "resume")?.count == 100_000)
+        #expect(took < .seconds(1), "\(took)")
+    }
+
     // MARK: what is text
 
     @Test func decodesUTF8WithOrWithoutABOM() {
@@ -169,6 +186,12 @@ struct SearchContentsTests {
         #expect(probe("link.txt") == nil, "a symlink is never followed")
         #expect(probe("missing.txt") == nil)
         #expect(probe("big.txt") == nil, "15,000 bytes is over the limit of this reader")
+        // a file swapped for a FIFO between the walk's lstat and the read: never opened for good (a FIFO would block the worker until
+        // something writes to it), never read
+        let fifo = root.appendingPathComponent("pipe.txt").path
+        #expect(mkfifo(fifo, 0o600) == 0)
+        #expect(probe("pipe.txt") == nil)
+        #expect(reader.read(path: fifo, size: 100) == nil)
     }
 
     @Test func aFileOverTheSizeLimitIsLeftUnreadAndCounted() throws {

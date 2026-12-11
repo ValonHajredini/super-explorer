@@ -185,6 +185,7 @@ public struct ContentScanner: Sendable {
         var first: (line: Int, snippet: String)?
         var lineNumber = 0
         var lineStart = 0
+        var folding = FoldCache()
 
         while lineStart <= n {
             var lineEnd = n
@@ -202,7 +203,7 @@ public struct ContentScanner: Sendable {
                     while segEnd > seg, base[segEnd] & 0xC0 == 0x80 { segEnd -= 1 }
                     if segEnd == seg { segEnd = min(end, seg + Self.maxSegment) }
                 }
-                let hits = look(in: UnsafeBufferPointer(start: base + seg, count: segEnd - seg), wantSnippet: first == nil)
+                let hits = look(in: UnsafeBufferPointer(start: base + seg, count: segEnd - seg), wantSnippet: first == nil, folding: &folding)
                 if hits.count > 0 {
                     count += hits.count
                     if first == nil, let snippet = hits.snippet { first = (lineNumber, snippet) }
@@ -217,7 +218,7 @@ public struct ContentScanner: Sendable {
     }
 
     /// One segment of a line: how many times the query occurs and, when asked, the snippet of the first.
-    private func look(in segment: UnsafeBufferPointer<UInt8>, wantSnippet: Bool) -> (count: Int, snippet: String?) {
+    private func look(in segment: UnsafeBufferPointer<UInt8>, wantSnippet: Bool, folding: inout FoldCache) -> (count: Int, snippet: String?) {
         var ascii = true
         for b in segment where b >= 0x80 {
             ascii = false
@@ -230,11 +231,36 @@ public struct ContentScanner: Sendable {
             return (count, wantSnippet ? Self.snippet(ofASCII: segment, at: firstAt, length: needle.count) : nil)
         }
         let text = String(decoding: segment, as: UTF8.self)
-        let folded = NameFolding.fold(text)
-        let count = folded.utf8.withContiguousStorageIfAvailable { Self.occurrences(of: needle, in: $0, foldingCase: false).count }
-            ?? Self.occurrences(of: needle, in: Array(folded.utf8), foldingCase: false).count
+        let count = Self.occurrences(of: needle, in: folding.fold(text), foldingCase: false).count
         guard count > 0 else { return (0, nil) }
         return (count, wantSnippet ? snippet(of: text) : nil)
+    }
+
+    /// `NameFolding.fold` for the lines of one file, letter by letter, remembering the letters it met: folding one non-ASCII letter goes
+    /// through Foundation (a microsecond or more), and a text in French, German or Greek repeats a few dozen of them on every line —
+    /// without this a file with an accent on every line was read at a few MB per second. Same result as `NameFolding.fold` (which folds
+    /// letter by letter too); ASCII letters are only lower-cased.
+    struct FoldCache {
+        private var known: [Character: [UInt8]] = [:]
+        private var out: [UInt8] = []
+        /// A text with thousands of different letters (Chinese, Japanese) folds the rarer ones each time rather than growing for ever.
+        static let capacity = 8192
+
+        mutating func fold(_ text: String) -> [UInt8] {
+            out.removeAll(keepingCapacity: true)
+            for ch in text {
+                if ch.utf8.count == 1, let byte = ch.utf8.first {
+                    out.append(byte >= 0x41 && byte <= 0x5A ? byte | 0x20 : byte)
+                } else if let folded = known[ch] {
+                    out += folded
+                } else {
+                    let folded = Array(NameFolding.foldCharacter(ch).utf8)
+                    if known.count < Self.capacity { known[ch] = folded }
+                    out += folded
+                }
+            }
+            return out
+        }
     }
 
     /// Non-overlapping occurrences of `needle` (lower-case ASCII, or already folded) in `hay`, and where the first starts.
@@ -365,9 +391,13 @@ public final class ContentReader: Sendable {
         }
         guard withinBudget else { return nil }
 
-        let fd = open(path, O_RDONLY | O_NOFOLLOW)  // a file swapped for a symlink since the walk listed it is not followed
+        // a file swapped for a symlink since the walk listed it is not followed; one swapped for a FIFO or a device must not block the
+        // worker in `open` (a FIFO waits for a writer) or in `read`: open without waiting, and read only what is still a regular file
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }
         let capacity = Int(size)
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: capacity, alignment: 16)
         defer { buffer.deallocate() }

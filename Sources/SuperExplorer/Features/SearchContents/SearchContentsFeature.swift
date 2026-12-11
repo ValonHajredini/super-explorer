@@ -108,6 +108,9 @@ final class SearchMatchBar: NSStackView {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         setViews([SearchMatchControl(context: context), SearchAddFilterButton(context: context), spacer], in: .leading)
+        // a pane too narrow for both controls clips the strip; it never widens the window (S1's rule for everything in the results view)
+        setClippingResistancePriority(.defaultLow, for: .horizontal)
+        clipsToBounds = true
         setAccessibilityElement(false)
         setAccessibilityIdentifier("search.match-bar")
     }

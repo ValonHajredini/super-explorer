@@ -20,6 +20,8 @@ final class SearchFilterPanel: NSStackView {
         spacing = 4
         edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 6, right: 16)
         isHidden = true
+        // a narrow pane never makes the window wider: the rows give way (see `SearchFilterRow`)
+        setClippingResistancePriority(.defaultLow, for: .horizontal)
         setAccessibilityIdentifier("search.filters")
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -57,7 +59,13 @@ final class SearchFilterPanel: NSStackView {
             }
             return row
         }
-        for row in rows { addArrangedSubview(row) }
+        for row in rows {
+            addArrangedSubview(row)
+            // every row spans the pane (its ⊖ at the right edge) and never more: the row gives way, the window is never widened
+            let span = row.widthAnchor.constraint(equalTo: widthAnchor, constant: -(edgeInsets.left + edgeInsets.right))
+            span.priority = .defaultHigh
+            span.isActive = true
+        }
         refreshAttributeChoices()
     }
 
@@ -184,6 +192,16 @@ final class SearchFilterRow: NSStackView, NSTextFieldDelegate {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         controls.append(spacer)
+        // The value controls sit in a stack of their own that gives way in a narrow pane (nothing here may widen the window): the
+        // pop-ups shorten their titles first, down to `minPopUpWidth`, then the stack clips what still does not fit — and the ⊖, outside
+        // it, always stays at the row's right edge.
+        let values = NSStackView(views: controls)
+        values.orientation = .horizontal
+        values.spacing = 8
+        values.alignment = .centerY
+        values.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        values.setHuggingPriority(.init(1), for: .horizontal)
+        values.clipsToBounds = true
 
         remove.image = NSImage(systemSymbolName: "minus.circle", accessibilityDescription: nil)
         remove.imagePosition = .imageOnly
@@ -195,9 +213,10 @@ final class SearchFilterRow: NSStackView, NSTextFieldDelegate {
         let removeLabel = String(localized: "Remove \(SearchLabels.attributeTitle(attribute)) filter")
         remove.setSearchLabel(removeLabel)
         remove.toolTip = removeLabel
-        controls.append(remove)
+        remove.setContentHuggingPriority(.required, for: .horizontal)
+        remove.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        setViews(controls, in: .leading)
+        setViews([values, remove], in: .leading)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(String(localized: "\(SearchLabels.attributeTitle(attribute)) filter"))
@@ -210,12 +229,20 @@ final class SearchFilterRow: NSStackView, NSTextFieldDelegate {
 
     private func setSearchIdentifierForRow(_ id: String) { setAccessibilityIdentifier(id) }
 
+    /// How narrow a pop-up may get in a narrow pane before the row starts to clip ("Date Mo…" still says which row it is).
+    static let minPopUpWidth: CGFloat = 56
+
     private func configure(_ popUp: NSPopUpButton, id: String, label: String) {
         popUp.controlSize = .small
         popUp.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         popUp.setSearchIdentifier(id)
         popUp.setSearchLabel(label)
-        popUp.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        // shortens its title before the row clips (below the stack's clipping resistance), never below `minPopUpWidth` (above it)
+        popUp.setContentCompressionResistancePriority(.init(245), for: .horizontal)
+        popUp.translatesAutoresizingMaskIntoConstraints = false
+        let least = popUp.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minPopUpWidth)
+        least.priority = .init(255)
+        least.isActive = true
     }
 
     private func refreshAttributeItems() {

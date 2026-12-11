@@ -172,7 +172,9 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
             footer.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
             message.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
             message.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
-            message.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
+            // the safe area's width, not the view's: the view runs under the sidebar, and a sentence as wide as the window would be
+            // centred on the pane and hang out under the sidebar and past the window's edge instead of wrapping (S2's longer sentences)
+            message.widthAnchor.constraint(lessThanOrEqualTo: guide.widthAnchor, constant: -40),
         ])
         view = root
     }

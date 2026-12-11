@@ -59,19 +59,34 @@ struct SearchContentsTests {
 
     /// Pick `item` in the pop-up `identifier` the way a user does: open it, choose the line.
     static func choose(_ app: SuperExplorerApp, _ identifier: String, _ item: String) async throws {
-        try await app.click(identifier: identifier)
-        // the menu's lines reach the accessibility tree a moment after the click (longer on a busy Mac): wait for the line, then press it
+        // the menu's lines reach the accessibility tree a moment after the click (longer on a busy Mac): wait for the line, then press it.
+        // On a loaded Mac the click can still be swallowed by the fade-out of the menu before (no menu opens at all): click once more then
+        // — never while a menu is open (a second click would close it).
         var shown = false
-        for _ in 0..<100 where !shown {
-            shown = try await app.elements().contains { $0.role == "AXMenuItem" && $0.label == item }
-            if !shown { try await Task.sleep(for: .milliseconds(50)) }
+        for attempt in 0..<3 where !shown {
+            try await app.click(identifier: identifier)
+            for _ in 0..<(attempt == 2 ? 100 : 40) where !shown {
+                let elements = try await app.elements()
+                shown = elements.contains { $0.role == "AXMenuItem" && $0.label == item }
+                if !shown { try await Task.sleep(for: .milliseconds(50)) }
+            }
+            if !shown, try await app.elements().contains(where: { $0.role == "AXMenu" }) {
+                for _ in 0..<100 where !shown {  // a menu is open, its lines are slow: wait for them rather than click again
+                    shown = try await app.elements().contains { $0.role == "AXMenuItem" && $0.label == item }
+                    if !shown { try await Task.sleep(for: .milliseconds(50)) }
+                }
+                break
+            }
         }
         try await app.press(label: item, role: "AXMenuItem")
         // the menu closes (a click on the next control while it still fades out is swallowed)
         for _ in 0..<60 {
-            if try await !app.elements().contains(where: { $0.role == "AXMenu" }) { return }
+            if try await !app.elements().contains(where: { $0.role == "AXMenu" }) { break }
             try await Task.sleep(for: .milliseconds(50))
         }
+        // the menu leaves the accessibility tree before its fade-out ends, and nothing the driver can see says when that is: a real click
+        // on the next control right away was swallowed in a loaded full run (the ⊖ after the last Kind) — let the fade-out finish
+        try await Task.sleep(for: .milliseconds(350))
     }
 
     /// Set the modification time of fixture files: `daysAgo` before now.
@@ -461,6 +476,39 @@ struct SearchContentsTests {
             try await app.waitForContents("cleared") { _, c in c["filters"].strings.isEmpty }
             try await app.key("escape")
             try await app.waitUntil("closed") { $0.feature("search")["active"].bool == false }
+        }
+    }
+
+    @Test("in a narrow window the filter rows (a custom date range too) and the snippets fit the pane: nothing widens the window")
+    func narrowWindow() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path("Work"), home: home.path) { app in
+            let screen = try #require(try await app.state().screens.first)
+            _ = try await app.setFrame(CGRect(x: screen.minX + 60, y: screen.minY + 60, width: 640, height: 480))
+            try await app.waitUntil("the window is narrow") { ($0.windows.first?.frame.width ?? 0) <= 650 }
+            try await app.command("search.match.contents")
+            try await app.searchFor("quick look")
+            for _ in 0..<3 { try await app.menu(["Edit", "Add Search Filter"]) }
+            try await app.waitForContents("three rows") { search, c in c["sessionFilters"].strings.count == 3 && search["status"].string == "done" }
+            try await Self.choose(app, "search.filter.modified.value", "Custom")
+            try await app.waitForContents("a custom range") { _, c in c["sessionFilters"].strings.contains { $0.hasPrefix("modified:custom:") } }
+            try await app.waitForElement("the custom range's pickers") { $0.identifier == "search.filter.modified.to" }
+            try await Task.sleep(for: .milliseconds(300))  // a layout pass that would widen the window has run by now
+            let width = try await app.state().windows.first?.frame.width ?? 0
+            #expect(width <= 650, "the filter rows widened the window to \(width) pt")
+            // every row's ⊖ is still inside the window (rows give way, they do not run off the edge)
+            let els = try await app.elements()
+            for id in ["search.filter.kind.remove", "search.filter.modified.remove", "search.filter.size.remove", "search.filter.add"] {
+                let frame = try #require(els.with(identifier: id)?.frame, "\(id) is shown")
+                #expect(frame.maxX <= width + 0.5 && frame.width > 0, "\(id) at \(frame) in a window of \(width) pt")
+            }
+            // "Nothing … Try removing a filter." wraps inside the pane (it used to be one line centred on the pane, cut by the sidebar and the edge)
+            let message = try #require(els.with(identifier: "search.message")?.frame, "nothing matches all three filters: the message shows")
+            let paneLeft = try #require(els.with(identifier: "search.scope")?.frame.minX) - 16
+            #expect(message.minX >= paneLeft && message.maxX <= width, "the message at \(message) in a pane from \(paneLeft) to \(width)")
+            try await app.screenshot("S2-search-contents-narrow")
         }
     }
 

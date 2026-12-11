@@ -25,8 +25,10 @@ enum SpotlightSearch {
                 var truncated = false
                 for await paths in chunks.stream {
                     if Task.isCancelled { break }
-                    let hits = await spotlightHits(paths, includeHidden: includeHidden, skipNames: skipNames, judge: judge)
                     let room = max(0, maxResults - total)
+                    // one more than there is room for says "truncated"; Spotlight's chunk may hold tens of thousands of paths, and each hit
+                    // past the cap would still cost a stat — and, for "Name and contents", the read for its snippet
+                    let hits = await spotlightHits(paths, includeHidden: includeHidden, skipNames: skipNames, judge: judge, limit: room + 1)
                     if hits.count > room { truncated = true }
                     let taken = Array(hits.prefix(room))
                     total += taken.count
@@ -105,11 +107,13 @@ final class SpotlightQueryHost {
     static let textContentKey = "kMDItemTextContent"
 
     func start() {
-        // matches the name, ignoring case and diacritics — and, for "Name and contents", the start of a word of the indexed text
+        // matches the name, ignoring case and diacritics — and, for "Name and contents", the indexed text the same way: CONTAINS, like the
+        // folder walk (BEGINSWITH would only match the start of a word — measured: "yrigh" 7 hits against 155,000 for CONTAINS — so "auth"
+        // would find "OAuth" in a folder and not on this Mac)
         let byName = NSPredicate(format: "%K CONTAINS[cd] %@", NSMetadataItemFSNameKey, text)
         query.predicate =
             contents
-            ? NSCompoundPredicate(orPredicateWithSubpredicates: [byName, NSPredicate(format: "%K BEGINSWITH[cd] %@", Self.textContentKey, text)])
+            ? NSCompoundPredicate(orPredicateWithSubpredicates: [byName, NSPredicate(format: "%K CONTAINS[cd] %@", Self.textContentKey, text)])
             : byName
         query.searchScopes = [NSMetadataQueryLocalComputerScope]
         let center = NotificationCenter.default
@@ -161,9 +165,10 @@ final class SpotlightQueryHost {
 /// Turns Spotlight's paths into hits (a stat each), off the main thread. Leaves out what a folder search never shows: hidden
 /// entries and anything below a hidden or skipped folder, anything inside a package (a package is a file).
 @concurrent
-func spotlightHits(_ paths: [String], includeHidden: Bool, skipNames: Set<String>, judge: SpotlightJudge? = nil) async -> [SearchHit] {
+func spotlightHits(_ paths: [String], includeHidden: Bool, skipNames: Set<String>, judge: SpotlightJudge? = nil, limit: Int = .max) async -> [SearchHit] {
     var hits: [SearchHit] = []
     for path in paths {
+        if hits.count >= limit || Task.isCancelled { break }
         let components = path.split(separator: "/").map(String.init)
         guard let name = components.last else { continue }
         let ancestors = components.dropLast()
