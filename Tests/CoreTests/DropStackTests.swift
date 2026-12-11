@@ -152,6 +152,54 @@ struct DropStackTests {
         #expect(DropStackCheck.status(errorNumber: EIO, volumeMounted: false) == .present)
     }
 
+    @Test func aDiskIsMountedOnlyWhereAnotherDeviceBegins() throws {
+        // /dev is devfs: another device than / — a mount point
+        #expect(DropStackCheck.isMountPoint("/dev"))
+        // a folder left behind in /Volumes (or anywhere) by a disk that went away is no disk: its items are away, never deleted
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("se-ds1-mount-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(!DropStackCheck.isMountPoint(dir.path))
+        #expect(!DropStackCheck.isMountPoint(dir.appendingPathComponent("gone").path))
+    }
+
+    @Test func movesMatchWhateverTheUnicodeSpellingAndOnlyWholeComponents() {
+        // Finder hands a decomposed name, a file operation reports the precomposed one: the item still follows
+        let nfd = "/a/Re\u{0301}sume\u{0301}/cv.pdf"
+        var stack = DropStack([nfd, "/a/R/x"])
+        let r = stack.rebase([("/a/R\u{00E9}sum\u{00E9}", "/b/CV"), ("/a/R/x", "/a/R/x")])
+        #expect(r)
+        #expect(stack.paths == ["/b/CV/cv.pdf", "/a/R/x"], "a move onto itself is ignored")
+        #expect(DropStackMoves.rebase("/a/Rx/y", [("/a/R", "/z")]) == "/a/Rx/y")
+        #expect(DropStackMoves.rebase("/a/R", [("/a/R", "/z/Q")]) == "/z/Q")
+        #expect(DropStackMoves.rebase("/x", [("/", "/y")]) == "/x", "a move of / is ignored")
+    }
+
+    @Test func tenThousandNestedItemsAreWorkedOutAtOnce() {
+        // a stack at its limit, folders with what is inside them: the roots, a move of all of it and the outcome must not be items × items
+        var paths: [String] = []
+        for folder in 0..<1000 {
+            paths.append("/data/project \(folder)")
+            for file in 0..<9 { paths.append("/data/project \(folder)/sub/file \(file).txt") }
+        }
+        let started = ContinuousClock.now
+        var stack = DropStack(paths)
+        #expect(stack.count == DropStack.maxItems)
+        let roots = DropStackOutcome.roots(of: stack.paths)
+        #expect(roots.count == 1000)
+        var result = PasteResult()
+        result.moved = roots.map { JournalItem(from: URL(fileURLWithPath: $0), to: URL(fileURLWithPath: "/dest/" + ($0 as NSString).lastPathComponent)) }
+        let outcome = DropStackOutcome(stack: stack.paths, result: result)
+        #expect(outcome.arrivedCount == DropStack.maxItems)
+        #expect(outcome.remaining(mode: .move, keep: true).last == "/dest/project 999/sub/file 8.txt")
+        _ = stack.rebase(roots.map { ($0, "/moved/" + ($0 as NSString).lastPathComponent) })
+        #expect(stack.paths.first == "/moved/project 0")
+        _ = stack.forget(subtreesOf: ["/moved"])
+        #expect(stack.isEmpty)
+        // all of the above took well under a second here; items × items took minutes
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
     @Test func volumeRootIsOnlyForExternalDisks() {
         #expect(DropStackCheck.volumeRoot(of: "/Volumes/USB/a/b.txt") == "/Volumes/USB")
         #expect(DropStackCheck.volumeRoot(of: "/Volumes/USB") == "/Volumes/USB")
@@ -256,6 +304,20 @@ struct DropStackOutcomeTests {
         #expect(outcome.updated(stack: whole, mode: .copy, keep: false) == whole)
     }
 
+    @Test func aCancelledTransferKeepsWhatItNeverReachedWithoutAnError() {
+        let stack = ["/a/1.txt", "/a/2.txt", "/a/3.txt"]
+        var result = PasteResult()
+        result.moved = moved([("/a/1.txt", "/d/1.txt")])
+        result.cancelled = true
+        let outcome = DropStackOutcome(stack: stack, result: result)
+        #expect(outcome.failedCount == 0 && outcome.untouchedCount == 2)
+        #expect(outcome.remaining(mode: .move, keep: false) == ["/a/2.txt", "/a/3.txt"])
+        #expect(outcome.message(mode: .move, destination: "Documents") == "Moved “1.txt” to Documents. Cancelled: 2 items not moved.")
+        var none = PasteResult()
+        none.cancelled = true
+        #expect(DropStackOutcome(stack: stack, result: none).message(mode: .copy, destination: "Documents") == "Cancelled: nothing was copied.")
+    }
+
     @Test func theMessageSaysWhatHappenedInPlainWords() {
         var ok = PasteResult()
         ok.moved = moved([("/a/1", "/d/1"), ("/a/2", "/d/2"), ("/a/3", "/d/3"), ("/a/4", "/d/4")])
@@ -272,5 +334,46 @@ struct DropStackOutcomeTests {
         none.failures = [FileOpFailure(url: url("/a/1"), reason: .notFound), FileOpFailure(url: url("/a/2"), reason: .notFound)]
         let nothing = DropStackOutcome(stack: ["/a/1", "/a/2"], result: none).message(mode: .move, destination: "Documents")
         #expect(nothing == "Nothing was moved. 2 items could not be moved.")
+    }
+}
+
+@Suite("Drop Stack drag out (DS1)")
+struct DropStackDragTests {
+    private let t0 = Date(timeIntervalSinceReferenceDate: 1_000_000)
+
+    @Test func whileTheDragIsInFlightAMoveOfItsFilesIsItsDrop() {
+        let drag = DropStackDrag(carrying: ["/a/one.txt", "/b/two.txt", "/a/Dir"], changeCount: 41)
+        #expect(drag.judge(froms: ["/a/one.txt", "/b/two.txt"], now: t0, changeCount: 41) == .ours)
+        // the destination may leave out what was already there: a part of the drag is still the drag
+        #expect(drag.judge(froms: ["/a/Dir"], now: t0, changeCount: 41) == .ours)
+        // a file the drag did not carry: some other move (the drag may still drop)
+        #expect(drag.judge(froms: ["/a/one.txt", "/c/other.txt"], now: t0, changeCount: 41) == .notOurs)
+        #expect(drag.judge(froms: [], now: t0, changeCount: 41) == .notOurs)
+        // a decomposed spelling of a carried file is the same file
+        let nfd = DropStackDrag(carrying: ["/a/R\u{00E9}sum\u{00E9}.pdf"], changeCount: 1)
+        #expect(nfd.judge(froms: ["/a/Re\u{0301}sume\u{0301}.pdf"], now: t0, changeCount: 1) == .ours)
+    }
+
+    @Test func aDragThatEndedWithoutMovingHasNoDropToMatch() {
+        // cancelled, copied (⌥, another disk, the card), a link, the Dock's Trash: a later move of the same files is never the drop
+        var drag = DropStackDrag(carrying: ["/a/one.txt"], changeCount: 7)
+        let keep = drag.ended(moved: false, at: t0)
+        #expect(!keep)
+        #expect(drag.endedAt == nil)
+    }
+
+    @Test func afterAMoveTheDropMayComeAMomentLaterButNotAfterAnotherDragBegan() {
+        var drag = DropStackDrag(carrying: ["/a/one.txt", "/b/two.txt"], changeCount: 7)
+        let keep = drag.ended(moved: true, at: t0)
+        #expect(keep)
+        #expect(drag.endedAt == t0)
+        #expect(drag.judge(froms: ["/a/one.txt", "/b/two.txt"], now: t0.addingTimeInterval(2), changeCount: 7) == .ours)
+        // a Finder drag of the same files (or one from a pane) rewrote the drag pasteboard: not ours, and the drag is over for good
+        #expect(drag.judge(froms: ["/a/one.txt", "/b/two.txt"], now: t0.addingTimeInterval(2), changeCount: 8) == .expired)
+        // too late: a move of the same files now is the user's own (⌘X ⌘V…)
+        #expect(drag.judge(froms: ["/a/one.txt"], now: t0.addingTimeInterval(DropStackDrag.graceSeconds + 0.5), changeCount: 7) == .expired)
+        // unless the drop's transfer is still at work (a big drop journals when it is done)
+        #expect(drag.judge(froms: ["/a/one.txt"], now: t0.addingTimeInterval(120), changeCount: 7, transferRunning: true) == .ours)
+        #expect(drag.judge(froms: ["/a/one.txt"], now: t0.addingTimeInterval(120), changeCount: 8, transferRunning: true) == .expired)
     }
 }

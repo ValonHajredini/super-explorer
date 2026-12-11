@@ -465,7 +465,8 @@ struct C1_ContextMenuTests {
             #expect(share["hasImage"].bool == true, "Share carries its icon")
             // no hand-made Services line: AppKit appends the services that apply when the menu opens (a made-up submenu stays empty)
             #expect(!state["lastOutline"].strings.contains("Services"), "\(state["lastOutline"].strings)")
-            #expect(state["lastOutline"].strings.last?.hasPrefix("Share") == true, "Finder's last line of ours")
+            // (of C1's lines: other stories' extras — Add to Drop Stack, group 40 — come after it, in their own block)
+            #expect(Self.ours(state["lastOutline"].strings).last?.hasPrefix("Share") == true, "Finder's last line of ours")
             // the window answers a service's request for the selected files, in both pasteboard types
             #expect(state["servicesRequestor"].bool == true)
             #expect(try await app.command("contextmenu.services.probe"))

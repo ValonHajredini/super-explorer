@@ -63,6 +63,8 @@ struct DropStackCardView: View {
                 .lineLimit(5)
                 .frame(maxWidth: .infinity)
                 .fixedSize(horizontal: false, vertical: true)
+                // clear of the dashed edge
+                .padding(.horizontal, 8)
                 .accessibilityIdentifier("dropstack.empty")
         }
         .frame(maxWidth: .infinity, minHeight: 78)
@@ -80,35 +82,38 @@ struct DropStackCardView: View {
     @ViewBuilder
     private func filled(_ store: DropStackStore) -> some View {
         let summary = store.summary
-        // the fan is the handle the whole stack is dragged out by: big, and centred — the sidebar is narrow
-        HStack {
-            Spacer(minLength: 0)
-            StackFan(store: store, context: context)
+        // the fan (the handle the whole stack is dragged out by) beside the title and the numbers: the card is the first thing in a narrow
+        // sidebar, so it stays short and Favorites stay in view
+        HStack(alignment: .center, spacing: 8) {
+            // the count sits on the pile like a Dock badge (so the title keeps the narrow width); it lets presses through to the drag handle
+            ZStack(alignment: .topTrailing) {
+                StackFan(store: store, context: context)
+                Text("\(store.count)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.accentColor))
+                    .offset(x: 4, y: -3)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel(String(localized: "\(Formatting.itemCount(store.count))"))
+                    .accessibilityIdentifier("dropstack.count")
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Drop Stack")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(summary.text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(summary.note ?? "")
+                    .accessibilityIdentifier("dropstack.summary")
+            }
             Spacer(minLength: 0)
         }
-        HStack(alignment: .center, spacing: 6) {
-            Text("Drop Stack")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            Text("\(store.count)")
-                .font(.caption.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(Capsule().fill(Color.accentColor))
-                .accessibilityLabel(String(localized: "\(Formatting.itemCount(store.count))"))
-                .accessibilityIdentifier("dropstack.count")
-            Spacer(minLength: 0)
-        }
-
-        Text(summary.text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(3)
-            .fixedSize(horizontal: false, vertical: true)
-            .help(summary.note ?? "")
-            .accessibilityIdentifier("dropstack.summary")
 
         HStack(spacing: 4) {
             Button {
@@ -132,6 +137,7 @@ struct DropStackCardView: View {
             Button(String(localized: "Clear")) { store.clear() }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
+                .font(.caption)
                 .lineLimit(1)
                 .fixedSize()
                 .disabled(store.busy)
@@ -144,8 +150,9 @@ struct DropStackCardView: View {
         actions(store)
     }
 
-    private static let rowHeight: CGFloat = 32
-    private static let listMaxHeight: CGFloat = 196
+    private static let rowHeight: CGFloat = 30
+    /// Five rows; more scroll inside the card.
+    private static let listMaxHeight: CGFloat = 150
 
     private func itemList(_ store: DropStackStore) -> some View {
         let height = min(CGFloat(store.count) * Self.rowHeight, Self.listMaxHeight)
@@ -165,8 +172,17 @@ struct DropStackCardView: View {
     private func actions(_ store: DropStackStore) -> some View {
         let canGo = !store.available.isEmpty && !store.busy
         return VStack(alignment: .leading, spacing: 6) {
-            moveButton(canGo)
-            copyButton(canGo)
+            // side by side where the sidebar is wide enough (the artboard), one above the other in a narrow one
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    moveButton(canGo)
+                    copyButton(canGo)
+                }
+                VStack(spacing: 6) {
+                    moveButton(canGo)
+                    copyButton(canGo)
+                }
+            }
             Toggle(isOn: Binding(get: { store.keepAfterMove }, set: { store.setKeepAfterMove($0) })) {
                 Text("Keep the stack after moving")
                     .font(.caption)
@@ -290,7 +306,7 @@ private struct StackFan: View {
     let context: WindowContext
     @State private var thumbnails: [String: NSImage] = [:]
 
-    private static let side: CGFloat = 34
+    private static let side: CGFloat = 30
 
     var body: some View {
         // bottom to top: the three most recently collected
@@ -308,7 +324,7 @@ private struct StackFan: View {
                     .offset(x: CGFloat(index - (shown.count - 1)) * 2 + CGFloat(shown.count - 1), y: CGFloat(shown.count - 1 - index) * -1)
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 40, height: 40)
         .contentShape(Rectangle())
         .overlay { DropStackDragHandle(context: context).accessibilityHidden(true) }
         .task(id: shown) {

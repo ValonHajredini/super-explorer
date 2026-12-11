@@ -25,22 +25,24 @@ public struct DropStackOutcome: Equatable, Sendable {
 
     /// Every item of the stack with what happened to it, in the stack's order.
     public private(set) var results: [(path: String, result: Result)]
+    /// The user cancelled the transfer (TR1): the items it never finished are `untouched` — they stay in the stack, no error.
+    public private(set) var cancelled = false
 
     public static func == (a: Self, b: Self) -> Bool {
-        a.results.count == b.results.count && zip(a.results, b.results).allSatisfy { $0.path == $1.path && $0.result == $1.result }
+        a.cancelled == b.cancelled && a.results.count == b.results.count
+            && zip(a.results, b.results).allSatisfy { $0.path == $1.path && $0.result == $1.result }
     }
 
     /// The top-most items: what is handed to the file operation. An item inside another item of the stack travels with it (a folder
     /// is moved whole, and moving its child first would only take the child out of it); the result of the outer one applies to it.
     public static func roots(of paths: [String]) -> [String] {
-        let keys = paths.map(DropStack.key)
-        return paths.enumerated().filter { index, _ in
-            !keys.enumerated().contains { other, key in other != index && keys[index].hasPrefix(key + "/") }
-        }.map(\.element)
+        let keys = Set(paths.map(DropStack.key))
+        return paths.filter { DropStack.nearestAncestor(of: DropStack.key($0), in: keys) == nil }
     }
 
     /// `stack` = every path in the stack; `result` = what `FileOperations.paste` answered for `roots(of: stack)`.
     public init(stack: [String], result: PasteResult) {
+        cancelled = result.cancelled
         var arrived: [String: String] = [:]
         for item in result.moved + result.copied {
             guard let from = item.from?.path, let to = item.to?.path else { continue }
@@ -51,12 +53,15 @@ public struct DropStackOutcome: Equatable, Sendable {
             failed[DropStack.key(failure.url.path)] = failure.reason
         }
         let already = Set(result.skipped.map { DropStack.key($0.path) })
-        let roots = Self.roots(of: stack)
+        // the roots never hold one another, so the one an item travels with is the only root among the item and the folders above it
+        var rootByKey: [String: String] = [:]
+        for root in Self.roots(of: stack) { rootByKey[DropStack.key(root)] = root }
+        let rootKeys = Set(rootByKey.keys)
         results = stack.map { path in
             // the root this item travels with (itself when it is one)
             let key = DropStack.key(path)
-            let root = roots.first { key == DropStack.key($0) || key.hasPrefix(DropStack.key($0) + "/") } ?? path
-            let rootKey = DropStack.key(root)
+            let rootKey = rootKeys.contains(key) ? key : (DropStack.nearestAncestor(of: key, in: rootKeys) ?? key)
+            let root = rootByKey[rootKey] ?? path
             // a failure wins over an arrival: a move across disks that copied but could not remove the original ("originalKept")
             // left the item where it was
             if let reason = failed[rootKey] { return (path, .failed(reason)) }
@@ -69,6 +74,7 @@ public struct DropStackOutcome: Equatable, Sendable {
     public var arrivedCount: Int { results.filter { if case .arrived = $0.result { true } else { false } }.count }
     public var alreadyCount: Int { results.filter { $0.result == .alreadyThere }.count }
     public var failedCount: Int { results.filter { if case .failed = $0.result { true } else { false } }.count }
+    public var untouchedCount: Int { results.filter { $0.result == .untouched }.count }
 
     /// What one item of the stack becomes: itself (unchanged), its new place, or `nil` (it leaves the stack).
     private func replacement(of path: String, _ result: Result, mode: DropStackMode, keep: Bool) -> String? {
@@ -117,7 +123,8 @@ public struct DropStackOutcome: Equatable, Sendable {
     }
 
     /// "Moved 4 items to Documents." · "Moved “a.txt” to Documents." · "“a.txt” is already in Documents." ·
-    /// "Copied 3 items to Documents. 1 item could not be copied." · "Nothing was moved. 2 items could not be moved."
+    /// "Copied 3 items to Documents. 1 item could not be copied." · "Nothing was moved. 2 items could not be moved." ·
+    /// "Moved 2 items to Documents. Cancelled: 3 items not moved." · "Cancelled: nothing was copied."
     public func message(mode: DropStackMode, destination: String) -> String {
         let arrived = arrivedCount, already = alreadyCount, failed = failedCount
         var parts: [String] = []
@@ -137,6 +144,13 @@ public struct DropStackOutcome: Equatable, Sendable {
             if arrived == 0 && already == 0 { parts.append(String(localized: "Nothing was \(mode.infinitive).")) }
             let count = Formatting.itemCount(failed)
             parts.append(String(localized: "\(count) could not be \(mode.infinitive)."))
+        }
+        if cancelled {
+            if parts.isEmpty {
+                parts.append(String(localized: "Cancelled: nothing was \(mode.infinitive)."))
+            } else if untouchedCount > 0 {
+                parts.append(String(localized: "Cancelled: \(Formatting.itemCount(untouchedCount)) not \(mode.infinitive)."))
+            }
         }
         if parts.isEmpty { parts.append(String(localized: "Nothing was \(mode.infinitive).")) }
         return parts.joined(separator: " ")
@@ -166,5 +180,62 @@ extension DropStack {
             if out.count == limit { break }
         }
         return out
+    }
+}
+
+// MARK: - dragging the stack out
+
+/// Was a move the DROP of the stack's own drag (DS1)? The stack learns what a drop did from the journal, which says only "these files
+/// moved". A move is taken for the stack's drop — so that, with "Keep the stack after moving" off, its items leave the stack — only when
+/// it cannot be anything else:
+/// - the drag is still in flight (AppKit hands the drop to the destination before it tells the source the drag ended), or it ended a
+///   moment ago (`graceSeconds`, or while a transfer is still at work) WITH a move — a cancelled drag, a copy (⌥, another disk, the card itself), a link or the Dock's Trash has
+///   no move to match;
+/// - no other drag has begun since ours: the system-wide drag pasteboard still has the `changeCount` our session left (every drag that
+///   starts, in any app, rewrites it — D1's rule for its own drags), so a Finder drag of the same files, or a later drag of them in a pane,
+///   is never ours;
+/// - every file that moved is one the drag carried.
+/// Anything else (⌘X ⌘V of the same files a second later, an undo, a rename) is followed like any move: the items stay, at their new place.
+public struct DropStackDrag: Equatable, Sendable {
+    public static let graceSeconds: TimeInterval = 6
+
+    /// What the drag carries (`DropStack.key`s).
+    public let keys: Set<String>
+    /// The drag pasteboard's `changeCount` once our session had written to it.
+    public let changeCount: Int
+    /// When the drag ended with a move (nil = still in flight).
+    public private(set) var endedAt: Date?
+
+    public init(carrying paths: [String], changeCount: Int) {
+        keys = Set(paths.map(DropStack.key))
+        self.changeCount = changeCount
+    }
+
+    /// AppKit says the drag ended; `moved` = its operation holds a move (or the generic one Finder may answer). `false` = no drop of this
+    /// drag can move anything any more: forget it.
+    public mutating func ended(moved: Bool, at date: Date) -> Bool {
+        guard moved else { return false }
+        endedAt = date
+        return true
+    }
+
+    public enum Verdict: Equatable, Sendable {
+        /// The drop of this drag.
+        case ours
+        /// Some other move; the drag may still drop.
+        case notOurs
+        /// Too late, or another drag began since: forget the drag.
+        case expired
+    }
+
+    /// `froms` = where the moved files were; `changeCount` = the drag pasteboard's now; `transferRunning` = a transfer (TR1) is still
+    /// at work — a big drop journals its move only when its transfer is done, minutes later perhaps, so the moment lasts while one runs.
+    public func judge(froms: [String], now: Date, changeCount current: Int, transferRunning: Bool = false) -> Verdict {
+        if let endedAt {
+            if current != changeCount { return .expired }
+            if !transferRunning, now.timeIntervalSince(endedAt) > Self.graceSeconds { return .expired }
+        }
+        let moved = Set(froms.map(DropStack.key))
+        return !moved.isEmpty && moved.isSubset(of: keys) ? .ours : .notOurs
     }
 }

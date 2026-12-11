@@ -1729,9 +1729,10 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
 
 A card at the top of the sidebar (`sidebarSections` `dropstack`, order 1, untitled `.view`; Favorites is 10) that COLLECTS files from many folders and moves
 them together. Empty it is a dashed drop zone ("Drag files here to collect them, then move them together"); with items: a fan of the real icons / thumbnails
-(the last three collected; the drag handle), "Drop Stack" + count badge, "5 items from 3 folders · 2.6 MB" (sizes of files only — folders are not walked;
-the tooltip says so), "Hide / Show items" + "Clear", the list (icon, name, source folder, ✕ — a lazy list capped at ~6 rows high), "Move all to…" (prominent),
-"Copy all to…", "Keep the stack after moving", and a status line. It is sidebar content: system fills / controls only, no glass on glass. A sidebar row
+(the last three collected; the drag handle) with the count as a badge on it, beside "Drop Stack" and "5 items from 3 folders · 2.6 MB" (sizes of files only —
+folders are not walked; the tooltip says so), "Hide / Show items" + "Clear", the list (icon, name, source folder, ✕ — a lazy list capped at 5 rows high), "Move
+all to…" (prominent) and "Copy all to…" (side by side when the sidebar is wide enough, `ViewThatFits`), "Keep the stack after moving", and a status line. It is
+kept short on purpose: it is the first thing in the sidebar and must not push Favorites out of a default-sized window. It is sidebar content: system fills / controls only, no glass on glass. A sidebar row
 truncates every `Text` to one line unless it has an explicit `lineLimit` — set one on anything that must wrap.
 
 - **Collecting never touches a file** — references only. Ways in: a drop on the card (`DropStackDrop`, a SwiftUI `DropDelegate`; reads the drag pasteboard through
@@ -1746,31 +1747,39 @@ truncates every `Text` to one line unless it has an explicit `lineLimit` — set
 - **Using it**: *Drag out* — `DropStackDragHandle` (an AppKit view over the fan) starts ONE native session with a file URL for every available top-most item
   (an item inside another travels with its folder), `FileDrop.localMask` / `outsideMask`, the Finder-style picture (`DragRowImage`: icon + name pill, AppKit
   stacks them and adds the badge), reported through `FileDrop.dragBegan` / `dragEnded` — so D1's destinations choose move / copy (⌥ copies, another disk or app
-  copies). The stack learns what a drop did from the journal: a `.move` entry whose items are all from the stack drag (begun ≤ 6 s ago / still in flight) is
-  "its own drop" — "Keep" off removes the items, on makes them follow; a copy changes nothing. *Move all to… / Copy all to…* — an `NSOpenPanel` sheet (folders
+  copies). The stack learns what a drop did from the journal: a `.move` entry (not an undo's replay) is "its own drop" only by `DropStackDrag.judge` (Core) — the
+  drag is still in flight, or AppKit said it ended WITH a move ≤ 6 s ago and the system drag pasteboard's `changeCount` is still the one the session left (no drag
+  has begun since, in any app — D1's rule), and every moved file is one the drag carried. Then "Keep" off removes the items, on makes them follow; anything else
+  (a cancelled or copying drag followed by ⌘X ⌘V, a pane's drag or Finder's drag of the same files) is followed like any move; a copy changes nothing. *Move all to… / Copy all to…* — an `NSOpenPanel` sheet (folders
   only; `DropStackFolderPicker`), then `FileOperations.paste` off the main thread for the top-most available items, journaled (`.copy` for what was copied, `.move`
   for what moved: ⌘Z), never overwrites ("name 2"). Outcome per item: arrived (→ with Keep on the item follows to its new path; off it leaves), already in the
   folder (a move: leaves, no error), failed (stays, its reason in plain words on the row and in the status line — no alert sheet), a copy never changes the
-  stack. The arrivals are selected in panes showing the folder. **TR1 is not on main**: when `TransferCenter` is, wrap `ops.paste` in `DropStackStore.transfer`
-  like `FileOpsRunner.paste` does (the store's `busy` flag already holds its own journal follow-up back).
-- **Staying correct**: items follow a move / rename made in the app and leave when trashed — `DropStackStore.follow(_:)` watches `FileJournal.didRecord` (ignored
-  while the stack's own transfer runs); **U1 is not on main** — when `FollowMoves.register` exists, replace that subscription with
-  `FollowMoves.shared.register("dropstack")` calling `followMoves(_:)`. Outside the app: each source folder (≤ 24, a `DirectoryWatcher` of the store's own — the
+  stack. The arrivals are selected in panes showing the folder. **It is a transfer (TR1)** like every paste: `TransferCenter.begin` / `run` with
+  `ops.paste(…, transfer:)` — the toolbar's ring and row with Cancel, turns with other transfers in the same folders, the quit cancels it — and the card
+  says "Moving 3 items to “Dest”…" meanwhile. The journal is recorded in `finished`, inside `recordingOwnOutcome` (which holds back the follow-up of exactly
+  those entries; any other move / trash meanwhile is followed). A cancel keeps what it never reached in the stack, without an error ("Copied “a.txt” to
+  Dest. Cancelled: 2 items not copied."). A drop of the dragged-out stack is D1's transfer: its journal entry may come minutes later, so
+  `DropStackDrag.judge` keeps the moment open while `TransferCenter.shared.hasTransfers`.
+- **Staying correct**: items follow a move / rename made in the app (an undo's too) and leave when trashed — U1's `FollowMoves.shared.register("dropstack", …)`
+  in `DropStackFeature` calls `followJournalMoves` / `followTrashed` (except for the stack transfer's own entries); the drop-of-its-own-drag check reads the
+  announced entry as `journal.last` (op `.move`, not a replay — the handlers are told no op). Outside the app: each source folder (≤ 24, a `DirectoryWatcher` of the store's own — the
   panes' `watchedFolders` count is untouched), app activation and volume mount / unmount trigger a debounced re-check (`lstat` off the main thread). **An item that is
   gone** (ENOENT on a mounted volume) is dimmed with "Missing — removing" for 1.8 s (`SE_DROPSTACK_LINGER_MS`, e2e only), re-checked, then dropped with a line that
-  says so — an editor that replaces a file in place does not lose it; **an item on a volume that is not connected** (`/Volumes/<name>` missing) only looks gone: it stays,
+  says so — an editor that replaces a file in place does not lose it; **an item on a volume that is not connected** (`/Volumes/<name>` is no mount point —
+  missing, or a folder left behind on `/Volumes`' own device: `DropStackCheck.isMountPoint`) only looks gone: it stays,
   dimmed, "Disk not connected", and is left out of a transfer; an item the app may not look at (EACCES…) is kept.
-- **Test state** `features.dropstack`: `items[{path name source state(present|missing|offline) vanishing reason isFolder}]`, `count folders summary bytes keep
+- **Test state** `features.dropstack` (a running transfer of the stack is also in `features.transfers`): `items[{path name source state(present|missing|offline) vanishing reason isFolder}]`, `count folders summary bytes keep
   expanded busy notice{text problem} saved watched checks leftOut available roots lastAsk{mode count picked}`. Identifiers: `dropstack.card|empty|fan|count|summary|
   clear|toggle-items|list|move-all|copy-all|keep|notice`, `dropstack.row:<path>`, `dropstack.remove:<path>` (label "Remove <name> from Drop Stack"). Commands:
   `dropstack.add|move-all|copy-all|clear|keep`.
-- **e2e seams (inert without `SE_E2E=1`)**: the folder picker answers from `<userData>/e2e-dropstack-pick.json` (`{"path": "/folder"}`, consumed on use; absent =
+- **e2e seams (inert without `SE_E2E=1`)**: the command `dropstack.e2e-drag-cancelled` (registered only under e2e) is AppKit's "the stack drag ended and nobody
+  took it" — a test's real drag session never ends by itself; the folder picker answers from `<userData>/e2e-dropstack-pick.json` (`{"path": "/folder"}`, consumed on use; absent =
   cancelled); a drop on the card goes through D1's `dragdrop.e2e-drop` with `target: {point: [x, y]}` at `dropstack.card`'s frame. **A real drag session started by a
   test never ends** (the window server owns the pointer): the drag-out tests do a real mouse drag from `dropstack.fan` (asserting what the session carries in
   `features.dragdrop.log`) and then hand the destination the drop through the seam. **`app.press` (AXPress) does not reach SwiftUI buttons inside the sidebar list under
   e2e — use `click`.** An e2e run rewrites every story's screenshots flat while the screen is locked: `git checkout -- docs/screenshots` the ones that are not yours.
 - **Not done here (hand checks)**: the real `NSOpenPanel`, a real drag from the fan into Finder / the Dock / Mail, VoiceOver activation of the card's buttons
-  (AXPress), and the compositor screenshots (`docs/screenshots/DS1-*.png` were taken flat while the screen was locked — retake on an unlocked Mac).
+  (AXPress). The screenshots `docs/screenshots/DS1-*.png` are compositor captures (review, unlocked screen).
 
 ## Rules of the road (every feature)
 

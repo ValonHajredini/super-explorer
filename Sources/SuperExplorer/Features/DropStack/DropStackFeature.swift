@@ -11,6 +11,9 @@ import SwiftUI
 final class DropStackFeature: Feature {
     override class func register(in app: AppRegistry) {
         DropStackStore.shared.start()
+        // moves, renames and trashes made in the app (an undo's too) reach the stack through U1's seam
+        FollowMoves.shared.register("dropstack", onMoves: { DropStackStore.shared.followJournalMoves($0) })
+        FollowMoves.shared.register("dropstack", onTrashed: { DropStackStore.shared.followTrashed($0) })
 
         // the card: the first thing in the sidebar (Favorites is 10, Groups 20, Locations 30, Tags 40)
         app.sidebarSections.add(
@@ -21,11 +24,11 @@ final class DropStackFeature: Feature {
             Command(
                 id: "dropstack.add", order: 110, title: String(localized: "Add to Drop Stack"), menu: .file(42, order: 1),
                 symbol: "square.stack.3d.down.right",
-                when: { !DropStackActions.addable($0).isEmpty }, run: { DropStackActions.addSelection($0) }))
+                when: { DropStackActions.canAdd($0) }, run: { DropStackActions.addSelection($0) }))
         app.contextMenuItems.add(
             ContextMenuContribution(
                 id: "dropstack.add", order: 40, group: 40, title: { _ in String(localized: "Add to Drop Stack") },
-                when: { !DropStackActions.addable($0).isEmpty }, run: { DropStackActions.addSelection($0) }))
+                when: { DropStackActions.canAdd($0) }, run: { DropStackActions.addSelection($0) }))
 
         // the rest of the File menu's Drop Stack group is there only while the stack holds something
         let showing: @MainActor (CommandContext) -> Bool = { _ in !DropStackStore.shared.isEmpty }
@@ -53,6 +56,15 @@ final class DropStackFeature: Feature {
                 run: { _ in DropStackStore.shared.setKeepAfterMove(!DropStackStore.shared.keepAfterMove) }))
 
         app.testState.add(TestStateContribution(id: "dropstack") { DropStackProbe.snapshot() })
+
+        // e2e only: a drag session a test starts never ends (the window server owns the pointer), so this is AppKit's "the drag of the stack
+        // ended, and nobody took it" — what a cancelled drag (Esc, a release over nothing) tells the source
+        if AppServices.shared.environment.isE2E {
+            app.commands.add(
+                Command(
+                    id: "dropstack.e2e-drag-cancelled", order: 990, title: "End the Drop Stack drag with no drop",
+                    run: { _ in DropStackStore.shared.stackDragEnded(operation: []) }))
+        }
     }
 }
 

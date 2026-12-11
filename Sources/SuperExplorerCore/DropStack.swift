@@ -99,6 +99,19 @@ public struct DropStack: Equatable, Sendable {
 
     public func contains(_ path: String) -> Bool { keys.contains(Self.key(path)) }
 
+    /// The nearest folder ABOVE `key` (a `key` spelling, never `key` itself) that is in `set`, walking up one component at a time — so a
+    /// question about a whole stack costs its items × their depth, never items × items (10,000 items must stay instant).
+    static func nearestAncestor(of key: String, in set: Set<String>) -> String? {
+        guard !set.isEmpty else { return nil }
+        var end = key.endIndex
+        while let slash = key[..<end].lastIndex(of: "/"), slash > key.startIndex {
+            let parent = String(key[..<slash])
+            if set.contains(parent) { return parent }
+            end = slash
+        }
+        return nil
+    }
+
     // MARK: changing
 
     public struct Added: Equatable, Sendable {
@@ -151,13 +164,11 @@ public struct DropStack: Equatable, Sendable {
     /// Items inside — or being — one of `gone` (went to the Trash, or left the stack with a folder that was moved away by a drag).
     @discardableResult
     public mutating func forget(subtreesOf gone: [String]) -> Bool {
-        let goneKeys = gone.compactMap(Self.clean).map(Self.key)
+        guard !paths.isEmpty else { return false }  // a trash of 10,000 files costs an empty stack nothing
+        let goneKeys = Set(gone.compactMap(Self.clean).map(Self.key))
         guard !goneKeys.isEmpty else { return false }
         let doomed = Set(
-            paths.filter { path in
-                let own = Self.key(path)
-                return goneKeys.contains { own == $0 || own.hasPrefix($0 + "/") }
-            }.map(Self.key))
+            paths.map(Self.key).filter { own in goneKeys.contains(own) || Self.nearestAncestor(of: own, in: goneKeys) != nil })
         return remove(keys: doomed)
     }
 
@@ -165,8 +176,9 @@ public struct DropStack: Equatable, Sendable {
     /// Two items that end up at the same place become one.
     @discardableResult
     public mutating func rebase(_ moves: [(from: String, to: String)]) -> Bool {
-        guard !moves.isEmpty else { return false }
-        let moved = paths.map { DropStackMoves.rebase($0, moves) }
+        guard !moves.isEmpty, !paths.isEmpty else { return false }
+        let table = DropStackMoves.Table(moves)
+        let moved = paths.map { table.rebase($0) }
         guard moved != paths else { return false }
         paths = []
         keys = []
@@ -188,18 +200,43 @@ public enum DropStackMoves {
     /// Where `path` is after `moves` (`from` → `to`, all made together). One move applies, never a chain: the innermost one that contains
     /// the path wins, and a name that merely starts the same is not inside. A move of `/` or onto itself is ignored.
     /// (U1's `PathRebase` is the same rule for every store that keeps paths.)
-    public static func rebase(_ path: String, _ moves: [(from: String, to: String)]) -> String {
-        let p = PathUtil.normalize(path)
-        var best: (from: String, to: String)?
-        for move in moves {
-            let from = PathUtil.normalize(move.from)
-            let to = PathUtil.normalize(move.to)
-            if from == "/" || from == to { continue }
-            guard p == from || p.hasPrefix(from + "/") else { continue }
-            if best == nil || from.count > best!.from.count { best = (from, to) }
+    public static func rebase(_ path: String, _ moves: [(from: String, to: String)]) -> String { Table(moves).rebase(path) }
+
+    /// The moves looked up by where they came from (by `DropStack.key`, so an NFD path from Finder meets the NFC one of a file operation):
+    /// rebasing a path walks up its own components, so a stack of n items and a move of m items cost n × depth, never n × m.
+    struct Table {
+        private var to: [String: String] = [:]
+        private var froms: Set<String> = []
+
+        init(_ moves: [(from: String, to: String)]) {
+            for move in moves {
+                let from = PathUtil.normalize(move.from)
+                let destination = PathUtil.normalize(move.to)
+                if from == "/" || from == destination { continue }
+                to[DropStack.key(from)] = destination
+            }
+            froms = Set(to.keys)
         }
-        guard let best else { return path }
-        return PathUtil.normalize(best.to + p.dropFirst(best.from.count))
+
+        func rebase(_ path: String) -> String {
+            guard !to.isEmpty else { return path }
+            let p = PathUtil.normalize(path)
+            let key = DropStack.key(p)
+            // the path itself, then each folder above it: the first one that moved is the innermost move
+            let from: String
+            if to[key] != nil {
+                from = key
+            } else if let above = DropStack.nearestAncestor(of: key, in: froms) {
+                from = above
+            } else {
+                return path
+            }
+            guard let destination = to[from] else { return path }
+            // the rest of the path below the moved folder, by components (a key and its path have the same components)
+            let depth = from.split(separator: "/", omittingEmptySubsequences: true).count
+            let rest = p.split(separator: "/", omittingEmptySubsequences: true).dropFirst(depth)
+            return PathUtil.normalize(([destination] + rest.map(String.init)).joined(separator: "/"))
+        }
     }
 }
 
@@ -271,6 +308,16 @@ public enum DropStackCheck {
         let parts = PathUtil.normalize(path).split(separator: "/", omittingEmptySubsequences: true)
         guard parts.count >= 2, parts[0] == "Volumes" else { return nil }
         return "/Volumes/" + parts[1]
+    }
+
+    /// Is a disk mounted at `root` (`/Volumes/<name>`)? A folder left behind there by a disk that went away (or made by hand) is no disk:
+    /// what is mounted lives on another device than the folder holding it (the startup disk's link in `/Volumes` leads to `/`, another
+    /// device too). Unknown = not mounted, so an item is kept dimmed rather than dropped on a guess.
+    public static func isMountPoint(_ root: String) -> Bool {
+        var volume = stat()
+        var parent = stat()
+        guard stat(root, &volume) == 0, stat((root as NSString).deletingLastPathComponent, &parent) == 0 else { return false }
+        return volume.st_dev != parent.st_dev
     }
 
     /// `errorNumber` is what `lstat` said (`nil` = it worked); `volumeMounted` answers "is the volume this path is on there?" (only asked

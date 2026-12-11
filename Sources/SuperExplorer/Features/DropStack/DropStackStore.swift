@@ -8,7 +8,7 @@ import SuperExplorerCore
 ///
 /// **Staying correct.** An item is a path, and paths change under the stack:
 /// - *inside the app* a move, rename or trash is known from the `FileJournal` the moment it happened (the item follows, or leaves when it
-///   went to the Trash). U1's `FollowMoves` takes this over when it is on main (`followMoves(_:)` is its entry);
+///   went to the Trash), through U1's `FollowMoves` (`followJournalMoves` / `followTrashed`, an undo's replay included);
 /// - *outside the app* each source folder is watched (FSEvents, a watcher of its own — the panes' count is untouched), and the items are
 ///   looked at again when the app comes forward and when a disk comes or goes;
 /// - an item that is **gone** is dimmed with "Missing" for a moment and then dropped from the stack, with a line that says so (the
@@ -60,8 +60,10 @@ final class DropStackStore {
     @ObservationIgnored private var watches: [String: DirectoryWatcher.Token] = [:]
     /// The most source folders watched at once; items from further folders are still looked at when the app comes forward.
     @ObservationIgnored static let maxWatchedFolders = 24
-    /// The drag of the whole stack that is in flight or ended a moment ago (see `follow`).
-    @ObservationIgnored private var stackDrag: (keys: Set<String>, endedAt: Date?)?
+    /// The drag of the whole stack that is in flight, or that ended a moment ago with a move (see `consumeStackDrag`).
+    @ObservationIgnored private var stackDrag: DropStackDrag?
+    /// The stack's own transfer is journaling what it did: the journal's follow-up is ours to apply, item by item.
+    @ObservationIgnored private var recordingOwnOutcome = false
 
     private init() {}
 
@@ -84,11 +86,6 @@ final class DropStackStore {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
                 Task { @MainActor in DropStackStore.shared.scheduleCheck(after: 300) }
             }
-        }
-        // the entry is taken out of the note as a Sendable value (the note itself must not cross into the main actor)
-        center.addObserver(forName: FileJournal.didRecord, object: nil, queue: .main) { note in
-            guard let entry = note.userInfo?["entry"] as? JournalEntry else { return }
-            MainActor.assumeIsolated { DropStackStore.shared.follow(entry) }
         }
         syncWatches()
         scheduleCheck(after: 0)
@@ -170,27 +167,32 @@ final class DropStackStore {
 
     // MARK: following moves
 
-    /// What a journal entry means for the stack: a move or rename carries every item under it, a trash lets go. Ignored while the stack's own
-    /// transfer is running (it applies its own outcome, item by item).
-    private func follow(_ entry: JournalEntry) {
-        guard !busy else { return }
-        switch entry.op {
-        case .move, .rename:
-            let moves = entry.items.compactMap { item in item.from.flatMap { from in item.to.map { (from: from.path, to: $0.path) } } }
-            guard !moves.isEmpty else { return }
-            if entry.op == .move, consumeStackDrag(moves) { return }
-            followMoves(moves)
-        case .trash:
-            var next = stack
-            if next.forget(subtreesOf: entry.items.compactMap { $0.from?.path }) {
-                stack = next
-                changed()
-            }
-        default: break
+    /// U1's `FollowMoves` ("dropstack", registered in `DropStackFeature`): a move or rename made in the app — an undo's too — carries every
+    /// item under it. The stack transfer's own two entries are skipped (it applies its own outcome, item by item).
+    func followJournalMoves(_ moves: [PathMove]) {
+        guard !recordingOwnOutcome, !isEmpty, !moves.isEmpty else { return }  // an empty stack has nothing to follow (a move of 10,000 files costs it nothing)
+        let pairs = moves.map { (from: $0.from.path, to: $0.to.path) }
+        // the entry being announced is the journal's last one (it is recorded, then announced, on the main thread): only a real move —
+        // not a rename, not an undo's replay — can be the drop of the stack's own drag
+        if let entry = AppServices.shared.journal.last, entry.op == .move, !entry.isReplay, PathRebase.moves(of: entry) == moves,
+            consumeStackDrag(pairs)
+        {
+            return
+        }
+        followMoves(pairs)
+    }
+
+    /// U1's `FollowMoves`: items went to the Trash (`trashed` = where they were) — the stack lets go of them and of whatever was inside.
+    func followTrashed(_ trashed: [URL]) {
+        guard !recordingOwnOutcome, !isEmpty else { return }
+        var next = stack
+        if next.forget(subtreesOf: trashed.map(\.path)) {
+            stack = next
+            changed()
         }
     }
 
-    /// Files went `from` → `to`: the items under them follow. `FollowMoves` (U1) calls this once it is on main; until then `follow(_:)` does.
+    /// Files went `from` → `to`: the items under them follow.
     func followMoves(_ moves: [(from: String, to: String)]) {
         var next = stack
         guard next.rebase(moves) else { return }
@@ -200,31 +202,50 @@ final class DropStackStore {
 
     // MARK: dragging the stack out
 
-    /// The drag of the whole stack started: `urls` are what it carries.
-    func stackDragBegan(_ urls: [URL]) {
-        stackDrag = (Set(urls.map { DropStack.key($0.path) }), nil)
+    /// The drag of the whole stack started: `urls` are what it carries, `changeCount` the drag pasteboard's once the session wrote it.
+    func stackDragBegan(_ urls: [URL], changeCount: Int) {
+        stackDrag = DropStackDrag(carrying: urls.map(\.path), changeCount: changeCount)
     }
 
-    func stackDragEnded() {
-        guard let drag = stackDrag else { return }
-        stackDrag = (drag.keys, Date())
-        // the drop's journal entry is recorded off a Task that loads the dropped URLs: it may come a moment after the drag ended
+    /// AppKit says how the drag ended. Only a drop that MOVED can have moved the items (`DropStackDrag`): after a cancelled drag, a copy, a
+    /// link or the Dock's Trash (that one comes back as a trash entry) a later move of the same files is never taken for the stack's drop.
+    func stackDragEnded(operation: NSDragOperation) {
+        guard var drag = stackDrag else { return }
+        let ended = Date()
+        guard drag.ended(moved: !operation.isDisjoint(with: [.move, .generic]), at: ended) else {
+            stackDrag = nil
+            return
+        }
+        stackDrag = drag
+        // the drop's journal entry is recorded once the destination's transfer is done: a moment after the drag ended, or as long as a
+        // big transfer takes
         Task {
-            try? await Task.sleep(for: .seconds(6))
-            if let current = stackDrag, let ended = current.endedAt, Date().timeIntervalSince(ended) >= 5.9 { stackDrag = nil }
+            try? await Task.sleep(for: .seconds(DropStackDrag.graceSeconds))
+            while stackDrag?.endedAt == ended, TransferCenter.shared.hasTransfers { try? await Task.sleep(for: .seconds(1)) }
+            if stackDrag?.endedAt == ended { stackDrag = nil }
+        }
+    }
+
+    /// Is a move of `moves` the drop of the stack drag? (`DropStackDrag.judge`: in flight, or ended a moment ago with a move while no
+    /// other drag has begun since — and only for files the drag carried.)
+    private func isStackDrop(_ moves: [(from: String, to: String)]) -> Bool {
+        guard let drag = stackDrag else { return false }
+        let verdict = drag.judge(
+            froms: moves.map(\.from), now: Date(), changeCount: NSPasteboard(name: .drag).changeCount,
+            transferRunning: TransferCenter.shared.hasTransfers)
+        switch verdict {
+        case .ours: return true
+        case .notOurs: return false
+        case .expired:
+            stackDrag = nil
+            return false
         }
     }
 
     /// A move that took (some of) the items of the stack drag to a folder: with "Keep the stack after moving" the items follow, without it
     /// they leave the stack — the same answer "Move all to…" gives. One drop, one match.
     private func consumeStackDrag(_ moves: [(from: String, to: String)]) -> Bool {
-        guard let drag = stackDrag else { return false }
-        if let ended = drag.endedAt, Date().timeIntervalSince(ended) > 6 {
-            stackDrag = nil
-            return false
-        }
-        let froms = Set(moves.map { DropStack.key($0.from) })
-        guard !froms.isEmpty, froms.isSubset(of: drag.keys) else { return false }
+        guard isStackDrop(moves) else { return false }
         stackDrag = nil
         var next = stack
         if keepAfterMove {
@@ -232,7 +253,7 @@ final class DropStackStore {
         } else {
             _ = next.forget(subtreesOf: moves.map(\.from))
         }
-        let folder = ((moves[0].to as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        let folder = Self.name(of: URL(fileURLWithPath: (moves[0].to as NSString).deletingLastPathComponent))
         let moved = Formatting.itemCount(moves.count)
         post(String(localized: "Moved \(moved) to \(folder)."), isProblem: false)
         if next != stack {
@@ -244,9 +265,10 @@ final class DropStackStore {
 
     // MARK: moving and copying the whole stack
 
-    /// Hand the available items to `FileOperations` (never overwrites; journaled, so ⌘Z undoes it) and apply the outcome to the stack.
-    /// A copy never changes the stack. A move empties it unless "Keep the stack after moving" is on, then the items follow to their new
-    /// place. An item that failed stays, with the reason on its row.
+    /// Hand the available items to `FileOperations` as a transfer (never overwrites; progress and Cancel in the toolbar; journaled, so ⌘Z
+    /// undoes it) and apply the outcome to the stack. A copy never changes the stack. A move empties it unless "Keep the stack after moving"
+    /// is on, then the items follow to their new place. An item that failed stays, with the reason on its row; one a cancel never reached
+    /// stays too, without one.
     func transfer(_ mode: DropStackMode, into folder: URL, window: WindowContext?) async {
         guard !busy else { return }
         let attempted = available
@@ -258,15 +280,29 @@ final class DropStackStore {
         let roots = DropStackOutcome.roots(of: attempted)
         let sources = roots.map { URL(fileURLWithPath: $0) }
         let target = folder.fileNormalized
-        let ops = AppServices.shared.fileOperations
         let journal = AppServices.shared.journal
+        let fileMode: PasteMode = mode == .copy ? .copy : .move
+        // a transfer like every paste (TR1): the toolbar's ring and row with Cancel, turns with other transfers in the same folders, the
+        // quit cancels it cleanly; `begin` is synchronous so transfers keep the order of the user's actions
+        let center = TransferCenter.shared
+        let transfer = center.begin(kind: fileMode == .move ? .move : .copy, sources: sources, destination: target, window: window?.window)
         busy = true
         reasons = [:]
-        let fileMode: PasteMode = mode == .copy ? .copy : .move
-        let result = await Task.detached { ops.paste(sources, into: target, mode: fileMode) }.value
-        // recorded while `busy`: the journal's own follow-up is ours to apply, item by item, below
-        journal.record(.copy, items: result.copied)
-        journal.record(.move, items: result.moved)
+        // the card says what is running for as long as it runs (a big move takes a while; the transfer's own progress is elsewhere)
+        let what = Formatting.itemCount(roots.count)
+        let place = Self.name(of: target)
+        post(mode == .move ? String(localized: "Moving \(what) to “\(place)”…") : String(localized: "Copying \(what) to “\(place)”…"), isProblem: false, sticky: true)
+        let result = await center.run(
+            transfer, sources: sources, mode: fileMode,
+            work: { ops, tracker in ops.paste(sources, into: target, mode: fileMode, transfer: tracker) },
+            finished: { result in
+                // before the next transfer in these folders starts: the journal keeps their order. The follow-up of these two entries is
+                // ours to apply, item by item, below (any other entry meanwhile — a rename, a trash of an item added since — is followed)
+                recordingOwnOutcome = true
+                journal.record(.copy, items: result.copied)
+                journal.record(.move, items: result.moved)
+                recordingOwnOutcome = false
+            })
         let outcome = DropStackOutcome(stack: attempted, result: result)
         var next = stack
         _ = next.replace(with: outcome.updated(stack: stack.paths, mode: mode, keep: keepAfterMove))
@@ -445,7 +481,7 @@ final class DropStackStore {
                 if let known = mounted[root] {
                     volumeMounted = known
                 } else {
-                    volumeMounted = FileManager.default.fileExists(atPath: root)
+                    volumeMounted = DropStackCheck.isMountPoint(root)
                     mounted[root] = volumeMounted
                 }
             }
@@ -463,10 +499,12 @@ final class DropStackStore {
 
     // MARK: the status line
 
-    func post(_ text: String, isProblem: Bool) {
+    /// `sticky` = stays until the next notice replaces it (what a running transfer says).
+    func post(_ text: String, isProblem: Bool, sticky: Bool = false) {
         noticeCounter += 1
         let mine = noticeCounter
         notice = Notice(id: mine, text: text, isProblem: isProblem)
+        guard !sticky else { return }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(isProblem ? 14 : 7))
             guard let self, self.notice?.id == mine else { return }

@@ -8,8 +8,9 @@ import SwiftUI
 /// (`FileDrop`: same disk moves, ⌥ copies, another disk or another app copies). The picture is the one Finder shows: the file's icon and its
 /// name on the selection's pill, several stacked (AppKit adds the count badge).
 ///
-/// What the stack does after a drop that MOVED its items is `DropStackStore.follow` (the journal tells it): with "Keep the stack after
-/// moving" the items follow to their new place, without it they leave the stack.
+/// What the stack does after a drop that MOVED its items is `DropStackStore.consumeStackDrag` (the journal tells it, and AppKit's "ended
+/// with a move" plus the drag pasteboard's `changeCount` make sure it was THIS drag): with "Keep the stack after moving" the items follow to
+/// their new place, without it they leave the stack.
 struct DropStackDragHandle: NSViewRepresentable {
     let context: WindowContext
 
@@ -71,7 +72,7 @@ struct DropStackDragHandle: NSViewRepresentable {
             session.draggingFormation = .pile
             session.animatesToStartingPositionsOnCancelOrFail = true
             FileDrop.shared.dragBegan(urls, session: session, view: self)
-            store.stackDragBegan(urls)
+            store.stackDragBegan(urls, changeCount: session.draggingPasteboard.changeCount)
         }
 
         // MARK: NSDraggingSource
@@ -82,7 +83,7 @@ struct DropStackDragHandle: NSViewRepresentable {
 
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
             FileDrop.shared.dragEnded(operation: operation, in: windowContext)
-            DropStackStore.shared.stackDragEnded()
+            DropStackStore.shared.stackDragEnded(operation: operation)
         }
     }
 }

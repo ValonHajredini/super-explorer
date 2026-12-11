@@ -7,10 +7,11 @@ enum DropStackActions {
     /// What the folder picker was last asked (the test state reports it: which button, how many items).
     private(set) static var lastAsk: [String: Any] = [:]
 
-    /// The entries "Add to Drop Stack" would add: the selection, minus what the stack already holds.
-    static func addable(_ ctx: CommandContext) -> [FileEntry] {
+    /// Would "Add to Drop Stack" add anything: is something selected that the stack does not hold yet? (Asked at every menu validation:
+    /// it stops at the first such entry, so ⌘A in a folder of 100,000 files costs nothing.)
+    static func canAdd(_ ctx: CommandContext) -> Bool {
         let store = DropStackStore.shared
-        return ctx.selection.filter { !store.contains($0.url) }
+        return ctx.selection.contains { !store.contains($0.url) }
     }
 
     /// Right-click ▸ Add to Drop Stack / File ▸ Add to Drop Stack: the selected items. (P1's "Add to Drop Stack" button runs the command

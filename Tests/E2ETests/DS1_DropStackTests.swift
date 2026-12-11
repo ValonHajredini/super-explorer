@@ -315,6 +315,36 @@ struct DS1_DropStackTests {
         }
     }
 
+    @Test("Copy all to… is a transfer (TR1): its row and Cancel are in the toolbar; a cancel leaves what it never reached in the stack, without an error")
+    func copyAllIsATransferAndCanBeCancelled() async throws {
+        // a move on one disk is a rename (over at once): a copy is what takes long enough to cancel
+        let world = try World(World.tree.merging(["Big/big.bin": .sized(6 * 1024 * 1024)]) { $1 })
+        defer { world.delete() }
+        // SE_COPY_THROTTLE_MS (e2e only): a pause after every 256 KiB a transfer writes, and no clone — so a copy of 6 MB can be watched
+        try await world.run(["SE_COPY_THROTTLE_MS": "80"]) { app in
+            let items = [world.path("A/one.txt"), world.path("Big/big.bin"), world.path("B/three.txt")]
+            try await Self.dropOnCard(app, world, items)
+            try await Self.waitForStack(app, items)
+            try world.answerPicker(with: world.path("Dest"))
+            try await Self.pressButton(app, "dropstack.copy-all")
+            try await app.waitUntil("the copy is a transfer that is shown") { $0.feature("transfers")["visible"].int == 1 }
+            let row = try await app.state().feature("transfers")["transfers"][0]
+            #expect(row["kind"].string == "copy" && row["title"].string == "Copying 3 items to “Dest”", "\(row)")
+            let busy = try await Self.stack(app)
+            #expect(busy["busy"].bool == true && busy["notice"]["text"].string == "Copying 3 items to “Dest”…", "\(busy["notice"])")
+            try await app.waitUntil("big.bin is being written") { ($0.feature("transfers")["transfers"][0]["bytesDone"].double ?? 0) > Double(600 * 1024) }
+            try await app.command("transfers.test.cancel-1")
+            try await app.waitUntil(timeout: 10, "the stack's transfer is over") { $0.feature("dropstack")["busy"].bool == false }
+            // one.txt finished before the cancel, big.bin was in progress (taken away again), three.txt was never started
+            #expect(world.exists("Dest/one.txt") && !world.exists("Dest/big.bin") && !world.exists("Dest/three.txt"))
+            let state = try await Self.stack(app)
+            #expect(state["notice"]["text"].string == "Copied “one.txt” to Dest. Cancelled: 2 items not copied.", "\(state["notice"])")
+            #expect(state["notice"]["problem"].bool == false, "a cancel is the user's choice, not a failure")
+            #expect(state["items"].array.allSatisfy { ($0["reason"].string ?? "").isEmpty }, "no item carries an error")
+            #expect(try await Self.paths(app) == items, "a copy never changes the stack")
+        }
+    }
+
     @Test("Cancelling the folder picker does nothing; an item that cannot move stays in the stack with the reason, the rest arrive")
     func failedItemStays() async throws {
         let world = try World(World.tree.merging(["Locked/stuck.txt": "stuck"]) { $1 })
@@ -418,6 +448,17 @@ struct DS1_DropStackTests {
             let state = try await Self.stack(app)
             #expect(state["items"].array.allSatisfy { $0["state"].string == "present" }, "the followed items are real")
             #expect((try world.savedFile()["items"] as? [[String: Any]])?.compactMap { $0["path"] as? String }.first == world.path("Other/A/one.txt"), "and saved")
+            // ⌘Z puts A back (U1's replay, announced through FollowMoves): the items come back with it; ⇧⌘Z sends them along again
+            #expect(try await app.state().feature("followMoves")["followers"].strings.contains("dropstack"))
+            try await app.waitUntil("Undo names the drop") { ($0.feature("undo")["undoTitle"].string ?? "").hasPrefix("Undo Move") }
+            try await app.key("cmd+z")
+            try await Self.waitForStack(
+                app, [world.path("A/one.txt"), world.path("Dest/two.txt"), world.path("A/sub"), world.path("A/sub/deep.txt"), world.path("B/three.txt")])
+            try await app.waitUntil("Redo names it") { ($0.feature("undo")["redoTitle"].string ?? "").hasPrefix("Redo Move") }
+            try await app.key("cmd+shift+z")
+            try await Self.waitForStack(
+                app,
+                [world.path("Other/A/one.txt"), world.path("Dest/two.txt"), world.path("Other/A/sub"), world.path("Other/A/sub/deep.txt"), world.path("B/three.txt")])
 
             // trashed in the app: the item leaves (⌘⌫ on the selected row)
             try await app.waitUntil("A has left the list") { $0.pane.visibleNames == ["B", "Dest", "Other"] }
@@ -454,6 +495,52 @@ struct DS1_DropStackTests {
             try await app.waitForText(identifier: "dropstack.count", equals: "3 items")
             #expect(try await app.element(identifier: "dropstack.row:\(world.path("A/one.txt"))") == nil, "the list was left closed")
             #expect(world.exists("A/one.txt") && world.exists("B/three.txt"))
+        }
+    }
+
+    @Test("After a relaunch an item deleted while the app was closed leaves the stack with a line that says so; the others stay, in order")
+    func relaunchWithGoneItems() async throws {
+        let world = try World()
+        defer { world.delete() }
+        let items = [world.path("B/three.txt"), world.path("A/one.txt"), world.path("A/sub")]
+        try await world.run { app in
+            try await Self.dropOnCard(app, world, items)
+            try await Self.waitForStack(app, items)
+        }
+        try FileManager.default.removeItem(atPath: world.path("A/one.txt"))
+        try await world.run(["SE_DROPSTACK_LINGER_MS": "600"]) { app in
+            try await Self.waitForStack(app, [world.path("B/three.txt"), world.path("A/sub")])
+            let state = try await Self.stack(app)
+            #expect(state["notice"]["text"].string == "“one.txt” is not there any more and left the Drop Stack.", "\(state["notice"])")
+            #expect((try world.savedFile()["items"] as? [[String: Any]])?.compactMap { $0["path"] as? String } == [world.path("B/three.txt"), world.path("A/sub")])
+        }
+    }
+
+    @Test("500 items from five folders: collected in one drop, counted, and moved all together; the card stays responsive")
+    func fiveHundredItems() async throws {
+        var tree: [String: Fixture.Node] = ["Dest": .folder]
+        for folder in 0..<5 { for file in 0..<100 { tree["F\(folder)/file \(file).txt"] = "x" } }
+        let world = try World(tree)
+        defer { world.delete() }
+        let items = (0..<5).flatMap { folder in (0..<100).map { world.path("F\(folder)/file \($0).txt") } }
+        try await world.run { app in
+            try await Self.dropOnCard(app, world, items)
+            try await app.waitUntil(timeout: 15, "500 items in the stack") { $0.feature("dropstack")["count"].int == 500 }
+            try await app.waitUntil(timeout: 15, "their sizes are known") { $0.feature("dropstack")["bytes"].int == 500 }
+            let state = try await Self.stack(app)
+            #expect(state["summary"].string == "500 items from 5 folders · 500 bytes", "\(state["summary"])")
+            #expect(state["watched"].int == 5)
+            try await app.waitForText(identifier: "dropstack.count", equals: "500 items")
+            // the main thread answers at once while the card shows 500 rows' worth of stack
+            let asked = ContinuousClock.now
+            _ = try await app.state(light: true)
+            #expect(ContinuousClock.now - asked < .seconds(2))
+            try world.answerPicker(with: world.path("Dest"))
+            try await Self.pressButton(app, "dropstack.move-all")
+            try await Self.waitForStack(app, [], timeout: 30)
+            let moved = try FileManager.default.contentsOfDirectory(atPath: world.path("Dest")).filter { $0.hasSuffix(".txt") }
+            #expect(moved.count == 500, "every file arrived")
+            #expect(try await Self.stack(app)["notice"]["text"].string == "Moved 500 items to Dest.")
         }
     }
 
@@ -514,6 +601,25 @@ struct DS1_DropStackTests {
             try await Self.dropOnFolderRow(app, world, [world.path("A/one.txt"), world.path("B/three.txt")], onto: "Dest")
             try await Self.waitForStack(app, [world.path("Dest/one.txt"), world.path("Dest/three.txt")])
             #expect(!world.exists("A/one.txt") && world.exists("Dest/one.txt") && world.exists("Dest/three.txt"))
+        }
+    }
+
+    @Test("A stack drag that ended without a drop is not the stack's drop: the same files moved a moment later by a pane's drag only make the items follow")
+    func cancelledDragIsNotTheStacksDrop() async throws {
+        let world = try World()
+        defer { world.delete() }
+        try await world.run { app in
+            let items = [world.path("A/one.txt"), world.path("B/three.txt")]
+            try await Self.dropOnCard(app, world, items)
+            try await Self.waitForStack(app, items)
+            _ = try await Self.dragFan(app, to: "entry:\(world.path("Dest"))")
+            // AppKit tells the fan the drag ended and nobody took it (Esc, a release over nothing)
+            #expect(try await app.command("dropstack.e2e-drag-cancelled"))
+            // a second later the user drags the same two files from a pane into Dest: a move like any other — keep is off, yet they stay
+            try await Self.dropOnFolderRow(app, world, items, onto: "Dest")
+            try await app.waitUntil(timeout: 8, "both moved into Dest") { _ in world.exists("Dest/one.txt") && world.exists("Dest/three.txt") }
+            try await Self.waitForStack(app, [world.path("Dest/one.txt"), world.path("Dest/three.txt")])
+            #expect(try await Self.stack(app)["notice"]["text"].string != "Moved 2 items to Dest.", "the stack did not take the move for its own")
         }
     }
 
