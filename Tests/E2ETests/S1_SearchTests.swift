@@ -404,11 +404,14 @@ struct SearchTests {
             try await app.click(identifier: Self.row(fx, "Projects/web/Auth.tsx"))
             try await app.waitUntil("a hit is selected") { $0.pane.selection == [authTSX] }
 
-            // Space opens Quick Look on the hit (the panel previews what the pane's selection names, wherever it lies)
-            try await app.key("space")
-            try await app.waitUntil("Quick Look shows the hit") { $0.feature("quicklook")["visible"].bool == true && $0.feature("quicklook")["items"].strings == [authTSX] }
-            try await app.key("space")
-            try await app.waitUntil("Quick Look is closed") { $0.feature("quicklook")["visible"].bool == false }
+            // Space opens Quick Look on the hit (the panel previews what the pane's selection names, wherever it lies) — only on an
+            // awake, unlocked display: the panel never shows otherwise (`.needsAwakeDisplay` would skip the whole test)
+            if !Display.isUnavailable {
+                try await app.key("space")
+                try await app.waitUntil("Quick Look shows the hit") { $0.feature("quicklook")["visible"].bool == true && $0.feature("quicklook")["items"].strings == [authTSX] }
+                try await app.key("space")
+                try await app.waitUntil("Quick Look is closed") { $0.feature("quicklook")["visible"].bool == false }
+            }
 
             // ⌘C copies the hit (not its folder), ⌘X marks it cut
             try await app.key("cmd+c")
