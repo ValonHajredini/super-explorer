@@ -307,6 +307,31 @@ struct U1_UndoTests {
         }
     }
 
+    @Test("a renamed folder keeps the view it was shown in (icons), also when the rename is undone")
+    func folderKeepsItsViewWhenRenamed() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await app.doubleClick(identifier: Self.row(fx, "Alpha"))
+            try await app.waitUntil("inside Alpha") { $0.pane.path == fx.path("Alpha") }
+            try await app.key("cmd+1")
+            try await app.waitUntil("Alpha is shown as icons") { $0.pane.viewMode == "icon" }
+            try await app.key("cmd+up")
+            try await app.waitUntil("up again") { $0.pane.path == fx.path }
+            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.waitUntil("the list") { $0.pane.viewMode == "list" }
+
+            try await Self.select(app, fx, ["Alpha"])
+            try await Self.rename(app, to: "Alpha2", expecting: "Alpha2")
+            try await app.doubleClick(identifier: Self.row(fx, "Alpha2"))
+            try await app.waitUntil("Alpha2 opens as icons, as Alpha did") { $0.pane.path == fx.path("Alpha2") && $0.pane.viewMode == "icon" }
+
+            try await app.key("cmd+z")  // back to Alpha, under the pane
+            try await app.waitUntil("the pane followed, still icons") { $0.pane.path == fx.path("Alpha") && $0.pane.viewMode == "icon" }
+        }
+    }
+
     @Test("a pane inside a folder that is trashed goes to its parent")
     func paneLeavesTrashedFolder() async throws {
         let fx = try Fixture.make(Self.tree)
@@ -350,6 +375,30 @@ struct U1_UndoTests {
             try await app.waitUntil("only the new rename was undone") { $0.pane.visibleNames.contains("old.txt") && !$0.pane.visibleNames.contains("other.txt") }
             try await app.waitUntil("nothing older to undo") { $0.feature("undo")["canUndo"].bool == false }
             #expect(!Self.exists(fx.path("new.txt")))
+        }
+    }
+
+    @Test("the history keeps the last 50 operations (the older ones can no longer be undone)")
+    func historyIsFifty() async throws {
+        let fx = try Fixture.make(["a.txt": "a"])
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["a.txt"])
+            for i in 1...53 {
+                try await app.key("cmd+d")  // the copy is selected afterwards, so the next ⌘D duplicates that one
+                try await app.waitUntil("duplicate \(i)") { $0.pane.visibleNames.count == i + 1 && $0.pane.selection.count == 1 }
+            }
+            #expect(try await Self.undo(app)["levels"].int == 50)
+            var undone = 0
+            while try await Self.undo(app)["canUndo"].bool == true, undone < 60 {
+                try await app.key("cmd+z")
+                undone += 1
+                let expected = 54 - undone
+                try await app.waitUntil("undo \(undone) finished") { $0.feature("undo")["busy"].bool == false && $0.pane.visibleNames.count == expected }
+            }
+            #expect(undone == 50, "53 operations were done, only the last 50 can be undone (undid \(undone))")
+            #expect(try await app.state().pane.visibleNames.count == 4, "the three oldest duplicates stay")
         }
     }
 

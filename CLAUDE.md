@@ -669,6 +669,39 @@ there**, because the transfers waiting for this one start only after it returns.
   parameter** (below), which lets `click` / `elements` / `screenshot` address the popover (`target: "transfers"`) — register such a window with `E2EAuxiliaryWindows.register(name) { window }`.
 - Not covered by e2e (hand check): a real ⌘Q (the driver's quit is a timer), the ring next to other toolbar items in a very narrow window, a copy to another volume.
 
+### Undo, redo and follow moved folders (U1)
+
+Every `FileJournal` entry becomes an undoable step; every move or rename (by the user, a paste, an undo) makes everything that remembers a path follow.
+Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, `Features/FollowMoves/FollowMoves.swift`) — **a new file operation needs nothing but
+`journal.record`** to be undoable and followed.
+
+- **Core, pure and unit-tested on real files** (`SuperExplorerCore/Undo/`, `FollowMoves/`; `UndoEngineTests`, `FollowMovesTests`): `UndoRecord.capture(entry)` (identity =
+  `FileNode` (device, inode) of every item, plus `FileStamp` — a SHA-256 of the names / sizes / mtimes under a created item, `.DS_Store` and folder mtimes ignored),
+  `UndoEngine.apply(record, .undo | .redo, env:)` (blocking, returns an `UndoOutcome`: what was done, `UndoFailure`s, whether the entry is `isStale`, and the events to journal as replays),
+  `UndoWording` (action names "Move of 3 Items" / "Rename" / "Duplicate" / "New Folder" / "Move to Trash", and the refusal sentences), `TrashLocator` (the Trash folders).
+  The rules ported from Hap: items are found **by inode**, never by name; **never overwrites** (a taken name refuses — `renamex_np(RENAME_EXCL)` plus a pre-check); undoing a
+  copy / duplicate / new item moves it to the Trash only while its **stamp** still matches (a duplicated folder the user worked in is refused: "has changed since, so it was left alone");
+  a trashed item is put back from the exact `trashedURL` the journal recorded (`lstat` + inode check), else by an inode scan of the Trash folders, else (the system Trash is closed
+  to the app without Full Disk Access) by the item's name, else **Finder** (`FinderMover`: `osascript -l JavaScript`, paths as `argv`, the one-time "wants to control Finder" prompt,
+  never under `SE_TRASH_DIR`) after which the item must be the same inode; an item that is gone / replaced / changed is **stale**. Across disks an undo is copy → verify → remove.
+- **App** (`Features/Undo/`): `FileUndo.shared` owns the app's ONE `UndoManager` (50 levels, memory only, `groupsByEvent = false`, one explicit group per entry so the Edit menu says
+  "Undo Move of 3 Items"). The manager does not retain its target: the registered closure holds the step. The handler registers the inverse at once (that is what makes Redo appear)
+  and runs the engine in a detached task; Undo / Redo are dimmed while a step runs. A **stale** result drops the entry from both stacks (`removeAllActions(withTarget:)`); a
+  refusal that may pass later (taken name, folder missing, Trash closed) puts the entry back where it was by "flipping" it (the registered inverse runs once without work), so the
+  history is unchanged and the user is told in an `NSAlert` sheet ("Couldn’t undo the rename." + the reason). An undo / redo is journaled with `isReplay: true` — followers see it, undo ignores it.
+  What an undo put back is selected in the active pane (as Finder does).
+- **Edit ▸ Undo / Redo are the standard Edit lines (`undo:` / `redo:`)**, answered by `BrowserWindow` (`Features/Undo/BrowserWindowController+Undo.swift`): the file history, unless a text
+  field / text view has the keyboard, then that text's own manager ("Undo Typing"), as in Finder. NSWindow's built-in `undo:` cannot be pointed at a shared manager (it caches the manager
+  it makes when a content view asks before the delegate is set, and its validation ignores an `undoManager` override), so do not try `windowWillReturnUndoManager` again. Commands `edit.undo` / `edit.redo` exist for the palette.
+- **Follow moves — the seam.** `FollowMoves.shared.register("<id>", onMoves: { moves in … })` (a `[PathMove]`, `from` → `to`, for `.move` / `.rename` including the ones an undo
+  does) and `register("<id>", onTrashed: { urls in … })` (the folders that went to the Trash). Rebase with `PathRebase.rebase(url, moves)` (innermost move wins, never chains) —
+  Core, unit-tested. A new store that keeps paths adds ONE `register` call in `FollowMovesFeature` (not an edit to the store's views). Wired today: **panes** (every window: path, history, selection,
+  anchor — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent) and the **per-folder view memory** (V1, `FolderViewStore.followMoves`).
+  Favorites find their folder by bookmark (SB1) and need nothing. **Still to subscribe when they land:** the per-folder sort memory (L1), folder groups, the Drop Stack, launcher sets.
+- **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
+  `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
+- Not covered yet: compress / extract (no journal op exists), batch rename (none in the app), and the real-Trash put-back through Finder, which only a human can check (Automation prompt).
+
 ### Settings, tokens, metrics
 
 - **Settings:** `SettingsStore` (Core) = one JSON file per namespace, `<SE_USER_DATA>/settings/<ns>.json`:

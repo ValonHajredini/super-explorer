@@ -5,6 +5,9 @@ import SuperExplorerCore
 /// Listens to the `FileJournal` and feeds the `FollowMoves` seam; registers the panes of every window as its first follower.
 final class FollowMovesFeature: Feature {
     override class func register(in app: AppRegistry) {
+        // the view remembered per folder (V1): a renamed folder keeps its icons / list / columns. Before the panes, so a pane that
+        // arrives at its folder's new name finds the memory already there.
+        FollowMoves.shared.register("folder-views", onMoves: { FolderViewStore.shared.followMoves($0) })
         // every window's panes: what they show, their history, their selection
         FollowMoves.shared.register(
             "panes",

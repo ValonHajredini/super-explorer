@@ -172,3 +172,32 @@ struct UndoWordingTests {
         #expect(changed.isStale && !taken.isStale)
     }
 }
+
+@Suite("Follow moves: the per-folder view memory")
+struct FolderViewMemoryFollowTests {
+    private func url(_ path: String) -> URL { URL(fileURLWithPath: path, isDirectory: true) }
+
+    @Test("a renamed folder and the folders inside it keep their view under the new path")
+    func renamedFolderKeepsItsView() {
+        var memory = FolderViewMemory()
+        memory.remember("icons", for: url("/Users/a/Photos"))
+        memory.remember("columns", for: url("/Users/a/Photos/2026"))
+        memory.remember("list", for: url("/Users/a/Docs"))
+        memory.followMoves([PathMove(from: url("/Users/a/Photos"), to: url("/Users/a/Pictures"))])
+        #expect(memory.mode(for: url("/Users/a/Pictures")) == "icons")
+        #expect(memory.mode(for: url("/Users/a/Pictures/2026")) == "columns")
+        #expect(memory.mode(for: url("/Users/a/Photos")) == nil && memory.mode(for: url("/Users/a/Photos/2026")) == nil)
+        #expect(memory.mode(for: url("/Users/a/Docs")) == "list", "what did not move is untouched")
+        #expect(memory.count == 3)
+    }
+
+    @Test("a move that touches nothing remembered changes nothing")
+    func unrelatedMove() {
+        var memory = FolderViewMemory()
+        memory.remember("icons", for: url("/Users/a/Photos"))
+        let before = memory
+        memory.followMoves([PathMove(from: url("/Users/a/Other"), to: url("/Users/a/Elsewhere"))])
+        memory.followMoves([])
+        #expect(memory == before)
+    }
+}

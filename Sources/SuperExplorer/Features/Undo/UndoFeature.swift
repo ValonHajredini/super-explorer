@@ -1,8 +1,9 @@
 import AppKit
 import SuperExplorerCore
 
-/// Undo and redo of every file operation (U1): ⌘Z / ⇧⌘Z and Edit ▸ Undo / Redo, one history for the app. The standard Edit-menu
-/// items reach the commands below through the responder chain (`BrowserWindowController+Undo`), exactly like Cut / Copy / Paste.
+/// Undo and redo of every file operation (U1): ⌘Z / ⇧⌘Z and Edit ▸ Undo / Redo, one history for the app (`FileUndo`). The standard
+/// Edit-menu items are answered by the window itself (`BrowserWindowController+Undo`); the two commands below run the same code for
+/// the command palette.
 final class UndoFeature: Feature {
     override class func register(in app: AppRegistry) {
         // no `menu` / `keys`: the Edit menu already has Undo / Redo (with ⌘Z / ⇧⌘Z) as responder-chain items; a text field being
