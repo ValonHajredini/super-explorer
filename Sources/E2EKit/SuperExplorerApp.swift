@@ -200,7 +200,11 @@ public actor SuperExplorerApp {
     // MARK: reading
 
     /// Windows → tabs → panes, plus each feature's `testState`.
-    public func state() async throws -> AppState { AppState(json: try await client.request("state")) }
+    /// `light: true` leaves out every pane's `visibleNames` and `selection` paths (use `visibleCount` / `selectionCount`): for folders
+    /// of 100,000 entries, where those lists are megabytes a poll.
+    public func state(light: Bool = false) async throws -> AppState {
+        AppState(json: try await client.request("state", light ? ["light": true] : [:]))
+    }
 
     /// The accessibility tree of a window, flattened depth-first. `window` is an index into `state.windows` (default: the
     /// focused window); `tab` picks one of its tabs (default: the one that shows — only that one has a visible tree).
@@ -248,6 +252,29 @@ public actor SuperExplorerApp {
         if let role { params["role"] = role }
         if let window { params["window"] = window }
         _ = try await client.request("press", params)
+    }
+
+    /// A point in a window (`x`, `y`, window coordinates, origin top-left) or an element's centre — the ends of a `drag`.
+    public enum DragPoint: Sendable {
+        case point(x: Double, y: Double)
+        case element(identifier: String)
+
+        fileprivate var json: [String: Any] {
+            switch self {
+            case .point(let x, let y): return ["x": x, "y": y]
+            case .element(let identifier): return ["identifier": identifier]
+            }
+        }
+    }
+
+    /// Press at `from`, move to `to` in `steps` movements, release: real mouse events, all queued at once (see the driver).
+    /// `pressEscape`: Esc goes down just before the release (cancels a selection rectangle).
+    public func drag(
+        from: DragPoint, to: DragPoint, modifiers: [Modifier] = [], steps: Int = 8, pressEscape: Bool = false, window: Int? = nil
+    ) async throws {
+        var params: [String: Any] = ["from": from.json, "to": to.json, "modifiers": modifiers.map(\.rawValue), "steps": steps, "escape": pressEscape]
+        if let window { params["window"] = window }
+        _ = try await client.request("drag", params)
     }
 
     public func doubleClick(
@@ -357,13 +384,13 @@ public actor SuperExplorerApp {
 
     /// Poll the app's state until `predicate` holds (like Playwright's `expect.poll`). Throws a timeout carrying the last state.
     public func waitUntil(
-        timeout: TimeInterval = 5, interval: TimeInterval = 0.05, _ description: String = "the condition",
+        timeout: TimeInterval = 5, interval: TimeInterval = 0.05, light: Bool = false, _ description: String = "the condition",
         _ predicate: @Sendable (AppState) throws -> Bool
     ) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         var last: AppState?
         while true {
-            let current = try await state()
+            let current = try await state(light: light)
             last = current
             if try predicate(current) { return }
             if Date() > deadline { break }
