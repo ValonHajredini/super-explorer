@@ -1,0 +1,110 @@
+#!/bin/bash
+# Check a built disk image the way a person installing it would meet it — without installing anything.
+#
+#   scripts/verify-dmg.sh [dist/Super Explorer-<version>.dmg]      (make verify-dmg)
+#
+# It attaches the image read-only at a temporary mount point (not in Finder's sidebar, no window), checks what is on it, then detaches
+# and deletes the mount point. It never copies the app anywhere and never opens it.
+#   * the image's own checksum (hdiutil verify)
+#   * the disk has the app, a link to /Applications and the window layout (.DS_Store, re-read by scripts/dmg-layout.swift)
+#   * codesign --verify --deep --strict on the app inside the image
+#   * the Info.plist: the version from VERSION, a numeric build, the category, the minimum macOS, the copyright, the folder document
+#     type (Viewer, rank Alternate), and SEDistributionBuild (the installed app ignores every SE_* variable)
+#   * the binary is arm64, linked against SDK 26 or newer (older SDKs run in compatibility mode: no Liquid Glass)
+# Exit status 0 = every check passed.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+DMG="${1:-$ROOT/dist/Super Explorer-$VERSION.dmg}"
+PB=/usr/libexec/PlistBuddy
+
+FAILED=0
+pass() { printf '  ok    %s\n' "$1"; }
+fail() { printf '  FAIL  %s\n' "$1"; FAILED=$((FAILED + 1)); }
+check() { # check "<what>" <command…>
+  local what="$1"; shift
+  if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi
+}
+
+[ -f "$DMG" ] || { echo "verify-dmg: no such file: $DMG (run make dmg)" >&2; exit 1; }
+echo "verifying $DMG"
+
+MNT="$(mktemp -d "/private/tmp/${SE_VERIFY_PREFIX:-se-verify-dmg}.XXXXXX")"
+TOOLS="$(mktemp -d "/private/tmp/${SE_VERIFY_PREFIX:-se-verify-dmg}-tools.XXXXXX")"
+ATTACHED=""
+cleanup() {
+  if [ -n "$ATTACHED" ]; then
+    hdiutil detach -quiet "$MNT" >/dev/null 2>&1 || { sleep 2; hdiutil detach -quiet "$MNT" -force >/dev/null 2>&1 || true; }
+  fi
+  rmdir "$MNT" 2>/dev/null || true
+  rm -rf "$TOOLS"
+}
+trap cleanup EXIT
+
+check "the disk image's checksum is valid (hdiutil verify)" hdiutil verify -quiet "$DMG"
+
+if ! hdiutil attach -quiet "$DMG" -readonly -nobrowse -noverify -noautoopen -mountpoint "$MNT" >/dev/null 2>&1; then
+  fail "the disk image attaches"
+  exit 1
+fi
+ATTACHED=1
+pass "the disk image attaches (read-only, at $MNT)"
+
+APP="$MNT/Super Explorer.app"
+PLIST="$APP/Contents/Info.plist"
+
+# ---- what is on the disk
+check "Super Explorer.app is on the disk" test -d "$APP"
+check "Applications is a link to /Applications" test "$(readlink "$MNT/Applications" 2>/dev/null)" = "/Applications"
+if [ -f "$MNT/.DS_Store" ]; then
+  if swiftc -O "$ROOT/scripts/dmg-layout.swift" -o "$TOOLS/dmg-layout" >/dev/null 2>&1 && "$TOOLS/dmg-layout" check "$MNT/.DS_Store" >"$TOOLS/layout.txt" 2>&1; then
+    pass "the window layout reads back ($(grep -c . "$TOOLS/layout.txt") records: $(grep -o 'WindowBounds=.*' "$TOOLS/layout.txt"))"
+  else
+    fail "the window layout (.DS_Store) does not read back"
+  fi
+else
+  echo "  note  no .DS_Store: Finder opens the disk with its default window (DMG_LAYOUT=0?)"
+fi
+
+[ -d "$APP" ] || { fail "nothing more to check without the app"; exit 1; }
+
+# ---- the signature
+check "codesign --verify --deep --strict passes" codesign --verify --deep --strict "$APP"
+SIGNATURE="$(codesign -dv "$APP" 2>&1 | grep -E '^(Signature|Authority|Identifier)' | tr '\n' ' ')"
+echo "        $SIGNATURE"
+
+# ---- Info.plist
+plist() { "$PB" -c "Print :$1" "$PLIST" 2>/dev/null; }
+SHORT="$(plist CFBundleShortVersionString)"
+BUILD="$(plist CFBundleVersion)"
+[ "$SHORT" = "$VERSION" ] && pass "CFBundleShortVersionString is $SHORT (the VERSION file)" || fail "CFBundleShortVersionString is '$SHORT', VERSION says $VERSION"
+case "$BUILD" in
+  ''|*[!0-9]*) fail "CFBundleVersion is '$BUILD', not a number" ;;
+  *) pass "CFBundleVersion is $BUILD (the commit count the app was built from)" ;;
+esac
+case "$DMG" in
+  *"-$VERSION.dmg") pass "the file name carries the version" ;;
+  *) fail "the file name does not end in -$VERSION.dmg" ;;
+esac
+[ "$(plist LSApplicationCategoryType)" = "public.app-category.productivity" ] && pass "category: productivity" || fail "LSApplicationCategoryType is not public.app-category.productivity"
+[ "$(plist LSMinimumSystemVersion)" = "26.0" ] && pass "minimum macOS: 26.0" || fail "LSMinimumSystemVersion is not 26.0"
+[ -n "$(plist NSHumanReadableCopyright)" ] && pass "copyright: $(plist NSHumanReadableCopyright)" || fail "NSHumanReadableCopyright is empty"
+[ "$(plist SEDistributionBuild)" = "true" ] && pass "SEDistributionBuild is true (every SE_* variable is ignored)" || fail "SEDistributionBuild is not true: this is not a distribution build"
+[ "$(plist CFBundleDocumentTypes:0:CFBundleTypeRole)" = "Viewer" ] && [ "$(plist CFBundleDocumentTypes:0:LSHandlerRank)" = "Alternate" ] \
+  && [ "$(plist CFBundleDocumentTypes:0:LSItemContentTypes:0)" = "public.folder" ] \
+  && pass "opens folders: Viewer, rank Alternate (never the default app)" || fail "the folder document type is missing or not Viewer / Alternate"
+check "the icon is in the bundle" test -f "$APP/Contents/Resources/icon.icns"
+
+# ---- the binary
+BIN="$APP/Contents/MacOS/$(plist CFBundleExecutable)"
+[ -x "$BIN" ] && pass "the executable is there" || fail "the executable is missing"
+[ "$(lipo -archs "$BIN" 2>/dev/null)" = "arm64" ] && pass "architecture: arm64" || fail "architecture is '$(lipo -archs "$BIN" 2>/dev/null)', not arm64"
+SDK="$(otool -l "$BIN" 2>/dev/null | awk '/LC_BUILD_VERSION/{f=1} f&&/sdk/{print $2; exit}')"
+case "$SDK" in
+  2[6-9].*|[3-9][0-9].*) pass "linked against SDK $SDK (Liquid Glass needs 26 or newer)" ;;
+  *) fail "linked against SDK '$SDK': macOS would run it in compatibility mode, without Liquid Glass" ;;
+esac
+
+if [ "$FAILED" -eq 0 ]; then echo "all checks passed"; else echo "$FAILED check(s) FAILED"; fi
+exit "$([ "$FAILED" -eq 0 ] && echo 0 || echo 1)"

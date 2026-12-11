@@ -1,0 +1,134 @@
+# Super Explorer
+
+**A file explorer for macOS — Finder's calm, Explorer's power.**
+
+Super Explorer is a native Mac app (Swift 6, SwiftUI + AppKit, no third-party code) that looks like part of macOS 26: the
+system's Liquid Glass toolbar and floating sidebar, stock lists and controls, SF Symbols, your accent colour, light and dark.
+It keeps what Finder does well (Quick Look, tabs, the sidebar, Finder's shortcuts) and adds what Windows Explorer and a
+power user want: search scoped to the folder you are in, groups of folders, big folders that stay fast, and more on the way.
+
+It is the native successor of Hap, the Electron prototype this started as; Hap's behaviour is the specification.
+
+![Super Explorer, list view](docs/screenshots/S0.1-walking-skeleton.png)
+
+## What it does today
+
+Everything in this list is on `main` and has an end-to-end test that drives the real app.
+
+| | |
+|---|---|
+| **Browse** | One window per folder: back / forward / enclosing folder (⌘[ ⌘] ⌘↑, Up selects the folder you came from), Go ▸ Home / Desktop / Documents / Downloads / Applications with Finder's shortcuts, hidden files hidden until you ask (⇧⌘.), packages (`.app`) open instead of being entered. The list updates itself when files change on disk. |
+| **Four views** | List (⌘2), Icons (⌘1, Quick Look thumbnails, an icon-size slider), Columns (⌘3, with a preview column), Gallery (⌘4, a big preview and a strip). The choice is remembered per folder. |
+| **A list you can read and sort** | Click a header to sort (Finder's order: "file2" before "file10"), resize / reorder / hide columns, type a name to jump (accents ignored), drag a rectangle to select, a folder of 100,000 files shows its first rows at once. |
+| **Tabs and windows** | Native window tabs (⌘T, ⌘W, ⇧⌘[ ⇧⌘], ⌃Tab), ⌘N for a new window. Quit and relaunch: every window and tab is back with its folder, size and place, full screen too. |
+| **Files** | Copy, cut, paste (⌘C ⌘X ⌘V, ⌥⌘V moves) through the system pasteboard, so it works both ways with Finder; names are never overwritten; ⌘D duplicates; ⇧⌘N new folder, ⌥⌘N new text file; Return renames in place; ⌘⌫ moves to the Trash. |
+| **Sidebar** | Favorites you pin (drag a folder in, ⌃⌘T), Locations with every volume and an eject button, a disk card with free space, collapsible sections. |
+| **Search** (⌘F) | Searches the folder you are in **and its subfolders** by default, with "This Folder Only" and "This Mac" (Spotlight) one click away; results show where each file lives. Esc returns to the folder. |
+| **Groups** | Put folders into a group (like an Android home-screen folder), see the strip above the list and the sidebar's Groups section, open, rename and colour a group. |
+| **Quick Look** | Space opens the system Quick Look panel; ← → step through the files. |
+| **Status bar** | "7 items, 3 groups" · "1 selected (3.2 GB)" · the selection's path as crumbs · free space. |
+| **About** | Super Explorer ▸ About Super Explorer: the system About panel with the version and build number. |
+
+| | |
+|---|---|
+| ![Gallery view](docs/screenshots/V3-gallery.png) | ![Search](docs/screenshots/S1-search.png) |
+| ![Column view in dark mode](docs/screenshots/V2-column-view-dark.png) | ![Groups](docs/screenshots/G1-groups-strip.png) |
+
+(The folders and files in every picture are test fixtures.)
+
+### Coming
+
+Planned and designed, not on `main` yet (`docs/plan/slices.md` has every story): an editable path bar, the right-click menu
+like Finder's with Open With / Get Info / Share / Compress, drag and drop (into Finder and back, springing folders open), colour
+tags, undo for every file operation and progress for big copies, the preview pane (images, code, Markdown, PDF, HTML, ZIP,
+spreadsheets, video), search inside files, split panes, an "Open here" launcher bar, the Drop Stack, a terminal in the window,
+folder sizes, a command palette, a Settings window, and opening folders handed over from the Dock or Finder.
+
+## Install
+
+Requires a Mac with **Apple silicon** running **macOS 26 (Tahoe) or newer**.
+
+1. Open `Super Explorer-<version>.dmg`.
+2. Drag **Super Explorer** onto **Applications** in the window that opens, then eject the disk image.
+3. Open Super Explorer from Applications, Launchpad or Spotlight.
+
+The app is signed ad hoc and **not notarized** (there is no Apple Developer ID behind it). On the Mac that built it, it opens with a
+normal double-click. A copy that reached another Mac by download, AirDrop or chat is quarantined, so macOS refuses the first
+launch: try to open it once, then open **System Settings ▸ Privacy & Security**, scroll to the message about Super Explorer and choose
+**Open Anyway**. After that it starts normally. (Terminal alternative:
+`xattr -dr com.apple.quarantine "/Applications/Super Explorer.app"`.)
+
+## Build it
+
+Needs Xcode 27 (Swift 6.2 toolchain, macOS 27 SDK) and nothing else — there is no `.xcodeproj`; `Package.swift` is the project.
+
+```sh
+make app        # build + assemble dist/Super Explorer.app (debug, ad-hoc signed)
+make run        # make app, then open it
+make release    # optimised dist/release/Super Explorer.app, ad-hoc signed, marked as an installed app
+make dmg        # make release + dist/Super Explorer-<version>.dmg (the app and an Applications link)
+make verify-dmg # attach the .dmg read-only, check its signature, Info.plist and layout, detach
+```
+
+- **Version:** the `VERSION` file (e.g. `0.1.0`) is stamped into the app as its version; the build number is the number of commits
+  (`git rev-list --count HEAD`, so build from a full clone, not a shallow one). Bump `VERSION`, nothing else.
+- **Signing:** ad hoc by default. If you have a Developer ID certificate, `make dmg SIGN_ID="Developer ID Application: …"` signs with it
+  (the build prints the identities it finds). Nothing is ever notarized or uploaded.
+- **The installed app ignores every `SE_*` environment variable** (below), so no test hook can switch on in it.
+- `dist/` is git-ignored.
+
+## Tests
+
+```sh
+make test       # unit tests (Swift Testing, pure logic, ~0.02 s)
+make e2e        # builds the app, then drives the real bundle with real clicks and keys (needs a logged-in GUI session)
+swift test --filter R2_AboutTests    # one e2e suite, after a make app
+```
+
+The end-to-end suite launches `dist/Super Explorer.app` against fixture folders (never your real ones) and talks to a driver inside
+the app over a private socket; it needs no Accessibility or Screen Recording permission. At most four test apps run at once on a
+machine. On a locked or sleeping screen the tests that need a real picture or the Quick Look panel are skipped, and screenshots
+fall back to a flat render without Liquid Glass — run those again on an unlocked Mac. Screenshots land in `docs/screenshots/`.
+
+## Environment variables
+
+For development and tests; an installed app (`make release` / `make dmg`) ignores all of them.
+
+| Variable | Effect |
+|---|---|
+| `SE_START_PATH` | folder the first window opens (default: the home folder) |
+| `SE_USER_DATA` | settings and session folder (default `~/Library/Application Support/Super Explorer`) |
+| `SE_HOME` | what Favorites and `~` mean (tests point it at a fixture) |
+| `SE_APPEARANCE` | `light` or `dark` pins the appearance; unset follows macOS |
+| `SE_E2E=1` | test mode: starts the test driver, no Dock icon, no focus stealing. The next variables work **only** with it |
+| `SE_E2E_SOCKET`, `SE_E2E_PARENT_PID` | where the driver listens; the test process the app exits with |
+| `SE_TRASH_DIR`, `SE_PASTEBOARD` | "Move to Trash" and ⌘C / ⌘V use this folder / pasteboard instead of the real ones |
+| `SE_VOLUMES_DIR`, `SE_SPOTLIGHT_ROOT` | fixture volumes for Locations; a folder walk instead of Spotlight for "This Mac" |
+| `SE_WATCH_START_DELAY_MS`, `SE_THUMBNAIL_DELAY_MS`, `SE_GALLERY_DELAY_MS` | make timing gaps deterministic for a test |
+| `SE_ICON_BENCH_SPEED`, `SE_GALLERY_BENCH_SPEED` | speed of the scripted benchmark scrolls |
+
+`CLAUDE.md` has the full list and what each one does.
+
+## Project layout
+
+```
+Package.swift  Makefile  VERSION
+Resources/             Info.plist (template), icon.icns / icon.svg
+scripts/               stamp-version, sign-app, make-dmg (+ dmg-layout.swift), verify-dmg
+Sources/
+  SuperExplorerCore/   pure Foundation logic: sorting, paths, sessions, search, file operations — unit-tested
+  SuperExplorer/       the app: App/ (registry, menus, commands), Shell/ (window, toolbar, sidebar, status bar),
+                       Features/<Name>/ (one folder per feature, discovered at launch), E2E/ (the test driver)
+  E2EKit/              the test client: launches the app, drives it, takes screenshots
+Tests/
+  CoreTests/           unit tests (make test)
+  E2ETests/            end-to-end tests against the real bundle (make e2e)
+docs/
+  plan/slices.md       every story ("slice"), what is done and what is next
+  design/              the design canvas the layout and copy come from
+  screenshots/         what the end-to-end tests saved (fixture content only)
+CLAUDE.md              the conventions: architecture, extension points, test driver, release builds
+```
+
+Each feature is a folder in `Sources/SuperExplorer/Features/` that registers what it contributes (toolbar items, views, commands,
+menu lines, sidebar sections) with the app's registry; the shell only renders what is registered. `CLAUDE.md` explains how.

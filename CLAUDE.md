@@ -109,6 +109,8 @@ ours look the same: a full-height glass column) — compare with a first-party a
 | Unit tests | `make test` — `swift test --skip E2ETests`: the Swift Testing suites in `Tests/CoreTests`, no app, ~0.02 s |
 | App bundle | `make app` → `dist/Super Explorer.app` (Info.plist, `Resources/icon.icns`, ad-hoc `codesign -s -`, verified) |
 | Run | `make run` (= `make app` + `open`) |
+| Release build | `make release` → `dist/release/Super Explorer.app` (optimised, ad-hoc signed, stamped as an installed app that ignores every `SE_*` variable) — **see "Release builds, the DMG and About (R2)"** |
+| Disk image | `make dmg` → `dist/Super Explorer-<version>.dmg` (the app + an Applications link); `make verify-dmg` (= `scripts/verify-dmg.sh`) mounts it read-only, checks it and unmounts |
 | E2E | `make e2e` (= `make app` + `swift test --filter E2ETests`; the suite launches the **bundle**, so build it first) |
 | One e2e test | after a `make app`: `swift test --filter E2ETests/<TestName>` |
 | Clean | `make clean` (removes `.build` and `dist`) |
@@ -123,6 +125,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 ### Environment variables the app honours
 
 `SE_START_PATH` … `SE_E2E_SOCKET` are parsed in `SuperExplorerCore/AppEnvironment.swift` (pure, unit-tested; `AppServices.shared.environment`); use the same names in dev and in tests.
+**An installed app ignores all of them** (`make release` / `make dmg` mark the bundle `SEDistributionBuild`, and `main.swift` drops every `SE_*` variable before anything reads the environment — see "Release builds, the DMG and About (R2)").
 
 | Variable | Effect |
 |---|---|
@@ -159,7 +162,7 @@ only when your story truly needs a new seam, keep the edit minimal and additive,
 
 ```
 Package.swift                         targets: SuperExplorerCore, SuperExplorer, E2EKit, CoreTests, E2ETests
-Makefile  Resources/{Info.plist,icon.icns}
+Makefile  VERSION  scripts/  Resources/{Info.plist,icon.icns}
 Sources/
   SuperExplorerCore/                  Foundation-only library — NO AppKit/SwiftUI. All logic that can be pure lives here
     Session  WindowPlacement          the saved session (windows → tabs → panes, JSON) and where a window goes on today's displays (N2)
@@ -1187,6 +1190,50 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   insets); a Sendable notification closure cannot read a MainActor value — observe `FileJournal.didRecord` and read `journal.entries` inside `MainActor.assumeIsolated`.
 - **Not done here (hand checks)**: the real "Add app" `NSOpenPanel`, a real app launch / a real Terminal running a command, and a mouse-driven row drag in the sheet
   (the e2e covers the table's drop logic through the seam above).
+
+### Release builds, the DMG and About (R2: `scripts/`, `Makefile`, `VERSION`, `Features/About`, Core `DistributionBuild` / `AboutInfo`)
+
+- **One version.** `VERSION` (repo root, `0.1.0`) is the source of truth. `scripts/stamp-version.sh <Info.plist>` writes it into
+  `CFBundleShortVersionString` and sets `CFBundleVersion` to the **commit count on HEAD** (`git rev-list --count HEAD`; a shallow clone is refused —
+  the number would be wrong). `make app` stamps every bundle it builds (so the About panel and the e2e see the real values);
+  `Resources/Info.plist` keeps the placeholders (`0.1.0` / `1`) — never edit the version there. Bump `VERSION`, nothing else.
+- **`make release`** = the `app` recipe with `CONFIG=release`, into **`dist/release/Super Explorer.app`** (its own folder, so it never replaces
+  the `dist/Super Explorer.app` the e2e suite drives), stamped `--distribution`, then `scripts/sign-app.sh`. It prints the Developer ID
+  identities the keychain has and **signs ad hoc** (`codesign --force --deep -s -`: runs on the Mac that built it); only `SIGN_ID="Developer ID
+  Application: …"` signs with that identity. No hardened runtime, no secure timestamp, **never notarized, never uploaded** — a copy that reaches
+  another Mac by download is quarantined and needs System Settings ▸ Privacy & Security ▸ Open Anyway once (README says so).
+- **An installed app never runs test code.** The seams were already gated on `SE_E2E=1` (`AppEnvironment`, `ThumbnailService`, `GalleryPreviewLoader`,
+  `SuperExplorerApplication`); on top of that a bundle stamped `SEDistributionBuild = true` (only `make release` / `make dmg` do it)
+  has `DistributionBuild.scrubEnvironment(info:)` — the **first statement of `main.swift`** — unset every `SE_*` variable, so a stray
+  `SE_E2E=1` (a shell profile, `launchctl setenv`) can not start the driver or move the Trash, wherever it came from. Not `#if DEBUG`: the e2e
+  suite also runs against release builds (`make app CONFIG=release`, `SE_APP_PATH=…`; the benchmarks do) and that is **not** a distribution
+  build. **A test must never launch a distribution bundle** (it ignores `SE_E2E`: it would run as an ordinary app on the real folders and defaults);
+  `scripts/verify-dmg.sh` only reads its Info.plist and signature. A new variable needs nothing: it is dropped by prefix. Pinned by
+  `Tests/CoreTests/ReleaseBuildTests.swift` and `R2_AboutTests.bundleIdentity` (`make app` must not stamp `SEDistributionBuild`).
+- **`make dmg`** = `make release` + `scripts/make-dmg.sh`: `ditto` the app into a staging folder with an `Applications` symlink and the
+  volume icon, `hdiutil create` (HFS+, read-write), attach it (`-nobrowse`, no Finder window), give the volume its custom-icon flag
+  (`xattr com.apple.FinderInfo`), detach, `hdiutil convert -format UDZO` → `dist/Super Explorer-<version>.dmg` (~2.3 MB). The volume is named
+  "Super Explorer <version>". **The window layout** (window size / place, icon size 128, the app left and Applications right, no toolbar or
+  sidebar) is a `.DS_Store` that `scripts/dmg-layout.swift` writes by hand — Finder offers no API for it and AppleScript would drive the
+  owner's Finder; `dmg-layout check` re-reads it (the verify script runs that). Nothing but a real Finder can confirm it draws, so it is a
+  **hand check** (a file Finder rejects just opens the disk with its default window; `DMG_LAYOUT=0` skips it). `SIGN_ID` also signs the .dmg.
+- **`scripts/verify-dmg.sh [dmg]`** attaches the image read-only at `/private/tmp/se-verify-dmg.XXXXXX` (`SE_VERIFY_PREFIX` renames it),
+  checks `hdiutil verify`, the contents (app, `Applications` link, layout), `codesign --verify --deep --strict`, the Info.plist (version = `VERSION`,
+  numeric build, category, minimum macOS 26.0, copyright, the folder document type, `SEDistributionBuild`), arm64 and `LC_BUILD_VERSION` sdk ≥ 26,
+  then detaches and removes the mount point (also when a check fails). Exit 0 = all passed. It installs and opens nothing.
+- **Info.plist identity:** `LSApplicationCategoryType` productivity, `NSHumanReadableCopyright` ("Copyright © 2026 Super Explorer"),
+  `LSMinimumSystemVersion` 26.0 (= the SDK target), and `CFBundleDocumentTypes` "Folder" (`public.folder` / `public.directory`, role **Viewer**,
+  rank **Alternate** — never the default app): that is what makes the Dock accept a dropped folder and Finder list the app under Open With
+  (R1 builds the handling). Add a new key beside these, never instead.
+- **About** (App menu ▸ About Super Explorer, no shortcut): the system's `NSApp.orderFrontStandardAboutPanel(options:)` — the app icon, the
+  name, "Version 0.1.0 (212)", the credits line "A file explorer for macOS — Finder's calm, Explorer's power." and the copyright line; no custom window.
+  The words are Core `AboutInfo` (read from `Bundle.main.infoDictionary`, with fallbacks so an unbundled `swift run` still has a panel);
+  `AboutPanel.options(for:)` maps them to the panel's options; the menu item targets `AppDelegate.showAbout(_:)` (declared in
+  `Features/About`, like `showSettings`). Test state `features.about` = `name`, `version`, `build`, `versionLine`, `credits`, `copyright`,
+  `panelVisible`, `windowNumber` (0 while closed): the panel is a window of its own, so a test reads its accessibility tree with
+  `app.overlay(number).elements()` and takes its picture with `app.screenshot(name, overlay: number)` (E2EKit `SuperExplorerApp+OverlayScreenshot.swift`).
+- **e2e and tracked screenshots.** An e2e run on a locked / asleep display overwrites the committed `docs/screenshots/*.png` with flat
+  in-process pictures (no glass): after one, `git status docs/screenshots` and `git checkout --` everything that is not yours.
 
 ## Rules of the road (every feature)
 
