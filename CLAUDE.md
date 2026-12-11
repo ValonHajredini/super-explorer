@@ -5,8 +5,14 @@ Super Explorer is the native (Swift, SwiftUI + AppKit) successor of **Hap**, the
 **specification**: every story in `docs/plan/slices.md` names the Hap story it ports — read that story in Hap's
 `docs/plan/slices.md`, its code and its e2e spec for the behaviour, copy and edge cases, then build it the native
 way (where macOS gives something for free — Quick Look, NSWorkspace, Finder tags, real drag images, PDFKit, AVKit,
-window tabs — use it). The visual source of truth is the design in `docs/design/` (one `*.dc.html` per artboard,
-plain HTML + inline CSS; `FEATURES.txt` maps features to artboards).
+window tabs — use it).
+
+**Look and feel: native macOS with Liquid Glass (the owner's call).** Super Explorer looks like a current first-party
+macOS app: the system's Liquid Glass toolbar and floating sidebar, `.glassEffect` / `GlassEffectContainer` /
+`NSGlassEffectView` for custom floating surfaces, `.buttonStyle(.glass)`, system semantic colours and the user's accent
+colour, SF Symbols, the system font and standard control sizes. The design in `docs/design/` (one `*.dc.html` per
+artboard; `FEATURES.txt` maps features to artboards) gives **layout, content, hierarchy and copy**, not the visual
+style: never a hand-picked colour where a system colour exists. Respect Reduce Transparency / Increase Contrast.
 
 Every story is a **vertical slice**: a user can do something new in the running app when it is done.
 

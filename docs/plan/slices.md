@@ -3,7 +3,8 @@
 Super Explorer is the native macOS successor of **Hap** (the Electron app in
 `/Users/valonhajredini/Documents/Projects/Home/FileExplorer`, GitLab `hap-file-explorer`). Same product,
 same design (`docs/design/`, 9 artboards), rebuilt in **Swift with SwiftUI + AppKit** so it feels and
-performs like a first-party Mac app.
+performs like a first-party Mac app — **native macOS look with Liquid Glass** (glass toolbar, floating glass sidebar,
+glass controls, system colours, SF Symbols). The artboards give layout and content; macOS gives the style.
 
 Every story below is a **vertical slice**: a user can do something new in the running app when it is done.
 Each story names the **Hap reference** — the Hap story whose behaviour, copy and edge cases it ports. Read
