@@ -25,6 +25,13 @@ struct E2EElement {
     }
 }
 
+/// A browser delegate that names its rows for the test driver: `entry:<path>` and the file name. An `NSBrowser` draws its rows
+/// itself, so without this the driver would see columns and no rows.
+protocol E2EBrowserRows: AnyObject {
+    func e2eRowCount(inColumn column: Int) -> Int
+    func e2eName(ofRow row: Int, inColumn column: Int) -> (identifier: String, label: String)?
+}
+
 extension E2EDriver {
     /// `elements`: the window's accessibility tree, flattened depth-first (`depth` says where each one sits).
     func elementsJSON(window: NSWindow, verbose: Bool = false) throws -> [[String: Any]] {
@@ -36,6 +43,7 @@ extension E2EDriver {
         var walker = AccessibilityWalker(window: window)
         walker.verbose = verbose
         walker.walk(frameView, depth: 0)
+        walker.appendBrowserRows(in: frameView)
         walker.nameToolbarButtons()
         return walker.elements
     }
@@ -89,6 +97,39 @@ struct AccessibilityWalker {
                     label: rowView.accessibilityLabel() ?? "", value: "",
                     frame: windowFrame(of: rowView), enabled: true, selected: rowView.isSelected, depth: depth))
             for cell in rowView.subviews { walk(cell, depth: depth + 1) }
+        }
+    }
+
+    /// A column browser's rows are drawn by the browser itself (no row views, and the accessibility tree reaches it through a
+    /// proxy), so every `NSBrowser` in the window whose delegate names its rows (`E2EBrowserRows`) reports them here.
+    mutating func appendBrowserRows(in root: NSView) {
+        if let browser = root as? NSBrowser, let naming = browser.delegate as? E2EBrowserRows {
+            walkRows(of: browser, naming: naming, depth: 4)
+        }
+        for sub in root.subviews { appendBrowserRows(in: sub) }
+    }
+
+    /// The visible rows of every column of a browser, framed in window coordinates (clipped to what shows, so a click at
+    /// the centre lands on the row).
+    private mutating func walkRows(of browser: NSBrowser, naming: E2EBrowserRows, depth: Int) {
+        guard browser.isLoaded, browser.lastColumn >= 0 else { return }
+        for column in 0...browser.lastColumn {
+            let inside = browser.frame(ofInsideOfColumn: column).intersection(browser.visibleRect)
+            guard !inside.isNull, inside.width > 0, inside.height > 0 else { continue }
+            let count = naming.e2eRowCount(inColumn: column)
+            let selectedRows = browser.selectedRowIndexes(inColumn: column) ?? IndexSet()
+            for row in 0..<min(count, 20_000) {
+                let rowFrame = browser.frame(ofRow: row, inColumn: column).intersection(inside)
+                guard !rowFrame.isNull, rowFrame.width > 0, rowFrame.height > 0,
+                    let name = naming.e2eName(ofRow: row, inColumn: column)
+                else { continue }
+                let r = browser.convert(rowFrame, to: nil)
+                elements.append(
+                    E2EElement(
+                        role: "AXRow", identifier: name.identifier, label: name.label, value: "",
+                        frame: CGRect(x: r.minX, y: window.frame.height - r.maxY, width: r.width, height: r.height),
+                        enabled: true, selected: selectedRows.contains(row), depth: depth))
+            }
         }
     }
 
