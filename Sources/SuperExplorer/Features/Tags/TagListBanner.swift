@@ -116,7 +116,8 @@ final class TagListBanner: NSView {
         setAccessibilityLabel(String(localized: "Files tagged “\(tag)”"))
     }
 
+    /// The ✕ is the command `tags.close` (Esc), like every other way of doing something.
     @objc private func closeList() {
-        TagPanes.shared.close(context.paneID, model: context.model)
+        _ = CommandDispatcher.shared.run(commandID: "tags.close", in: context.window.commandContext(paneID: context.paneID))
     }
 }

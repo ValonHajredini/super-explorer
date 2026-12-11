@@ -39,6 +39,15 @@ public enum TagCoverage: Sendable, Equatable {
         return has == selection.count ? .all : .some
     }
 
+    /// The same when the tags of some items are not known (`nil`: a huge selection whose tags were not all read): never `.all`
+    /// then — the line that takes a tag off every item is offered only while every item is KNOWN to wear it; with unknowns
+    /// choosing it adds the tag (harmless to the items that have it). Known items that have it make it `.some`.
+    public static func of(_ name: String, inPartlyKnown selection: [[FinderTag]?]) -> TagCoverage {
+        let known = selection.compactMap { $0 }
+        if known.count == selection.count { return of(name, in: known) }
+        return of(name, in: known) == .none ? .none : .some
+    }
+
     /// What choosing the line does: add the tag unless every item has it already, in which case take it off ("some" adds, as Finder).
     public var choosing: Bool { self != .all }
 }
@@ -100,5 +109,41 @@ public enum TagSidebar {
             named += 1
         }
         return rows
+    }
+}
+
+/// Why the tags of an item could not be written, in the words the sheet uses (`TagAlerts`). The app finds the reason after the write
+/// failed (`volumeIsReadOnly`, `isUserImmutable`), so it costs nothing while writes succeed.
+public enum TagWriteFailure: Sendable, Equatable {
+    /// The item is on a disk that cannot be written to (a read-only volume, a disk image mounted read-only, a locked SD card).
+    case readOnlyVolume(volume: String)
+    /// The item is locked (Get Info ▸ Locked).
+    case locked
+    /// Anything else: no permission, a disk that keeps no extended attributes, an item that went away.
+    case other
+
+    /// The sheet's title and detail for these failed items (`names` and `reasons` in the same order, at least one).
+    public static func message(names: [String], reasons: [TagWriteFailure]) -> (title: String, detail: String) {
+        let title =
+            names.count == 1
+            ? String(localized: "The tags of “\(names[0])” can’t be changed.")
+            : String(localized: "The tags of \(names.count) items can’t be changed.")
+        let detail: String
+        let same = reasons.allSatisfy { $0 == reasons.first }
+        switch (same ? reasons.first : nil) ?? .other {
+        case .readOnlyVolume(let volume) where same:
+            detail =
+                names.count == 1
+                ? String(localized: "“\(names[0])” is on “\(volume)”, a disk that can’t be written to.")
+                : String(localized: "They are on “\(volume)”, a disk that can’t be written to.")
+        case .locked where same:
+            detail =
+                names.count == 1
+                ? String(localized: "“\(names[0])” is locked. Unlock it in Get Info to change its tags.")
+                : String(localized: "They are locked. Unlock them in Get Info to change their tags.")
+        default:
+            detail = String(localized: "You may not have permission to change them, or their disk can’t keep tags.")
+        }
+        return (title, detail)
     }
 }

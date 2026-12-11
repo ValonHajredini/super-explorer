@@ -26,6 +26,9 @@ final class TagsPopover: NSObject, NSPopoverDelegate, NSTokenFieldDelegate, NSTa
     private var applied: [String] = []
     private var typed = ""
     private var shown: [FinderTag] = []
+    /// The tags of each item (`nil` = not read: a huge selection, `TagStore.readNowBudget`), read when the popover opens and again
+    /// after each change it writes — never once per row it draws.
+    private var perItem: [[FinderTag]?] = []
     private var pendingApply = false
     /// How many times the field's changes were written (the test driver reports it).
     private(set) var applies = 0
@@ -61,8 +64,8 @@ final class TagsPopover: NSObject, NSPopoverDelegate, NSTokenFieldDelegate, NSTa
     }
 
     private func buildContent() -> NSView {
-        let tagsOfItems = TagStore.shared.tagsNow(for: urls)
-        applied = commonNames(tagsOfItems)
+        perItem = TagStore.shared.tagsNow(for: urls)
+        applied = commonNames(perItem)
 
         title.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         title.textColor = .secondaryLabelColor
@@ -79,7 +82,7 @@ final class TagsPopover: NSObject, NSPopoverDelegate, NSTokenFieldDelegate, NSTa
         field.cell?.wraps = true
         field.cell?.isScrollable = false
         field.lineBreakMode = .byWordWrapping
-        field.objectValue = applied.map { name in TagToken(tagNamed(name, in: tagsOfItems)) }
+        field.objectValue = applied.map { name in TagToken(tagNamed(name, in: perItem)) }
         field.setAccessibilityIdentifier("tags.popover.field")
         field.cell?.setAccessibilityIdentifier("tags.popover.field")
         field.setAccessibilityLabel(String(localized: "Tags"))
@@ -140,19 +143,21 @@ final class TagsPopover: NSObject, NSPopoverDelegate, NSTokenFieldDelegate, NSTa
 
     private func allTags() -> [FinderTag] {
         var list = TagSidebarModel.shared.rows
-        for tags in TagStore.shared.tagsNow(for: urls) {
+        for case let tags? in perItem {
             for tag in tags where !list.contains(where: { TagNames.same($0.name, tag.name) }) { list.append(tag) }
         }
         return list
     }
 
-    private func commonNames(_ perItem: [[FinderTag]]) -> [String] {
-        guard let first = perItem.first else { return [] }
-        return first.filter { tag in perItem.allSatisfy { $0.contains { TagNames.same($0.name, tag.name) } } }.map(\.name)
+    /// The names every item wears — none while some items' tags are not known (a token is a promise that EVERY item has the tag).
+    private func commonNames(_ perItem: [[FinderTag]?]) -> [String] {
+        let known = perItem.compactMap { $0 }
+        guard known.count == perItem.count, let first = known.first else { return [] }
+        return first.filter { tag in known.allSatisfy { $0.contains { TagNames.same($0.name, tag.name) } } }.map(\.name)
     }
 
-    private func tagNamed(_ name: String, in perItem: [[FinderTag]]) -> FinderTag {
-        for tags in perItem { if let tag = tags.first(where: { TagNames.same($0.name, name) }) { return tag } }
+    private func tagNamed(_ name: String, in perItem: [[FinderTag]?]) -> FinderTag {
+        for case let tags? in perItem { if let tag = tags.first(where: { TagNames.same($0.name, name) }) { return tag } }
         return FinderTag(name: name, color: TagStore.shared.color(named: name))
     }
 
@@ -190,6 +195,7 @@ final class TagsPopover: NSObject, NSPopoverDelegate, NSTokenFieldDelegate, NSTa
                 let tag = known.first { TagNames.same($0.name, name) } ?? FinderTag(name: name)
                 await TagStore.shared.apply(.add(tag), to: urls, alertOn: window)
             }
+            perItem = TagStore.shared.tagsNow(for: urls)
             reloadList()
         }
     }
@@ -278,7 +284,7 @@ final class TagsPopover: NSObject, NSPopoverDelegate, NSTokenFieldDelegate, NSTa
         cell.identifier = id
         let names = Set(fieldNames().map(TagNames.fold))
         let held = names.contains(TagNames.fold(tag.name))
-        let partly = !held && TagStore.shared.coverage(of: tag.name, in: urls) == .some
+        let partly = !held && TagCoverage.of(tag.name, inPartlyKnown: perItem) == .some
         cell.configure(tag: tag, state: held ? .on : (partly ? .mixed : .off))
         return cell
     }

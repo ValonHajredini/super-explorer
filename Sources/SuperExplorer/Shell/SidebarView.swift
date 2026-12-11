@@ -46,7 +46,9 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .accessibilityIdentifier("sidebar")
         .background(SidebarKeysStayInTheList())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // a bar, not a plain inset: the rows that scroll under the pinned card (a long Tags section) fade under the system's
+        // scroll-edge effect instead of showing through it
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 ForEach(bottomSections) { section in
                     if case .view(let make) = section.content { make(context) }

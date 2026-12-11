@@ -109,6 +109,27 @@ struct FinderTagsTests {
         #expect(TagCoverage.none.choosing == true)
     }
 
+    @Test func coverageWithItemsNotReadNeverTakesATagOff() {
+        let red = [FinderTag(name: "Red", color: .red)]
+        #expect(TagCoverage.of("Red", inPartlyKnown: [red, red]) == .all)  // everything known: the usual answer
+        #expect(TagCoverage.of("Red", inPartlyKnown: [red, nil]) == .some)  // might all have it — but adding is the safe choice
+        #expect(TagCoverage.of("Red", inPartlyKnown: [red, nil]).choosing)
+        #expect(TagCoverage.of("Red", inPartlyKnown: [[], nil]) == .none)
+        #expect(TagCoverage.of("Red", inPartlyKnown: [nil, nil]) == .none)
+        #expect(TagCoverage.of("Red", inPartlyKnown: []) == .none)
+    }
+
+    @Test func aFailedWriteSaysWhyInPlainWords() {
+        let ro = TagWriteFailure.message(names: ["a.txt"], reasons: [.readOnlyVolume(volume: "Backup")])
+        #expect(ro.title == "The tags of “a.txt” can’t be changed.")
+        #expect(ro.detail == "“a.txt” is on “Backup”, a disk that can’t be written to.")
+        #expect(TagWriteFailure.message(names: ["a.txt"], reasons: [.locked]).detail == "“a.txt” is locked. Unlock it in Get Info to change its tags.")
+        let two = TagWriteFailure.message(names: ["a", "b"], reasons: [.readOnlyVolume(volume: "Backup"), .readOnlyVolume(volume: "Backup")])
+        #expect(two.title == "The tags of 2 items can’t be changed." && two.detail == "They are on “Backup”, a disk that can’t be written to.")
+        // reasons that differ say the general thing
+        #expect(TagWriteFailure.message(names: ["a", "b"], reasons: [.locked, .other]).detail.hasPrefix("You may not have permission"))
+    }
+
     @Test func suggestsByPrefixThenContains() {
         let list = [FinderTag(name: "Urgent"), FinderTag(name: "Clients", color: .green), FinderTag(name: "Client work"), FinderTag(name: "Surgent")]
         #expect(TagSuggestions.matching("cli", in: list).map(\.name) == ["Clients", "Client work"])
@@ -197,6 +218,57 @@ struct TagStorageTests {
         _ = TagStorage.change(files[0]) { TagEdit.adding(FinderTag(name: "Blue", color: .blue), to: $0) }
         _ = TagStorage.change(files[0]) { TagEdit.removing("Blue", from: $0) }
         #expect(TagStorage.read(files[0]).isEmpty)
+        // the attribute is gone, not left behind as an empty list (the system's setter leaves one — measured)
+        #expect(getxattr(files[0].path, TagStorage.attribute, nil, 0, 0, 0) == -1 && errno == ENOATTR)
+        // and the legacy colour label with it: the FinderInfo the setter had written is cleared too
+        var url = files[0]
+        url.removeAllCachedResourceValues()
+        #expect((try url.resourceValues(forKeys: [.labelNumberKey]).labelNumber ?? 0) == 0)
+    }
+
+    @Test func aWriteKeepsEveryOtherAttributeAndTheRestOfFinderInfo() throws {
+        let (dir, files) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = files[0].path
+        _ = "keep me".withCString { setxattr(path, "com.example.keep", $0, 7, 0, 0) }
+        // FinderInfo with a type / creator, a Finder flag and an extended flag — everything but the label must survive
+        var info = [UInt8](repeating: 0, count: 32)
+        info.replaceSubrange(0..<8, with: Array("TEXTttxt".utf8))
+        info[8] = 0x04
+        info[25] = 0x10
+        _ = info.withUnsafeBytes { setxattr(path, "com.apple.FinderInfo", $0.baseAddress, 32, 0, 0) }
+        func finderInfo() -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: 32)
+            _ = getxattr(path, "com.apple.FinderInfo", &bytes, 32, 0, 0)
+            return bytes
+        }
+        func value(_ name: String) -> String? {
+            var bytes = [UInt8](repeating: 0, count: 64)
+            let n = getxattr(path, name, &bytes, 64, 0, 0)
+            return n < 0 ? nil : String(decoding: bytes.prefix(n), as: UTF8.self)
+        }
+        _ = TagStorage.change(files[0]) { TagEdit.adding(FinderTag(name: "Red", color: .red), to: $0) }
+        _ = TagStorage.change(files[0]) { TagEdit.adding(FinderTag(name: "Urgent", color: .orange), to: $0) }
+        #expect(value("com.example.keep") == "keep me")
+        var withoutLabel = finderInfo()
+        withoutLabel[9] &= ~0x0E  // the label bits (fdFlags 0x000E) are the setter's to change
+        #expect(withoutLabel == info)
+        _ = TagStorage.change(files[0]) { _ in [] }
+        #expect(value("com.example.keep") == "keep me")
+        #expect(finderInfo() == info, "removing every tag gives FinderInfo back as it was")
+    }
+
+    @Test func aLockedFileIsReportedAndLeftAlone() throws {
+        let (dir, files) = try fixture()
+        defer {
+            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: files[0].path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        _ = TagStorage.change(files[0]) { TagEdit.adding(FinderTag(name: "Blue", color: .blue), to: $0) }
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: files[0].path)
+        #expect(TagStorage.change(files[0]) { TagEdit.adding(FinderTag(name: "Red", color: .red), to: $0) } == .failed)
+        #expect(TagStorage.change(files[0]) { _ in [] } == .failed)
+        #expect(TagStorage.readRaw(files[0]) == .tags(["Blue\n4"]))
     }
 
     @Test func anUnreadableAttributeIsNeverRewritten() throws {

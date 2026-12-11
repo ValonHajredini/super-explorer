@@ -18,11 +18,12 @@ extension SuperExplorerApp {
 
     public func popoverType(_ text: String) async throws { try await tagsPopover().type(text) }
 
-    /// The open popover, rendered by AppKit in the app (a popover is a transparent window with a shaped edge: the compositor capture of
-    /// it carries garbage in the corners) → `docs/screenshots/<name>.png`.
+    /// The open popover as the compositor draws it — `screencapture -l` of the popover's window gives the browser window with the
+    /// popover over it, glass and all (measured on macOS 27) → `docs/screenshots/<name>.png`. The in-process render is no use here: the
+    /// popover's glass background renders as noise around its shape. Falls back to it only when the compositor cannot capture (locked screen).
     @discardableResult
     public func popoverScreenshot(_ name: String) async throws -> URL {
         let number = try await state().feature("tags")["popover"]["windowNumber"].int ?? 0
-        return try await screenshot(name, overlay: number, method: .inProcess)
+        return try await screenshot(name, overlay: number, method: .compositor)
     }
 }

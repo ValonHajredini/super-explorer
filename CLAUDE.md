@@ -234,7 +234,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 
 | Point | Contribution | Where it shows up |
 |---|---|---|
-| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10). **See "Sidebar" below** |
+| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10; a `safeAreaBar`, so rows that scroll under it fade under the scroll-edge effect). **See "Sidebar" below** |
 | `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing/.inspector, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state. `.inspector` items sit at the far right, over the inspector (after a tracking separator) |
 | `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
 | `bottomBars` | `BottomBarContribution { id, order, make: (WindowContext) -> NSSplitViewItemAccessoryViewController }` | a bottom accessory of the content area, added **before** the status bar so it sits just **above** it (the path bar, where Finder has it: path bar, then the status bar at the window's bottom edge). The controller shows / hides itself with `isHidden` and then takes no room |
@@ -839,7 +839,16 @@ and the data a copy keeps (F1 proved it). What was measured on macOS 27 and deci
   `TagStore.didChange` (userInfo `paths`) is posted after every change; `generation` is `@Observable`.
 - **Writes** go through `TagStore.shared.apply(.add(tag) | .remove(name) | .set(names), to: urls)` — one write at a time for the whole app
   (`TagWriter` actor: a read-modify-write per file, so two quick toggles never lose one), never a "set all tags" of a stale list, so a tag the
-  popover does not show survives. A file that cannot be changed gives a sheet in plain words (`TagAlerts`), the others are still done.
+  popover does not show survives. A file that cannot be changed gives a sheet in plain words (`TagAlerts` + Core `TagWriteFailure`: "“a.txt” is
+  on “Backup”, a disk that can’t be written to." / "“a.txt” is locked. Unlock it in Get Info to change its tags." / a general sentence — the
+  reason is asked only after a write failed), the others are still done. **Removing the last tag removes the attribute** (the system setter given
+  `[]` leaves an empty list behind; `TagStorage.write` then `removexattr`s it). Measured: the setter keeps every other xattr and the rest of
+  FinderInfo (only the label bits change), follows a symbolic link (the item it points to is tagged — as every read here follows it too), and fails
+  on a locked file (`.failed`, nothing written). **Not journaled**: U1 (undo) was not on main; a tag change is not a file move, so `FileJournal`
+  has no op for it — U1's to add if tags should be undoable (Finder's ⌘Z does undo a tag).
+- **`tagsNow(for:)`** (menus, the popover: they need the answer this instant) reads uncached files on the spot, **at most `readNowBudget` (1,000)**;
+  past that an item is `nil` (not known) and `TagCoverage.of(_:inPartlyKnown:)` never says `.all` — so a ⌘A of 100,000 files does not stall the
+  menu, and its lines add a tag rather than take one off things nobody read. The popover shows no tokens while some items are not known.
 - **`TagDotsView`** (a plain `NSView`, hidden and zero-sized when the file has no coloured tag): `dots.url = entry.url`; it reads the store, repaints
   itself when the tags change and draws ≤ 3 distinct colours overlapping like Finder's (`ringColor` = the row's background, the selection colour on a
   selected row; `onChange` for the owner's layout). **The icon view** puts one in the info row in front of the size / item count (`IconItemView.tagDots`,
@@ -860,7 +869,10 @@ additive: the symbol's colour through SwiftUI's `.listItemTint(.fixed)`, kept by
 **"Files tagged X" — a pane state, not a view.** `PaneState.taggedFiles: String?` (Core) is the tag the pane lists instead of its folder.
 It is one of two **overlays** a pane can have (the other is S1's `search`): at most one is open — `setTaggedFiles(name)` ends a search and
 `setSearch(…)` ends a tag's list — and **Back closes whichever is open before it touches the history** (`PaneState.hasOverlay`, `canGoBack`,
-`goBack`; the folder, history and — for the tag list — the selection are left as they were: Hap's Q2.9). `navigate` / `goForward` end both.
+`goBack`; the folder and history are left as they were: Hap's Q2.9). **One rule ends both** (`closeOverlay`, used by `goBack`, `navigate`,
+`goForward`): the selected items that are in the pane's folder stay selected (Hap's `closeTagView`), the rest are dropped — so a file picked
+in "Files tagged Red" that lives in the folder is still selected there, and a file from elsewhere never is. The session never saves an
+overlay's selection as the folder's (`sessionSnapshot` filters by `hasOverlay`).
 Escape (`tags.close`) and the banner's ✕ close the list too. The entries are not a custom view: `PaneEntrySources` (new, `Model/`) is
 a tiny seam where a feature says "while this pane is in my state, **`PaneEntries.entries` are mine**" — so the list, the icon view, selection,
 the status bar's count, Quick Look, the preview, Open, drag and the right-click menu all work on the listed files with no code of their own, and
@@ -879,15 +891,16 @@ completion from the known tags, and under it the list of tags to click (check = 
 (a `TagStore.apply` per added / removed name) and when the popover closes. Laid out by hand: Auto Layout in a popover that sizes itself from its
 content loops for ever with a token field's height. The table refuses the keyboard, so typing and Delete keep working after a click in the list.
 
-**Right-click ▸ Tags ▸ is not built yet**: it needs C1's `ContextMenuContribution.lines` / `ContextMenuLine` (not on this branch's base). The plan:
-group `ContextMenuGroup.tags` (60), one **Tags** line with a submenu of the seven colours (+ the selection's own named tags) as lines with
-`TagImages.chip` images, `.on` when every selected file has the tag, `.mixed` when some do, then a divider and "Tags…" (`TagsPopover.show`); a
-click calls `TagStore.apply(.add / .remove)` by `TagCoverage.choosing`.
+**Right-click ▸ Tags ▸** (C1's `ContextMenuContribution.lines`, id `tags.menu`, group `ContextMenuGroup.tags` = 60 — the menu's last block, Q2.11):
+one **Tags** line whose submenu holds the seven colours (+ the named tags the selection wears) as lines with their `TagImages.chip`, `.on` when
+every selected item has the tag, `.mixed` when some do; then a divider and "Tags…" (`TagsPopover.show`). Choosing a line adds the tag to every
+item, or takes it off every one when all have it (`TagCoverage.choosing`). Only when something is selected (not the background menu).
 
 **Tests.** `Tests/E2ETests/T1_TagsTests.swift` tags fixtures with the system's own setter (`Tagging.set`, restoring a custom colour by hand) and
 starts the app with `SE_SPOTLIGHT_ROOT` = the fixture. State `features.tags`: `dots` (every dots view on screen: path, colours, names), `store` (cache
 size, read batches, writes, re-reads, tracked folders, `listings` = how many listings each followed folder finished), `sidebar` (rows: name, colour), `index` (`spotlight` / `walk` / `none`), `pane` (`tag`,
-`count`, `loading`, `canGoBack`), `popover` (open, title, tokens, suggestions, keyboard). The list's side: `features.list.accessories` (rows wearing dots). Popover: `app.popoverClick(identifier: "tags.popover.row:<name>")`,
+`count`, `loading`, `canGoBack`), `popover` (open, title, tokens, suggestions, keyboard, `windowNumber`), `menu` (the last right-click menu's Tags ▸
+lines: title, state on / mixed / off, hasImage; reach them with `app.menu(["Context Menu", "Tags", "Red"])`), `store.failures` (items whose write failed). The list's side: `features.list.accessories` (rows wearing dots). Popover: `app.popoverClick(identifier: "tags.popover.row:<name>")`,
 `popoverType`, `popoverKey` (identifiers `tags.popover.field`, `.list`, `.row:<name>` with value on / off / mixed).
 
 ### Thumbnails — `ThumbnailService` (V1, `Features/Thumbnails`)
@@ -1219,8 +1232,9 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   table is built from `fold` and checked against it for every letter U+00C0–U+024F, `NameFoldingTypeSelectTests`).
 - **Back / navigate around a search (merge notes):** `navigate` keeps only the selected hits that sit directly in the folder before it ends a search (so a history
   that remembers the selection — N1's `rememberLeaving` — never stores hits from deeper down), and `sessionSnapshot` saves a searching pane's folder, never the
-  search, with the same folder-only selection. **N1** (`go(to:)` replaces `goBack` / `goForward`): `goBack` must still close an open search first and stay put,
-  and `go(to:)` must end it (`search = nil`, folder-only selection) before it moves. **U1** (`PaneState.followMoves`): a renamed / moved searched folder keeps
+  search, with the same folder-only selection. Since T1 this is **one rule for both overlays** (a search and a tag's list): `PaneState.closeOverlay()`
+  (both nil, folder-only selection, anchor kept if still selected), called by `goBack` (then it stays put — the next Back goes on in the history), `navigate`
+  and N1's `go(to:)` (Forward, the history menus) before it moves. **U1** (`PaneState.followMoves`): a renamed / moved searched folder keeps
   the search (`SearchStore` follows `pane.path`); a pane that lands on the parent of its trashed folder ends it (`search = nil`, `PaneState.followTrashed`).
 - **The walk** (`SearchEngine.run(SearchRequest) -> AsyncStream<SearchEvent>`, Core, `nonisolated`): `readdir` + `d_type` (no `stat` per file), level by level with
   6 workers, batches of ≤ 64 hits / 50 ms, cap `defaultMaxResults` = 5,000 (`summary.truncated`), packages are files (never entered), symlinks never followed,
@@ -1648,8 +1662,9 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   items (`GetInfoPermissions.canChange`; the lock shows which; **no privileged changes**, no ACLs — Finder's "custom" is not modelled). Edits that fail say why in plain words
   (`GetInfoWriteFailure.sentence`) under the section the edit belongs to (`editErrorSection`). Comment, lock and permission writes are not journaled (they are not file moves). A rename
   is asked about and done once per Return: the field losing focus to the question's sheet does not start a second one (`isResolvingName`).
-- **Tags**: T1 was not on main. Get Info shows the tag names the file carries (`URLResourceValues.tagNames`) as a read-only "Tags" line; **T1 replaces it** by setting
-  `GetInfoSeams.shared.tagsRow = { urls in AnyView(…) }` (its coloured dots and the editable field), which then takes the line over.
+- **Tags**: without T1, Get Info shows the tag names the file carries (`URLResourceValues.tagNames`) as a read-only "Tags" line. **T1 sets**
+  `GetInfoSeams.shared.tagsRow` (`Features/Tags/TagsInfoRow`): the tags with their colour chips, live through `TagStore.generation`, read only
+  (`get-info.row.tags`, VoiceOver "Tags: Urgent, Clients"). Editing them in Get Info (Finder's token field) is not built: File ▸ Tags… and right-click ▸ Tags ▸ do it.
 - **Sections** are stock `DisclosureGroup`s (found in the accessibility tree by their label = the title; the group has no identifier, SwiftUI would stamp it on every row inside); General,
   More Info, Name & Extension, Preview and Sharing & Permissions start open, Comments and Open with closed; what the person opened or closed is remembered in settings namespace `get-info`
   (`GetInfoSectionState`: only the sections changed from their default are stored). More Info and Preview only exist when the file has something to put there. Pop-ups are SwiftUI `Picker(.menu)`
@@ -1863,7 +1878,7 @@ permission** and cannot touch any other app:
 | `tokens` | – | every Hap colour token as `{light, dark, current}` under the window's appearance (the window's `appearance` name is also in `state`) |
 | `setFrame` | `x`,`y`,`width`,`height` (screen coordinates, origin bottom-left), `window?`, `tab?` | moves / resizes a window as a drag would (the delegate callbacks run, so the session notices) |
 | `moveTab` | `to`, `window?`, `tab?` | the tab goes to this position of its window's tab bar (what dragging it within the bar does) |
-| (any of `elements`, `click`, `key`, `type`, `screenshot`) | `target: "popover"` | aims the command at the popover that is open instead of the window (a popover is a window of its own; File ▸ Tags… draws one). E2EKit: `popoverElements`, `popoverElement`, `popoverClick`, `popoverKey`, `popoverType`, `popoverScreenshot` (`SuperExplorerApp+Popover.swift`). The popover screenshot is the in-process render (the compositor capture of a glass popover has garbage corners) |
+| (the Tags… popover) | – | a popover is a window of its own: the tags state reports its `windowNumber` and E2EKit aims at it as an overlay window (G1's `app.overlay(number)`) — `tagsPopover()`, `popoverElement`, `popoverClick`, `popoverKey`, `popoverType`, `popoverScreenshot` (`SuperExplorerApp+Popover.swift`). Its screenshot is the compositor capture of the popover's window, which comes out as the browser window with the popover over it (the in-process render draws the popover's glass as noise) |
 | `quit` | – | terminates the app (through `applicationShouldTerminate`, so the session is saved — from a run-loop timer, so a delegate that answers `.terminateLater`, a transfer being cancelled, can finish; see "Transfers (TR1)") |
 
 Every command that acts on a window takes `window` (an index into `state.windows` — a visible window, i.e. a tab group) and `tab` (an index

@@ -103,6 +103,38 @@ struct PaneTaggedFilesTests {
         #expect(s.pane(id)?.path.path == "/Users/me/Projects")
     }
 
+    @Test func leavingEitherOverlayKeepsOnlyTheSelectedItemsThatAreInTheFolder() {
+        var (s, id) = state()
+        let here = URL(fileURLWithPath: "/Users/me/Projects/a.txt")
+        let elsewhere = URL(fileURLWithPath: "/Users/me/Documents/b.txt")
+        // a tag's list: files from anywhere are selected; Back keeps the one that lives in the folder (Hap's closeTagView)
+        s.setTaggedFiles(id, "Red")
+        s.setSelection(id, [elsewhere, here], anchor: elsewhere)
+        s.goBack(id)
+        #expect(s.pane(id)?.selection == [here] && s.pane(id)?.anchor == here)
+        // a search: the same rule, by the same code
+        s.setSearch(id, SearchSpec(text: "a"))
+        s.setSelection(id, [here, elsewhere], anchor: elsewhere)
+        s.goBack(id)
+        #expect(s.pane(id)?.selection == [here] && s.pane(id)?.anchor == here)
+        // Forward out of a list too
+        s.navigate(id, to: URL(fileURLWithPath: "/tmp"))
+        s.goBack(id)
+        s.setTaggedFiles(id, "Red")
+        s.setSelection(id, [elsewhere])
+        s.goForward(id)
+        #expect(s.pane(id)?.taggedFiles == nil && s.pane(id)?.selection.isEmpty == true)
+    }
+
+    @Test func aTagsListIsNeverSavedAndItsFilesAreNotTheFoldersSelection() {
+        var (s, id) = state()
+        let here = URL(fileURLWithPath: "/Users/me/Projects/a.txt")
+        s.setTaggedFiles(id, "Red")
+        s.setSelection(id, [URL(fileURLWithPath: "/Users/me/Documents/b.txt"), here])
+        let saved = s.pane(id)!.sessionSnapshot
+        #expect(saved.path == "/Users/me/Projects" && saved.selection == [here.path])
+    }
+
     @Test func backAtTheStartOfTheHistoryWithNothingOpenDoesNothing() {
         var (s, id) = state()
         #expect(s.pane(id)?.canGoBack == false)

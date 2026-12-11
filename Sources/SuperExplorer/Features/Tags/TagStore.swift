@@ -40,6 +40,8 @@ final class TagStore {
     @ObservationIgnored private(set) var filesRead = 0
     @ObservationIgnored private(set) var writes = 0
     @ObservationIgnored private(set) var rereads = 0
+    /// Items whose tags could not be written (each one also said so in a sheet).
+    @ObservationIgnored private(set) var failures = 0
 
     /// Bumped after every change a SwiftUI body might show (the sidebar's rows).
     private(set) var generation = 0
@@ -71,19 +73,25 @@ final class TagStore {
     /// What is cached for `url`, with no side effect.
     func known(_ url: URL) -> [FinderTag]? { cache[url.fileNormalized.path] }
 
-    /// The tags of every URL, reading the ones not cached yet right now (a few microseconds each) — for menus and sheets that need the answer
-    /// this instant (the selection's coverage when a right-click menu is built).
-    func tagsNow(for urls: [URL]) -> [[FinderTag]] {
-        urls.map { url in
+    /// How many tags `tagsNow` reads on the spot (on the main thread, a few microseconds each) before it answers "not known".
+    static let readNowBudget = 1_000
+
+    /// The tags of every URL, reading the ones not cached yet right now — for menus and popovers that need the answer this instant (the
+    /// selection's coverage when a right-click menu is built). At most `readNowBudget` files are read here: past that an item is `nil`
+    /// (not known — a ⌘A of 100,000 files must not stall the menu), and `TagCoverage.of(_:inPartlyKnown:)` then never offers to take
+    /// a tag off everything. Callers ask once and keep the answer (the popover does), not once per line they draw.
+    func tagsNow(for urls: [URL]) -> [[FinderTag]?] {
+        var budget = Self.readNowBudget
+        return urls.map { url in
             let path = url.fileNormalized.path
             if let known = cache[path] { return known }
+            guard budget > 0 else { return nil }
+            budget -= 1
             let resolved = TagStorage.read(url).map { colorBook.resolved($0, standard: standard) }
             store(path, resolved)
             return resolved
         }
     }
-
-    func coverage(of name: String, in urls: [URL]) -> TagCoverage { TagCoverage.of(name, in: tagsNow(for: urls)) }
 
     /// The colour to draw for a tag known only by its name: a standard colour, else what a file once showed, else none.
     func color(named name: String) -> TagColor { colorBook.color(named: name, standard: standard) }
@@ -325,7 +333,10 @@ final class TagStore {
         if learned { saveColorsSoon() }
         if writtenAt.count > 5_000 { writtenAt.removeAll() }
         if !changed.isEmpty { post(changed) }
-        if !outcome.failed.isEmpty { TagAlerts.cannotChange(outcome.failed, on: window) }
+        if !outcome.failed.isEmpty {
+            failures += outcome.failed.count
+            TagAlerts.cannotChange(outcome.failed, on: window)
+        }
         TagSidebarModel.shared.tagsWereWritten(operation)
         TagPanes.shared.tagsChanged(changed)
         return outcome
@@ -351,17 +362,20 @@ actor TagWriter {
 }
 
 enum TagAlerts {
-    /// "The tags of “a.txt” can’t be changed." — in plain words, as a sheet.
+    /// "The tags of “a.txt” can’t be changed." + why, in plain words (a read-only disk, a locked item), as a sheet on the window.
     static func cannotChange(_ urls: [URL], on window: NSWindow?) {
-        let title: String
-        if urls.count == 1 {
-            title = String(localized: "The tags of “\(urls[0].lastPathComponent)” can’t be changed.")
-        } else {
-            title = String(localized: "The tags of \(urls.count) items can’t be changed.")
-        }
-        PlainAlert.present(
-            on: window, title: title,
-            detail: String(localized: "The item may be locked, or on a disk that can’t be written to."),
-            buttons: [String(localized: "OK")], style: .warning) { _ in }
+        let reasons = urls.map(reason)
+        let text = TagWriteFailure.message(names: urls.map(\.lastPathComponent), reasons: reasons)
+        PlainAlert.present(on: window, title: text.title, detail: text.detail, buttons: [String(localized: "OK")], style: .warning) { _ in }
+    }
+
+    /// Why a write failed — asked only after it did (a couple of resource values per failed item).
+    private static func reason(_ url: URL) -> TagWriteFailure {
+        var url = url
+        url.removeAllCachedResourceValues()
+        let values = try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey, .volumeLocalizedNameKey, .isUserImmutableKey])
+        if values?.volumeIsReadOnly == true { return .readOnlyVolume(volume: values?.volumeLocalizedName ?? url.lastPathComponent) }
+        if values?.isUserImmutable == true { return .locked }
+        return .other
     }
 }

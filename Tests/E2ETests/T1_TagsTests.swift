@@ -272,6 +272,137 @@ struct TagsTests {
         }
     }
 
+    // MARK: right-click ▸ Tags ▸ (C1's menu, block `tags`)
+
+    static func menuStates(_ app: SuperExplorerApp) async throws -> [String: String] {
+        var states: [String: String] = [:]
+        for item in try await app.tagsState()["menu"].array { states[item["title"].string ?? ""] = item["state"].string }
+        return states
+    }
+
+    /// Right-click a row (a real mouse event) and wait for the menu it built — an e2e app does not show it; the driver reaches it as
+    /// `["Context Menu", …]`. Answers the menu's outline.
+    @discardableResult
+    static func rightClick(_ app: SuperExplorerApp, _ fx: Fixture, _ name: String) async throws -> [String] {
+        let before = try await app.state().feature("contextmenu")["popups"].int ?? 0
+        try await app.rightClick(identifier: Self.entry(fx, name))
+        try await app.waitUntil("the menu was built") { ($0.feature("contextmenu")["popups"].int ?? 0) > before }
+        return try await app.state().feature("contextmenu")["lastOutline"].strings
+    }
+
+    /// No `com.apple.metadata:_kMDItemUserTags` attribute at all (not an empty list).
+    static func hasNoTagAttribute(_ path: String) -> Bool {
+        getxattr(path, "com.apple.metadata:_kMDItemUserTags", nil, 0, 0, 0) < 0 && errno == ENOATTR
+    }
+
+    @Test("right-click ▸ Tags ▸ the colours as checkmark lines (a dash for some): choosing one tags every selected file, choosing it again takes it off")
+    func theContextMenu() async throws {
+        let fx = try Self.makeTagged()
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_SPOTLIGHT_ROOT": fx.path]) { app in
+            let outline = try await Self.rightClick(app, fx, "Plain.txt")
+            #expect(outline.suffix(2) == ["-", "Tags"], "Tags ▸ is the menu's last block, after a divider: \(outline)")
+            let titles = try await app.tagsState()["menu"].array.compactMap { $0["title"].string }
+            #expect(titles == ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray", "Tags…"], "seven colours, then Tags…: \(titles)")
+            #expect(try await app.tagsState()["menu"].array.dropLast().allSatisfy { $0["hasImage"].bool == true }, "each colour line carries its colour chip")
+            #expect(try await Self.menuStates(app).values.allSatisfy { $0 == "off" })
+            // the background menu has no Tags ▸ (nothing is selected)
+            try await app.click(x: 560, y: 580, button: .right)
+            try await app.waitUntil("the background menu was built") { !$0.feature("contextmenu")["lastOutline"].strings.contains("Tags") }
+
+            // one click on a colour tags the file; the real tag is on disk
+            try await Self.rightClick(app, fx, "Plain.txt")
+            #expect(try await app.menu(["Context Menu", "Tags", "Red"]).performed)
+            try await app.waitUntil("Plain.txt is red") { _ in Tagging.names(fx.path("Plain.txt")) == ["Red"] }
+            try await Self.rightClick(app, fx, "Plain.txt")
+            #expect(try await Self.menuStates(app)["Red"] == "on")
+            #expect(try await app.menu(["Context Menu", "Tags", "Red"], perform: false).checked)
+            // the same line again takes it off — and the attribute goes with the last tag, not an empty list
+            #expect(try await app.menu(["Context Menu", "Tags", "Red"]).performed)
+            try await app.waitUntil("Plain.txt is untagged") { _ in Tagging.names(fx.path("Plain.txt")).isEmpty }
+            #expect(Self.hasNoTagAttribute(fx.path("Plain.txt")), "the tag attribute is removed: \(Tagging.raw(fx.path("Plain.txt")))")
+
+            // two files, only one of them red: a dash; choosing the line gives the other one the tag too
+            try await app.click(identifier: Self.entry(fx, "Red one.txt"))
+            try await app.click(identifier: Self.entry(fx, "Plain.txt"), modifiers: [.cmd])
+            try await app.waitUntil("two selected") { Set($0.pane.selectedNames) == ["Red one.txt", "Plain.txt"] }
+            try await Self.rightClick(app, fx, "Plain.txt")
+            #expect(try await app.state().pane.selectedNames.count == 2, "right-clicking one of the selected files keeps both")
+            #expect(try await Self.menuStates(app)["Red"] == "mixed")
+            #expect(try await app.menu(["Context Menu", "Tags", "Red"]).performed)
+            try await app.waitUntil("both are red") { _ in Tagging.names(fx.path("Plain.txt")) == ["Red"] && Tagging.names(fx.path("Red one.txt")) == ["Red"] }
+
+            // a file's own named tags are listed (and ticked) too, with their colour; it keeps them when a colour is added
+            try await Self.rightClick(app, fx, "Work.txt")
+            let states = try await Self.menuStates(app)
+            #expect(states["Urgent"] == "on" && states["Clients"] == "on" && states["Red"] == "off", "\(states)")
+            #expect(try await app.menu(["Context Menu", "Tags", "Blue"]).performed)
+            try await app.waitUntil("Work.txt is blue too") { _ in Set(Tagging.names(fx.path("Work.txt"))) == ["Urgent", "Clients", "Blue"] }
+            #expect(Tagging.raw(fx.path("Work.txt")).contains("Urgent\n6"), "Urgent kept its red: \(Tagging.raw(fx.path("Work.txt")))")
+
+            // "Tags…" opens the popover on the right-clicked file
+            try await Self.rightClick(app, fx, "Both.txt")
+            #expect(try await app.menu(["Context Menu", "Tags", "Tags…"]).performed)
+            try await app.waitUntil("the popover is open") { $0.feature("tags")["popover"]["open"].bool == true }
+            #expect(try await app.tagsState()["popover"]["title"].string == "Tags for “Both.txt”")
+            #expect(try await app.tagsState()["popover"]["tokens"].strings == ["Clients"])
+        }
+    }
+
+    @Test("a file whose tags cannot be written (locked) is left as it was and the sheet says why in plain words")
+    func aLockedFileSaysWhy() async throws {
+        let fx = try Self.makeTagged()
+        let locked = fx.path("Red one.txt")
+        defer {
+            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: locked)
+            fx.delete()
+        }
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: locked)
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_SPOTLIGHT_ROOT": fx.path]) { app in
+            try await Self.rightClick(app, fx, "Red one.txt")
+            #expect(try await app.menu(["Context Menu", "Tags", "Blue"]).performed)
+            try await app.waitUntil("the sheet says why") { $0.feature("sidebar")["alert"]["title"].string != nil }
+            let alert = try await app.state().feature("sidebar")["alert"]
+            #expect(alert["title"].string == "The tags of “Red one.txt” can’t be changed.")
+            #expect(alert["detail"].string == "“Red one.txt” is locked. Unlock it in Get Info to change its tags.")
+            #expect(try await app.tagsState()["store"]["failures"].int == 1)
+            #expect(Tagging.raw(locked) == ["Red\n6"], "the locked file kept its tags")
+            #expect(try await app.command("sidebar.alert-default"))
+            try await app.waitUntil("the sheet is gone") { $0.feature("sidebar")["alert"]["title"].string == nil }
+        }
+    }
+
+    @Test("Get Info shows the item's tags with their colours (I1's Tags line), and follows a change made from the menu")
+    func getInfoShowsTheTags() async throws {
+        let fx = try Self.makeTagged()
+        defer { fx.delete() }
+        // the screenshot must not show the account that runs the test (I1's mask: "demo" / "staff")
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_SPOTLIGHT_ROOT": fx.path, "SE_GETINFO_MASK_NAMES": "1"]) { app in
+            try await Self.selectOnly(app, fx, "Work.txt")
+            try await app.key("cmd+i")
+            let path = fx.path("Work.txt")
+            try await app.waitUntil("the info window has read Work.txt") {
+                $0.feature("get-info")["windows"].array.contains { $0["targets"].strings == [path] && $0["hasLoaded"].bool == true }
+            }
+            let number = try #require(try await app.state().feature("get-info")["windows"].array.first?["windowNumber"].int)
+            let info = app.overlay(number)
+            let row = try await info.waitForElement(identifier: "get-info.row.tags")
+            #expect(row.text == "Tags: Urgent, Clients", "VoiceOver reads the names: \(row.text)")
+            #expect(try await app.state().feature("get-info")["windows"].array.first?["rows"]["tags"].string == nil, "I1's plain line stepped aside")
+
+            // tagged from the right-click menu: the open window follows
+            try await Self.rightClick(app, fx, "Work.txt")
+            #expect(try await app.menu(["Context Menu", "Tags", "Green"]).performed)
+            for _ in 0..<50 {
+                if try await info.element(identifier: "get-info.row.tags")?.text == "Tags: Urgent, Clients, Green" { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            #expect(try await info.element(identifier: "get-info.row.tags")?.text == "Tags: Urgent, Clients, Green")
+            _ = try? await info.waitForElement(identifier: "get-info.preview")  // the picture, so the screenshot has no hole
+            try await info.screenshot("T1-tags-get-info")
+        }
+    }
+
     // MARK: changes made behind the app's back, Quick Look, a list that follows the tags
 
     @Test("tags changed outside the app (Finder, a terminal) show up: dots appear and go, a mixed selection shows in the popover as a dash")

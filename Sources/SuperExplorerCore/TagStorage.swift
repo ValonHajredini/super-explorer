@@ -60,14 +60,22 @@ public enum TagStorage {
     /// Make `raws` the file's tags. The system's setter does it first (it also keeps the file's legacy colour label in step, which
     /// Finder and older software read); it writes the standard names with their colour index and every other name with `\n0`, so what
     /// it wrote is compared with `raws` and, when a custom tag lost its colour, the exact strings are written back.
+    ///
+    /// Taking the last tag off removes the attribute itself (measured on macOS 27.2: the setter leaves an EMPTY list behind, 42 bytes
+    /// that still name the file in `xattr -l` and in every copy); the setter has already cleared the legacy label by then.
     @discardableResult
     public static func write(_ raws: [String], to url: URL) -> Bool {
         var target = url
         var values = URLResourceValues()
         values.tagNames = raws.map(TagCodec.name(ofRaw:))
         let viaSystem = (try? target.setResourceValues(values)) != nil
+        if raws.isEmpty {
+            // the setter follows a symbolic link, so does this (both act on the item the link points to, as every read here does)
+            guard viaSystem else { return false }
+            if removexattr(url.path, attribute, 0) == 0 || errno == ENOATTR { return true }
+            return readRaw(url) == .tags([])  // could not remove it: an empty list still means "no tags"
+        }
         if viaSystem, case .tags(let written) = readRaw(url), written == raws { return true }
-        if raws.isEmpty { return viaSystem }
         guard let data = try? PropertyListSerialization.data(fromPropertyList: raws, format: .binary, options: 0) else { return viaSystem }
         let stored = data.withUnsafeBytes { setxattr(url.path, attribute, $0.baseAddress, $0.count, 0, 0) } == 0
         return stored || viaSystem
