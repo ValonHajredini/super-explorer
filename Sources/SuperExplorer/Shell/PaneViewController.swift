@@ -60,6 +60,11 @@ final class PaneViewController: NSViewController {
         controller.view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
     }
 
+    /// Rename seam (F1): ask the view the pane shows to edit the name of `url` in place (`RenameableContent`; list now, icon / column later).
+    func beginRename(_ url: URL) {
+        (contentController as? RenameableContent)?.beginRename(url)
+    }
+
     /// Give the keyboard to the pane's content (the list), so arrows and Return work without a click.
     func focusContent() {
         guard let window = view.window else { return }

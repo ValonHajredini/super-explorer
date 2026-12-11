@@ -24,10 +24,18 @@ public struct AppEnvironment: Sendable, Equatable {
     /// `SE_WATCH_START_DELAY_MS` — **only with `SE_E2E=1`**: the FSEvents stream of a newly watched folder starts this long
     /// late, which makes the "blind until live" gap deterministic for tests (`DirectoryVerify`). 0 otherwise.
     public var watchStartDelayMilliseconds: Int
+    /// `SE_TRASH_DIR` — **only with `SE_E2E=1`**: "move to the Trash" moves items into this folder instead of the real Trash, so a
+    /// test never touches the developer's. Under e2e without it the folder is `<userData>/Trash`; outside e2e it is `nil` (the real Trash).
+    public var trashDirectory: URL?
+    /// `SE_PASTEBOARD` — **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one, so a test
+    /// never reads or overwrites the developer's clipboard. Under e2e without it a private one named after the socket is used;
+    /// outside e2e it is `nil` (the general pasteboard, shared with Finder).
+    public var pasteboardName: String?
 
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
-        e2eSocketPath: String? = nil, restoresWindows: Bool? = nil, watchStartDelayMilliseconds: Int = 0
+        e2eSocketPath: String? = nil, restoresWindows: Bool? = nil, watchStartDelayMilliseconds: Int = 0,
+        trashDirectory: URL? = nil, pasteboardName: String? = nil
     ) {
         self.startPath = startPath
         self.userData = userData
@@ -37,6 +45,8 @@ public struct AppEnvironment: Sendable, Equatable {
         self.e2eSocketPath = e2eSocketPath
         self.restoresWindows = restoresWindows ?? !isE2E
         self.watchStartDelayMilliseconds = watchStartDelayMilliseconds
+        self.trashDirectory = trashDirectory
+        self.pasteboardName = pasteboardName
     }
 
     public init(env: [String: String], realHome: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -52,5 +62,16 @@ public struct AppEnvironment: Sendable, Equatable {
         self.e2eSocketPath = nonEmpty("SE_E2E_SOCKET")
         self.restoresWindows = env["SE_E2E"] != "1" || env["SE_RESTORE"] == "1"
         self.watchStartDelayMilliseconds = (env["SE_E2E"] == "1" ? nonEmpty("SE_WATCH_START_DELAY_MS").flatMap { Int($0) } : nil).map { max(0, $0) } ?? 0
+        if env["SE_E2E"] == "1" {
+            self.trashDirectory =
+                nonEmpty("SE_TRASH_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) }
+                ?? self.userData.appendingPathComponent("Trash", isDirectory: true).fileNormalized
+            // the socket is `<run folder>/driver.sock`: the run folder's name is what tells two test apps apart
+            let run = nonEmpty("SE_E2E_SOCKET").map { (($0 as NSString).deletingLastPathComponent as NSString).lastPathComponent }
+            self.pasteboardName = nonEmpty("SE_PASTEBOARD") ?? "se.e2e.\(run ?? "pid-\(ProcessInfo.processInfo.processIdentifier)")"
+        } else {
+            self.trashDirectory = nil
+            self.pasteboardName = nil
+        }
     }
 }

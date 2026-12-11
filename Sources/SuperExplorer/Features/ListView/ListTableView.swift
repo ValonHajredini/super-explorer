@@ -26,7 +26,34 @@ final class ListTableView: NSTableView {
 /// reports itself emphasized in an e2e app — an e2e app is never the active one, and a table in an inactive window would draw its
 /// selection grey.
 final class EntryRowView: NSTableRowView {
-    var entryURL: URL?
+    var entryURL: URL? { didSet { updateCutMark() } }
+
+    /// A cut item (⌘X) looks dimmed until it is pasted: its cells fade, the selection highlight stays (F1's seam — a tile in the icon
+    /// view does the same with `ClipboardState.isCut` + `cutMarksDidChange`).
+    private var isCutMarked = false
+    private var cutObserver: NSObjectProtocol?
+
+    private func updateCutMark() {
+        isCutMarked = entryURL.map { ClipboardState.shared.isCut($0) } ?? false
+        for cell in subviews { cell.alphaValue = isCutMarked ? ClipboardState.cutAlpha : 1 }
+    }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        if isCutMarked { subview.alphaValue = ClipboardState.cutAlpha }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview != nil, cutObserver == nil {
+            cutObserver = NotificationCenter.default.addObserver(forName: ClipboardState.cutMarksDidChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateCutMark() }
+            }
+        } else if superview == nil, let cutObserver {
+            NotificationCenter.default.removeObserver(cutObserver)
+            self.cutObserver = nil
+        }
+    }
 
     override var isEmphasized: Bool {
         get { super.isEmphasized || AppServices.shared.environment.isE2E }

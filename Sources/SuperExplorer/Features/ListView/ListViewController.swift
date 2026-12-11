@@ -118,7 +118,9 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         if newEntries != entries {
             entries = newEntries
             rowByURL = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($1.url, $0) })
+            let renaming = InlineRename.suspend()  // a rename in progress survives the reload (F1)
             table.reloadData()
+            if let renaming { InlineRename.resume(renaming, on: nameField(for: renaming.url)) }
         }
 
         // rows the model selects → the table (scrolling the first one into view when the model, not the user, moved it)
@@ -213,5 +215,39 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         cell.identifier = id
         cell.configure(text: text, alignment: alignment)
         return cell
+    }
+}
+
+// MARK: rename in place (F1)
+
+extension ListViewController: RenameableContent {
+    /// Edit the name of the entry at `url` in its row: the name cell's text field becomes the editable field (`InlineRename`).
+    /// A row that is not in the table yet (the folder was only just created and the listing is still catching up) is waited for.
+    func beginRename(_ url: URL) { beginRename(url, attemptsLeft: 40) }
+
+    /// The row that shows `url`. (Looked up in `entries` — the one thing every version of this list has — and only when a rename
+    /// starts or the list reloads under one, so a walk of the list is fine.)
+    private func renameRow(of url: URL) -> Int? {
+        let wanted = url.fileNormalized
+        return entries.firstIndex { $0.url == wanted }
+    }
+
+    /// The text field of `url`'s name cell, if the row exists.
+    fileprivate func nameField(for url: URL) -> NSTextField? {
+        guard let row = renameRow(of: url) else { return nil }
+        let nameColumn = table.column(withIdentifier: NSUserInterfaceItemIdentifier("name"))  // the name column's id, whoever makes the columns
+        guard nameColumn >= 0 else { return nil }
+        return (table.view(atColumn: nameColumn, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField
+    }
+
+    private func beginRename(_ url: URL, attemptsLeft: Int) {
+        guard let row = renameRow(of: url) else {
+            guard attemptsLeft > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
+            return
+        }
+        table.scrollRowToVisible(row)
+        guard let field = nameField(for: url) else { return }
+        InlineRename.begin(field: field, entry: entries[row], restoreFocus: table, context: context)
     }
 }

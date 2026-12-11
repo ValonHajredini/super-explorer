@@ -1,0 +1,33 @@
+import AppKit
+import SuperExplorerCore
+
+/// **The seam for rename in place.** A pane view that can edit the name of one of its entries conforms to `RenameableContent`;
+/// `PaneViewController.beginRename(_:)` hands the request to the view the pane shows (list now; the icon and column views add
+/// the same conformance). The editing itself — selecting the name without its extension, Return / Esc, Finder's name rules,
+/// the "change the extension?" question — is `InlineRename` + `FileOpsRunner.commitRename`, so a view only has to give
+/// `InlineRename` the text field that shows the name.
+protocol RenameableContent: AnyObject {
+    /// Start editing the name of the entry at `url` (scroll it into view first). Does nothing when the pane does not show it.
+    func beginRename(_ url: URL)
+}
+
+extension NSViewController {
+    /// The pane controller for `id` somewhere below this controller (the window's content, usually).
+    func paneController(_ id: PaneID) -> PaneViewController? {
+        if let pane = self as? PaneViewController, pane.context.paneID == id { return pane }
+        for child in children { if let found = child.paneController(id) { return found } }
+        return nil
+    }
+}
+
+extension CommandContext {
+    /// A text field (the rename field, the path bar) is being edited: the keyboard belongs to it.
+    var isEditingText: Bool { window.window?.firstResponder is NSText }
+}
+
+extension WindowContext {
+    /// Start renaming `url` in pane `paneID` (see `RenameableContent`).
+    func beginRename(_ url: URL, in paneID: PaneID) {
+        window?.contentViewController?.paneController(paneID)?.beginRename(url)
+    }
+}

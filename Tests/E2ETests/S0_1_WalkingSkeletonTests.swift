@@ -103,7 +103,7 @@ struct S0_1_WalkingSkeletonTests {
 
     // MARK: opening things
 
-    @Test("double-click, Return and ⌘↓ open a folder; a file opens in its default app")
+    @Test("double-click, ⌘O and ⌘↓ open a folder; a file opens in its default app")
     func opening() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
@@ -115,11 +115,11 @@ struct S0_1_WalkingSkeletonTests {
             try await app.menu(["Go", "Enclosing Folder"])
             try await app.waitUntil("back in the fixture") { $0.pane.path == fx.path }
 
-            // select + Return
+            // select + ⌘O (Return renames since F1 — Finder's way; the rename itself is tested in F1_FileOpsTests)
             try await app.click(identifier: Self.entry(fx, "Beta"))
             try await app.waitUntil("Beta selected") { $0.pane.selectedNames == ["Beta"] }
-            #expect(try await app.key("return") == "router")
-            try await app.waitUntil("Return opens Beta") { $0.pane.path == fx.path("Beta") }
+            try await app.key("cmd+o")
+            try await app.waitUntil("⌘O opens Beta") { $0.pane.path == fx.path("Beta") }
             try await app.key("cmd+up")
             try await app.waitUntil("up again") { $0.pane.path == fx.path }
 
