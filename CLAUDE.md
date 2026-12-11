@@ -275,7 +275,7 @@ through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V.
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
 therefore ignores a placeholder when a real view with that id already exists.
-**A sheet is modal for its window:** while a window has an attached sheet no command runs for it (`CommandDispatcher.isEnabled`) — the menu dims and ⌘↑ typed into Go to Folder's field leaves the folder alone.
+**A sheet is modal for its window:** while a window has an attached sheet no command with a menu line or a shortcut runs for it (`CommandDispatcher.isEnabled`; driver-only commands such as an alert's button presses still do) — the menu dims and ⌘↑ typed into Go to Folder's field leaves the folder alone.
 
 ### The context objects
 
