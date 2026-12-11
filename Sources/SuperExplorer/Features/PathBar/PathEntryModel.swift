@@ -83,7 +83,10 @@ final class PathEntryModel {
     /// The user changed the text.
     func textChanged() {
         onError(nil)
-        highlight = -1  // the highlighted row belonged to the previous text
+        if highlight != -1 {
+            highlight = -1  // the highlighted row belonged to the previous text: Enter no longer goes there, so it must not look as if it did
+            onListChange()
+        }
         moves = []
         enterWaits = false
         goTicket += 1  // an Enter for the older text must not navigate under a newer one

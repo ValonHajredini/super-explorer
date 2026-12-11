@@ -18,7 +18,6 @@ final class DragDropFeature: Feature {
 
         if AppServices.shared.environment.isE2E {
             app.commands.add(Command(id: "dragdrop.e2e-drop", order: 910, title: "E2E Drop Files") { ctx in DragDropE2E.run(in: ctx.window) })
-            app.commands.add(Command(id: "dragdrop.e2e-pathcontrol", order: 911, title: "E2E Host Path Control") { ctx in DragDropE2E.hostPathControl(in: ctx.window) })
         }
 
         app.testState.add(

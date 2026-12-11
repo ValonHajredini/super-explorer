@@ -47,12 +47,25 @@ public enum PathInput {
         return decoded.isEmpty ? nil : decoded
     }
 
-    /// `~` and `~/x` → under `home` (a trailing slash survives: suggestions need it). `~user` is left alone.
+    /// `~` and `~/x` → under `home` (a trailing slash survives: suggestions need it). `~name` and `~name/x` → that user's home
+    /// folder, as a shell and Finder's Go to Folder read it; a `~name` no user has is left alone (it may be a folder's name).
     private static func expandHome(_ s: String, home: URL) -> String {
         let base = home.path.hasSuffix("/") && home.path.count > 1 ? String(home.path.dropLast()) : home.path
         if s == "~" { return base.isEmpty ? "/" : base }
         if s.hasPrefix("~/") { return base + s.dropFirst() }
+        if s.hasPrefix("~") {
+            let rest = s.dropFirst()
+            let name = String(rest.prefix { $0 != "/" })
+            if let theirs = homeDirectory(ofUser: name) { return theirs + rest.dropFirst(name.count) }
+        }
         return s
+    }
+
+    /// The home folder of the user with this short name (`getpwnam`), nil when there is none.
+    private static func homeDirectory(ofUser name: String) -> String? {
+        guard !name.isEmpty, let entry = getpwnam(name), let dir = entry.pointee.pw_dir else { return nil }
+        let path = String(cString: dir)
+        return path.isEmpty ? nil : PathUtil.normalize(path)
     }
 
     /// Typed text → a path string (absolute or relative, maybe with a trailing slash), or a message.
@@ -90,9 +103,31 @@ public enum PathInput {
             return .failure(String(localized: "“\(target.path)” doesn’t exist."))
         }
         let isDirectory = (info.st_mode & S_IFMT) == S_IFDIR
-        if isDirectory && !Packages.isPackageName(target.lastPathComponent) { return .folder(target) }
-        let dir = target.parentFolder
-        return .file(dir: dir, select: onDiskURL(in: dir, name: target.lastPathComponent, typed: target))
+        if isDirectory && !Packages.isPackageName(target.lastPathComponent) { return .folder(asSpelledOnDisk(target)) }
+        let dir = asSpelledOnDisk(target.parentFolder)
+        return .file(dir: dir, select: onDiskURL(in: dir, name: target.lastPathComponent, typed: dir.appendingPathComponent(target.lastPathComponent).fileNormalized))
+    }
+
+    /// The folder with every name spelled as the disk has it. The file system answers to more than one spelling (case on APFS,
+    /// composed or decomposed accents), so `/users/me/documents` opens — but a pane that kept the typed spelling would be titled
+    /// "documents", would not light up its sidebar row and, going Up, would select a name the parent's listing does not have.
+    /// One `getattrlist` per name, no listing; symlinks are NOT resolved (`/tmp/x` stays `/tmp/x`: the pane names a folder the way
+    /// the user reached it). A name the disk reports differently for another reason (a mount point is named after its volume)
+    /// is kept as typed.
+    static func asSpelledOnDisk(_ folder: URL) -> URL {
+        var out = "/"
+        for typed in folder.pathComponents where typed != "/" {
+            let here = URL(fileURLWithPath: out + typed, isDirectory: false)
+            var name = typed
+            if let stored = (try? here.resourceValues(forKeys: [.nameKey]))?.name, stored != typed, sameName(stored, typed) { name = stored }
+            out += name + "/"
+        }
+        return PathUtil.url(out)
+    }
+
+    /// Two spellings one name answers to: the same but for case and Unicode form.
+    private static func sameName(_ a: String, _ b: String) -> Bool {
+        a.precomposedStringWithCanonicalMapping.lowercased() == b.precomposedStringWithCanonicalMapping.lowercased()
     }
 
     /// The URL the folder listing carries for the item the user typed. The file system answers to more than one spelling

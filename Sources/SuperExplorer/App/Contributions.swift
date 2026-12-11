@@ -148,9 +148,9 @@ struct PaneGestureContribution: Contribution {
 
 // MARK: bottom bars (the path bar)
 
-/// A bar at the very bottom of the window, UNDER the status bar (Finder's path bar): a bottom accessory of the content area, so
-/// the system draws its glass / scroll-edge effect and insets the list above it. The controller manages its own visibility with
-/// `isHidden`: a hidden bar takes no room.
+/// A bar at the bottom of the window, just ABOVE the status bar (where Finder has its path bar): a bottom accessory of the content
+/// area, so the system draws its glass / scroll-edge effect and insets the list above it. The controller manages its own
+/// visibility with `isHidden`: a hidden bar takes no room.
 struct BottomBarContribution: Contribution {
     let id: String
     var order: Int
@@ -250,8 +250,11 @@ struct OverlayContribution: Contribution {
 // MARK: folder actions
 
 /// An action on a folder that is not the pane's folder or its selection: a path-bar crumb, later a sidebar row. Its menu
-/// line shows wherever a folder's menu is built (`FolderMenuBuilder`). N2 adds "Open in New Tab" / "Open in New Window" here.
+/// line shows wherever a folder's menu is built (`FolderMenuBuilder`). Orders below `openBlockEnd` are the open block (Open 10,
+/// Open in New Tab 20, Open in New Window 30); a divider separates it from the rest (Copy Path 90).
 struct FolderActionContribution: Contribution {
+    static let openBlockEnd = 50
+
     let id: String
     var order: Int
     var title: @MainActor (URL) -> String

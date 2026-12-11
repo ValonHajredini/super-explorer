@@ -46,21 +46,30 @@ struct N1_PathBarTests {
         }
     }
 
-    @Test("Right-click on a crumb offers that folder's menu: Open and Copy Path")
+    @Test("Right-click on a crumb offers that folder's menu: Open, Open in New Tab / Window, Copy Path")
     func crumbMenu() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path("Alpha/Inner")) { app in
             let alpha = try await Self.crumb(app, "Alpha")
             let lines = try await app.contextMenu(x: alpha.frame.midX, y: alpha.frame.midY)
-            #expect(lines == ["Open", "Copy Path"], "\(String(describing: lines))")
+            #expect(lines == ["Open", "Open in New Tab", "Open in New Window", "-", "Copy Path"], "\(String(describing: lines))")
 
             // Copy Path puts the CRUMB's folder (not the current one) on the pasteboard — recorded under e2e, never the real one
-            try await app.contextMenu(x: alpha.frame.midX, y: alpha.frame.midY, pick: 1)
+            try await app.contextMenu(x: alpha.frame.midX, y: alpha.frame.midY, pick: 4)
             #expect(try await app.state().feature("pathbar")["copied"].strings == [fx.path("Alpha")])
 
+            // Open in New Tab: a native tab right after this one, on the crumb's folder; this tab stays where it was
+            try await app.contextMenu(x: alpha.frame.midX, y: alpha.frame.midY, pick: 1)
+            try await app.waitUntil("a second tab") { $0.focusedWindow?.tabs.count == 2 }
+            let window = try #require(try await app.state().focusedWindow)
+            #expect(window.tabs.map { $0.activePane?.path } == [fx.path("Alpha/Inner"), fx.path("Alpha")], "\(window.tabs.map(\.title))")
+            try await app.key("cmd+w")
+            try await app.waitUntil("back to one tab") { $0.focusedWindow?.tabs.count == 1 && $0.pane.path == fx.path("Alpha/Inner") }
+
             // Open goes there
-            try await app.contextMenu(x: alpha.frame.midX, y: alpha.frame.midY, pick: 0)
+            let again = try await Self.crumb(app, "Alpha")
+            try await app.contextMenu(x: again.frame.midX, y: again.frame.midY, pick: 0)
             try await app.waitUntil("Open went to the crumb's folder") { $0.pane.path == fx.path("Alpha") }
         }
     }
@@ -88,7 +97,9 @@ struct N1_PathBarTests {
                 try await Task.sleep(for: .milliseconds(50))
                 hidden = try await app.elements()
             }
-            #expect(!hidden.contains { Self.isCrumb($0, "Macintosh HD", windowHeight: height) }, "no crumbs on screen")
+            #expect(
+                !hidden.contains { Self.isCrumb($0, "Macintosh HD", windowHeight: height) },
+                "no crumbs on screen: \(hidden.filter { $0.text == "Macintosh HD" }.map { "\($0.role) \($0.identifier) \($0.frame)" }) window \(height)")
             // the bar takes no room: the status bar moved down to the bottom edge of the window
             let status = try #require(hidden.with(identifier: "statusbar"))
             #expect(status.frame.maxY > height - 25, "the status bar reaches the bottom: \(status.frame) in a window \(height) high")

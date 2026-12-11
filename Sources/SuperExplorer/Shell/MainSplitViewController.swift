@@ -28,6 +28,8 @@ final class MainSplitViewController: NSSplitViewController {
         addSplitViewItem(sidebarItem)
         addSplitViewItem(contentItem)
 
+        // bars above the status bar (the path bar, where Finder has it): added before it — a later accessory sits below an earlier one
+        for bar in context.registry.bottomBars.items { contentItem.addBottomAlignedAccessoryViewController(bar.make(context)) }
         let status = NSSplitViewItemAccessoryViewController()
         status.view = NSHostingView(rootView: StatusBarView(context: context))
         status.view.frame.size.height = Metrics.statusBarHeight
@@ -35,8 +37,6 @@ final class MainSplitViewController: NSSplitViewController {
         // View ▸ Hide Status Bar (ST1): the accessory goes, the list gets its room back
         statusBarLoop = ObservationLoop { [weak status] in status?.isHidden = StatusBarVisibility.shared.isHidden }
         contentItem.addBottomAlignedAccessoryViewController(status)
-        // bars under the status bar (the path bar): added after it, so they sit below it at the window's bottom edge
-        for bar in context.registry.bottomBars.items { contentItem.addBottomAlignedAccessoryViewController(bar.make(context)) }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }

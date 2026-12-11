@@ -138,9 +138,10 @@ final class BrowserModel {
         if kept != pane.selection { state.setSelection(id, kept) }
     }
 
-    /// Ask the pane's view where it is scrolled, before the pane leaves the folder (what Back brings back).
+    /// Ask the pane's view where it is scrolled, before the pane leaves the folder (what Back brings back). Not while it searches:
+    /// the view on screen is then the results (S1), not the folder — the entry keeps where its folder was last left.
     private func rememberScroll(_ id: PaneID) {
-        guard let saver = scrollSavers[id] else { return }
+        guard let saver = scrollSavers[id], state.pane(id)?.isSearching != true else { return }
         state.recordScroll(id, saver())
     }
 

@@ -58,9 +58,9 @@ enum MouseButtonNavigation {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseUp]) { event in
             guard let direction = SwipeNavigation.direction(mouseButton: event.buttonNumber) else { return event }
+            // the window the button was pressed in; a press in another kind of window (Settings, a sheet, a panel) is not ours
             let controller =
-                (event.window?.windowController as? BrowserWindowController)
-                ?? AppServices.shared.windows.focused
+                event.window.map { $0.windowController as? BrowserWindowController } ?? AppServices.shared.windows.focused
             guard let context = controller?.context else { return event }
             CommandDispatcher.shared.run(commandID: direction == .back ? "go.back" : "go.forward", in: context.commandContext())
             return nil

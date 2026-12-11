@@ -46,10 +46,17 @@ struct PathInputCleaningTests {
         #expect(PathInput.stripQuotes("\"") == "\"")
     }
 
-    @Test func tildeExpandsToHomeAndUserNamesAreLeftAlone() {
+    @Test func tildeExpandsToHomeAndANameNoUserHasIsLeftAlone() {
         #expect(PathInput.clean("~", home: home) == .path("/Users/v"))
         #expect(PathInput.clean("~/Docs/", home: home) == .path("/Users/v/Docs/"))
-        #expect(PathInput.clean("~bob/x", home: home) == .path("~bob/x"))
+        #expect(PathInput.clean("~se-no-such-user-7f3a/x", home: home) == .path("~se-no-such-user-7f3a/x"))
+    }
+
+    /// `~name` is that user's home folder, as in a shell and in Finder's Go to Folder (`root` exists on every Mac).
+    @Test func tildeWithAUserNameIsThatUsersHome() {
+        #expect(PathInput.clean("~root", home: home) == .path("/var/root"))
+        #expect(PathInput.clean("~root/Library/", home: home) == .path("/var/root/Library/"))
+        #expect(PathInput.clean(" \"~root\" ", home: home) == .path("/var/root"))
     }
 
     @Test func fileURLsAreDecoded() {
@@ -175,6 +182,45 @@ struct PathInputResolveTests {
         if case .file(_, let byCase) = PathInput.resolve(dir.path + "/readme.txt", cwd: PathUtil.url("/"), home: home) {
             #expect(byCase.lastPathComponent == "ReadMe.TXT")
         }
+    }
+}
+
+@Suite("N1 · Go to Folder: a folder is named as the disk spells it")
+struct PathInputSpellingTests {
+    /// APFS answers to `/…/alpha` for a folder stored as "Alpha": the pane must get the stored spelling, or its title reads
+    /// "alpha" and Up selects a name the parent's listing does not have.
+    @Test func aFolderTypedInAnotherCaseOrUnicodeFormOpensUnderItsStoredName() throws {
+        let dir = URL(fileURLWithPath: "/private/tmp/se-pathinput-spell-\(UUID().uuidString.lowercased().prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let stored = "Übergröße".decomposedStringWithCanonicalMapping
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Alpha/\(stored)/Inner"), withIntermediateDirectories: true)
+        try "x".write(to: dir.appendingPathComponent("Alpha/\(stored)/Note.TXT"), atomically: true, encoding: .utf8)
+        let home = PathUtil.url("/nonexistent-home")
+        let root = PathUtil.url("/")
+        // a case-sensitive volume has no folder under the other spelling: nothing to check there
+        guard FileManager.default.fileExists(atPath: dir.path + "/alpha") else { return }
+
+        let typed = dir.path + "/ALPHA/" + "übergröße".precomposedStringWithCanonicalMapping + "/inner/"
+        #expect(PathInput.resolve(typed, cwd: root, home: home) == .folder(PathUtil.url(dir.path + "/Alpha/\(stored)/Inner")))
+        // a file: its folder is spelled as stored too, so the selected URL is one the listing has
+        let file = dir.path + "/alpha/" + "ÜBERGRÖSSE".lowercased().replacingOccurrences(of: "ss", with: "ß").precomposedStringWithCanonicalMapping + "/note.txt"
+        let folder = PathUtil.url(dir.path + "/Alpha/\(stored)")
+        #expect(PathInput.resolve(file, cwd: root, home: home) == .file(dir: folder, select: folder.appendingPathComponent("Note.TXT").fileNormalized))
+        // relative to the current folder as well
+        #expect(PathInput.resolve("alpha", cwd: dir, home: home) == .folder(PathUtil.url(dir.path + "/Alpha")))
+    }
+
+    /// Symlinks are not resolved: the pane names a folder the way the user reached it (`/tmp/x`, not `/private/tmp/x`).
+    @Test func aPathThroughALinkStaysAsTyped() throws {
+        let dir = URL(fileURLWithPath: "/private/tmp/se-pathinput-link-\(UUID().uuidString.lowercased().prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Real/Inner"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("Link"), withDestinationURL: dir.appendingPathComponent("Real"))
+        let home = PathUtil.url("/nonexistent-home")
+        #expect(PathInput.resolve(dir.path + "/Link/Inner", cwd: PathUtil.url("/"), home: home) == .folder(PathUtil.url(dir.path + "/Link/Inner")))
+        let viaTmp = "/tmp/" + dir.lastPathComponent + "/Real"
+        #expect(PathInput.resolve(viaTmp, cwd: PathUtil.url("/"), home: home) == .folder(PathUtil.url(viaTmp)))
+        #expect(PathInput.asSpelledOnDisk(PathUtil.url("/")) == PathUtil.url("/"))
     }
 }
 

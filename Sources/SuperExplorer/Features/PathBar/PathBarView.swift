@@ -1,7 +1,7 @@
 import AppKit
 import SuperExplorerCore
 
-/// The path bar as a bottom accessory of the content area (under the status bar, so the system draws its glass / scroll-edge effect
+/// The path bar as a bottom accessory of the content area (just above the status bar, so the system draws its glass / scroll-edge effect
 /// and insets the list above it). It shows and hides with View ▸ Show Path Bar.
 final class PathBarAccessory: NSSplitViewItemAccessoryViewController {
     private let bar: PathBarView
@@ -14,10 +14,14 @@ final class PathBarAccessory: NSSplitViewItemAccessoryViewController {
         view.frame.size.height = PathBarView.height
         automaticallyAppliesContentInsets = true
         isHidden = !PathBarSettings.shared.isVisible
+        bar.setBarHidden(isHidden)
         loop = ObservationLoop { [weak self] in
             guard let self else { return }
             let hidden = !PathBarSettings.shared.isVisible
-            if isHidden != hidden { isHidden = hidden }
+            if isHidden != hidden {
+                isHidden = hidden
+                bar.setBarHidden(hidden)
+            }
         }
     }
 
@@ -31,6 +35,8 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
     private let context: WindowContext
     private let control = PathBarControl()
+    /// Drops on a crumb and spring-loading (D1's `PathBarDrop`, the control's delegate — which the control holds weakly).
+    private var dropAdapter: PathBarDrop?
     private var loop: ObservationLoop?
     private(set) var shownURL: URL?
 
@@ -66,6 +72,9 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         control.setAccessibilityLabel(String(localized: "Path"))
 
         control.onEmptyClick = { [weak self] in self?.beginEditing() }
+        // a crumb is a drop target: dropping there moves / copies into its folder, resting there opens it (D1)
+        dropAdapter = PathBarDrop.install(on: control, window: context)
+        control.dropAdapter = dropAdapter
 
         field.isHidden = true
         field.bezelStyle = .roundedBezel
@@ -79,6 +88,10 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
         control.translatesAutoresizingMaskIntoConstraints = false
         field.translatesAutoresizingMaskIntoConstraints = false
+        // the bar gives way: a long path must never make the window wider than the user wants (the control shortens its middle
+        // crumbs to "…" by itself, the field scrolls) — at the default priority it held the window's minimum width at the path's width
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(control)
         addSubview(field)
         NSLayoutConstraint.activate([
@@ -113,6 +126,14 @@ final class PathBarView: NSView, NSTextFieldDelegate {
             shownURL = path
             control.url = path
         }
+    }
+
+    /// View ▸ Show Path Bar off. The system only slides a hidden accessory behind the status bar — the view stays in the window, so
+    /// VoiceOver would still read its crumbs. Its contents go too (and a path being typed is given up, as Esc would).
+    func setBarHidden(_ hidden: Bool) {
+        if hidden { endEditing(focusList: isEditing) }
+        control.isHidden = hidden
+        setAccessibilityElement(!hidden)
     }
 
     // MARK: typing a path in place
@@ -201,6 +222,9 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
     // MARK: crumbs
 
+    /// The control that draws the crumbs (the test driver reads where each one is: `features.dragdrop.pathControl`).
+    var crumbControl: NSPathControl { control }
+
     /// The titles of the crumbs, root first.
     var crumbTitles: [String] { control.pathItems.map { $0.title } }
 
@@ -242,6 +266,13 @@ final class PathBarControl: NSPathControl {
     var menuForCrumb: ((URL) -> NSMenu?)?
     /// A click that lands between crumbs (the empty part of the bar): it starts typing a path.
     var onEmptyClick: (() -> Void)?
+    /// The crumbs' drop adapter (owned by the bar): told when a drag leaves, so a spring-loading countdown ends at once.
+    weak var dropAdapter: PathBarDrop?
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        super.draggingExited(sender)
+        dropAdapter?.draggingExited()
+    }
 
     override func mouseDown(with event: NSEvent) {
         if crumb(at: convert(event.locationInWindow, from: nil)) == nil, let onEmptyClick {

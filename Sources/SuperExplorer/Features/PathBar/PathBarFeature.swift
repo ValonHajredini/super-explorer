@@ -34,6 +34,15 @@ final class PathBarFeature: Feature {
                 run: { url, window in
                     window.model.navigate(window.model.activePane.id, to: url)
                 }))
+        // N2's native tabs and windows (Finder's crumb menu offers the same): right after the source tab / cascaded from its window
+        app.folderActions.add(
+            FolderActionContribution(
+                id: "folder.open-in-new-tab", order: 20, title: { _ in String(localized: "Open in New Tab") },
+                run: { url, window in WindowManager.openTab(at: url, from: window.controller) }))
+        app.folderActions.add(
+            FolderActionContribution(
+                id: "folder.open-in-new-window", order: 30, title: { _ in String(localized: "Open in New Window") },
+                run: { url, window in WindowManager.openWindow(at: url, from: window.controller) }))
         app.folderActions.add(
             FolderActionContribution(
                 id: "folder.copy-path", order: 90, title: { _ in String(localized: "Copy Path") },
@@ -54,13 +63,19 @@ final class PathBarFeature: Feature {
     }
 }
 
-/// The folder menu of a path-bar crumb, built from the `folderActions` contributions (a divider after Open when anything else
-/// follows). Also the seam for a sidebar row or a folder tile that wants the same lines.
+/// The folder menu of a path-bar crumb, built from the `folderActions` contributions (a divider between the open block and the
+/// rest). Also the seam for a sidebar row or a folder tile that wants the same lines.
 enum FolderMenuBuilder {
     static func menu(for url: URL, in window: WindowContext) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        var lastOrder: Int?
         for action in window.registry.folderActions.items where action.when?(url, window) ?? true {
+            // the open block (Open, Open in New Tab / Window) and the rest are separated by a divider
+            if let lastOrder, lastOrder < FolderActionContribution.openBlockEnd, action.order >= FolderActionContribution.openBlockEnd {
+                menu.addItem(.separator())
+            }
+            lastOrder = action.order
             menu.addItem(MenuClosureTarget.item(title: action.title(url)) { [weak window] in
                 guard let window else { return }
                 action.run(url, window)

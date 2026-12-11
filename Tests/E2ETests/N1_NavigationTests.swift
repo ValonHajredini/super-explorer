@@ -113,6 +113,15 @@ struct N1_NavigationTests {
 
             let back = try await app.toolbarMenu("go.back")
             #expect(back == ["Alpha", URL(fileURLWithPath: fx.path).lastPathComponent], "nearest folder first: \(back)")
+
+            // a right-click on the button asks for the same history (recorded under e2e: a context menu is modal); on Forward,
+            // which has nothing to show, the click stays the toolbar's own
+            try await app.click(identifier: "toolbar.go.back", button: .right)
+            try await app.click(identifier: "toolbar.go.forward", button: .right)
+            try await app.click(identifier: "toolbar.go.enclosing", button: .right)
+            let asked = try await app.state().feature("navigation")["rightClickMenus"].array.map { $0.strings }
+            #expect(asked == [back], "one history menu, Back's: \(asked)")
+            #expect(try await app.state().pane.path == fx.path("Alpha/Inner"), "…and a right-click goes nowhere")
             #expect(try await app.toolbarMenu("go.forward").isEmpty, "nothing ahead yet")
 
             // pick the oldest line: straight back to the start, the two folders in between are now ahead
@@ -208,6 +217,69 @@ struct N1_NavigationTests {
             try await app.doubleClick(identifier: Self.entry(fx, "Aaa-big"))
             try await app.waitUntil("in Aaa-big again") { $0.pane.path == fx.path("Aaa-big") }
             try await app.waitForElement("the first row again") { $0.identifier == Self.entry(fx, "Aaa-big/file-000.txt") }
+        }
+    }
+
+    @Test("The icon view comes back at the place it was left too, with its selection")
+    func iconViewScrollPositionComesBack() async throws {
+        let fx = try Fixture.make(Self.manyFiles)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            func grid() async throws -> JSONValue { try await app.state().feature("icon-view") }
+            /// How far the grid is scrolled from its top (0 = at the top; the content starts under the toolbar's inset).
+            func scrolled() async throws -> Double {
+                let g = try await grid()
+                return (g["scrollY"].double ?? 0) + (g["insetTop"].double ?? 0)
+            }
+            try await app.doubleClick(identifier: Self.entry(fx, "Aaa-big"))
+            try await app.waitUntil("in Aaa-big") { $0.pane.path == fx.path("Aaa-big") && $0.pane.visibleNames.count == 201 }
+            #expect(try await app.command("view.as-icons"))
+            try await app.waitUntil("as icons") { $0.pane.viewMode == "icon" }
+            try await app.waitForElement("the first tile") { $0.identifier == Self.entry(fx, "Aaa-big/file-000.txt") }
+            #expect(abs(try await scrolled()) < 1, "a folder starts at the top")
+
+            // walk down the grid with the arrow keys until it has scrolled well away from the top, but not to its end
+            try await app.click(identifier: Self.entry(fx, "Aaa-big/file-000.txt"))
+            for _ in 0..<9 { try await app.key("down") }
+            try await app.waitUntil("a tile further down is selected") { $0.pane.selectedNames.count == 1 && $0.pane.selectedNames != ["file-000.txt"] }
+            let selected = try await app.state().pane.selectedNames
+            let left = try await scrolled()
+            let g = try await grid()
+            let end = (g["contentHeight"].double ?? 0) + (g["insetBottom"].double ?? 0) - (g["viewportHeight"].double ?? 0) + (g["insetTop"].double ?? 0)
+            #expect(left > 100 && left < end - 100, "scrolled into the middle of the folder: \(left) of \(end)")
+
+            // leave (Beta), come Back: the grid is where it was left
+            try await app.key("cmd+up")
+            try await app.waitUntil("up to the start") { $0.pane.path == fx.path }
+            try await app.doubleClick(identifier: Self.entry(fx, "Beta"))
+            try await app.waitUntil("in Beta") { $0.pane.path == fx.path("Beta") }
+            try await app.key("cmd+[")
+            try await app.key("cmd+[")
+            try await app.waitUntil("back in Aaa-big, as icons") { $0.pane.path == fx.path("Aaa-big") && $0.pane.viewMode == "icon" && $0.pane.visibleNames.count == 201 }
+            var back = try await scrolled()
+            var tries = 0
+            while abs(back - left) > 1.5 && tries < 40 {  // the restore lands a moment after the tiles
+                try await Task.sleep(for: .milliseconds(50))
+                back = try await scrolled()
+                tries += 1
+            }
+            #expect(abs(back - left) < 1.5, "back at \(back), left at \(left)")
+            #expect(try await app.state().pane.selectedNames == selected, "…with the selection it had")
+
+            // a folder walked into again (a fresh navigation) starts at the top
+            try await app.key("cmd+up")
+            try await app.waitUntil("up again") { $0.pane.path == fx.path }
+            try await app.doubleClick(identifier: Self.entry(fx, "Aaa-big"))
+            try await app.waitUntil("in Aaa-big again") { $0.pane.path == fx.path("Aaa-big") && $0.pane.viewMode == "icon" && $0.pane.visibleNames.count == 201 }
+            try await app.waitForElement("the first tile again") { $0.identifier == Self.entry(fx, "Aaa-big/file-000.txt") }
+            var top = try await scrolled()
+            tries = 0
+            while abs(top) > 1 && tries < 40 {
+                try await Task.sleep(for: .milliseconds(50))
+                top = try await scrolled()
+                tries += 1
+            }
+            #expect(abs(top) < 1, "a fresh visit starts at the top, not where Back left it: \(top)")
         }
     }
 

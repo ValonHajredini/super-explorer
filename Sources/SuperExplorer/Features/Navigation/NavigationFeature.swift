@@ -4,7 +4,7 @@ import SuperExplorerCore
 /// Back / Forward / Enclosing Folder / Go to Folder / Open: the Go menu, File ▸ Open, the toolbar's navigation buttons and the
 /// shortcuts (⌘[ ⌘] ⌘↑ ⇧⌘G ⌘O, plus ⌘↓ and Return which also open), the mouse's back / forward buttons and the two-finger
 /// swipe. Back and Forward bring a folder back as it was left (selection, scroll position — see `PaneState.historyMemory`);
-/// holding either button down shows the history.
+/// holding either button down — or right-clicking it — shows the history.
 final class NavigationFeature: Feature {
     override class func register(in app: AppRegistry) {
         app.commands.add(
@@ -39,6 +39,7 @@ final class NavigationFeature: Feature {
 
         app.paneGestures.add(PaneSwipe.contribution)
         MouseButtonNavigation.install()
+        HistoryRightClick.install()
 
         // what the e2e asserts on: the history menus' lines and the proxy icon
         app.testState.add(
@@ -54,6 +55,7 @@ final class NavigationFeature: Feature {
                         }
                     }
                 }
+                state["rightClickMenus"] = HistoryRightClick.recorded
                 state["representedURL"] = controller?.window?.representedURL?.path ?? ""
                 state["goToFolderOpen"] = controller?.window?.attachedSheet != nil
                 let gesture = AppRegistry.shared.paneGestures["navigation.swipe"]

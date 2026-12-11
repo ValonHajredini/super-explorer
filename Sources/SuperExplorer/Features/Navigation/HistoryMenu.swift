@@ -60,6 +60,46 @@ final class HistoryMenu: NSObject, NSMenuDelegate {
     }
 }
 
+/// A right-click on Back or Forward opens the same history as holding the button down (what a browser's buttons do). With no
+/// history to show the click stays the toolbar's own (Customize Toolbar…).
+enum HistoryRightClick {
+    @MainActor private static var monitor: Any?
+    /// e2e only: the lines of every menu a right-click asked for. A context menu is modal — the test driver could not answer while
+    /// one is open — so under `SE_E2E` it is recorded instead of popped up.
+    @MainActor private(set) static var recorded: [[String]] = []
+
+    @MainActor
+    static func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { event in
+            guard let window = event.window, window.windowController is BrowserWindowController, window.attachedSheet == nil,
+                event.locationInWindow.y > window.contentLayoutRect.maxY,  // the toolbar's strip, nothing below it
+                let history = historyMenu(at: event.locationInWindow, in: window), !history.historyItems().isEmpty
+            else { return event }
+            if AppServices.shared.environment.isE2E {
+                recorded.append(history.titles())
+            } else if let view = window.contentView {
+                history.fill()
+                history.menu.popUp(positioning: nil, at: view.convert(event.locationInWindow, from: nil), in: view)
+            }
+            return nil
+        }
+    }
+
+    /// The history behind the toolbar button at a point of the window (nil anywhere else). The toolbar draws a group's buttons
+    /// itself, so the button is found the way VoiceOver finds it: by asking what is at that point.
+    @MainActor
+    static func historyMenu(at point: NSPoint, in window: NSWindow) -> HistoryMenu? {
+        guard let group = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "nav" }) as? NSToolbarItemGroup,
+            let hit = window.accessibilityHitTest(window.convertPoint(toScreen: point))
+        else { return nil }
+        let element = AXReader(hit)
+        guard element.role() == NSAccessibility.Role.button.rawValue else { return nil }
+        let label = element.label()
+        return group.subitems.compactMap { $0 as? NSMenuToolbarItem }.first { $0.label == label }?.historyMenu
+    }
+}
+
 /// Key of the association that keeps a toolbar item's `HistoryMenu` alive (the menu holds its delegate weakly).
 private let historyMenuKey = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)  // only its address is used, as the association's key
 

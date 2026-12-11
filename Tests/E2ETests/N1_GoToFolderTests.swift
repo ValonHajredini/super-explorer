@@ -98,6 +98,24 @@ struct N1_GoToFolderTests {
         }
     }
 
+    @Test("A folder typed in another case opens under its real name, so Up selects it")
+    func aFolderTypedInAnotherCaseOpensUnderItsRealName() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        // a case-sensitive volume has no folder under the other spelling: nothing to prove there
+        guard FileManager.default.fileExists(atPath: fx.path("ALPHA")) else { return }
+        try await SuperExplorerApp.withApp(startPath: home.path, home: home.path) { app in
+            try await Self.open(app)
+            try await app.type(fx.path("ALPHA") + "/")
+            try await app.key("return")
+            try await app.waitUntil("the pane names the folder as the disk does") { $0.pane.path == fx.path("Alpha") }
+            #expect(try await app.state().windows.first?.title == "Alpha", "the window is titled as the folder is spelled")
+            try await app.key("cmd+up")
+            try await app.waitUntil("Up selects the folder we came from") { $0.pane.path == fx.path && $0.pane.selectedNames == ["Alpha"] }
+        }
+    }
+
     @Test("A path that does not exist says so in plain words and keeps the sheet open")
     func missingPath() async throws {
         let fx = try Fixture.make(Self.tree)

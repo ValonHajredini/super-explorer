@@ -17,7 +17,7 @@ nonisolated final class ObserverBag {
 /// folder of 100,000 files costs a screenful) over the pane's `PaneEntries`. Like the list, the model is the source of truth:
 /// entries and selection are pushed into the grid when the model changes, and what the user does in the grid (click, ⌘ / ⇧,
 /// the rubber band, the arrow keys) is pushed back into the model.
-final class IconViewController: NSViewController, NSCollectionViewDataSource, NSCollectionViewDelegate, FocusableContent {
+final class IconViewController: NSViewController, NSCollectionViewDataSource, NSCollectionViewDelegate, FocusableContent, ScrollStateful {
     private let context: PaneContext
     private let scrollView = NSScrollView()
     private let collectionView = IconCollectionView()
@@ -44,6 +44,8 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private var summary: String?
     private var sectionTitle: String?
     private var sort = SortSpec.default
+    /// Back / Forward bring a folder back where it was left (N1); every other folder starts at the top.
+    private var restoration = ScrollRestoration()
 
     var focusTarget: NSView { collectionView }
 
@@ -154,6 +156,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let newMetrics = IconViewPreferences.shared.metrics
         applyingModel = true
         defer { applyingModel = false }
+        restoration.folderChanged(to: pane.path, remembered: pane.rememberedScroll, viewMode: "icon")
 
         if newMetrics != metrics {
             metrics = newMetrics
@@ -202,11 +205,12 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         if reloaded || wanted != collectionView.selectionIndexPaths {
             let userAlreadyThere = wanted == collectionView.selectionIndexPaths
             collectionView.selectionIndexPaths = wanted
-            if modelMoved, !userAlreadyThere, let first = wanted.min() {
+            if modelMoved, !userAlreadyThere, !restoration.isPending, let first = wanted.min() {
                 collectionView.scrollToItems(at: [first], scrollPosition: .nearestVerticalEdge)
             }
         }
         lastModelSelection = selection
+        if let step = restoration.settle(rowsAreIn: loadState != .loading || !newEntries.isEmpty) { applyScroll(step) }
 
         switch loadState {
         case .failed(let text, _):
@@ -218,6 +222,55 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         default:
             message.isHidden = true
         }
+    }
+
+    // MARK: scroll memory (N1)
+
+    /// The top edge of what the user sees, in the grid's coordinates (the content starts under the toolbar's inset).
+    private var visibleTop: CGFloat { scrollView.contentView.bounds.origin.y + scrollView.contentInsets.top }
+
+    /// Where the grid is scrolled: the first tile of the top row in view and how far its top lies below the top edge (the model
+    /// keeps it with the history entry as the pane leaves the folder). An anchor, not a bare offset: the folder may have gained
+    /// or lost items, or tiles a different size, by the time Back brings it again.
+    func saveScrollState() -> ScrollState? {
+        guard !entries.isEmpty else { return nil }
+        let clip = scrollView.contentView
+        let top = visibleTop
+        let seen = NSRect(x: 0, y: top, width: collectionView.bounds.width, height: max(1, clip.bounds.height - scrollView.contentInsets.top))
+        let tiles = (flow.layoutAttributesForElements(in: seen)).filter {
+            $0.representedElementCategory == .item && $0.frame.maxY > top && ($0.indexPath?.item ?? Int.max) < entries.count
+        }
+        guard let first = tiles.min(by: { ($0.indexPath?.item ?? 0) < ($1.indexPath?.item ?? 0) }), let index = first.indexPath?.item else {
+            return ScrollState(viewMode: "icon", anchor: nil, offset: 0, y: clip.bounds.origin.y)
+        }
+        return ScrollState(viewMode: "icon", anchor: entries[index].url, offset: first.frame.minY - top, y: clip.bounds.origin.y)
+    }
+
+    private func applyScroll(_ step: ScrollRestoration.Pending) {
+        collectionView.layoutSubtreeIfNeeded()  // the tiles of a grid that was just reloaded have no frames until it is laid out
+        let insetTop = scrollView.contentInsets.top
+        switch step {
+        case .top:
+            scrollTo(originY: -insetTop)
+            if let first = collectionView.selectionIndexPaths.min() {  // Up: the folder we came from
+                collectionView.scrollToItems(at: [first], scrollPosition: .nearestVerticalEdge)
+            }
+        case .state(let saved):
+            var originY = saved.y
+            if let anchor = saved.anchor, let index = indexByURL[anchor],
+                let tile = flow.layoutAttributesForItem(at: IndexPath(item: index, section: 0))
+            {
+                originY = tile.frame.minY - saved.offset - insetTop
+            }
+            scrollTo(originY: originY)
+        }
+    }
+
+    private func scrollTo(originY: CGFloat) {
+        let clip = scrollView.contentView
+        let maxY = max(-scrollView.contentInsets.top, collectionView.frame.height + scrollView.contentInsets.bottom - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(originY, -scrollView.contentInsets.top), maxY)))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     private func refreshSelectionLooks() {

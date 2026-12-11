@@ -233,7 +233,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10). **See "Sidebar" below** |
 | `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state |
 | `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
-| `bottomBars` | `BottomBarContribution { id, order, make: (WindowContext) -> NSSplitViewItemAccessoryViewController }` | a bottom accessory of the content area, added **after** the status bar so it sits **under** it at the very bottom of the window (the path bar, like Finder's). The controller shows / hides itself with `isHidden` and then takes no room |
+| `bottomBars` | `BottomBarContribution { id, order, make: (WindowContext) -> NSSplitViewItemAccessoryViewController }` | a bottom accessory of the content area, added **before** the status bar so it sits just **above** it (the path bar, where Finder has it: path bar, then the status bar at the window's bottom edge). The controller shows / hides itself with `isHidden` and then takes no room |
 | `views` | `ViewContribution { id = PaneState.viewMode ("list","icon","column"), order, label, symbol, factory: (PaneContext) -> NSViewController, hidesPreviewPane, isHidden }` — register with **`app.addView(…)`** | a pane shows the view whose id is its `viewMode`; the toolbar's view switch lists them. A contribution with `factory: nil` is a dimmed *placeholder* (ViewSwitch registers icon/column that way); `addView` lets a real view with the same id replace it **whichever registers first** (features register in class-name order, so `ColumnViewFeature` runs before `ViewSwitchFeature`'s placeholder). `hidesPreviewPane: true` (set by the column view, which previews the selection in its own last column) means the preview pane must not show while that view is the active pane's view — the preview-pane story reads it; the ⇧⌘P state is kept for the other views |
 | `paneOverrides` | `{ id, order, when: (PaneState) -> Bool, make: (PaneContext) -> NSViewController }` | replaces a pane's view (search results). First match wins |
 | `paneTops` | `{ id, order, make: (PaneContext) -> NSView }` | a strip above the view inside a pane (groups strip) |
@@ -243,7 +243,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run, symbol?, enabled?, alternateOf?, lines? }` | the native context menu (`ContextMenuBuilder`, one shared path for every view — see "The right-click menu (C1)"). Same `group` = adjacent, groups separated by a divider. Group numbers = Finder's blocks (`ContextMenuGroup` in Core): `open` 1 (Open 1, Open With ▸ 2, Open in New Tab 3 / Window 4 — the tabs feature's —, Show Package Contents 5) · **`trash` 6 (Move to Trash — Finder puts it right under the open block, NOT last)** · `new` 10 (background menu only) · `file` 20 (Get Info 1, Rename 2, Compress 3, Duplicate 4, Make Alias 5, Show Original 5 — registered after Make Alias —, Quick Look 6) · `clipboard` 30 (Copy, Cut, Paste, Share) · `extras` 40–44 · `view` 50 (background menu: as Icons / List / Columns, Sort By ▸, Show View Options) · `tags` 60 — and after the last block the Services, which AppKit appends itself (never a contribution). Put an item in the group it belongs to rather than inventing one. `lines` = a submenu / several lines / a native `NSMenuItem`; `alternateOf: "<id>"` = the ⌥ alternate of that item (shown in its place while Option is held) |
 | `settingsPanes` | `SettingsPaneContribution { id, order, title, symbol, view: () -> AnyView }` | one tab of the Settings window (App menu ▸ Settings…, ⌘,); with none registered the window says there is nothing to set up. A feature with preferences adds its own tab |
 | `paneGestures` | `PaneGestureContribution { id, order, wantsScrollEvents(axis), scrollWheel(PaneContext, NSEvent) -> Bool, swipe(PaneContext, NSEvent) -> Bool }` | a trackpad gesture the pane's view did not use itself reaches the pane (`PaneViewController`), which offers it to these in order. Navigation's swipe between pages is the one so far (two-finger via `trackSwipeEvent`, which respects the user's trackpad setting; three-finger via `swipe(with:)`) |
-| `folderActions` | `FolderActionContribution { id, order, title: (URL) -> String, when?(URL, WindowContext), run(URL, WindowContext) }` | a line of a **folder's** menu — what a path-bar crumb's right-click offers (`FolderMenuBuilder.menu(for:in:)`; a sidebar row or folder tile can reuse it). Today Open and Copy Path; **N2 adds "Open in New Tab" / "Open in New Window" here** |
+| `folderActions` | `FolderActionContribution { id, order, title: (URL) -> String, when?(URL, WindowContext), run(URL, WindowContext) }` | a line of a **folder's** menu — what a path-bar crumb's right-click offers (`FolderMenuBuilder.menu(for:in:)`; a sidebar row or folder tile can reuse it). Open (10), Open in New Tab (20), Open in New Window (30) — N2's `WindowManager` —, a divider, Copy Path (90): orders below `FolderActionContribution.openBlockEnd` (50) are the open block |
 | `overlays` | `{ id, order, make: (WindowContext) -> NSViewController }` | sheets / modals / Quick Look over the window; each manages its own visibility |
 | `testState` | `{ id, order, provide: () -> Any }` | what the feature adds to the driver's `state` answer under `features.<id>` (JSON-compatible values only). Give every feature with visible state one, so its e2e asserts on state, not only on pixels |
 
@@ -275,7 +275,7 @@ through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V.
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
 therefore ignores a placeholder when a real view with that id already exists.
-**A sheet is modal for its window:** while a window has an attached sheet no command with a menu line or a shortcut runs for it (`CommandDispatcher.isEnabled`; driver-only commands such as an alert's button presses still do) — the menu dims and ⌘↑ typed into Go to Folder's field leaves the folder alone.
+**A sheet is modal for its window:** while a window has an attached sheet no command with a menu line or a shortcut runs for it (`CommandDispatcher.isEnabled`; driver-only commands such as an alert's button presses still do, and so does an app-wide command that needs no window — one with `runWithoutWindow`, File ▸ New Window — as in every document app) — the menu dims and ⌘↑ typed into Go to Folder's field leaves the folder alone. The KeyRouter never routes a key of a window with a sheet anyway, so Q1's `quicklook.escape` behind a sheet is the sheet's Esc.
 
 ### The context objects
 
@@ -307,8 +307,9 @@ Selection is a list of normalised file URLs (`PathUtil.normalize`), not row inde
   before the pane leaves a folder and keeps the answer in the entry (`PaneState.rememberedScroll`). On the way back the view feeds
   its updates to a `ScrollRestoration` (Core): `folderChanged(to:remembered:viewMode:)` then `settle(rowsAreIn:)` hands back **once**
   `.state(saved)` (scroll back) or `.top` (a fresh folder — or Up — starts at the top and then shows the selection); while
-  `isPending` the view must not scroll the selection into view itself. `ListViewController` is the model to copy for the icon and
-  column views (a view that cannot honour another view's anchor ignores a `ScrollState` whose `viewMode` is not its own).
+  `isPending` the view must not scroll the selection into view itself. `ListViewController` and `IconViewController` both do it — copy either for the
+  column view (a view that cannot honour another view's anchor ignores a `ScrollState` whose `viewMode` is not its own; the icon grid
+  lays itself out before it reads a tile's frame: `layoutSubtreeIfNeeded()` after `reloadData()`).
 - **Observe, don't poll.** SwiftUI reads the model directly. AppKit code follows it with `ObservationLoop` (a
   `withObservationTracking` re-armed on the next main-actor turn): `loop = ObservationLoop { [weak self] in self?.update() }` —
   the closure runs now and again whenever an `@Observable` property it **read** changes, so read what you need inside it and
@@ -1194,12 +1195,12 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   system counts down and honours "Spring-loading delay" and Force Touch); the SwiftUI row and the crumb count themselves (`SidebarSpring`, `SpringLoading.delay` =
   the system's `com.apple.springing.delay`, a timer in `.common` run-loop mode because a drag runs the run loop in its tracking mode). A folder that is being
   dragged never springs open (it would open the thing being carried).
-- **Path bar crumbs — the seam for N1 (`PathBarDrop.swift`).** The path bar is a stock `NSPathControl`, which takes drops through its `NSPathControlDelegate`
-  (`validateDrop` / `acceptDrop`; it registers the file types itself once the delegate is set). N1 adopts it with ONE line after creating the control,
+- **Path bar crumbs (`PathBarDrop.swift`, adopted by N1's `PathBarView`).** The path bar is a stock `NSPathControl`, which takes drops through its `NSPathControlDelegate`
+  (`validateDrop` / `acceptDrop`; it registers the file types itself once the delegate is set). `PathBarView.init` adopts it with ONE line after creating the control,
   keeping the result (the control's `delegate` is weak): `dropAdapter = PathBarDrop.install(on: control, window: context)`. The adapter finds the crumb under
   the pointer by the cell's own hit test, asks `FileDrop`, answers the cursor, performs the drop, and springs the crumb's folder open. An `NSPathControlDelegate`
-  hears of no exit, so a control that wants the countdown to end the moment the drag leaves forwards `draggingExited(_:)` to `dropAdapter?.draggingExited()` (a
-  2-line override in `PathBarControl`; without it the countdown ends when the control stops being asked, 0.6 s later).
+  hears of no exit, so a control that wants the countdown to end the moment the drag leaves forwards `draggingExited(_:)` to `dropAdapter?.draggingExited()` (the
+  override in `PathBarControl` does; without it the countdown ends when the control stops being asked, 0.6 s later).
 - **Any new list / grid view.** A view built on `NSTableView` / `NSCollectionView` copies `TableDragDrop` / `GridDragDrop`
   (`init(table:context:entries:)`; forward the data-source / delegate methods as `ListViewController+DragDrop.swift` does, adopt
   `NSSpringLoadingDestination` as `extension ListTableView` does, and register the `DropSurface` the adapter is so the e2e seam finds it).
@@ -1225,8 +1226,8 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   calls) — and a refused drag is never dropped, like AppKit. The job is `<SE_USER_DATA>/e2e-drop.json`: `{urls, target: {entry | background | point:[x,y]},
   source: own|foreign, modifiers: [opt|cmd|ctrl], phase: drop|hover|exit, spring: blink|open, pane}` (`hover` keeps the drag in flight so a screenshot can show
   the highlight; a `drop` after a `hover` lets that drag go — at the job's `entry` / `background` if it names one, as if the pointer moved there, else where it
-  rests — and asks `draggingUpdated` again first, as AppKit's periodic updates would: a folder may have sprung open or been deleted since). The outcome is `features.dragdrop.e2e` (`destination`, `types`, `operation`, `performed`, `surface`). `dragdrop.e2e-pathcontrol` hosts a stock
-  `NSPathControl` with `PathBarDrop` at the bottom of the window (`features.dragdrop.pathControl.crumbs` has each crumb's position) until N1's real bar exists.
+  rests — and asks `draggingUpdated` again first, as AppKit's periodic updates would: a folder may have sprung open or been deleted since). The outcome is `features.dragdrop.e2e` (`destination`, `types`, `operation`, `performed`, `surface`). `features.dragdrop.pathControl` describes the
+  focused window's real path bar control (`pathbar.control`: each crumb's position in `crumbs`, `adopted`), so a `point` drop at a crumb reaches it.
   The drag SOURCE is tested with a real mouse drag (`app.drag`): AppKit starts its session and the log (`features.dragdrop.log`, event `began`) records the
   pasteboard and the pieces of the drag image. Such a session is REAL: the window server follows the real pointer until a real button is released (or the app
   quits), so under `SE_E2E=1` the source offers nothing outside the app (`FileDrop.outsideMask` = `[]`) — a release on the owner's Finder window or the
@@ -1466,11 +1467,21 @@ attached. A visible **child window** (the path bar's suggestions dropdown, a bor
 (`E2EDriver.overlayWindows(of:)`), but keys still go to the main window — the field keeps the keyboard; `screenshot` draws it where AppKit rests it (centred, hanging from the toolbar). An AppKit **control** (`NSTextField`, `NSButton`) is seen through its cell:
 give the identifier to both — `control.setAccessibilityIdentifier(id)` **and** `control.cell?.setAccessibilityIdentifier(id)` (see `GoToFolderViewController.identify`).
 
+**Back / Forward's history menu** opens when the toolbar button is held down (`NSMenuToolbarItem`) and on a right-click (`HistoryRightClick`, a local
+monitor that finds the button the way VoiceOver does; with no history the click stays the toolbar's own Customize menu). Under `SE_E2E` the right-click's menu is
+recorded in `features.navigation.rightClickMenus` instead of popped up (a context menu is modal).
+
 **Typing a path (N1)** has two faces over one model. `Features/PathBar/PathEntryModel` is the UI-agnostic part — tickets, debounce, queued ↓ / ↑, "Enter goes
 exactly where you typed" (Q2.12) — and `PathSuggestionList` is the shared suggestions table. `GoToFolderViewController` (⇧⌘G sheet) and `PathBarView`'s in-place
 field (⌘L, or a click on the bar's empty space; Esc / a click elsewhere gives the crumbs back) both drive them; the field's suggestions live in
 `PathSuggestionDropdown`, a glass child `NSPanel` above the bar that is **created on first use** (an unused extra window makes AppKit show the native tab bar)
-and `tabbingMode = .disallowed`. A new place that takes a typed path should reuse `PathEntryModel`, never re-implement the tickets.
+and `tabbingMode = .disallowed`; its highlighted row is drawn in the accent colour like every system completion list (`SuggestionRowView`: the table never
+has the keyboard, so AppKit alone would draw it grey). A new place that takes a typed path should reuse `PathEntryModel`, never re-implement the tickets.
+**A hidden bottom accessory is only slid behind the status bar** — its view stays in the window, so VoiceOver would still read it: a `bottomBars` controller
+hides its contents too when it hides (`PathBarView.setBarHidden`).
+`PathInput.resolve` (Core) reads `~`, `~name` (that user's home, `getpwnam`), relative paths, quotes and `file://` URLs, and hands back the folder **as the disk
+spells it** (`asSpelledOnDisk`: case and Unicode form per name, symlinks NOT resolved) — a pane must never be at `/users/me/documents`, or its title, its sidebar row
+and Up's selection name a folder no listing has.
 
 E2E-mode quirks you will otherwise lose hours to (all handled by the driver — do not "fix" them in app code):
 the app is an `.accessory` and reports itself active (an inactive app ignores row clicks); a context-menu popup is

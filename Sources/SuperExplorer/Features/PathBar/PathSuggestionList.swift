@@ -84,6 +84,8 @@ final class PathSuggestionList: NSObject, NSTableViewDataSource, NSTableViewDele
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SuggestionRowView() }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row < items.count else { return nil }
         let url = items[row]
@@ -94,6 +96,38 @@ final class PathSuggestionList: NSObject, NSTableViewDataSource, NSTableViewDele
         cell.setAccessibilityIdentifier("\(identifierPrefix)\(url.path)")
         cell.toolTip = url.path
         return cell
+    }
+}
+
+/// A suggestion row. The table never has the keyboard (the field keeps it), so AppKit would draw the highlighted row grey, as in a
+/// list that is not being used. A suggestion list belongs to the field being typed in: like every completion list of the system
+/// (a combo box's, Spotlight's) it draws the highlight in the accent colour while that field's window is the key one.
+final class SuggestionRowView: NSTableRowView {
+    override var isEmphasized: Bool {
+        get {
+            guard let window else { return false }
+            let owner = window.sheetParent == nil ? (window.parent ?? window) : window
+            return owner.isKeyWindow || window.isKeyWindow || AppServices.shared.environment.isE2E  // an e2e app is never the active one
+        }
+        set { super.isEmphasized = newValue }
+    }
+
+    /// …and the name on it in the text colour that goes on the accent. AppKit hands the cells the style of the row as IT sees it
+    /// (not emphasized: the table is not first responder), so the row hands them its own after every change.
+    override var interiorBackgroundStyle: NSView.BackgroundStyle {
+        isSelected && isEmphasized ? .emphasized : super.interiorBackgroundStyle
+    }
+
+    override var isSelected: Bool { didSet { applyInteriorStyle() } }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        applyInteriorStyle()
+    }
+
+    private func applyInteriorStyle() {
+        let style = interiorBackgroundStyle
+        for case let cell as NSTableCellView in subviews where cell.backgroundStyle != style { cell.backgroundStyle = style }
     }
 }
 

@@ -43,6 +43,22 @@ struct SessionTests {
         #expect(restored.tabs.count == 1)
     }
 
+    /// N1 keeps a memory (selection, scroll) per history entry, always as long as the history: a restored pane whose history has
+    /// several entries must be able to go Back / Forward, report a scroll and navigate without reading past the memory's end.
+    @Test func aRestoredHistoryCanBeWalkedAndRemembersAgain() {
+        var restored = PaneState(restoring: pane().sessionSnapshot)
+        #expect(restored.historyMemory.count == restored.history.count)
+        #expect(restored.rememberedScroll == nil, "nothing is remembered across a relaunch")
+        restored.recordScroll(ScrollState(viewMode: "list", anchor: u("/a/b/n.txt"), offset: 4, y: 120))
+        #expect(restored.goForward() && restored.path == u("/a/b/c"))
+        #expect(restored.goBack() && restored.path == u("/a/b"))
+        #expect(restored.rememberedScroll?.y == 120, "the scroll recorded after the restore comes back")
+        #expect(restored.selection == [u("/a/b/n.txt")], "…and the selection the session restored")
+        #expect(restored.goBack() && restored.path == u("/a") && restored.selection.isEmpty)
+        restored.navigate(to: u("/z"))
+        #expect(restored.historyMemory.count == restored.history.count && restored.history == [u("/a"), u("/z")])
+    }
+
     @Test func aNonsenseHistoryIsReplacedByJustTheFolder() {
         for bad in [
             SessionPane(path: "/a/b", history: [], historyIndex: 0),

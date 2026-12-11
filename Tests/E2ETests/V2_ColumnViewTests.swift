@@ -415,7 +415,10 @@ struct V2_ColumnViewTests {
             try await app.key("cmd+[")
             try await app.waitUntil("back to the start") { $0.pane.path == fx.path }
             s = try await app.state()
-            #expect(s.columns.folders == [fx.path])
+            // Back brings the folder back with the selection it was left with (N1): Projects, the folder we went into — so its column
+            // shows after the first, as a selected folder's always does
+            #expect(s.pane.selectedNames == ["Projects"], "\(s.pane.selectedNames)")
+            #expect(s.columns.folders == [fx.path, p("Projects")], "\(s.columns.folders)")
             try await app.key("cmd+]")
             try await app.waitUntil("forward") { $0.pane.path == p("Projects") }
             s = try await app.state()
