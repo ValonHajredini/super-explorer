@@ -1152,7 +1152,7 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   separated; "Location" for This Mac), Date Modified, Kind, Size; header clicks sort (`SearchSort`; relevance until one is clicked); the count line
   ("12 results in Downloads + subfolders"), the capped note ("Showing the first 5,000 results…") and "Not finding it? Search This Mac" at the bottom. The scope bar
   (`SearchScopeBar`: scope segmented control, skip switch, "Indexed N subfolders") is the top of that view; **`SearchScopeBar.accessories`** (`[(PaneContext) -> NSView]`)
-  is where S2 adds its filter controls.
+  is where S2 adds its Name / Name and contents control and its Add Filter button (S2's filter rows come from `SearchScopeBar.panels`).
 - **Results by folder** (the artboard's sidebar, Hap's E5.2): a `sidebarSections` contribution (`search.by-folder`, order 15) listing the top-level folders that
   hold hits with their counts (`SearchOrdering.topFolders`); a click sets `SearchSession.folderFilter` (the pane's entries, the status bar and the count line —
   "38 results in Projects + subfolders · 21 in api-server" — follow), the folder in use is the sidebar's current row with a ✕ (`search.by-folder.clear`). Two
@@ -1166,13 +1166,58 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
 - **Narrow windows:** nothing in the results view may widen the window: the scope bar lets go of the folder count, the "Search in" label, S2's accessories and the
   skip switch (stack visibility priorities 100–400, below the window's 500), the folder's name in the first segment is shortened in the middle, the count lines
   truncate. The magnifier menu also holds the skip switch (`search.skip-heavy`), so it is a visible choice before anything is typed.
-- **This Mac** = `NSMetadataQuery` on `kMDItemFSName` (`SpotlightSearch`, names only, same `SearchEvent` stream, hits carry their absolute folder in
+- **This Mac** = `NSMetadataQuery` on `kMDItemFSName` (`SpotlightSearch`, names; S2 adds contents, same `SearchEvent` stream, hits carry their absolute folder in
   `relativeFolder`). Under e2e `SE_SPOTLIGHT_ROOT` stands the index in (a walk of that folder); `AppEnvironment.spotlightRoot`.
 - **Test state** `features.search`: `active query scope defaultScope skipHeavy field placeholder fieldHasKeyboard sessions` and, while searching, `status stale root
   count shown results folders truncated foldersScanned header folderFilter sort`. Identifiers: `search.field` (the toolbar's text field), `search.scope` (segmented control),
   `search.skip`, `search.indexed`, `search.summary`, `search.message`, `search.footer-note`, `search.search-mac`, `search-results` (the table), `status.search-hint`.
   **Gotchas for tests:** a table header ignores the click that would only make an inactive e2e window key (click a row first); the field's clear button reports a
   bogus frame (click at the field's right end); digit grouping follows the Mac's region (`5 000`), compare numbers without separators.
+
+### Search inside files and filter the results (S2: `Features/SearchContents`, Core `SearchContents.swift`, `SearchFilter.swift`, `SearchFilterLabels.swift`)
+
+The scope bar gains a second strip under S1's row (`SearchMatchBar`, `search.match-bar`): a stock segmented control **Name | Name and contents** (`search.match`) and a
+**+ Add Filter** button (`search.filter.add`), and under that the Finder-style filter rows (`SearchFilterPanel`, `search.filters`; one row per attribute, ⊖ removes it, hidden
+while there are none). Both are `SearchScopeBar.panels` contributions: S1's row is already full at the default 1100 pt window (scopes, skip switch, "Indexed N subfolders"),
+so S2 adds no accessories to it. Everything is applied live to the walk: a change restarts it at once.
+
+- **Contents** (`ContentReader` in Core, called from the walk's workers — never the main thread): `probe` looks at the extension (`TextSniffer.isBinaryExtension`: images, archives,
+  media… are never opened) and the filters first, then reads at most `ContentSearchOptions.maxFileBytes` (8 MB; a bigger file is **not** searched and is counted in
+  `SearchSummary.contentTooLarge` → footer note "1 file over 8 MB was not searched inside.") and sniffs the first 8 KB (NUL byte / control-character ratio = binary, skipped). A
+  whole search reads at most `budgetBytes` (500 MB; then `SearchSummary.contentLimited`). Encodings: UTF-8 (BOM or not), UTF-16 only with a BOM, else Latin-1. Matching is
+  `NameFolding` (accents, case, composed/decomposed) on the decoded text; a line of megabytes is looked at in pieces. Packages and folders are never read. A name match still
+  gets its snippet when the text also holds the query. `SearchHit.note` = the one-line snippet (≈ 28 characters before the match, 90 after, whitespace collapsed, "…" at cut
+  ends), `matchCount` / `matchLine` feed the row's tooltip ("3 matches, the first on line 12").
+- **Results view**: with contents on, rows are 40 pt tall: the name, and under it the snippet (`search.snippet`, 11 pt secondary label, one line, tail-truncated, the match in
+  semibold on `findHighlightColor`; a selected row keeps white text). The Name column keeps at least 440 pt (less in a narrow pane) while snippets show (`fitNameColumn`: its `minWidth`, with Folder, Date Modified, Kind and Size giving way at each layout — a width set once is taken back by the table's own autoresize). The "Folder" column no longer
+  carries the note. The count line names the filters ("12 results in X + subfolders · Images · last 7 days", `SearchLabels.header(...filters:)`), "No results" says so with them too.
+- **Filters** (Core, pure, `SearchFilterTests`): `SearchFilter` = `.kind(SearchKind)` (Folder, Image, PDF, Document, Code, Archive, Audio, Video — by extension table, UTType as the
+  fallback, `SearchKind.classify`), `.modified(SearchDateRange)` (today, last 7 days, last 30 days, this year — rolling / calendar from `now` and the calendar — and custom
+  from–to, whole days inclusive) and `.size(SizeComparison, amount, unit)` (larger / smaller than N KB / MB / GB, decimal units like the Size column). One filter per attribute
+  (`SearchFilters.normalized`), AND-combined in `SearchFilterSet` (`accepts` = authoritative, `rejects(fileExtension:…)` = an early reject before a file is opened). The amount
+  field reads either decimal separator (`SearchFilters.parseAmount`). `SearchSpec.filters` / `.match` hold them per pane; `SearchStore.defaultMatch` / `defaultFilters` are what a
+  NEW search of this window starts with (like the scope: in memory, not saved), so a filter survives ending a search and typing again.
+- **Seams I added to S1's files (all additive)**: `SearchScopeBar.panels` (`[(PaneContext) -> NSView]`: strips under the scope row, next to `.accessories` which stays the place for
+  small controls ON the row — S2 does not use it), `SearchResultsViewController.viewWillAppear` pins the results view's width to the pane (the pane's stack gave it only its fitting
+  width — the scope row's — so with a short row the view sat narrower than the pane, with a gap beside the sidebar and the header clicks landing elsewhere), `SearchRunKey.match` / `.filters`, `SearchRequest.contents` / `.filters`, `SearchHit.matchCount` / `.matchLine`, the magnifier's "Search Names Only /
+  Names and Contents" items (tags `2000 + index`), `SearchSession.folderGroups` (the sidebar's list, refreshed with the order, not per batch).
+- **Commands** (Edit, group 61): `search.match.name`, `search.match.contents` (both `checked`), `search.filter.add` (Add Search Filter, adds the next unused attribute with its
+  starter value), `search.filters.clear`. Everything the panel does is therefore reachable from the keyboard / menu bar; the controls carry VoiceOver labels ("Search matches",
+  "Filter by", "Kind", "Date Modified", "Size comparison", "Size unit", "Remove Kind filter"…) and identifiers `search.filter.<attribute>` (the row), `.attribute`, `.value`, `.operator`,
+  `.amount`, `.unit`, `.from`, `.to`, `.remove` (attribute = `kind` | `modified` | `size`).
+- **This Mac**: the predicate is `kMDItemFSName CONTAINS[cd]` OR (contents) `kMDItemTextContent BEGINSWITH[cd]` (Spotlight's content index is word-prefix based); every hit is judged
+  by `SpotlightJudge` (the filters, and the snippet read with `ContentReader`), so the filters mean the same in both scopes. Under e2e `SE_SPOTLIGHT_ROOT` still stands the index in.
+- **Cost control while results stream (do not undo — measured)**: the table redraws at most every 250 ms while a walk runs (`SearchResultsViewController.shouldRedraw`; the last
+  redraw is immediate once the walk is done) and when the visible rows are unchanged only `noteNumberOfRowsChanged()` runs (no `reloadData()`, no new cells);
+  `SearchSession` orders / publishes at most every 200 ms while running (`scheduleOrdering(urgent:)`: the end of the walk, a header sort and a sidebar folder click wake the wait at once,
+  `waiter` / `wake()`). Before that a 20,000-file search with 400 hits had main-thread turns of 0.5–1.6 s (88 reloads, ~1,900 cells).
+- **Test state** `features.searchContents`: `match defaultMatch filters filterSummary` (filters as strings: `kind:image`, `modified:last7Days`, `modified:custom:<ISO>:<ISO>`,
+  `size:largerThan:1.0:megabytes`), `snippets` (the marked ranges read back from the visible `search.snippet` cells), `drawing` (redraw telemetry), `stall` (`StallMeter`: longest
+  main-thread run-loop turn since `search.stall-meter.reset`, wall `maxTurnMs` and the thread's CPU `maxCpuMs` / `cpuOver50ms` / `cpuOver100ms`, only under e2e), `threads`, and while a session exists `sessionMatch sessionFilters hits withSnippet tooLarge limited elapsed`.
+  **Gotcha:** after a filter / match change the pane's spec changes one main-actor turn before the session restarts, so "status done" may still be the old run's: wait on
+  `sessionMatch` / `sessionFilters` (`waitForFinished(match:filters:)` in `S2_SearchContentsTests`). A popup in the panel is driven by clicking it and pressing its `AXMenuItem`;
+  wait for the `AXMenu` to go before the next click (a click during the fade-out is swallowed). Perf: `SearchContentsBenchmarkTests` (Core: 20k files, < 10 s, first batch < 2 s,
+  cancelled searches leave no threads) and the 20,000-file e2e (asserts the CPU time of the longest turn < 300 ms and `drawing.reloads` ≤ 20; measured 30–150 ms CPU on a debug build, 60–350 ms wall at load 25–35 — wall time on a busy Mac counts the waits for a core, so it is reported, not asserted).
 
 ### Groups of folders (G1: `Features/Groups`, Core `Groups.swift`)
 

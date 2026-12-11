@@ -41,13 +41,16 @@ final class SearchSession {
     private(set) var hits: [SearchHit] = []
     /// The hits in the order they are drawn: relevance, or the column the user clicked.
     private(set) var ordered: [SearchHit] = []
+    /// "Results by folder": the top-level folders that hold hits and how many. Refreshed with `ordered` (not with every batch), so the
+    /// sidebar is not redrawn dozens of times while a big walk streams in.
+    private(set) var folderGroups: [(name: String, count: Int)] = []
     /// The column the user sorted by; `nil` = relevance.
     var sort: SearchSort? {
-        didSet { if sort != oldValue { scheduleOrdering() } }
+        didSet { if sort != oldValue { scheduleOrdering(urgent: true) } }
     }
     /// "Results by folder" (the sidebar, Hap's E5.2): only the hits below this top-level folder are drawn; `nil` = all of them.
     var folderFilter: String? {
-        didSet { if folderFilter != oldValue { scheduleOrdering() } }
+        didSet { if folderFilter != oldValue { scheduleOrdering(urgent: true) } }
     }
     /// The query's results are still those of the PREVIOUS query: the first batch of the new walk replaces them (no empty flash
     /// between two keystrokes).
@@ -66,6 +69,8 @@ final class SearchSession {
     @ObservationIgnored var runKey: SearchRunKey?
     @ObservationIgnored private var orderingTask: Task<Void, Never>?
     @ObservationIgnored private var dirty = false
+    @ObservationIgnored private var urgent = false
+    @ObservationIgnored private var waiter: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var replaceNextOrdering = false
     /// Called on the main actor after `ordered` changed.
     @ObservationIgnored var onOrdered: ((SearchSession, _ replaced: Bool) -> Void)?
@@ -114,6 +119,7 @@ final class SearchSession {
         status = .done
         clearFolderFilterIfEmpty()
         scheduleOrdering()
+        wake()
     }
 
     /// A "Results by folder" filter whose folder holds no hit any more (a new query, a deleted file) shows them all again.
@@ -144,21 +150,57 @@ final class SearchSession {
 
     // MARK: order
 
+    /// While a walk runs, the hits are put in order (and shown: the list, the sidebar, the status bar) at most this often — a walk that
+    /// finds thousands of files delivers a batch every few milliseconds, and drawing each one would keep the main thread busy.
+    static let orderingInterval: Duration = .milliseconds(200)
+
+    /// Waits `orderingInterval`, or until `wake()` — the walk ended, or a user's click needs the next pass now.
+    private func waitForInterval() async {
+        guard status != .done, !urgent else { return }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                wake()  // a waiter left by a pass that was cancelled is let go first: a continuation is always resumed
+                waiter = continuation
+                Task { [weak self] in
+                    try? await Task.sleep(for: Self.orderingInterval)
+                    self?.wake()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.wake() }
+        }
+    }
+
+    private func wake() {
+        let continuation = waiter
+        waiter = nil
+        continuation?.resume()
+    }
+
     /// Orders the hits off the main thread; batches that arrive meanwhile are folded into the next pass.
-    private func scheduleOrdering() {
+    private func scheduleOrdering(urgent now: Bool = false) {
         dirty = true
+        if now {
+            urgent = true
+            wake()
+        }
         guard orderingTask == nil else { return }
         orderingTask = Task { [weak self] in
             while let self, self.dirty, !Task.isCancelled {
                 self.dirty = false
+                self.urgent = false
                 let replacing = self.replaceNextOrdering
                 self.replaceNextOrdering = false
                 let snapshot = self.hits, query = self.query, sort = self.sort, folder = self.folderFilter
                 let sorted = await orderSearchHits(snapshot, query: query, sort: sort, folder: folder)
                 guard !Task.isCancelled else { break }
                 self.ordered = sorted
+                self.folderGroups = SearchOrdering.topFolders(snapshot)
                 if replacing { self.replacedCount += 1 }
                 self.onOrdered?(self, replacing)
+                // the next pass waits a little while the walk is still running (the first batch is shown at once); the end of the walk,
+                // a click on a column header or on a folder in the sidebar never waits
+                if self.status != .done, self.dirty, !self.urgent { await self.waitForInterval() }
             }
             self?.orderingTask = nil
         }
@@ -174,4 +216,7 @@ struct SearchRunKey: Equatable {
     var skipHeavyFolders: Bool
     /// Bumped by a file operation: the results may be stale, search again.
     var generation: Int
+    /// S2: names or names and contents, and the filters — a change of either searches again at once.
+    var match: SearchMatch = .name
+    var filters: [SearchFilter] = []
 }

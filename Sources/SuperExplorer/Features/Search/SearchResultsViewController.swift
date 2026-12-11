@@ -36,6 +36,17 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
     private var appliedSortToTable = false
     private var replacedSeen = 0
     private var loop: ObservationLoop?
+    /// S2: "Name and contents" rows have a second line (the snippet), so every row of such a search is taller.
+    private var plainRowHeight: CGFloat = 0
+    private var tallRows = false
+    static let tallRowHeight: CGFloat = 40
+    /// The Name column's width while the snippets show (the user can still drag it).
+    static let contentsNameWidth: CGFloat = 440
+    private var plainNameMinWidth: CGFloat = 0
+    private var lastRedraw: CFTimeInterval = 0
+    private var pendingRedraw: Task<Void, Never>?
+    private var renderedQuery = ""
+    private var renderedScope: SearchScope = .subfolders
 
     var focusTarget: NSView { table }
 
@@ -75,6 +86,7 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         table.usesAlternatingRowBackgroundColors = false
         table.gridStyleMask = []
         table.focusRingType = .none
+        plainRowHeight = table.rowHeight
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -135,6 +147,9 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         footer.isHidden = true
 
         let root = NSView()
+        // The pane's stack lays views out at their fitting size unless they give way: the scope bar's own width (what its row needs, a
+        // few hundred points) must not become the width of the whole results view — it fills the pane like the list does.
+        root.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         for v in [scopeBar, strip, scrollView, message, footer] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
@@ -167,11 +182,26 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         loop = ObservationLoop { [weak self] in self?.applyModel() }
     }
 
+    private var pinnedWidth: NSLayoutConstraint?
+
+    /// The pane's stack gives its content the stack's width only as far as the content's own sizes allow; this view's fitting width is
+    /// what its scope bar's row needs (a few hundred points) and the view would sit at that width, with a gap beside the sidebar,
+    /// whenever the row is shorter than the pane. The results fill the pane: its width is the pane's.
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        guard pinnedWidth == nil, let parent = view.superview else { return }
+        let width = view.widthAnchor.constraint(equalTo: parent.widthAnchor)
+        width.isActive = true
+        pinnedWidth = width
+    }
+
     // NOTE: unlike the list, the results never take the keyboard when they appear — the search field has it, the user is typing.
 
     // MARK: model → table
 
     private func applyModel() {
+        let began = CACurrentMediaTime()
+        defer { SearchResultsTelemetry.applySeconds += CACurrentMediaTime() - began; SearchResultsTelemetry.applies += 1 }
         guard let pane = context.model.pane(context.paneID) else { return }
         let session = context.window.search.session(for: context.paneID)
         let selection = pane.selection
@@ -181,15 +211,33 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
 
         query = session?.query ?? ""
         scope = session?.scope ?? .subfolders
+        // S2: a search of the text inside files shows each hit's snippet under its name
+        let wantTall = session?.spec.match == .nameAndContents
+        if wantTall != tallRows {
+            tallRows = wantTall
+            table.rowHeight = wantTall ? Self.tallRowHeight : plainRowHeight
+            // the snippet needs room: the Name column takes more of the width while the text inside files is searched
+            if let name = table.tableColumn(withIdentifier: Column.name) {
+                if wantTall {
+                    plainNameMinWidth = name.minWidth
+                    fitNameColumn()
+                } else if plainNameMinWidth > 0 {
+                    name.minWidth = plainNameMinWidth
+                    plainNameMinWidth = 0
+                }
+            }
+            table.reloadData()
+        }
         // the folder column says where a hit is: inside the folder that was searched, or — on this Mac — its place on the disk
         if let folderColumn = table.tableColumn(withIdentifier: Column.folder) {
             let title = scope == .mac ? String(localized: "Location") : String(localized: "Folder")
             if folderColumn.title != title { folderColumn.title = title }
         }
-        if newHits != hits {
+        if newHits != hits, shouldRedraw(session) {
+            let previous = hits
             hits = newHits
             rowByURL = Dictionary(newHits.enumerated().map { ($1.entry.url, $0) }, uniquingKeysWith: { first, _ in first })
-            table.reloadData()
+            refreshTable(from: previous)
         }
         if let session, session.replacedCount != replacedSeen {
             replacedSeen = session.replacedCount
@@ -206,6 +254,85 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         showStatus(session)
     }
 
+    /// While snippets show, the Name column keeps at least `contentsNameWidth` (less when the pane is too narrow for that and the other columns'
+    /// minimums): a minimum width, because the table sizes the columns itself at every layout — a width set once is taken back by the next one.
+    /// The other columns give way, as they do when the user drags the Name column wider. Re-run at each layout: the pane's width changes.
+    private func fitNameColumn() {
+        guard tallRows, plainNameMinWidth > 0, let name = table.tableColumn(withIdentifier: Column.name) else { return }
+        // the scroll view runs under the sidebar: its content width includes the inset that keeps the columns clear of it
+        let available = scrollView.contentSize.width - scrollView.contentInsets.left - scrollView.contentInsets.right
+        guard available > 0 else { return }
+        let others = table.tableColumns.filter { $0 !== name }
+        let spacing = table.intercellSpacing.width * CGFloat(table.tableColumns.count)
+        let room = available - spacing - others.reduce(CGFloat(0)) { $0 + $1.minWidth }
+        let wanted = max(plainNameMinWidth, min(Self.contentsNameWidth, room))
+        if name.minWidth != wanted { name.minWidth = wanted }
+        if name.width < wanted { name.width = wanted }
+        // the table autoresizes only its first column: the others have to give up what Name took, Folder first, down to their minimums
+        var overflow = name.width + others.reduce(CGFloat(0)) { $0 + $1.width } + spacing - available
+        for column in others where overflow > 0.5 {
+            let give = min(overflow, max(0, column.width - column.minWidth))
+            if give > 0 {
+                column.width -= give
+                overflow -= give
+            }
+        }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        fitNameColumn()
+    }
+
+    // MARK: keeping the table cheap while results stream in
+
+    /// While a walk is still running, new hits redraw the table at most this often (the first hits at once, the last ones as soon as
+    /// the walk is done): a big search delivers a batch every few milliseconds and a redraw costs a few frames.
+    static let redrawInterval: CFTimeInterval = 0.25
+
+    /// Hits changed: draw them now? A walk that is still running is drawn in steps; a redraw that is held back is made when its time
+    /// comes (`applyModel` again) and by then the table shows everything that arrived.
+    private func shouldRedraw(_ session: SearchSession?) -> Bool {
+        let streaming = session.map { $0.status != .done } ?? false
+        let wait = lastRedraw + Self.redrawInterval - CACurrentMediaTime()
+        guard streaming, !hits.isEmpty, wait > 0 else {
+            pendingRedraw?.cancel()
+            pendingRedraw = nil
+            return true
+        }
+        if pendingRedraw == nil {
+            pendingRedraw = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, let self else { return }
+                pendingRedraw = nil
+                applyModel()
+            }
+        }
+        return false
+    }
+
+    /// Puts `hits` on screen. Rows that are on screen and did not change are left alone (and with them the cells, which are the costly
+    /// part): when the rows a user can see are the same, only the number of rows changes; otherwise the table reloads.
+    private func refreshTable(from previous: [SearchHit]) {
+        defer {
+            lastRedraw = CACurrentMediaTime()
+            renderedQuery = query
+            renderedScope = scope
+        }
+        let sameLook = renderedQuery == query && renderedScope == scope && table.numberOfRows == previous.count
+        if sameLook {
+            let rect = table.visibleRect.insetBy(dx: 0, dy: -table.visibleRect.height)  // a page above and below: the table keeps row views near the edges
+            let rows = table.rows(in: rect)
+            let upTo = min(NSMaxRange(rows), previous.count, hits.count)
+            if previous.prefix(upTo) == hits.prefix(upTo), previous.count >= NSMaxRange(rows) || previous.count == upTo {
+                if previous.count != hits.count { table.noteNumberOfRowsChanged() }
+                return
+            }
+        }
+        SearchResultsTelemetry.reloads += 1
+        table.reloadData()
+    }
+
     private func showStatus(_ session: SearchSession?) {
         guard let session else {
             summary.stringValue = ""
@@ -216,14 +343,16 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         }
         let summaryData = session.summary
         let total = summaryData?.total ?? session.hits.count
-        let header = SearchLabels.header(total: total, truncated: summaryData?.truncated ?? false, rootName: session.rootName, scope: session.scope)
+        let header = SearchLabels.header(
+            total: total, truncated: summaryData?.truncated ?? false, rootName: session.rootName, scope: session.scope, filters: session.spec.filters)
         summary.stringValue = session.folderFilter.map { SearchLabels.filtered(header: header, shown: session.ordered.count, folder: $0) } ?? header
         if session.status == .done { spinner.stopAnimation(nil) } else { spinner.startAnimation(nil) }
 
         if session.hits.isEmpty && !session.isStale {
             message.stringValue =
                 session.status == .done
-                ? SearchLabels.nothingFound(query: session.query, rootName: session.rootName, scope: session.scope)
+                ? SearchLabels.nothingFound(
+                    query: session.query, rootName: session.rootName, scope: session.scope, match: session.spec.match, filters: session.spec.filters)
                 : String(localized: "Searching…")
             message.isHidden = false
         } else {
@@ -232,6 +361,12 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
 
         var note = ""
         if session.status == .done, summaryData?.truncated == true { note = SearchLabels.cappedNote(shown: summaryData?.total ?? 0) }
+        // S2: what a search of the text inside files did not read (files over the size limit, the reading budget)
+        if session.status == .done, let summaryData,
+            let unread = SearchLabels.contentsNote(tooLarge: summaryData.contentTooLarge, limited: summaryData.contentLimited)
+        {
+            note = note.isEmpty ? unread : note + " " + unread
+        }
         let canWiden = session.status == .done && session.scope != .mac
         footerNote.stringValue = canWiden ? (note.isEmpty ? String(localized: "Not finding it?") : note + " " + String(localized: "Not finding it?")) : note
         footerNote.isHidden = footerNote.stringValue.isEmpty
@@ -300,6 +435,8 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let began = CACurrentMediaTime()
+        defer { SearchResultsTelemetry.viewForSeconds += CACurrentMediaTime() - began; SearchResultsTelemetry.viewFors += 1 }
         guard let column = tableColumn, row < hits.count else { return nil }
         let hit = hits[row]
         let entry = hit.entry
@@ -307,14 +444,12 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
         case Column.name:
             let cell = (tableView.makeView(withIdentifier: Column.name, owner: nil) as? MarkedTextCellView) ?? MarkedTextCellView(hasIcon: true, secondary: false)
             cell.identifier = Column.name
-            cell.configure(text: entry.name, query: query, icon: AppServices.shared.icons.icon(for: entry))
+            cell.configure(text: entry.name, query: query, icon: AppServices.shared.icons.icon(for: entry), snippet: hit.note, matches: hit.matchCount, line: hit.matchLine)
             return cell
         case Column.folder:
             let cell = (tableView.makeView(withIdentifier: Column.folder, owner: nil) as? MarkedTextCellView) ?? MarkedTextCellView(hasIcon: false, secondary: true)
             cell.identifier = Column.folder
-            var text = folderText(of: hit)
-            if let note = hit.note { text += " · " + note }
-            cell.configure(text: text, query: query, icon: nil)
+            cell.configure(text: folderText(of: hit), query: query, icon: nil)
             return cell
         case Column.date:
             return textCell(tableView, Column.date, Formatting.dateText(for: entry), .left)
@@ -348,14 +483,23 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
 /// A text cell (with the file's icon, for the name) that marks what the search matched: the matched letters in semibold on the system's
 /// find-highlight colour, as the artboard's `<mark>` — on a selected row only the weight stays (the colour would fight the
 /// selection's white text). The text colour is left to the table, which flips it on a selected row itself.
+///
+/// S2: the name cell may carry a second, smaller line under the name — the snippet of text a contents search found, with the match
+/// marked the same way (Mail's and Notes' two-line rows).
 final class MarkedTextCellView: NSTableCellView {
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
+    private let snippetLabel = NSTextField(labelWithString: "")
     private var text = ""
     private var query = ""
+    private var snippet: String?
+    /// The name sits in the middle of the cell, or — with a snippet under it — above the middle.
+    private var centredName: NSLayoutConstraint!
+    private var raisedName: NSLayoutConstraint!
 
     init(hasIcon: Bool, secondary: Bool) {
         super.init(frame: .zero)
+        SearchResultsTelemetry.cellsMade += 1
         label.translatesAutoresizingMaskIntoConstraints = false
         label.font = Metrics.bodyFont
         label.textColor = secondary ? .secondaryLabelColor : .labelColor
@@ -363,10 +507,9 @@ final class MarkedTextCellView: NSTableCellView {
         label.cell?.truncatesLastVisibleLine = true
         addSubview(label)
         textField = label
-        var constraints = [
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ]
+        centredName = label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        raisedName = label.topAnchor.constraint(equalTo: topAnchor, constant: 5)
+        var constraints = [label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4), centredName!]
         if hasIcon {
             iconView.translatesAutoresizingMaskIntoConstraints = false
             iconView.imageScaling = .scaleProportionallyUpOrDown
@@ -378,6 +521,19 @@ final class MarkedTextCellView: NSTableCellView {
                 iconView.widthAnchor.constraint(equalToConstant: Metrics.rowIconSize),
                 iconView.heightAnchor.constraint(equalToConstant: Metrics.rowIconSize),
                 label.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
+            ]
+            snippetLabel.translatesAutoresizingMaskIntoConstraints = false
+            snippetLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            snippetLabel.lineBreakMode = .byTruncatingTail
+            snippetLabel.maximumNumberOfLines = 1  // one line, cut with "…" — never a second line
+            snippetLabel.cell?.truncatesLastVisibleLine = true
+            snippetLabel.isHidden = true
+            snippetLabel.setSearchIdentifier("search.snippet")
+            addSubview(snippetLabel)
+            constraints += [
+                snippetLabel.leadingAnchor.constraint(equalTo: label.leadingAnchor),
+                snippetLabel.trailingAnchor.constraint(equalTo: label.trailingAnchor),
+                snippetLabel.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 1),
             ]
         } else {
             constraints.append(label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4))
@@ -391,27 +547,55 @@ final class MarkedTextCellView: NSTableCellView {
         didSet { if oldValue != backgroundStyle { render() } }
     }
 
-    func configure(text: String, query: String, icon: NSImage?) {
+    func configure(text: String, query: String, icon: NSImage?, snippet: String? = nil, matches: Int? = nil, line: Int? = nil) {
         self.text = text
         self.query = query
+        self.snippet = snippet
         iconView.image = icon
-        setAccessibilityLabel(text)
+        setAccessibilityLabel(snippet.map { "\(text), \($0)" } ?? text)
+        if let snippet, let matches, let line {
+            let tip = SearchLabels.matchSummary(count: matches, line: line)
+            toolTip = tip
+            snippetLabel.setAccessibilityLabel(snippet)
+            snippetLabel.setAccessibilityHelp(tip)
+        } else {
+            toolTip = nil
+        }
+        // the snippet shows under the name; without one the name is centred as before
+        let hasSnippet = snippet != nil
+        snippetLabel.isHidden = !hasSnippet
+        centredName.isActive = !hasSnippet
+        raisedName.isActive = hasSnippet
         render()
     }
 
     private func render() {
         guard !label.isEditable else { return }  // a rename is editing this field: its text is not ours to redraw
-        let ranges = NameFolding.matchRanges(of: query, in: text)
-        guard !ranges.isEmpty else {
+        if NameFolding.matchRanges(of: query, in: text).isEmpty {
             label.stringValue = text
-            return
+        } else {
+            label.attributedStringValue = marked(text, font: Metrics.bodyFont, base: nil)
         }
-        let base = Metrics.bodyFont
+        if let snippet {
+            let selected = backgroundStyle == .emphasized
+            snippetLabel.attributedStringValue = marked(
+                snippet, font: .systemFont(ofSize: NSFont.smallSystemFontSize),
+                base: selected ? .alternateSelectedControlTextColor : .secondaryLabelColor)
+        }
+    }
+
+    /// `string` with the query's matches in semibold on the find highlight. `base` = the text colour to set (the name's is the
+    /// table's own: nil leaves it to the text field).
+    private func marked(_ string: String, font base: NSFont, base colour: NSColor?) -> NSAttributedString {
+        let ranges = NameFolding.matchRanges(of: query, in: string)
+        var attributes: [NSAttributedString.Key: Any] = [.font: base]
+        if let colour { attributes[.foregroundColor] = colour }
+        guard !ranges.isEmpty else { return NSAttributedString(string: string, attributes: attributes) }
         let marked = NSFont.systemFont(ofSize: base.pointSize, weight: .semibold)
-        let attributed = NSMutableAttributedString(string: text, attributes: [.font: base])
+        let attributed = NSMutableAttributedString(string: string, attributes: attributes)
         let selected = backgroundStyle == .emphasized
         for range in ranges {
-            let ns = NSRange(range, in: text)
+            let ns = NSRange(range, in: string)
             attributed.addAttribute(.font, value: marked, range: ns)
             if !selected {
                 attributed.addAttribute(.backgroundColor, value: NSColor.findHighlightColor, range: ns)
@@ -419,10 +603,9 @@ final class MarkedTextCellView: NSTableCellView {
                 attributed.addAttribute(.foregroundColor, value: NSColor.black, range: ns)
             }
         }
-        label.attributedStringValue = attributed
+        return attributed
     }
 }
-
 
 extension SearchResultsViewController: RenameableContent {
     /// Return / File ▸ Rename on a hit: the name cell's field becomes the editable field, as in the list (`InlineRename`). The file
@@ -434,5 +617,22 @@ extension SearchResultsViewController: RenameableContent {
         let column = table.column(withIdentifier: NSUserInterfaceItemIdentifier("name"))
         guard column >= 0, let field = (table.view(atColumn: column, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField else { return }
         InlineRename.begin(field: field, entry: hits[row].entry, restoreFocus: table, context: context)
+    }
+}
+
+/// What drawing the results costs the main thread (read by the e2e driver's state): how often the table was reloaded, how many
+/// cells were asked for and made, and the time spent doing it.
+@MainActor
+enum SearchResultsTelemetry {
+    static var applies = 0
+    static var reloads = 0
+    static var viewFors = 0
+    static var cellsMade = 0
+    static var applySeconds = 0.0
+    static var viewForSeconds = 0.0
+
+    static func reset() { applies = 0; reloads = 0; viewFors = 0; cellsMade = 0; applySeconds = 0; viewForSeconds = 0 }
+    static var json: [String: Any] {
+        ["applies": applies, "reloads": reloads, "viewFors": viewFors, "cellsMade": cellsMade, "applyMs": applySeconds * 1000, "viewForMs": viewForSeconds * 1000]
     }
 }

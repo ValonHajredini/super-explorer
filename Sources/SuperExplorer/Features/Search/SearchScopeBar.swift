@@ -6,10 +6,14 @@ import SuperExplorerCore
 /// pane's results view (so with several panes each one carries its own) and it is where a launcher bar would be: that bar steps
 /// aside while `PaneState.isSearching`.
 ///
-/// Extension point for S2 (contents / kind / date filters): `SearchScopeBar.accessories` — views a feature adds after the skip switch.
+/// Extension points for S2 (contents / kind / date / size filters): `SearchScopeBar.accessories` — views a feature adds after the skip
+/// switch (S2 does not use it: the row is full at the default window width) — and `SearchScopeBar.panels` — full-width strips under
+/// that row (S2's "Name | Name and contents" strip and the filter rows).
 final class SearchScopeBar: NSView {
-    /// Extra controls (S2's filters) shown between the skip switch and the "Indexed N subfolders" note, in order.
+    /// Extra small controls shown between the skip switch and the "Indexed N subfolders" note, in order (none today: the row is full).
     @MainActor static var accessories: [(PaneContext) -> NSView] = []
+    /// Strips stacked under the scope row, in order (S2's filter rows). A panel hides itself (`isHidden`) while it has nothing to show.
+    @MainActor static var panels: [(PaneContext) -> NSView] = []
 
     private let context: PaneContext
     private let label = NSTextField(labelWithString: String(localized: "Search in"))
@@ -77,7 +81,15 @@ final class SearchScopeBar: NSView {
         row.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: 400), for: skip)
         row.setClippingResistancePriority(.defaultLow, for: .horizontal)
         row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        // the scope row, then the panels (hidden ones take no room), one under the other
+        let column = NSStackView(views: [row] + Self.panels.map { $0(context) })
+        column.orientation = .vertical
+        column.spacing = 0
+        column.alignment = .leading
+        column.distribution = .fill
+        for panel in column.arrangedSubviews { panel.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true }
+        column.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
 
         let separator = NSBox()
         separator.boxType = .separator
@@ -85,10 +97,10 @@ final class SearchScopeBar: NSView {
         addSubview(separator)
 
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor),
-            row.bottomAnchor.constraint(equalTo: separator.topAnchor),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor),
+            column.topAnchor.constraint(equalTo: topAnchor),
+            column.bottomAnchor.constraint(equalTo: separator.topAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: bottomAnchor),
