@@ -20,6 +20,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     /// The preview of the selected file. `NSBrowser` keeps only the controller's VIEW in its last column, so we own the controller.
     private var previewController: ColumnPreviewViewController?
     private var lastPane: PaneState?
+    private var syncScheduled = false
     /// How often each folder's column was reloaded (the test driver reports it: a change must reload only the column it is in).
     private var reloads: [String: Int] = [:]
     /// What the last drag out of the browser put on the pasteboard (the test driver reports it).
@@ -82,10 +83,11 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         root.addSubview(browser)
         root.addSubview(message)
         NSLayoutConstraint.activate([
+            // the content runs under the glass toolbar, sidebar and status bar: columns live in what they leave free
             browser.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
-            browser.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            browser.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            browser.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            browser.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.bottomAnchor),
+            browser.leadingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.leadingAnchor),
+            browser.trailingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.trailingAnchor),
             message.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             message.centerYAnchor.constraint(equalTo: root.centerYAnchor),
             message.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
@@ -150,7 +152,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     private func plan(for pane: PaneState) -> ColumnPlan {
         var isFolder = false
         if pane.selection.count == 1, let only = pane.selection.first {
-            isFolder = folders[pane.path.fileNormalized]?.entries.first { $0.url.fileNormalized == only.fileNormalized }?.isDirectory ?? false
+            isFolder = folders[pane.path.fileNormalized]?.entry(of: only)?.isDirectory ?? false
         }
         return ColumnPlan.make(root: root, path: pane.path, selection: pane.selection, selectionIsFolder: isFolder)
     }
@@ -186,6 +188,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     }
 
     private func folder(at url: URL) -> ColumnFolder {
+        // the URLs the browser hands back are our nodes', already normalised: no need to normalise again for every row it asks about
+        if let existing = folders[url] { return existing }
         let key = url.fileNormalized
         if let existing = folders[key] { return existing }
         let pane = lastPane ?? context.pane
@@ -339,7 +343,14 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     func browser(_ browser: NSBrowser, selectionIndexesForProposedSelection proposed: IndexSet, inColumn column: Int) -> IndexSet {
         // the user is changing the selection (mouse, arrows, type-select): let it settle, then tell the pane
         E2ETrace.note("proposed c\(column) \(Array(proposed)) applying=\(applying)")
-        if !applying { DispatchQueue.main.async { [weak self] in self?.syncModel() } }
+        // a type-select over thousands of rows proposes every candidate row: tell the pane once, after the dust settles
+        if !applying, !syncScheduled {
+            syncScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                self?.syncScheduled = false
+                self?.syncModel()
+            }
+        }
         return proposed
     }
 

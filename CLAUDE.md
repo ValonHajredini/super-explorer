@@ -906,7 +906,6 @@ permission** and cannot touch any other app:
 | `elements` | `window?`, `tab?`, `verbose?` | the window's accessibility tree, flattened: `{ role, identifier, label, value, frame (window coords, top-left origin), enabled, selected, depth }`. Table rows and column headers are synthesised (`entry:`/`column:`) because AppKit's row proxies are opaque |
 | `click` | `identifier` \| `label`[+`role`] \| `x`,`y`; `count`, `modifiers` (`shift`,`cmd`,`opt`,`ctrl`), `button`, `index`, `timeout` (ms, default 3000), `window?` | a **real mouse event** at the element's centre through the app's event queue. Waits up to `timeout` for the element to exist (like Playwright) |
 | `press` | `identifier` \| `label`[+`role`], `index`, `timeout`, `window?` | the element's own accessibility **press** (VoiceOver's activate) — for what a mouse click cannot reach: a hover-only button (a sidebar section's `Hide` / `Show`, role `AXUnknown`) |
-| `drag` | `from` `{x,y}` \| `fromIdentifier`, `to` `{x,y}` \| `toIdentifier`, `modifiers`, `steps` (default 8) | a real left-button drag: mouse-down at `from`, `steps` dragged events along the line, mouse-up at `to` (window coordinates, as `click`). Everything is queued first, so the app's own tracking loops (a column divider, a selection rectangle) consume it as they do a real drag. E2EKit: `app.drag(fromX:fromY:toX:toY:modifiers:)`, `app.drag(fromIdentifier:…)` |
 | `key` | `key` (`"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`), `window?` | a real key event: menu key equivalents first, then the KeyRouter, then the first responder. Answers `{via: menu|router|responder}` |
 | `type` | `text` | one key event per character into the first responder |
 | `drag` | `from {x,y}` \| `fromIdentifier`, `to {x,y}` \| `toIdentifier`, `modifiers`, `steps` (default 8), `window?` | a real press at `from`, `steps` mouse-dragged events along the line, a real release at `to`, all queued through the app's event queue (`app.drag(fromX:fromY:toX:toY:modifiers:steps:)`, `SuperExplorerApp+Drag.swift`): a collection view's rubber band, a slider knob, a column divider, a table's drag |
@@ -968,13 +967,15 @@ struct WalkingSkeletonTests {
 to test a relaunch — **the session comes with it**: the second launch brings the first one's windows back and ignores `startPath`. A test
 that reuses the folder only for a *setting* and wants a fresh window removes `<userData>/settings/session.json` in between, as
 `V1_IconViewTests.eachFolderRemembersItsView` does), `state()` (`windows[i].tabs[j]`, `.tabTitles`, `.frame`, `.isFullScreen`, `.onScreen`; `state.screens`, `.tabCount`),
-`elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `key`, `type`, `menu`, `command`, `setFrame`
+`elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `drag`, `key`, `type`, `menu`, `command`, `setFrame`
 (all take `window:` and `tab:`), `screenshot`,
 `waitUntil(timeout:_:_:)` (polls `state`, the timeout message carries the last pane), `waitForElement`, `waitForText`,
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
 it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
 answer within 60 s (its main thread is stuck — usually a modal menu or alert the test opened) fails with that reason
-instead of hanging the suite. Helpers on the `[UIElement]` list:
+instead of hanging the suite. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
+`click(x:y:)` and an element's `frame`), `app.drag(fromIdentifier:toX:toY:…)` or `app.drag(fromIdentifier:toIdentifier:…)`; the call shape is
+shared by several stories — extend it only by adding defaulted parameters. Helpers on the `[UIElement]` list:
 `with(identifier:)`, `text(identifier:)`, `subtree(of:)`, `cells(ofRow:)`, `identifiers(withPrefix:)`.
 `Fixture.make([relative path: .folder / "text" / .data / .sized(bytes)])`, `Fixture.makeHome()`; `fx.path("Beta/b.md")`;
 `fx.write / mkdir / remove / rename` act on the disk while the app runs (live-update tests); `fx.delete()` removes the fixture —

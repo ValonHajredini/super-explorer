@@ -74,6 +74,7 @@ final class ColumnFolder {
     let node: ColumnNode
     private(set) var entries: [FileEntry] = []
     private(set) var children: [ColumnNode] = []
+    private var rowByURL: [URL: Int] = [:]
     private(set) var isLoaded = false
     private(set) var failure: (message: String, code: Int)?
     var onChange: (@MainActor () -> Void)?
@@ -108,11 +109,11 @@ final class ColumnFolder {
         recompute(notify: true)
     }
 
-    /// The row of `url` in this column, if the column lists it.
-    func row(of url: URL) -> Int? {
-        let key = url.fileNormalized
-        return entries.firstIndex { $0.url.fileNormalized == key }
-    }
+    /// The row of `url` in this column, if the column lists it (a dictionary: a type-select over thousands of rows asks a lot).
+    func row(of url: URL) -> Int? { rowByURL[url.fileNormalized] }
+
+    /// The entry of `url`, if the column lists it.
+    func entry(of url: URL) -> FileEntry? { row(of: url).map { entries[$0] } }
 
     private func recompute(notify: Bool) {
         // a column lists ITS folder, so the filters see a pane standing in it
@@ -127,6 +128,7 @@ final class ColumnFolder {
         if sorted != entries {
             entries = sorted
             children = sorted.map { nodes.node(for: $0) }
+            rowByURL = Dictionary(sorted.enumerated().map { ($1.url.fileNormalized, $0) }, uniquingKeysWith: { first, _ in first })
             changed = true
         }
         let loaded = listing.hasLoaded
