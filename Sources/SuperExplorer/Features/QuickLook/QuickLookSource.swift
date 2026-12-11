@@ -7,7 +7,7 @@ import SuperExplorerCore
 /// to `QuickLookSource`; the coordinator asks the controllers below the active pane (`PaneViewController.children`).
 ///
 /// A view whose rows / tiles follow the rule of the road (**every entry element carries the accessibility identifier
-/// `entry:<absolute path>`**) conforms with an empty body — `extension ColumnViewController: QuickLookSource {}` — because
+/// `entry:<absolute path>`**) conforms with an empty body — `extension IconViewController: QuickLookSource {}` — because
 /// the defaults below find the element by that identifier, the icon inside it (its first `NSImageView`) and clip the frame to
 /// what the scroll view shows. A view with no conformance at all is found the same way through the pane's whole view tree, so a
 /// view that does nothing still gets the animation; the protocol is for a view that knows better (a tile whose picture is not
@@ -61,6 +61,7 @@ enum QuickLookLocator {
     }
 }
 
-// the views that exist: each conforms with an empty body (their rows / tiles carry `entry:<path>`); the column view adds its own line
+// the views that exist: each conforms with an empty body (their rows / tiles carry `entry:<path>`); the column view, whose rows the
+// browser draws itself, implements both in `ColumnView/ColumnQuickLook.swift`
 extension ListViewController: QuickLookSource {}
 extension IconViewController: QuickLookSource {}

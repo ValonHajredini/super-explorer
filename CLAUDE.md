@@ -221,7 +221,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10). **See "Sidebar" below** |
 | `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state |
 | `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
-| `views` | `ViewContribution { id = PaneState.viewMode ("list","icon","column"), order, label, symbol, factory: (PaneContext) -> NSViewController, hidesPreviewPane, isHidden }` — register with **`app.addView(…)`** | a pane shows the view whose id is its `viewMode`; the toolbar's view switch lists them. A contribution with `factory: nil` is a dimmed *placeholder* (ViewSwitch registers icon/column that way); `addView` lets a real view with the same id replace it |
+| `views` | `ViewContribution { id = PaneState.viewMode ("list","icon","column"), order, label, symbol, factory: (PaneContext) -> NSViewController, hidesPreviewPane, isHidden }` — register with **`app.addView(…)`** | a pane shows the view whose id is its `viewMode`; the toolbar's view switch lists them. A contribution with `factory: nil` is a dimmed *placeholder* (ViewSwitch registers icon/column that way); `addView` lets a real view with the same id replace it **whichever registers first** (features register in class-name order, so `ColumnViewFeature` runs before `ViewSwitchFeature`'s placeholder). `hidesPreviewPane: true` (set by the column view, which previews the selection in its own last column) means the preview pane must not show while that view is the active pane's view — the preview-pane story reads it; the ⇧⌘P state is kept for the other views |
 | `paneOverrides` | `{ id, order, when: (PaneState) -> Bool, make: (PaneContext) -> NSViewController }` | replaces a pane's view (search results). First match wins |
 | `paneTops` | `{ id, order, make: (PaneContext) -> NSView }` | a strip above the view inside a pane (groups strip) |
 | `entryFilters` | `{ id, order, filter: (PaneState) -> (([FileEntry]) -> [FileEntry])? }` | narrows what list views show (groups hide the folders they hold); `nil` = no filter. Applied in `PaneEntries`, before the sort |
@@ -255,7 +255,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit).
+(File ▸ Eject). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -694,6 +694,64 @@ last is the frontmost), each `{ frame, isFullScreen, selectedTab, tabs[] }` (fra
   routine `make e2e` must not do (it switches the owner's display to a new Space): that test is opt-in, `SE_E2E_FULLSCREEN=1 swift test
   --filter N2_TabsAndWindowsTests/fullScreenComesBack`.
 
+### Column view (`Features/ColumnView`, V2)
+
+View id `column`, ⌘3 (`view.as-columns`, View ▸ as Columns), `hidesPreviewPane: true`. It is Finder's own column control, a stock
+**`NSBrowser`** in item mode (`ColumnBrowser` = a thin subclass: right-click menu from `contextMenuItems`, → on a file does
+nothing). **← in the first column does nothing — Finder's, and `NSBrowser`'s own behaviour** (Hap's E3.2 went up one folder there;
+native first wins: ⌘↑ goes up). The model stays the truth; the browser is driven by **plans**
+(`SuperExplorerCore/ColumnLayout.swift`, pure and unit-tested): `ColumnPlan.make(root:path:selection:)` says which folders the
+columns list and what each selects, `ColumnPlan.paneTarget` turns what the browser shows back into the pane state — *the pane is
+in the folder of the deepest column that has a selection, and selects what that column selects* (so a selected folder is
+selected in its parent and its contents are the next column; opening it with ⌘↓ / ⌘O / double-click makes it the pane's folder —
+both read as the same plan). `ColumnViewController` compares plans (`matches`), so a change that came from the browser never
+rebuilds it. **The first column** is the folder the pane was in when the view was entered; it stays while the pane is inside it
+and the columns start over from the new folder when the pane leaves it (sidebar, Back past it, ⌘↑ at the first column).
+- Each column lists its folder through the directory service (`ColumnFolder`: same entries as the list — hidden files, entry
+  filters, Finder order — and the shared FSEvents watch), so a change on disk reloads **that column only**
+  (`reloadColumn`, selection restored by URL — read off the rows the column showed BEFORE the change, `ColumnFolder.childrenBeforeChange`;
+  the column keeps its scroll offset, and a selected row that was on screen is scrolled back into sight when an arrival above pushed it
+  off); `ColumnNodes` keeps one `NSObject` per URL because the browser remembers items by identity. Packages and files are leaves
+  (preview column), folders are branches.
+- **Preview column**: `NSBrowser` shows the preview view controller of a selected leaf as its last column (stock AppKit
+  controls: big picture, name, "Kind – size", Created / Modified). It keeps only the controller's VIEW, so
+  `ColumnViewController` owns the controller; it asks for the same leaf again on every second click, so return the same
+  controller. The picture is the file's Quick Look thumbnail at its own proportions (`ThumbnailService`, `.content`; the icon until it
+  arrives and for what Quick Look cannot draw); name and details are leading-aligned, as in Finder.
+- **A folder that goes away under the columns** (deleted or renamed outside the app while it is a middle column — or Back into one that
+  is gone): `leaveVanishedFolder` walks the folders from the first column down to the pane's; when a column's listing no longer holds the
+  next one (asked of the raw listing, so a hidden folder counts as there) and a `stat` agrees, the pane goes to the folder that held it
+  (`navigate(replace: true)` — the dead history entry is replaced) and the columns to the right go. Only the first column's own folder
+  vanishing is left to the pane's load state.
+- **A folder that cannot be listed** (no permission) is an empty last column that says why in plain words: the note is a label inside
+  that column's table (`placeMessage`; `features.column-view.message`), never a banner across the dividers.
+- **Links**: a linked folder is a branch and lists what it points to under its own path (`DirectoryLister.listSync` lists the real folder
+  when the folder that was asked for IS a link — Foundation answers "Not a directory" there); a link back up opens one column per click,
+  nothing walks a loop by itself; a link to nothing is a file.
+- **Dragging a row out** puts the file itself on the pasteboard (`pasteboardWriterForRow:column:` on macOS 27, `writeRowsWith…` before), so a drop in Finder / Mail / a Terminal is a real file. Dropping *onto* the browser is the drag-and-drop story's.
+- **Rename in place** (F1's `RenameableContent` seam, `ColumnRename.swift`): Return on a row lays a stock `NSTextField` over the row's name inside
+  its column's table and hands it to `InlineRename` (the browser draws names itself, so there is no cell field to turn editable). A column
+  reloading under the field parks the session (`InlineRename.suspend`), puts the field back on its row and resumes it a turn later, after
+  the browser has taken the keyboard for its column (resuming at once commits half a name). Return renames (Finder's); **⌘↓ / ⌘O open**.
+  The field starts right of the row's icon, its text exactly where the browser draws the name (measured: `rowIconInset`, `ColumnQuickLook.swift`).
+- **Quick Look** (Q1) needs no panel code here — but `NSBrowser` draws its rows itself, so the empty-body `QuickLookSource` conformance would
+  find no `entry:` view: `ColumnQuickLook.swift` works the icon's frame out from the item's row in its column (`place(of:)`; a file in the column
+  that lists it, the pane's folder in its parent's column; scrolled away = `.zero`, the panel fades). The browser's own type-select asks its
+  delegate before every key (`browser(_:shouldTypeSelectFor:withCurrentSearch:)` → `QuickLookTypeSelect.shouldTypeSelect`), so a Space in the
+  middle of a typed name is the name's and any other Space toggles Quick Look, as in the list (`V2_ColumnViewQuickLookTests`).
+- **Layout**: the browser is pinned to the root view's safe area — the content runs under the glass toolbar, sidebar and status bar
+  (S0.1), so a column pinned to the edges would hide behind them (`entersColumnView` checks the frames).
+- **Big folders**: a type-select proposes a selection for every row it passes: `selectionIndexesForProposedSelection` schedules one
+  `syncModel` per turn (`syncScheduled`) and `ColumnFolder.row(of:)` is a dictionary — a 5000-row folder answered in minutes before.
+- **Remembered per folder** by V1's folder view memory (a folder left in columns reopens in columns, also after a relaunch); the e2e launch helper's
+  readiness check therefore accepts `column-view` next to `list` / `icon-grid` (`E2EKit/SuperExplorerApp.swift`).
+- **Widths** are `ColumnWidths` (Core): one width per depth, remembered in settings namespace `column-view`; drag a column's
+  grip to resize it, ⌥-drag resizes them all (`NSBrowser`'s `userColumnResizing`).
+- **Test handles**: `testState` `features.column-view` = `{root, columns: [{folder, names, selected, width, resizeHandle}], preview,
+  savedWidths, reloads, hidesPreviewPane, dragged, menu (titles of the last right-click menu — the real one is modal), renameField (window frame),
+  message}` (`preview.thumbnail` = the Quick Look picture has arrived). An `NSBrowser` draws its rows itself, so the driver names them through
+  `E2EBrowserRows` (a delegate protocol in `E2EDriver+Elements.swift`): rows report `entry:<path>` with their frame, like list rows.
+
 ### Gallery view (V3, `Features/GalleryView`, rules in `SuperExplorerCore/Gallery.swift`)
 
 `views` contribution `gallery` (order 40, after list and columns): ⌘4 (`view.as-gallery`, View ▸ as Gallery, ticked while the pane shows it), the toolbar's view
@@ -858,6 +916,17 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
 - **Swift 6 strict concurrency stays clean** — no blanket `@unchecked Sendable`, no `nonisolated(unsafe)` unless the
   reason is in a comment (FSEvents' C callback and its box are the only ones).
 - **Never use `file://` strings built by hand**; use `URL(fileURLWithPath:)` and `PathUtil.normalize`.
+- **Never let an Objective-C exception unwind through Swift.** AppKit raises `NSRangeException` & co. for an out-of-range
+  column / row (`NSBrowser.parentForItems(inColumn:)`, `item(atRow:inColumn:)`, `selectRowIndexes(_:inColumn:)`…) and Swift
+  cannot catch it; AppKit's run loop does, silently — and Swift's executor bookkeeping is left dangling, so the app crashes
+  LATER, somewhere unrelated (`_checkExpectedExecutor` / `SuperExplorerApplication.isActive` / an isolated `deinit`). If a
+  crash report shows a segfault in `swift_task_isCurrentExecutor…`, look for an exception earlier, not at the crash site:
+  re-read `lastColumn` / `numberOfRows` after every call that can change them and guard every index (V2 lost an afternoon).
+  Measured on macOS 27: `parentForItems` / `item(atRow:)` / `frame(ofRow:)` / `scrollRowToVisible` with a column past `lastColumn` raise;
+  `selectRowIndexes` with a row the column does not have asks the delegate for child **−1** (so `child:ofItem:` must guard both ends);
+  `frame(ofRow:)` / `scrollRowToVisible` with a too-large row and `selectedRowIndexes` / `frame(ofColumn:)` / `width(ofColumn:)` /
+  `reloadColumn` past the last column are harmless. Reading `NSEvent.clickCount` of a key event raises too (an action that arrow keys
+  also send — `sendsActionOnArrowKeys` — must not ask it).
 
 ## Test driver and E2EKit (how a story proves itself)
 
@@ -899,6 +968,12 @@ a plain click on a row inside a multi-selection collapses the selection only aft
 shifted letters need an upper-case `charactersIgnoringModifiers` (else ⇧⌘H is ⌘H = Hide); the SwiftUI accessibility tree
 only exists after `AXEnhancedUserInterface` is set (the app does it under `SE_E2E`); a menu item with no target (Hide Sidebar, Select All) is validated by the driver against the focused window's responder chain, because an e2e app has no key window; a process that dies takes its app with it
 (`SE_E2E_PARENT_PID`; the kernel tells the app, so it also goes while its main thread is busy).
+Two quirks the driver does NOT handle: the driver waits out the double-click interval only after a click on the *same* spot as the
+last one, but a table (an `NSBrowser` column too) also takes a second mouse-down on the same row within the interval as a
+double-click when other clicks came in between — on a Mac set to a slow double-click speed that is seconds; reach a row a second time
+with the keyboard instead (`V2_ColumnViewQuickLookTests`). And the display must be awake (`.needsAwakeDisplay`, above): with it asleep
+the Quick Look panel does show, but never finishes zooming open and ignores `orderOut` — a test times out on "closed", not on "open"
+(measured on 27.2 between "Display is turned off" and "on" in `pmset -g log`).
 
 **The driver is private.** It starts only under `SE_E2E=1` (pinned by `E2EGateTests`), listens on a socket of mode `0600`
 inside a `0700` folder E2EKit makes per run (`/private/tmp/se-e2e-run-<id>/`), refuses a folder anyone else can enter,
@@ -934,13 +1009,15 @@ struct WalkingSkeletonTests {
 to test a relaunch — **the session comes with it**: the second launch brings the first one's windows back and ignores `startPath`. A test
 that reuses the folder only for a *setting* and wants a fresh window removes `<userData>/settings/session.json` in between, as
 `V1_IconViewTests.eachFolderRemembersItsView` does), `state()` (`windows[i].tabs[j]`, `.tabTitles`, `.frame`, `.isFullScreen`, `.onScreen`; `state.screens`, `.tabCount`),
-`elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `key`, `type`, `menu`, `command`, `setFrame`
+`elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `drag`, `key`, `type`, `menu`, `command`, `setFrame`
 (all take `window:` and `tab:`), `screenshot`,
 `waitUntil(timeout:_:_:)` (polls `state`, the timeout message carries the last pane), `waitForElement`, `waitForText`,
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
 it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
 answer within 60 s (its main thread is stuck — usually a modal menu or alert the test opened) fails with that reason
-instead of hanging the suite. Helpers on the `[UIElement]` list:
+instead of hanging the suite. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
+`click(x:y:)` and an element's `frame`), `app.drag(fromIdentifier:toX:toY:…)` or `app.drag(fromIdentifier:toIdentifier:…)`; the call shape is
+shared by several stories — extend it only by adding defaulted parameters. Helpers on the `[UIElement]` list:
 `with(identifier:)`, `text(identifier:)`, `subtree(of:)`, `cells(ofRow:)`, `identifiers(withPrefix:)`.
 `Fixture.make([relative path: .folder / "text" / .data / .sized(bytes)])`, `Fixture.makeHome()`; `fx.path("Beta/b.md")`;
 `fx.write / mkdir / remove / rename` act on the disk while the app runs (live-update tests); `fx.delete()` removes the fixture —

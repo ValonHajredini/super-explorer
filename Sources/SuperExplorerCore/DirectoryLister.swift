@@ -43,9 +43,18 @@ public enum DirectoryLister {
     public static func stampOf(_ url: URL) async -> Date? { modificationStamp(of: url) }
 
     public static func listSync(_ url: URL) throws -> [FileEntry] {
-        let urls = try FileManager.default.contentsOfDirectory(
-            at: url, includingPropertiesForKeys: resourceKeys, options: [])
         let folder = url.fileNormalized
+        let urls: [URL]
+        do {
+            urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: resourceKeys, options: [])
+        } catch {
+            // Foundation follows a link on the way to a folder, but not a folder that IS a link ("Not a directory"): list what
+            // it points to. The entries are named under the folder that was asked for, like any other (below).
+            let real = url.realPath
+            guard real != folder.path else { throw error }
+            urls = try FileManager.default.contentsOfDirectory(
+                at: URL(fileURLWithPath: real, isDirectory: true), includingPropertiesForKeys: resourceKeys, options: [])
+        }
         return urls.compactMap { entry(for: $0, listedIn: folder) }
     }
 

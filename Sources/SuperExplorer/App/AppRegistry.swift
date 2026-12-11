@@ -19,7 +19,8 @@ final class AppRegistry {
     let settingsPanes = ContributionList<SettingsPaneContribution>()
     let testState = ContributionList<TestStateContribution>()
 
-    /// Register a view; a placeholder with the same id gives way to a real one.
+    /// Register a view; a placeholder with the same id gives way to a real one — whichever registers first (features register
+    /// in class-name order, so `ColumnViewFeature` / `IconViewFeature` come before `ViewSwitchFeature`'s placeholders).
     func addView(_ view: ViewContribution) {
         if view.isPlaceholder, let existing = views[view.id], !existing.isPlaceholder { return }
         views.add(view, replacing: { $0.isPlaceholder })
