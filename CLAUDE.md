@@ -378,7 +378,7 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
   right-click menu holds for the active pane — the real one is modal), `trashSounds`, `dimmed` (rows drawn faded), `cut`, `pasteboard`.
 - Context-menu groups used: `new` 10 (background only: New Folder / Text File / Markdown File), `file` 20 (Rename, Duplicate), `clipboard` 30 (Copy, Cut, Paste Item),
   `trash` 90. File menu groups: 5 new items, 10 open, 20 rename / duplicate, 40 trash.
-### The list view (L1: `Features/ListView/`, Core `ListColumns` / `ListViewSettings` / `RowSelection` / `FoldName` / `FastOrder` / `EntryPipeline` / `BulkListing`)
+### The list view (L1: `Features/ListView/`, Core `ListColumns` / `ListViewSettings` / `RowSelection` / `NameFolding+TypeSelect` / `FastOrder` / `EntryPipeline` / `BulkListing`)
 
 Finder's list on a stock view-based `NSTableView` (`.inset`): sort descriptors with the header indicator, resizable / reorderable columns,
 a blank **filler column** last (it takes the width the real columns leave, so the table always fills the window: a press right of the last
@@ -397,7 +397,8 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   immediate except column widths (debounced) and everything is flushed at quit.
 - **Selection and keys** (as Finder): click, ⌘-click, ⇧-click, ⌘A, arrows, ⇧-arrows; **⌥↑ / ⌥↓** select the first / last row; **Home / End / Page Up /
   Page Down only scroll** (the selection stays); typing selects the first name that starts with the text, **ignoring case and accents**
-  (`FoldName`: "resume" finds "Résumé", NFC or NFD), scanning from the top each time, and a name that matches *as typed* beats one that only matches
+  (S1's `NameFolding` — the one folding of the app, so type-to-select and search agree; the prefix part is `NameFolding+TypeSelect`:
+  "resume" finds "Résumé", NFC or NFD), scanning from the top each time, and a name that matches *as typed* beats one that only matches
   without its accents. The model's `pane.anchor` is the ⇧ anchor (`RowSelection.anchor`); the list reads ⇧ from `ListTableView.handlingModifiers`
   (the event the table is handling), not `NSApp.currentEvent` (stale for events the driver hands to the window). A press on empty space — or
   on a non-name cell — and a drag of 4 pt draws a **selection rectangle** (`ListTableView.trackRectangle`; ⌘ toggles, ⇧ adds, Esc cancels, it autoscrolls;
@@ -437,7 +438,7 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   **Selection ↔ rows go through `PaneEntries.index`** (`EntryIndex`, Core: URL → row, built off the main thread with a big listing, lazily for a small one): one
   lookup per selected item — a pass over the rows hashed 100,000 URLs (~50 ms) on every arrow key. ⌘A is recognised as `RowSelection.isWholeList` (identity
   compares in Core), and a whole-list selection follows a re-sort in the new order (`EntryPipeline.Output.reorderedSelection`). Type-to-select scans in Core
-  (`FoldName.firstMatch(in:typed:)`) and folds Latin letters with accents letter by letter without Foundation (`latinPrefixMatch`, checked against `fold` for
+  (`NameFolding.firstMatch(in:typed:)`) and folds Latin letters with accents letter by letter without Foundation (`latinPrefixMatch`, checked against `fold` for
   every letter U+00C0–U+024F). **Main-thread stalls** (the longest stretch without a frame, `MainThreadStalls`, measured with nobody polling the app) on
   100,300 entries: see the L1 report / `L1 STALL` lines of `L1_BigFolderTests`.
   The Core target is built `-O` even in debug (`Package.swift`) so a debug app measures like release. A new place that lists many entries must use
@@ -938,9 +939,9 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   `goForward` clear it; `goBack` closes it first and stays in the folder (`canGoBack` is true while searching, Hap's Q2.9). Only the pure rules are in Core
   (`SearchStateTests`).
 - **`NameFolding`** (Core, unit-tested): `fold(_:)` = case- and accent-insensitive key (ß→ss, æ→ae, ø→o, ł→l, composed = decomposed), `matchRanges(of:in:)` (what to
-  highlight on the ORIGINAL text), `NameMatcher` (UTF-8 fast path for ASCII names). **L1 / anything that matches names must use it, not its own copy.** L1's branch
-  carries `Core/FoldName.swift` (same rules + type-select's `Needle` / `hasFoldedPrefix`): when L1 merges, its `fold` becomes `NameFolding.fold`, the prefix
-  helpers move into a `NameFolding` extension and `FoldName.swift` / `FoldNameTests` go (keep their test cases).
+  highlight on the ORIGINAL text), `NameMatcher` (UTF-8 fast path for ASCII names). **L1 / anything that matches names must use it, not its own copy.** L1's
+  type-to-select does: `Core/NameFolding+TypeSelect.swift` (`Needle`, `hasFoldedPrefix`, `firstMatch`, and a letter-by-letter fast path for Latin names whose
+  table is built from `fold` and checked against it for every letter U+00C0–U+024F, `NameFoldingTypeSelectTests`).
 - **Back / navigate around a search (merge notes):** `navigate` keeps only the selected hits that sit directly in the folder before it ends a search (so a history
   that remembers the selection — N1's `rememberLeaving` — never stores hits from deeper down), and `sessionSnapshot` saves a searching pane's folder, never the
   search, with the same folder-only selection. **N1** (`go(to:)` replaces `goBack` / `goForward`): `goBack` must still close an open search first and stay put,
@@ -1097,7 +1098,7 @@ struct WalkingSkeletonTests {
 to test a relaunch — **the session comes with it**: the second launch brings the first one's windows back and ignores `startPath`. A test
 that reuses the folder only for a *setting* and wants a fresh window removes `<userData>/settings/session.json` in between, as
 `V1_IconViewTests.eachFolderRemembersItsView` does), `state()` (`windows[i].tabs[j]`, `.tabTitles`, `.frame`, `.isFullScreen`, `.onScreen`; `state.screens`, `.tabCount`),
-`elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `drag(from:to:modifiers:steps:pressEscape:)`, `key`, `type`, `menu`, `command`, `setFrame`
+`elements()`, `element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `drag`, `key`, `type`, `menu`, `command`, `setFrame`
 (all take `window:` and `tab:`), `screenshot`,
 `waitUntil(timeout:_:_:)` (polls `state`, the timeout message carries the last pane), `waitForElement`, `waitForText`,
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails

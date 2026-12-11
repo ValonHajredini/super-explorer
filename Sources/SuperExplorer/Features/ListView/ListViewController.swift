@@ -331,7 +331,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     func tableView(_ tableView: NSTableView, nextTypeSelectMatchFromRow startRow: Int, toRow endRow: Int, for searchString: String) -> Int {
-        FoldName.firstMatch(in: entries, typed: searchString) ?? -1
+        NameFolding.firstMatch(in: entries, typed: searchString) ?? -1
     }
 
     // MARK: data source / delegate

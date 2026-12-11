@@ -6,7 +6,7 @@ import Foundation
 /// lock, so sorting 100,000 names takes ~0.6 s whatever the number of cores. This lays the same rules out for names made of ASCII
 /// bytes only — punctuation before digits before letters, digit runs compared as numbers, case ignored until nothing else
 /// differs (lower case first), fewer leading zeros first — on raw bytes. A name with accents is compared by its accent-free
-/// form (`FoldName`), which puts "Résumé" where Finder puts it, among the r's; a name that stays non-ASCII (Chinese, Cyrillic…)
+/// form (`NameFolding`), which puts "Résumé" where Finder puts it, among the r's; a name that stays non-ASCII (Chinese, Cyrillic…)
 /// goes to the real comparison. It is only a first pass: `FinderOrder.sorted` runs the exact sort over its output, so a rule
 /// written slightly wrong here costs time, never correctness.
 enum FastOrder {
@@ -20,10 +20,10 @@ enum FastOrder {
         var skeletons = [Int: String]()
         var total = 0
         for (i, e) in entries.enumerated() {
-            if FoldName.isASCII(e.name) {
+            if NameFolding.isASCII(e.name) {
                 total += e.name.utf8.count
             } else {
-                let folded = FoldName.fold(e.name)
+                let folded = NameFolding.fold(e.name)
                 skeletons[i] = folded
                 total += folded.utf8.count
             }
