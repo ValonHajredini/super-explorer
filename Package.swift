@@ -12,7 +12,9 @@ let package = Package(
     targets: [
         // Pure logic: Foundation only (no AppKit / SwiftUI). Models, sorting, formatting, paths, packages,
         // settings. Everything here is `Sendable` and unit-tested by `CoreTests`.
-        .target(name: "SuperExplorerCore"),
+        // Optimised even in a debug build: it is pure data-crunching (listing, sorting, folding names) that a 100,000-file
+        // folder runs through, and an unoptimised build of it is ~2× slower — the app a developer runs is a debug build.
+        .target(name: "SuperExplorerCore", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
 
         // The app. Default actor isolation is `MainActor` (SE-0466): everything is main-actor unless a type
         // or function says `nonisolated` / `@concurrent` (FSEvents callbacks, the socket server, directory IO).

@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 public enum DirectoryLister {
     public static let resourceKeys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isHiddenKey, .contentModificationDateKey,
-        .creationDateKey, .fileSizeKey, .localizedTypeDescriptionKey, .contentTypeKey, .nameKey,
+        .creationDateKey, .contentAccessDateKey, .addedToDirectoryDateKey, .fileSizeKey, .localizedTypeDescriptionKey,
+        .contentTypeKey, .nameKey,
     ]
 
     /// List `url` (not recursive). Throws the underlying Cocoa error (permission, vanished…).
@@ -42,7 +43,16 @@ public enum DirectoryLister {
     @concurrent
     public static func stampOf(_ url: URL) async -> Date? { modificationStamp(of: url) }
 
+    /// Lists with `getattrlistbulk` (see `BulkListing`) and, when that cannot (a volume that does not support it, a folder that
+    /// cannot be opened — then `FileManager` says why), with `FileManager`.
     public static func listSync(_ url: URL) throws -> [FileEntry] {
+        if let raws = BulkListing.read(url.fileNormalized.path) { return entries(from: raws, in: url.fileNormalized) }
+        return try listWithFileManager(url)
+    }
+
+    /// The slower, per-URL route: what `listSync` did before the bulk reader, and what it still falls back to. (The bulk
+    /// reader `open`s the folder, which follows a folder that IS a link by itself.)
+    static func listWithFileManager(_ url: URL) throws -> [FileEntry] {
         let folder = url.fileNormalized
         let urls: [URL]
         do {
@@ -56,6 +66,62 @@ public enum DirectoryLister {
                 at: URL(fileURLWithPath: real, isDirectory: true), includingPropertiesForKeys: resourceKeys, options: [])
         }
         return urls.compactMap { entry(for: $0, listedIn: folder) }
+    }
+
+    /// Turn what the kernel said into entries. Per entry this does no system call except for the rare ones: a symbolic link (is
+    /// its target a folder?), a folder whose name looks like a package, and — once per extension — the Kind words.
+    static func entries(from raws: [BulkListing.Raw], in directory: URL) -> [FileEntry] {
+        var kinds = KindResolver.Session()
+        // the folder path is normalised and a child name has no slash, so "<folder>/<name>" is already in normal form
+        let prefix = directory.path == "/" ? "" : directory.path
+        var packageQuestions = 200
+        var out: [FileEntry] = []
+        out.reserveCapacity(raws.count)
+        for raw in raws {
+            let name = raw.name
+            let path = prefix + "/" + name
+            let url = URL(fileURLWithPath: path, isDirectory: false)
+            let isSymlink = raw.objectType == BulkListing.symlink
+            var isDir = raw.objectType == BulkListing.directory
+            if isSymlink {
+                // a link to a folder is entered like a folder (Finder's alias behaviour)
+                var info = stat()
+                isDir = stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+            }
+            var isPackage = false
+            if isDir {
+                isPackage = Packages.isPackageName(name)
+                if !isPackage, !isSymlink, packageQuestions > 0, name.utf8.contains(0x2E) {
+                    packageQuestions -= 1  // a folder LaunchServices calls a package although we do not list its extension
+                    isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false
+                }
+            }
+            let isFolder = isDir && !isPackage
+            let kind: String
+            var contentType: String?
+            if isPackage {
+                kind = Packages.kind(forName: name) ?? "Package"
+                contentType = nil
+            } else if isFolder {
+                kind = "Folder"
+                contentType = isSymlink ? "public.symlink" : "public.folder"
+            } else if isSymlink {
+                let asked = KindResolver.ask(url)
+                kind = asked?.kind ?? Kinds.kind(forName: name, isDirectory: false)
+                contentType = asked?.contentType
+            } else {
+                let resolved = kinds.resolve(name: name, directory: directory)
+                kind = resolved.kind
+                contentType = resolved.contentType
+            }
+            out.append(
+                FileEntry(
+                    url: url, name: name, isDirectory: isFolder, isPackage: isPackage, isSymlink: isSymlink,
+                    isHidden: raw.flags & BulkListing.hiddenFlag != 0 || name.hasPrefix("."),
+                    size: (isFolder || isPackage) ? nil : raw.size, modified: raw.modified, created: raw.created,
+                    lastOpened: raw.accessed, dateAdded: raw.added, kind: kind, contentTypeIdentifier: contentType))
+        }
+        return out
     }
 
     /// Build the entry for one URL (`nil` when it cannot even be read — it vanished between listing and reading).
@@ -93,7 +159,8 @@ public enum DirectoryLister {
         return FileEntry(
             url: entryURL, name: name, isDirectory: isFolder, isPackage: isPackage, isSymlink: isSymlink,
             isHidden: hidden, size: size, modified: v.contentModificationDate, created: v.creationDate,
-            kind: kind, contentTypeIdentifier: v.contentType?.identifier)
+            lastOpened: v.contentAccessDate, dateAdded: v.addedToDirectoryDate, kind: kind,
+            contentTypeIdentifier: v.contentType?.identifier)
     }
 }
 

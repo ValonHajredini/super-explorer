@@ -57,9 +57,14 @@ final class BrowserModel {
     func goForward(_ id: PaneID) { if state.goForward(id) { sync(id) } }
     func goUp(_ id: PaneID) { if state.goUp(id) { sync(id) } }
 
-    func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil) {
-        guard let current = state.pane(id), current.selection != urls.map(\.fileNormalized) else { return }
-        state.setSelection(id, urls, anchor: anchor)
+    /// `normalized: true` = the URLs come from a listing (already normal), so a 100,000-row ⌘A neither rebuilds nor re-compares them.
+    func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil, normalized: Bool = false) {
+        guard let current = state.pane(id) else { return }
+        let wanted = normalized ? urls : urls.map(\.fileNormalized)
+        // an unchanged selection (the same array, usually: equal arrays sharing one buffer compare in O(1)) changes nothing — unless
+        // the caller names another anchor
+        if current.selection == wanted, anchor == nil || anchor?.fileNormalized == current.anchor { return }
+        state.setSelection(id, wanted, anchor: anchor, normalized: true)
     }
 
     func setViewMode(_ id: PaneID, _ mode: String) { state.setViewMode(id, mode); sync(id) }
