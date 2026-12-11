@@ -266,7 +266,7 @@ text field is edited): Return in an alert, a sheet, Settings or an open panel be
 
 Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go.forward` ⌘], `go.enclosing` ⌘↑,
 `file.open` ⌘O (+ ⌘↓; its Return / Enter fallbacks are shadowed by `file.rename` while anything is selected), `go.home` ⇧⌘H, `go.desktop` ⇧⌘D, `go.documents` ⇧⌘O, `go.downloads` ⌥⌘L,
-`go.applications` ⇧⌘A, `go.to-folder` ⇧⌘G (+ ⌘L), `view.toggle-hidden` ⇧⌘., `view.toggle-path-bar` ⌥⌘P. N2 added `tab.new` ⌘T, `tab.close` ⌘W, `tab.next` ⌃Tab / ⇧⌘], `tab.previous` ⌃⇧Tab / ⇧⌘[,
+`go.applications` ⇧⌘A, `go.to-folder` ⇧⌘G (Finder's sheet), `go.edit-path` ⌘L (the path bar becomes a text field in place; the sheet when the bar is hidden), `view.toggle-hidden` ⇧⌘., `view.toggle-path-bar` ⌥⌘P. N2 added `tab.new` ⌘T, `tab.close` ⌘W, `tab.next` ⌃Tab / ⇧⌘], `tab.previous` ⌃⇧Tab / ⇧⌘[,
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
