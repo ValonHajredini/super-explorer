@@ -19,8 +19,15 @@ public final class SlotLock: @unchecked Sendable {
         self.slot = slot
     }
 
-    /// Wait (polling) until a slot is free; give up after `timeout` seconds.
-    public static func acquire(timeout: TimeInterval = 900) async throws -> SlotLock {
+    /// How long a test waits for a free slot: 45 minutes (`SE_E2E_SLOT_WAIT` seconds overrides). Several worktrees run the full
+    /// suite at once on one Mac; with a short wait a test fails for want of a slot although nothing is wrong with it.
+    public static let defaultWait: TimeInterval = {
+        if let raw = ProcessInfo.processInfo.environment["SE_E2E_SLOT_WAIT"], let n = TimeInterval(raw), n > 0 { return n }
+        return 2700
+    }()
+
+    /// Wait (polling, with jitter so waiting tests do not wake in step) until a slot is free; give up after `timeout` seconds.
+    public static func acquire(timeout: TimeInterval = defaultWait) async throws -> SlotLock {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
             for slot in 0..<slotCount {
@@ -31,7 +38,7 @@ public final class SlotLock: @unchecked Sendable {
                 close(fd)
             }
             if Date() > deadline { throw E2EError.noSlot }
-            try await Task.sleep(for: .milliseconds(500))
+            try await Task.sleep(for: .milliseconds(Int.random(in: 300...900)))
         }
     }
 
