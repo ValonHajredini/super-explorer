@@ -127,7 +127,13 @@ final class E2EDriver {
         return group.first { windows.selectedTab(of: $0) === $0 } ?? group[0]
     }
 
+    /// The window a request means. `"windowNumber": <n>` names one that is not a browser window — a popover or panel the app shows
+    /// (G1's group popover: `state` reports its number) — and then click / press / key / type / elements / screenshot act on it.
     func window(_ p: [String: Any]) throws -> NSWindow {
+        if let number = p["windowNumber"] as? Int {
+            guard let window = NSApp.window(withWindowNumber: number), window.isVisible else { throw DriverError("no visible window number \(number)") }
+            return window
+        }
         guard let window = try controller(p).window else { throw DriverError("window has no NSWindow") }
         return window
     }

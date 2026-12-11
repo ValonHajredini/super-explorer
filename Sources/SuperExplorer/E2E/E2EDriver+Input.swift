@@ -13,8 +13,7 @@ extension E2EDriver {
     /// A real `NSEvent` mouse down/up pair at the element's centre goes through the app's event queue, so hit-testing,
     /// table selection and double-click actions all run for real.
     func click(_ p: [String: Any]) async throws -> Any {
-        let controller = try controller(p)
-        guard let window = controller.window else { throw DriverError("no window") }
+        let window = try window(p)
         // like Playwright's actions, a click waits (up to `timeout` ms, default 3000) for its element to exist and have a frame
         let point = try await resolvePointWaiting(p, window: window)
         let count = max(1, (p["count"] as? Int) ?? 1)
@@ -125,9 +124,10 @@ extension E2EDriver {
     func key(_ p: [String: Any]) async throws -> Any {
         guard let spec = p["key"] as? String else { throw DriverError("key needs 'key'") }
         guard let chord = KeyChord(spec) else { throw DriverError("cannot parse key '\(spec)'") }
-        let controller = try controller(p)
-        guard let window = controller.window else { throw DriverError("no window") }
-        AppServices.shared.windows.markFocused(controller)
+        let window = try window(p)
+        if p["windowNumber"] == nil, let controller = window.windowController as? BrowserWindowController {
+            AppServices.shared.windows.markFocused(controller)
+        }
         let via = try sendKey(chord, window: window)
         await settle(80)
         return ["via": via]
@@ -136,8 +136,7 @@ extension E2EDriver {
     /// `type`: `{text: "abc"}` typed into the window's first responder, one key event per character.
     func type(_ p: [String: Any]) async throws -> Any {
         guard let text = p["text"] as? String else { throw DriverError("type needs 'text'") }
-        let controller = try controller(p)
-        guard let window = controller.window else { throw DriverError("no window") }
+        let window = try window(p)
         for ch in text {
             let shifted = ch.isUppercase || "~!@#$%^&*()_+{}|:\"<>?".contains(ch)
             _ = try sendKey(KeyChord(key: String(ch).lowercased(), modifiers: shifted ? [.shift] : []), window: window, typed: String(ch))

@@ -52,6 +52,11 @@ final class PaneEntries {
     @ObservationIgnored private var owedPrune: EntryPipeline.PruneMode = .none
     /// How long the last filter + sort took, in ms (the test driver reports it; the list's 100,000-file budget is measured with it).
     @ObservationIgnored private(set) var lastProcessMilliseconds: Double = 0
+    @ObservationIgnored private var filtersObserver: NSObjectProtocol?
+
+    /// Post this when what an `entryFilters` contribution answers changed on its own (a group was made: its folders leave every list
+    /// of its folder): every bound pane computes what it shows again, and lets go of a selected entry it now hides (G1).
+    static let filtersDidChange = Notification.Name("SuperExplorer.PaneEntries.filtersDidChange")
 
     init(paneID: PaneID, model: BrowserModel) {
         self.paneID = paneID
@@ -61,6 +66,12 @@ final class PaneEntries {
     /// Point at the pane's folder (subscribing to its listing when it changed) and recompute `entries`.
     func bind(_ pane: PaneState) {
         lastPane = pane
+        if filtersObserver == nil {
+            filtersObserver = NotificationCenter.default.addObserver(forName: Self.filtersDidChange, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.filtersChanged() }
+            }
+        }
         if boundPath != pane.path {
             override = nil  // another folder cannot be showing the results of a search in the old one
             boundPath = pane.path
@@ -92,6 +103,13 @@ final class PaneEntries {
     }
 
     var hasOverride: Bool { override != nil }
+
+    /// What an `entryFilters` contribution answers changed on its own (`filtersDidChange`): the same as the pane changing what it shows
+    /// of the same folder — what a filter now hides leaves the selection too.
+    private func filtersChanged() {
+        guard let pane = lastPane, let listing else { return }
+        recompute(pane, prune: listing.hasLoaded && listing.failure == nil ? .hiddenOnly : .none)
+    }
 
     private func listingChanged() {
         guard let pane = lastPane else { return }
@@ -211,6 +229,8 @@ final class PaneEntries {
 
     /// Release the listing (the pane went away).
     func unbind() {
+        if let filtersObserver { NotificationCenter.default.removeObserver(filtersObserver) }
+        filtersObserver = nil
         subscription?.cancel()
         subscription = nil
         listing = nil
