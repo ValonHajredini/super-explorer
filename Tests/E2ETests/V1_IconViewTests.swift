@@ -621,9 +621,19 @@ struct IconViewTests {
             // are rare and none is long. A release build on an idle Mac drops none. The regression this guards against — file icons that go
             // through IconServices on every tile — made the typical gap 50–95 ms.
             let hitches = bench["hitches"].int ?? 0
-            #expect((bench["p50Ms"].double ?? 999) < 33, "the typical frame gap stays under two 60 Hz frames: \(bench)")
-            #expect(Double(hitches) / Double(frames) < 0.03, "fewer than 3 % of the gaps exceed 50 ms: \(bench)")
-            #expect((bench["maxIntervalMs"].double ?? 0) < 400, "no single hitch over 0.4 s: \(bench)")
+            let timing = {
+                #expect((bench["p50Ms"].double ?? 999) < 33, "the typical frame gap stays under two 60 Hz frames: \(bench)")
+                #expect(Double(hitches) / Double(frames) < 0.03, "fewer than 3 % of the gaps exceed 50 ms: \(bench)")
+                #expect((bench["maxIntervalMs"].double ?? 0) < 400, "no single hitch over 0.4 s: \(bench)")
+            }
+            // several worktrees run the whole suite at once on one Mac: on a machine busier than half its cores the frame gaps measure the
+            // scheduler, not the grid (54 % hitches at load 20, 0.9 % idle) — then a miss is reported as a known issue, never as a pass
+            var load = [Double](repeating: 0, count: 1)
+            if getloadavg(&load, 1) == 1, load[0] > Double(ProcessInfo.processInfo.activeProcessorCount) / 2 {
+                withKnownIssue("frame timing at load \(load[0]) on \(ProcessInfo.processInfo.activeProcessorCount) cores", isIntermittent: true) { timing() }
+            } else {
+                timing()
+            }
             // never more than 8 requests at once, and not one request per tile EVER shown more than once
             #expect((thumbs["peakInFlight"].int ?? 99) <= 8)
             // 5,000 pictures went past: the thumbnail cache has a cost limit, so the app's memory does not grow with the folder
