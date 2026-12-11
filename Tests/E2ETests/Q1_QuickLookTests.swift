@@ -11,7 +11,7 @@ import Testing
 /// by hand. What the panel would do is tested piecewise: `chainFindsController` walks the responder chain the way the panel does,
 /// and `quicklook.test.hand-over` makes the `end…` / `begin…PreviewPanelControl` calls of a key-window change on the real
 /// controllers. (Space in a real, active window stays a check by hand.)
-@Suite("Q1 · Quick Look with Space", .serialized)
+@Suite("Q1 · Quick Look with Space", .serialized, .needsAwakeDisplay)
 struct Q1_QuickLookTests {
     // MARK: helpers
 

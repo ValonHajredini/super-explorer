@@ -495,7 +495,7 @@ struct S0_1_WalkingSkeletonTests {
             let method = await app.lastScreenshotMethod
             let note = await app.lastScreenshotNote ?? ""
             #expect(
-                method == .compositor || ProcessInfo.processInfo.environment["SE_ALLOW_FLAT_SCREENSHOTS"] == "1",
+                method == .compositor || Display.flatScreenshotsAllowed,
                 "the screenshot was taken with \(String(describing: method)), not by the compositor: no Liquid Glass in it. \(note)")
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
             #expect(size > 20_000, "the screenshot at \(file.path) looks empty (\(size) bytes)")
