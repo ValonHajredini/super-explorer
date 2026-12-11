@@ -33,6 +33,36 @@ struct PreviewPaneTests {
         #expect(PreviewWidth.resolved(saved: 50, windowWidth: 1440) == PreviewWidth.minimum)
     }
 
+    // MARK: a window too narrow for the pane
+
+    @Test func theWindowNeedsRoomForSidebarColumnAndPane() {
+        let needed = PreviewWidth.roomNeeded(sidebar: 180, contentMinimum: 320)
+        #expect(needed == 180 + 320 + PreviewWidth.minimum)
+        #expect(PreviewWidth.roomNeeded(sidebar: 0, contentMinimum: 320) == 320 + PreviewWidth.minimum)  // sidebar hidden: more room
+        // shown: fits up to and including the line; out: comes back only with the hysteresis to spare
+        #expect(PreviewWidth.windowHasRoom(windowWidth: needed, needed: needed, paneIsOut: false))
+        #expect(!PreviewWidth.windowHasRoom(windowWidth: needed - 1, needed: needed, paneIsOut: false))
+        #expect(!PreviewWidth.windowHasRoom(windowWidth: needed, needed: needed, paneIsOut: true))
+        #expect(PreviewWidth.windowHasRoom(windowWidth: needed + PreviewWidth.roomHysteresis, needed: needed, paneIsOut: true))
+    }
+
+    @Test func aDragThatReachesTheLineTakesThePaneAway() {
+        // AppKit holds the window at its content's minimum, so the proposed width stops AT the line: that is already "no room"
+        #expect(PreviewWidth.dragLeavesNoRoom(proposed: 740, current: 800, needed: 740))
+        #expect(PreviewWidth.dragLeavesNoRoom(proposed: 700, current: 800, needed: 740))
+        #expect(!PreviewWidth.dragLeavesNoRoom(proposed: 741, current: 800, needed: 740))
+        // dragging wider, or not moving, never takes it away
+        #expect(!PreviewWidth.dragLeavesNoRoom(proposed: 740, current: 740, needed: 740))
+        #expect(!PreviewWidth.dragLeavesNoRoom(proposed: 900, current: 740, needed: 740))
+    }
+
+    @Test func noRoomHidesThePaneWithoutChangingTheUsersWish() {
+        #expect(!PreviewPaneRules.isShown(userWants: true, viewHidesPreview: false, overridden: false, windowHasRoom: false))
+        #expect(PreviewPaneRules.isShown(userWants: true, viewHidesPreview: false, overridden: false, windowHasRoom: true))
+        #expect(PreviewPaneRules.isShown(userWants: true, viewHidesPreview: false, overridden: false))
+        #expect(!PreviewPaneRules.isShown(userWants: false, viewHidesPreview: false, overridden: false, windowHasRoom: true))
+    }
+
     // MARK: settings
 
     @Test func settingsRoundTripAndTolerateMissingKeys() throws {

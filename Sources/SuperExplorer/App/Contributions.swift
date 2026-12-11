@@ -226,6 +226,13 @@ struct InspectorContribution: Contribution {
 @MainActor
 protocol InspectorHosting: AnyObject {
     func attached(to item: NSSplitViewItem, in split: NSSplitViewController)
+    /// The user is dragging the window's edge: it would be `width` wide (now `current`). Before AppKit holds the window at the least
+    /// its content allows, an inspector that does not fit can step aside.
+    func windowWillResize(toWidth width: CGFloat, from current: CGFloat)
+}
+
+extension InspectorHosting {
+    func windowWillResize(toWidth width: CGFloat, from current: CGFloat) {}
 }
 
 // MARK: preview, context menu, overlays

@@ -74,6 +74,15 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     override func viewDidLayout() {
         super.viewDidLayout()
         if appliedShown == true, !widthApplied, view.window != nil { applyWidth() }
+        // a window resize distributes the change over the panes after our last word: say it once more when the layout is done
+        if appliedShown == true, widthApplied, !applyingWidth, !userIsDraggingDivider, abs(wantedWidth() - view.frame.width) > 0.5 {
+            Task { @MainActor [weak self] in self?.windowResized() }
+        }
+    }
+
+    private var userIsDraggingDivider: Bool {
+        guard let type = NSApp.currentEvent?.type else { return false }
+        return [.leftMouseDragged, .leftMouseDown].contains(type) && view.window?.inLiveResize == false
     }
 
     // MARK: following the selection
@@ -100,11 +109,8 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         counter.watch(target.entry.flatMap { $0.isDirectory ? $0.url : nil }, showHidden: pane.showHidden)
         updateContent(for: target)
 
-        // does the active pane's view preview the selection itself?
-        let overridden = context.registry.paneOverrides.items.contains { $0.when(pane) }
-        let hides = context.registry.view(for: pane.viewMode)?.hidesPreviewPane ?? false
-        let shown = PreviewPaneRules.isShown(userWants: state.userWants, viewHidesPreview: hides, overridden: overridden)
-        applyVisibility(shown)
+        // the user's wish, unless the active pane's view previews the selection itself or the window has no room
+        applyVisibility(currentShown())
         windowResized()  // reads the number of panes: a tab that grows to four panes gets the compact default
     }
 
@@ -165,7 +171,38 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         let pane = context.model.activePane
         let overridden = context.registry.paneOverrides.items.contains { $0.when(pane) }
         let hides = context.registry.view(for: pane.viewMode)?.hidesPreviewPane ?? false
-        return PreviewPaneRules.isShown(userWants: state.userWants, viewHidesPreview: hides, overridden: overridden)
+        return PreviewPaneRules.isShown(
+            userWants: state.userWants, viewHidesPreview: hides, overridden: overridden, windowHasRoom: !noRoom)
+    }
+
+    // MARK: a window too narrow for the pane
+
+    /// The window is too narrow for sidebar + one list column + the pane: the pane is out until there is room (not the user's act).
+    private var noRoom = false
+
+    private var roomNeeded: Double {
+        let sidebarCollapsed = split?.splitViewItems.first?.isCollapsed ?? false
+        return PreviewWidth.roomNeeded(sidebar: sidebarCollapsed ? 0 : Double(Metrics.sidebarMinWidth), contentMinimum: Double(Metrics.contentMinWidth))
+    }
+
+    /// Re-read the room: the window's width as it is now.
+    private func checkRoom() {
+        guard view.window != nil else { return }
+        let has = PreviewWidth.windowHasRoom(windowWidth: windowWidth, needed: roomNeeded, paneIsOut: noRoom)
+        guard has == noRoom else { return }  // unchanged
+        noRoom = !has
+        applyVisibility(currentShown(), animated: false)
+    }
+
+    func windowWillResize(toWidth width: CGFloat, from current: CGFloat) {
+        let needed = roomNeeded
+        if !noRoom, PreviewWidth.dragLeavesNoRoom(proposed: Double(width), current: Double(current), needed: needed) {
+            noRoom = true
+            applyVisibility(currentShown(), animated: false)
+        } else if noRoom, PreviewWidth.windowHasRoom(windowWidth: Double(width), needed: needed, paneIsOut: true) {
+            noRoom = false
+            applyVisibility(currentShown(), animated: false)
+        }
     }
 
     /// Show or hide the inspector to match the rules (the user's wish and the active view). Not the user's act: it never
@@ -201,6 +238,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
             guard let self, generation == releaseGeneration, let item else { return }
             item.minimumThickness = CGFloat(PreviewWidth.minimum)
             item.maximumThickness = CGFloat(PreviewWidth.maximum)
+            windowResized()  // a window resize while the limits were pinned could not move the pane: now it can
         }
     }
 
@@ -218,6 +256,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
 
     private func dividersMoved() {
         if userCollapsedOrExpanded() { return }
+        checkRoom()
         subviewsResized()
         windowResized()
     }
@@ -286,7 +325,9 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         let width = view.frame.width
         guard abs(width - lastWidth) > 0.5 else { return }
         lastWidth = width
-        guard let type = NSApp.currentEvent?.type, [.leftMouseDragged, .leftMouseUp, .leftMouseDown].contains(type) else { return }
+        // the event being handled right now must be the user's pointer on the divider (a stale mouse-up from an earlier click is not:
+        // the window being resized by something else must not be taken for a chosen width)
+        guard let type = NSApp.currentEvent?.type, [.leftMouseDragged, .leftMouseDown].contains(type) else { return }
         draggedWidth = Double(PreviewWidth.clamp(Double(width)))
         persistSoon()
     }

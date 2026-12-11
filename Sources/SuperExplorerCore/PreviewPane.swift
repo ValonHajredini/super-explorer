@@ -39,6 +39,24 @@ public enum PreviewWidth {
     /// A window narrower than this (points) gets the compact default.
     public static let narrowWindow: Double = 1100
 
+    /// How much window the pane needs: the sidebar (at its narrowest), one column of the list and the pane at its narrowest.
+    public static func roomNeeded(sidebar: Double, contentMinimum: Double) -> Double { sidebar + contentMinimum + minimum }
+    /// How much more than `roomNeeded` a window needs before a pane that stepped aside comes back (so it does not flicker
+    /// while a window edge is dragged across the line).
+    public static let roomHysteresis: Double = 24
+
+    /// Does a window this wide have room for the pane? A pane that cannot fit steps aside (as it does for the column view) instead
+    /// of keeping the window from being made narrow: AppKit would hold the window at the pane's minimum.
+    public static func windowHasRoom(windowWidth: Double, needed: Double, paneIsOut: Bool) -> Bool {
+        paneIsOut ? windowWidth >= needed + roomHysteresis : windowWidth >= needed
+    }
+
+    /// The window is being dragged narrower and would leave the pane no room: AppKit holds a window at the smallest size its
+    /// content allows, so the pane must already be gone when the drag reaches it (the proposed width never goes below `needed`).
+    public static func dragLeavesNoRoom(proposed: Double, current: Double, needed: Double) -> Bool {
+        proposed < current && proposed <= needed
+    }
+
     /// The width when the user has not chosen one.
     public static func defaultWidth(windowWidth: Double, paneCount: Int = 1) -> Double {
         windowWidth < narrowWindow || paneCount >= 4 ? compact : standard
@@ -60,8 +78,9 @@ public enum PreviewWidth {
 public enum PreviewPaneRules {
     /// The user's wish, unless the active pane shows a view that previews the selection itself (the column view) — and that
     /// is not covered by an override (search results), which is a list again. ⇧⌘P is remembered for the other views.
-    public static func isShown(userWants: Bool, viewHidesPreview: Bool, overridden: Bool) -> Bool {
-        userWants && (overridden || !viewHidesPreview)
+    /// `windowHasRoom` is false in a window too narrow for sidebar + a column + the pane: it steps aside until there is room.
+    public static func isShown(userWants: Bool, viewHidesPreview: Bool, overridden: Bool, windowHasRoom: Bool = true) -> Bool {
+        userWants && windowHasRoom && (overridden || !viewHidesPreview)
     }
 }
 

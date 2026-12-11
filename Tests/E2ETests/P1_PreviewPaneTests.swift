@@ -77,6 +77,7 @@ struct P1_PreviewPaneTests {
 
     /// The one width of the pane in a window of the e2e's default size (`PreviewWidth.standard`).
     static let standardWidth = 300.0
+    static let compactWidth = 260.0
 
     /// Wait for the pane to say it shows `title`.
     static func waitForTitle(_ app: SuperExplorerApp, _ title: String) async throws {
@@ -534,6 +535,41 @@ struct P1_PreviewPaneTests {
             }
             p = Self.preview(try await app.state())
             #expect(p.userWants && p.shown)
+        }
+    }
+
+    // MARK: a window too narrow
+
+    @Test("a window too narrow for sidebar + a column + the pane can still be made narrow: the pane steps aside and comes back")
+    func narrowWindow() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.click(identifier: Self.entry(fx, "notes.txt"))
+            try await Self.waitForTitle(app, "notes.txt")
+            let window = try #require(try await app.state().focusedWindow)
+            func resize(_ width: Double) async throws -> CGRect {
+                try await app.setFrame(CGRect(x: window.x, y: window.y, width: width, height: window.height))
+            }
+            // the roomy default is 300; a window under 1100 gets the compact 260
+            _ = try await resize(1000)
+            try await app.waitUntil("compact width") { Self.preview($0).shown && abs(Self.preview($0).width - Self.compactWidth) < 0.5 }
+
+            // too narrow: the window keeps the size it was given (the pane does not hold it open) and the pane is away
+            _ = try await resize(680)
+            try await app.waitUntil("the pane stepped aside") { !Self.preview($0).shown }
+            try await app.waitUntil("the window is 680 wide") { ($0.focusedWindow?.width ?? 0) == 680 }
+            var p = Self.preview(try await app.state())
+            #expect(p.userWants, "stepping aside is not the user's choice: ⇧⌘P still says shown")
+            #expect(try await app.menu(["View", "Hide Preview"], perform: false).found, "the menu still offers to hide it")
+
+            // wide enough again: it comes back at the width it had
+            _ = try await resize(1000)
+            try await app.waitUntil("back, compact") { Self.preview($0).shown && abs(Self.preview($0).width - Self.compactWidth) < 0.5 }
+            p = Self.preview(try await app.state())
+            #expect(p.userWants)
+            _ = try await resize(1400)
+            try await app.waitUntil("roomy again: 300") { abs(Self.preview($0).width - Self.standardWidth) < 0.5 }
         }
     }
 

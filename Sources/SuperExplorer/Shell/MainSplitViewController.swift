@@ -53,6 +53,11 @@ final class MainSplitViewController: NSSplitViewController {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The window's edge is being dragged (`BrowserWindowController.windowWillResize`): inspectors may step aside first.
+    func windowWillResize(toWidth width: CGFloat, from current: CGFloat) {
+        for item in splitViewItems { (item.viewController as? InspectorHosting)?.windowWillResize(toWidth: width, from: current) }
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         if !didSetInitialWidth, splitView.bounds.width > 0 {

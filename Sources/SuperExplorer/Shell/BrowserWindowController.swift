@@ -134,6 +134,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidMove(_ notification: Notification) { SessionRecorder.shared.scheduleSave() }
     func windowDidResize(_ notification: Notification) { SessionRecorder.shared.scheduleSave() }
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        (sender.contentViewController as? MainSplitViewController)?.windowWillResize(toWidth: frameSize.width, from: sender.frame.width)
+        return frameSize
+    }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
         isChangingFullScreen = true
