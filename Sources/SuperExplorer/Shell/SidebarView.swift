@@ -1,10 +1,15 @@
+import AppKit
 import SuperExplorerCore
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The sidebar: one native `List(.sidebar)` whose sections come from the `sidebarSections` contributions. Rows that
-/// carry a `url` navigate the active pane and are highlighted while the pane is exactly there.
+/// The sidebar: one native `List(.sidebar)` whose sections come from the `sidebarSections` contributions — the system's
+/// source list: collapsible headers ("Hide" / "Show" on hover), icons that follow System Settings' sidebar icon size,
+/// native reordering and insertion lines. Rows that carry a `url` navigate the active pane and are highlighted while the
+/// pane is exactly there.
 struct SidebarView: View {
     let context: WindowContext
+    private let state = SidebarState.shared
 
     var body: some View {
         let model = context.model
@@ -34,20 +39,7 @@ struct SidebarView: View {
                 })
         ) {
             ForEach(resolved, id: \.0.id) { section, items in
-                switch section.content {
-                case .items:
-                    Section {
-                        ForEach(items) { item in row(item, current: item.id == selected).tag(item.id) }
-                    } header: {
-                        if let title = section.title { Text(title) }
-                    }
-                case .view(let make):
-                    Section {
-                        make(context)
-                    } header: {
-                        if let title = section.title { Text(title) }
-                    }
-                }
+                sectionView(section, items: items, selected: selected)
             }
         }
         .listStyle(.sidebar)
@@ -61,17 +53,83 @@ struct SidebarView: View {
         }
     }
 
+    private enum Entry: Identifiable {
+        case item(SidebarItem)
+        case hint(String, String)
+        var id: String {
+            switch self {
+            case .item(let item): return item.id
+            case .hint(let sectionID, _): return "\(sectionID).empty"
+            }
+        }
+    }
+
+    // MARK: sections
+
+    @ViewBuilder
+    private func sectionView(_ section: SidebarSectionContribution, items: [SidebarItem], selected: String?) -> some View {
+        if let title = section.title {
+            Section(isExpanded: state.binding(for: section.id)) {
+                sectionBody(section, items: items, selected: selected)
+            } header: {
+                Text(title).accessibilityIdentifier("sidebar.header:\(section.id)")
+            }
+        } else {
+            Section { sectionBody(section, items: items, selected: selected) }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionBody(_ section: SidebarSectionContribution, items: [SidebarItem], selected: String?) -> some View {
+        switch section.content {
+        case .items:
+            // An empty section keeps ONE row — its hint — so there is still a place between rows to drop folders into
+            // (a `ForEach` with nothing in it has no insertion point).
+            let entries: [Entry] = items.isEmpty ? (section.emptyHint.map { [.hint(section.id, $0)] } ?? []) : items.map { .item($0) }
+            ForEach(entries) { entry in
+                switch entry {
+                case .item(let item): row(item, current: item.id == selected).tag(item.id)
+                case .hint(let sectionID, let text):
+                    Text(text)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .moveDisabled(true)
+                        .selectionDisabled()
+                        .accessibilityIdentifier("sidebar.empty:\(sectionID)")
+                }
+            }
+            .onMove(perform: section.reorder.map { reorder in { offsets, destination in reorder(offsets, destination) } })
+            .insertingFiles(section.dropURLs.map { drop in { index, urls in drop(urls, index, context) } })
+        case .view(let make):
+            make(context)
+        }
+    }
+
+    // MARK: rows
+
     @ViewBuilder
     private func row(_ item: SidebarItem, current: Bool) -> some View {
-        // a `Label` is a standard source-list row: the system sizes its icon (System Settings ▸ Appearance ▸ Sidebar icon size)
+        // a `Label` is a standard source-list row: the system sizes and tints its icon (System Settings ▸ Appearance ▸ Sidebar icon size)
         Label {
-            HStack {
+            HStack(spacing: 4) {
+                // the name is the row's test handle and what VoiceOver reads; a trailing button stays an element of its own
                 Text(item.title).lineLimit(1)
+                    .accessibilityHint(item.isDimmed ? (item.help ?? "") : "")
+                    .accessibilityIdentifier(item.accessibilityID)
+                    .accessibilityAddTraits(current ? .isSelected : [])
                 if let trailing = item.trailingText {
                     Spacer(minLength: 4)
                     Text(trailing).font(.caption).foregroundStyle(.secondary)
                 }
+                if let accessory = item.accessory {
+                    Spacer(minLength: 4)
+                    SidebarAccessoryButton(accessory: accessory) { accessory.action(context) }
+                        .frame(width: 18, height: 18)
+                }
             }
+            // the whole width of the row answers a right-click and takes a drop, not only the letters
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         } icon: {
             if let symbol = item.symbol {
                 Image(systemName: symbol)
@@ -79,8 +137,104 @@ struct SidebarView: View {
                 Image(nsImage: icon)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(item.accessibilityID)
-        .accessibilityAddTraits(current ? .isSelected : [])
+        .opacity(item.isDimmed ? 0.45 : 1)  // a folder that is gone
+        .help(item.help ?? "")
+        .contextMenu {
+            ForEach(item.menu) { entry in
+                Button(entry.title) { entry.run(context) }
+            }
+        }
+        .dropOnRow(item, context: context)
+    }
+}
+
+// MARK: drops
+
+extension DynamicViewContent {
+    /// Files dropped between the rows (the native insertion line), when the section takes them.
+    @ViewBuilder
+    fileprivate func insertingFiles(_ handler: ((Int, [URL]) -> Void)?) -> some View {
+        if let handler {
+            self.onInsert(of: [UTType.fileURL]) { index, providers in
+                Task { @MainActor in handler(index, await FileURLs.load(from: providers)) }
+            }
+        } else {
+            self
+        }
+    }
+}
+
+extension View {
+    /// A drop ON a row: D1's seam (`SidebarDropSeam`). Rows only take drops while a handler is installed.
+    @ViewBuilder
+    fileprivate func dropOnRow(_ item: SidebarItem, context: WindowContext) -> some View {
+        if let url = item.url, let handler = SidebarDropSeam.shared.handler {
+            self.dropDestination(for: URL.self) { urls, _ in
+                handler(SidebarDropSeam.SidebarDrop(urls: urls.map(\.fileNormalized), folder: url, window: context))
+            }
+        } else {
+            self
+        }
+    }
+}
+
+enum FileURLs {
+    /// The file URLs the item providers of a drop carry, in order.
+    @MainActor
+    static func load(from providers: [NSItemProvider]) async -> [URL] {
+        var urls: [URL] = []
+        for provider in providers {
+            if let url = await load(provider) { urls.append(url) }
+        }
+        return urls
+    }
+
+    private static func load(_ provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                continuation.resume(returning: url.flatMap { $0.isFileURL ? $0.fileNormalized : nil })
+            }
+        }
+    }
+}
+
+/// A row's trailing button (Eject): a stock borderless `NSButton` with an SF Symbol, like the one in Finder's sidebar.
+/// An AppKit button (not a SwiftUI one) so it is a real accessibility element with a label, a frame and an identifier.
+private struct SidebarAccessoryButton: NSViewRepresentable {
+    let accessory: SidebarAccessory
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton()
+        button.cell = AccessoryButtonCell()
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.imageScaling = .scaleProportionallyDown
+        button.contentTintColor = .secondaryLabelColor
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.fire)
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+        button.image = NSImage(systemSymbolName: accessory.symbol, accessibilityDescription: accessory.label)
+        button.toolTip = accessory.label
+        button.setAccessibilityLabel(accessory.label)
+        button.setAccessibilityIdentifier(accessory.identifier)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    /// AppKit exposes a button to accessibility through its CELL; the identifier lives on the button, so hand it over.
+    final class AccessoryButtonCell: NSButtonCell {
+        override func accessibilityIdentifier() -> String { controlView?.accessibilityIdentifier() ?? "" }
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func fire() { action() }
     }
 }

@@ -60,7 +60,7 @@ struct S0_1_WalkingSkeletonTests {
             #expect(els.first { $0.role == "AXRadioButton" && $0.label == "List" }?.value == "1", "List is the selected view")
 
             // sidebar: Favorites with the fixture home as Home, in order
-            let favorites = els.identifiers(withPrefix: "sidebar:")
+            let favorites = Array(els.identifiers(withPrefix: "sidebar:").prefix(5))  // the Favorites section comes first; Locations follows (SB1)
             #expect(
                 favorites == [
                     "sidebar:\(home.path)", "sidebar:\(home.path("Desktop"))", "sidebar:\(home.path("Documents"))",

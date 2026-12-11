@@ -32,10 +32,15 @@ public struct AppEnvironment: Sendable, Equatable {
     /// outside e2e it is `nil` (the general pasteboard, shared with Finder).
     public var pasteboardName: String?
 
+    /// `SE_VOLUMES_DIR` — **only with `SE_E2E=1`**: the Locations section lists this folder's contents as the mounted volumes
+    /// (a symlink to `/` names the boot volume, every other folder is a drive) instead of the real ones, so a test never
+    /// shows the developer's drives. nil otherwise.
+    public var volumesDir: URL?
+
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
         e2eSocketPath: String? = nil, restoresWindows: Bool? = nil, watchStartDelayMilliseconds: Int = 0,
-        trashDirectory: URL? = nil, pasteboardName: String? = nil
+        trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil
     ) {
         self.startPath = startPath
         self.userData = userData
@@ -47,6 +52,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.watchStartDelayMilliseconds = watchStartDelayMilliseconds
         self.trashDirectory = trashDirectory
         self.pasteboardName = pasteboardName
+        self.volumesDir = volumesDir
     }
 
     public init(env: [String: String], realHome: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -73,5 +79,6 @@ public struct AppEnvironment: Sendable, Equatable {
             self.trashDirectory = nil
             self.pasteboardName = nil
         }
+        self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
     }
 }

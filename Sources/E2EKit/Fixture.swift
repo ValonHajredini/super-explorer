@@ -88,7 +88,7 @@ enum Cleanup {
     }
 
     private static func isOurs(_ name: String) -> Bool {
-        ["se-fixture-", "se-home-", "se-ud-", "se-e2e-run-", "se-core-", "se-settings-", "se-norm-"].contains { name.hasPrefix($0) }
+        ["se-fixture-", "se-home-", "se-ud-", "se-vol-", "se-e2e-run-", "se-core-", "se-settings-", "se-norm-"].contains { name.hasPrefix($0) }
     }
 }
 

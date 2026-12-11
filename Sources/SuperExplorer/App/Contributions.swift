@@ -7,6 +7,25 @@ import SwiftUI
 
 // MARK: sidebar
 
+/// A small borderless button at the trailing edge of a sidebar row (Locations' eject button). Rows with one are no
+/// button themselves: the row still navigates, the accessory runs `action`.
+struct SidebarAccessory {
+    /// SF Symbol.
+    var symbol: String
+    /// VoiceOver label and tooltip ("Eject Samsung T7").
+    var label: String
+    /// `sidebar.eject:<path>` — the test API for the button.
+    var identifier: String
+    var action: @MainActor (WindowContext) -> Void
+}
+
+/// One entry of a sidebar row's context menu (Remove from Sidebar, Eject…).
+struct SidebarMenuItem: Identifiable {
+    var id: String
+    var title: String
+    var run: @MainActor (WindowContext) -> Void
+}
+
 /// One row of a sidebar section.
 struct SidebarItem: Identifiable {
     let id: String
@@ -16,16 +35,25 @@ struct SidebarItem: Identifiable {
     /// A bitmap icon, for rows whose picture is not a symbol (a volume, an app). Prefer `symbol`.
     var icon: NSImage?
     /// Clicking navigates the active pane here, and the row is highlighted while the pane is exactly here.
+    /// **This is also the folder a drop on the row means** — see `SidebarDropSeam`.
     var url: URL?
     var trailingText: String?
     /// Runs instead of navigating (a tag, a group…).
     var activate: (@MainActor (WindowContext) -> Void)?
     /// `sidebar:<path>` for a folder row.
     var accessibilityID: String
+    /// Dimmed: the folder is gone (a pin whose folder was deleted, a drive that is not plugged in).
+    var isDimmed: Bool
+    /// Tooltip.
+    var help: String?
+    var accessory: SidebarAccessory?
+    /// The row's right-click menu (empty = none).
+    var menu: [SidebarMenuItem]
 
     init(
         id: String, title: String, symbol: String? = nil, icon: NSImage? = nil, url: URL? = nil, trailingText: String? = nil,
-        accessibilityID: String? = nil, activate: (@MainActor (WindowContext) -> Void)? = nil
+        accessibilityID: String? = nil, activate: (@MainActor (WindowContext) -> Void)? = nil,
+        isDimmed: Bool = false, help: String? = nil, accessory: SidebarAccessory? = nil, menu: [SidebarMenuItem] = []
     ) {
         self.id = id
         self.title = title
@@ -35,6 +63,10 @@ struct SidebarItem: Identifiable {
         self.trailingText = trailingText
         self.activate = activate
         self.accessibilityID = accessibilityID ?? (url.map { "sidebar:\($0.path)" } ?? "sidebar-item:\(id)")
+        self.isDimmed = isDimmed
+        self.help = help
+        self.accessory = accessory
+        self.menu = menu
     }
 }
 
@@ -48,10 +80,19 @@ struct SidebarSectionContribution: Contribution, Identifiable {
     }
     let id: String
     var order: Int
-    /// Section header ("Favorites"); `nil` = no header.
+    /// Section header ("Favorites"); `nil` = no header. A section with a header collapses (Finder's "Hide" / "Show" on
+    /// hover) and remembers it.
     var title: String?
     var placement: Placement = .list
     var content: Content
+    /// The user dragged rows to a new place (`List`'s `onMove`: the rows at these offsets go before the row that is at the
+    /// destination now). nil = the rows cannot be reordered.
+    var reorder: (@MainActor (IndexSet, Int) -> Void)?
+    /// Files or folders were dropped BETWEEN the rows, at this index (0 = above the first row). nil = nothing can be
+    /// dropped between the rows. A drop ON a row is `SidebarDropSeam`'s.
+    var dropURLs: (@MainActor ([URL], Int, WindowContext) -> Void)?
+    /// What an empty section says ("Drag folders here").
+    var emptyHint: String?
 }
 
 // MARK: toolbar
