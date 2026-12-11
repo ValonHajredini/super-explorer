@@ -58,13 +58,8 @@ final class GroupsStore {
             }
         }
         // inside the app a move, a rename or a trash is known the moment it happened (the folder must not flash back into the list
-        // while a bookmark is being resolved); U1's `FollowMoves` takes this over when it lands
-        // (the entry is taken out of the note here, as a Sendable value: the note itself must not cross into the main actor, and
-        // `Notification.journalEntry` / `FileJournal.entryKey` are main-actor isolated — "entry" is that key)
-        center.addObserver(forName: FileJournal.didRecord, object: nil, queue: .main) { note in
-            guard let entry = note.userInfo?["entry"] as? JournalEntry else { return }
-            MainActor.assumeIsolated { GroupsStore.shared.follow(entry) }
-        }
+        // while a bookmark is being resolved): U1's `FollowMoves` calls `followMoves(_:)` / `forget(trashed:)` ("groups", registered
+        // by `FollowMovesFeature`)
         Task { await refresh() }
     }
 
@@ -111,23 +106,16 @@ final class GroupsStore {
 
     // MARK: following moves
 
-    /// What a journal entry means for the groups: a move or rename carries every path under it, a trash lets go.
-    private func follow(_ entry: JournalEntry) {
-        switch entry.op {
-        case .move, .rename:
-            followMoves(entry.items.compactMap { item in item.from.flatMap { from in item.to.map { (from.path, $0.path) } } })
-        case .trash:
-            let gone = entry.items.compactMap { $0.from?.path }
-            if book.forget(trashed: gone) {
-                GroupsWindowState.pruneOpen(keeping: Set(book.groups.map(\.id)))
-                changed()
-            }
-        default: break
+    /// Items went to the Trash (where they were): the groups let go of them. `FollowMoves` (U1) calls it.
+    func forget(trashed urls: [URL]) {
+        if book.forget(trashed: urls.map(\.path)) {
+            GroupsWindowState.pruneOpen(keeping: Set(book.groups.map(\.id)))
+            changed()
         }
     }
 
-    /// Folders went `from` → `to` (a move or rename: everything under them follows; the innermost move wins). `FollowMoves` (U1) calls
-    /// it once it is on main; until then `follow(_:)` does, from the journal.
+    /// Folders went `from` → `to` (a move or rename, an undo's too: everything under them follows; the innermost move wins).
+    /// `FollowMoves` (U1) calls it.
     func followMoves(_ moves: [(from: String, to: String)]) {
         guard !moves.isEmpty else { return }
         if book.rebase({ GroupMoves.rebase($0, moves) }) { changed() }

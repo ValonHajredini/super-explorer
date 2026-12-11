@@ -24,6 +24,15 @@ final class FolderViewStore {
 
     func mode(for folder: URL) -> String? { memory.mode(for: folder) }
 
+    /// A folder that was renamed or moved keeps its view under the new path (`FollowMoves`, U1).
+    func followMoves(_ moves: [PathMove]) {
+        var next = memory
+        next.followMoves(moves)
+        guard next != memory else { return }
+        memory = next
+        try? AppServices.shared.settings.set(FolderViewMemory.namespace, memory)
+    }
+
     func remember(_ mode: String, for folder: URL) {
         guard memory.mode(for: folder) != mode else { return }
         memory.remember(mode, for: folder)

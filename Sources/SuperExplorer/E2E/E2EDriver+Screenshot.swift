@@ -24,7 +24,10 @@ extension E2EDriver {
                 window.displayIfNeeded()
                 await settle(attempt == 1 ? 200 : 1500)
                 switch compositorCapture(of: window, to: path) {
-                case .success(let captured): return captured
+                case .success(var captured):
+                    // a sheet is a window of its own, which the capture of its parent leaves out: draw it in (`E2EDriver+SheetCapture`)
+                    if await compositeSheet(of: window, into: path) { captured["sheet"] = true }
+                    return captured
                 case .failure(let reason): failure = "attempt \(attempt): \(reason)"
                 }
             }

@@ -669,6 +669,49 @@ there**, because the transfers waiting for this one start only after it returns.
   parameter** (below), which lets `click` / `elements` / `screenshot` address the popover (`target: "transfers"`) — register such a window with `E2EAuxiliaryWindows.register(name) { window }`.
 - Not covered by e2e (hand check): a real ⌘Q (the driver's quit is a timer), the ring next to other toolbar items in a very narrow window, a copy to another volume.
 
+### Undo, redo and follow moved folders (U1)
+
+Every `FileJournal` entry becomes an undoable step; every move or rename (by the user, a paste, an undo) makes everything that remembers a path follow.
+Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, `Features/FollowMoves/FollowMoves.swift`) — **a new file operation needs nothing but
+`journal.record`** to be undoable and followed.
+
+- **Core, pure and unit-tested on real files** (`SuperExplorerCore/Undo/`, `FollowMoves/`; `UndoEngineTests`, `FollowMovesTests`): `UndoRecord.capture(entry)` (identity =
+  `FileNode` (device, inode) of every item, plus `FileStamp` — a SHA-256 of the names / sizes / mtimes under a created item, `.DS_Store` and folder mtimes ignored),
+  `UndoEngine.apply(record, .undo | .redo, env:)` (blocking, returns an `UndoOutcome`: what was done, `UndoFailure`s, whether the entry is `isStale`, and the events to journal as replays),
+  `UndoWording` (action names in **Finder's own wording**, read from Finder's string table on this macOS: "Move of “a.txt”" / "Move of 3 Items" / "Copy of …" / "Duplicate of “a.txt”" (the item the user acted on, not the copy) / "Rename" / "New Folder" — a move to the Trash is a "Move of …" there, so it is here; and the refusal sentences), `TrashLocator` (the Trash folders).
+  The rules ported from Hap: items are found **by inode**, never by name; **never overwrites** (a taken name refuses — `renamex_np(RENAME_EXCL)` plus a pre-check); undoing a
+  copy / duplicate / new item moves it to the Trash only while its **stamp** still matches (a duplicated folder the user worked in is refused: "has changed since, so it was left alone");
+  a trashed item is put back from the exact `trashedURL` the journal recorded (`lstat` + inode check), else by an inode scan of the Trash folders, else (the system Trash is closed
+  to the app without Full Disk Access) by the item's name, else **Finder** (`FinderMover`: `osascript -l JavaScript`, paths as `argv`, the one-time "wants to control Finder" prompt,
+  never under `SE_TRASH_DIR`) after which the item must be the same inode; an item that is gone / replaced / changed is **stale**. Across disks an undo is copy → verify → remove (any doubt keeps the original and takes the copy away again; the hidden working folder is in the `StagingLedger` like a paste's, so a crash mid-copy leaves nothing).
+- **App** (`Features/Undo/`): `FileUndo.shared` owns the app's ONE `UndoManager` (50 levels, memory only, `groupsByEvent = false`, one explicit group per entry so the Edit menu says
+  "Undo Move of 3 Items"). The manager does not retain its target: the registered closure holds the step. The handler registers the inverse at once (that is what makes Redo appear)
+  and runs the engine in a detached task; Undo / Redo are dimmed while a step runs. A **stale** result drops the entry from both stacks (`removeAllActions(withTarget:)`); a
+  refusal that may pass later (taken name, folder missing, Trash closed) puts the entry back where it was by "flipping" it (the registered inverse runs once without work), so the
+  history is unchanged and the user is told in an `NSAlert` sheet ("Couldn’t undo the rename." + the reason; with no window open, an app-modal alert). An undo / redo is journaled with `isReplay: true` — followers see it, undo ignores it.
+  What an undo put back is selected in the active pane (as Finder does).
+- **Edit ▸ Undo / Redo are the standard Edit lines (`undo:` / `redo:`)**, answered by `BrowserWindow` — the `NSWindow` subclass every browser window is made from (`Features/Undo/BrowserWindow+Undo.swift`; one line in `BrowserWindowController.init`): the file history, unless a text
+  field / text view that takes typing has the keyboard, then that text's own manager ("Undo Typing"), as in Finder (a read-only text leaves ⌘Z to the files). `BrowserWindow`
+  is declared there and **overrides `validateMenuItem` there** — a class has one such override, so a later story that validates a window-level action adds its case to it. NSWindow's built-in `undo:` cannot be pointed at a shared manager (it caches the manager
+  it makes when a content view asks before the delegate is set, and its validation ignores an `undoManager` override), so do not try `windowWillReturnUndoManager` again. With **no window open** (the last one closed, the app stays) the app delegate — the end of the responder chain — answers the same two actions
+  (`Features/Undo/AppDelegate+Undo.swift`), so the history outlives its windows as Finder's does. Commands `edit.undo` / `edit.redo` exist for the palette (`runWithoutWindow` too).
+- **Follow moves — the seam.** `FollowMoves.shared.register("<id>", onMoves: { moves in … })` (a `[PathMove]`, `from` → `to`, for `.move` / `.rename` including the ones an undo
+  does) and `register("<id>", onTrashed: { urls in … })` (the folders that went to the Trash). Rebase with `PathRebase.rebase(url, moves)` (innermost move wins, never chains) —
+  Core, unit-tested: a path is moved only when it IS the moved folder or lies inside it by whole components (`/a/b` never moves `/a/bc`), and a change of case only
+  (`proj` → `Proj`) is a rename like any other. A new store that keeps paths adds ONE `FollowMoves.shared.register(…)` call in **its own** feature's `register(in:)`
+  (handlers run on the main thread, in registration order, right after the operation landed — the order between stores does not matter) — no edit to anybody
+  else's file; `FollowMovesFeature` registers the two that predate the seam. Wired today: **panes** (every window: path, history, selection,
+  anchor — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent and a search it had open there ends; a
+  searched folder that is renamed keeps its search), the **per-folder view memory** (V1, `FolderViewStore.followMoves`) and the **per-folder sort and columns** (L1,
+  `ListSettingsStore.followMoves` → `ListViewSettings.followMoves`, Core), **folder groups** (G1, `GroupsStore.followMoves` / `forget(trashed:)`) and the **launcher sets** (LB1,
+  `LauncherStore.followMoves`). Favorites find their folder by bookmark (SB1) and need nothing. **Still to subscribe when it lands:** the Drop Stack.
+- **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `recorded` / `captured` = operations registered / with their identities and stamps taken — the capture runs off the main thread right after the operation, so a test that changes an item behind the app's back waits for `captured`, never sleeps —, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
+  `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
+- Not covered yet: compress / extract (no journal op exists — the story that adds them (I2, …) adds `case compress` / `case extract` to `JournalOp`; the compiler then points at
+  the switches in `UndoWording`, `UndoRecord` and `UndoEngine`: both are *creating* ops like a duplicate — record `[JournalItem(from: source, to: archive / extracted folder)]`, undo
+  sends the new item to the Trash while its stamp holds, as Hap does), batch rename (none in the app; record ONE `.rename` entry with every item, so one ⌘Z undoes it all), and the
+  real-Trash put-back through Finder, which only a human can check (Automation prompt).
+
 ### Settings, tokens, metrics
 
 - **Settings:** `SettingsStore` (Core) = one JSON file per namespace, `<SE_USER_DATA>/settings/<ns>.json`:
@@ -692,7 +735,7 @@ there**, because the transfers waiting for this one start only after it returns.
 
 ### Window shell
 
-`BrowserWindowController` owns a `BrowserWindow` (an `NSWindow` subclass: unified title bar + toolbar, `.fullSizeContentView`; title and
+`BrowserWindowController` owns a `BrowserWindow` (an `NSWindow` subclass, declared with its Edit ▸ Undo / Redo in `Features/Undo/BrowserWindow+Undo.swift`: unified title bar + toolbar, `.fullSizeContentView`; title and
 `representedURL` follow the active folder) whose content is `MainSplitViewController`: the system **sidebar** split item (SwiftUI
 `List(.sidebar)` in an `NSHostingController`), the **content** item (`ContentViewController`: `PaneAreaViewController` →
 `PaneViewController` per pane (view from `views` / `paneOverrides`, `paneTops` above it) + the `overlays` host) running under the sidebar
@@ -1091,7 +1134,7 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   that remembers the selection — N1's `rememberLeaving` — never stores hits from deeper down), and `sessionSnapshot` saves a searching pane's folder, never the
   search, with the same folder-only selection. **N1** (`go(to:)` replaces `goBack` / `goForward`): `goBack` must still close an open search first and stay put,
   and `go(to:)` must end it (`search = nil`, folder-only selection) before it moves. **U1** (`PaneState.followMoves`): a renamed / moved searched folder keeps
-  the search (`SearchStore` follows `pane.path`); a pane that lands on the parent of its trashed folder should end it (`search = nil`).
+  the search (`SearchStore` follows `pane.path`); a pane that lands on the parent of its trashed folder ends it (`search = nil`, `PaneState.followTrashed`).
 - **The walk** (`SearchEngine.run(SearchRequest) -> AsyncStream<SearchEvent>`, Core, `nonisolated`): `readdir` + `d_type` (no `stat` per file), level by level with
   6 workers, batches of ≤ 64 hits / 50 ms, cap `defaultMaxResults` = 5,000 (`summary.truncated`), packages are files (never entered), symlinks never followed,
   hidden items only when the pane shows hidden files (or the text starts with "."), `skipNames` (node_modules, .git, build, dist, .next, Pods, DerivedData) while
@@ -1158,9 +1201,8 @@ Packages and files in the selection are left out (the title counts the folders).
   nothing is watched without a group and a busy folder never makes every group of the app be looked up), for all of them when the app comes forward, a disk is
   mounted / unmounted, and after every change. Panes filter again (`PaneEntries.filtersDidChange`) only when what is hidden where changed
   (`GroupBook.hidingSignature`) — a new name, colour or bookmark leaves a 100,000-file list alone.
-  Moves, renames and trashes made INSIDE the app arrive through `FileJournal.didRecord` and are folded in at once (`followMoves`, `forget`), so the folder never flashes back
-  into the list. **U1:** replace that listener with `FollowMoves.shared.register("groups") { moves in GroupsStore.shared.followMoves(moves.map { ($0.from.path, $0.to.path) }) }`
-  (`followMoves` is the seam; `GroupMoves.rebase` can then be `PathRebase`).
+  Moves, renames and trashes made INSIDE the app (an undo's too) arrive through U1's `FollowMoves` ("groups", registered in `FollowMovesFeature`) and are folded in at once
+  (`GroupsStore.followMoves`, `forget(trashed:)`), so the folder never flashes back into the list.
 - **Seams used** (`GroupsFeature.register`): `paneTops` (`GroupsStripView`: a container that hides itself — no height — with no group, while a search shows its results
   (`GroupsActions.showsGroups`) or in a pane that lists no folder; it starts under the toolbar through its `safeAreaLayoutGuide`, the way the scope bar does), `entryFilters`
   (`groups.hide-held`), `sidebarSections` (`groups`, order 20, `hidesWhenEmpty`; a row = the group's colour dot, `activate` = go to the group's folder with the group open,
@@ -1276,6 +1318,8 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   `sidebarSpring`, `surface` (what the active pane's view shows: the highlighted row / tile, the blink, the frame), `pathControl`.
 - **Not in the app yet:** ⌘Z for a drag (U1). A drop is a transfer (TR1): progress ring, Cancel, turns.
 
+- **⌘Z undoes a drop** like any move or copy (the drop is journaled; U1, `U1_UndoTests.dropIsUndoable`). **Not in the app yet:** the transfer card (TR1) — until then a big drop blocks only its own background task, not the UI.
+
 ### The "Open here" launcher bar (LB1: `Features/Launcher`, rules in `SuperExplorerCore/Launcher*.swift`)
 
 A bar of app buttons above every file list ("Open here  [Terminal ⌥1] [Xcode ⌥2] … [+ Add app]  Set on **Projects** · used by all subfolders"): a
@@ -1306,9 +1350,8 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   shell; it deletes itself, and leftovers older than a day are swept at launch. Terminal opens it with `NSWorkspace.open([script], withApplicationAt:)` —
   no Apple Events (no Automation prompt), no shell between the app and Terminal.
   `LauncherCommand` (Core) builds it; its unit test runs it in a real `/bin/zsh` against hostile folder names. Nothing is ever built with `sh -c "… \(path)"`.
-- **Follows moves**: a rename / move of a folder that holds a set (or an ancestor of one) moves the keys (`LauncherFollow.rebase`). **U1 is not on main**,
-  so `LauncherStore` watches `FileJournal.didRecord` for `.move` / `.rename` itself; when `FollowMoves.register` exists, replace that one subscription by
-  `FollowMoves.shared.register("launcher")` calling `LauncherFollow.rebased` (rebasing is idempotent, nothing else changes).
+- **Follows moves**: a rename / move of a folder that holds a set (or an ancestor of one) moves the keys (`LauncherFollow.rebase`), an undo's too: U1's
+  `FollowMoves` calls `LauncherStore.followMoves` ("launcher", registered in `FollowMovesFeature`).
 - **P1 seam (the preview pane's "Apps for this folder" card)**: `Launcher.describe(folder:) -> LauncherStore.Description` (`folder`, `source` = the folder the set
   lives on, `isDefault`, `isInherited`, `apps` = `[Item { title, appPath, isCommand }]`, `originText`, `originName`) and the command `launcher.setup` (opens the
   sheet for the active pane's folder; `LauncherSetupSheet.present(folder:in:)` for another folder). P1 owns the card's text and layout.
