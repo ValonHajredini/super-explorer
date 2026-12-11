@@ -130,6 +130,33 @@ struct ToolbarItemContribution: Contribution {
     var refresh: (@MainActor (NSToolbarItem, WindowContext) -> Void)?
 }
 
+// MARK: pane gestures (swipe between pages)
+
+/// A trackpad gesture a pane's view did not use itself reaches the pane (`PaneViewController`), which offers it to these in
+/// order until one takes it. The swipe-between-pages gesture is the one so far (Navigation).
+struct PaneGestureContribution: Contribution {
+    let id: String
+    var order: Int = 100
+    /// Does this want the scroll gestures on `axis` a scroll view could not use (it is already at the edge, or cannot scroll
+    /// that way)? AppKit forwards them up the responder chain only when something above says yes.
+    var wantsScrollEvents: @MainActor (NSEvent.GestureAxis) -> Bool = { _ in false }
+    /// A scroll event nobody below took. Return whether it was taken.
+    var scrollWheel: (@MainActor (PaneContext, NSEvent) -> Bool)?
+    /// A `swipe(with:)` event (the three-finger swipe, when macOS is set to swipe between pages with three fingers).
+    var swipe: (@MainActor (PaneContext, NSEvent) -> Bool)?
+}
+
+// MARK: bottom bars (the path bar)
+
+/// A bar at the very bottom of the window, UNDER the status bar (Finder's path bar): a bottom accessory of the content area, so
+/// the system draws its glass / scroll-edge effect and insets the list above it. The controller manages its own visibility with
+/// `isHidden`: a hidden bar takes no room.
+struct BottomBarContribution: Contribution {
+    let id: String
+    var order: Int
+    var make: @MainActor (WindowContext) -> NSSplitViewItemAccessoryViewController
+}
+
 // MARK: status bar
 
 struct StatusItemContribution: Contribution, Identifiable {
@@ -218,6 +245,18 @@ struct OverlayContribution: Contribution {
     let id: String
     var order: Int = 100
     var make: @MainActor (WindowContext) -> NSViewController
+}
+
+// MARK: folder actions
+
+/// An action on a folder that is not the pane's folder or its selection: a path-bar crumb, later a sidebar row. Its menu
+/// line shows wherever a folder's menu is built (`FolderMenuBuilder`). N2 adds "Open in New Tab" / "Open in New Window" here.
+struct FolderActionContribution: Contribution {
+    let id: String
+    var order: Int
+    var title: @MainActor (URL) -> String
+    var when: (@MainActor (URL, WindowContext) -> Bool)?
+    var run: @MainActor (URL, WindowContext) -> Void
 }
 
 // MARK: test driver

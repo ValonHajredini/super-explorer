@@ -87,6 +87,8 @@ final class E2EDriver {
         case "key": return try await key(p)
         case "type": return try await type(p)
         case "menu": return try menu(p)
+        case "toolbarMenu": return try toolbarMenu(p)
+        case "contextMenu": return try contextMenu(p)
         case "command": return try command(p)
         case "screenshot": return try await screenshot(p)
         case "setFrame": return try setFrame(p)

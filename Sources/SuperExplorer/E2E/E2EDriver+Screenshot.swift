@@ -92,6 +92,18 @@ extension E2EDriver {
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             frameView.displayIgnoringOpacity(bounds, in: context)
         }
+        // an attached sheet is a window of its own: draw it on top, where it sits (macOS 26 centres a sheet in its window)
+        if let sheet = window.attachedSheet, let sheetView = sheet.contentView?.superview {
+            sheet.displayIfNeeded()
+            let at = NSPoint(x: sheet.frame.minX - window.frame.minX, y: sheet.frame.minY - window.frame.minY)
+            context.cgContext.saveGState()
+            context.cgContext.translateBy(x: at.x, y: at.y)  // points: the context is already scaled
+            let sheetContext = NSGraphicsContext(cgContext: context.cgContext, flipped: false)
+            sheet.effectiveAppearance.performAsCurrentDrawingAppearance {
+                sheetView.displayIgnoringOpacity(sheetView.bounds, in: sheetContext)
+            }
+            context.cgContext.restoreGState()
+        }
         guard let png = rep.representation(using: .png, properties: [:]) else { throw DriverError("cannot encode PNG") }
         let url = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

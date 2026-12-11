@@ -45,7 +45,21 @@ extension E2EDriver {
         walker.walk(frameView, depth: 0)
         walker.appendBrowserRows(in: frameView)
         walker.nameToolbarButtons()
-        return walker.elements
+        var elements = walker.elements
+        // a sheet is a window of its own: its elements follow, with their frames moved into THIS window's coordinates
+        // (the same space `click {x, y}` uses; `route` sends the click on to the sheet)
+        if let sheet = window.attachedSheet, let sheetFrameView = sheet.contentView?.superview {
+            var inner = AccessibilityWalker(window: sheet)
+            inner.verbose = verbose
+            inner.walk(sheetFrameView, depth: 1)
+            let dx = sheet.frame.minX - window.frame.minX
+            let dy = window.frame.maxY - sheet.frame.maxY
+            for var element in inner.elements {
+                element.frame = element.frame.offsetBy(dx: dx, dy: dy)
+                elements.append(element)
+            }
+        }
+        return elements
     }
 }
 

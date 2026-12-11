@@ -28,6 +28,10 @@ final class PaneViewController: NSViewController {
             let v = top.make(context)
             stack.addArrangedSubview(v)
         }
+        // Back / Forward bring a folder back at the place it was left: the view is asked as the pane leaves it (N1)
+        context.model.scrollSavers[context.paneID] = { [weak self] in
+            (self?.contentController as? ScrollStateful)?.saveScrollState()
+        }
         loop = ObservationLoop { [weak self] in self?.showContent() }
     }
 
@@ -65,11 +69,38 @@ final class PaneViewController: NSViewController {
         (contentController as? RenameableContent)?.beginRename(url)
     }
 
+    // MARK: gestures the pane's view did not use (N1: swipe between pages)
+
+    private var gestures: [PaneGestureContribution] { context.window.registry.paneGestures.items }
+
+    /// AppKit forwards the horizontal scroll gestures a scroll view cannot use up the responder chain only if a responder says it
+    /// wants them; this pane does when a `paneGestures` contribution does.
+    override func wantsScrollEventsForSwipeTracking(on axis: NSEvent.GestureAxis) -> Bool {
+        gestures.contains { $0.wantsScrollEvents(axis) }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if gestures.contains(where: { $0.scrollWheel?(context, event) == true }) { return }
+        super.scrollWheel(with: event)
+    }
+
+    override func swipe(with event: NSEvent) {
+        if gestures.contains(where: { $0.swipe?(context, event) == true }) { return }
+        super.swipe(with: event)
+    }
+
     /// Give the keyboard to the pane's content (the list), so arrows and Return work without a click.
     func focusContent() {
         guard let window = view.window else { return }
         if let focusable = (contentController as? FocusableContent)?.focusTarget { window.makeFirstResponder(focusable) }
     }
+}
+
+/// A pane view that can say where it is scrolled (N1): `PaneViewController` asks it as the pane leaves a folder, the model
+/// keeps the answer with that history entry (`PaneState.rememberedScroll`), and the view reads it back when Back / Forward
+/// bring the folder again (see `ScrollRestoration`). Only a view that scrolls implements it.
+protocol ScrollStateful: AnyObject {
+    func saveScrollState() -> ScrollState?
 }
 
 /// A pane view that can take the keyboard (the list's table).
