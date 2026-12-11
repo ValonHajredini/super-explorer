@@ -1,0 +1,360 @@
+import AppKit
+import Observation
+import SuperExplorerCore
+import SwiftUI
+
+/// The preview pane: an inspector split item at the right edge of the window. It follows the active pane's selection (one
+/// item → the best `previewRenderers` match or the info card; several → "3 items"; none → the pane's own folder), keeps ONE width
+/// whatever is selected (Hap's Q2.2: the list never moves under the pointer between the two clicks of a double-click), and
+/// remembers its width and whether it is shown in the `preview` settings namespace.
+final class PreviewPaneViewController: NSViewController, InspectorHosting {
+    let context: WindowContext
+    let state: PreviewPaneState
+    private let hosting: NSHostingController<PreviewPaneView>
+    private var loop: ObservationLoop?
+    private var counter: FolderItemCounter!
+    private weak var item: NSSplitViewItem?
+    private weak var split: NSSplitViewController?
+    private var statGeneration = 0
+    private var rendererKey: String?
+    private var folderEntry: FileEntry?
+    private var observers: [NSObjectProtocol] = []
+
+    // width
+    /// The width the user chose and settings remember.
+    private var savedWidth: Double?
+    /// A width the user is dragging to right now; it becomes `savedWidth` once the drag has rested (a drag that ends by
+    /// shutting the pane is not a width to come back to).
+    private var draggedWidth: Double?
+    private var appliedShown: Bool?
+    private var applyingWidth = false
+    private var lastWidth: CGFloat = 0
+    private var saveTask: Task<Void, Never>?
+
+    init(context: WindowContext) {
+        self.context = context
+        let settings = AppServices.shared.settings.get(PreviewSettings.namespace, fallback: PreviewSettings())
+        state = PreviewPaneState(userWants: settings.visible)
+        savedWidth = settings.width
+        hosting = NSHostingController(rootView: PreviewPaneView(state: state, context: context))
+        hosting.sizingOptions = []
+        super.init(nibName: nil, bundle: nil)
+        counter = FolderItemCounter { [weak self] count in self?.state.itemCount = count }
+        PreviewPanes.register(self, for: context)
+        loop = ObservationLoop { [weak self] in self?.follow() }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    isolated deinit {
+        loop?.cancel()
+        counter.stop()
+        saveTask?.cancel()
+        for token in observers { NotificationCenter.default.removeObserver(token) }
+    }
+
+    override func loadView() {
+        let root = NSView()
+        root.setAccessibilityElement(true)
+        root.setAccessibilityRole(.group)
+        root.setAccessibilityLabel(String(localized: "Preview"))
+        root.setAccessibilityIdentifier("preview.pane")
+        addChild(hosting)
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(hosting.view)
+        NSLayoutConstraint.activate([
+            hosting.view.topAnchor.constraint(equalTo: root.topAnchor),
+            hosting.view.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            hosting.view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            hosting.view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        ])
+        view = root
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        if appliedShown == true, !widthApplied, view.window != nil { applyWidth() }
+    }
+
+    // MARK: following the selection
+
+    /// Runs now and whenever something it read changes: the active pane's selection / folder / view, the listing, the
+    /// settings of what hides the pane.
+    private func follow() {
+        let model = context.model
+        let pane = model.activePane
+        let entries = model.paneEntries(pane.id)
+        _ = entries.entries  // a listing change (a file added, a size changed) re-runs this
+        let selection = model.selectedEntries(pane.id)
+
+        let target: PreviewTarget
+        switch selection.count {
+        case 0:
+            target = folderEntry.flatMap { $0.url == pane.path ? .folder($0) : nil } ?? .none
+            statFolder(pane.path)
+        case 1: target = .single(selection[0])
+        default: target = .multiple(selection)
+        }
+        if target != state.target { state.target = target }
+
+        counter.watch(target.entry.flatMap { $0.isDirectory ? $0.url : nil }, showHidden: pane.showHidden)
+        updateContent(for: target)
+
+        // does the active pane's view preview the selection itself?
+        let overridden = context.registry.paneOverrides.items.contains { $0.when(pane) }
+        let hides = context.registry.view(for: pane.viewMode)?.hidesPreviewPane ?? false
+        let shown = PreviewPaneRules.isShown(userWants: state.userWants, viewHidesPreview: hides, overridden: overridden)
+        applyVisibility(shown)
+        windowResized()  // reads the number of panes: a tab that grows to four panes gets the compact default
+    }
+
+    /// The pane's own folder as an entry (created / modified / kind), read off the main thread; re-read on every listing change.
+    private func statFolder(_ url: URL) {
+        statGeneration += 1
+        let generation = statGeneration
+        Task { [weak self] in
+            let entry = await Self.stat(url)
+            guard let self, generation == statGeneration, let entry else { return }
+            folderEntry = entry
+            if context.model.activePane.path == url, context.model.activePane.selection.isEmpty, state.target != .folder(entry) {
+                state.target = .folder(entry)
+                updateContent(for: state.target)
+                counter.watch(entry.url, showHidden: context.model.activePane.showHidden)
+            }
+        }
+    }
+
+    @concurrent private static func stat(_ url: URL) async -> FileEntry? { DirectoryLister.entry(for: url) }
+
+    /// Pick the renderer for a single entry and keep its controller while the file stays the same.
+    private func updateContent(for target: PreviewTarget) {
+        guard let entry = target.entry, case .single = target, let renderer = context.registry.bestPreviewRenderer(for: entry) else {
+            if rendererKey != nil { setContent(nil, key: nil) }
+            return
+        }
+        let key = "\(renderer.id):\(entry.url.path)"
+        if key == rendererKey, let current = state.renderer, current.update(entry: entry) { return }
+        setContent(renderer.make(entry), key: key)
+    }
+
+    private func setContent(_ controller: NSViewController?, key: String?) {
+        rendererKey = key
+        state.content = controller
+        state.contentKey = key ?? ""
+    }
+
+    // MARK: shown / hidden
+
+    func attached(to item: NSSplitViewItem, in split: NSSplitViewController) {
+        self.item = item
+        self.split = split
+        item.minimumThickness = CGFloat(PreviewWidth.minimum)
+        item.maximumThickness = CGFloat(PreviewWidth.maximum)
+        item.canCollapse = true
+        // a collapsed item's view is not loaded until it is shown: start collapsed when the user hid the pane
+        applyVisibility(currentShown(), animated: false)
+        // anything that moves a divider (the user's drag, the window growing, the item collapsing) lands here
+        observers.append(
+            NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.dividersMoved() }
+            })
+    }
+
+    private func currentShown() -> Bool {
+        let pane = context.model.activePane
+        let overridden = context.registry.paneOverrides.items.contains { $0.when(pane) }
+        let hides = context.registry.view(for: pane.viewMode)?.hidesPreviewPane ?? false
+        return PreviewPaneRules.isShown(userWants: state.userWants, viewHidesPreview: hides, overridden: overridden)
+    }
+
+    /// Show or hide the inspector to match the rules (the user's wish and the active view). Not the user's act: it never
+    /// changes `userWants`.
+    private func applyVisibility(_ shown: Bool, animated: Bool? = nil) {
+        guard let item else { return }
+        if appliedShown == shown, item.isCollapsed == !shown { return }
+        let first = appliedShown == nil
+        appliedShown = shown
+        let animate = animated ?? (!first && !AppServices.shared.environment.isE2E && view.window?.isVisible == true)
+        // Opening: the item may only be as wide as the width the pane should have, while it opens (else the system picks its own
+        // — the width it last had, or a fraction of the window); the limits go back to the user's range a moment later.
+        let pinned = shown && item.isCollapsed && split != nil && split!.splitView.bounds.width > 0
+        if pinned {
+            let width = wantedWidth()
+            item.minimumThickness = width
+            item.maximumThickness = width
+        }
+        suppressCollapseEvents = true
+        if animate { item.animator().isCollapsed = !shown } else { item.isCollapsed = !shown }
+        suppressCollapseEvents = false
+        if shown { widthApplied = false; view.needsLayout = true }
+        if pinned { releaseThicknessSoon() }
+    }
+
+    private var releaseGeneration = 0
+
+    private func releaseThicknessSoon() {
+        releaseGeneration += 1
+        let generation = releaseGeneration
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard let self, generation == releaseGeneration, let item else { return }
+            item.minimumThickness = CGFloat(PreviewWidth.minimum)
+            item.maximumThickness = CGFloat(PreviewWidth.maximum)
+        }
+    }
+
+    private var suppressCollapseEvents = false
+
+    /// The item flipped on its own (the user dragged its edge shut): that is the user's wish now, the same as ⇧⌘P.
+    private func userCollapsedOrExpanded() -> Bool {
+        guard !suppressCollapseEvents, let item, let appliedShown, item.isCollapsed == appliedShown else { return false }
+        self.appliedShown = !item.isCollapsed
+        draggedWidth = nil  // the width it passed on its way shut is not the user's choice
+        saveTask?.cancel()
+        setUserWants(!item.isCollapsed)
+        return true
+    }
+
+    private func dividersMoved() {
+        if userCollapsedOrExpanded() { return }
+        subviewsResized()
+        windowResized()
+    }
+
+    /// Is the pane on screen (shown by the user's wish and not stepped aside for a view that previews itself)?
+    var isShowing: Bool { appliedShown == true }
+
+    /// ⇧⌘P / View ▸ Show Preview / the toolbar button.
+    func toggle() { setUserWants(!state.userWants) }
+
+    func setUserWants(_ wants: Bool) {
+        guard wants != state.userWants else { return }
+        state.userWants = wants
+        persist()
+        applyVisibility(currentShown())
+    }
+
+    // MARK: width
+
+    private var widthApplied = false
+
+    private var windowWidth: Double { Double(view.window?.frame.width ?? Metrics.windowSize.width) }
+    private var paneCount: Int { context.model.activeTab.panes.count }
+
+    /// The width the pane should have right now (the user's, else the default for this window), within what the window leaves.
+    private func wantedWidth() -> CGFloat {
+        guard let splitView = split?.splitView else { return CGFloat(PreviewWidth.standard) }
+        let sidebar = split?.splitViewItems.first.map { $0.isCollapsed ? 0 : $0.viewController.view.frame.width } ?? 0
+        let available = Double(splitView.bounds.width - sidebar - Metrics.contentMinWidth - splitView.dividerThickness)
+        return CGFloat(
+            PreviewWidth.resolved(saved: draggedWidth ?? savedWidth, windowWidth: windowWidth, paneCount: paneCount, available: available))
+    }
+
+    private func applyWidth() {
+        guard let item, let split, !item.isCollapsed, split.splitView.bounds.width > 0,
+            let index = split.splitViewItems.firstIndex(of: item), index > 0
+        else { return }
+        widthApplied = true
+        let width = wantedWidth()
+        if abs(view.frame.width - width) < 0.5 { lastWidth = width; return }
+        applyingWidth = true
+        var position = split.splitView.bounds.width - width - split.splitView.dividerThickness
+        split.splitView.setPosition(position, ofDividerAt: index - 1)
+        // the glass inspector's edge is not always where `dividerThickness` says: measure, and correct once
+        split.splitView.layoutSubtreeIfNeeded()
+        let off = view.frame.width - width
+        if abs(off) > 0.5 {
+            position += off
+            split.splitView.setPosition(position, ofDividerAt: index - 1)
+        }
+        applyingWidth = false
+        lastWidth = view.frame.width
+    }
+
+    /// The window crossed the narrow / roomy line, left less room, or the tab got more panes: the pane follows (its own width
+    /// when the user chose one, else the default for this window), within what the window leaves.
+    private func windowResized() {
+        guard !applyingWidth, appliedShown == true, widthApplied, abs(wantedWidth() - view.frame.width) > 0.5 else { return }
+        applyWidth()
+    }
+
+    /// Something moved a divider. A drag of the inspector's edge (a mouse event, not the window or our own `setPosition`)
+    /// is the user choosing a width: remember it.
+    private func subviewsResized() {
+        guard !applyingWidth, appliedShown == true, widthApplied, view.window?.inLiveResize == false else { return }
+        let width = view.frame.width
+        guard abs(width - lastWidth) > 0.5 else { return }
+        lastWidth = width
+        guard let type = NSApp.currentEvent?.type, [.leftMouseDragged, .leftMouseUp, .leftMouseDown].contains(type) else { return }
+        draggedWidth = Double(PreviewWidth.clamp(Double(width)))
+        persistSoon()
+    }
+
+    // MARK: settings
+
+    private func persist() {
+        saveTask?.cancel()
+        let value = PreviewSettings(visible: state.userWants, width: savedWidth)
+        try? AppServices.shared.settings.set(PreviewSettings.namespace, value)
+    }
+
+    private func persistSoon() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            if let dragged = draggedWidth { savedWidth = dragged }
+            draggedWidth = nil
+            persist()
+        }
+    }
+
+    // MARK: for the driver
+
+    /// `features.preview` of the driver's `state`.
+    func testState() -> [String: Any] {
+        let target: String
+        switch state.target {
+        case .none: target = "none"
+        case .folder: target = "folder"
+        case .single: target = "single"
+        case .multiple: target = "multiple"
+        }
+        var result: [String: Any] = [
+            "target": target,
+            "userWants": state.userWants,
+            "shown": item.map { !$0.isCollapsed } ?? false,
+            "width": Double(item.map { $0.isCollapsed ? 0 : view.frame.width } ?? 0),
+            "savedWidth": savedWidth as Any? ?? NSNull(),
+            "title": state.heading?.title ?? "",
+            "subtitle": state.heading?.subtitle ?? "",
+            "rows": state.rows(in: context.registry).map { ["label": $0.label, "value": $0.text] },
+            "renderer": rendererKey.map { String($0.prefix { $0 != ":" }) } as Any? ?? NSNull(),
+            "actions": context.registry.applicablePreviewActions(context.commandContext()).map(\.id),
+        ]
+        result["quickLook"] = PreviewQuickLook.requests
+        result["openWithRecorded"] = OpenWith.recorded.map { ["files": $0.files, "app": $0.app] as [String: Any] }
+        if case .single(let entry) = state.target {
+            result["openWithApps"] = OpenWith.applications(for: [entry.url]).map(\.name)
+            result["sections"] = context.registry.previewSections.items.filter { $0.when?(entry) ?? true }.map(\.id)
+        }
+        if let count = state.itemCount { result["itemCount"] = count }
+        if let renderer = state.renderer { result["rendererState"] = renderer.testState }
+        return result
+    }
+}
+
+/// The preview pane of each window, so commands (⇧⌘P, zoom) and the driver find the one of their window.
+@MainActor
+enum PreviewPanes {
+    private struct Weak { weak var controller: PreviewPaneViewController? }
+    private static var panes: [ObjectIdentifier: Weak] = [:]
+
+    static func register(_ controller: PreviewPaneViewController, for context: WindowContext) {
+        panes[ObjectIdentifier(context)] = Weak(controller: controller)
+        panes = panes.filter { $0.value.controller != nil }
+    }
+
+    static func pane(for context: WindowContext) -> PreviewPaneViewController? { panes[ObjectIdentifier(context)]?.controller }
+}

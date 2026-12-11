@@ -6,7 +6,9 @@ enum Metrics {
     static let sidebarWidth: CGFloat = 210
     static let sidebarMinWidth: CGFloat = 180
     static let sidebarMaxWidth: CGFloat = 320
-    static let windowSize = NSSize(width: 1100, height: 700)
+    /// The least the panes keep when an inspector (the preview pane) takes room on the right: one column of the list.
+    static let contentMinWidth: CGFloat = 320
+    static let windowSize = NSSize(width: 1280, height: 760)  // room for the sidebar, the preview pane and a list with all four columns
     static let windowMinSize = NSSize(width: 640, height: 400)
 
     static let statusBarHeight: CGFloat = 26

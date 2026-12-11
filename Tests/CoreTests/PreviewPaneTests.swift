@@ -1,0 +1,142 @@
+import Foundation
+import Testing
+
+@testable import SuperExplorerCore
+
+@Suite("Preview pane — width, visibility, scoring, words")
+struct PreviewPaneTests {
+    // MARK: width (Hap's Q2.2)
+
+    @Test func hasOneDefaultThatDoesNotDependOnTheSelection() {
+        #expect(PreviewWidth.defaultWidth(windowWidth: 1440) == PreviewWidth.standard)
+        #expect(PreviewWidth.defaultWidth(windowWidth: 1100) == PreviewWidth.standard)
+        #expect(PreviewWidth.defaultWidth(windowWidth: 1099) == PreviewWidth.compact)
+        #expect(PreviewWidth.defaultWidth(windowWidth: 1440, paneCount: 2) == PreviewWidth.standard)
+        #expect(PreviewWidth.defaultWidth(windowWidth: 1440, paneCount: 4) == PreviewWidth.compact)
+        #expect(PreviewWidth.compact < PreviewWidth.standard)
+    }
+
+    @Test func aDraggedOrSavedWidthStaysBetweenTheMinimumAndMaximum() {
+        #expect(PreviewWidth.clamp(100) == PreviewWidth.minimum)
+        #expect(PreviewWidth.clamp(5000) == PreviewWidth.maximum)
+        #expect(PreviewWidth.clamp(401.4) == 401)
+        // the window may leave less than the maximum, never less than the minimum
+        #expect(PreviewWidth.clamp(600, available: 500) == 500)
+        #expect(PreviewWidth.clamp(600, available: 100) == PreviewWidth.minimum)
+    }
+
+    @Test func theUsersWidthBeatsTheDefault() {
+        #expect(PreviewWidth.resolved(saved: nil, windowWidth: 1440) == PreviewWidth.standard)
+        #expect(PreviewWidth.resolved(saved: nil, windowWidth: 900) == PreviewWidth.compact)
+        #expect(PreviewWidth.resolved(saved: 500, windowWidth: 900) == 500)
+        #expect(PreviewWidth.resolved(saved: 500, windowWidth: 1440, available: 420) == 420)
+        #expect(PreviewWidth.resolved(saved: 50, windowWidth: 1440) == PreviewWidth.minimum)
+    }
+
+    // MARK: settings
+
+    @Test func settingsRoundTripAndTolerateMissingKeys() throws {
+        let saved = PreviewSettings(visible: false, width: 412)
+        let back = try JSONDecoder().decode(PreviewSettings.self, from: JSONEncoder().encode(saved))
+        #expect(back == saved)
+
+        let onlyWidth = try JSONDecoder().decode(PreviewSettings.self, from: Data(#"{"width": 300}"#.utf8))
+        #expect(onlyWidth == PreviewSettings(visible: true, width: 300))
+        let empty = try JSONDecoder().decode(PreviewSettings.self, from: Data("{}".utf8))
+        #expect(empty == PreviewSettings(visible: true, width: nil))
+        #expect(PreviewSettings().visible)  // shown until the user hides it
+    }
+
+    // MARK: visibility
+
+    @Test func aViewThatPreviewsItselfHidesThePaneButASearchOverrideDoesNot() {
+        #expect(PreviewPaneRules.isShown(userWants: true, viewHidesPreview: false, overridden: false))
+        #expect(!PreviewPaneRules.isShown(userWants: true, viewHidesPreview: true, overridden: false))
+        // search results are a list again, even on top of the column view
+        #expect(PreviewPaneRules.isShown(userWants: true, viewHidesPreview: true, overridden: true))
+        // the user's ⇧⌘P always wins
+        #expect(!PreviewPaneRules.isShown(userWants: false, viewHidesPreview: false, overridden: false))
+        #expect(!PreviewPaneRules.isShown(userWants: false, viewHidesPreview: true, overridden: true))
+    }
+
+    // MARK: renderer scoring
+
+    @Test func theHighestScoreWinsAndZeroNeverDoes() {
+        #expect(PreviewMatch.best([]) == nil)
+        #expect(PreviewMatch.best([0, 0]) == nil)
+        #expect(PreviewMatch.best([1, 20, 10]) == 1)
+        #expect(PreviewMatch.best([0, 5, 0]) == 1)
+        #expect(PreviewMatch.best([7, 7, 3]) == 0)  // a tie goes to the earlier (lower `order`) contribution
+    }
+
+    @Test func imagesAreToldBySystemTypeFirstAndExtensionSecond() {
+        #expect(PreviewKinds.isImage(contentType: "public.png", ext: "png"))
+        #expect(PreviewKinds.isImage(contentType: "public.heic", ext: "heic"))
+        #expect(PreviewKinds.isImage(contentType: "public.svg-image", ext: "svg"))
+        #expect(PreviewKinds.isImage(contentType: nil, ext: "JPG"))
+        #expect(!PreviewKinds.isImage(contentType: "com.adobe.pdf", ext: "pdf"))
+        #expect(!PreviewKinds.isImage(contentType: "public.plain-text", ext: "txt"))
+        #expect(!PreviewKinds.isImage(contentType: nil, ext: "txt"))
+        // a wrong extension does not turn a text file into an image when the system knows better
+        #expect(!PreviewKinds.isImage(contentType: "public.plain-text", ext: "txt"))
+    }
+
+    // MARK: the words
+
+    @Test func itemCountPluralisesAndGroupsThousands() {
+        #expect(PreviewText.itemsLabel(0) == "0 items")
+        #expect(PreviewText.itemsLabel(1) == "1 item")
+        #expect(PreviewText.itemsLabel(3) == "3 items")
+        #expect(PreviewText.itemsLabel(1284) == Formatting.itemCount(1284), "the same words and number format as the status bar")
+        #expect(PreviewText.itemsLabel(1284).hasSuffix(" items"))
+    }
+
+    @Test func subtitles() {
+        #expect(PreviewText.subtitle(kind: "Folder", isFolder: true, isPackage: false, size: nil, itemCount: 3) == "Folder · 3 items")
+        #expect(PreviewText.subtitle(kind: "Folder", isFolder: true, isPackage: false, size: nil, itemCount: 1) == "Folder · 1 item")
+        #expect(PreviewText.subtitle(kind: "Folder", isFolder: true, isPackage: false, size: nil, itemCount: nil) == "Folder")
+        #expect(PreviewText.subtitle(kind: "PNG image", isFolder: false, isPackage: false, size: 2048, itemCount: nil) == "PNG image · 2 KB")
+        #expect(PreviewText.subtitle(kind: "Plain text", isFolder: false, isPackage: false, size: 0, itemCount: nil) == "Plain text · Zero bytes")
+        #expect(PreviewText.subtitle(kind: "Application", isFolder: false, isPackage: true, size: nil, itemCount: nil) == "Application")
+        #expect(PreviewText.subtitle(kind: "Document", isFolder: false, isPackage: false, size: nil, itemCount: nil) == "Document")
+    }
+
+    @Test func severalItems() {
+        let files = PreviewText.multiple(count: 3, filesSize: 3_200_000, hasFolders: false)
+        #expect(files.title == "3 items")
+        #expect(files.subtitle == Formatting.formatSize(3_200_000), "sizes follow the system's number format (3.2 MB / 3,2 MB)")
+        let mixed = PreviewText.multiple(count: 2, filesSize: 184_000, hasFolders: true)
+        #expect(mixed.title == "2 items")
+        #expect(mixed.subtitle == "\(Formatting.formatSize(184_000)) · folder sizes not included")
+    }
+
+    // MARK: info rows
+
+    @Test func rowsOfTheSameLabelCollapseToTheHighestPriorityThatHasAValue() {
+        let rows: [InfoRowCandidate<String>] = [
+            .init(label: "Modified", order: 20, value: "Today"),
+            .init(label: "Created", order: 10, value: "Yesterday"),
+            .init(label: "Size", order: 40, priority: 0, value: "—"),  // the pane's placeholder
+            .init(label: "Size", order: 40, priority: 100, value: "3.2 GB"),  // FS1's real one
+            .init(label: "Tags", order: 50, value: nil),  // a feature that has nothing for this entry adds no row
+        ]
+        let merged = InfoRowMerge.merge(rows)
+        #expect(merged.map(\.label) == ["Created", "Modified", "Size"])
+        #expect(merged.map(\.value) == ["Yesterday", "Today", "3.2 GB"])
+    }
+
+    @Test func aHigherPriorityRowWithoutAValueLetsThePlaceholderStay() {
+        let rows: [InfoRowCandidate<String>] = [
+            .init(label: "Size", order: 40, priority: 100, value: nil),  // FS1 has no size for this entry (a file)
+            .init(label: "Size", order: 40, priority: 0, value: "—"),
+        ]
+        #expect(InfoRowMerge.merge(rows).map(\.value) == ["—"])
+    }
+
+    @Test func rowsKeepRegistrationOrderOnATie() {
+        let rows: [InfoRowCandidate<Int>] = [
+            .init(label: "B", order: 10, value: 1), .init(label: "A", order: 10, value: 2), .init(label: "C", order: 5, value: 3),
+        ]
+        #expect(InfoRowMerge.merge(rows).map(\.label) == ["C", "B", "A"])
+    }
+}

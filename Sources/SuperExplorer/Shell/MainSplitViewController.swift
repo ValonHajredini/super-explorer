@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// sidebar | content (| preview, later): the standard Liquid Glass layout of a macOS 26 app. The sidebar is the system's
+/// sidebar | content | inspectors (the preview pane): the standard Liquid Glass layout of a macOS 26 app. The sidebar is the system's
 /// floating glass sidebar (`NSSplitViewItem(sidebarWithViewController:)` + a full-size-content window), the content extends
 /// UNDER it (`automaticallyAdjustsSafeAreaInsets`) and the status bar is a bottom-aligned accessory of the content item,
-/// so the system draws its glass / scroll-edge effect — nothing here imitates glass.
+/// so the system draws its glass / scroll-edge effect — nothing here imitates glass. The inspectors (the preview pane) are
+/// `NSSplitViewItem(inspectorWithViewController:)` items to the right of the content: the same system glass, full height.
 final class MainSplitViewController: NSSplitViewController {
     private let context: WindowContext
     private let sidebarItem: NSSplitViewItem
@@ -26,6 +27,8 @@ final class MainSplitViewController: NSSplitViewController {
         // the content runs under the floating sidebar and the toolbar; its safe area tells the views where the chrome is
         contentItem.automaticallyAdjustsSafeAreaInsets = true
         addSplitViewItem(sidebarItem)
+        // an inspector never squeezes the panes below one column of the list (Hap's Q2.2: the panes keep their minimum)
+        contentItem.minimumThickness = Metrics.contentMinWidth
         addSplitViewItem(contentItem)
 
         // bars above the status bar (the path bar, where Finder has it): added before it — a later accessory sits below an earlier one
@@ -37,6 +40,15 @@ final class MainSplitViewController: NSSplitViewController {
         // View ▸ Hide Status Bar (ST1): the accessory goes, the list gets its room back
         statusBarLoop = ObservationLoop { [weak status] in status?.isHidden = StatusBarVisibility.shared.isHidden }
         contentItem.addBottomAlignedAccessoryViewController(status)
+
+        // docked panes on the right (the preview pane); each controller sizes, collapses and remembers itself
+        for inspector in context.registry.inspectors.items {
+            let controller = inspector.make(context)
+            let item = NSSplitViewItem(inspectorWithViewController: controller)
+            item.holdingPriority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultLow.rawValue + 1)  // the panes absorb a window resize
+            addSplitViewItem(item)
+            (controller as? InspectorHosting)?.attached(to: item, in: self)
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }

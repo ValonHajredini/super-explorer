@@ -1,0 +1,149 @@
+import Foundation
+import UniformTypeIdentifiers
+
+// The pure rules of the preview pane (Hap's `previewWidth.ts`, `ui.previewVisible`, the renderer scoring and the copy of the
+// cards). Everything here is decided without a window so `CoreTests` can pin it; `Features/Preview` only shows the result.
+
+/// What the preview pane remembers between launches (settings namespace `preview`).
+public struct PreviewSettings: Codable, Equatable, Sendable {
+    public static let namespace = "preview"
+
+    /// The user's wish (⇧⌘P). The pane can still be away because the active pane's view previews the selection itself.
+    public var visible: Bool
+    /// The width the user dragged the pane to; `nil` = never chosen, so the default for the window applies.
+    public var width: Double?
+
+    public init(visible: Bool = true, width: Double? = nil) {
+        self.visible = visible
+        self.width = width
+    }
+
+    // A file written by an older / newer build (a missing key) must not reset the other value.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
+        width = try c.decodeIfPresent(Double.self, forKey: .width)
+    }
+}
+
+/// The preview pane has ONE width (Hap's Q2.2): what is selected never changes it, so a list never reflows under the pointer
+/// between the two clicks of a double-click. Only the window and the user's own drag move it.
+public enum PreviewWidth {
+    /// Default in a roomy window.
+    public static let standard: Double = 300
+    /// Default in a narrow window or with four panes, so the panes stay usable.
+    public static let compact: Double = 260
+    /// The user can drag the pane's edge between these two.
+    public static let minimum: Double = 240
+    public static let maximum: Double = 640
+    /// A window narrower than this (points) gets the compact default.
+    public static let narrowWindow: Double = 1100
+
+    /// The width when the user has not chosen one.
+    public static func defaultWidth(windowWidth: Double, paneCount: Int = 1) -> Double {
+        windowWidth < narrowWindow || paneCount >= 4 ? compact : standard
+    }
+
+    /// A saved / dragged width brought into its range; `available` is the most the window leaves the pane.
+    public static func clamp(_ width: Double, available: Double = maximum) -> Double {
+        let upper = max(minimum, min(maximum, available))
+        return min(upper, max(minimum, width)).rounded()
+    }
+
+    /// What the pane measures right now: the user's width if there is one, else the default for this window.
+    public static func resolved(saved: Double?, windowWidth: Double, paneCount: Int = 1, available: Double = maximum) -> Double {
+        clamp(saved ?? defaultWidth(windowWidth: windowWidth, paneCount: paneCount), available: available)
+    }
+}
+
+/// Is the pane on screen? (Hap's `hidesPreviewPane`.)
+public enum PreviewPaneRules {
+    /// The user's wish, unless the active pane shows a view that previews the selection itself (the column view) — and that
+    /// is not covered by an override (search results), which is a list again. ⇧⌘P is remembered for the other views.
+    public static func isShown(userWants: Bool, viewHidesPreview: Bool, overridden: Bool) -> Bool {
+        userWants && (overridden || !viewHidesPreview)
+    }
+}
+
+/// Which preview renderer wins.
+public enum PreviewMatch {
+    /// The index of the highest score above zero; the earlier one on a tie (contributions are sorted by `order`). `nil` = nobody claims it.
+    public static func best(_ scores: [Int]) -> Int? {
+        var best: Int?
+        var bestScore = 0
+        for (index, score) in scores.enumerated() where score > bestScore {
+            best = index
+            bestScore = score
+        }
+        return best
+    }
+}
+
+/// Which files the image renderer draws.
+public enum PreviewKinds {
+    /// Used when the system gave no type (an entry made by hand); a listing always carries one.
+    public static let imageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "icns", "heic", "heif", "tif", "tiff", "avif",
+    ]
+
+    public static func isImage(contentType: String?, ext: String) -> Bool {
+        if let id = contentType, let type = UTType(id), type.conforms(to: .image) { return true }
+        return imageExtensions.contains(ext.lowercased())
+    }
+}
+
+/// The words of the cards: a title block under the preview and the multi-selection summary.
+public enum PreviewText {
+    /// "3 items" / "1 item" — the same words and number format as the status bar.
+    public static func itemsLabel(_ count: Int) -> String { Formatting.itemCount(count) }
+
+    /// The line under the name: "PNG image · 2 KB", "Folder · 3 items" (just "Folder" while the count is unknown), "Application".
+    public static func subtitle(kind: String, isFolder: Bool, isPackage: Bool, size: Int64?, itemCount: Int?) -> String {
+        if isFolder { return itemCount.map { String(localized: "\(kind) · \(itemsLabel($0))") } ?? kind }
+        if isPackage { return kind }
+        guard let size else { return kind }
+        return String(localized: "\(kind) · \(Formatting.formatSize(size))")
+    }
+
+    /// Several items selected: "3 items" and their total size ("folder sizes not included" when a folder is among them — a
+    /// folder's size needs a walk, which is FS1's job).
+    public static func multiple(count: Int, filesSize: Int64, hasFolders: Bool) -> (title: String, subtitle: String) {
+        let size = Formatting.formatSize(filesSize)
+        return (itemsLabel(count), hasFolders ? String(localized: "\(size) · folder sizes not included") : size)
+    }
+}
+
+/// Rows of the info list come from several features (Created / Modified / Where from the pane, Tags from the tag feature,
+/// Size from FS1). Two rows with the same label collapse into the one with the highest priority that has a value, so a
+/// feature replaces a placeholder row without any registration-order games.
+public struct InfoRowCandidate<Value> {
+    public var label: String
+    public var order: Int
+    public var priority: Int
+    public var value: Value?
+
+    public init(label: String, order: Int, priority: Int = 0, value: Value?) {
+        self.label = label
+        self.order = order
+        self.priority = priority
+        self.value = value
+    }
+}
+
+public enum InfoRowMerge {
+    /// One row per label (the highest priority with a value wins; the first of equals), ordered by the winner's `order`.
+    public static func merge<Value>(_ candidates: [InfoRowCandidate<Value>]) -> [(label: String, value: Value)] {
+        var winners: [(index: Int, candidate: InfoRowCandidate<Value>)] = []
+        for (index, candidate) in candidates.enumerated() where candidate.value != nil {
+            if let existing = winners.firstIndex(where: { $0.candidate.label == candidate.label }) {
+                if candidate.priority > winners[existing].candidate.priority { winners[existing] = (index, candidate) }
+            } else {
+                winners.append((index, candidate))
+            }
+        }
+        winners.sort { a, b in
+            a.candidate.order != b.candidate.order ? a.candidate.order < b.candidate.order : a.index < b.index
+        }
+        return winners.compactMap { w in w.candidate.value.map { (w.candidate.label, $0) } }
+    }
+}
