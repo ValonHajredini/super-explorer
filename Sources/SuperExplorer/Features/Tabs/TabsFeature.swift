@@ -21,7 +21,7 @@ final class TabsFeature: Feature {
                 run: { ctx in
                     // ⌘W in an auxiliary window (a Get Info window) closes that window, not the browser tab behind it
                     // (`isKeyWindow` of each window, not `NSApp.keyWindow`: an app that is not active, as under e2e, has none)
-                    if let aux = NSApp.windows.first(where: { $0.isKeyWindow && $0.windowController is CloseableAuxiliaryWindow }) {
+                    if let aux = NSApp.windows.first(where: { $0.isKeyWindow && Tabs.isCloseableAuxiliary($0) }) {
                         aux.performClose(nil)
                     } else {
                         ctx.window.window?.performClose(nil)
@@ -69,11 +69,20 @@ final class TabsFeature: Feature {
     }
 }
 
-/// A window controller of a window that is not a browser window but closes with ⌘W (Get Info). ⌘W goes through the File menu's
-/// `tab.close`, which acts on the browser window behind the key window unless the key window says so.
+/// A window that is not a browser window but closes with ⌘W (a Get Info window, the Inspector) — adopted by its window controller
+/// or by the window itself. ⌘W goes through the File menu's `tab.close`, which acts on the browser window behind the key window
+/// unless the key window says so.
 protocol CloseableAuxiliaryWindow: AnyObject {}
 
+/// The Settings window closes on ⌘W like any app's — not the browser tab behind it.
+extension SettingsWindowController: CloseableAuxiliaryWindow {}
+
 enum Tabs {
+    /// `window` closes by itself on ⌘W (`CloseableAuxiliaryWindow`, on the window or its controller).
+    static func isCloseableAuxiliary(_ window: NSWindow) -> Bool {
+        window is CloseableAuxiliaryWindow || window.windowController is CloseableAuxiliaryWindow
+    }
+
     enum Target { case tab, window }
 
     /// How many tabs the window of `context` has (1 = no tab bar).

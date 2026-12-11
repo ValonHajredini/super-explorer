@@ -22,7 +22,7 @@ struct GetInfoFormatTests {
     }
 
     @Test func aFolderSaysWhatItTakesAndHowManyItemsItHolds() {
-        let totals = GetInfoFolderTotals(items: 3412, logicalBytes: 1_234_567_890, allocatedBytes: 1_240_000_000)
+        let totals = FolderTotals(items: 3412, logicalBytes: 1_234_567_890, allocatedBytes: 1_240_000_000)
         let text = GetInfoFormat.folderSize(totals)
         #expect(text.primary.contains("on disk (") && text.primary.hasSuffix("items)"), "\(text.primary)")
         #expect(digits(text.primary).hasSuffix("3412"))

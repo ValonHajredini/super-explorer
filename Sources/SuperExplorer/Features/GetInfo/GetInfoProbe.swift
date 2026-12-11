@@ -1,5 +1,6 @@
 import AppKit
 import SuperExplorerCore
+import Synchronization
 
 /// What the test driver sees of Get Info (`state.features["get-info"]`): every window and the Inspector, with the same words the
 /// window shows (they come from the model's rows, not from the screen) and the counters that prove a window works in the background.
@@ -61,6 +62,7 @@ enum GetInfoProbe {
             "commentDraft": model.commentDraft,
             "commentsSaved": model.commentsSaved,
             "editError": model.editError ?? "",
+            "editErrorSection": model.editErrorSection?.rawValue ?? "",
             "metadataLoaded": model.metadataLoaded,
             "hasPreview": model.preview != nil,
             "apps": model.apps.map { ["name": $0.name, "path": $0.url.path, "isDefault": $0.isDefault] as [String: Any] },
@@ -102,22 +104,28 @@ enum GetInfoProbe {
 /// How many folder walks started, finished and were cancelled — across windows, even after the window that asked is gone — and the
 /// e2e hold that keeps a walk from starting so a test can look at "Calculating…" (and at what closing the window does to it).
 /// Never held outside e2e: nothing but the test commands `get-info.test.hold-walks` / `release-walks` sets it.
-nonisolated final class GetInfoWalkStats: @unchecked Sendable {
+nonisolated final class GetInfoWalkStats: Sendable {
     static let shared = GetInfoWalkStats()
 
-    private let lock = NSLock()
-    private var started = 0, finished = 0, cancelled = 0
-    private var held = false
+    private struct Counts {
+        var started = 0, finished = 0, cancelled = 0
+        var held = false
+    }
 
-    func began() { lock.withLock { started += 1 } }
-    func ended(cancelled wasCancelled: Bool) { lock.withLock { if wasCancelled { cancelled += 1 } else { finished += 1 } } }
-    func hold(_ value: Bool) { lock.withLock { held = value } }
-    private var isHeld: Bool { lock.withLock { held } }
+    /// Walks run on any thread; the counts are behind a lock.
+    private let counts = Mutex(Counts())
+
+    func began() { counts.withLock { $0.started += 1 } }
+    func ended(cancelled wasCancelled: Bool) { counts.withLock { if wasCancelled { $0.cancelled += 1 } else { $0.finished += 1 } } }
+    func hold(_ value: Bool) { counts.withLock { $0.held = value } }
+    private var isHeld: Bool { counts.withLock { $0.held } }
 
     /// Returns when the hold is lifted (or this task is cancelled).
     func waitWhileHeld() async {
         while isHeld, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(25)) }
     }
 
-    var snapshot: [String: Int] { lock.withLock { ["started": started, "finished": finished, "cancelled": cancelled, "held": held ? 1 : 0] } }
+    var snapshot: [String: Int] {
+        counts.withLock { ["started": $0.started, "finished": $0.finished, "cancelled": $0.cancelled, "held": $0.held ? 1 : 0] }
+    }
 }

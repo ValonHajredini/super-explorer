@@ -33,6 +33,13 @@ public enum GetInfoPrivilege: Sendable, Hashable, CaseIterable {
     public static func choices(isFolder: Bool) -> [GetInfoPrivilege] {
         isFolder ? [.readWrite, .readOnly, .writeOnly, .none] : [.readWrite, .readOnly, .none]
     }
+
+    /// The choices of a class whose privilege is `current` now: a file that is write-only already (`-w-`, set in a shell) keeps that
+    /// line in its pop-up, so the pop-up can show what the file has.
+    public static func choices(isFolder: Bool, current: GetInfoPrivilege) -> [GetInfoPrivilege] {
+        let base = choices(isFolder: isFolder)
+        return base.contains(current) ? base : allCases.filter { base.contains($0) || $0 == current }
+    }
 }
 
 /// Owner, group or everyone — the rows of the section, top to bottom.

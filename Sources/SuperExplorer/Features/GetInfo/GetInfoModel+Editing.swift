@@ -14,31 +14,36 @@ extension GetInfoModel {
     /// journaled (⌘Z) and every pane follows it.
     func commitName() {
         isEditingName = false
-        guard targets.count == 1, let facts, !isGone else { return }
+        // Return and then the field losing focus (to the question's sheet, to another field) both land here: one rename at a time
+        guard targets.count == 1, let facts, !isGone, !isResolvingName else { return }
         let typed = nameDraft
-        let old = facts.name
+        // the target, not `facts`: right after a rename `facts` still describes the old path until the item is read again
+        let url = targets[0]
+        let old = url.lastPathComponent
         guard typed != old else { return }
-        let url = facts.url
+        let isFolder = facts.isDirectory
         if let problem = FileNaming.problem(with: typed) {
             nameDraft = old
             if problem == .empty { return }  // nothing typed: Finder puts the old name back
             FileOpAlerts.shared.show(title: problem.message(for: typed), on: window)
             return
         }
+        isResolvingName = true
         if let hiding = FileNaming.hidingName(from: old, to: typed, showsHidden: false) {
             FileOpAlerts.shared.show(
                 title: hiding.question, detail: hiding.detail, buttons: [hiding.useTitle, hiding.cancelTitle], on: window
             ) { [weak self] button in
                 guard let self else { return }
                 if button == 0 {
-                    self.askAboutExtensionThenRename(url, to: typed, isFolder: facts.isDirectory)
+                    self.askAboutExtensionThenRename(url, to: typed, isFolder: isFolder)
                 } else {
-                    self.nameDraft = self.facts?.name ?? old
+                    self.isResolvingName = false
+                    self.nameDraft = self.targets.first?.lastPathComponent ?? old
                 }
             }
             return
         }
-        askAboutExtensionThenRename(url, to: typed, isFolder: facts.isDirectory)
+        askAboutExtensionThenRename(url, to: typed, isFolder: isFolder)
     }
 
     /// Escape in the field: the old name is back, nothing is renamed.
@@ -60,7 +65,12 @@ extension GetInfoModel {
         ) { [weak self] button in
             if button == 0 {
                 let kept = FileNaming.keepingExtension(of: old, in: name)
-                if kept != old { self?.performRename(url, to: kept) } else { self?.nameDraft = old }
+                if kept != old {
+                    self?.performRename(url, to: kept)
+                } else {
+                    self?.isResolvingName = false
+                    self?.nameDraft = old
+                }
             } else {
                 self?.performRename(url, to: name)
             }
@@ -69,15 +79,24 @@ extension GetInfoModel {
 
     private func performRename(_ url: URL, to name: String) {
         let ops = services.fileOperations
+        isResolvingName = true
         Task { [weak self] in
             let result = await Task.detached { ops.rename(url, to: name) }.value
             guard let self else { return }
+            self.isResolvingName = false
             switch result {
             case .success(let renamed):
                 self.services.journal.record(.rename, items: [JournalItem(from: url, to: renamed)])
-                self.retarget(to: renamed)  // the journal's note says the same; both ways land on one target
+                // the journal's note says the same; both ways land on one target (and an Inspector that moved on to another
+                // item while the question was up stays where it is)
+                if self.targets == [url] || self.targets == [renamed] {
+                    self.retarget(to: renamed)
+                    self.nameDraft = renamed.lastPathComponent
+                }
+                // the list shows the new name now, not when FSEvents says so (F1's rename does the same)
+                self.services.directories.refresh(url.parentFolder)
             case .failure(let failure):
-                self.nameDraft = self.facts?.name ?? url.lastPathComponent
+                self.nameDraft = self.targets.first?.lastPathComponent ?? url.lastPathComponent
                 FileOpAlerts.shared.showFailures([failure], action: .rename, on: self.window)
             }
         }
@@ -86,7 +105,7 @@ extension GetInfoModel {
     /// The "Hide extension" checkbox: it is the file's own flag (`hasHiddenExtension`), so Finder and every list agree.
     func setHideExtension(_ hide: Bool) {
         guard let facts, facts.hasExtension, facts.hasHiddenExtension != hide else { return }
-        write { url in
+        write(in: .nameAndExtension) { url in
             var values = URLResourceValues()
             values.hasHiddenExtension = hide
             var target = url
@@ -105,22 +124,27 @@ extension GetInfoModel {
         let url = facts.url
         let token = generation
         Task { [weak self] in
-            let failure = await Self.saveComment(text, to: url)
+            let (failure, saved) = await Self.saveComment(text, to: url)
             guard let self, self.generation == token else { return }
-            if let failure {
-                self.editError = failure.sentence
-                self.commentDraft = self.comment
-            } else {
-                self.editError = nil
-                self.comment = GetInfoComment.read(url)
-                self.commentDraft = self.comment
+            self.showEditFailure(failure, in: .comments)
+            if failure == nil {
+                self.comment = saved
                 self.commentsSaved += 1
             }
+            self.commentDraft = self.comment
         }
     }
 
-    @concurrent static func saveComment(_ text: String, to url: URL) async -> GetInfoWriteFailure? {
-        GetInfoComment.write(text, to: url)
+    /// Writes the comment and reads back what the file now says (both blocking: off the main thread).
+    @concurrent static func saveComment(_ text: String, to url: URL) async -> (GetInfoWriteFailure?, String) {
+        let failure = GetInfoComment.write(text, to: url)
+        return (failure, GetInfoComment.read(url))
+    }
+
+    /// Says why an edit did not happen under the section it belongs to (`nil` = it worked: the line goes).
+    func showEditFailure(_ failure: GetInfoWriteFailure?, in section: GetInfoSection) {
+        editError = failure?.sentence
+        editErrorSection = failure == nil ? nil : section
     }
 
     /// Whatever is typed but not yet saved (the window closes or the Inspector moves on): Finder keeps it.
@@ -133,13 +157,20 @@ extension GetInfoModel {
 
     func setLocked(_ locked: Bool) {
         guard let facts, facts.isLocked != locked else { return }
-        write { url in
+        write(in: .general) { url in
             var values = URLResourceValues()
             values.isUserImmutable = locked
             var target = url
             do { try target.setResourceValues(values) } catch { return GetInfoWriteFailure(code: Self.posixCode(of: error)) }
             return nil
         }
+    }
+
+    /// The Locked checkbox: only the owner (or root) may set or clear `uchg` — for anyone else it is dimmed, as in Finder.
+    var canChangeLock: Bool {
+        guard let facts else { return false }
+        let user = self.user
+        return user.uid == 0 || user.uid == facts.ownerID
     }
 
     var canChangePermissions: Bool {
@@ -151,19 +182,19 @@ extension GetInfoModel {
         guard canChangePermissions, let facts else { return }
         let new = GetInfoPermissions.setting(privilege, for: permissionClass, in: facts.mode, isFolder: facts.isDirectory)
         guard new != facts.mode else { return }
-        write { url in
+        write(in: .permissions) { url in
             chmod(url.path, mode_t(new)) == 0 ? nil : GetInfoWriteFailure(code: errno)
         }
     }
 
-    /// Runs one blocking write off the main thread, says why when it fails, and reads the item again.
-    private func write(_ change: @escaping @Sendable (URL) -> GetInfoWriteFailure?) {
+    /// Runs one blocking write off the main thread, says why when it fails (under `section`), and reads the item again.
+    private func write(in section: GetInfoSection, _ change: @escaping @Sendable (URL) -> GetInfoWriteFailure?) {
         guard targets.count == 1, let url = facts?.url else { return }
         let token = generation
         Task { [weak self] in
             let failure = await Self.perform(change, on: url)
             guard let self, self.generation == token else { return }
-            self.editError = failure?.sentence
+            self.showEditFailure(failure, in: section)
             self.reloadNow()
         }
     }
@@ -195,7 +226,7 @@ extension GetInfoModel {
         Task { [weak self] in
             let failure = await Self.saveBinding(binding, to: url)
             guard let self, self.generation == token else { return }
-            self.editError = failure?.sentence
+            self.showEditFailure(failure, in: .openWith)
             self.chosenAppID = failure == nil ? binding?.path : self.chosenAppID
             if let facts = self.facts { self.loadApps(for: facts) }
         }

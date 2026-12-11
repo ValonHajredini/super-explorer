@@ -918,7 +918,7 @@ slider, order 5) must sit AFTER it: the slider keeps the far-right place.
   `groupCount: ((PaneContext) -> Int)?` (G1: "7 items, 3 groups"; read inside the SwiftUI body, so `@Observable` state keeps it live) and
   `folderSizes: (any FolderSizeSource)?` (FS1: `measuredSize(of:)` is a lookup in memory, `requestMeasurement(of:)` asks for more; post
   `StatusBarSeams.folderSizesDidChange` when it has new numbers and the bar adds the selection up again). A measured folder counts in the total, one that is not
-  yet leaves the "(…)" without it and is asked about.
+  yet leaves the "(…)" without it and is asked about. FS1 walks with Core's `FolderSize.measure` (I1's — the app's one folder walker, see "Get Info").
 - **View ▸ Hide Status Bar / Show Status Bar (⌘/, Finder's; command `view.toggle-status-bar`)** — one choice for every window, remembered in settings namespace
   `status-bar` = `{hidden}` (`StatusBarVisibility.shared`). A hidden bar costs nothing: the shell hides the accessory (`MainSplitViewController`, one `ObservationLoop`),
   `StatusBarView` builds no content and `StatusBarModel.stop()` ends the loop, the observers and any sum under way (`start()` on show reads everything again). A status
@@ -1253,19 +1253,23 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   item that has one brings it forward), cascades several (`cascadeTopLeft`), and **asks above 10 items** (`askAbove`; `FileOpAlerts` sheet: "Do you want to open N info
   windows?" — Open N Windows / Show Summary / Cancel). The window is as tall as its sections (`fit`, a turn after the content's height changed, capped by the screen) until the
   person drags its edge. **⌘W** closes the Get Info window, not the tab behind it: `GetInfoWindow.performKeyEquivalent` (a key window is offered ⌘-keys before the menu bar) and
-  `tab.close` (`TabsFeature`: the window that `isKeyWindow` and whose controller is a `CloseableAuxiliaryWindow` is closed first — **a new auxiliary window that should close with
-  ⌘W adopts that marker protocol**).
+  `tab.close` (`TabsFeature`: the window that `isKeyWindow` and that is — or whose controller is — a `CloseableAuxiliaryWindow` is closed first, `Tabs.isCloseableAuxiliary`; **a new
+  auxiliary window that should close with ⌘W adopts that marker protocol**). The Inspector's panel (`GetInfoInspectorPanel`) and the Settings window do. (The standard About panel cannot adopt it: ⌘W there still reaches `tab.close`.)
 - **One model, three hosts** (`GetInfoModel`, `@Observable`): a window, the Inspector (it just `setTargets`) and the tests read the same state. One item = `facts` (Core
   `GetInfoReader.read`: lstat + resource values, **everything blocking runs `@concurrent`**, answers are dropped when their `generation` was overtaken), the sections' data
   (More Info = `GetInfoMetadataReader`: ImageIO for pictures, AVFoundation for movies / sound, PDFKit for PDFs, then Spotlight (`MDItem`) for what is missing and for **Last opened**;
   Preview = `ThumbnailService` 256 pt; Open with = `NSWorkspace.urlsForApplications(toOpen:)`, the default first), the folder's size state and the edit state. Several items = a `Summary`
   (kinds "PNG image × 8, Folder × 3", common parent else "Several locations", the sum of the files plus one walk per folder). The wording is Core (`GetInfoFormat`,
   `GetInfoMoreInfo`, `GetInfoSection` — unit-tested); `GetInfoModel+Rows` builds the label / value lines the view draws AND the driver reports.
-- **Folder size** (`GetInfoFolderSize.measure`, Core): an `fts` walk — physical (links are not followed), same volume, **hard links counted once** (dev + inode), logical bytes of regular files,
+- **Folder size** (`FolderSize.measure`, Core): an `fts` walk — physical (links are not followed), same volume, **hard links counted once** (dev + inode), logical bytes of regular files,
   "on disk" = `st_blocks * 512` including folders, a folder it cannot open counted and said so ("some folders couldn’t be read"), cancellable (checked every 64 entries), progress every
-  150 ms. It shows **"Calculating…" + "N items so far"**, then **"1.2 GB on disk (3,412 items)"** with the exact bytes under it. It is the FIRST folder-size service on main: FS1 should reuse
-  it (`GetInfoFolderTotals`) rather than write another. The window walks again (debounced 400 ms) when something below the folder changes (`SearchTreeWatcher`, S1's recursive FSEvents
-  stream, owned by the window and stopped with it), and **closing the window cancels the walk** (`Task` cancellation; `walkStats.cancelled` in the test state).
+  150 ms. It shows **"Calculating…" + "N items so far"**, then **"1.2 GB on disk (3,412 items)"** with the exact bytes under it. **It is the app's ONE folder walker** (ST1's
+  `SelectionSize` walks nothing — it asks a `FolderSizeSource`): FS1 measures with `FolderSize.measure` / `FolderTotals` behind its `FolderSizeSource`, never with a second walker. The
+  window walks again when something below the folder changes (`SearchTreeWatcher`, S1's recursive FSEvents stream, owned by the window and stopped with it) — **never by cancelling a
+  count that is running** (a folder that changes all the time would never be counted to the end): once it is over, at the earliest 400 ms after the change and at least as long after the last
+  count as that count took. **Closing the window cancels the walk** (`Task` cancellation; `walkStats.cancelled` in the test state), and so does a rename / move of the item mid-count — which
+  starts it again at the new path. **A drive being ejected** (`NSWorkspace.willUnmountNotification`) stops a count that walks it at once (its open folders would make the eject fail "in use";
+  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection).
 - **Live**: the parent folder is watched (`directories.watcher`), `FileJournal.didRecord` is folded in (`GetInfoFollow.apply`: a rename or move of the item or an ancestor re-targets the
   window — the SAME window, new title; the trash closes it), and an item changed behind the app's back is found again by a **file-ID bookmark** (`GetInfoLocator`: resolved path first
   would answer a stranger that took the name, so the file ID is compared; a path in a `.Trash` / `.Trashes` or nothing = gone → the window closes).
@@ -1276,7 +1280,8 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   `NSWorkspace.setDefaultApplication(at:toOpen:)` (under e2e it is only written to `changeAllRequests` — a test must never change what the developer's documents open with); *Locked* is
   `isUserImmutable`; *Sharing & Permissions* lists owner / group / everyone with Read & Write · Read only · Write only (folders: Drop Box) · No Access, and is editable only on the user's own, unlocked
   items (`GetInfoPermissions.canChange`; the lock shows which; **no privileged changes**, no ACLs — Finder's "custom" is not modelled). Edits that fail say why in plain words
-  (`GetInfoWriteFailure.sentence`) under the section. Comment, lock and permission writes are not journaled (they are not file moves).
+  (`GetInfoWriteFailure.sentence`) under the section the edit belongs to (`editErrorSection`). Comment, lock and permission writes are not journaled (they are not file moves). A rename
+  is asked about and done once per Return: the field losing focus to the question's sheet does not start a second one (`isResolvingName`).
 - **Tags**: T1 was not on main. Get Info shows the tag names the file carries (`URLResourceValues.tagNames`) as a read-only "Tags" line; **T1 replaces it** by setting
   `GetInfoSeams.shared.tagsRow = { urls in AnyView(…) }` (its coloured dots and the editable field), which then takes the line over.
 - **Sections** are stock `DisclosureGroup`s (found in the accessibility tree by their label = the title; the group has no identifier, SwiftUI would stamp it on every row inside); General,
@@ -1290,11 +1295,12 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   `get-info.hide-extension`, `get-info.locked`, `get-info.comment`, `get-info.open-with`, `get-info.change-all`, `get-info.privilege.<owner|group|everyone>`, `get-info.lock`, `get-info.preview`,
   `get-info.error`. e2e commands (`SE_E2E=1`): `get-info.test.hold-walks` / `release-walks` (a walk waits before it starts: look at "Calculating…", close the window mid-walk),
   `get-info.test.set.<class>.<readWrite|readOnly|writeOnly|none>` (the permission pop-ups), `get-info.test.open-with.other` / `.default`, `get-info.test.change-all`; they act on the newest window.
-  E2EKit: `app.overlay(number).screenshot(name)` (the compositor picture of ONE window; `SuperExplorerApp+OverlayScreenshot.swift`).
+  E2EKit: `app.overlay(number).screenshot(name)` = R2's `app.screenshot(name, overlay: number)` (the compositor picture of ONE window; `SuperExplorerApp+OverlayScreenshot.swift`).
 - **Gotchas:** `NSApp.keyWindow` is nil in an e2e app (it is never active) — use `window.isKeyWindow`; a hosting CONTROLLER as `contentViewController` resets a frame the code set (the window never grew);
   `fit` must not run inside SwiftUI's layout pass (the window and the content chased each other and the main thread stuck) — it is deferred and debounced; a fixture path is long, so the Where line wraps
   in a screenshot while `~/Documents` does not; `kMDItemTitle` is the file's own name for plain text, so a "Title" equal to the name is not shown.
-- **Not built:** ACLs / Finder's "custom access", the privileged "click the lock" unlock (only the user's own items are editable), editing several items together (the summary window only reads), the Inspector's "follow the pointer" mode.
+- **Not built:** Finder's own copy of a comment in the folder's `.DS_Store` (only the attribute is written — whether Finder's window shows a comment written here is a
+  check by hand), ACLs / Finder's "custom access", the privileged "click the lock" unlock (only the user's own items are editable), editing several items together (the summary window only reads), the Inspector's "follow the pointer" mode.
 
 ## Rules of the road (every feature)
 

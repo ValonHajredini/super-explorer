@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// What a folder holds, counted by walking it: the numbers Get Info's Size line shows ("1.2 GB on disk (3,412 items)").
-public struct GetInfoFolderTotals: Sendable, Equatable {
+public struct FolderTotals: Sendable, Equatable {
     /// Files, links and folders inside (not the folder itself) — Finder's "items".
     public var items = 0
     /// The bytes of every file's data, as `ls -l` would add them up (Finder's "(1,234,567 bytes)").
@@ -28,17 +28,17 @@ public struct GetInfoFolderTotals: Sendable, Equatable {
 /// Walks a folder and everything below it with `fts(3)` — one `lstat` per entry, nothing followed (a link counts as the link), nothing
 /// outside the folder's own volume. Blocking: call it off the main thread (`@concurrent`), poll `isCancelled` to stop it.
 ///
-/// It is the walk behind Get Info's live folder size and the summary window's total; FS1 (the list's Size column, the disk card) can
-/// reuse it.
-public enum GetInfoFolderSize {
+/// **The app's one folder walker** — the walk behind Get Info's live folder size and the summary window's total. FS1 (the list's
+/// Size column, the disk card, the status bar's `FolderSizeSource`) measures with it too; never write a second one.
+public enum FolderSize {
     /// `nil` when `isCancelled` said so. `progress` hears the running totals about every `progressInterval` seconds (and never
     /// after the walk is over): the window shows "Calculating… 1,234 items" from it. A folder that cannot be opened at all
     /// answers a total with `unreadableFolders == 1`.
     public static func measure(
         _ folder: URL, progressInterval: TimeInterval = 0.15,
-        isCancelled: () -> Bool = { false }, progress: (GetInfoFolderTotals) -> Void = { _ in }
-    ) -> GetInfoFolderTotals? {
-        var totals = GetInfoFolderTotals()
+        isCancelled: () -> Bool = { false }, progress: (FolderTotals) -> Void = { _ in }
+    ) -> FolderTotals? {
+        var totals = FolderTotals()
         guard let root = strdup(folder.path) else { return totals }
         defer { free(root) }
         var roots: [UnsafeMutablePointer<CChar>?] = [root, nil]
@@ -93,7 +93,7 @@ public enum GetInfoFolderSize {
     }
 
     private static func add(
-        _ pointer: UnsafeMutablePointer<stat>?, to totals: inout GetInfoFolderTotals, seen: inout Set<FileIdentity>, countsData: Bool
+        _ pointer: UnsafeMutablePointer<stat>?, to totals: inout FolderTotals, seen: inout Set<FileIdentity>, countsData: Bool
     ) {
         guard let st = pointer?.pointee else { return }
         // a file with several names takes its blocks once

@@ -94,11 +94,30 @@ final class GetInfoWindow: NSWindow {
     /// ⌘W closes THIS window. AppKit offers a key equivalent to the key window before the menu bar, whose Close Window line acts
     /// on the browser window behind (`tab.close`, which also learns about this window for a click on the menu line).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, event.charactersIgnoringModifiers == "w" {
+        if GetInfoCloseKey.matches(event) {
             performClose(nil)
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// The Inspector's panel: ⌘W closes it while it is the key window (its name field has the keyboard), like a Get Info window —
+/// not the browser tab behind it.
+final class GetInfoInspectorPanel: NSPanel, CloseableAuxiliaryWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if GetInfoCloseKey.matches(event) {
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// ⌘W, whatever Caps Lock says.
+enum GetInfoCloseKey {
+    static func matches(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        return flags == .command && event.charactersIgnoringModifiers?.lowercased() == "w"
     }
 }

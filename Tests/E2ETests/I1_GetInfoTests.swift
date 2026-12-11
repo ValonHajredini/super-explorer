@@ -169,6 +169,10 @@ struct I1_GetInfoTests {
             try await Self.select(app, env, ["notes.md"])
             #expect(try await app.key("cmd+i") == "menu")
             let overlay = try await Self.waitWindow(app, file)
+            // Last opened comes with the file's metadata, read off the main thread a moment after the window's first facts
+            try await app.waitUntil("the metadata is read") {
+                $0.feature("get-info")["windows"].array.first { $0["targets"].strings == [file] }?["metadataLoaded"].bool == true
+            }
             let w = try #require(try await Self.window(app, file))
 
             #expect(w["title"].string == "notes.md Info")
@@ -240,6 +244,12 @@ struct I1_GetInfoTests {
             #expect(try await app.menu(["File", "Close Window"]).performed)
             try await Self.waitCount(app, 0)
             #expect(try await app.state().windows.count == 1, "the browser window is still there after the menu line too")
+
+            // the Settings window is such a window too (it used to take the browser tab behind it)
+            #expect(try await app.key("cmd+,") == "menu")
+            #expect(try await app.menu(["File", "Close Window"]).performed)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try await app.state().windows.count == 1, "⌘W in Settings closes Settings, not the browser window")
         }
     }
 
@@ -320,6 +330,29 @@ struct I1_GetInfoTests {
             }
             #expect(Self.digits(try await Self.window(app, folder)?["secondary"]["size"].string) == "15005")
             #expect(try await Self.info(app)["walkStats"]["finished"].int ?? 0 >= 3)
+        }
+    }
+
+    @Test("A folder renamed while it is being counted: the window follows it and the count still ends (it is not lost with the old name)")
+    func renameWhileCounting() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        try await Self.launch(env) { app in
+            _ = try await app.command("get-info.test.hold-walks")
+            try await Self.select(app, env, ["Projects"])
+            try await app.key("cmd+i")
+            try await Self.waitWindow(app, env.path("Projects"))
+            try await app.waitUntil("calculating") { $0.feature("get-info")["windows"][0]["sizeState"].string == "calculating" }
+
+            // renamed by another program while the count waits
+            try env.fx.rename("Projects", to: "Work")
+            try await Self.waitWindow(app, env.path("Work"))
+            _ = try await app.command("get-info.test.release-walks")
+            try await app.waitUntil("the count ends at the new name") {
+                $0.feature("get-info")["windows"][0]["sizeState"].string == "done"
+                    && $0.feature("get-info")["windows"][0]["rows"]["size"].string?.hasSuffix("4 items)") == true
+            }
+            #expect(try await Self.info(app)["windows"][0]["title"].string == "Work Info")
         }
     }
 
@@ -435,6 +468,10 @@ struct I1_GetInfoTests {
             try await app.command("fileops.alert.button-2")
             try await app.waitUntil("renamed") { $0.feature("get-info")["windows"].array.first?["targets"].strings == [env.path("report.csv")] }
             #expect(Self.exists(env.path("report.csv")) && !Self.exists(path))
+            // one question per Return: the field losing the keyboard to the sheet never asks a second time (nor renames twice)
+            let said = try await app.state().feature("fileops")["alerts"].array.compactMap { $0["title"].string }
+            #expect(said.filter { $0.contains(".csv") }.count == 2, "\(said)")
+            #expect(try await Self.alert(app)["title"].string == nil, "no question is left up")
         }
     }
 
@@ -568,6 +605,57 @@ struct I1_GetInfoTests {
         }
     }
 
+    /// Runs `hdiutil` (a disk image of the test's own stands in for a USB drive) and says whether it worked.
+    @discardableResult
+    static func hdiutil(_ arguments: [String]) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return false }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+
+    @Test("A drive ejected while Get Info windows of its items are open: a count walking it stops (the eject is not refused as “in use”) and the windows close")
+    func ejectedDriveClosesItsWindows() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        let work = try Fixture.make([:], prefix: "se-fixture-drive")
+        defer { work.delete() }
+        let image = work.path("drive.dmg"), mount = work.path("Drive")
+        try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: true)
+        // -nobrowse: the image never shows in Finder; a 4 MB HFS+ image of our own, attached at a folder of the fixture
+        try #require(Self.hdiutil(["create", "-size", "4m", "-fs", "HFS+", "-volname", "SEI1Drive", "-layout", "NONE", image]))
+        try #require(Self.hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]))
+        var attached = true
+        defer { if attached { Self.hdiutil(["detach", "-force", mount]) } }
+        try "on the drive".write(toFile: mount + "/report.txt", atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: mount + "/Folder/inner", withIntermediateDirectories: true)
+        try Data(count: 50_000).write(to: URL(fileURLWithPath: mount + "/Folder/inner/a.bin"))
+
+        try await Self.launch(env, startPath: mount) { app in
+            let file = mount + "/report.txt", folder = mount + "/Folder"
+            try await app.waitUntil("the drive is listed") { $0.pane.visibleNames.contains("report.txt") }
+            // the folder's count is held, so it is still "running" when the drive goes
+            _ = try await app.command("get-info.test.hold-walks")
+            try await Self.select(app, paths: [file, folder])
+            try await app.key("cmd+i")
+            try await Self.waitCount(app, 2)
+            try await Self.waitWindow(app, file)
+            try await Self.waitWindow(app, folder)
+
+            let ejected = Self.hdiutil(["detach", mount])
+            #expect(ejected, "the drive ejects: nothing of Get Info keeps it busy")
+            if !ejected { Self.hdiutil(["detach", "-force", mount]) }
+            attached = false
+            try await Self.waitCount(app, 0, "windows once the drive is gone")
+            try await app.waitUntil("the held count was stopped") { ($0.feature("get-info")["walkStats"]["cancelled"].int ?? 0) >= 1 }
+            _ = try await app.command("get-info.test.release-walks")
+        }
+    }
+
     // MARK: comments
 
     @Test("Comments are Finder's comments: typed into the window they are saved in the file's own metadata, and read back")
@@ -584,6 +672,9 @@ struct I1_GetInfoTests {
             try await overlay.click(label: "Comments", role: "AXDisclosureTriangle")
             try await app.waitUntil("the section is open") { $0.feature("get-info")["windows"][0]["open"].strings.contains("comments") }
             try await overlay.waitForElement(identifier: "get-info.comment")
+            // another program's attribute on the same file must survive the comment
+            let other = Array("keep me".utf8)
+            #expect(setxattr(file, "com.example.se-i1", other, other.count, 0, 0) == 0)
             try await overlay.click(identifier: "get-info.comment")
             try await overlay.type("Check the totals")
             // leaving the field saves it
@@ -591,6 +682,11 @@ struct I1_GetInfoTests {
             try await app.waitUntil("the comment is saved") { $0.feature("get-info")["windows"][0]["commentsSaved"].int == 1 }
             #expect(Self.xattrString(attribute, at: file) == "Check the totals", "the same attribute Finder and Spotlight read")
             #expect(try await Self.window(app, file)?["comment"].string == "Check the totals")
+            // the form Finder writes: a binary property list
+            let size = getxattr(file, attribute, nil, 0, 0, 0)
+            var bytes = [UInt8](repeating: 0, count: max(size, 0))
+            #expect(size > 8 && getxattr(file, attribute, &bytes, size, 0, 0) == size && String(decoding: bytes.prefix(8), as: UTF8.self) == "bplist00")
+            #expect(Self.hasXattr("com.example.se-i1", at: file), "the other attribute is still there")
 
             // a comment written by another program shows up in the open window
             let plist = try PropertyListSerialization.data(fromPropertyList: "Changed elsewhere", format: .binary, options: 0)
@@ -804,6 +900,17 @@ struct I1_GetInfoTests {
             try await app.key("cmd+i")
             try await Self.waitWindow(app, env.path("two.txt"))
             #expect(try await Self.info(app)["inspector"]["shown"].bool == true)
+
+            // ⌘W while the Inspector has the keyboard (its name field) closes the Inspector — not the browser tab behind it
+            let panel = app.overlay(try #require(try await Self.info(app)["inspector"]["windowNumber"].int))
+            try await panel.click(identifier: "get-info.name-field")
+            #expect(try await panel.key("cmd+w") == "window")
+            try await app.waitUntil("the Inspector closed") { $0.feature("get-info")["inspector"]["shown"].bool == false }
+            #expect(try await app.state().windows.count == 1, "the browser window is still there")
+            #expect(try await app.key("alt+cmd+i") == "menu")
+            try await app.waitUntil("shown again, on the selection") {
+                $0.feature("get-info")["inspector"]["shown"].bool == true && $0.feature("get-info")["inspector"]["targets"].strings == [env.path("two.txt")]
+            }
 
             // the same line hides it
             #expect(try await app.key("alt+cmd+i") == "menu")

@@ -43,6 +43,10 @@ struct GetInfoPermissionsTests {
         // a file is never a drop box
         #expect(GetInfoPrivilege.choices(isFolder: false) == [.readWrite, .readOnly, .none])
         #expect(GetInfoPrivilege.choices(isFolder: true).count == 4)
+        // a file that is write-only already keeps that line, so its pop-up can show what it has
+        #expect(GetInfoPrivilege.choices(isFolder: false, current: .writeOnly) == [.readWrite, .readOnly, .writeOnly, .none])
+        #expect(GetInfoPrivilege.choices(isFolder: false, current: .readOnly) == [.readWrite, .readOnly, .none])
+        #expect(GetInfoPrivilege.choices(isFolder: true, current: .writeOnly).count == 4)
     }
 
     @Test func settingAClassKeepsTheFolderEnterableAndTheScriptExecutable() {

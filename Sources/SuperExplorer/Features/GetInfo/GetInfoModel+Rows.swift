@@ -94,7 +94,7 @@ extension GetInfoModel {
     /// "PDF document — 184 KB" (one item), "3 folders, 2 files …" (several).
     var headerLine1: String {
         if let facts { return GetInfoFormat.headerKindAndSize(kind: facts.kind, size: headerSize) }
-        guard let summary, case .done = sizeState, let text = sizeText else { return "" }
+        guard summary != nil, case .done = sizeState, let text = sizeText else { return "" }
         return text.primary
     }
 

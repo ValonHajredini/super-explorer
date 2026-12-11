@@ -99,7 +99,7 @@ extension GetInfoModel {
             if first { startWalk(url) }
         }
         if changedContents { loadDetails(for: facts) }
-        if kindChanged { loadApps(for: facts) }
+        if kindChanged || appsStale { loadApps(for: facts) }
     }
 
     /// The item is not at its path: moved or renamed by another app (found again by file identity), or gone.
@@ -124,7 +124,7 @@ extension GetInfoModel {
     func markGone() {
         guard !isGone else { return }
         isGone = true
-        walkTask?.cancel()
+        cancelWalk()
         unwatch()
         onGone?()
     }
@@ -154,19 +154,23 @@ extension GetInfoModel {
         }
     }
 
+    /// Its own task, not one of `detailTasks`: a file that changes while the list is read must not cancel the list for good.
     func loadApps(for facts: GetInfoFacts) {
+        appsStale = false
+        appsTask?.cancel()
+        appsTask = nil
         guard !facts.isDirectory, !facts.isApplication, !facts.isSymlink else {
             apps = []
             return
         }
         let (url, token) = (facts.url, generation)
-        detailTasks.append(
-            Task { [weak self] in
-                let loaded = await Self.loadApps(for: url)
-                guard let self, !Task.isCancelled, self.generation == token else { return }
-                self.apps = loaded.apps
-                self.chosenAppID = loaded.chosen
-            })
+        appsTask = Task { [weak self] in
+            let loaded = await Self.loadApps(for: url)
+            guard let self, !Task.isCancelled, self.generation == token else { return }
+            self.appsTask = nil
+            self.apps = loaded.apps
+            self.chosenAppID = loaded.chosen
+        }
     }
 
     /// The apps LaunchServices knows for this file, the default first, and the one chosen for this file alone.
@@ -201,20 +205,29 @@ extension GetInfoModel {
     func startWalk(_ url: URL, refresh: Bool = false) {
         walkTask?.cancel()
         walks += 1
-        let token = generation
+        walkSerial += 1
+        let (token, serial) = (generation, walkSerial)
+        isWalking = true
+        walkScheduled = false
         if !refresh { sizeState = .calculating(items: 0) }
         let report = progressReporter(token: token)
+        let began = Date.timeIntervalSinceReferenceDate
         walkTask = Task { [weak self] in
             let totals = await Self.walk(url, progress: report)
-            guard let self, self.generation == token else { return }
-            guard let totals else {
+            // a newer count (or a cancel) took over: this answer is about a folder as it was
+            guard let self, self.walkSerial == serial else { return }
+            self.walkTask = nil
+            self.isWalking = false
+            self.lastWalkSeconds = Date.timeIntervalSinceReferenceDate - began
+            guard self.generation == token else { return }
+            guard let totals, !Task.isCancelled else {
                 self.walksCancelled += 1
                 return
             }
             self.sizeState = .done(totals)
             if self.walkPending {
                 self.walkPending = false
-                self.startWalk(url, refresh: true)
+                self.scheduleWalk()
             }
         }
     }
@@ -229,28 +242,30 @@ extension GetInfoModel {
         }
     }
 
-    /// The folder changed below: count it again — once the running count is over, and not more often than every half second.
+    /// The folder changed below: count it again — never by cancelling a count that is running (a folder that changes all the time,
+    /// a build folder or `~/Library`, would then never be counted to the end), but once it is over; at the earliest 400 ms after the
+    /// change and at least as long after the last count as that count took, so counting never takes more than half the time.
     func scheduleWalk() {
-        guard targets.count == 1, let facts, facts.needsWalk else { return }
-        if case .calculating = sizeState {
+        guard targets.count == 1, let facts, facts.needsWalk, !isGone else { return }
+        if isWalking {
             walkPending = true
             return
         }
-        guard !walkPending else { return }
-        walkPending = true
-        let (url, token) = (facts.url, generation)
+        guard !walkScheduled else { return }
+        walkScheduled = true
+        let (url, token, serial) = (facts.url, generation, walkSerial)
+        let delay = max(0.4, min(lastWalkSeconds, 30))
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
-            guard let self, self.generation == token, self.walkPending else { return }
-            self.walkPending = false
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, self.generation == token, self.walkSerial == serial, self.walkScheduled else { return }
             self.startWalk(url, refresh: true)
         }
     }
 
-    @concurrent static func walk(_ url: URL, progress: @escaping @Sendable (Int) -> Void) async -> GetInfoFolderTotals? {
+    @concurrent static func walk(_ url: URL, progress: @escaping @Sendable (Int) -> Void) async -> FolderTotals? {
         GetInfoWalkStats.shared.began()
         await GetInfoWalkStats.shared.waitWhileHeld()
-        let totals = GetInfoFolderSize.measure(url, isCancelled: { Task.isCancelled }, progress: { progress($0.items) })
+        let totals = FolderSize.measure(url, isCancelled: { Task.isCancelled }, progress: { progress($0.items) })
         GetInfoWalkStats.shared.ended(cancelled: totals == nil)
         return totals
     }
@@ -280,7 +295,7 @@ extension GetInfoModel {
             self.summary = read.summary
             self.announceTitle()
             guard !read.folders.isEmpty else {
-                self.sizeState = .done(GetInfoFolderTotals())
+                self.sizeState = .done(FolderTotals())
                 return
             }
             self.walks += 1
@@ -319,7 +334,7 @@ extension GetInfoModel {
         return SummaryRead(summary: summary, folders: folders)
     }
 
-    @concurrent static func walkAll(_ folders: [URL], progress: @escaping @Sendable (Int) -> Void) async -> GetInfoFolderTotals? {
+    @concurrent static func walkAll(_ folders: [URL], progress: @escaping @Sendable (Int) -> Void) async -> FolderTotals? {
         GetInfoWalkStats.shared.began()
         await GetInfoWalkStats.shared.waitWhileHeld()
         let result = measureAll(folders, progress: progress)
@@ -327,12 +342,12 @@ extension GetInfoModel {
         return result
     }
 
-    nonisolated private static func measureAll(_ folders: [URL], progress: @escaping @Sendable (Int) -> Void) -> GetInfoFolderTotals? {
-        var total = GetInfoFolderTotals()
+    nonisolated private static func measureAll(_ folders: [URL], progress: @escaping @Sendable (Int) -> Void) -> FolderTotals? {
+        var total = FolderTotals()
         for folder in folders {
             let base = total.items + folders.count
             guard
-                let part = GetInfoFolderSize.measure(
+                let part = FolderSize.measure(
                     folder, isCancelled: { Task.isCancelled }, progress: { progress(base + $0.items) })
             else { return nil }
             total.items += part.items + 1  // the folder itself is an item of the selection's total
@@ -342,6 +357,56 @@ extension GetInfoModel {
         }
         total.items -= folders.count  // the selection's own folders are listed by the "N items" title, not counted inside
         return total
+    }
+
+    // MARK: a volume that goes away
+
+    /// A drive being ejected: a count still walking it holds some of its folders open, which would make the eject fail ("in use"),
+    /// so it stops at once (and starts again if the drive turns out to stay); once the drive is gone the item is read again, finds
+    /// itself gone and the window closes — the Inspector goes back to the selection.
+    func observeVolumes() {
+        let center = NSWorkspace.shared.notificationCenter
+        volumeObservers.append(
+            center.addObserver(forName: NSWorkspace.willUnmountNotification, object: nil, queue: .main) { [weak self] note in
+                let volume = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+                MainActor.assumeIsolated { self?.volumeWillGo(volume) }
+            })
+        volumeObservers.append(
+            center.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { [weak self] note in
+                let volume = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+                MainActor.assumeIsolated { self?.volumeDidGo(volume) }
+            })
+    }
+
+    /// Something this model shows lives on `volume`.
+    func isOnVolume(_ volume: URL?) -> Bool {
+        guard let volume, PathUtil.normalize(volume.path) != "/" else { return false }
+        let root = volume.fileNormalized
+        return targets.contains { $0 == root || PathUtil.isInside($0, of: root) }
+    }
+
+    func volumeWillGo(_ volume: URL?) {
+        guard isOnVolume(volume), !isGone else { return }
+        let wasCounting = isWalking || walkPending || walkScheduled || (isSummary && reloadTask != nil)
+        guard wasCounting else { return }
+        cancelWalk()
+        if isSummary { reloadTask?.cancel() }
+        // the eject may still fail (another app uses the drive): then the count goes on, a few seconds later
+        let token = generation
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, !self.isGone, self.generation == token, case .calculating = self.sizeState else { return }
+            if self.isSummary {
+                self.startSummaryRead()
+            } else if let facts = self.facts, facts.needsWalk, !self.isWalking {
+                self.startWalk(facts.url)
+            }
+        }
+    }
+
+    func volumeDidGo(_ volume: URL?) {
+        guard isOnVolume(volume), !isGone else { return }
+        reloadNow()
     }
 
     // MARK: this app's own file operations

@@ -61,8 +61,9 @@ public enum GetInfoXattr {
     }
 }
 
-/// The comment of Finder's Get Info (`kMDItemFinderComment`): a string in a binary property list in an extended attribute, which
-/// Spotlight indexes and Finder reads — the same place Finder itself keeps it, so a comment written here shows there and the other way round.
+/// The comment of Finder's Get Info (`kMDItemFinderComment`): a string in a binary property list in an extended attribute — what Finder
+/// writes next to its own copy in the folder's `.DS_Store`, and what Spotlight indexes. A comment Finder wrote shows here; whether Finder's
+/// window shows one written here (it may prefer its `.DS_Store` copy, which nothing but Finder writes) is a check by hand.
 public enum GetInfoComment {
     public static let attribute = "com.apple.metadata:kMDItemFinderComment"
 

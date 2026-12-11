@@ -91,14 +91,14 @@ struct GetInfoFactsTests {
 }
 
 @Suite("Get Info · counting a folder")
-struct GetInfoFolderSizeTests {
+struct FolderSizeTests {
     @Test func itCountsItemsBytesAndBlocksBelowTheFolder() throws {
         let box = try Sandbox()
         try box.file("Tree/a.txt", String(repeating: "a", count: 10))
         try box.file("Tree/sub/b.txt", String(repeating: "b", count: 20))
         try box.file("Tree/sub/deeper/c.txt", String(repeating: "c", count: 5000))
         try box.file("Tree/.hidden", "h")  // hidden files are part of the folder
-        let totals = try #require(GetInfoFolderSize.measure(box.url("Tree")))
+        let totals = try #require(FolderSize.measure(box.url("Tree")))
         // a.txt, sub, b.txt, deeper, c.txt, .hidden
         #expect(totals.items == 6)
         #expect(totals.logicalBytes == 10 + 20 + 5000 + 1)
@@ -109,16 +109,16 @@ struct GetInfoFolderSizeTests {
 
     @Test func anEmptyFolderHoldsNothing() throws {
         let box = try Sandbox()
-        let totals = try #require(GetInfoFolderSize.measure(try box.folder("Empty")))
+        let totals = try #require(FolderSize.measure(try box.folder("Empty")))
         #expect(totals.items == 0 && totals.logicalBytes == 0)
     }
 
     @Test func aHardLinkedFileIsCountedOnceByWeight() throws {
         let box = try Sandbox()
         let first = try box.file("Tree/one.bin", String(repeating: "z", count: 20_000))
-        let alone = try #require(GetInfoFolderSize.measure(box.url("Tree")))
+        let alone = try #require(FolderSize.measure(box.url("Tree")))
         #expect(link(first.path, box.url("Tree/two.bin").path) == 0)
-        let both = try #require(GetInfoFolderSize.measure(box.url("Tree")))
+        let both = try #require(FolderSize.measure(box.url("Tree")))
         #expect(both.items == 2)
         #expect(both.logicalBytes == alone.logicalBytes)
         #expect(both.allocatedBytes == alone.allocatedBytes)
@@ -129,7 +129,7 @@ struct GetInfoFolderSizeTests {
         try box.file("Elsewhere/big.bin", String(repeating: "x", count: 100_000))
         try box.folder("Tree")
         try FileManager.default.createSymbolicLink(at: box.url("Tree/link"), withDestinationURL: box.url("Elsewhere"))
-        let totals = try #require(GetInfoFolderSize.measure(box.url("Tree")))
+        let totals = try #require(FolderSize.measure(box.url("Tree")))
         #expect(totals.items == 1)
         #expect(totals.logicalBytes == 0)
     }
@@ -139,7 +139,7 @@ struct GetInfoFolderSizeTests {
         try box.file("Tree/open.txt", "x")
         try box.file("Tree/locked/inside.txt", "y")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: box.url("Tree/locked").path)
-        let totals = try #require(GetInfoFolderSize.measure(box.url("Tree")))
+        let totals = try #require(FolderSize.measure(box.url("Tree")))
         #expect(totals.unreadableFolders == 1)
         #expect(totals.isPartial)
         #expect(totals.items == 2)  // open.txt and the folder itself; what is inside it is not known
@@ -148,14 +148,14 @@ struct GetInfoFolderSizeTests {
     @Test func aCancelledWalkAnswersNil() throws {
         let box = try Sandbox()
         for i in 0..<200 { try box.file("Tree/f\(i).txt") }
-        #expect(GetInfoFolderSize.measure(box.url("Tree"), isCancelled: { true }) == nil)
+        #expect(FolderSize.measure(box.url("Tree"), isCancelled: { true }) == nil)
     }
 
     @Test func progressIsReportedWhileItWalks() throws {
         let box = try Sandbox()
         for i in 0..<300 { try box.file("Tree/f\(i).txt") }
         nonisolated(unsafe) var reports: [Int] = []
-        let totals = GetInfoFolderSize.measure(box.url("Tree"), progressInterval: 0, progress: { reports.append($0.items) })
+        let totals = FolderSize.measure(box.url("Tree"), progressInterval: 0, progress: { reports.append($0.items) })
         #expect(totals?.items == 300)
         #expect(!reports.isEmpty)
         #expect(reports == reports.sorted())
@@ -164,7 +164,7 @@ struct GetInfoFolderSizeTests {
 
     @Test func aFolderThatIsNotThereIsReportedUnreadable() throws {
         let box = try Sandbox()
-        let totals = GetInfoFolderSize.measure(box.url("nowhere"))
+        let totals = FolderSize.measure(box.url("nowhere"))
         #expect(totals?.items == 0)
         #expect(totals?.unreadableFolders == 1)
     }

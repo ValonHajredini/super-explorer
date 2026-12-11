@@ -256,23 +256,28 @@ struct GetInfoGeneral: View {
                     )
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12))
+                    .disabled(!model.canChangeLock)
                     .accessibilityIdentifier("get-info.locked")
                 }
             }
-            if let error = model.editError { GetInfoErrorLine(text: error) }
+            GetInfoErrorLine(model: model, section: .general)
         }
     }
 }
 
+/// Why the last edit of this section did not happen — only under the section the edit belongs to.
 struct GetInfoErrorLine: View {
-    let text: String
+    let model: GetInfoModel
+    let section: GetInfoSection
 
     var body: some View {
-        Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("get-info.error")
+        if let text = model.editError, model.editErrorSection == section {
+            Label(text, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("get-info.error")
+        }
     }
 }
 
@@ -306,6 +311,7 @@ struct GetInfoNameSection: View {
                 .disabled(!facts.hasExtension)
                 .accessibilityIdentifier("get-info.hide-extension")
             }
+            GetInfoErrorLine(model: model, section: .nameAndExtension)
         }
     }
 }
@@ -333,7 +339,7 @@ struct GetInfoCommentSection: View {
                 }
                 .accessibilityLabel(String(localized: "Comments"))
                 .accessibilityIdentifier("get-info.comment")
-            if let error = model.editError { GetInfoErrorLine(text: error) }
+            GetInfoErrorLine(model: model, section: .comments)
         }
     }
 }
@@ -376,7 +382,7 @@ struct GetInfoOpenWithSection: View {
             Button(String(localized: "Change All…")) { model.askChangeAll() }
                 .disabled(model.currentApp == nil)
                 .accessibilityIdentifier("get-info.change-all")
-            if let error = model.editError { GetInfoErrorLine(text: error) }
+            GetInfoErrorLine(model: model, section: .openWith)
         }
     }
 
@@ -442,7 +448,7 @@ struct GetInfoPermissionsSection: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("get-info.lock-text")
             }
-            if let error = model.editError { GetInfoErrorLine(text: error) }
+            GetInfoErrorLine(model: model, section: .permissions)
         }
     }
 }
@@ -461,7 +467,7 @@ struct GetInfoPermissionLine: View {
                     String(localized: "\(row.name) privilege"),
                     selection: Binding(get: { row.privilege }, set: { model.setPrivilege($0, for: row.permissionClass) })
                 ) {
-                    ForEach(GetInfoPrivilege.choices(isFolder: isFolder), id: \.self) { privilege in
+                    ForEach(GetInfoPrivilege.choices(isFolder: isFolder, current: row.privilege), id: \.self) { privilege in
                         Text(privilege.title(isFolder: isFolder)).tag(privilege)
                     }
                 }

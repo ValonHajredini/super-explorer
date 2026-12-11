@@ -46,7 +46,7 @@ public enum GetInfoFormat {
     }
 
     /// A folder whose walk is done: "1.2 GB on disk (3,412 items)", and its bytes under it.
-    public static func folderSize(_ totals: GetInfoFolderTotals) -> SizeText {
+    public static func folderSize(_ totals: FolderTotals) -> SizeText {
         let onDisk = totals.allocatedBytes == 0 ? String(localized: "Zero bytes") : shortSize(totals.allocatedBytes)
         var primary = String(localized: "\(onDisk) on disk (\(items(totals.items)))")
         if totals.isPartial { primary += " — " + String(localized: "some folders couldn’t be read") }

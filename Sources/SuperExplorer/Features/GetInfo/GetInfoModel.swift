@@ -15,7 +15,7 @@ final class GetInfoModel {
         case none
         /// A folder is being counted; `items` is how many entries the walk has met so far.
         case calculating(items: Int)
-        case done(GetInfoFolderTotals)
+        case done(FolderTotals)
     }
 
     /// An app that can open the file shown in "Open with".
@@ -63,12 +63,17 @@ final class GetInfoModel {
 
     /// Why the last edit (comment, lock, permissions, app) did not happen, in plain words; cleared by the next one that works.
     var editError: String?
+    /// The section that edit belongs to: the line shows under that section only.
+    var editErrorSection: GetInfoSection?
 
     /// What the text fields hold while the person edits them.
     var nameDraft = ""
     var commentDraft = ""
     @ObservationIgnored var isEditingName = false
     @ObservationIgnored var isEditingComment = false
+    /// A rename typed in the window is being asked about (a sheet is up) or carried out: Return and the field losing focus to that
+    /// sheet must not start a second one.
+    @ObservationIgnored var isResolvingName = false
 
     @ObservationIgnored weak var window: NSWindow?
     /// The window title changed ("Report.pdf Info").
@@ -96,11 +101,25 @@ final class GetInfoModel {
     @ObservationIgnored var reloadTask: Task<Void, Never>?
     @ObservationIgnored var reloadPending = false
     @ObservationIgnored var walkTask: Task<Void, Never>?
+    /// Which walk is the current one (a newer one, or a cancel, makes an older one's answer moot).
+    @ObservationIgnored var walkSerial = 0
+    /// A count is running right now.
+    @ObservationIgnored var isWalking = false
+    /// The folder changed while a count was running: count once more when it is over.
     @ObservationIgnored var walkPending = false
+    /// A count is waiting for its moment (`scheduleWalk`).
+    @ObservationIgnored var walkScheduled = false
+    /// How long the last count took: the next one waits at least that long, so a folder that changes all the time is not counted
+    /// without a break.
+    @ObservationIgnored var lastWalkSeconds: Double = 0
     @ObservationIgnored var detailTasks: [Task<Void, Never>] = []
+    @ObservationIgnored var appsTask: Task<Void, Never>?
+    /// The "Open with" list must be read again at the item's new path (a retarget dropped the answer on its way).
+    @ObservationIgnored var appsStale = false
     @ObservationIgnored var parentTokens: [DirectoryWatcher.Token] = []
     @ObservationIgnored var treeWatcher: SearchTreeWatcher?
     @ObservationIgnored var journalObserver: NSObjectProtocol?
+    @ObservationIgnored var volumeObservers: [NSObjectProtocol] = []
     @ObservationIgnored var generation = 0
     @ObservationIgnored var loadedModified: Date?
 
@@ -116,6 +135,7 @@ final class GetInfoModel {
                 self.journalDidRecord(entry)
             }
         }
+        observeVolumes()
     }
 
     // MARK: targets
@@ -155,11 +175,24 @@ final class GetInfoModel {
     func retarget(to url: URL) {
         let new = url.fileNormalized
         guard targets.count == 1, targets[0] != new else { return }
+        let wasCounting = isWalking || walkPending || walkScheduled
         targets = [new]
+        // every answer still on its way was asked at the old path and is dropped (`generation`): ask again at the new one — the
+        // details (`loadedModified` forgotten), the apps, and a count that was running (else "Calculating…" would never end)
         generation += 1
+        cancelWalk()
+        for task in detailTasks { task.cancel() }
+        detailTasks = []
+        if appsTask != nil { appsStale = true }
+        appsTask?.cancel()
+        appsTask = nil
+        loadedModified = nil
         unwatch()
         watchSingle(new)
         reloadNow()
+        if wasCounting, facts?.needsWalk == true {
+            if case .done = sizeState { startWalk(new, refresh: true) } else { startWalk(new) }
+        }
         onRetarget?()
     }
 
@@ -184,6 +217,8 @@ final class GetInfoModel {
         stopWork()
         if let journalObserver { NotificationCenter.default.removeObserver(journalObserver) }
         journalObserver = nil
+        for observer in volumeObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        volumeObservers = []
     }
 
     func stopWork() {
@@ -191,12 +226,23 @@ final class GetInfoModel {
         reloadTask?.cancel()
         reloadTask = nil
         reloadPending = false
-        walkTask?.cancel()
-        walkTask = nil
-        walkPending = false
+        cancelWalk()
         for task in detailTasks { task.cancel() }
         detailTasks = []
+        appsTask?.cancel()
+        appsTask = nil
+        appsStale = false
         unwatch()
+    }
+
+    /// Stops the running count (and any that was waiting): its answer, if one still comes, is not used.
+    func cancelWalk() {
+        walkTask?.cancel()
+        walkTask = nil
+        walkSerial += 1
+        isWalking = false
+        walkPending = false
+        walkScheduled = false
     }
 
     func unwatch() {
@@ -232,7 +278,7 @@ final class GetInfoModel {
             case .calculating(let items): return GetInfoFormat.calculating(itemsSoFar: items)
             case .none: return GetInfoFormat.calculating(itemsSoFar: 0)
             case .done(let folders):
-                let totals = GetInfoFolderTotals(
+                let totals = FolderTotals(
                     items: folders.items, logicalBytes: summary.fileLogical + folders.logicalBytes,
                     allocatedBytes: summary.fileAllocated + folders.allocatedBytes, unreadableFolders: folders.unreadableFolders)
                 let onDisk = totals.allocatedBytes == 0 ? String(localized: "Zero bytes") : GetInfoFormat.shortSize(totals.allocatedBytes)

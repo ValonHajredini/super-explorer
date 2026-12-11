@@ -9,10 +9,11 @@ import SwiftUI
 final class GetInfoInspector: NSObject, NSWindowDelegate {
     static let shared = GetInfoInspector()
 
-    private(set) var panel: NSPanel?
+    private(set) var panel: GetInfoInspectorPanel?
     let model = GetInfoModel()
     private var loop: ObservationLoop?
-    private var followed: BrowserModel?
+    /// Weak: a browser window that closes is not kept alive by the Inspector that followed it.
+    private weak var followed: BrowserModel?
     private var observers: [NSObjectProtocol] = []
 
     var isShown: Bool { panel?.isVisible == true }
@@ -37,8 +38,8 @@ final class GetInfoInspector: NSObject, NSWindowDelegate {
         model.setTargets([])
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(
+    private func makePanel() -> GetInfoInspectorPanel {
+        let panel = GetInfoInspectorPanel(
             contentRect: NSRect(x: 0, y: 0, width: GetInfoMetrics.width, height: 560),
             styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = String(localized: "Info")
