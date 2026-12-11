@@ -2,17 +2,20 @@ import Foundation
 
 /// The words of undo: what Edit ▸ Undo names ("Undo Move of 3 Items"), and what the sheet says when an undo could not be done.
 public enum UndoWording {
-    /// The name of an operation as the Edit menu shows it after "Undo" / "Redo": `Move of “a.txt”`, `Move of 3 Items`, `Rename`,
-    /// `New Folder`, `Duplicate`, `Move to Trash`. (`UndoManager.setActionName`; the system adds "Undo " / "Redo ".)
+    /// The name of an operation as the Edit menu shows it after "Undo" / "Redo" — **Finder's own wording on this macOS** (read from
+    /// Finder's `LocalizableMerged.strings`: "Undo Move of “^1”" / "Undo Move of ^0 Items", "Undo Copy of …", "Undo Duplicate of …",
+    /// "Undo New Folder", "Undo Rename"): `Move of “a.txt”`, `Move of 3 Items`, `Copy of “a.txt”`, `Duplicate of “a.txt”` (the item
+    /// that was duplicated, not the copy: "a copy.txt" is the duplicate OF "a.txt"), `Rename`, `New Folder`. Moving to the Trash is a
+    /// **move** in Finder ("Undo Move of “a.txt”"), so it is one here; Finder has no New File, ours follows New Folder.
+    /// (`UndoManager.setActionName`; the system adds "Undo " / "Redo ".)
     public static func actionName(op: JournalOp, items: [JournalItem]) -> String {
         switch op {
-        case .move: ofItems(String(localized: "Move"), op: op, items)
+        case .move, .trash: ofItems(String(localized: "Move"), op: op, items)
         case .copy: ofItems(String(localized: "Copy"), op: op, items)
         case .rename: String(localized: "Rename")
-        case .duplicate: String(localized: "Duplicate")
+        case .duplicate: ofItems(String(localized: "Duplicate"), op: op, items)
         case .newFolder: String(localized: "New Folder")
         case .newFile: String(localized: "New File")
-        case .trash: String(localized: "Move to Trash")
         }
     }
 
@@ -45,9 +48,10 @@ public enum UndoWording {
         return String(localized: "\(verb) of \(items.count) Items")
     }
 
-    /// The item whose name stands for it in the wording: what the user did it to.
+    /// The item whose name stands for it in the wording: what the user did it to — the original of a copy or duplicate (whose
+    /// copy may be "a 2.txt" / "a copy.txt"), a trashed item as it was named before the Trash renamed it.
     static func namedURL(op: JournalOp, _ item: JournalItem) -> URL? {
-        op == .rename || op == .trash ? item.from : (item.to ?? item.from)
+        item.from ?? item.to
     }
 
     /// "“a.txt”" or "3 items" — the subject of a sentence about `urls`.

@@ -4,7 +4,7 @@ import SuperExplorerCore
 /// One undo history for the whole app (U1): every file operation — copy, move, rename, new folder / file, duplicate, trash — registers
 /// its undo on ONE `UndoManager`, shared by every window, so Edit ▸ Undo / Redo (⌘Z / ⇧⌘Z) say what they would do ("Undo Move of 3
 /// Items") and dim themselves when there is nothing. A window answers `undo:` / `redo:` from it (`BrowserWindow`, see
-/// `BrowserWindowController+Undo`) — except while a text field has the keyboard: typing keeps its own undo, as in Finder.
+/// `BrowserWindow+Undo`) — except while a text field has the keyboard: typing keeps its own undo, as in Finder.
 ///
 /// How it fits `UndoManager`:
 /// - The manager does NOT retain its target and the handler is called synchronously, but the work (identity and stamp checks, the
@@ -32,6 +32,9 @@ final class FileUndo {
     private(set) var told: [(title: String, detail: String)] = []
     /// How many steps ran and what they did, for the test driver.
     private(set) var log: [String] = []
+    /// How many operations have their identities and stamps captured (it happens off the main thread, right after the operation):
+    /// a test that changes an item behind the app's back waits for this instead of sleeping.
+    private(set) var captured = 0
 
     private init() {
         manager.groupsByEvent = false  // one group per journal entry, explicitly
@@ -45,11 +48,12 @@ final class FileUndo {
         let services = AppServices.shared
         let override = services.environment.trashDirectory
         // never ask Finder under test (it would pop a privacy prompt on a developer's Mac)
-        let finder: (@Sendable (URL, URL) throws -> URL?)? = override == nil ? FileUndo.finderMove : nil
+        let finder: (@Sendable (URL, URL) throws -> URL?)? = override == nil && !services.environment.isE2E ? FileUndo.finderMove : nil
         return UndoEnvironment(
             trasher: services.fileOperations.trasher,
             trashFolders: { TrashLocator.folders(for: $0, override: override) },
-            finderMove: finder)
+            finderMove: finder,
+            ledger: services.fileOperations.ledger)
     }
 
     private nonisolated static let finderMove: @Sendable (URL, URL) throws -> URL? = { try FinderMover.move($0, to: $1) }
@@ -77,6 +81,10 @@ final class FileUndo {
         register(step)
         manager.setActionName(step.actionName)
         manager.endUndoGrouping()
+        Task {
+            _ = await step.currentRecord()
+            captured += 1
+        }
     }
 
     /// Register `step`'s next action on whichever stack the manager's state says (undo while recording / redoing, redo while undoing).
@@ -121,10 +129,6 @@ final class FileUndo {
         let journal = AppServices.shared.journal
         for event in outcome.events { journal.record(event.op, items: event.items, isReplay: true) }
 
-        if let text = UndoWording.alert(direction: direction, op: step.entry.op, items: step.entry.items, done: outcome.done.count, failures: outcome.failures) {
-            told.append(text)
-            FileOpAlerts.shared.show(title: text.title, detail: text.detail, on: AppServices.shared.windows.focused?.window)
-        }
         if outcome.changedAnything { select(arrivalsOf: outcome) }
 
         if outcome.isStale {
@@ -134,6 +138,32 @@ final class FileUndo {
             // refused, but it may pass once the user has cleared what was in the way: put it back where it was
             step.isFlipping = true
             if direction == .undo, manager.canRedo { manager.redo() } else if direction == .redo, manager.canUndo { manager.undo() } else { step.isFlipping = false }
+        }
+
+        // last, once the history is what it will stay: an alert may wait for the user
+        if let text = UndoWording.alert(direction: direction, op: step.entry.op, items: step.entry.items, done: outcome.done.count, failures: outcome.failures) {
+            tell(text)
+        }
+    }
+
+    /// Say what could not be done: a sheet on the window in front — or, with no window open (⌘Z still works then, see
+    /// `AppDelegate+Undo`), the app's own alert, which would otherwise go unsaid.
+    private func tell(_ text: (title: String, detail: String)) {
+        told.append(text)
+        if let window = AppServices.shared.windows.focused?.window {
+            FileOpAlerts.shared.show(title: text.title, detail: text.detail, on: window)
+        } else if !AppServices.shared.environment.isE2E {  // a modal alert would stall the test driver
+            let (title, detail) = text
+            // on the next turn of the run loop, outside this task: `runModal` spins its own loop until the user answers
+            RunLoop.main.perform {
+                MainActor.assumeIsolated {
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = title
+                    alert.informativeText = detail
+                    alert.runModal()
+                }
+            }
         }
     }
 
@@ -156,7 +186,7 @@ final class FileUndo {
     var testState: [String: Any] {
         [
             "canUndo": canUndo, "canRedo": canRedo, "undoTitle": undoTitle, "redoTitle": redoTitle, "busy": isBusy,
-            "levels": manager.levelsOfUndo, "told": told.map { ["title": $0.title, "detail": $0.detail] }, "log": log,
+            "levels": manager.levelsOfUndo, "recorded": newRegistrations, "captured": captured, "told": told.map { ["title": $0.title, "detail": $0.detail] }, "log": log,
         ]
     }
 }
@@ -177,7 +207,9 @@ final class UndoStep: NSObject {
     init(entry: JournalEntry) {
         self.entry = entry
         actionName = UndoWording.actionName(op: entry.op, items: entry.items)
-        capture = Task.detached(priority: .utility) { UndoRecord.capture(entry) }
+        // at once, not "when there is time": the stamp must be what the OPERATION left, and every millisecond it waits is one in
+        // which a change of the user's would be taken for part of it (and go to the Trash with an undo)
+        capture = Task.detached(priority: .userInitiated) { UndoRecord.capture(entry) }
     }
 
     func currentRecord() async -> UndoRecord {

@@ -12,8 +12,10 @@ import SuperExplorerCore
 ///
 /// and rebases what it holds with the pure helper `PathRebase.rebase(url, moves)` (SuperExplorerCore: one move applies, the innermost
 /// wins, a name that merely starts the same is not inside). Handlers run on the main thread, in registration order, right after the
-/// operation landed on disk. Already wired: every window's panes, their history and selection (`BrowserModel.followMoves`), and a
-/// pane inside a trashed folder goes to its parent (`BrowserModel.followTrashed`).
+/// operation landed on disk. Already wired (by `FollowMovesFeature`): every window's panes, their history and selection
+/// (`BrowserModel.followMoves`; a pane inside a trashed folder goes to its parent and ends a search it had open there,
+/// `BrowserModel.followTrashed`), the view remembered per folder (`FolderViewStore.followMoves`), the sort and columns remembered
+/// per folder (`ListSettingsStore.followMoves`), folder groups (`GroupsStore`) and the launcher sets (`LauncherStore`).
 @MainActor
 final class FollowMoves {
     static let shared = FollowMoves()

@@ -154,11 +154,46 @@ struct UndoEngineTests {
             if source.path == crossing { throw POSIXError(.EXDEV) }
             try FileSystem.moveWithoutReplacing(source, to: destination)
         }
+        // the hidden working folder of the copy is written down while it exists, so a crash mid-copy is cleaned up at the next launch
+        let ledgerFile = w.box.url("staging.json")
+        w.env.ledger = StagingLedger(file: ledgerFile)
+        let destinationFolder = w.box.url("A").path
+        w.env.copy = { source, destination in
+            let written = (try? String(contentsOf: ledgerFile, encoding: .utf8)) ?? ""
+            #expect(written.contains(destinationFolder), "the ledger names the folder before the first byte is copied: \(written)")
+            try CopyEngine.copy(from: source, to: destination)
+        }
         let outcome = w.undo(record)
         #expect(outcome.failures.isEmpty, "\(outcome.failures)")
         #expect(try w.box.text("A/big.txt") == "payload")
         #expect(!FileManager.default.fileExists(atPath: moved.path), "the original is removed after a verified copy")
         #expect(try w.box.names("A") == ["big.txt"], "no hidden working folder is left behind")
+        #expect(!FileManager.default.fileExists(atPath: ledgerFile.path), "and the ledger is empty again")
+    }
+
+    @Test func aCopyBackAcrossDisksThatCannotBeTrustedKeepsTheOriginal() throws {
+        var w = try World()
+        let file = try w.box.file("A/big.txt", "payload")
+        try w.box.folder("B")
+        let moved = w.box.url("B/big.txt")
+        try FileManager.default.moveItem(at: file, to: moved)
+        let record = w.record(.move, [JournalItem(from: file, to: moved)])
+        let crossing = moved.path
+        w.env.moveWithoutReplacing = { source, destination in
+            if source.path == crossing { throw POSIXError(.EXDEV) }
+            try FileSystem.moveWithoutReplacing(source, to: destination)
+        }
+        // a copy that comes out short (the disk filled up, the item changed under it)
+        w.env.copy = { _, destination in try Data("pay".utf8).write(to: destination) }
+        let short = w.undo(record)
+        #expect(short.done.isEmpty && short.failures.count == 1 && !short.isStale, "\(short.failures)")
+        #expect(try w.box.text("B/big.txt") == "payload", "the original is still where it was")
+        #expect(try w.box.names("A").isEmpty, "the short copy was taken away again, and so was the working folder")
+        // a copy that fails outright
+        w.env.copy = { _, _ in throw POSIXError(.ENOSPC) }
+        let failed = w.undo(record)
+        #expect(failed.done.isEmpty && !failed.isStale)
+        #expect(try w.box.text("B/big.txt") == "payload" && w.box.names("A").isEmpty)
     }
 
     // MARK: what an operation created
@@ -303,6 +338,36 @@ struct UndoEngineTests {
         try FileManager.default.removeItem(at: file)
         #expect(w.undo(refused.record).failures.isEmpty)
         #expect(try w.box.text("gone.txt") == "three")
+    }
+
+    @Test func undoOfATrashWhoseFolderIsGoneLeavesTheItemInTheTrashAndStaysRetryable() throws {
+        let asked = Mutex2<[String]>([])
+        let w = try World(finder: { source, _ in
+            asked.append(source.lastPathComponent)
+            return nil
+        })
+        try w.box.folder("Project")
+        let file = try w.box.file("Project/plan.txt", "plan")
+        let record = w.record(.trash, w.ops.trash([file]).items)
+        try FileManager.default.removeItem(at: w.box.url("Project"))
+
+        let refused = w.undo(record)
+        #expect(refused.failures == [UndoFailure(.folderGone(w.box.url("Project")))] && !refused.isStale, "\(refused.failures)")
+        #expect(refused.failures.first?.sentence == "The folder “Project” is not there any more.")
+        #expect(try w.box.names("Trash") == ["plan.txt"], "the item stays in the Trash: nothing is made up, nothing is lost")
+        #expect(!FileManager.default.fileExists(atPath: w.box.url("Project").path), "no folder is created in its place")
+
+        // the Trash closed to the app (macOS privacy): still no Finder for a folder that is not there
+        chmod(w.trash.path, 0)
+        let closed = w.undo(record)
+        chmod(w.trash.path, 0o755)
+        #expect(closed.failures == [UndoFailure(.folderGone(w.box.url("Project")))] && !closed.isStale, "\(closed.failures)")
+        #expect(asked.value.isEmpty, "Finder is never asked to put an item into a folder that is gone")
+
+        // the user makes the folder again: the same entry now works
+        try w.box.folder("Project")
+        #expect(w.undo(refused.record).failures.isEmpty)
+        #expect(try w.box.text("Project/plan.txt") == "plan")
     }
 
     @Test func withoutARecordedPlaceThePutBackSearchesTheTrashByInode() throws {

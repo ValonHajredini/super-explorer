@@ -49,6 +49,15 @@ final class ListSettingsStore {
         save(now: true)
     }
 
+    /// Folders renamed or moved together, an undo's too (U1's `FollowMoves`): their choices go with them, one write for all.
+    func followMoves(_ moves: [PathMove]) {
+        var next = settings
+        next.followMoves(moves)
+        guard next != settings else { return }
+        settings = next
+        save(now: true)
+    }
+
     // MARK: persistence
 
     private func save(now: Bool) {

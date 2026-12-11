@@ -20,8 +20,9 @@ extension PaneState {
     }
 
     /// Items went to the Trash. A pane inside one (or showing one) goes to the folder that held the outermost trashed item
-    /// instead of an error page; history entries inside a trashed folder are dropped (Back must not lead to a dead place);
-    /// nobody keeps a trashed item selected. `true` when anything changed.
+    /// instead of an error page — and a search it had open there ends, as any navigation ends one (S1); history entries inside a
+    /// trashed folder are dropped (Back must not lead to a dead place); nobody keeps a trashed item selected. `true` when anything
+    /// changed.
     @discardableResult
     mutating func followTrashed(_ trashed: [URL]) -> Bool {
         let before = self
@@ -48,6 +49,7 @@ extension PaneState {
         history = kept
         historyIndex = min(index, kept.count - 1)
         path = kept[historyIndex]
+        if landing != nil { search = nil }  // the folder it searched is gone: the pane shows where it landed, not hits of a dead place
         return self != before
     }
 }

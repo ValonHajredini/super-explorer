@@ -17,9 +17,14 @@ extension BrowserWindow {
         if let text = editingText { text.undoManager?.redo() } else { FileUndo.shared.redo() }
     }
 
-    /// The text field (its field editor) or text view that has the keyboard, if any.
-    private var editingText: NSTextView? { firstResponder as? NSTextView }
+    /// The text field (its field editor) or text view that has the keyboard and takes typing, if any. A read-only text (a selectable
+    /// label, a preview) has no typing to undo: ⌘Z there is the file history's, as in Finder.
+    private var editingText: NSTextView? {
+        guard let text = firstResponder as? NSTextView, text.isEditable else { return nil }
+        return text
+    }
 
+    /// The class's ONE `validateMenuItem` override (a second one would not compile): a later window-level action adds its case here.
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let undo = #selector(BrowserWindow.undo(_:)), redo = #selector(BrowserWindow.redo(_:))
         guard item.action == undo || item.action == redo else { return super.validateMenuItem(item) }

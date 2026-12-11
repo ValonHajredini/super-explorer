@@ -15,6 +15,9 @@ public struct UndoEnvironment: Sendable {
     public var moveWithoutReplacing: @Sendable (URL, URL) throws -> Void
     /// The one function bytes are copied by (a move across disks).
     public var copy: @Sendable (URL, URL) throws -> Void
+    /// Where the hidden working folder of a move across disks is written down before it exists (`StagingLedger`), so the next
+    /// launch removes it if the app dies mid-copy; `nil` = not written down (tests).
+    public var ledger: StagingLedger?
 
     /// The system's exclusive rename (`renamex_np(RENAME_EXCL)`): fails with `EEXIST` when anything has the destination's name.
     public static let systemMove: @Sendable (URL, URL) throws -> Void = { try FileSystem.moveWithoutReplacing($0, to: $1) }
@@ -24,13 +27,15 @@ public struct UndoEnvironment: Sendable {
         trashFolders: @escaping @Sendable (URL) -> [URL] = { TrashLocator.folders(for: $0, override: nil) },
         finderMove: (@Sendable (URL, URL) throws -> URL?)? = nil,
         moveWithoutReplacing: @escaping @Sendable (URL, URL) throws -> Void = UndoEnvironment.systemMove,
-        copy: @escaping @Sendable (URL, URL) throws -> Void = { try CopyEngine.copy(from: $0, to: $1) }
+        copy: @escaping @Sendable (URL, URL) throws -> Void = { try CopyEngine.copy(from: $0, to: $1) },
+        ledger: StagingLedger? = nil
     ) {
         self.trasher = trasher
         self.trashFolders = trashFolders
         self.finderMove = finderMove
         self.moveWithoutReplacing = moveWithoutReplacing
         self.copy = copy
+        self.ledger = ledger
     }
 }
 
@@ -213,7 +218,10 @@ public enum UndoEngine {
         } catch let error as POSIXError where error.code == .EXDEV {
             // another disk: fall through to copy + delete
         }
-        let holder = folder.appendingPathComponent(StagingLedger.holderName(operation: UUID().uuidString), isDirectory: true)
+        // the hidden working folder is written down first, like a paste's: an app that dies mid-copy leaves nothing for ever
+        let operation = env.ledger?.begin(in: [folder]) ?? UUID().uuidString
+        defer { env.ledger?.end(operation) }
+        let holder = folder.appendingPathComponent(StagingLedger.holderName(operation: operation), isDirectory: true)
         try FileSystem.makeDirectoryExclusively(holder)
         defer { FileOperations.removeTree(holder) }
         let staged = holder.appendingPathComponent(source.lastPathComponent)

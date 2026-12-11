@@ -96,8 +96,8 @@ struct U1_UndoTests {
             try await Self.select(app, fx, ["report.pdf", "Alpha"])
             try await app.key("cmd+delete")
             try await app.waitUntil("trashed") { !$0.pane.visibleNames.contains("report.pdf") && !$0.pane.visibleNames.contains("Alpha") }
-            try await app.waitUntil("Undo names it") { $0.feature("undo")["undoTitle"].string == "Undo Move to Trash" }
-            let menu = try await Self.editMenu(app, undo: "Undo Move to Trash", redo: "Redo")
+            try await app.waitUntil("Undo names it") { $0.feature("undo")["undoTitle"].string == "Undo Move of 2 Items" }
+            let menu = try await Self.editMenu(app, undo: "Undo Move of 2 Items", redo: "Redo")
             #expect(menu.undo.enabled && !menu.redo.enabled)
 
             try await app.key("cmd+z")
@@ -106,7 +106,7 @@ struct U1_UndoTests {
             }
             #expect(Self.text(fx.path("Alpha/inside.txt")) == "inside" && Self.text(fx.path("report.pdf")) == "pdf")
             #expect(Self.names(t.trash.path).isEmpty, "the Trash is empty again")
-            try await app.waitUntil("Redo names it") { $0.feature("undo")["redoTitle"].string == "Redo Move to Trash" }
+            try await app.waitUntil("Redo names it") { $0.feature("undo")["redoTitle"].string == "Redo Move of 2 Items" }
 
             try await app.key("cmd+shift+z")
             try await app.waitUntil("trashed again") { !$0.pane.visibleNames.contains("report.pdf") && !$0.pane.visibleNames.contains("Alpha") }
@@ -149,7 +149,7 @@ struct U1_UndoTests {
             try await Self.select(app, fx, ["report.pdf"])
             try await app.key("cmd+d")
             try await app.waitUntil("the copy") { $0.pane.visibleNames.contains("report copy.pdf") }
-            try await app.waitUntil("Undo Duplicate") { $0.feature("undo")["undoTitle"].string == "Undo Duplicate" }
+            try await app.waitUntil("Undo Duplicate") { $0.feature("undo")["undoTitle"].string == "Undo Duplicate of “report.pdf”" }
             try await app.key("cmd+z")
             try await app.waitUntil("the copy is gone") { !$0.pane.visibleNames.contains("report copy.pdf") }
             #expect(Self.text(fx.path("report.pdf")) == "pdf", "the original stays")
@@ -240,8 +240,8 @@ struct U1_UndoTests {
             try await Self.select(app, fx, ["Alpha"])
             try await app.key("cmd+d")
             try await app.waitUntil("the copy") { $0.pane.visibleNames.contains("Alpha copy") }
-            try await app.waitUntil("its identity is captured") { $0.feature("undo")["undoTitle"].string == "Undo Duplicate" }
-            try await Task.sleep(for: .milliseconds(400))
+            try await app.waitUntil("its identity is captured") { $0.feature("undo")["undoTitle"].string == "Undo Duplicate of “Alpha”" }
+            try await app.waitUntil("what the duplicate held is stamped") { $0.feature("undo")["captured"].int == 1 }
             try fx.write("Alpha copy/my-work.txt", "hours of work")
 
             try await app.key("cmd+z")
@@ -265,7 +265,7 @@ struct U1_UndoTests {
             try await Self.select(app, fx, ["report.pdf"])
             try await app.key("cmd+d")
             try await app.waitUntil("the copy") { $0.pane.visibleNames.contains("report copy.pdf") }
-            try await app.waitUntil("Undo Duplicate") { $0.feature("undo")["undoTitle"].string == "Undo Duplicate" }
+            try await app.waitUntil("Undo Duplicate") { $0.feature("undo")["undoTitle"].string == "Undo Duplicate of “report.pdf”" }
 
             try await Self.select(app, fx, ["notes.md"])
             try await app.key("return")
@@ -275,7 +275,7 @@ struct U1_UndoTests {
             try await app.key("cmd+z")
             try await app.waitUntil("the typing was undone") { $0.feature("fileops")["rename"]["text"].string != "abc.md" }
             #expect(Self.exists(fx.path("report copy.pdf")), "the duplicate was NOT undone")
-            #expect(try await Self.undo(app)["undoTitle"].string == "Undo Duplicate")
+            #expect(try await Self.undo(app)["undoTitle"].string == "Undo Duplicate of “report.pdf”")
             try await app.key("escape")
             try await app.waitUntil("renaming ended") { $0.feature("fileops")["rename"].isNull }
         }
@@ -332,6 +332,56 @@ struct U1_UndoTests {
         }
     }
 
+    @Test("a renamed folder keeps the sort it was given (L1's per-folder memory), also when the rename is undone")
+    func folderKeepsItsSortWhenRenamed() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await app.doubleClick(identifier: Self.row(fx, "Alpha"))
+            try await app.waitUntil("inside Alpha") { $0.pane.path == fx.path("Alpha") }
+            try await app.click(identifier: "column:kind")
+            try await app.waitUntil("Alpha sorted by kind") { $0.pane.sortKey == "kind" }
+            try await app.key("cmd+up")
+            try await app.waitUntil("up again") { $0.pane.path == fx.path }
+            try await app.click(identifier: "column:name")  // the last sort used anywhere is now Name
+            try await app.waitUntil("the parent sorted by name") { $0.pane.sortKey == "name" }
+
+            try await Self.select(app, fx, ["Alpha"])
+            try await Self.rename(app, to: "Alpha2", expecting: "Alpha2")
+            try await app.doubleClick(identifier: Self.row(fx, "Alpha2"))
+            try await app.waitUntil("Alpha2 is sorted by kind, as Alpha was") { $0.pane.path == fx.path("Alpha2") && $0.pane.sortKey == "kind" }
+
+            try await app.key("cmd+z")  // back to Alpha, under the pane
+            try await app.waitUntil("the pane followed, still by kind") { $0.pane.path == fx.path("Alpha") && $0.pane.sortKey == "kind" }
+            #expect(try await app.state().feature("followMoves")["followers"].strings.contains("list-view"))
+        }
+    }
+
+    @Test("a drop that moved items is undone like any move: Edit ▸ Undo names it, ⌘Z puts them back")
+    func dropIsUndoable() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        let userData = try Fixture.make([:], prefix: "se-fixture-userdata")
+        defer { fx.delete(); t.trash.delete(); userData.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path, env: t.env) { app in
+            // D1's seam: the real drop destination gets what AppKit hands it for a drag of our own onto the folder "Beta"
+            let job: [String: Any] = [
+                "urls": [fx.path("report.pdf"), fx.path("notes.md")], "source": "own", "modifiers": [String](), "phase": "drop",
+                "target": ["entry": fx.path("Beta")],
+            ]
+            try JSONSerialization.data(withJSONObject: job).write(to: URL(fileURLWithPath: userData.path("e2e-drop.json")))
+            #expect(try await app.command("dragdrop.e2e-drop"))
+            try await app.waitUntil("moved into Beta") { !$0.pane.visibleNames.contains("report.pdf") && !$0.pane.visibleNames.contains("notes.md") }
+            #expect(Self.names(fx.path("Beta")) == ["notes.md", "report.pdf"])
+            try await app.waitUntil("Undo names the drop") { $0.feature("undo")["undoTitle"].string == "Undo Move of 2 Items" }
+
+            try await app.key("cmd+z")
+            try await app.waitUntil("both are back") { $0.pane.visibleNames.contains("report.pdf") && $0.pane.visibleNames.contains("notes.md") }
+            #expect(Self.names(fx.path("Beta")).isEmpty && Self.text(fx.path("report.pdf")) == "pdf")
+        }
+    }
+
     @Test("one history for every tab and window: a rename in one tab moves the other tab's pane, and ⌘Z in the other tab undoes it")
     func followAndUndoAcrossTabs() async throws {
         let fx = try Fixture.make(Self.tree)
@@ -360,6 +410,37 @@ struct U1_UndoTests {
             try await app.key("cmd+z")
             try await app.waitUntil("tab 1 followed it back to Alpha") { $0.pane.path == fx.path("Alpha") && $0.pane.visibleNames == ["inside.txt"] }
             #expect(Self.exists(fx.path("Alpha/inside.txt")) && !Self.exists(fx.path("Alpha2")))
+        }
+    }
+
+    @Test("the history is the app's: with the window closed Edit ▸ Undo still undoes, and a new window redoes it")
+    func historyOutlivesItsWindow() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            try await Self.select(app, fx, ["old.txt"])
+            try await Self.rename(app, to: "new", expecting: "new.txt")
+            try await app.key("cmd+w")  // the only tab: the window closes, the app stays (like Finder)
+            try await app.waitUntil("no window is left") { $0.windows.isEmpty }
+
+            // no window: the real Edit menu still names and offers the rename (the app delegate answers `undo:`)
+            var menu = try await Self.editMenu(app, undo: "Undo Rename", redo: "Redo")
+            #expect(menu.undo.enabled && !menu.redo.enabled, "the history did not go with the window: \(menu.undo)")
+            try await app.command("edit.undo")
+            try await app.waitUntil("undone with no window open") { $0.feature("undo")["redoTitle"].string == "Redo Rename" && $0.feature("undo")["busy"].bool == false }
+            #expect(Self.text(fx.path("old.txt")) == "one" && !Self.exists(fx.path("new.txt")))
+            menu = try await Self.editMenu(app, undo: "Undo", redo: "Redo Rename")
+            #expect(!menu.undo.enabled && menu.redo.enabled)
+
+            // a new window offers what the closed one did
+            #expect(try await app.menu(["File", "New Window"]).performed)
+            try await app.waitUntil("a window again") { $0.windows.count == 1 && $0.pane.visibleNames.contains("old.txt") }
+            menu = try await Self.editMenu(app, undo: "Undo", redo: "Redo Rename")
+            #expect(menu.redo.enabled, "the new window offers the redo")
+            try await app.key("cmd+shift+z")
+            try await app.waitUntil("renamed again") { $0.pane.visibleNames.contains("new.txt") && !$0.pane.visibleNames.contains("old.txt") }
+            #expect(Self.text(fx.path("new.txt")) == "one" && !Self.exists(fx.path("old.txt")))
         }
     }
 

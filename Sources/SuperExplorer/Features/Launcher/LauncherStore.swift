@@ -7,8 +7,8 @@ import SuperExplorerCore
 ///
 /// - The default set is derived, never saved: it lives on the home folder in the rules and is rebuilt from what is installed.
 ///   Only a set the user chose writes `launcher.json`.
-/// - A folder that is renamed or moved takes its set with it (`FileJournal.didRecord`, `.move` / `.rename`) — `LauncherFollow`.
-///   U1's `FollowMoves.register("launcher")` replaces this subscription when that lands (rebasing is idempotent).
+/// - A folder that is renamed or moved takes its set with it — `LauncherFollow`, called through U1's `FollowMoves` (`followMoves(_:)`,
+///   registered as "launcher" by `FollowMovesFeature`), so an undo's moves are followed too.
 @Observable
 final class LauncherStore {
     static let shared = LauncherStore()
@@ -37,24 +37,19 @@ final class LauncherStore {
     private(set) var fitCache: [String: Fit] = [:]
 
     @ObservationIgnored private var started = false
-    @ObservationIgnored private var lastJournalID = 0
     @ObservationIgnored private var home: String { AppServices.shared.environment.home.path }
 
     private init() {}
 
     // MARK: start
 
-    /// Load the sets, look up the default apps and follow renamed folders. Idempotent; called once at launch by `LauncherFeature`.
+    /// Load the sets and look up the default apps (renamed folders are followed through `FollowMoves`). Idempotent; called once at launch by `LauncherFeature`.
     func start() {
         guard !started else { return }
         started = true
         let settings: LauncherSettings? = AppServices.shared.settings.get("launcher")
         sets = settings?.sets ?? [:]
         refreshDefaults()
-        lastJournalID = AppServices.shared.journal.last?.id ?? 0
-        NotificationCenter.default.addObserver(forName: FileJournal.didRecord, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.journalChanged() }
-        }
         // an app installed while Super Explorer runs shows up in the defaults the next time it comes forward
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -145,20 +140,9 @@ final class LauncherStore {
 
     // MARK: following moves
 
-    /// The notification arrives on the main queue a moment after the entry was recorded: read what the journal has that is new.
-    private func journalChanged() {
-        for entry in AppServices.shared.journal.entries where entry.id > lastJournalID {
-            lastJournalID = entry.id
-            followMoves(of: entry)
-        }
-    }
-
-    private func followMoves(of entry: JournalEntry) {
-        guard entry.op == .move || entry.op == .rename else { return }
-        let moves = entry.items.compactMap { item -> LauncherMove? in
-            guard let from = item.from, let to = item.to else { return nil }
-            return LauncherMove(from: from.path, to: to.path)
-        }
+    /// Folders renamed or moved together, an undo's too (U1's `FollowMoves`): the sets on them, or inside them, go with them.
+    func followMoves(_ moves: [PathMove]) {
+        let moves = moves.map { LauncherMove(from: $0.from.path, to: $0.to.path) }
         guard !moves.isEmpty, let next = LauncherFollow.rebased(sets, moves) else { return }
         sets = next
         save()
