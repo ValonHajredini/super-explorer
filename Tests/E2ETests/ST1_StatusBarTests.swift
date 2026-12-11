@@ -151,7 +151,7 @@ struct ST1_StatusBarTests {
     static func shot(_ app: SuperExplorerApp, _ name: String) async throws {
         for attempt in 1...3 {
             try await app.screenshot(name)
-            if await app.lastScreenshotMethod == .compositor || ProcessInfo.processInfo.environment["SE_ALLOW_FLAT_SCREENSHOTS"] == "1" { return }
+            if await app.lastScreenshotMethod == .compositor || Display.flatScreenshotsAllowed { return }
             if attempt < 3 { try await Task.sleep(for: .milliseconds(500)) }
         }
         Issue.record("\(name): the compositor could not capture the window (\(await app.lastScreenshotNote ?? "no reason given")); the file is the flat fallback")
