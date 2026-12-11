@@ -72,9 +72,11 @@ final class GridDragDrop: DropSurface {
         return indexPath.item < list.count && list[indexPath.item].isDirectory ? list[indexPath.item] : nil
     }
 
-    /// Why ON, never BEFORE: a "before" proposal makes AppKit draw its insertion gap, and with this grid (flow layout + section header) that
-    /// crashes the app as soon as the grid holds a tile. So the proposal is always "ON a tile": the folder tile under the pointer when it takes
-    /// the drop, else a tile that is not shown as a target (`highlighted` says which tile looks like one) while the drop goes to the pane's folder.
+    /// Why ON, never BEFORE: a "before" proposal makes AppKit open its insertion gap between the tiles — the look of a reorder, and a drop here
+    /// never reorders (it moves or copies into a folder). So the proposal is "ON a tile": the folder tile under the pointer when it takes the
+    /// drop, else a tile that is not shown as a target (`highlighted` says which tile looks like one) while the drop goes to the pane's folder.
+    /// Only an EMPTY grid, which has no tile, is told "before the first". (A "before" once killed the app: the icon view answered AppKit's
+    /// request for the gap indicator with its section header — `IconViewController` now answers that kind with an empty view.)
     func validateDrop(
         _ info: NSDraggingInfo, proposedIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
         dropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>

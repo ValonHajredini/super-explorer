@@ -1081,10 +1081,11 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
     drag is refused (`[]`, nothing lights up) — it never falls through to the pane's folder; anywhere else the pane's folder is the target (accent frame:
     `DropFrameView`). `ListTableView.dragDrop` and one line in `ListViewController` are the whole hook in L1's files.
   - `GridDragDrop` (icon view, `NSCollectionView`): same policy and the same calls; the drag image of a tile is `IconItem.draggingImageComponents`
-    (`IconItem+DragImage.swift`: icon + name pill). **Always propose `.on` a tile, never `.before`** — a `.before` proposal makes AppKit draw its
-    insertion gap and, with this flow layout + header, the app dies (SIGSEGV in the layer display) as soon as the grid holds a tile and the pointer
-    is over empty space (an EMPTY grid has no tile to be on: there it is `.before` the first, which draws nothing and is safe — `gridBackgroundDrop`). For the
-    background the proposal is `.on` a tile that does NOT look like a target (`IconItem.refreshSelection` lights a tile only when
+    (`IconItem+DragImage.swift`: icon + name pill). **Always propose `.on` a tile, never `.before`** — a `.before` proposal makes AppKit open its
+    insertion gap between the tiles (the look of a reorder; a drop here never reorders). An EMPTY grid has no tile to be on: there it is `.before` the first
+    (`gridBackgroundDrop`). A `.before` used to kill the app (SIGSEGV in the layer display): AppKit asks the data source for the gap indicator
+    (`elementKindInterItemGapIndicator`) and the icon view answered with its section header — it now answers any kind but the header with an empty view
+    (D1's review; a collection view with supplementary views must do the same). For the background the proposal is `.on` a tile that does NOT look like a target (`IconItem.refreshSelection` lights a tile only when
     `GridDragDrop.isDropTarget(entry)` says so) and the drop goes to the pane's folder. `IconCollectionView.dragDrop` + one line in `IconViewController`.
   - `SidebarRowDrop` (SwiftUI sidebar rows, see SB1 above) and `PathBarDrop` (below) are the same rules behind a different API.
 - **Spring-loading** (E2.9 in Hap): a drag resting on a folder blinks it (`data-spring` look) and opens it — a folder row / tile in its own pane, a sidebar row or a
