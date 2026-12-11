@@ -60,6 +60,8 @@
     <string>Super Explorer shows the files in your Downloads folder when you open it.</string>
     <key>NSRemovableVolumesUsageDescription</key>
     <string>Super Explorer shows the files on external drives when you open them.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Super Explorer asks Finder to put an item back from the Trash when macOS keeps the Trash closed to Super Explorer.</string>
     <key>NSNetworkVolumesUsageDescription</key>
     <string>Super Explorer shows the files on network volumes when you open them.</string>
     <key>NSFileProviderDomainUsageDescription</key>

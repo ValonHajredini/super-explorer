@@ -145,6 +145,18 @@ final class BrowserModel {
         state.recordScroll(id, saver())
     }
 
+    // MARK: follow moves (U1 — see `FollowMoves`)
+
+    /// A folder was renamed or moved: every pane of this window that shows it, or holds it in its history or selection, follows.
+    func followMoves(_ moves: [PathMove]) {
+        for id in state.followMoves(moves) { sync(id) }
+    }
+
+    /// Items went to the Trash: a pane inside one goes to the folder above it, and nobody keeps a trashed item selected.
+    func followTrashed(_ trashed: [URL]) {
+        for id in state.followTrashed(trashed) { sync(id) }
+    }
+
     private func sync(_ id: PaneID) {
         guard let pane = state.pane(id) else { return }
         paneEntries(id).bind(pane)
