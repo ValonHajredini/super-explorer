@@ -191,7 +191,7 @@ the test driver) — but it ends in something a user can exercise.*
   Lane: `Features/Launcher`. Hap reference: E6.1, E6.2, E6.3, Q2.11.
 
 ### G1 · Groups of folders
-- Make a group of folders (right-click ▸ New Group, New group ⇧⌘G, or drag a folder onto another), see the strip
+- Make a group of folders (right-click ▸ New Group, New Group with Selection ⌃⌘G (the design's ⇧⌘G is Finder's Go to Folder — owner decision), or drag a folder onto another), see the strip
   "Groups in <folder>" above the list and the Groups section in the sidebar, open a group Android-style like the
   GroupOpen artboard (rename, colour, remove); groups hide the folders they hold; dropping a file on a group moves
   it into the group's first folder; the status bar counts "3 groups".
