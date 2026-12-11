@@ -509,6 +509,34 @@ struct P1_PreviewPaneTests {
         }
     }
 
+    // MARK: the column view previews the selection itself
+
+    @Test("the column view hides the pane (it previews the selection itself) without forgetting the user's choice; other views bring it back")
+    func columnViewHidesThePane() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.click(identifier: Self.entry(fx, "notes.txt"))
+            try await Self.waitForTitle(app, "notes.txt")
+            #expect(Self.preview(try await app.state()).shown)
+
+            try await app.key("cmd+3")
+            try await app.waitUntil("the column view, pane away") { $0.pane.viewMode == "column" && !Self.preview($0).shown }
+            var p = Self.preview(try await app.state())
+            #expect(p.userWants, "the pane is stepping aside, not turned off: ⇧⌘P's answer is kept")
+            #expect(p.width == 0)
+
+            try await app.key("cmd+1")
+            try await app.waitUntil("icons, pane back") { $0.pane.viewMode == "icon" && Self.preview($0).shown }
+            try await app.key("cmd+2")
+            try await app.waitUntil("list, pane back at its width") {
+                $0.pane.viewMode == "list" && abs(Self.preview($0).width - Self.standardWidth) < 0.5
+            }
+            p = Self.preview(try await app.state())
+            #expect(p.userWants && p.shown)
+        }
+    }
+
     // MARK: tags
 
     @Test("Finder tags show in the info card as coloured dots with their names; an untagged item has no Tags row")

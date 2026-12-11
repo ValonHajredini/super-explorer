@@ -256,9 +256,8 @@ struct N2_TabsAndWindowsTests {
             try await app.waitUntil("in Beta") { $0.pane.path == fx.path("Beta") }
             try await app.key("cmd+t")  // two tabs: now the tab bar (and its + button) is there
             try await app.waitUntil("two tabs") { $0.focusedWindow?.tabs.count == 2 }
-            let window = try #require(try await app.state().focusedWindow)
-            // the system's "+" sits at the right end of the tab bar, just under the toolbar (window coordinates, top-left origin)
-            try await app.click(x: window.width - 14, y: 66)
+            // the system's "+" sits at the right end of the tab bar, which ends where the preview pane (P1's inspector) begins
+            try await app.click(label: "add", role: "AXButton")
             try await app.waitUntil("a third tab, from the + button") { $0.focusedWindow?.tabs.count == 3 }
             let after = try #require(try await app.state().focusedWindow)
             #expect(after.activeTab?.index == 2 && after.activeTab?.activePane?.path == fx.path("Beta"))

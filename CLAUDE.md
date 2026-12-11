@@ -1506,6 +1506,7 @@ Show in Finder: three buttons is what a 300-point pane holds), and the icon in t
   minimum closes the pane, which is the same as ⇧⌘P. Settings namespace `preview` = `{visible, width}` (a width is saved after the drag has rested; a drag
   that ends by closing the pane saves none). A view with `hidesPreviewPane` (the column view) takes the pane away while it is the ACTIVE pane's view
   (`PreviewPaneRules.isShown`; a `paneOverride` such as search results is a list again) without touching what ⇧⌘P chose.
+  The window's native tab bar ends where the pane begins, so the tab bar's "+" (AX label `add`) is not at the window's right edge while the pane is open — find it by label, never by position.
 - **A renderer** is a `previewRenderers` contribution: `match` scores the entry (image 20; 0 = not mine; text / PDF / media / HTML / sheets pick theirs, the
   info card is the fallback), `make` builds an `NSViewController` that fills the area above the title. The pane keeps the controller while the same file stays
   selected (`PreviewRendering.update(entry:)` refreshes it in place when the file changes on disk, keeping zoom and scroll) and makes a new one for another file,
