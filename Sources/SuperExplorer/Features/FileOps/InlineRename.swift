@@ -163,7 +163,9 @@ final class InlineRename: NSObject, NSTextFieldDelegate {
         session.field = field
         session.saved = Saved(of: field)
         session.configure(field, text: suspended.text)
-        field.window?.makeFirstResponder(field)
+        // the cell was not rebuilt (rows were inserted around it): its editor is still the first responder, and asking again would
+        // make the window resign it — which ends the editing
+        if field.currentEditor() == nil { field.window?.makeFirstResponder(field) }
         (field.currentEditor() as? NSTextView)?.setSelectedRange(suspended.selection)
     }
 

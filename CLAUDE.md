@@ -407,6 +407,8 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   on any failure) ≈ 0.2–0.45 s; the *Kind* text is resolved once per extension / UTI under a budget (`KindResolver.Session`) — never
   `localizedTypeDescription` per file; filter + sort run **off the main thread** from 3000 entries (`PaneEntries.backgroundThreshold`, `EntryPipeline.prepareInBackground`,
   ticketed so a stale result is dropped); ⌘A pushes the selection as one array equality (`setSelection(..., normalized: true)` skips 100k path normalisations).
+  `ctx.selection` (`BrowserModel.selectedEntries`) is cached per pane (entries version + the selection array), because every menu validation and every command's `when`
+  asks for it on each key press: with 100,300 rows selected an uncached answer cost ~0.3 s a time. A `when` may use it freely; per-entry work in a `when` is still a bug.
   The Core target is built `-O` even in debug (`Package.swift`) so a debug app measures like release. A new place that lists many entries must use
   `BulkListing` / `EntryPipeline`, never `contentsOfDirectory` + per-file resource values.
 - **The API other stories use** (`ListViewAPI.swift`; `ListViews.handle(for: paneID)` is `nil` while the pane shows another view):

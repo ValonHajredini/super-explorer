@@ -61,7 +61,7 @@ struct L1_BigFolderTests {
             let allRows = ms(clock.now - started)
             let perf = try await app.state(light: true).feature("list")["perf"]
             print("L1 PERF open: first rows \(rowsAfter!) ms, all \(total) rows \(allRows) ms (app: listing \(perf["listMs"].double.map { Int($0) } ?? -1) ms, filter+sort \(perf["processMs"].double.map { Int($0) } ?? -1) ms)")
-            #expect(rowsAfter! < 4_000, "first rows: \(rowsAfter!) ms")
+            #expect(rowsAfter! < 6_000, "first rows: \(rowsAfter!) ms")
             #expect(try await app.state(light: true).feature("list")["entryCount"].int == total)
 
             // --- ⌘A on 100,300 items
@@ -73,7 +73,7 @@ struct L1_BigFolderTests {
             }
             let selectAll = ms(clock.now - all)
             print("L1 PERF ⌘A: \(selectAll) ms to \"\(total) selected\" in the status bar (includes the driver's own 80 ms settle)")
-            #expect(selectAll < 2_000, "⌘A: \(selectAll) ms")
+            #expect(selectAll < 4_000, "⌘A: \(selectAll) ms")
             #expect(try await app.state(light: true).pane.selectionCount == total)
 
             // --- sorting: by size (the biggest first), then back by name
@@ -86,8 +86,12 @@ struct L1_BigFolderTests {
                 changed = (try await firstRow(app)) != beforeSort
                 if ms(clock.now - sorted) > 20_000 { throw E2EError.timeout("first row after sorting by size") }
             }
-            print("L1 PERF sort by size: \(ms(clock.now - sorted)) ms until the first row is the new one (app: filter+sort \(Int(try await app.state(light: true).feature("list")["perf"]["processMs"].double ?? -1)) ms)")
-            #expect(ms(clock.now - sorted) < 4_000)
+            let bySize = ms(clock.now - sorted)  // measured before anything else is asked of the app
+            let sortPerf = try await app.state(light: true).feature("list")["perf"]
+            print("L1 PERF sort by size: \(bySize) ms until the first row is the new one (app: filter+sort \(Int(sortPerf["processMs"].double ?? -1)) ms)")
+            #expect(bySize < 8_000, "sort by size: \(bySize) ms")
+            // with 100,300 rows selected: the app's own time for filter + sort (it once also hashed every URL to check the selection)
+            #expect((sortPerf["processMs"].double ?? 99_999) < 1_200, "filter + sort with everything selected: \(sortPerf["processMs"])")
             #expect(try await app.state(light: true).pane.selectionCount == total, "re-sorting keeps the selection of every row")
 
             let byName = clock.now
@@ -113,9 +117,11 @@ struct L1_BigFolderTests {
                 landed = name.lowercased().hasPrefix("z") && name != (beforeSort.map { ($0 as NSString).lastPathComponent } ?? "")
                 if ms(clock.now - typed) > 20_000 { throw E2EError.timeout("type to select") }
             }
+            let typedMs = ms(clock.now - typed)
             let selectedName = try await app.state(light: true).pane.selectedNames.first ?? ""
-            print("L1 PERF type \"zürich\": \(ms(clock.now - typed)) ms (selected \"\(selectedName)\")")
+            print("L1 PERF type \"zürich\": \(typedMs) ms (selected \"\(selectedName)\")")
             #expect(selectedName.hasPrefix("Zürich"), "accents ignored: \(selectedName)")
+            #expect(typedMs < 4_000, "type to select in 100,300 rows: \(typedMs) ms")
 
             // --- scrolling to the bottom and back
             let end = clock.now

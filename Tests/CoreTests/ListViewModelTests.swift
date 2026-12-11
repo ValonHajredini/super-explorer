@@ -298,6 +298,27 @@ struct EntryPipelineTests {
         #expect(none.prunedSelection == nil, "nothing to drop: no change is reported")
     }
 
+    @Test func whatAFilterDroppedCountsAsHiddenToo() {
+        let raw = [e("a"), e("b"), e("c")]
+        let afterTheFilter = [raw[0], raw[2]]  // an entryFilters contribution dropped "b"
+        let out = EntryPipeline.prepare(
+            source: afterTheFilter, listed: raw, hideHidden: false, sort: .default, previous: [],
+            selection: [raw[0].url, raw[1].url], prune: .hiddenOnly)
+        #expect(out.prunedSelection == [raw[0].url])
+        // with a fresh listing the same: "b" is still on disk but the view does not show it
+        let fresh = EntryPipeline.prepare(
+            source: afterTheFilter, listed: raw, hideHidden: false, sort: .default, previous: [],
+            selection: [raw[0].url, raw[1].url, URL(fileURLWithPath: "/t/gone")], prune: .goneAndHidden)
+        #expect(fresh.prunedSelection == [raw[0].url])
+    }
+
+    @Test func aBigSelectionOfAFolderWithNothingHiddenIsLeftAlone() {
+        let raw = (0..<20_000).map { e("file \($0).txt") }
+        let all = raw.map(\.url)
+        let out = EntryPipeline.prepare(source: raw, listed: raw, hideHidden: true, sort: .default, previous: [], selection: all, prune: .hiddenOnly)
+        #expect(out.prunedSelection == nil && out.entries.count == raw.count)
+    }
+
     @Test func changingWhatIsShownOnlyDropsWhatTheFolderHasButTheViewHides() {
         let raw = [e("a"), e(".h", hidden: true)]
         let pending = URL(fileURLWithPath: "/t/not-listed-yet")

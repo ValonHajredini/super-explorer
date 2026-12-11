@@ -198,11 +198,18 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     private func updateRows(to new: [FileEntry], in path: URL) {
         let old = entries
         entries = new
-        let renaming = InlineRename.suspend()  // a rename in progress survives the reload (F1)
-        defer { if let renaming { InlineRename.resume(renaming, on: nameField(for: renaming.url)) } }
+        var plan: ListDiff?
         if appliedPath == path, !old.isEmpty, !new.isEmpty, let diff = ListDiff.between(old, new),
             old.count - diff.removed.count + diff.inserted.count == new.count
         {
+            plan = diff
+        }
+        // a rename in progress survives a rebuild of its cell (F1); rows inserted or removed around it keep their cells as they are
+        let rebuildsCells = plan.map { !$0.changed.isEmpty } ?? true
+        let renaming = rebuildsCells ? InlineRename.suspend() : nil
+        defer { if let renaming { InlineRename.resume(renaming, on: nameField(for: renaming.url)) } }
+
+        if let diff = plan {
             diffUpdates += 1
             table.beginUpdates()
             if !diff.removed.isEmpty { table.removeRows(at: IndexSet(diff.removed), withAnimation: []) }

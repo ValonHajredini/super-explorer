@@ -36,17 +36,31 @@ public enum EntryPipeline {
         let sorted = FinderOrder.sorted(visible, by: sort)
         var pruned: [URL]?
         if prune != .none, !selection.isEmpty {
-            let shown = Set(sorted.lazy.map(\.url))
-            let existing = Set(listed.lazy.map(\.url))
-            let kept: [URL]
-            switch prune {
-            case .goneAndHidden: kept = selection.filter { existing.contains($0) && shown.contains($0) }
-            case .hiddenOnly: kept = selection.filter { !existing.contains($0) || shown.contains($0) }
-            case .none: kept = selection
+            // What the view leaves out of the listing is usually nothing or a handful of dot-files, so the check is "is it one of those?" —
+            // never a set of all 100,000 shown rows, which costs more than the sort (a re-sort with ⌘A selected must stay cheap).
+            let excluded = excludedURLs(source: source, listed: listed, hideHidden: hideHidden)
+            var kept = selection
+            if prune == .goneAndHidden {
+                let existing = Set(listed.lazy.map(\.url))
+                kept = selection.filter { existing.contains($0) && !excluded.contains($0) }
+            } else if !excluded.isEmpty {
+                kept = selection.filter { !excluded.contains($0) }
             }
             if kept.count != selection.count { pruned = kept }
         }
         return Output(entries: sorted, unchanged: sorted == previous, prunedSelection: pruned)
+    }
+
+    /// The entries of the raw listing the view does not show: the hidden ones (when hidden files are off) and whatever an
+    /// `entryFilters` contribution dropped (`source` is the listing after the filters ran).
+    private static func excludedURLs(source: [FileEntry], listed: [FileEntry], hideHidden: Bool) -> Set<URL> {
+        var out = Set<URL>()
+        if hideHidden { for entry in source where entry.isHidden { out.insert(entry.url) } }
+        if source.count != listed.count {
+            let kept = Set(source.lazy.map(\.url))
+            for entry in listed where !kept.contains(entry.url) { out.insert(entry.url) }
+        }
+        return out
     }
 
     @concurrent

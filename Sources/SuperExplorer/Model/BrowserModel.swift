@@ -30,6 +30,8 @@ final class BrowserModel {
     var activePane: PaneState { state.activePane }
     func pane(_ id: PaneID) -> PaneState? { state.pane(id) }
 
+    @ObservationIgnored private var selectedCache: [PaneID: (version: Int, selection: [URL], result: [FileEntry])] = [:]
+
     /// The entries the pane's views show (created and bound on first use).
     func paneEntries(_ id: PaneID) -> PaneEntries {
         if let existing = entriesByPane[id] { return existing }
@@ -48,8 +50,23 @@ final class BrowserModel {
     /// The entries the selection names that the pane currently shows, in display order.
     func selectedEntries(_ id: PaneID) -> [FileEntry] {
         guard let pane = state.pane(id) else { return [] }
-        let selected = Set(pane.selection)
-        return paneEntries(id).entries.filter { selected.contains($0.url) }
+        let shown = paneEntries(id)
+        // Menu validation and every command's `when` ask this on each key press: with 100,000 rows selected, hashing the selection and
+        // the listing each time costs ~0.3 s. The answer only changes with the selection or the entries (an array compares in O(1)
+        // while both sides share one buffer, which is the usual case).
+        if let cached = selectedCache[id], cached.version == shown.entriesVersion, cached.selection == pane.selection { return cached.result }
+        let entries = shown.entries
+        let result: [FileEntry]
+        if pane.selection.isEmpty {
+            result = []
+        } else if pane.selection.count == entries.count, zip(pane.selection, entries).allSatisfy({ $0 == $1.url }) {
+            result = entries  // ⌘A: everything, no hashing
+        } else {
+            let selected = Set(pane.selection)
+            result = entries.filter { selected.contains($0.url) }
+        }
+        selectedCache[id] = (shown.entriesVersion, pane.selection, result)
+        return result
     }
 
     // MARK: actions

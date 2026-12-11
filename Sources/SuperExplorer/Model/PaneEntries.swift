@@ -14,7 +14,11 @@ final class PaneEntries {
     }
 
     /// Sorted, filtered entries — exactly the rows to draw, in order.
-    private(set) var entries: [FileEntry] = []
+    private(set) var entries: [FileEntry] = [] {
+        didSet { entriesVersion += 1 }
+    }
+    /// Counts every replacement of `entries` (a cache of something computed from them knows when it is stale).
+    @ObservationIgnored private(set) var entriesVersion = 0
     private(set) var loadState: LoadState = .loading
 
     @ObservationIgnored private let paneID: PaneID
