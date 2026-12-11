@@ -61,13 +61,15 @@ extension E2EDriver {
         return ["x": point.x, "y": window.frame.height - point.y]
     }
 
-    /// Where a click at `point` (window base coordinates of `window`) lands: inside an attached sheet it is the SHEET's event, at the
-    /// sheet's own coordinates (the elements of a sheet are reported in the parent window's coordinates, see `collectElements`).
+    /// Where a click at `point` (window base coordinates of `window`) lands: inside an attached sheet, or a panel floating over the
+    /// window (the path bar's suggestions), it is THAT window's event, at its own coordinates (their elements are reported in the
+    /// parent window's coordinates, see `collectElements`).
     static func route(_ point: NSPoint, from window: NSWindow) -> (window: NSWindow, point: NSPoint) {
-        guard let sheet = window.attachedSheet else { return (window, point) }
         let screen = window.convertPoint(toScreen: point)
-        guard sheet.frame.contains(screen) else { return (window, point) }
-        return (sheet, sheet.convertPoint(fromScreen: screen))
+        for other in overlayWindows(of: window) where other.frame.contains(screen) {
+            return (other, other.convertPoint(fromScreen: screen))
+        }
+        return (window, point)
     }
 
     /// The mouse's extra buttons as the system delivers them: `otherMouseDown` / `otherMouseUp` with a button number (3 = back,

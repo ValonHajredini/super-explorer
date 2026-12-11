@@ -141,7 +141,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
 | `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1) |
-| `SE_SUGGEST_DELAY_MS` | **only with `SE_E2E=1`**: Go to Folder holds every folder-suggestion answer back this long (a busy machine, a slow disk), so a test can prove Enter never takes a late, older answer (Q2.12) |
+| `SE_SUGGEST_DELAY_MS` | **only with `SE_E2E=1`**: Go to Folder and the path bar's field hold every folder-suggestion answer back this long (a busy machine, a slow disk), so a test can prove Enter never takes a late, older answer (Q2.12) |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
 | `SE_THUMBNAIL_DELAY_MS` | **only with `SE_E2E=1`**: every Quick Look thumbnail request waits this long first, so a test can scroll away while requests are still queued and watch them leave the queue (V1) |
@@ -174,7 +174,7 @@ Sources/
     BrowserState                      tabs → panes → {path, history, selection, viewMode, sort, showHidden}; navigation rules
     NavigationHistory  ScrollRestoration   what a history entry remembers (selection, scroll), the Back / Forward menus' lines;
                                       the view's half of "Back brings the folder back where it was left"
-    PathInput  PathFieldRules  SwipeNavigation   Go to Folder: clean / resolve / suggest typed paths, the "Enter goes exactly
+    PathInput  PathFieldRules  SwipeNavigation   Go to Folder / path bar field: clean / resolve / suggest typed paths, the "Enter goes exactly
                                       where you typed" tickets; swipe and mouse-button directions
     DirectoryLister                   lists one folder (off the main thread); packages are files; hidden flag set, not dropped
     SettingsStore  AppEnvironment     JSON per namespace; the SE_* variables
@@ -1462,8 +1462,15 @@ tree, so `elements`, `click` and `screenshot` mean that one. `menu` and `command
 
 **Sheets** (`window.beginSheet`, `presentAsSheet`): the driver sees an attached sheet. `elements` lists its controls after the window's, with frames in the
 window's coordinates; a `click` inside the sheet's frame is posted to the sheet (in its own coordinates); `key` and `type` go to the sheet while one is
-attached; `screenshot` draws it where AppKit rests it (centred, hanging from the toolbar). An AppKit **control** (`NSTextField`, `NSButton`) is seen through its cell:
+attached. A visible **child window** (the path bar's suggestions dropdown, a borderless non-key `NSPanel`) is handled the same way for `elements` and `click`
+(`E2EDriver.overlayWindows(of:)`), but keys still go to the main window — the field keeps the keyboard; `screenshot` draws it where AppKit rests it (centred, hanging from the toolbar). An AppKit **control** (`NSTextField`, `NSButton`) is seen through its cell:
 give the identifier to both — `control.setAccessibilityIdentifier(id)` **and** `control.cell?.setAccessibilityIdentifier(id)` (see `GoToFolderViewController.identify`).
+
+**Typing a path (N1)** has two faces over one model. `Features/PathBar/PathEntryModel` is the UI-agnostic part — tickets, debounce, queued ↓ / ↑, "Enter goes
+exactly where you typed" (Q2.12) — and `PathSuggestionList` is the shared suggestions table. `GoToFolderViewController` (⇧⌘G sheet) and `PathBarView`'s in-place
+field (⌘L, or a click on the bar's empty space; Esc / a click elsewhere gives the crumbs back) both drive them; the field's suggestions live in
+`PathSuggestionDropdown`, a glass child `NSPanel` above the bar that is **created on first use** (an unused extra window makes AppKit show the native tab bar)
+and `tabbingMode = .disallowed`. A new place that takes a typed path should reuse `PathEntryModel`, never re-implement the tickets.
 
 E2E-mode quirks you will otherwise lose hours to (all handled by the driver — do not "fix" them in app code):
 the app is an `.accessory` and reports itself active (an inactive app ignores row clicks); a context-menu popup is

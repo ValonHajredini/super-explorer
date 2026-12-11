@@ -2,7 +2,8 @@ import E2EKit
 import Foundation
 import Testing
 
-/// N1 — Go to Folder (⇧⌘G, and Hap's ⌘L): a sheet to type or paste a path, with completion. Enter goes exactly where you typed.
+/// N1 — Go to Folder (⇧⌘G, Finder's): a sheet to type or paste a path, with completion. Enter goes exactly where you typed.
+/// (⌘L types the path in the path bar itself: `N1_PathBarEditTests`.)
 @Suite("N1 · Go to Folder")
 struct N1_GoToFolderTests {
     static let tree: [String: Fixture.Node] = [
@@ -47,20 +48,6 @@ struct N1_GoToFolderTests {
             try await app.key("return")
             try await app.waitUntil("Enter goes to what was typed") { $0.pane.path == fx.path("Beta") }
             try await Self.closed(app)
-        }
-    }
-
-    @Test("⌘L opens the same sheet")
-    func commandL() async throws {
-        let fx = try Fixture.make(Self.tree)
-        defer { fx.delete() }
-        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
-            try await app.waitUntil("listed") { $0.pane.loadState == "loaded" }
-            #expect(try await app.key("cmd+l") == "router")
-            try await app.waitUntil("open") { $0.feature("navigation")["goToFolderOpen"].bool == true }
-            try await app.key("escape")
-            try await Self.closed(app)
-            #expect(try await app.state().pane.path == fx.path, "Esc cancels: nothing moved")
         }
     }
 

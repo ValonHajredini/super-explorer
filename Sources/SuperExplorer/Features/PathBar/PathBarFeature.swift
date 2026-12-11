@@ -14,6 +14,19 @@ final class PathBarFeature: Feature {
                 checked: { _ in PathBarSettings.shared.isVisible },
                 run: { _ in PathBarSettings.shared.toggle() }))
 
+        // ⌘L (Hap's, and the design's "⌘L to type a path"): the path bar becomes a text field in place. With the bar hidden there is
+        // no place to type, so it is Go to Folder's sheet instead.
+        app.commands.add(
+            Command(
+                id: "go.edit-path", title: String(localized: "Edit Path"), keys: KeyChord("cmd+l"), menu: .go(30, order: 2),
+                run: { ctx in
+                    if PathBarSettings.shared.isVisible, let bar = ctx.window.window.flatMap(PathBarView.find(in:)) {
+                        bar.beginEditing()
+                    } else {
+                        GoToFolder.present(in: ctx)
+                    }
+                }))
+
         // the folder menu: what a crumb's right-click offers (and what other features add to via the same point)
         app.folderActions.add(
             FolderActionContribution(
@@ -32,6 +45,7 @@ final class PathBarFeature: Feature {
                 if let bar = AppServices.shared.windows.focused?.window.flatMap(PathBarView.find(in:)) {
                     state["crumbs"] = bar.crumbTitles
                     state["url"] = bar.shownURL?.path ?? ""
+                    state["editing"] = bar.isEditing
                     state["menuForLastCrumb"] = bar.menuTitles(forCrumb: max(0, bar.crumbTitles.count - 1))
                     state["menuForFirstCrumb"] = bar.menuTitles(forCrumb: 0)
                 }

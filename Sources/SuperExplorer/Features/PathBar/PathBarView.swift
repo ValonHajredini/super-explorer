@@ -26,7 +26,7 @@ final class PathBarAccessory: NSSplitViewItemAccessoryViewController {
 
 /// The bar itself: a stock `NSPathControl` in the standard style — the same control Finder's path bar is. It follows the active
 /// pane's folder.
-final class PathBarView: NSView {
+final class PathBarView: NSView, NSTextFieldDelegate {
     static let height: CGFloat = 26
 
     private let context: WindowContext
@@ -34,8 +34,20 @@ final class PathBarView: NSView {
     private var loop: ObservationLoop?
     private(set) var shownURL: URL?
 
+    // typing a path in place (⌘L, a click on the bar's empty space): a field over the crumbs, suggestions in a dropdown above it
+    private let field = NSTextField()
+    private let model: PathEntryModel
+    private let dropdown: PathSuggestionDropdown
+    private var errorMessage: String?
+    private(set) var isEditing = false
+
     init(context: WindowContext) {
         self.context = context
+        let services = context.services
+        dropdown = PathSuggestionDropdown(icons: services.icons)
+        model = PathEntryModel(
+            home: services.environment.home, suggestDelayMilliseconds: services.environment.suggestDelayMilliseconds,
+            currentFolder: { [weak context] in context?.model.activePane.path ?? services.environment.home })
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: Self.height))
         setAccessibilityIdentifier("pathbar")
         setAccessibilityLabel(String(localized: "Path bar"))
@@ -53,14 +65,41 @@ final class PathBarView: NSView {
         control.setAccessibilityIdentifier("pathbar.control")
         control.setAccessibilityLabel(String(localized: "Path"))
 
+        control.onEmptyClick = { [weak self] in self?.beginEditing() }
+
+        field.isHidden = true
+        field.bezelStyle = .roundedBezel
+        field.controlSize = .small
+        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        field.lineBreakMode = .byTruncatingHead
+        field.usesSingleLineMode = true
+        field.delegate = self
+        field.placeholderString = String(localized: "~/Documents")
+        GoToFolderViewController.identify(field, "pathbar.field", label: String(localized: "Folder path"))
+
         control.translatesAutoresizingMaskIntoConstraints = false
+        field.translatesAutoresizingMaskIntoConstraints = false
         addSubview(control)
+        addSubview(field)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Self.height),
             control.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             control.centerYAnchor.constraint(equalTo: centerYAnchor),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            field.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+
+        model.liveText = { [weak self] in self?.liveText ?? "" }
+        model.setText = { [weak self] text in self?.write(text) }
+        model.onListChange = { [weak self] in self?.showSuggestions() }
+        model.onError = { [weak self] message in
+            self?.errorMessage = message
+            self?.showSuggestions()
+        }
+        model.onResolved = { [weak self] result in self?.resolved(result) }
+        dropdown.list.onPick = { [weak model] folder in model?.pick(folder) }
 
         loop = ObservationLoop { [weak self] in self?.update() }
     }
@@ -73,6 +112,90 @@ final class PathBarView: NSView {
         if path != shownURL {
             shownURL = path
             control.url = path
+        }
+    }
+
+    // MARK: typing a path in place
+
+    private var liveText: String { field.currentEditor()?.string ?? field.stringValue }
+
+    /// ⌘L / a click on the empty part of the bar: the crumbs give way to a field holding the whole path, selected, so typing or
+    /// pasting replaces it. Enter goes exactly where it says; Esc gives the crumbs back.
+    func beginEditing() {
+        guard let window else { return }
+        if !isEditing {
+            isEditing = true
+            control.isHidden = true
+            field.isHidden = false
+            field.stringValue = PathInput.completion(for: context.model.activePane.path)
+            model.reset()
+        }
+        window.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+    }
+
+    /// Give the crumbs back. `focusList`: the keyboard goes back to the pane (Esc, Enter), not to wherever the user clicked.
+    func endEditing(focusList: Bool) {
+        guard isEditing else { return }
+        isEditing = false
+        model.cancel()
+        errorMessage = nil
+        dropdown.hide()
+        field.isHidden = true
+        control.isHidden = false
+        if focusList, let window {
+            (window.contentViewController as? MainSplitViewController)?.focusActivePane()
+        }
+    }
+
+    private func write(_ text: String) {
+        field.stringValue = text
+        if let editor = field.currentEditor() { editor.selectedRange = NSRange(location: (text as NSString).length, length: 0) }
+    }
+
+    private func resolved(_ result: PathInput.Resolution) {
+        let model = context.model
+        let pane = model.activePane.id
+        endEditing(focusList: true)
+        switch result {
+        case .folder(let url): model.navigate(pane, to: url)
+        case .file(let dir, let file): model.navigate(pane, to: dir, select: [file])
+        case .failure: break
+        }
+    }
+
+    private func showSuggestions() {
+        guard isEditing, let window else { return dropdown.hide() }
+        dropdown.list.show(model.list, highlight: model.highlight)
+        dropdown.update(above: field, message: errorMessage, in: window)
+    }
+
+    func controlTextDidChange(_ obj: Notification) { model.textChanged() }
+
+    /// Leaving the field any other way (a click elsewhere) cancels, as Esc does; the keyboard stays where the user put it.
+    func controlTextDidEndEditing(_ obj: Notification) { endEditing(focusList: false) }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        let text = textView.string
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            model.enter(text: text)
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            endEditing(focusList: true)
+            return true
+        case #selector(NSResponder.moveDown(_:)):
+            return model.arrow(1, text: text)
+        case #selector(NSResponder.moveUp(_:)):
+            return model.arrow(-1, text: text)
+        case #selector(NSResponder.insertTab(_:)):
+            _ = model.tab(text: text)
+            return true  // Tab completes or does nothing; it never leaves the field and loses the path
+        case #selector(NSResponder.moveRight(_:)):
+            let atEnd = textView.selectedRange.length == 0 && textView.selectedRange.location == (text as NSString).length
+            return model.rightArrow(text: text, caretAtEnd: atEnd)
+        default:
+            return false
         }
     }
 
@@ -117,6 +240,16 @@ final class PathBarView: NSView {
 /// is found by hit-testing the control's own cell, the way a click is.
 final class PathBarControl: NSPathControl {
     var menuForCrumb: ((URL) -> NSMenu?)?
+    /// A click that lands between crumbs (the empty part of the bar): it starts typing a path.
+    var onEmptyClick: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        if crumb(at: convert(event.locationInWindow, from: nil)) == nil, let onEmptyClick {
+            onEmptyClick()
+            return
+        }
+        super.mouseDown(with: event)
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)

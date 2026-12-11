@@ -2,7 +2,7 @@ import AppKit
 import SuperExplorerCore
 
 /// Back / Forward / Enclosing Folder / Go to Folder / Open: the Go menu, File ▸ Open, the toolbar's navigation buttons and the
-/// shortcuts (⌘[ ⌘] ⌘↑ ⇧⌘G ⌘L ⌘O, plus ⌘↓ and Return which also open), the mouse's back / forward buttons and the two-finger
+/// shortcuts (⌘[ ⌘] ⌘↑ ⇧⌘G ⌘O, plus ⌘↓ and Return which also open), the mouse's back / forward buttons and the two-finger
 /// swipe. Back and Forward bring a folder back as it was left (selection, scroll position — see `PaneState.historyMemory`);
 /// holding either button down shows the history.
 final class NavigationFeature: Feature {
@@ -19,11 +19,11 @@ final class NavigationFeature: Feature {
             Command(
                 id: "go.enclosing", title: String(localized: "Enclosing Folder"), keys: KeyChord("cmd+up"), menu: .go(10, order: 3), symbol: "arrow.up",
                 when: { $0.pane.canGoUp }, run: { $0.model.goUp($0.paneID) }))
-        // Finder's ⇧⌘G (Hap's ⌘L does the same: type or paste a path)
+        // Finder's ⇧⌘G: a sheet to type or paste a path (⌘L types it in the path bar itself — the path bar feature's `go.edit-path`)
         app.commands.add(
             Command(
                 id: "go.to-folder", title: String(localized: "Go to Folder…"), keys: KeyChord("cmd+shift+g"),
-                extraKeys: [KeyChord("cmd+l")].compactMap { $0 }, menu: .go(30, order: 1), symbol: "folder",
+                menu: .go(30, order: 1), symbol: "folder",
                 run: { GoToFolder.present(in: $0) }))
         app.commands.add(
             Command(
