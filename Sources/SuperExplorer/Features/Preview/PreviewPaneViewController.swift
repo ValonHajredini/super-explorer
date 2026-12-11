@@ -12,7 +12,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     let state: PreviewPaneState
     private let hosting: NSHostingController<PreviewPaneView>
     private var loop: ObservationLoop?
-    private var counter: FolderItemCounter!
+    private var counter: PreviewFolderCounter!
     private weak var item: NSSplitViewItem?
     private weak var split: NSSplitViewController?
     private var statGeneration = 0
@@ -39,7 +39,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         hosting = NSHostingController(rootView: PreviewPaneView(state: state, context: context))
         hosting.sizingOptions = []
         super.init(nibName: nil, bundle: nil)
-        counter = FolderItemCounter { [weak self] count in self?.state.itemCount = count }
+        counter = PreviewFolderCounter { [weak self] count in self?.state.itemCount = count }
         PreviewPanes.register(self, for: context)
         loop = ObservationLoop { [weak self] in self?.follow() }
     }
@@ -333,7 +333,6 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
             "renderer": rendererKey.map { String($0.prefix { $0 != ":" }) } as Any? ?? NSNull(),
             "actions": context.registry.applicablePreviewActions(context.commandContext()).map(\.id),
         ]
-        result["quickLook"] = PreviewQuickLook.requests
         result["openWithRecorded"] = OpenWith.recorded.map { ["files": $0.files, "app": $0.app] as [String: Any] }
         if case .single(let entry) = state.target {
             result["openWithApps"] = OpenWith.applications(for: [entry.url]).map(\.name)

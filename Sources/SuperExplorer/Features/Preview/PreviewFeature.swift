@@ -98,12 +98,14 @@ final class PreviewFeature: Feature {
                     // Finder selects them all in one window, like Finder's own ⌘R
                     NSWorkspace.shared.activateFileViewerSelecting(ctx.selection.map(\.url))
                 }))
-        // the icon in the pane's top-right corner (the design's "Open full size"): Quick Look's panel until Q1 owns it
+        // the icon in the pane's top-right corner (the design's "Open full size"): it runs Q1's `quicklook.toggle`, so the button, ⌘Y and
+        // Space never differ (the selection, or the pane's folder when nothing is selected, as in Finder)
         app.previewActions.add(
             PreviewActionContribution(
                 id: "preview.fullsize", order: 10, placement: .header, title: String(localized: "Open Full Size"),
-                symbol: "arrow.up.left.and.arrow.down.right", when: { !$0.selection.isEmpty },
-                run: { ctx in PreviewQuickLook.show(ctx.selection.map(\.url), in: ctx) }))
+                symbol: "arrow.up.left.and.arrow.down.right",
+                when: { $0.registry.command("quicklook.toggle") != nil },
+                run: { ctx in ctx.registry.command("quicklook.toggle")?.run(ctx) }))
 
         app.testState.add(
             TestStateContribution(id: "preview") {

@@ -136,7 +136,13 @@ struct P1_PreviewPaneTests {
             #expect(p.rows["Size"] == "--", "Finder's two hyphens")
             #expect(p.rows["Where"] == "/private/tmp")
             #expect(p.renderer == nil, "a folder is the pane's own card")
-            #expect(p.actions.isEmpty, "nothing is selected, so there is nothing to open")
+            #expect(p.actions == ["preview.fullsize"], "nothing selected: only Open Full Size, which previews the folder you are in, as Finder does")
+            try await app.click(label: "Open Full Size", role: "AXButton")
+            try await app.waitUntil("Quick Look shows the folder") {
+                $0.feature("quicklook")["visible"].bool == true && $0.feature("quicklook")["items"].strings == [fx.path]
+            }
+            #expect(try await app.command("quicklook.toggle"), "the same command closes it")
+            try await app.waitUntil("Quick Look is closed") { $0.feature("quicklook")["visible"].bool == false }
 
             // a folder: name, "Folder · N items" (singular for one), the same rows
             try await app.click(identifier: Self.entry(fx, "Photos"))
@@ -450,6 +456,7 @@ struct P1_PreviewPaneTests {
             try await app.waitUntil("shown again") { Self.preview($0).shown }
             shut = Self.preview(try await app.state())
             #expect(abs(shut.width - widest) < 1.5, "it comes back at the width it had: \(shut.width) vs \(widest)")
+            try await Task.sleep(for: .milliseconds(800))  // the pane holds its width while it opens, then lets the edge be dragged
 
             // and back to 400 for the next launch
             try await drag(to: 400)
@@ -480,10 +487,12 @@ struct P1_PreviewPaneTests {
             try await app.click(label: "Open", role: "AXButton")
             try await app.waitUntil("notes.txt was opened") { $0.opened == [fx.path("notes.txt")] }
 
-            // the icon in the corner opens the selection full size (Quick Look's panel; recorded, not shown, under e2e)
+            // the icon in the corner opens the selection full size: Q1's `quicklook.toggle`, the system's Quick Look panel
             try await app.click(label: "Open Full Size", role: "AXButton")
-            try await app.waitUntil("full size was asked for") { Self.preview($0).json["quickLook"].array.count == 1 }
-            #expect(Self.preview(try await app.state()).json["quickLook"][0].strings == [fx.path("notes.txt")])
+            try await app.waitUntil("Quick Look shows notes.txt") { $0.feature("quicklook")["items"].strings == [fx.path("notes.txt")] }
+            #expect(try await app.state().feature("quicklook")["visible"].bool == true)
+            #expect(try await app.command("quicklook.toggle"), "the same command closes it again")
+            try await app.waitUntil("Quick Look is closed") { $0.feature("quicklook")["visible"].bool == false }
 
             // a folder: Open goes into it, like the Open command
             try await app.click(identifier: Self.entry(fx, "Photos"))

@@ -1543,8 +1543,8 @@ final class PreviewTextFeature: Feature {
   AppKit, a "can't be shown" message for a damaged file. Under the picture the **image toolbar**: "800 × 600 · Fit" (the dimensions from the file's header,
   then the zoom) and the icon buttons Zoom to Fit (only while zoomed), Zoom Out, Zoom In, Rotate (a quarter turn of the VIEW, never the file; a new
   selection starts unrotated).
-- **Open Full Size** (the corner icon) is `PreviewQuickLook.show`: when Q1's command `quicklook.toggle` (or `quicklook.show`) exists it runs that, else
-  the selection goes to `QLPreviewPanel`. Under `SE_E2E` no panel opens; the request is recorded (`features.preview.quickLook`). **Open With** lists the
+- **Open Full Size** (the corner icon) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing
+  is selected) goes to the system's Quick Look panel and a second press closes it. **Open With** lists the
   applications `NSWorkspace` knows for every file selected (the default first, marked); under e2e a pick is recorded, not launched.
 - **Seams for later stories**: DS1 adds `PreviewActionContribution(id: "dropstack.add", order: 30, placement: .more, …)`; LB1 adds a `previewSections` entry for
   folders; T1 adds a `previewInfoRows` "Tags" row of a higher `priority` (the baseline reads `URLResourceValues.tagNames`, colours from `NSWorkspace.fileLabelColors`);

@@ -3,7 +3,7 @@ import SuperExplorerCore
 
 /// Counts the entries of one folder, live: "Folder · 12 items" follows a file that appears or goes away while the card is up.
 /// Rides the shared directory service (one ref-counted FSEvents watch per folder) and lets it go when the folder changes.
-final class FolderItemCounter {
+final class PreviewFolderCounter {
     private var subscription: DirectoryListing.Subscription?
     private var url: URL?
     private var showHidden = false
