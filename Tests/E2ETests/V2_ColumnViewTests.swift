@@ -537,11 +537,11 @@ struct V2_ColumnViewTests {
             try await app.waitUntil("saved") { $0.columns.savedWidths.prefix(3).map { Int($0.rounded()) } == finalWidths.map { Int($0.rounded()) } }
             let saved = try await app.state().columns.savedWidths
 
-            // a new launch with the same settings folder: the columns come back at the remembered widths
+            // a new launch with the same settings folder: the folder remembers its view (V1's per-folder view) and the columns
+            // come back at the remembered widths
             try await app.quit()
             try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path, userData: userData) { again in
-                try await again.key("cmd+3")
-                try await again.waitUntil("column view") { $0.pane.viewMode == "column" && $0.columns.folders.count == 1 }
+                try await again.waitUntil("column view, remembered for this folder") { $0.pane.viewMode == "column" && $0.columns.folders.count == 1 }
                 try await again.click(identifier: Self.entry(p("Projects")))
                 try await again.waitUntil("Projects") { $0.columns.folders.count == 2 }
                 let widths = try await again.state().columns.widths

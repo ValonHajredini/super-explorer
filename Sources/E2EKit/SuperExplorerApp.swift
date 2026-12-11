@@ -124,8 +124,10 @@ public actor SuperExplorerApp {
                     !state.windows.isEmpty
                         && state.windows.allSatisfy { w in w.tabs.allSatisfy { t in t.panes.allSatisfy { $0.loadState != "loading" } } }
                 }
-                // the pane's view: the list, or (a folder that remembers its view) the icon grid
-                _ = try await app.waitForElement(timeout: 10, "the list") { $0.identifier == "list" || $0.identifier == "icon-grid" }
+                // the pane's view: the list, or (a folder that remembers its view) the icon grid or the columns
+                _ = try await app.waitForElement(timeout: 10, "the list") {
+                    $0.identifier == "list" || $0.identifier == "icon-grid" || $0.identifier == "column-view"
+                }
             } catch {
                 let tail = app.logTail()
                 await app.quit()

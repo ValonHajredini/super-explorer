@@ -723,6 +723,8 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   (S0.1), so a column pinned to the edges would hide behind them (`entersColumnView` checks the frames).
 - **Big folders**: a type-select proposes a selection for every row it passes: `selectionIndexesForProposedSelection` schedules one
   `syncModel` per turn (`syncScheduled`) and `ColumnFolder.row(of:)` is a dictionary — a 5000-row folder answered in minutes before.
+- **Remembered per folder** by V1's folder view memory (a folder left in columns reopens in columns, also after a relaunch); the e2e launch helper's
+  readiness check therefore accepts `column-view` next to `list` / `icon-grid` (`E2EKit/SuperExplorerApp.swift`).
 - **Widths** are `ColumnWidths` (Core): one width per depth, remembered in settings namespace `column-view`; drag a column's
   grip to resize it, ⌥-drag resizes them all (`NSBrowser`'s `userColumnResizing`).
 - **Test handles**: `testState` `features.column-view` = `{root, columns: [{folder, names, selected, width, resizeHandle}], preview,
