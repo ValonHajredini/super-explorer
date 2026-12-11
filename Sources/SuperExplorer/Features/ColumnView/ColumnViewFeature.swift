@@ -13,7 +13,8 @@ final class ColumnViewFeature: Feature {
 
         app.commands.add(
             Command(
-                id: "view.as-columns", title: "as Columns", keys: KeyChord("cmd+3"), menu: .view(20, order: 3),
+                // Finder's block: as Icons ⌘1 · as List ⌘2 · as Columns ⌘3 · as Gallery ⌘4, one group of the View menu
+                id: "view.as-columns", order: 13, title: String(localized: "as Columns"), keys: KeyChord("cmd+3"), menu: .view(10, order: 3),
                 symbol: "rectangle.split.3x1",
                 checked: { $0.pane.viewMode == "column" },
                 run: { $0.model.setViewMode($0.paneID, "column") }))

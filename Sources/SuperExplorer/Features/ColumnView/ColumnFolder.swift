@@ -74,6 +74,9 @@ final class ColumnFolder {
     let node: ColumnNode
     private(set) var entries: [FileEntry] = []
     private(set) var children: [ColumnNode] = []
+    /// The rows as they were before the change `onChange` is telling about. The browser still shows THOSE rows until its column
+    /// is reloaded, so "which items are selected" has to be read off them — row 3 of the new listing is another file.
+    private(set) var childrenBeforeChange: [ColumnNode] = []
     private var rowByURL: [URL: Int] = [:]
     private(set) var isLoaded = false
     private(set) var failure: (message: String, code: Int)?
@@ -115,6 +118,13 @@ final class ColumnFolder {
     /// The entry of `url`, if the column lists it.
     func entry(of url: URL) -> FileEntry? { row(of: url).map { entries[$0] } }
 
+    /// Whether the folder holds `url` on disk as far as its listing knows — shown or not (a hidden folder the pane stands in is
+    /// not in `entries`, and is still there).
+    func holds(_ url: URL) -> Bool {
+        let key = url.fileNormalized
+        return listing.entries.contains { $0.url.fileNormalized == key }
+    }
+
     private func recompute(notify: Bool) {
         // a column lists ITS folder, so the filters see a pane standing in it
         let here = PaneState(id: pane.id, path: url, viewMode: pane.viewMode, sort: pane.sort, showHidden: pane.showHidden)
@@ -125,6 +135,7 @@ final class ColumnFolder {
         }
         let sorted = FinderOrder.sorted(raw, by: pane.sort)
         var changed = false
+        childrenBeforeChange = children
         if sorted != entries {
             entries = sorted
             children = sorted.map { nodes.node(for: $0) }

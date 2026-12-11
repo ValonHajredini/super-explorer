@@ -94,6 +94,33 @@ struct DirectoryListerTests {
 
 @Suite("Directory listing through a symlink")
 struct DirectoryListerSymlinkTests {
+    @Test func aFolderThatIsItselfALinkListsWhatItPointsTo() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/se-core-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Alpha/Sub"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: root.appendingPathComponent("Alpha/a.txt"))
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("ToAlpha").path, withDestinationPath: "Alpha")
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Loop").path, withDestinationPath: root.path)
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("dangling").path, withDestinationPath: "nowhere")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Foundation refuses a folder whose last name is a link; the lister lists what it points to, under the link's own path
+        let link = PathUtil.url(root.path + "/ToAlpha")
+        let entries = try DirectoryLister.listSync(link)
+        #expect(Set(entries.map(\.url.path)) == [link.path + "/Sub", link.path + "/a.txt"])
+        #expect(entries.first { $0.name == "Sub" }?.isDirectory == true)
+
+        // a link back up lists one level — the loop is only as deep as someone walks it
+        let twice = PathUtil.url(root.path + "/Loop/Loop")
+        let looped = try DirectoryLister.listSync(twice)
+        #expect(Set(looped.map(\.name)) == ["Alpha", "ToAlpha", "Loop", "dangling"])
+        #expect(looped.allSatisfy { $0.url.parentFolder == twice })
+        #expect(looped.first { $0.name == "dangling" }?.isDirectory == false, "a link to nothing is a file")
+
+        // a link to nothing, and a plain file, still fail with the system's own error
+        #expect(throws: (any Error).self) { try DirectoryLister.listSync(PathUtil.url(root.path + "/dangling")) }
+        #expect(throws: (any Error).self) { try DirectoryLister.listSync(PathUtil.url(root.path + "/Alpha/a.txt")) }
+    }
+
     @Test func entriesAreNamedUnderTheFolderThatWasAskedFor() throws {
         // /tmp is a symlink to /private/tmp: Foundation lists it with resolved URLs
         let name = "se-core-\(UUID().uuidString.prefix(8))"

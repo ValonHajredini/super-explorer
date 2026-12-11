@@ -1,21 +1,12 @@
 import AppKit
 import SuperExplorerCore
+import UniformTypeIdentifiers
 
-/// Where the preview's big picture comes from. Today the file's own icon (`NSWorkspace`); V1's `ThumbnailService` (Quick Look
-/// thumbnails that keep their shape) plugs in here — set `ColumnPreviewImage.provider` and nothing else changes.
-// TODO(V1): return the Quick Look thumbnail for images, PDFs and movies once `Features/Thumbnails` is on main.
-enum ColumnPreviewImage {
-    /// `size` is the largest edge in points. The provider may return a placeholder first and call `update` with the real
-    /// picture later (a thumbnail takes a moment).
-    @MainActor static var provider: (_ entry: FileEntry, _ size: CGFloat, _ update: @escaping @MainActor (NSImage) -> Void) -> NSImage = {
-        entry, size, _ in
-        AppServices.shared.icons.icon(for: entry, size: size)
-    }
-}
-
-/// The preview column of a selected file, as Finder's: a big picture, the name, "Kind – size", then Information (dates).
+/// The preview column of a selected file, as Finder's: a big picture, then — leading-aligned, as Finder sets them — the name,
+/// "Kind – size" and Information (dates). The picture is the file's Quick Look thumbnail at its own proportions
+/// (`ThumbnailService`, V1), the file's icon until it arrives and for what Quick Look cannot draw.
 /// `NSBrowser` makes its view the last column and sizes it with the other columns. Stock AppKit controls only (an image
-/// view, text fields, a separator) so it reads in the system's colours and fonts and follows Dynamic Type of the system.
+/// view, text fields, a separator) so it reads in the system's colours and fonts.
 final class ColumnPreviewViewController: NSViewController {
     static let pictureSize: CGFloat = 192
 
@@ -27,6 +18,9 @@ final class ColumnPreviewViewController: NSViewController {
     private let modifiedValue = NSTextField(labelWithString: "")
     private let createdRow = NSStackView()
     private let modifiedRow = NSStackView()
+    /// The thumbnail being made for `entry`; cancelled when another file takes the preview (the request leaves Quick Look's queue).
+    private var thumbnailTask: Task<Void, Never>?
+    private(set) var showsThumbnail = false
 
     init(entry: FileEntry) {
         self.entry = entry
@@ -39,7 +33,7 @@ final class ColumnPreviewViewController: NSViewController {
     override func loadView() {
         let container = PreviewContainerView()
         container.setAccessibilityIdentifier("column-view.preview")
-        container.setAccessibilityLabel("Preview")
+        container.setAccessibilityLabel(String(localized: "Preview"))
 
         picture.imageScaling = .scaleProportionallyUpOrDown
         picture.imageAlignment = .alignCenter
@@ -51,27 +45,27 @@ final class ColumnPreviewViewController: NSViewController {
         ])
 
         nameLabel.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        nameLabel.alignment = .center
+        nameLabel.alignment = .natural
         nameLabel.isSelectable = true
         nameLabel.setAccessibilityIdentifier("column-view.preview.name")
         summaryLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         summaryLabel.textColor = .secondaryLabelColor
-        summaryLabel.alignment = .center
+        summaryLabel.alignment = .natural
         summaryLabel.isSelectable = true
         summaryLabel.setAccessibilityIdentifier("column-view.preview.summary")
 
-        let header = NSTextField(labelWithString: "Information")
+        let header = NSTextField(labelWithString: String(localized: "Information"))
         header.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
         header.textColor = .secondaryLabelColor
         let divider = NSBox()
         divider.boxType = .separator
 
-        configure(row: createdRow, title: "Created", value: createdValue, id: "created")
-        configure(row: modifiedRow, title: "Modified", value: modifiedValue, id: "modified")
+        configure(row: createdRow, title: String(localized: "Created"), value: createdValue, id: "created")
+        configure(row: modifiedRow, title: String(localized: "Modified"), value: modifiedValue, id: "modified")
 
         let titleBlock = NSStackView(views: [nameLabel, summaryLabel])
         titleBlock.orientation = .vertical
-        titleBlock.alignment = .centerX
+        titleBlock.alignment = .leading
         titleBlock.spacing = 2
         let info = NSStackView(views: [header, divider, createdRow, modifiedRow])
         info.orientation = .vertical
@@ -133,19 +127,43 @@ final class ColumnPreviewViewController: NSViewController {
 
     private func show(_ entry: FileEntry, reloadPicture: Bool = true) {
         guard isViewLoaded else { return }
-        if reloadPicture {
-            picture.image = ColumnPreviewImage.provider(entry, Self.pictureSize) { [weak self] image in
-                guard let self, self.entry.url == entry.url else { return }
-                self.picture.image = image
-            }
-        }
+        loadPicture(of: entry, anotherFile: reloadPicture)
         nameLabel.stringValue = entry.name
         summaryLabel.stringValue = Self.summary(of: entry)
         createdRow.isHidden = entry.created == nil
         modifiedRow.isHidden = entry.modified == nil
         createdValue.stringValue = entry.created.map { Formatting.formatDate($0) } ?? ""
         modifiedValue.stringValue = entry.modified.map { Formatting.formatDate($0) } ?? ""
-        view.setAccessibilityLabel("Preview of \(entry.name)")
+        view.setAccessibilityLabel(String(localized: "Preview of \(entry.name)"))
+    }
+
+    /// The icon at once (another file took the preview), then the Quick Look thumbnail when there is one. The same file with new
+    /// contents keeps its picture until the new one is ready — no flash of the icon in between.
+    private func loadPicture(of entry: FileEntry, anotherFile: Bool) {
+        thumbnailTask?.cancel()
+        if anotherFile {
+            picture.image = AppServices.shared.icons.icon(for: entry, size: Self.pictureSize)
+            showsThumbnail = false
+        }
+        thumbnailTask = Task { [weak self] in
+            let thumbnail = await ThumbnailService.shared.thumbnail(for: entry, size: Self.pictureSize, style: Self.pictureStyle(of: entry))
+            guard !Task.isCancelled, let self, let thumbnail, self.entry.url == entry.url else { return }
+            self.picture.image = thumbnail.image
+            self.showsThumbnail = true
+        }
+    }
+
+    /// A photo or a film is its own picture, at its own proportions; anything else is drawn the way Finder draws its icon — a
+    /// page with its text on it — because the bare contents of a short text file are a white sheet nobody can see.
+    static func pictureStyle(of entry: FileEntry) -> ThumbnailStyle {
+        guard let type = entry.contentTypeIdentifier.flatMap({ UTType($0) }) else { return .icon }
+        return type.conforms(to: .image) || type.conforms(to: .audiovisualContent) ? .content : .icon
+    }
+
+    /// Another file takes the preview column: nobody waits for this one's thumbnail any more.
+    func stopWork() {
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
     }
 
     /// What the preview says, for the test driver.
@@ -154,7 +172,7 @@ final class ColumnPreviewViewController: NSViewController {
             "name": nameLabel.stringValue, "summary": summaryLabel.stringValue, "kind": entry.kind,
             "created": createdRow.isHidden ? "" : createdValue.stringValue,
             "modified": modifiedRow.isHidden ? "" : modifiedValue.stringValue,
-            "frame": NSStringFromRect(view.frame),
+            "frame": NSStringFromRect(view.frame), "thumbnail": showsThumbnail,
         ]
     }
 

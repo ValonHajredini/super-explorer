@@ -15,7 +15,7 @@ struct V2_ColumnViewTests {
         "Projects/api-server/src/users": .folder,
         "Projects/api-server/src/main.ts": .sized(900),
         "Projects/api-server/package.json": .sized(1_400),
-        "Projects/api-server/logo.png": .sized(50_000),
+        "Projects/api-server/logo.png": .data(makePNG(width: 320, height: 200)),
         "Projects/mobile-app": .folder,
         "Projects/scripts": .folder,
         "Projects/README.md": "# projects\n",
@@ -57,6 +57,13 @@ struct V2_ColumnViewTests {
             // View ▸ as Columns is in the menu bar with ⌘3, unchecked while the list shows
             let item = try await app.menu(["View", "as Columns"], perform: false)
             #expect(item.found && item.enabled && !item.checked)
+            // in Finder's block of views (as Icons · as List · as Columns · as Gallery), not with Make Icons Bigger / Smaller
+            let viewMenu = try #require(try await app.state().menu("View")).items
+            let at = try #require(viewMenu.firstIndex { $0.title == "as Columns" })
+            #expect(viewMenu[at].key == "cmd+3")
+            let before = viewMenu[..<at].reversed().prefix { !$0.isSeparator }.map(\.title)
+            let after = viewMenu[(at + 1)...].prefix { !$0.isSeparator }.map(\.title)
+            #expect(before.contains("as Icons") && (before + after).allSatisfy { $0.hasPrefix("as ") }, "the views' group: \(before.reversed()) · as Columns · \(after)")
 
             // the toolbar's view switch: the Columns segment is a real, enabled radio button
             let columns = try await app.waitForElement("the Columns segment") { $0.role == "AXRadioButton" && $0.label == "Columns" }
@@ -150,8 +157,10 @@ struct V2_ColumnViewTests {
             try await app.waitUntil("Projects open") { $0.columns.folders.count == 2 }
             try await app.click(identifier: Self.entry(fx.path("Projects/api-server")))
             try await app.waitUntil("api-server open") { $0.columns.folders.count == 3 }
-            try await app.click(identifier: Self.entry(fx.path("Projects/api-server/package.json")))
-            try await app.waitUntil("preview") { $0.columns.preview?.name == "package.json" }
+            // a picture is previewed as itself: its Quick Look thumbnail, at its own proportions
+            try await app.click(identifier: Self.entry(fx.path("Projects/api-server/logo.png")))
+            try await app.waitUntil("the picture's own preview") { $0.columns.preview?.name == "logo.png" && $0.columns.preview?.thumbnail == true }
+            #expect(try await app.state().columns.preview?.summary.hasPrefix("PNG") == true)
             try await app.screenshot("V2-column-view-dark")
         }
     }
@@ -186,7 +195,6 @@ struct V2_ColumnViewTests {
             }
             // → on a file does nothing: it is already the last column
             try await app.key("right")
-            try await Task.sleep(for: .milliseconds(200))
             #expect(try await app.state().pane.selectedNames == ["logo.png"])
             try await app.key("down")
             try await app.key("down")
@@ -202,12 +210,25 @@ struct V2_ColumnViewTests {
             try await app.key("left")
             try await app.waitUntil("back to the first column") { $0.pane.path == fx.path && $0.pane.selectedNames == ["Projects"] }
 
-            // ← in the first column goes up: the old first column is selected in the new one (Hap E3.2)
-            let parent = (fx.path as NSString).deletingLastPathComponent
+            // ← in the first column does nothing, as in Finder: there is no column to its left (↑ after it is answered by the
+            // same column, so by then the ← has been dealt with)
             try await app.key("left")
+            try await app.key("up")
+            try await app.waitUntil("← did nothing; ↑ walked up the first column") {
+                $0.pane.path == fx.path && $0.pane.selectedNames == ["notes.md"] && $0.columns.folders.first == fx.path
+            }
+            try await app.key("down")
+            try await app.waitUntil("Projects again") { $0.pane.selectedNames == ["Projects"] }
+
+            // ⌘↑ in the first column goes up: the columns start over, the old first column selected in the new one
+            let parent = (fx.path as NSString).deletingLastPathComponent
+            try await app.key("cmd+up")
             try await app.waitUntil("went up") { $0.pane.path == parent && $0.columns.folders.first == parent }
             var s = try await app.state()
-            #expect(s.pane.selection == [fx.path] && s.columns.selected(0) == [fx.name])
+            #expect(s.pane.selection == [fx.path])
+            // the new first column lists /private/tmp (big, and busy under a parallel e2e run): its row is selected once that
+            // listing has arrived
+            try await app.waitUntil("the old first column selected in the new one") { $0.columns.selected(0) == [fx.name] }
             // ⌘[ returns to where the pane was
             try await app.key("cmd+[")
             try await app.waitUntil("back") { $0.pane.path == fx.path && $0.columns.folders.first == parent }
@@ -218,7 +239,7 @@ struct V2_ColumnViewTests {
             try await app.key("cmd+down")
             try await app.waitUntil("⌘↓ opened Projects") { $0.pane.path == p("Projects") && $0.pane.selection.isEmpty }
             s = try await app.state()
-            // (the first column is still the folder above the fixture, which ← went up to earlier)
+            // (the first column is still the folder above the fixture, which ⌘↑ went up to earlier)
             let here = try #require(s.columns.folders.firstIndex(of: fx.path))
             #expect(s.columns.selected(here) == ["Projects"] && s.columns.selected(here + 1) == [])
             // ⌘↑ goes to the enclosing folder with this one selected
@@ -277,10 +298,13 @@ struct V2_ColumnViewTests {
             // a click outside (on the status bar) closes it and is swallowed.
             #expect(s.columns.menu.contains("Rename") && s.columns.menu.contains("Move to Trash"), "\(s.columns.menu)")
             try await app.click(x: 600, y: 686)
-            try await Task.sleep(for: .milliseconds(600))  // the menu fades out first; a click during that is swallowed too
 
             // ⌘-click adds to the selection of a column; no folder column opens for several items
-            try await app.click(identifier: Self.entry(p("Desktop")))
+            // (the menu fades out first and swallows clicks meanwhile: click until one lands)
+            for _ in 0..<20 {
+                try await app.click(identifier: Self.entry(p("Desktop")))
+                if try await app.state().pane.selectedNames == ["Desktop"] { break }
+            }
             try await app.waitUntil("Desktop") { $0.pane.selectedNames == ["Desktop"] }
             try await app.click(identifier: Self.entry(p("notes.md")), modifiers: [.cmd])
             try await app.waitUntil("two selected") { Set($0.pane.selectedNames) == ["Desktop", "notes.md"] }
@@ -320,6 +344,8 @@ struct V2_ColumnViewTests {
             let row = try #require(els.with(identifier: Self.entry(p("notes.md"))))
             #expect(field.minX >= row.frame.minX && field.maxX <= row.frame.maxX + 1, "\(field) in \(row.frame)")
             #expect(abs(field.midY - row.frame.midY) < 3, "\(field) on \(row.frame)")
+            // over the name, not over the icon (Finder keeps the icon in sight): the row's icon ends 34 pt in
+            #expect(field.minX >= row.frame.minX + 34, "the field starts after the icon: \(field) in \(row.frame)")
 
             try await app.key("escape")
             try await app.waitUntil("cancelled") { $0.feature("fileops")["rename"].isNull }
@@ -539,7 +565,9 @@ struct V2_ColumnViewTests {
 
             // a new launch with the same settings folder: the folder remembers its view (V1's per-folder view) and the columns
             // come back at the remembered widths
-            try await app.quit()
+            await app.quit()
+            // this test is about the settings, not the session (N2): without it the window would come back where it was left
+            try? FileManager.default.removeItem(atPath: userData + "/settings/session.json")
             try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path, userData: userData) { again in
                 try await again.waitUntil("column view, remembered for this folder") { $0.pane.viewMode == "column" && $0.columns.folders.count == 1 }
                 try await again.click(identifier: Self.entry(p("Projects")))
@@ -553,7 +581,7 @@ struct V2_ColumnViewTests {
 
     // MARK: big folders
 
-    @Test("a folder of thousands of entries stays windowed; ↑ with nothing selected picks the last one")
+    @Test("a folder of thousands of entries stays windowed; type-select jumps far down; a file arriving keeps the scrolled row")
     func bigFolder() async throws {
         var tree: [String: Fixture.Node] = ["notes.md": "# notes"]
         for i in 1...5_000 { tree["Big/file-\(String(format: "%04d", i)).txt"] = "" }
@@ -579,6 +607,16 @@ struct V2_ColumnViewTests {
             #expect(row.frame.height > 0)
             let visible = try await app.elements().identifiers(withPrefix: "entry:\(fx.path("Big"))/")
             #expect(visible.count < 100, "still windowed: \(visible.count) rows in the accessibility tree")
+
+            // a file arriving while the column is scrolled 4,000 rows down: the column neither jumps back to the top nor
+            // loses its selection — the selected row is still on screen (one row further down; type-select left it at the column's
+            // foot, so the column follows it there)
+            try fx.write("Big/aaa-first.txt", "x")
+            try await app.waitUntil("the new file is listed") { $0.columns.names(1).count == 5_001 }
+            let s = try await app.state()
+            #expect(s.pane.selectedNames == ["file-4321.txt"] && s.columns.preview?.name == "file-4321.txt")
+            let after = try await app.waitForElement("the selected row is still on screen") { $0.identifier == "entry:\(fx.path("Big/file-4321.txt"))" }
+            #expect(after.selected && abs(after.frame.minY - row.frame.minY) <= row.frame.height + 1, "\(row.frame) → \(after.frame)")
         }
     }
 }
@@ -589,7 +627,7 @@ struct V2_ColumnViewTests {
 struct ColumnsSnapshot: Sendable {
     let json: JSONValue
     struct Preview: Sendable {
-        let name: String, kind: String, summary: String, created: String, modified: String
+        let name: String, kind: String, summary: String, created: String, modified: String, thumbnail: Bool
     }
     private var columnList: [JSONValue] { json["columns"].array }
     var folders: [String] { columnList.compactMap { $0["folder"].string } }
@@ -613,6 +651,8 @@ struct ColumnsSnapshot: Sendable {
         guard let x = r["x"].double, let y = r["y"].double, let w = r["width"].double, let h = r["height"].double else { return nil }
         return CGRect(x: x, y: y, width: w, height: h)
     }
+    /// Why the last column's folder cannot be listed, while its column says so.
+    var message: String? { json["message"].string }
     /// The titles of the menu the last right-click built.
     var menu: [String] { json["menu"].strings }
     var preview: Preview? {
@@ -620,7 +660,7 @@ struct ColumnsSnapshot: Sendable {
         guard let name = p["name"].string else { return nil }
         return Preview(
             name: name, kind: p["kind"].string ?? "", summary: p["summary"].string ?? "", created: p["created"].string ?? "",
-            modified: p["modified"].string ?? "")
+            modified: p["modified"].string ?? "", thumbnail: p["thumbnail"].bool ?? false)
     }
 }
 

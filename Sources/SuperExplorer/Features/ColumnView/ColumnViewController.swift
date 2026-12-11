@@ -65,36 +65,27 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         browser.target = self
         browser.action = #selector(browserClicked(_:))
         browser.doubleAction = #selector(browserDoubleClicked(_:))
-        browser.goUp = { [weak self] in
-            guard let self else { return }
-            CommandDispatcher.shared.run(commandID: "go.enclosing", in: context.window.commandContext(paneID: paneID))
-        }
         browser.menuProvider = { [weak self] row, column in self?.contextMenu(row: row, column: column) }
         browser.setAccessibilityIdentifier("column-view")
-        browser.setAccessibilityLabel("Columns")
+        browser.setAccessibilityLabel(String(localized: "Columns"))
         browser.translatesAutoresizingMaskIntoConstraints = false
 
-        message.font = Metrics.bodyFont
+        // why a folder cannot be listed, said in that folder's own (empty) column — see `placeMessage`
+        message.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         message.textColor = .secondaryLabelColor
         message.alignment = .center
         message.lineBreakMode = .byWordWrapping
-        message.maximumNumberOfLines = 3
-        message.translatesAutoresizingMaskIntoConstraints = false
-        message.isHidden = true
+        message.maximumNumberOfLines = 0
         message.setAccessibilityIdentifier("column-view.message")
 
         let root = NSView()
         root.addSubview(browser)
-        root.addSubview(message)
         NSLayoutConstraint.activate([
             // the content runs under the glass toolbar, sidebar and status bar: columns live in what they leave free
             browser.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
             browser.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.bottomAnchor),
             browser.leadingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.leadingAnchor),
             browser.trailingAnchor.constraint(equalTo: root.safeAreaLayoutGuide.trailingAnchor),
-            message.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            message.centerYAnchor.constraint(equalTo: root.centerYAnchor),
-            message.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
         ])
         view = root
     }
@@ -113,11 +104,9 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         view.window?.makeFirstResponder(browser)
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            loop?.cancel()
-            for folder in folders.values { folder.stop() }
-        }
+    isolated deinit {
+        loop?.cancel()
+        for folder in folders.values { folder.stop() }
     }
 
     // MARK: model → browser
@@ -130,12 +119,37 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         lastPane = pane
         for folder in folders.values { folder.update(pane: pane) }
         reconcile()
-        if case .failed(let text, _) = state {
-            message.stringValue = text
-            message.isHidden = false
-        } else {
-            message.isHidden = true
+        if case .failed = state {
+            // Back into a folder that is gone: no listing changes to say so, so look once the model has settled (never from
+            // inside the observation that is being recorded)
+            DispatchQueue.main.async { [weak self] in self?.leaveVanishedFolder() }
         }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        placeMessage()
+    }
+
+    /// A folder that cannot be listed (no permission, gone) says why in its own column, which is empty and the last one: a
+    /// folder nobody can list has nothing to select, so nothing is ever to its right. The note sits in the column's table, so
+    /// it scrolls and resizes with the column instead of lying across the dividers.
+    private func placeMessage() {
+        let column = browser.isLoaded ? browser.lastColumn : -1
+        guard column >= 0, let parent = browser.parentForItems(inColumn: column) as? ColumnNode, !parent.isLeaf,
+            let failure = folders[parent.url]?.failure, let table = columnTable(column)
+        else {
+            if message.superview != nil { message.removeFromSuperview() }
+            return
+        }
+        message.stringValue = failure.message
+        if message.superview !== table { table.addSubview(message) }
+        let inset: CGFloat = 12
+        let width = max(40, table.bounds.width - inset * 2)
+        let height = ceil(message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height ?? 32)
+        let visible = table.visibleRect
+        let frame = NSRect(x: inset, y: max(inset, visible.midY - height / 2), width: width, height: height)
+        if message.frame != frame { message.frame = frame }
     }
 
     /// Make the browser show what the pane says, as far as the listings have loaded. Idempotent: it runs again whenever a
@@ -148,7 +162,10 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         let wanted = plan(for: pane)
         for column in wanted.columns { _ = folder(at: column.folder) }
         let shown = currentPlan()
-        defer { pruneFolders(keeping: wanted) }
+        defer {
+            pruneFolders(keeping: wanted)
+            placeMessage()
+        }
         if !rootChanged, shown.matches(wanted) { return }
         apply(wanted, shown: shown, rebuild: rootChanged || shown.columns.first?.folder != wanted.columns.first?.folder)
     }
@@ -162,7 +179,6 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     }
 
     private func apply(_ wanted: ColumnPlan, shown: ColumnPlan, rebuild: Bool) {
-        E2ETrace.note("apply rebuild=\(rebuild) wanted=\(wanted.columns.map { "\($0.folder.lastPathComponent):\($0.selected.map(\.lastPathComponent))" }) shown=\(shown.columns.map { "\($0.folder.lastPathComponent):\($0.selected.map(\.lastPathComponent))" })")
         applying = true
         defer { applying = false }
         if rebuild { browser.loadColumnZero() }
@@ -171,10 +187,22 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
                 parent.url == column.folder
             else { break }
             let listed = folder(at: column.folder)
-            let rows = IndexSet(column.selected.compactMap { listed.row(of: $0) })
-            if (browser.selectedRowIndexes(inColumn: index) ?? IndexSet()) != rows { browser.selectRowIndexes(rows, inColumn: index) }
+            select(IndexSet(column.selected.compactMap { listed.row(of: $0) }), inColumn: index)
         }
-        browser.scrollColumnToVisible(browser.lastColumn)
+        if browser.lastColumn >= 0 { browser.scrollColumnToVisible(browser.lastColumn) }
+    }
+
+    /// Select `rows` in a column — never a column the browser does not have, never a row its table does not have: AppKit raises
+    /// an Objective-C exception for either, and one unwinding through Swift crashes the app later, somewhere unrelated. Our
+    /// listing and the browser's column are reloaded together, so the two counts agree; this is the belt to those braces.
+    private func select(_ rows: IndexSet, inColumn column: Int) {
+        guard column >= 0, column <= browser.lastColumn else { return }
+        var rows = rows
+        // the column's table when it can be found, else our listing — which is what the browser asked its row count of
+        if let count = columnTable(column)?.numberOfRows ?? listedFolder(inColumn: column)?.children.count {
+            rows = rows.filteredIndexSet { $0 < count }
+        }
+        if (browser.selectedRowIndexes(inColumn: column) ?? IndexSet()) != rows { browser.selectRowIndexes(rows, inColumn: column) }
     }
 
     /// What the browser shows now: for every loaded column, the folder it lists and the items selected in it.
@@ -225,18 +253,56 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         while index + 1 <= browser.lastColumn {
             index += 1
             guard let parent = browser.parentForItems(inColumn: index) as? ColumnNode, parent.url == url else { continue }
-            let kept = (browser.selectedRowIndexes(inColumn: index) ?? IndexSet())
-                .compactMap { (browser.item(atRow: $0, inColumn: index) as? ColumnNode)?.url }
-            browser.reloadColumn(index)
-            reloads[parent.url.path, default: 0] += 1
+            // the column still shows the rows from before the change: its selected rows name THOSE items (asking the browser
+            // for the item of a row would answer from the new listing — the file that slid into a deleted one's place)
             let listed = folder(at: url)
-            let rows = IndexSet(kept.compactMap { listed.row(of: $0) })
-            if (browser.selectedRowIndexes(inColumn: index) ?? IndexSet()) != rows { browser.selectRowIndexes(rows, inColumn: index) }
+            let before = listed.childrenBeforeChange
+            let selectedRows = browser.selectedRowIndexes(inColumn: index) ?? IndexSet()
+            let kept = selectedRows.compactMap { $0 < before.count ? before[$0].url : nil }
+            let keptOnScreen = selectedRows.filter { $0 < before.count && rowIsOnScreen($0, inColumn: index) }.map { before[$0].url }
+            // the column keeps its scroll offset through the reload (a folder scrolled 4,000 rows down stays there)
+            browser.reloadColumn(index)
+            // a counter for tests only: a long session must not keep a number for every folder it ever showed
+            if AppServices.shared.environment.isE2E { reloads[parent.url.path, default: 0] += 1 }
+            select(IndexSet(kept.compactMap { listed.row(of: $0) }), inColumn: index)
+            // ...so an item arriving above the selection pushes it one row down — out of sight when it sat at the column's foot.
+            // What was on screen stays on screen.
+            if let row = keptOnScreen.compactMap({ listed.row(of: $0) }).min(), index <= browser.lastColumn, row < listed.children.count,
+                !rowIsOnScreen(row, inColumn: index)
+            {
+                browser.scrollRowToVisible(row, inColumn: index)
+            }
         }
         applying = false
         refreshPreviews()
+        leaveVanishedFolder()
         reconcile()
         resumeRename(renaming)  // last: selecting rows in the browser takes the keyboard away from the field
+    }
+
+    /// Whether most of a row shows inside its column (a column past `lastColumn` has no rows on screen).
+    private func rowIsOnScreen(_ row: Int, inColumn column: Int) -> Bool {
+        guard column >= 0, column <= browser.lastColumn, row >= 0 else { return false }
+        let frame = browser.frame(ofRow: row, inColumn: column)
+        let visible = frame.intersection(browser.frame(ofInsideOfColumn: column))
+        return frame.height > 0 && !visible.isNull && visible.height >= frame.height / 2
+    }
+
+    /// A folder on the way from the first column down to the pane's folder is gone (deleted or renamed outside the app while it
+    /// was a middle column): its column and the ones to its right have nothing to show, so the pane goes to the folder that
+    /// held it — in place of the dead history entry. The listing is asked first (no file system work for the usual change), and
+    /// the disk has the last word: a listing can be a moment behind a folder that was only just made.
+    private func leaveVanishedFolder() {
+        guard let pane = model.pane(paneID) else { return }
+        let chain = ColumnLayout.folders(root: root, path: pane.path)
+        for (parent, child) in zip(chain, chain.dropFirst()) {
+            guard let listed = folders[parent], listed.isLoaded, listed.failure == nil else { return }
+            guard !listed.holds(child) else { continue }
+            guard !FileManager.default.fileExists(atPath: child.path) else { return }
+            model.navigate(paneID, to: parent, replace: true)
+            lastPane = model.pane(paneID)
+            return
+        }
     }
 
     /// The listing changed under the file being previewed (renamed contents, new size): show the new entry.
@@ -248,7 +314,6 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     // MARK: browser → model
 
     @objc private func browserClicked(_ sender: Any?) {
-        E2ETrace.note("action click; plan=\(currentPlan().columns.map { "\($0.folder.lastPathComponent):\($0.selected.map(\.lastPathComponent))" })")
         syncModel()
     }
 
@@ -274,8 +339,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     /// Right-click: the row becomes the selection first (Finder), then the menu is built for the pane as it now stands.
     private func contextMenu(row: Int, column: Int) -> NSMenu? {
         if row >= 0, column >= 0 {
-            if !(browser.selectedRowIndexes(inColumn: column) ?? IndexSet()).contains(row) {
-                browser.selectRowIndexes([row], inColumn: column)
+            if column <= browser.lastColumn, !(browser.selectedRowIndexes(inColumn: column) ?? IndexSet()).contains(row) {
+                select([row], inColumn: column)
                 syncModel()
             }
             model.activatePane(paneID)
@@ -297,8 +362,9 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     func browser(_ browser: NSBrowser, child index: Int, ofItem item: Any?) -> Any {
         let url = (item as? ColumnNode)?.url ?? root
         let children = folder(at: url).children
-        // a column asks only for rows it was told about; never trap if a listing changed in between
-        return index < children.count ? children[index] : ColumnNode(url: url.appendingPathComponent("…"), entry: nil)
+        // a column asks only for rows it was told about; never trap if a listing changed in between. (AppKit asks for child −1
+        // when it is told to select a row its column does not have — measured on macOS 27: guard both ends.)
+        return children.indices.contains(index) ? children[index] : ColumnNode(url: url.appendingPathComponent("…"), entry: nil)
     }
 
     func browser(_ browser: NSBrowser, isLeafItem item: Any?) -> Bool { (item as? ColumnNode)?.isLeaf ?? false }
@@ -313,9 +379,9 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
 
     func browser(_ browser: NSBrowser, previewViewControllerForLeafItem item: Any) -> NSViewController? {
         guard let node = item as? ColumnNode, let entry = node.entry else { return nil }
-        E2ETrace.note("preview requested for \(node.name); have \(previewController?.entry.name ?? "none")")
         // asked again for the file already being previewed (a second click on its row): hand back the same controller
         if let existing = previewController, existing.entry.url == entry.url { return existing }
+        previewController?.stopWork()
         let controller = ColumnPreviewViewController(entry: entry)
         previewController = controller
         return controller
@@ -351,7 +417,6 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
 
     func browser(_ browser: NSBrowser, selectionIndexesForProposedSelection proposed: IndexSet, inColumn column: Int) -> IndexSet {
         // the user is changing the selection (mouse, arrows, type-select): let it settle, then tell the pane
-        E2ETrace.note("proposed c\(column) \(Array(proposed)) applying=\(applying)")
         // a type-select over thousands of rows proposes every candidate row: tell the pane once, after the dust settles
         if !applying, !syncScheduled {
             syncScheduled = true
@@ -373,6 +438,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         guard !applying, browser.isLoaded, browser.lastColumn >= 0 else { return }
         widths.record((0...browser.lastColumn).map { Double(browser.width(ofColumn: $0)) })
         ColumnWidthsStore.save(widths)
+        placeMessage()
     }
 
     // MARK: test state
@@ -394,13 +460,38 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         return ["x": r.minX, "y": height - r.maxY, "width": r.width, "height": r.height]
     }
 
-    func e2eRowCount(inColumn column: Int) -> Int {
-        (browser.parentForItems(inColumn: column) as? ColumnNode).map { folder(at: $0.url).children.count } ?? 0
+    /// The folder column `column` lists, if it is one of ours: not a column past the last one (AppKit raises for that), not the
+    /// preview of a file (a leaf lists nothing — asking would start a listing of a file), not a folder nobody listens to.
+    private func listedFolder(inColumn column: Int) -> ColumnFolder? {
+        guard browser.isLoaded, column >= 0, column <= browser.lastColumn,
+            let parent = browser.parentForItems(inColumn: column) as? ColumnNode, !parent.isLeaf
+        else { return nil }
+        return folders[parent.url]
     }
 
+    /// The column, row and entry that show `url` (rename in place, Quick Look's zoom). Every column is asked for afresh — never one
+    /// past `lastColumn` — and the row is our listing's, which the browser's column is reloaded together with.
+    func place(of url: URL) -> (column: Int, row: Int, entry: FileEntry)? {
+        guard browser.isLoaded else { return nil }
+        let parent = url.deletingLastPathComponent().fileNormalized
+        var column = 0
+        while column <= browser.lastColumn {
+            if let node = browser.parentForItems(inColumn: column) as? ColumnNode, node.url == parent, !node.isLeaf {
+                let listed = folder(at: parent)
+                guard let row = listed.row(of: url), let entry = listed.entry(of: url),
+                    row < columnTable(column)?.numberOfRows ?? listed.children.count
+                else { return nil }
+                return (column, row, entry)
+            }
+            column += 1
+        }
+        return nil
+    }
+
+    func e2eRowCount(inColumn column: Int) -> Int { listedFolder(inColumn: column)?.children.count ?? 0 }
+
     func e2eName(ofRow row: Int, inColumn column: Int) -> (identifier: String, label: String)? {
-        guard let parent = browser.parentForItems(inColumn: column) as? ColumnNode else { return nil }
-        let children = folder(at: parent.url).children
+        guard let children = listedFolder(inColumn: column)?.children, row >= 0 else { return nil }
         guard row < children.count else { return nil }
         return ("entry:\(children[row].url.path)", children[row].name)
     }
@@ -420,7 +511,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         if let p = previewController, p.view.window != nil {
             preview = p.testState
         }
-        return ["dragged": draggedPaths, "menu": lastMenu, "renameField": renameFrame, "reloads": reloads, "hidesPreviewPane": AppRegistry.shared.view(for: "column")?.hidesPreviewPane ?? false, "root": root.path, "columns": columns, "preview": preview, "savedWidths": widths.widths]
+        return ["dragged": draggedPaths, "menu": lastMenu, "renameField": renameFrame, "reloads": reloads, "hidesPreviewPane": AppRegistry.shared.view(for: "column")?.hidesPreviewPane ?? false, "root": root.path, "columns": columns, "preview": preview, "savedWidths": widths.widths, "message": message.superview == nil ? NSNull() : message.stringValue as Any]
     }
 }
 

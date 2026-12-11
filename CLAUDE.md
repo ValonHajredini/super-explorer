@@ -698,27 +698,47 @@ last is the frontmost), each `{ frame, isFullScreen, selectedTab, tabs[] }` (fra
 
 View id `column`, ⌘3 (`view.as-columns`, View ▸ as Columns), `hidesPreviewPane: true`. It is Finder's own column control, a stock
 **`NSBrowser`** in item mode (`ColumnBrowser` = a thin subclass: right-click menu from `contextMenuItems`, → on a file does
-nothing, ← in the first column goes up like Hap's E3.2). The model stays the truth; the browser is driven by **plans**
+nothing). **← in the first column does nothing — Finder's, and `NSBrowser`'s own behaviour** (Hap's E3.2 went up one folder there;
+native first wins: ⌘↑ goes up). The model stays the truth; the browser is driven by **plans**
 (`SuperExplorerCore/ColumnLayout.swift`, pure and unit-tested): `ColumnPlan.make(root:path:selection:)` says which folders the
 columns list and what each selects, `ColumnPlan.paneTarget` turns what the browser shows back into the pane state — *the pane is
 in the folder of the deepest column that has a selection, and selects what that column selects* (so a selected folder is
 selected in its parent and its contents are the next column; opening it with ⌘↓ / ⌘O / double-click makes it the pane's folder —
 both read as the same plan). `ColumnViewController` compares plans (`matches`), so a change that came from the browser never
 rebuilds it. **The first column** is the folder the pane was in when the view was entered; it stays while the pane is inside it
-and the columns start over from the new folder when the pane leaves it (sidebar, Back past it, ⌘↑/← at the first column).
+and the columns start over from the new folder when the pane leaves it (sidebar, Back past it, ⌘↑ at the first column).
 - Each column lists its folder through the directory service (`ColumnFolder`: same entries as the list — hidden files, entry
   filters, Finder order — and the shared FSEvents watch), so a change on disk reloads **that column only**
-  (`reloadColumn`, selection restored by URL); `ColumnNodes` keeps one `NSObject` per URL because the browser remembers items by
-  identity. Packages and files are leaves (preview column), folders are branches.
+  (`reloadColumn`, selection restored by URL — read off the rows the column showed BEFORE the change, `ColumnFolder.childrenBeforeChange`;
+  the column keeps its scroll offset, and a selected row that was on screen is scrolled back into sight when an arrival above pushed it
+  off); `ColumnNodes` keeps one `NSObject` per URL because the browser remembers items by identity. Packages and files are leaves
+  (preview column), folders are branches.
 - **Preview column**: `NSBrowser` shows the preview view controller of a selected leaf as its last column (stock AppKit
   controls: big picture, name, "Kind – size", Created / Modified). It keeps only the controller's VIEW, so
   `ColumnViewController` owns the controller; it asks for the same leaf again on every second click, so return the same
-  controller. **Seam for V1's thumbnails: set `ColumnPreviewImage.provider`** (today `NSWorkspace` icons) and nothing else changes.
+  controller. The picture is the file's Quick Look thumbnail at its own proportions (`ThumbnailService`, `.content`; the icon until it
+  arrives and for what Quick Look cannot draw); name and details are leading-aligned, as in Finder.
+- **A folder that goes away under the columns** (deleted or renamed outside the app while it is a middle column — or Back into one that
+  is gone): `leaveVanishedFolder` walks the folders from the first column down to the pane's; when a column's listing no longer holds the
+  next one (asked of the raw listing, so a hidden folder counts as there) and a `stat` agrees, the pane goes to the folder that held it
+  (`navigate(replace: true)` — the dead history entry is replaced) and the columns to the right go. Only the first column's own folder
+  vanishing is left to the pane's load state.
+- **A folder that cannot be listed** (no permission) is an empty last column that says why in plain words: the note is a label inside
+  that column's table (`placeMessage`; `features.column-view.message`), never a banner across the dividers.
+- **Links**: a linked folder is a branch and lists what it points to under its own path (`DirectoryLister.listSync` lists the real folder
+  when the folder that was asked for IS a link — Foundation answers "Not a directory" there); a link back up opens one column per click,
+  nothing walks a loop by itself; a link to nothing is a file.
 - **Dragging a row out** puts the file itself on the pasteboard (`pasteboardWriterForRow:column:` on macOS 27, `writeRowsWith…` before), so a drop in Finder / Mail / a Terminal is a real file. Dropping *onto* the browser is the drag-and-drop story's.
 - **Rename in place** (F1's `RenameableContent` seam, `ColumnRename.swift`): Return on a row lays a stock `NSTextField` over the row's name inside
   its column's table and hands it to `InlineRename` (the browser draws names itself, so there is no cell field to turn editable). A column
   reloading under the field parks the session (`InlineRename.suspend`), puts the field back on its row and resumes it a turn later, after
   the browser has taken the keyboard for its column (resuming at once commits half a name). Return renames (Finder's); **⌘↓ / ⌘O open**.
+  The field starts right of the row's icon, its text exactly where the browser draws the name (measured: `rowIconInset`, `ColumnQuickLook.swift`).
+- **Quick Look** (Q1) needs no panel code here — but `NSBrowser` draws its rows itself, so the empty-body `QuickLookSource` conformance would
+  find no `entry:` view: `ColumnQuickLook.swift` works the icon's frame out from the item's row in its column (`place(of:)`; a file in the column
+  that lists it, the pane's folder in its parent's column; scrolled away = `.zero`, the panel fades). The browser's own type-select asks its
+  delegate before every key (`browser(_:shouldTypeSelectFor:withCurrentSearch:)` → `QuickLookTypeSelect.shouldTypeSelect`), so a Space in the
+  middle of a typed name is the name's and any other Space toggles Quick Look, as in the list (`V2_ColumnViewQuickLookTests`).
 - **Layout**: the browser is pinned to the root view's safe area — the content runs under the glass toolbar, sidebar and status bar
   (S0.1), so a column pinned to the edges would hide behind them (`entersColumnView` checks the frames).
 - **Big folders**: a type-select proposes a selection for every row it passes: `selectionIndexesForProposedSelection` schedules one
@@ -728,7 +748,8 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
 - **Widths** are `ColumnWidths` (Core): one width per depth, remembered in settings namespace `column-view`; drag a column's
   grip to resize it, ⌥-drag resizes them all (`NSBrowser`'s `userColumnResizing`).
 - **Test handles**: `testState` `features.column-view` = `{root, columns: [{folder, names, selected, width, resizeHandle}], preview,
-  savedWidths, reloads, hidesPreviewPane, dragged, menu (titles of the last right-click menu — the real one is modal), renameField (window frame)}`. An `NSBrowser` draws its rows itself, so the driver names them through
+  savedWidths, reloads, hidesPreviewPane, dragged, menu (titles of the last right-click menu — the real one is modal), renameField (window frame),
+  message}` (`preview.thumbnail` = the Quick Look picture has arrived). An `NSBrowser` draws its rows itself, so the driver names them through
   `E2EBrowserRows` (a delegate protocol in `E2EDriver+Elements.swift`): rows report `entry:<path>` with their frame, like list rows.
 
 ### Gallery view (V3, `Features/GalleryView`, rules in `SuperExplorerCore/Gallery.swift`)
@@ -901,6 +922,11 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   LATER, somewhere unrelated (`_checkExpectedExecutor` / `SuperExplorerApplication.isActive` / an isolated `deinit`). If a
   crash report shows a segfault in `swift_task_isCurrentExecutor…`, look for an exception earlier, not at the crash site:
   re-read `lastColumn` / `numberOfRows` after every call that can change them and guard every index (V2 lost an afternoon).
+  Measured on macOS 27: `parentForItems` / `item(atRow:)` / `frame(ofRow:)` / `scrollRowToVisible` with a column past `lastColumn` raise;
+  `selectRowIndexes` with a row the column does not have asks the delegate for child **−1** (so `child:ofItem:` must guard both ends);
+  `frame(ofRow:)` / `scrollRowToVisible` with a too-large row and `selectedRowIndexes` / `frame(ofColumn:)` / `width(ofColumn:)` /
+  `reloadColumn` past the last column are harmless. Reading `NSEvent.clickCount` of a key event raises too (an action that arrow keys
+  also send — `sendsActionOnArrowKeys` — must not ask it).
 
 ## Test driver and E2EKit (how a story proves itself)
 
@@ -942,6 +968,12 @@ a plain click on a row inside a multi-selection collapses the selection only aft
 shifted letters need an upper-case `charactersIgnoringModifiers` (else ⇧⌘H is ⌘H = Hide); the SwiftUI accessibility tree
 only exists after `AXEnhancedUserInterface` is set (the app does it under `SE_E2E`); a menu item with no target (Hide Sidebar, Select All) is validated by the driver against the focused window's responder chain, because an e2e app has no key window; a process that dies takes its app with it
 (`SE_E2E_PARENT_PID`; the kernel tells the app, so it also goes while its main thread is busy).
+Two quirks the driver does NOT handle: the driver waits out the double-click interval only after a click on the *same* spot as the
+last one, but a table (an `NSBrowser` column too) also takes a second mouse-down on the same row within the interval as a
+double-click when other clicks came in between — on a Mac set to a slow double-click speed that is seconds; reach a row a second time
+with the keyboard instead (`V2_ColumnViewQuickLookTests`). And the display must be awake (`.needsAwakeDisplay`, above): with it asleep
+the Quick Look panel does show, but never finishes zooming open and ignores `orderOut` — a test times out on "closed", not on "open"
+(measured on 27.2 between "Display is turned off" and "on" in `pmset -g log`).
 
 **The driver is private.** It starts only under `SE_E2E=1` (pinned by `E2EGateTests`), listens on a socket of mode `0600`
 inside a `0700` folder E2EKit makes per run (`/private/tmp/se-e2e-run-<id>/`), refuses a folder anyone else can enter,

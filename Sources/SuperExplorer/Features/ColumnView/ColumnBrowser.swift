@@ -1,11 +1,9 @@
 import AppKit
 
 /// The browser: a stock `NSBrowser` (Finder's own column control). It adds only what Finder's has and `NSBrowser` leaves to
-/// the app — the right-click menu comes from the `contextMenuItems` contributions — plus Hap's decision for ← at the first
-/// column, through closures the controller sets.
+/// the app: the right-click menu comes from the `contextMenuItems` contributions, through a closure the controller sets.
+/// ← in the first column does nothing, as in Finder (⌘↑ is how you go to the enclosing folder).
 final class ColumnBrowser: NSBrowser {
-    /// ← with the first column focused: there is no column to the left, so the folder above becomes the first one.
-    var goUp: (() -> Void)?
     /// Builds the right-click menu for the row (−1 = empty space) of `column`, after making it the selection.
     var menuProvider: ((_ row: Int, _ column: Int) -> NSMenu?)?
 
@@ -25,15 +23,6 @@ final class ColumnBrowser: NSBrowser {
     override func moveRight(_ sender: Any?) {
         if let node = selectedNode, node.isLeaf { return }
         super.moveRight(sender)
-    }
-
-    /// ← in the first column goes up one folder (Hap's E3.2); everywhere else it is `NSBrowser`'s: back one column.
-    override func moveLeft(_ sender: Any?) {
-        if selectedColumn <= 0, let goUp {
-            goUp()
-            return
-        }
-        super.moveLeft(sender)
     }
 
     /// The single item selected in the focused column, if there is one.

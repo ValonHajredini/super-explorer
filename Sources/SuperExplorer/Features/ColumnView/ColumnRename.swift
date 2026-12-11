@@ -9,7 +9,7 @@ extension ColumnViewController: RenameableContent {
     func beginRename(_ url: URL) { beginRename(url.fileNormalized, attemptsLeft: 40) }
 
     private func beginRename(_ url: URL, attemptsLeft: Int) {
-        guard let place = renamePlace(of: url) else {
+        guard let place = self.place(of: url) else {
             // the item was only just made and the listing is still catching up
             guard attemptsLeft > 0 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.beginRename(url, attemptsLeft: attemptsLeft - 1) }
@@ -38,23 +38,9 @@ extension ColumnViewController: RenameableContent {
         }
     }
 
-    /// The column, row and entry that show `url`.
-    private func renamePlace(of url: URL) -> (column: Int, row: Int, entry: FileEntry)? {
-        let parent = url.deletingLastPathComponent().fileNormalized
-        var column = 0
-        while column <= browser.lastColumn {
-            if let node = browser.parentForItems(inColumn: column) as? ColumnNode, node.url == parent {
-                let listed = folder(at: parent)
-                guard let row = listed.row(of: url), let entry = listed.entry(of: url) else { return nil }
-                return (column, row, entry)
-            }
-            column += 1
-        }
-        return nil
-    }
-
     /// The table that draws column `column` (the browser does not hand it out): the one whose frame sits in that column's rectangle.
-    private func columnTable(_ column: Int) -> NSTableView? {
+    func columnTable(_ column: Int) -> NSTableView? {
+        guard column >= 0, column <= browser.lastColumn else { return nil }
         let rect = browser.frame(ofColumn: column)
         var found: NSTableView?
         func walk(_ view: NSView) {
@@ -70,10 +56,11 @@ extension ColumnViewController: RenameableContent {
         return found
     }
 
-    /// Over the name: after the icon, before the disclosure chevron of a folder.
+    /// Over the name: after the icon (which stays in sight, as in Finder), before the disclosure chevron of a folder. The field draws
+    /// its text 2.5 pt inside its frame, so a frame 1.5 pt past the icon puts the text where the browser draws the name.
     private func renameFrame(row: Int, in table: NSTableView, isFolder: Bool) -> NSRect {
         let rowRect = table.rect(ofRow: row)
-        let left: CGFloat = 25
+        let left = Self.rowIconInset + ColumnRowText.iconSize + 1.5
         let right: CGFloat = isFolder ? 24 : 6
         let height: CGFloat = 19
         return NSRect(x: rowRect.minX + left, y: rowRect.midY - height / 2, width: max(60, rowRect.width - left - right), height: height)
@@ -84,7 +71,7 @@ extension ColumnViewController: RenameableContent {
     /// a moment after a reload, so the session stays parked (no end-of-editing is heard) until that has happened.
     func resumeRename(_ renaming: InlineRename.Suspended?) {
         guard let renaming else { return }
-        guard let field = renameField, let place = renamePlace(of: renaming.url.fileNormalized), let table = columnTable(place.column) else {
+        guard let field = renameField, let place = self.place(of: renaming.url.fileNormalized), let table = columnTable(place.column) else {
             InlineRename.resume(renaming, on: nil)
             return
         }
@@ -93,7 +80,7 @@ extension ColumnViewController: RenameableContent {
         DispatchQueue.main.async { [weak self, weak field] in
             guard let self else { return }
             // the row may have gone, or the field been taken away, in the meantime
-            let place = self.renamePlace(of: renaming.url.fileNormalized)
+            let place = self.place(of: renaming.url.fileNormalized)
             let alive = place != nil && field?.superview != nil
             // the field may still hold its old editor: let it go while the session is parked (nobody is told), else
             // `resume` taking the keyboard back for the SAME field would end the old editing — and commit
