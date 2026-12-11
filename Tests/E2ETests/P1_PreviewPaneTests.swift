@@ -642,14 +642,28 @@ struct P1_PreviewPaneTests {
                 Self.preview($0).title == "photo.png" && Self.preview($0).image["state"].string == "loaded"
             }
             try await Task.sleep(for: .milliseconds(300))
-            let file = try await app.screenshot(name)
+            let file = try await Self.shoot(app, name)
             let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
             #expect(size > 20_000, "the screenshot at \(file.path) looks empty (\(size) bytes)")
 
             try await app.click(identifier: Self.entry(fx, "Photos"))
             try await app.waitUntil("Photos card") { Self.preview($0).title == "Photos" && Self.preview($0).itemCount == 3 }
             try await Task.sleep(for: .milliseconds(300))
-            _ = try await app.screenshot(folderName)
+            _ = try await Self.shoot(app, folderName)
         }
+    }
+
+    /// A screenshot of the real glass: the compositor capture needs a display that is awake, so try again before settling for the
+    /// flat in-process render (which `SE_ALLOW_FLAT_SCREENSHOTS=1` accepts, as on a locked screen).
+    static func shoot(_ app: SuperExplorerApp, _ name: String) async throws -> URL {
+        var url = try await app.screenshot(name)
+        for _ in 0..<5 where await app.lastScreenshotMethod != .compositor {
+            try await Task.sleep(for: .seconds(4))
+            url = try await app.screenshot(name)
+        }
+        let method = await app.lastScreenshotMethod
+        let note = await app.lastScreenshotNote ?? ""
+        #expect(method == .compositor || Display.flatScreenshotsAllowed, "\(name): the screenshot has no Liquid Glass in it: \(note)")
+        return url
     }
 }
