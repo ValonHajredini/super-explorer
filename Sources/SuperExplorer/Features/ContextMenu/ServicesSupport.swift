@@ -1,11 +1,14 @@
 import AppKit
 
-/// Share ▸ and Services ▸ at the bottom of the menu, both the system's own — the app writes no sharing or service code.
+/// Share ▸ and the Services, both the system's own — the app writes no sharing or service code.
 ///
 /// **Share** is `NSSharingServicePicker.standardShareMenuItem` for the selected files: Mail, Messages, AirDrop, Notes… exactly as in
-/// Finder. **Services** is a submenu that AppKit fills for us: while the menu is open `NSApp.servicesMenu` points at it, and AppKit asks
-/// the responder chain who can supply the selected files (`validRequestor(forSendType:returnType:)`, answered by the window controller,
-/// see `BrowserWindowController` below) — which is how "Reveal in Finder", "New Terminal at Folder" or a user's Quick Actions get there.
+/// Finder. **Services** are not a line of ours at all: the app registers the pasteboard types it can hand over
+/// (`NSApp.registerServicesMenuSendTypes`, in `ContextMenuFeature`), AppKit asks the responder chain who can supply them
+/// (`validRequestor(forSendType:returnType:)`, answered by the window controller below) and then appends the services that apply to the
+/// right-click menu itself — a few as lines of their own under a divider, many as a "Services ▸" submenu — and lists them in
+/// App ▸ Services. That is how "Show in Finder", "New Terminal at Folder" or a user's Quick Actions get there. (A hand-made "Services ▸"
+/// item pointed at `NSApp.servicesMenu` stays empty — measured with the real popup, `PopupProbe`.)
 enum ServicesSupport {
     /// What the last probe got (see `probe`).
     private(set) static var probed: [String: [String]] = [:]
@@ -19,24 +22,10 @@ enum ServicesSupport {
         return ContextMenuLine(id: "contextmenu.share", title: item.title, native: item)
     }
 
-    static func servicesLine() -> ContextMenuLine {
-        let submenu = NSMenu(title: String(localized: "Services"))
-        let item = NSMenuItem(title: String(localized: "Services"), action: nil, keyEquivalent: "")
-        item.submenu = submenu
-        var previous: NSMenu?
-        return ContextMenuLine(
-            id: "contextmenu.services", title: item.title, native: item,
-            menuWillOpen: {
-                previous = NSApp.servicesMenu
-                NSApp.servicesMenu = submenu
-            },
-            menuDidClose: {
-                if let previous { NSApp.servicesMenu = previous }
-            })
-    }
-
     /// The pasteboard types a service may ask the file selection in.
     static let filenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    /// What the app offers services: file URLs, and the legacy list of paths many services still ask for (Finder's own "Show in Finder").
+    static let sendTypes: [NSPasteboard.PasteboardType] = [.fileURL, filenamesType]
 
     /// Put the selected files on `pasteboard` in the types asked for (the file URLs, or the legacy filenames list).
     static func write(_ urls: [URL], to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
@@ -71,8 +60,7 @@ enum ServicesSupport {
 /// being edited (a text field answers for its own text).
 extension BrowserWindowController: NSServicesMenuRequestor {
     override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
-        let fileTypes: [NSPasteboard.PasteboardType] = [.fileURL, ServicesSupport.filenamesType]
-        if returnType == nil, let sendType, fileTypes.contains(sendType) {
+        if returnType == nil, let sendType, ServicesSupport.sendTypes.contains(sendType) {
             let ctx = context.commandContext()
             if !ctx.isEditingText, !ctx.selection.isEmpty { return self }
         }

@@ -6,7 +6,7 @@ struct ContextMenuLine {
     /// Stable id (the item's `identifier`): `open-with.app:/Applications/Preview.app`.
     var id: String
     var title: String = ""
-    /// An SF Symbol (Tahoe's menus carry them).
+    /// An SF Symbol. Whether it shows is the system's call (macOS 27 hides menu item images by default) — see `ContextMenuBuilder`.
     var symbol: String?
     /// A bitmap instead of a symbol (an app's icon in Open With ▸).
     var image: NSImage?
@@ -18,9 +18,6 @@ struct ContextMenuLine {
     var accelerator: KeyChord?
     /// A ready-made native item (Share ▸ from `NSSharingServicePicker`): everything else on the line is ignored.
     var native: NSMenuItem?
-    /// Runs while the menu is open / when it closes (Services needs `NSApp.servicesMenu` pointed at its submenu while it shows).
-    var menuWillOpen: (@MainActor () -> Void)?
-    var menuDidClose: (@MainActor () -> Void)?
     var run: (@MainActor () -> Void)?
 
     static func separator(id: String = "-") -> ContextMenuLine { ContextMenuLine(id: id, isSeparator: true) }

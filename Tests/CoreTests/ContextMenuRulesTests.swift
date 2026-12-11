@@ -27,15 +27,6 @@ struct ContextMenuRulesTests {
         #expect(!ContextMenuRules.showsOpenWith([file("alias", alias: true)]))
     }
 
-    @Test func newTabIsForFoldersOnly() {
-        #expect(ContextMenuRules.showsOpenInNewTab([folder("Alpha")]))
-        #expect(ContextMenuRules.showsOpenInNewTab([folder("Alpha"), folder("Beta")]))
-        #expect(!ContextMenuRules.showsOpenInNewTab([]))
-        #expect(!ContextMenuRules.showsOpenInNewTab([folder("Alpha"), file("a.txt")]))
-        #expect(!ContextMenuRules.showsOpenInNewTab([package("Safari.app")]))
-        #expect(!ContextMenuRules.showsOpenInNewTab([folder("Folder link", link: true)]))
-    }
-
     @Test func packageContentsAreForOnePackage() {
         #expect(ContextMenuRules.showsShowPackageContents([package("Safari.app")]))
         #expect(!ContextMenuRules.showsShowPackageContents([package("Safari.app"), package("Mail.app")]))

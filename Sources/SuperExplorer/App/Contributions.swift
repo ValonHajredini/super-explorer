@@ -202,7 +202,7 @@ struct ContextMenuContribution: Contribution {
     var checked: (@MainActor (CommandContext) -> Bool)?
     var accelerator: KeyChord?
     var run: @MainActor (CommandContext) -> Void
-    /// An SF Symbol for the line (Finder's menus on macOS 26 carry them).
+    /// An SF Symbol for the line. Whether it shows is the system's call (macOS 27 hides menu item images by default).
     var symbol: String?
     /// In the menu but dimmed while this says no (default: enabled).
     var enabled: (@MainActor (CommandContext) -> Bool)?

@@ -1,33 +1,17 @@
 import AppKit
 import SuperExplorerCore
 
-/// The top block of Finder's right-click menu — Open, Open With ▸, Open in New Tab / Window, Show Package Contents, Show Original — and
-/// what makes them work: the apps macOS lists for the selection (default first, then the others, then Other…), links that open their
+/// The top block of Finder's right-click menu — Open, Open With ▸, Show Package Contents, Show Original (Open in New Tab / Window, between
+/// them, are the tabs feature's lines) — and what makes them work: the apps macOS lists for the selection (default first, then the others, then Other…), links that open their
 /// original, packages that open like files and are entered only by Show Package Contents (Hap's E16.1 / Q2.1 / Q2.11).
 final class OpenWithFeature: Feature {
-    private static let maxNewTabs = 20
-
     override class func register(in app: AppRegistry) {
         let typing: @MainActor (CommandContext) -> Bool = { !$0.isEditingText }
 
-        // MARK: commands (ids are stable: tests, the palette and N2 use them)
+        // MARK: commands (ids are stable: tests and the palette use them)
 
-        app.commands.add(
-            Command(
-                id: "file.open-in-new-tab", order: 80, title: String(localized: "Open in New Tab"), symbol: "plus.square.on.square",
-                when: { typing($0) && WindowOpening.newTab != nil && ContextMenuRules.showsOpenInNewTab($0.selection) },
-                run: { ctx in
-                    guard let open = WindowOpening.newTab else { return }
-                    open(ctx.window, ctx.selection.prefix(maxNewTabs).map(\.url))
-                }))
-        app.commands.add(
-            Command(
-                id: "file.open-in-new-window", order: 81, title: String(localized: "Open in New Window"), symbol: "macwindow.badge.plus",
-                when: { typing($0) && WindowOpening.newWindow != nil && ContextMenuRules.showsOpenInNewTab($0.selection) },
-                run: { ctx in
-                    guard let open = WindowOpening.newWindow else { return }
-                    open(ctx.window, ctx.selection.prefix(8).map(\.url))
-                }))
+        // (Open in New Tab / Open in New Window — the commands `file.open-in-new-tab` / `file.open-in-new-window` and their two lines, orders 3
+        // and 4 of this block — are the tabs feature's, `Features/Tabs`.)
         // a package is a file everywhere but here: this goes inside it
         app.commands.add(
             Command(
@@ -66,16 +50,6 @@ final class OpenWithFeature: Feature {
 
         app.contextMenuItems.add(
             .forCommand(
-                "file.open-in-new-tab", id: "openwith.ctx.new-tab", order: 3, group: group, symbol: "plus.square.on.square",
-                title: { ContextMenuTitles.openInNewTab(count: $0.selection.count) },
-                when: { WindowOpening.newTab != nil && ContextMenuRules.showsOpenInNewTab($0.selection) }))
-        app.contextMenuItems.add(
-            .forCommand(
-                "file.open-in-new-window", id: "openwith.ctx.new-window", order: 4, group: group, symbol: "macwindow.badge.plus",
-                title: { ContextMenuTitles.openInNewWindow(count: $0.selection.count) },
-                when: { WindowOpening.newWindow != nil && ContextMenuRules.showsOpenInNewTab($0.selection) }))
-        app.contextMenuItems.add(
-            .forCommand(
                 "file.show-package-contents", id: "openwith.ctx.package-contents", order: 5, group: group, symbol: "shippingbox",
                 title: { _ in String(localized: "Show Package Contents") }, when: { ContextMenuRules.showsShowPackageContents($0.selection) }))
         app.contextMenuItems.add(
@@ -85,23 +59,11 @@ final class OpenWithFeature: Feature {
 
         // MARK: test seam
 
-        // N2 plugs the real tabs / windows into `WindowOpening`; until then (and in e2e only) this stands in for them and records what was asked
-        app.commands.add(
-            Command(
-                id: "openwith.seam.install-recorder", order: 930, title: "Install a recorder for Open in New Tab / Window",
-                when: { _ in AppServices.shared.environment.isE2E && WindowOpening.newTab == nil && WindowOpening.newWindow == nil },
-                run: { _ in
-                    WindowOpening.newTab = { _, urls in WindowOpening.recorded += urls.map { ("tab", $0.path) } }
-                    WindowOpening.newWindow = { _, urls in WindowOpening.recorded += urls.map { ("window", $0.path) } }
-                }))
-
         app.testState.add(
             TestStateContribution(id: "openwith") {
                 [
                     "opened": AppServices.shared.opener.recordedWith.map { ["app": $0.app, "paths": $0.paths] as [String: Any] },
                     "picker": OpenWithPicker.shared.current.map { ["directory": $0.directory, "files": $0.files] as [String: Any] } ?? NSNull(),
-                    "newTabSeam": WindowOpening.newTab != nil, "newWindowSeam": WindowOpening.newWindow != nil,
-                    "newTabRequests": WindowOpening.recorded.map { ["kind": $0.kind, "path": $0.path] },
                 ] as [String: Any]
             })
     }

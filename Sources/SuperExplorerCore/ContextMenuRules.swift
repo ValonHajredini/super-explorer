@@ -9,11 +9,6 @@ public enum ContextMenuRules {
             && selection.allSatisfy { !$0.isDirectory && !$0.isLink && !Packages.isApplication(name: $0.name, isPackage: $0.isPackage) }
     }
 
-    /// Open in New Tab / Window: every selected item is a real folder.
-    public static func showsOpenInNewTab(_ selection: [FileEntry]) -> Bool {
-        !selection.isEmpty && selection.allSatisfy { $0.isDirectory && !$0.isLink }
-    }
-
     /// Show Package Contents: exactly one package (a link to one is not — "Show Original" first).
     public static func showsShowPackageContents(_ selection: [FileEntry]) -> Bool {
         selection.count == 1 && selection[0].isPackage && !selection[0].isLink

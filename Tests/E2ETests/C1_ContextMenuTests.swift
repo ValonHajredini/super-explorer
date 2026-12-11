@@ -23,7 +23,7 @@ struct C1_ContextMenuTests {
     /// add (Get Info, Compress, Tags…) are left out, so this keeps holding as they arrive.
     static func ours(_ outline: [String]) -> [String] {
         let known = [
-            "Open", "Show ", "Move to Trash", "Rename", "Duplicate", "Copy ", "⌥ Copy ", "Cut ", "Paste", "Share", "Services", "New ", "as ",
+            "Open", "Show ", "Move to Trash", "Rename", "Duplicate", "Make Alias", "Copy ", "⌥ Copy ", "Cut ", "Paste", "Share", "New ", "as ",
             "Sort By", "-",
         ]
         var out: [String] = []
@@ -59,7 +59,7 @@ struct C1_ContextMenuTests {
 
     // MARK: Finder's order and grouping
 
-    @Test("a file's menu is Finder's: Open · Open With, Move to Trash, Rename · Duplicate, Copy (⌥ Copy as Pathname) · Share, Services")
+    @Test("a file's menu is Finder's: Open · Open With, Move to Trash, Rename · Duplicate · Make Alias, Copy (⌥ Copy as Pathname) · Share")
     func fileMenu() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
@@ -67,8 +67,8 @@ struct C1_ContextMenuTests {
             let menu = try await Self.rightClick(app, identifier: Self.row(fx, "a.txt"))
             #expect(
                 Self.ours(menu) == [
-                    "Open", "Open With", "-", "Move to Trash", "-", "Rename", "Duplicate", "-", "Copy “a.txt”", "⌥ Copy “a.txt” as Pathname",
-                    "Cut “a.txt”", "Share…", "-", "Services",
+                    "Open", "Open With", "-", "Move to Trash", "-", "Rename", "Duplicate", "Make Alias", "-", "Copy “a.txt”",
+                    "⌥ Copy “a.txt” as Pathname", "Cut “a.txt”", "Share…",
                 ], "\(menu)")
             // Move to Trash is in the top block, right under Open — Finder's place for it, not the bottom
             let open = try #require(menu.firstIndex(of: "Open With"))
@@ -84,19 +84,19 @@ struct C1_ContextMenuTests {
         }
     }
 
-    @Test("a folder: Open, Move to Trash, Rename · Duplicate, Copy · Share; no Open With")
+    @Test("a folder: Open · Open in New Tab / Window, Move to Trash, Rename · Duplicate · Make Alias, Copy · Share; no Open With")
     func folderMenu() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             let menu = try await Self.rightClick(app, identifier: Self.row(fx, "Alpha"))
             let ours = Self.ours(menu)
-            // Open in New Tab / Window are there once the tabs story has plugged its seam in (`WindowOpening`); until then they are hidden
-            let seam = try await app.state().feature("openwith")["newTabSeam"].bool ?? false
-            let tabs = seam ? ["Open in New Tab", "Open in New Window"] : []
+            // Open in New Tab / Window (the tabs feature's lines) sit right under Open, in the same block
             #expect(
-                ours == ["Open"] + tabs + ["-", "Move to Trash", "-", "Rename", "Duplicate", "-", "Copy “Alpha”", "⌥ Copy “Alpha” as Pathname", "Cut “Alpha”", "Share…", "-", "Services"],
-                "\(menu)")
+                ours == [
+                    "Open", "Open in New Tab", "Open in New Window", "-", "Move to Trash", "-", "Rename", "Duplicate", "Make Alias", "-", "Copy “Alpha”",
+                    "⌥ Copy “Alpha” as Pathname", "Cut “Alpha”", "Share…",
+                ], "\(menu)")
             #expect(!menu.contains("Open With"), "a folder is opened, not opened with an app")
             // Open does what a double-click does
             #expect(try await app.menu(["Context Menu", "Open"]).performed)
@@ -104,37 +104,36 @@ struct C1_ContextMenuTests {
         }
     }
 
-    @Test("Open in New Tab / Window appear for folders once the tabs story plugs in its seam, and call it once per folder")
+    @Test("Open in New Tab / Window are in the top block for folders only, worded for one or several, and open a real tab")
     func newTabAndWindow() async throws {
         let fx = try Fixture.make(Self.tree.merging(["Beta": .folder]) { a, _ in a })
-        defer { fx.delete() }
-        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
-            let planned = try await app.state().feature("openwith")
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path) { app in
             var menu = try await Self.rightClick(app, identifier: Self.row(fx, "Alpha"))
-            if planned["newTabSeam"].bool != true {
-                #expect(!menu.contains("Open in New Tab") && !menu.contains("Open in New Window"), "hidden until the seam is set: \(menu)")
-                #expect(try await app.command("openwith.seam.install-recorder"))
-            }
-            menu = try await Self.rightClick(app, identifier: Self.row(fx, "Alpha"))
-            // right under Open, before the divider
+            // right under Open, before the divider — once each (the tabs feature owns the lines and the commands)
             #expect(Array(Self.ours(menu).prefix(4)) == ["Open", "Open in New Tab", "Open in New Window", "-"], "\(menu)")
-            #expect(try await app.menu(["Context Menu", "Open in New Tab"]).performed)
-            try await app.waitUntil("one tab was asked for") { $0.feature("openwith")["newTabRequests"].array.count == 1 }
-            // two folders: plural wording, one request each
+            #expect(menu.filter { $0.hasPrefix("Open in New") }.count == 2, "\(menu)")
+            let described = try await Self.contextMenu(app)["last"].array
+            #expect(described.first { $0["title"].string == "Open in New Tab" }?["hasImage"].bool == true)
+            // two folders: plural wording
             try await app.click(identifier: Self.row(fx, "Alpha"))
             try await app.click(identifier: Self.row(fx, "Beta"), modifiers: [.cmd])
             try await app.waitUntil("both selected") { Set($0.pane.selectedNames) == ["Alpha", "Beta"] }
             menu = try await Self.rightClick(app, identifier: Self.row(fx, "Beta"))
             #expect(menu.contains("Open in New Tabs") && menu.contains("Open in New Windows"), "\(menu)")
-            #expect(try await app.menu(["Context Menu", "Open in New Windows"]).performed)
-            try await app.waitUntil("two windows were asked for") { $0.feature("openwith")["newTabRequests"].array.count == 3 }
-            let requests = try await app.state().feature("openwith")["newTabRequests"].array.map { "\($0["kind"].string ?? ""):\(($0["path"].string ?? "").split(separator: "/").last ?? "")" }
-            #expect(requests == ["tab:Alpha", "window:Alpha", "window:Beta"], "\(requests)")
             // a file in the selection takes them away
             try await app.click(identifier: Self.row(fx, "a.txt"), modifiers: [.cmd])
             try await app.waitUntil("a file joined") { $0.pane.selection.count == 3 }
             menu = try await Self.rightClick(app, identifier: Self.row(fx, "a.txt"))
             #expect(!menu.contains { $0.hasPrefix("Open in New") }, "\(menu)")
+            // the line opens a real tab on the folder
+            try await app.click(identifier: Self.row(fx, "Alpha"))
+            try await app.waitUntil("only Alpha is selected") { $0.pane.selectedNames == ["Alpha"] }
+            menu = try await Self.rightClick(app, identifier: Self.row(fx, "Alpha"))
+            #expect(try await app.menu(["Context Menu", "Open in New Tab"]).performed)
+            try await app.waitUntil("Alpha is open in a second tab") { $0.focusedWindow?.tabs.count == 2 }
+            #expect(try await app.state().focusedWindow?.tabTitles == [fx.name, "Alpha"])
         }
     }
 
@@ -175,7 +174,7 @@ struct C1_ContextMenuTests {
             let ours = Self.ours(menu)
             #expect(Array(ours.prefix(4)) == ["New Folder", "New Text File", "New Markdown File", "-"], "\(menu)")
             #expect(ours.contains("as List") && ours.contains("Sort By"), "\(menu)")
-            for forSelection in ["Open", "Move to Trash", "Rename", "Duplicate", "Services"] { #expect(!menu.contains(forSelection), "\(forSelection)") }
+            for forSelection in ["Open", "Move to Trash", "Rename", "Duplicate", "Make Alias"] { #expect(!menu.contains(forSelection), "\(forSelection)") }
             #expect(!menu.contains { $0.hasPrefix("Share") })
 
             // the view modes: the current one ticked, the ones not built yet dimmed (like the toolbar's switch)
@@ -375,6 +374,34 @@ struct C1_ContextMenuTests {
         }
     }
 
+    @Test("Make Alias (the menu line and ⌃⌘A) puts a Finder alias next to the item, selected, that opens the original")
+    func makeAlias() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            let menu = try await Self.rightClick(app, identifier: Self.row(fx, "a.txt"))
+            // Finder's place: after Duplicate, in the Rename block
+            let duplicate = try #require(menu.firstIndex(of: "Duplicate"))
+            #expect(menu[duplicate + 1] == "Make Alias", "\(menu)")
+            #expect(try await app.menu(["Context Menu", "Make Alias"]).performed)
+            try await app.waitUntil("the alias is there, selected") { $0.pane.selectedNames == ["a.txt alias"] }
+            #expect(try await app.elements().cells(ofRow: Self.row(fx, "a.txt alias")).contains("Alias"))
+            // it is a real alias: opening it opens the original
+            try await app.doubleClick(identifier: Self.row(fx, "a.txt alias"))
+            try await app.waitUntil("the original was opened") { $0.opened == [fx.path("a.txt")] }
+            // File ▸ Make Alias, ⌃⌘A — a folder this time; a second alias of the same item never replaces the first
+            #expect(try await app.menu(["File", "Make Alias"], perform: false).found)
+            for expected in ["Alpha alias", "Alpha alias 2"] {
+                try await app.click(identifier: Self.row(fx, "Alpha"))
+                try await app.waitUntil("Alpha selected") { $0.pane.selectedNames == ["Alpha"] }
+                try await app.key("ctrl+cmd+a")
+                try await app.waitUntil("\(expected) is there, selected") { $0.pane.selectedNames == [expected] }
+            }
+            try await app.doubleClick(identifier: Self.row(fx, "Alpha alias"))
+            try await app.waitUntil("the folder alias leads into the folder") { $0.pane.path == fx.path("Alpha") }
+        }
+    }
+
     // MARK: Copy as Pathname, Share, Services
 
     @Test("⌥ Copy as Pathname puts the paths on the clipboard as text — from the menu and from ⌥⌘C")
@@ -404,7 +431,7 @@ struct C1_ContextMenuTests {
         }
     }
 
-    @Test("Share ▸ and Services ▸ are the system's: the share menu item and a requestor that supplies the selected files")
+    @Test("Share ▸ is the system's item; for Services the window supplies the selected files and the system appends them itself")
     func shareAndServices() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
@@ -416,14 +443,32 @@ struct C1_ContextMenuTests {
             let described = state["last"].array
             let share = try #require(described.first { $0["title"].string?.hasPrefix("Share") == true })
             #expect(share["hasImage"].bool == true, "Share carries its icon")
-            let services = try #require(described.first { $0["title"].string == "Services" })
-            #expect(services["submenu"].isNull == false, "Services is a submenu the system fills while the menu is open")
-            #expect(state["lastOutline"].strings.last == "Services", "Finder's last line")
+            // no hand-made Services line: AppKit appends the services that apply when the menu opens (a made-up submenu stays empty)
+            #expect(!state["lastOutline"].strings.contains("Services"), "\(state["lastOutline"].strings)")
+            #expect(state["lastOutline"].strings.last?.hasPrefix("Share") == true, "Finder's last line of ours")
             // the window answers a service's request for the selected files, in both pasteboard types
             #expect(state["servicesRequestor"].bool == true)
             #expect(try await app.command("contextmenu.services.probe"))
             let probe = try await Self.contextMenu(app)["servicesProbe"]
             #expect(probe["fileURL"].strings == [fx.path("a.txt")] && probe["filenames"].strings == [fx.path("a.txt")], "\(probe)")
+        }
+    }
+
+    @Test("the real popup: the menu opens for a moment with our lines in it (the system asks the window for the files meanwhile) and closes")
+    func realPopup() async throws {
+        let fx = try Fixture.make(["Invoices": .folder, "budget.xlsx": .sized(42_000), "notes.md": .sized(6_000), "readme.txt": .sized(900)])
+        defer { fx.delete() }
+        // the picture of the open menu (its own window, taken by the app): what the system draws and appends is only visible there
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let picture = root.appendingPathComponent("docs/screenshots/C1-context-menu-popup.png").path
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_POPUP_CAPTURE": picture]) { app in
+            try await app.click(identifier: Self.row(fx, "notes.md"))
+            try await app.waitUntil("selected") { $0.pane.selectedNames == ["notes.md"] }
+            #expect(try await app.command("contextmenu.popup-probe"))
+            let probe = try await Self.contextMenu(app)["popupProbe"]
+            #expect(Array(probe["outline"].strings.prefix(4)) == ["Open", "Open With", "-", "Move to Trash"], "\(probe)")
+            // the app is still there and answers: the system's calls into the window while the menu was up did not trip anything
+            #expect(try await app.state().pane.selectedNames == ["notes.md"])
         }
     }
 

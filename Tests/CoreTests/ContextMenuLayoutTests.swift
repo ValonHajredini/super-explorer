@@ -61,7 +61,7 @@ struct ContextMenuLayoutTests {
     @Test func finderBlocksAreInFinderOrder() {
         let blocks = [
             ContextMenuGroup.open, ContextMenuGroup.trash, ContextMenuGroup.new, ContextMenuGroup.file, ContextMenuGroup.clipboard,
-            ContextMenuGroup.extras, ContextMenuGroup.view, ContextMenuGroup.tags, ContextMenuGroup.services,
+            ContextMenuGroup.extras, ContextMenuGroup.view, ContextMenuGroup.tags,
         ]
         #expect(blocks == blocks.sorted())
         #expect(Set(blocks).count == blocks.count)

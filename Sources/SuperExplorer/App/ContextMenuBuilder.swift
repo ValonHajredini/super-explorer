@@ -4,9 +4,15 @@ import SuperExplorerCore
 /// Builds the right-click menu from the `contextMenuItems` contributions — Finder's blocks (`ContextMenuGroup`), a divider between
 /// two blocks, submenus, ⌥ alternates, symbols — as stock `NSMenu` / `NSMenuItem`.
 ///
-/// **One shared path for every view.** A view's right-click goes: its `menu(for:)` → `PaneContext.contextMenu(hit:)` (selects what
-/// is under the pointer first, like Finder; empty space clears the selection and gives the background menu) → `menu(for:)` here. The list
-/// view does it already; the icon and column views add one line:
+/// **Symbols and Services are the system's call.** A line's SF Symbol is set as the item's `image` and left at the default
+/// `preferredImageVisibility`: macOS 27 hides menu item images unless the system configuration says otherwise, exactly as it does for
+/// Finder's own lines (a bitmap — an app's icon in Open With ▸ — does show). The Services that apply to the selected files are appended
+/// by AppKit itself when the menu opens (a few as lines of their own, many as a Services ▸ submenu): nothing here builds them, see
+/// `ServicesSupport`.
+///
+/// **One shared path for every view.** A view's `menu(for:)` selects what is under the pointer first (like Finder; empty space clears
+/// the selection and gives the background menu) and returns `menu(for:)` from here. The list and the icon view do the selecting on
+/// their own control; a view with nothing of its own gets both steps from `PaneContext.contextMenu(hit:)`:
 ///
 ///     override func menu(for event: NSEvent) -> NSMenu? { context.contextMenu(hit: entryURL(under: event)) }   // nil = empty space
 ///
@@ -47,7 +53,6 @@ enum ContextMenuBuilder {
 
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let session = ContextMenuSession()
         for slot in slots {
             switch slot {
             case .separator:
@@ -55,7 +60,7 @@ enum ContextMenuBuilder {
             case .item(let id):
                 guard let contribution = present.first(where: { $0.id == id }), let lines = linesByID[id] else { continue }
                 for line in lines {
-                    let item = makeItem(line, session: session)
+                    let item = makeItem(line)
                     if contribution.alternateOf != nil {
                         item.isAlternate = true
                         item.keyEquivalentModifierMask = .option
@@ -63,11 +68,6 @@ enum ContextMenuBuilder {
                     menu.addItem(item)
                 }
             }
-        }
-        if session.isNeeded {
-            menu.delegate = session
-            session.owner = menu
-            retained = session
         }
         return menu
     }
@@ -78,7 +78,7 @@ enum ContextMenuBuilder {
             isEnabled: c.enabled?(context) ?? true, accelerator: c.accelerator, run: { c.run(context) })
     }
 
-    private static func makeItem(_ line: ContextMenuLine, session: ContextMenuSession) -> NSMenuItem {
+    private static func makeItem(_ line: ContextMenuLine) -> NSMenuItem {
         if line.isSeparator { return .separator() }
         if let native = line.native { return native }
         let item: NSMenuItem
@@ -86,7 +86,7 @@ enum ContextMenuBuilder {
             item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")
             let menu = NSMenu(title: line.title)
             menu.autoenablesItems = false
-            for sub in submenu { menu.addItem(makeItem(sub, session: session)) }
+            for sub in submenu { menu.addItem(makeItem(sub)) }
             item.submenu = menu
         } else {
             let handler = line.run ?? {}
@@ -104,7 +104,6 @@ enum ContextMenuBuilder {
             item.keyEquivalent = accelerator.key
             item.keyEquivalentModifierMask = accelerator.modifiers
         }
-        if line.menuWillOpen != nil || line.menuDidClose != nil { session.add(line) }
         return item
     }
 
@@ -116,8 +115,6 @@ enum ContextMenuBuilder {
     private(set) static var popupCount = 0
     /// The paths that were selected when it was built.
     private(set) static var lastPopupSelection: [String] = []
-    /// Keeps the open menu's delegate alive (`NSMenu.delegate` is weak).
-    private static var retained: ContextMenuSession?
 
     /// A menu as plain data: titles, dividers, enabled / checked, alternates, symbols, ids, submenus — for the driver's `state`.
     static func describe(_ menu: NSMenu) -> [[String: Any]] {
@@ -136,30 +133,6 @@ enum ContextMenuBuilder {
     /// The titles top to bottom, a divider as `"-"` (alternates are marked `⌥ …`) — handy for asserting an order.
     static func outline(_ menu: NSMenu) -> [String] {
         menu.items.map { $0.isSeparatorItem ? "-" : ($0.isAlternate ? "⌥ " + $0.title : $0.title) }
-    }
-}
-
-/// What a menu with lines that need to know when it opens or closes (Services) shares: it is the menu's delegate.
-final class ContextMenuSession: NSObject, NSMenuDelegate {
-    private var opens: [@MainActor () -> Void] = []
-    private var closes: [@MainActor () -> Void] = []
-    weak var owner: NSMenu?
-
-    var isNeeded: Bool { !opens.isEmpty || !closes.isEmpty }
-
-    func add(_ line: ContextMenuLine) {
-        if let open = line.menuWillOpen { opens.append(open) }
-        if let close = line.menuDidClose { closes.append(close) }
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        guard menu === owner else { return }
-        for open in opens { open() }
-    }
-
-    func menuDidClose(_ menu: NSMenu) {
-        guard menu === owner else { return }
-        for close in closes { close() }
     }
 }
 

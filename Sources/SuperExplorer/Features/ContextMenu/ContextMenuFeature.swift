@@ -2,8 +2,9 @@ import AppKit
 import SuperExplorerCore
 
 /// Finder's right-click menu, block by block (`ContextMenuGroup`), and the lines that are not about opening: Get Info and Compress (held
-/// for I1 / I2: they show up by themselves when those stories register `file.get-info` / `file.compress`), Copy as Pathname (⌥, ⌥⌘C),
-/// Share ▸ (the system's own menu), Services ▸ (filled by the system), and the background menu's view options — as Icons / List /
+/// for I1 / I2: they show up by themselves when those stories register `file.get-info` / `file.compress`), Make Alias (⌃⌘A), Copy as
+/// Pathname (⌥, ⌥⌘C),
+/// Share ▸ (the system's own menu), the Services (appended by the system), and the background menu's view options — as Icons / List /
 /// Columns, Sort By ▸, Show View Options. The shared build path is `ContextMenuBuilder` (App/); the top block is `OpenWithFeature`.
 final class ContextMenuFeature: Feature {
     override class func register(in app: AppRegistry) {
@@ -21,6 +22,17 @@ final class ContextMenuFeature: Feature {
                 "file.compress", id: "contextmenu.compress", order: 3, group: ContextMenuGroup.file, symbol: "doc.zipper",
                 title: { ContextMenuTitles.compress($0.selection.map(\.name)) }, when: hasSelection))
 
+        // MARK: Make Alias — Finder's File ▸ Make Alias (⌃⌘A), between Duplicate and Quick Look
+
+        app.commands.add(
+            Command(
+                id: "file.make-alias", order: 84, title: String(localized: "Make Alias"), keys: KeyChord("ctrl+cmd+a"), menu: .file(20, order: 3),
+                symbol: "arrowshape.turn.up.right", when: { typing($0) && !$0.selection.isEmpty }, run: { MakeAlias.run($0) }))
+        app.contextMenuItems.add(
+            .forCommand(
+                "file.make-alias", id: "contextmenu.make-alias", order: 5, group: ContextMenuGroup.file, symbol: "arrowshape.turn.up.right",
+                title: { _ in String(localized: "Make Alias") }, when: hasSelection))
+
         // MARK: Copy as Pathname — the ⌥ alternate of Copy, and Edit ▸ Copy as Pathname (⌥⌘C) beside it
 
         app.commands.add(
@@ -34,16 +46,15 @@ final class ContextMenuFeature: Feature {
                 title: { ContextMenuTitles.copyAsPathname($0.selection.map(\.name)) }, when: hasSelection, run: { copyAsPathname($0) },
                 symbol: "link", alternateOf: "clipboard.ctx.copy"))
 
-        // MARK: Share ▸ and Services ▸ — the system's own
+        // MARK: Share ▸ — the system's own
 
         app.contextMenuItems.add(
             .lines(id: "contextmenu.share", order: 10, group: ContextMenuGroup.clipboard, when: hasSelection) { ctx in
                 [ServicesSupport.shareLine(for: ctx.selection.map(\.url))]
             })
-        app.contextMenuItems.add(
-            .lines(id: "contextmenu.services", order: 1, group: ContextMenuGroup.services, when: hasSelection) { _ in
-                [ServicesSupport.servicesLine()]
-            })
+        // Services: AppKit appends the ones that apply to the selected files to the right-click menu by itself (and fills App ▸ Services),
+        // once the app has said which pasteboard types it can hand over — the window controller supplies them (`ServicesSupport`)
+        NSApp.registerServicesMenuSendTypes(ServicesSupport.sendTypes, returnTypes: [])
 
         // MARK: the background menu's view options
 
@@ -75,6 +86,12 @@ final class ContextMenuFeature: Feature {
                 id: "contextmenu.services.probe", order: 920, title: "Ask for the selection as a service would",
                 run: { ctx in ServicesSupport.probe(ctx) }))
 
+        // the real popup, for a moment: what only the system shows (its Services, which images it draws) — see `PopupProbe`
+        if AppServices.shared.environment.isE2E {
+            app.commands.add(
+                Command(id: "contextmenu.popup-probe", order: 921, title: "Show the real right-click menu for a moment", run: { PopupProbe.run($0) }))
+        }
+
         app.testState.add(
             TestStateContribution(id: "contextmenu") {
                 let last = ContextMenuBuilder.lastPopup
@@ -86,6 +103,7 @@ final class ContextMenuFeature: Feature {
                     "popups": ContextMenuBuilder.popupCount,
                     "servicesRequestor": controller?.validRequestor(forSendType: .fileURL, returnType: nil) != nil,
                     "servicesProbe": ServicesSupport.probed,
+                    "popupProbe": PopupProbe.result,
                 ] as [String: Any]
             })
     }
@@ -98,6 +116,7 @@ final class ContextMenuFeature: Feature {
         let pasteboard = ClipboardState.shared.pasteboard
         pasteboard.clearContents()
         pasteboard.setString(ContextMenuTitles.pathnames(urls), forType: .string)
+        ClipboardState.shared.dropStaleCut()  // files that were cut are no longer on the clipboard: their dimming goes now
     }
 
     /// Sort By ▸: the keys the sort knows (new keys appear by themselves), the current one ticked, then Ascending / Descending.
@@ -106,7 +125,7 @@ final class ContextMenuFeature: Feature {
         let current = ctx.pane.sort
         var lines = SortKey.allCases.map { key in
             ContextMenuLine(
-                id: "contextmenu.sort:\(key.rawValue)", title: sortTitle(key), state: current.key == key ? .on : .off,
+                id: "contextmenu.sort:\(key.rawValue)", title: GridSort.label(key), state: current.key == key ? .on : .off,
                 run: { ctx.model.setSort(ctx.paneID, SortSpec(key, ascending: current.ascending)) })
         }
         lines.append(.separator(id: "contextmenu.sort.sep"))
@@ -119,14 +138,5 @@ final class ContextMenuFeature: Feature {
                 id: "contextmenu.sort:descending", title: String(localized: "Descending"), state: current.ascending ? .off : .on,
                 run: { ctx.model.setSort(ctx.paneID, SortSpec(current.key, ascending: false)) }))
         return ContextMenuLine(id: "contextmenu.sort-by", title: String(localized: "Sort By"), symbol: "arrow.up.arrow.down", submenu: lines)
-    }
-
-    private static func sortTitle(_ key: SortKey) -> String {
-        switch key {
-        case .name: String(localized: "Name")
-        case .kind: String(localized: "Kind")
-        case .dateModified: String(localized: "Date Modified")
-        case .size: String(localized: "Size")
-        }
     }
 }

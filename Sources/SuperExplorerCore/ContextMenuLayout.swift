@@ -66,6 +66,5 @@ public enum ContextMenuGroup {
     public static let view = 50
     /// Tags ▸ — the colours and "Tags…" (T1's).
     public static let tags = 60
-    /// Services ▸ — the system fills it, last like Finder's.
-    public static let services = 80
+    // (The Services that apply come after the last block: AppKit appends them itself when the menu opens — no group, no contribution.)
 }
