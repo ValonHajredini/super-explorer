@@ -1297,7 +1297,7 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
 `FileDrop.shared`; views never decide a drop themselves.
 
 - **The rules are in Core** (`SuperExplorerCore/DragDrop/DropRules.swift`, `DropRulesTests`): `DropRules.choose(offered:isOwnDrag:crossesVolumes:)`
-  (move by default; ⌥ copy; ⌘ move even across volumes; another app's items and another volume copy), `DropSourceFacts(urls:).resolve(into:)` /
+  (move by default; ⌥ copy; ⌘ move even across volumes; ⌃ and ⌥⌘ — alias — refused; another app's items and another volume copy), `DropSourceFacts(urls:).resolve(into:)` /
   `DropRules.decide` → `DropDecision` = `.refuse(DropRefusal)` or `.accept(items:choice:)`. **Identity is `st_dev` + `st_ino` (`FileIdentity`),
   never path strings**: "the items are already there", "a folder into itself / into its own subfolder (also through a link)", "another volume"
   are all decided by inode, so `/var` vs `/private/var`, an NFD name or a symlinked folder cannot fool them. Repeats collapse, an item inside
@@ -1386,8 +1386,12 @@ D2 puts D1's adapters on the views D1 did not reach and gives groups their drops
   performs, so it is free. (Hap's E7.3 made the group with ⌘ or ⌃ held at the drop.) It applies only when EVERY dragged item is a real folder (a file or a
   package refuses the whole gesture — those drops keep their D1 meaning), the target is excluded from the dropped ones **by inode**, a dragged folder that
   holds the target refuses it, and the target must be a listed folder of the pane's own folder (`GroupDropRules.make`, Core, `GroupDropRulesTests`). A group is a
-  reference, so none of D1's move / copy / volume rules apply; the cursor answers a reference operation (`FolderGestures.referenceOperation`: alias cue if the
-  source offers one, else neutral, else move, else copy — robust to however AppKit narrows ⌥⌘, which is a hand check). The new group is named
+  reference, so none of D1's move / copy / volume rules apply; the cursor answers a reference operation (`FolderGestures.referenceOperation`: the alias cue).
+  **⌥⌘ never moves or copies a file (D2's review):** the system narrows the mask to `link` for ⌥⌘ (and ⌃), so `FileDrop.localMask` offers `link` inside the app —
+  without it the narrowing came to nothing and the keys were either ignored (a ⌥⌘ drop of files on a folder MOVED them) or left an empty mask (the gesture got no
+  operation) — and `FileDrop.offeredOperations` answers `link` whenever ⌥⌘ is held, whatever the mask says. D1 refuses `link` everywhere (list, icons, columns, gallery,
+  sidebar, path bar, a group's tile), so a ⌥⌘ drop that is not a group does nothing; the e2e seam narrows `["opt","cmd"]` to `link` the same way. The popover's footer
+  says "Hold ⌥⌘ while dropping a folder on another to make a group." (`groups.gesture-hint`), the New Group tile's tooltip too. The new group is named
   `GroupDrag.name(target:dropped:)` ("Alpha & Beta") and opens in its popover with the name ready to rename, like File ▸ New Group with Selection.
 - **The seam that keeps `DragDrop` group-agnostic:** `FolderDropGesture` / `FolderGestures.handler` (`FolderDropGesture.swift`). `TableDragDrop` and `GridDragDrop`
   ask the handler first for a folder row / tile under the pointer: an offer lights the folder as the target, answers its operation, is performed by

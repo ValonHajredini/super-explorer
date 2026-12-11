@@ -51,6 +51,19 @@ struct D2_DragDropEverywhereTests {
         return outcome
     }
 
+    /// A ⌥⌘ drop whose mask the keys do NOT narrow (`"narrow": false`): a system that ignored the chord. The app must still refuse to move
+    /// or copy anything (D2's review).
+    @discardableResult
+    static func gestureDropUnnarrowed(_ app: SuperExplorerApp, _ env: Env, paths: [String], onto entry: String? = nil) async throws -> JSONValue {
+        let target: [String: Any] = entry.map { ["entry": $0] } ?? ["background": true]
+        let job: [String: Any] = ["urls": paths, "source": "own", "modifiers": gesture, "phase": "drop", "target": target, "narrow": false]
+        try JSONSerialization.data(withJSONObject: job).write(to: URL(fileURLWithPath: env.userData.path("e2e-drop.json")))
+        #expect(try await app.command("dragdrop.e2e-drop"))
+        let outcome = try await app.state().feature("dragdrop")["e2e"]
+        #expect(outcome["error"].string == nil, "the seam failed: \(outcome)")
+        return outcome
+    }
+
     /// The centre of a group's tile in the strip.
     static func tileCentre(_ app: SuperExplorerApp, _ id: String) async throws -> (x: Double, y: Double) {
         let element = try await app.waitForElement("the tile of group \(id)") { $0.identifier == "groups.tile:\(id)" }
@@ -72,8 +85,14 @@ struct D2_DragDropEverywhereTests {
     }
 
     static func gallery(_ app: SuperExplorerApp, expecting count: Int? = nil) async throws {
-        try await app.click(label: "Gallery", role: "AXRadioButton")
-        try await app.waitUntil("the pane shows the gallery") { $0.pane.viewMode == "gallery" }
+        // under a heavy load the first click right after launch can be lost (seen once in review): a second click, then the same wait
+        do {
+            try await app.click(label: "Gallery", role: "AXRadioButton")
+            try await app.waitUntil("the pane shows the gallery") { $0.pane.viewMode == "gallery" }
+        } catch {
+            try await app.click(label: "Gallery", role: "AXRadioButton")
+            try await app.waitUntil("the pane shows the gallery") { $0.pane.viewMode == "gallery" }
+        }
         if let count { try await app.waitForGallery("the strip shows \(count) entries") { $0["entries"].int == count } }
         try await Task.sleep(for: .milliseconds(400))
     }
@@ -114,7 +133,7 @@ struct D2_DragDropEverywhereTests {
             // resting on Alpha with ⌥⌘: the folder row is the target of the gesture (lit), the cursor answers an operation
             outcome = try await D1.drop(app, env, ["Beta", "Gamma"], onto: "Alpha", modifiers: Self.gesture, phase: "hover")
             #expect(outcome["surface"]["target"].string?.hasPrefix("gesture:make-group:") == true, "\(outcome)")
-            #expect(outcome["operation"].string != "none", "\(outcome)")
+            #expect(outcome["operation"].string == "link", "the alias cursor — a reference, nothing moves: \(outcome)")
             #expect(try await Self.groupList(app).isEmpty, "hovering makes nothing")
 
             // let go
@@ -164,6 +183,25 @@ struct D2_DragDropEverywhereTests {
             // the folder the pane shows, dropped on one of its folders: a folder never drops into its own subfolder (and is no group either)
             outcome = try await hovered([env.fx.path], onto: "Alpha")
             #expect(outcome["surface"]["target"].string?.hasPrefix("gesture:") != true && outcome["operation"].string == "none", "\(outcome)")
+            #expect(try await Self.groupList(app).isEmpty)
+
+            // ⌥⌘ never moves or copies a file (D2's review): a ⌥⌘ drop the gesture does not take is Finder's alias chord, which this app
+            // refuses — on a folder, on the list's background, from another app
+            outcome = try await D1.drop(app, env, paths: [env.fx.path("Beta"), env.fx.path("notes.md")], onto: env.fx.path("Alpha"), modifiers: Self.gesture)
+            #expect(outcome["operation"].string == "none" && outcome["performed"].bool != true, "\(outcome)")
+            outcome = try await D1.drop(app, env, paths: [env.fx.path("Alpha/a1.txt")], background: true, modifiers: Self.gesture)
+            #expect(outcome["operation"].string == "none" && outcome["performed"].bool != true, "\(outcome)")
+            outcome = try await D1.drop(app, env, paths: [env.fx.path("data.csv")], onto: env.fx.path("Beta"), source: "foreign", modifiers: Self.gesture)
+            #expect(outcome["operation"].string == "none" && outcome["performed"].bool != true, "\(outcome)")
+            // … and so it stays if the system did not narrow the mask for the chord (the keys alone decide)
+            outcome = try await Self.gestureDropUnnarrowed(app, env, paths: [env.fx.path("Beta"), env.fx.path("notes.md")], onto: env.fx.path("Alpha"))
+            #expect(outcome["operation"].string == "none" && outcome["performed"].bool != true, "\(outcome)")
+            outcome = try await Self.gestureDropUnnarrowed(app, env, paths: [env.fx.path("Alpha/a1.txt")])
+            #expect(outcome["operation"].string == "none" && outcome["performed"].bool != true, "\(outcome)")
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(D1.exists(env.fx.path("notes.md")) && D1.exists(env.fx.path("Beta/b1.txt")) && D1.exists(env.fx.path("Alpha/a1.txt")), "nothing moved")
+            #expect(!D1.exists(env.fx.path("Alpha/notes.md")) && !D1.exists(env.fx.path("Alpha/Beta")) && !D1.exists(env.fx.path("a1.txt")), "nothing moved")
+            #expect(!D1.exists(env.fx.path("Beta/data.csv")), "nothing was copied")
             #expect(try await Self.groupList(app).isEmpty)
 
             // a plain drop of a file on a folder: the move it always was
@@ -259,6 +297,19 @@ struct D2_DragDropEverywhereTests {
             try await app.waitUntil("Delta joined too") { $0.feature("groups")["groups"][0]["folders"].array.count == 4 }
             #expect(D1.exists(env.fx.path("Delta/d.md")), "Delta did not move")
 
+            // a mixed drop whose file has a name the first folder already holds: the folder joins, the file arrives NUMBERED — nothing in
+            // the first folder is overwritten, nothing is lost (D2's review)
+            let clash = try Fixture.make(["a1.txt": "from elsewhere", "Zeta": .folder], prefix: "se-fixture-clash")
+            defer { clash.delete() }
+            outcome = try await Self.dropAt(app, env, paths: [clash.path("Zeta"), clash.path("a1.txt")], x: at.x, y: at.y, source: "foreign")
+            #expect(outcome["performed"].bool == true, "\(outcome)")
+            try await D1.settle("the second a1.txt arrived beside the first", app) { D1.listing(env.fx.path("Alpha")).filter { $0.hasPrefix("a1") }.count == 2 }
+            #expect((try? String(contentsOfFile: env.fx.path("Alpha/a1.txt"), encoding: .utf8)) == "1", "the file that was there is untouched")
+            let arrived = D1.listing(env.fx.path("Alpha")).filter { $0.hasPrefix("a1") && $0 != "a1.txt" }
+            #expect(arrived.count == 1 && (try? String(contentsOfFile: env.fx.path("Alpha/\(arrived[0])"), encoding: .utf8)) == "from elsewhere", "\(arrived)")
+            #expect(D1.exists(clash.path("a1.txt")) && D1.exists(clash.path("Zeta")), "another app's file is copied, the folder is a reference")
+            try await app.waitUntil("Zeta joined") { $0.feature("groups")["groups"][0]["folders"].array.count == 5 }
+
             let log = try await D1.dragdrop(app)["log"].array
             #expect(log.contains { $0["event"].string == "group-add" }, "the join is in the log: \(log)")
         }
@@ -283,6 +334,9 @@ struct D2_DragDropEverywhereTests {
             // an alias-only drag (⌃): as everywhere, no
             outcome = try await Self.dropAt(app, env, paths: [env.fx.path("notes.md")], x: at.x, y: at.y, modifiers: ["ctrl"])
             #expect(outcome["operation"].string == "none" && outcome["performed"].bool != true, "\(outcome)")
+            // ⌥⌘ (Finder's alias chord) moves and copies nothing here either
+            outcome = try await Self.dropAt(app, env, paths: [env.fx.path("notes.md")], x: at.x, y: at.y, modifiers: D2_DragDropEverywhereTests.gesture)
+            #expect(outcome["operation"].string == "none" && outcome["performed"].bool != true, "\(outcome)")
             try await Task.sleep(for: .milliseconds(400))
             #expect(D1.exists(env.fx.path("notes.md")) && !D1.exists(env.fx.path("Alpha/notes.md")))
             #expect(try await Self.groups(app)["groups"].array.first?["folders"].strings == before, "the group is as it was")
@@ -298,6 +352,9 @@ struct D2_DragDropEverywhereTests {
         try await env.launch { app in
             let id = try await Self.makeGroupByGesture(app, env, ["Beta"], onto: "Alpha")
             var pop = try await G1.popover(app)
+            // the gesture is told where groups are explained (Finder has no such gesture, so nothing else would teach it)
+            let hint = try await pop.waitForElement(identifier: "groups.gesture-hint")
+            #expect((hint.label + hint.value).contains("⌥⌘"), "\(hint)")
             func target() async throws -> (x: Double, y: Double, window: Int) {
                 pop = try await G1.popover(app)
                 let tile = try await pop.waitForElement(identifier: "groups.add-folder")
