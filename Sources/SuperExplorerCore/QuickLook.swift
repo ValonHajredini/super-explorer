@@ -20,6 +20,32 @@ public enum QuickLookRules {
         }
     }
 
+    // MARK: Space and type-to-select
+
+    /// Is this key the Space that opens / closes Quick Look, rather than a character of a name being typed? A plain Space (no
+    /// modifier) while no type-to-select is under way (`typed == nil`: nothing typed yet, or the pause was too long). With
+    /// "my" typed, the space of "my file" belongs to the search — even when `typed` is the empty string the search is the view's.
+    public static func spaceIsQuickLook(characters: String?, hasModifiers: Bool, typed: String?) -> Bool {
+        characters == " " && !hasModifiers && typed == nil
+    }
+
+    // MARK: keys the panel hands on
+
+    /// Should a key the panel offers us go to the file view behind it? Yes for what moves the selection there: the arrows,
+    /// Home / End / Page Up / Page Down, and anything typed (type-to-select). **Never Space or Esc** — they close the panel, and
+    /// the panel offers them to its delegate before acting on them, so taking them would leave it open — nor Return, Tab, Delete
+    /// or a function key (the view would rename, move the focus or trash behind a panel that covers it).
+    public static func panelHandsToView(characters: String?) -> Bool {
+        guard let characters, characters.unicodeScalars.count == 1, let scalar = characters.unicodeScalars.first else { return false }
+        switch scalar.value {
+        case 0xF700...0xF703: return true  // ↑ ↓ ← →
+        case 0xF729, 0xF72B, 0xF72C, 0xF72D: return true  // Home, End, Page Up, Page Down
+        case 0xF700...0xF8FF: return false  // every other function key (F1…, forward delete…)
+        case 0x20: return false  // Space
+        default: return !CharacterSet.controlCharacters.contains(scalar)  // Esc, Return, Enter, Tab, Delete are control characters
+        }
+    }
+
     // MARK: what the panel shows
 
     /// The index the panel should show after its list of items went from `old` to `new`, given that it was showing

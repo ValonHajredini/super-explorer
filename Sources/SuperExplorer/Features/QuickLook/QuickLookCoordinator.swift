@@ -6,12 +6,14 @@ import SuperExplorerCore
 ///
 /// - **Items** are the active pane's selection, read from the model (`CommandContext.selection`, display order) — so every
 ///   view that pushes its selection into the model (list, icon grid, columns, search results) works without a line of its own.
+///   **Nothing selected = the folder the pane shows**, as in Finder (Space in an empty selection previews the window's folder,
+///   and so does the panel when the file it shows is deleted or deselected).
 ///   An `ObservationLoop` keeps the panel in step while it is open: arrow keys that move the selection (one item selected)
-///   make the panel follow, clicking another file shows that file, deselecting everything empties the panel.
+///   make the panel follow, clicking another file shows that file, a file that is written to while it is on show is drawn again.
 /// - **Zoom animation**: `sourceFrameOnScreen` / `transitionImage` ask the view the pane shows (`QuickLookSource`, else the
 ///   same lookup through the pane's view tree).
-/// - **Keys**: Space / Esc / ← → (several items) and the rest are the panel's own. The one thing it hands to us is an arrow key
-///   it has no use for (↑ ↓, or ← → with a single item): that goes to the file view, which moves the selection.
+/// - **Keys**: Space / Esc / ← → (several items) and the rest are the panel's own. It hands us the keys it has no use for
+///   (↑ ↓, ← → with a single item, letters): they go to the file view, which moves the selection (arrows, type-to-select).
 ///
 /// One instance for the app: there is one panel, and `QLPreviewPanel` tells us which window controls it.
 final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
@@ -19,8 +21,17 @@ final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewP
 
     /// The window whose pane the panel previews (the controller the panel last gave control to).
     private(set) weak var controller: BrowserWindowController?
-    /// What the panel shows, in order: the active pane's selection.
+    /// What the panel shows, in order: the active pane's selection, or the pane's folder when nothing is selected.
     private(set) var items: [URL] = []
+    /// Modification date + size of each item when the panel was last told about it: a change means the file was written to.
+    private var stamps: [Stamp] = []
+    /// How often the item on show was drawn again because its file changed (test state).
+    private(set) var refreshes = 0
+
+    private struct Stamp: Equatable {
+        var modified: Date?
+        var size: Int64?
+    }
     private var loop: ObservationLoop?
     private var closeObserver: NSObjectProtocol?
 
@@ -29,15 +40,27 @@ final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewP
     /// Is the panel on screen?
     static var isOpen: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
 
-    /// Quick Look the active pane's selection, or close the panel when it is open (Space, ⌘Y and the preview pane's button).
-    /// With nothing selected and the panel closed there is nothing to show and nothing happens.
+    /// What Quick Look shows for a pane: its selection, or — with nothing selected — the folder the pane shows (Finder's rule).
+    static func urls(in context: CommandContext) -> [URL] {
+        let selection = context.selection
+        return selection.isEmpty ? [context.path] : selection.map(\.url)
+    }
+
+    /// The names File ▸ Quick Look “…” is worded with (the same rule as `urls(in:)`).
+    static func names(in context: CommandContext) -> [String] {
+        let selection = context.selection
+        return selection.isEmpty ? [FileManager.default.displayName(atPath: context.path.path)] : selection.map(\.name)
+    }
+
+    /// Quick Look the active pane's selection (or its folder), or close the panel when it is open (Space, ⌘Y and the preview
+    /// pane's button).
     static func toggle(in context: CommandContext) {
         guard let panel = QLPreviewPanel.shared() else { return }
         if isOpen {
             panel.orderOut(nil)
             return
         }
-        guard !context.selection.isEmpty, let target = context.window.controller else { return }
+        guard let target = context.window.controller else { return }
         // the panel finds its controller through the key window's responder chain; make sure that window is this one
         // (a command can come from a menu, a button or the driver while another window — or none — is key)
         if let window = target.window, !window.isKeyWindow, !AppServices.shared.environment.isE2E { window.makeKey() }
@@ -63,6 +86,7 @@ final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewP
         panel.dataSource = self
         panel.delegate = self
         items = []
+        stamps = []
         loop = ObservationLoop { [weak self] in self?.follow(panel) }
         // the window that holds the panel goes away (⌘W in it, with the panel left open): the panel goes with it, as in Finder
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: controller.window, queue: .main) { [weak self] _ in
@@ -81,6 +105,7 @@ final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewP
         closeObserver = nil
         controller = nil
         items = []
+        stamps = []
         if panel.dataSource === self { panel.dataSource = nil }
         if panel.delegate === self { panel.delegate = nil }
     }
@@ -88,9 +113,21 @@ final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewP
     /// Re-read the selection and, when it changed, tell the panel (keeping the item it shows when that is still selected).
     private func follow(_ panel: QLPreviewPanel) {
         guard let controller else { return }
-        // reading the selection here is what re-runs this loop when the user moves it
-        let urls = controller.context.commandContext().selection.map(\.url)
-        guard urls != items else { return }
+        // reading the selection (and the pane's folder) here is what re-runs this loop when the user moves it
+        let context = controller.context.commandContext()
+        let urls = Self.urls(in: context)
+        let newStamps = context.selection.map { Stamp(modified: $0.modified, size: $0.size) }
+        let oldStamps = stamps
+        stamps = newStamps
+        guard urls != items else {
+            // the same files, but the one on show was written to (a save in another app): draw it again, as Finder does
+            let index = panel.currentPreviewItemIndex
+            if oldStamps.count == newStamps.count, oldStamps.indices.contains(index), oldStamps[index] != newStamps[index] {
+                refreshes += 1
+                panel.refreshCurrentPreviewItem()
+            }
+            return
+        }
         let old = items
         let oldIndex = panel.currentPreviewItemIndex
         items = urls
@@ -110,19 +147,21 @@ final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewP
 
     // MARK: QLPreviewPanelDelegate
 
-    /// Keys the panel did not handle. Only arrows reach us (Space, Esc, ⌘-keys and — with several items — ← / → are the panel's own):
-    /// they go to the file view, which moves the selection the way it does without a panel (↑ ↓ in the list, any arrow in the icon
-    /// grid, columns in the column view) and the panel follows the selection. That is Finder's behaviour: in the list ← / → do nothing
+    /// Keys the panel has no use for (with several items ← / → are its own and never get here). What moves the selection goes
+    /// to the file view, as if the panel were not there — Apple's own pattern for this delegate method: the arrows move the selection
+    /// the way the view does without a panel (↑ ↓ in the list, any arrow in the icon grid, columns in the column view), typing a name
+    /// jumps to it (type-to-select), and the panel follows the selection. That is Finder's behaviour: in the list ← / → do nothing
     /// to the selection, so one selected item is stepped with ↑ / ↓ there, and several selected items with ← / → in the panel.
+    /// **Space and Esc are refused** (`QuickLookRules.panelHandsToView`): the panel asks before it acts on them, and taking them
+    /// would leave it open. A key with ⌘ is the menu bar's, never the view's.
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        guard event.type == .keyDown, event.specialKey.map(Self.arrows.contains) == true,
+        guard event.type == .keyDown, !event.modifierFlags.contains(.command),
+            QuickLookRules.panelHandsToView(characters: event.charactersIgnoringModifiers),
             let responder = controller?.window?.firstResponder, !(responder is NSText)
         else { return false }
         responder.keyDown(with: event)
         return true
     }
-
-    private static let arrows: Set<NSEvent.SpecialKey> = [.upArrow, .downArrow, .leftArrow, .rightArrow]
 
     /// Where the item's icon is on screen: the panel opens out of it and closes back into it.
     func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {

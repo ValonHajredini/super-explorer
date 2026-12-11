@@ -7,8 +7,10 @@ import Testing
 /// so these tests read it through the app's `features.quicklook` state — `visible`, the items it was given, the index and the file it
 /// shows — and drive it the way a keyboard would: the driver's keys go to the browser window (Space, ⌘Y, ↓ in the list), and the
 /// keys the panel itself owns (← → to step, Space / Esc to close) are sent to it with the `quicklook.test.*` commands. An e2e app is
-/// never the active app, so it has no key window; the panel is then taken over by hand (the real responder-chain path is a check
-/// by hand, see the story's report).
+/// never the active app, so it has no key window and the panel never looks for its controller itself; the panel is then taken over
+/// by hand. What the panel would do is tested piecewise: `chainFindsController` walks the responder chain the way the panel does,
+/// and `quicklook.test.hand-over` makes the `end…` / `begin…PreviewPanelControl` calls of a key-window change on the real
+/// controllers. (Space in a real, active window stays a check by hand.)
 @Suite("Q1 · Quick Look with Space", .serialized)
 struct Q1_QuickLookTests {
     // MARK: helpers
@@ -48,20 +50,24 @@ struct Q1_QuickLookTests {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
-            // nothing selected: Space is taken (no stray type-to-select) and nothing opens
-            #expect(try await app.key("space") == "router")
-            #expect(try await Self.quickLook(app)["visible"].bool != true)
-            #expect(try await app.state().pane.selection.isEmpty)
-            // the menu line is there with Finder's shortcut and dimmed
-            let dimmed = try await app.menu(["File", "Quick Look"], perform: false)
-            #expect(dimmed.found && !dimmed.enabled)
+            // the responder chain of the file view ends at the window's controller: that is where the panel finds its controller
+            #expect(try await Self.quickLook(app)["chainFindsController"].bool == true)
+            // nothing selected: Quick Look is about the folder the window shows (Finder), with Finder's shortcut in the File menu
+            let folderName = URL(fileURLWithPath: fx.path).lastPathComponent
+            let folderLine = try await app.menu(["File", "Quick Look “\(folderName)”"], perform: false)
+            #expect(folderLine.found && folderLine.enabled)
             #expect(try await app.state().menu("File")?.items.contains { $0.title.hasPrefix("Quick Look") && $0.key == "cmd+y" } == true)
+            _ = try await app.key("space")
+            try await Self.waitOpen(app, showing: fx.path, items: [fx.path])
+            #expect(try await app.state().pane.selection.isEmpty)
+            _ = try await app.key("space")
+            try await Self.waitClosed(app)
 
             // one file selected: Space opens the panel on it
             let a = fx.path("a.txt")
             try await app.click(identifier: Self.row(fx, "a.txt"))
             try await app.waitUntil("a.txt is selected") { $0.pane.selectedNames == ["a.txt"] }
-            #expect(try await app.key("space") == "router")
+            _ = try await app.key("space")
             try await Self.waitOpen(app, showing: a, items: [a])
             var ql = try await Self.quickLook(app)
             #expect(ql["index"].int == 0)
@@ -72,7 +78,7 @@ struct Q1_QuickLookTests {
             // Finder's wording while it is open; Space closes it
             let closeLine = try await app.menu(["File", "Close Quick Look “a.txt”"], perform: false)
             #expect(closeLine.found && closeLine.enabled)
-            #expect(try await app.key("space") == "router")
+            _ = try await app.key("space")
             try await Self.waitClosed(app)
             let openLine = try await app.menu(["File", "Quick Look “a.txt”"], perform: false)
             #expect(openLine.found && openLine.enabled)
@@ -186,10 +192,10 @@ struct Q1_QuickLookTests {
             try await app.click(identifier: Self.row(fx, "a.txt"))
             try await Self.waitOpen(app, showing: a, items: [a])
 
-            // deselecting everything (⌘-click the selected row) empties the panel; selecting again fills it
+            // deselecting everything (⌘-click the selected row) shows the folder itself, as in Finder; selecting again shows the file
             try await app.click(identifier: Self.row(fx, "a.txt"), modifiers: [.cmd])
             try await app.waitUntil("nothing is selected") { $0.pane.selection.isEmpty }
-            try await app.waitUntil("the panel has nothing to show") { $0.feature("quicklook")["items"].strings.isEmpty }
+            try await Self.waitOpen(app, showing: fx.path, items: [fx.path])
             try await app.click(identifier: Self.row(fx, "c.txt"))
             try await Self.waitOpen(app, showing: c, items: [c])
 
@@ -197,6 +203,141 @@ struct Q1_QuickLookTests {
             try await Self.panelKey(app, "escape")
             try await Self.waitClosed(app)
             #expect(try await app.state().pane.selectedNames == ["c.txt"])
+
+            // Esc with the keyboard in the browser window (after a click there the panel is no longer the key window) closes it too
+            _ = try await app.key("space")
+            try await Self.waitOpen(app, showing: c, items: [c])
+            #expect(try await app.key("escape") == "router")
+            try await Self.waitClosed(app)
+            #expect(try await app.state().pane.selectedNames == ["c.txt"])
+            // … and with the panel closed Esc is not Quick Look's
+            #expect(try await app.key("escape") != "router")
+            #expect(try await Self.quickLook(app)["visible"].bool != true)
+        }
+    }
+
+    // MARK: the folder changes under the panel
+
+    @Test("a file deleted while it is on show leaves the panel on the folder; a file written to is drawn again")
+    func liveUpdates() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            let (a, b) = (fx.path("a.txt"), fx.path("b.txt"))
+            try await app.click(identifier: Self.row(fx, "a.txt"))
+            try await app.waitUntil("a.txt is selected") { $0.pane.selectedNames == ["a.txt"] }
+            _ = try await app.key("space")
+            try await Self.waitOpen(app, showing: a, items: [a])
+
+            // another app saves the file: same item, drawn again
+            #expect(try await Self.quickLook(app)["refreshes"].int == 0)
+            try fx.write("a.txt", "alpha, and a second line that makes the file longer")
+            try await app.waitUntil("the panel drew a.txt again") { ($0.feature("quicklook")["refreshes"].int ?? 0) >= 1 }
+            #expect(try await Self.quickLook(app)["current"].string == a)
+            // a change to a file that is NOT on show draws nothing again
+            let before = try await Self.quickLook(app)["refreshes"].int
+            try fx.write("b.txt", "beta, longer")
+            _ = try await app.waitForElement("b.txt's row shows its new size") { $0.text == "12 bytes" }
+            #expect(try await Self.quickLook(app)["refreshes"].int == before)
+
+            // the file is deleted (by another app): nothing is selected any more, and the panel shows the folder — never a dead file
+            try fx.remove("a.txt")
+            try await app.waitUntil("a.txt left the list and the selection") { !$0.pane.visibleNames.contains("a.txt") && $0.pane.selection.isEmpty }
+            try await Self.waitOpen(app, showing: fx.path, items: [fx.path])
+            // the next file the user picks is shown
+            try await app.click(identifier: Self.row(fx, "b.txt"))
+            try await Self.waitOpen(app, showing: b, items: [b])
+            try await Self.panelKey(app, "space")
+            try await Self.waitClosed(app)
+        }
+    }
+
+    // MARK: several windows
+
+    @Test("the panel shows the window that has it: another window takes it over with its own selection, and closing that window closes it")
+    func panelFollowsTheWindow() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            let (a, b, dir) = (fx.path("a.txt"), fx.path("b.txt"), fx.path("Dir"))
+            try await app.click(identifier: Self.row(fx, "a.txt"))
+            try await app.waitUntil("a.txt is selected") { $0.pane.selectedNames == ["a.txt"] }
+            _ = try await app.key("space")
+            try await Self.waitOpen(app, showing: a, items: [a])
+            #expect(try await Self.quickLook(app)["window"].int == 0)
+
+            // a second window on the same folder, with another selection (c.txt, then ↓ = Dir; the key also makes it the focused window)
+            #expect(try await app.key("cmd+n") == "menu")  // File ▸ New Window
+            try await app.waitUntil("two windows") { $0.windows.count == 2 }
+            try await app.click(identifier: Self.row(fx, "c.txt"), window: 1)
+            _ = try await app.key("down", window: 1)
+            try await app.waitUntil("Dir is selected in the second window") { $0.windows[1].activeTab?.activePane?.selectedNames == ["Dir"] }
+            // a selection made in a window that does not have the panel changes nothing in it
+            #expect(try await Self.quickLook(app)["items"].strings == [a])
+
+            // the second window becomes the key window: the panel is handed over (end on the first, begin on the second)
+            #expect(try await app.command("quicklook.test.hand-over"))
+            try await Self.waitOpen(app, showing: dir, items: [dir])
+            var ql = try await Self.quickLook(app)
+            #expect(ql["window"].int == 1 && ql["dataSourceIsOurs"].bool == true)
+            // … and now the FIRST window's selection is none of the panel's business
+            try await app.click(identifier: Self.row(fx, "c.txt"), window: 0)
+            _ = try await app.key("up", window: 0)
+            try await app.waitUntil("b.txt is selected in the first window") { $0.windows[0].activeTab?.activePane?.selectedNames == ["b.txt"] }
+            #expect(try await Self.quickLook(app)["items"].strings == [dir])
+
+            // back to the first window, with AppKit's calls in the other order (begin on the new window before end on the old one):
+            // the late `end` of the old window must not take the panel away from the new one
+            #expect(try await app.command("quicklook.test.hand-over-late"))
+            try await Self.waitOpen(app, showing: b, items: [b])
+            ql = try await Self.quickLook(app)
+            #expect(ql["window"].int == 0 && ql["dataSourceIsOurs"].bool == true)
+
+            // closing the window that has the panel closes the panel (Finder); the other window stays
+            #expect(try await app.key("cmd+w", window: 0) == "menu")
+            try await app.waitUntil("one window is left") { $0.windows.count == 1 }
+            try await Self.waitClosed(app)
+            #expect(try await Self.quickLook(app)["items"].strings.isEmpty)
+        }
+    }
+
+    @Test("in an empty folder Space shows the folder itself")
+    func emptyFolder() async throws {
+        let fx = try Fixture.make(["Empty": .folder])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path("Empty")) { app in
+            try await app.waitUntil("the empty folder is listed") { $0.pane.loadState == "loaded" && $0.pane.visibleNames.isEmpty }
+            _ = try await app.key("space")
+            try await Self.waitOpen(app, showing: fx.path("Empty"), items: [fx.path("Empty")])
+            #expect(try await app.menu(["File", "Close Quick Look “Empty”"], perform: false).found)
+            _ = try await app.key("space")
+            try await Self.waitClosed(app)
+        }
+    }
+
+    // MARK: Space and type-to-select
+
+    @Test("a space typed in the middle of a name belongs to the name (type-to-select), not to Quick Look")
+    func spaceWhileTypingAName() async throws {
+        let fx = try Fixture.make(["my file.txt": "1", "my notes.txt": "2", "myth.txt": "3", "zebra.txt": "4"])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.click(identifier: Self.row(fx, "zebra.txt"))
+            try await app.waitUntil("zebra.txt is selected") { $0.pane.selectedNames == ["zebra.txt"] }
+            try await app.type("my")
+            try await app.waitUntil("“my” found my file.txt") { $0.pane.selectedNames == ["my file.txt"] }
+            // "my" + Space + "n" = "my n": the list jumps to my notes.txt and no panel opens
+            #expect(try await app.key("space") == "responder")
+            try await app.type("n")
+            try await app.waitUntil("“my n” found my notes.txt") { $0.pane.selectedNames == ["my notes.txt"] }
+            #expect(try await Self.quickLook(app)["visible"].bool != true)
+            // After the system's type-to-select pause (about a second of real time — there is nothing to poll for) the name is
+            // finished, and Space is Quick Look's again: the usual "type the name, look at the file".
+            try await Task.sleep(for: .seconds(2))
+            _ = try await app.key("space")
+            try await Self.waitOpen(app, showing: fx.path("my notes.txt"), items: [fx.path("my notes.txt")])
+            _ = try await app.key("space")
+            try await Self.waitClosed(app)
         }
     }
 
@@ -236,7 +377,7 @@ struct Q1_QuickLookTests {
             #expect(try await Self.quickLook(app)["visible"].bool != true)
             // the keyboard back in the list: Space is Quick Look's again
             _ = try await app.command("quicklook.test.focus-pane")
-            #expect(try await app.key("space") == "router")
+            _ = try await app.key("space")
             try await Self.waitOpen(app, showing: fx.path("a.txt"))
         }
     }

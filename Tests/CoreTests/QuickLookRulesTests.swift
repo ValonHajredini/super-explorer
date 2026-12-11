@@ -26,6 +26,37 @@ struct QuickLookRulesTests {
         #expect(QuickLookRules.menuTitle(names: [".env"], isOpen: false) == "Quick Look “.env”")
     }
 
+    // MARK: Space and type-to-select
+
+    @Test func spaceIsQuickLookOnlyWhenNoNameIsBeingTyped() {
+        // nothing typed (or the pause was too long): Space is Quick Look's
+        #expect(QuickLookRules.spaceIsQuickLook(characters: " ", hasModifiers: false, typed: nil))
+        // "my" + Space: the space of "my file.txt" — it belongs to the search
+        #expect(!QuickLookRules.spaceIsQuickLook(characters: " ", hasModifiers: false, typed: "my"))
+        #expect(!QuickLookRules.spaceIsQuickLook(characters: " ", hasModifiers: false, typed: ""))
+        // any other key is never Quick Look's, and neither is Space with a modifier
+        #expect(!QuickLookRules.spaceIsQuickLook(characters: "m", hasModifiers: false, typed: nil))
+        #expect(!QuickLookRules.spaceIsQuickLook(characters: " ", hasModifiers: true, typed: nil))
+        #expect(!QuickLookRules.spaceIsQuickLook(characters: nil, hasModifiers: false, typed: nil))
+    }
+
+    // MARK: keys the panel hands to the file view
+
+    @Test func thePanelHandsOnWhatMovesTheSelectionAndKeepsWhatClosesIt() {
+        func key(_ value: UInt32) -> String { String(Character(UnicodeScalar(value)!)) }
+        // arrows, Home / End / Page Up / Page Down, and typed characters (type-to-select)
+        for arrow: UInt32 in [0xF700, 0xF701, 0xF702, 0xF703, 0xF729, 0xF72B, 0xF72C, 0xF72D] {
+            #expect(QuickLookRules.panelHandsToView(characters: key(arrow)))
+        }
+        for typed in ["a", "Z", "7", ".", "é", "-"] { #expect(QuickLookRules.panelHandsToView(characters: typed)) }
+        // Space and Esc close the panel: they stay the panel's. Return, Enter, Tab, Delete and function keys do nothing behind it
+        for kept in [" ", "\u{1B}", "\r", "\u{3}", "\t", "\u{19}", "\u{7F}", "\u{8}", key(0xF704), key(0xF728)] {
+            #expect(!QuickLookRules.panelHandsToView(characters: kept), "\(kept.unicodeScalars.map(\.value))")
+        }
+        #expect(!QuickLookRules.panelHandsToView(characters: nil))
+        #expect(!QuickLookRules.panelHandsToView(characters: ""))
+    }
+
     // MARK: what the panel shows after the selection changed
 
     private func urls(_ names: String...) -> [URL] { names.map { URL(fileURLWithPath: "/tmp/\($0)") } }
