@@ -116,7 +116,7 @@ ours look the same: a full-height glass column) — compare with a first-party a
 Notes: there is **no `.xcodeproj`** — `Package.swift` is the project, new files are picked up by folder. One `.build`
 per worktree (the Mac is short on disk — never copy it between worktrees). The e2e suite needs a logged-in GUI session
 (it opens real windows) but **no macOS permission**: no Accessibility, no Screen Recording (see "Test driver").
-E2EKit launches every app with argument-domain overrides for the window state AppKit keeps in the shared defaults domain (`-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser NO`, `-ApplePersistenceIgnoreState YES`): a test that toggles View ▸ Show Tab Bar changes nothing for the next test — show the tab bar in a test with a second tab instead. At most **4 e2e apps run at once on the whole machine** (`/private/tmp/se-e2e-slot-{0..3}.lock`, `flock`; `SE_E2E_SLOTS=<1-8>` overrides): E2EKit takes
+E2EKit launches every app with argument-domain overrides for the window state AppKit keeps in the shared defaults domain (`-NSWindowTabbingShoudShowTabBarKey-app.superexplorer.browser NO`, `-ApplePersistenceIgnoreState YES`, left out when the launch sets `SE_RESTORE=1`): a test that toggles View ▸ Show Tab Bar changes nothing for the next test — show the tab bar in a test with a second tab instead. At most **4 e2e apps run at once on the whole machine** (`/private/tmp/se-e2e-slot-{0..3}.lock`, `flock`; `SE_E2E_SLOTS=<1-8>` overrides): E2EKit takes
 a slot before launching and waits for one, so several agents may run `make e2e` side by side without stalling the Mac.
 
 ### Environment variables the app honours
