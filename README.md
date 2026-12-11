@@ -25,6 +25,8 @@ Everything in this list is on `main` and has an end-to-end test that drives the 
 | **Sidebar** | Favorites you pin (drag a folder in, ⌃⌘T), Locations with every volume and an eject button, a disk card with free space, collapsible sections. |
 | **Search** (⌘F) | Searches the folder you are in **and its subfolders** by default, with "This Folder Only" and "This Mac" (Spotlight) one click away; results show where each file lives. Esc returns to the folder. |
 | **Groups** | Put folders into a group (like an Android home-screen folder), see the strip above the list and the sidebar's Groups section, open, rename and colour a group. |
+| **Drag and drop** | Drag files out to Finder, Mail or the Desktop and back in; drop on a folder, the list background, a sidebar row or a column. Moves on the same disk, copies across disks or from other apps (⌥ copies, ⌘ moves); folders spring open while you hover. |
+| **"Open here" launcher bar** | A bar of apps above the list (Terminal, Xcode, VS Code…, ⌥1–⌥9) that open the folder you are in. Each folder can have its own set, and its subfolders use it too; apps show only where they fit (Xcode beside a project); your own commands run in the folder. |
 | **Quick Look** | Space opens the system Quick Look panel; ← → step through the files. |
 | **Status bar** | "7 items, 3 groups" · "1 selected (3.2 GB)" · the selection's path as crumbs · free space. |
 | **About** | Super Explorer ▸ About Super Explorer: the system About panel with the version and build number. |
@@ -39,9 +41,9 @@ Everything in this list is on `main` and has an end-to-end test that drives the 
 ### Coming
 
 Planned and designed, not on `main` yet (`docs/plan/slices.md` has every story): an editable path bar, the right-click menu
-like Finder's with Open With / Get Info / Share / Compress, drag and drop (into Finder and back, springing folders open), colour
+like Finder's with Open With / Get Info / Share / Compress, colour
 tags, undo for every file operation and progress for big copies, the preview pane (images, code, Markdown, PDF, HTML, ZIP,
-spreadsheets, video), search inside files, split panes, an "Open here" launcher bar, the Drop Stack, a terminal in the window,
+spreadsheets, video), search inside files, split panes, the Drop Stack, a terminal in the window,
 folder sizes, a command palette, a Settings window, and opening folders handed over from the Dock or Finder.
 
 ## Install
