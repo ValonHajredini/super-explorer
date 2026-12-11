@@ -1,0 +1,226 @@
+import Foundation
+
+public struct PaneID: Hashable, Sendable, Codable, CustomStringConvertible {
+    public let raw: String
+    public init(_ raw: String = UUID().uuidString) { self.raw = raw }
+    public var description: String { raw }
+}
+
+public struct TabID: Hashable, Sendable, Codable, CustomStringConvertible {
+    public let raw: String
+    public init(_ raw: String = UUID().uuidString) { self.raw = raw }
+    public var description: String { raw }
+}
+
+/// One pane: a folder with its own history, selection, view mode, sort and hidden-files flag
+/// (shaped like Hap's `PaneState` in `store/browser.ts`). Pure value; the actions are the unit-tested rules of navigation.
+public struct PaneState: Sendable, Equatable, Identifiable {
+    public let id: PaneID
+    public internal(set) var path: URL
+    /// Visited folders, oldest first; `historyIndex` points at the current one.
+    public internal(set) var history: [URL]
+    public internal(set) var historyIndex: Int
+    /// Selected entries, in the order they were added.
+    public var selection: [URL]
+    /// The entry a ⇧-click range starts from.
+    public var anchor: URL?
+    /// The id of a registered view (`"list"`, `"icon"`, `"column"`…).
+    public var viewMode: String
+    public var sort: SortSpec
+    public var showHidden: Bool
+
+    public init(
+        id: PaneID = PaneID(), path: URL, viewMode: String = "list", sort: SortSpec = .default,
+        showHidden: Bool = false
+    ) {
+        let p = path.fileNormalized
+        self.id = id
+        self.path = p
+        self.history = [p]
+        self.historyIndex = 0
+        self.selection = []
+        self.anchor = nil
+        self.viewMode = viewMode
+        self.sort = sort
+        self.showHidden = showHidden
+    }
+
+    public var canGoBack: Bool { historyIndex > 0 }
+    public var canGoForward: Bool { historyIndex < history.count - 1 }
+    public var canGoUp: Bool { !path.isFilesystemRoot }
+
+    /// Go to `url`. Navigating to the folder we are already in adds no history (but still applies `select`).
+    /// `replace` rewrites the current history entry instead of adding one (a folder that moved, a redirect).
+    public mutating func navigate(to url: URL, select: [URL] = [], replace: Bool = false) {
+        let target = url.fileNormalized
+        if target != path {
+            if replace {
+                history[historyIndex] = target
+            } else {
+                history.removeSubrange((historyIndex + 1)...)
+                history.append(target)
+                historyIndex = history.count - 1
+            }
+            path = target
+        }
+        selection = select.map(\.fileNormalized)
+        anchor = selection.last
+    }
+
+    @discardableResult
+    public mutating func goBack() -> Bool {
+        guard canGoBack else { return false }
+        historyIndex -= 1
+        path = history[historyIndex]
+        selection = []
+        anchor = nil
+        return true
+    }
+
+    @discardableResult
+    public mutating func goForward() -> Bool {
+        guard canGoForward else { return false }
+        historyIndex += 1
+        path = history[historyIndex]
+        selection = []
+        anchor = nil
+        return true
+    }
+
+    /// Up one folder, leaving the folder we came from selected.
+    @discardableResult
+    public mutating func goUp() -> Bool {
+        guard canGoUp else { return false }
+        let from = path
+        navigate(to: from.parentFolder, select: [from])
+        return true
+    }
+}
+
+public enum TabLayout: String, Sendable, Codable {
+    case single
+    // E9 adds right / down / quad
+}
+
+public struct TabState: Sendable, Equatable, Identifiable {
+    public let id: TabID
+    public var panes: [PaneState]
+    public var activePaneID: PaneID
+    public var layout: TabLayout
+
+    public init(id: TabID = TabID(), panes: [PaneState], activePaneID: PaneID? = nil, layout: TabLayout = .single) {
+        precondition(!panes.isEmpty, "a tab has at least one pane")
+        self.id = id
+        self.panes = panes
+        self.activePaneID = activePaneID ?? panes[0].id
+        self.layout = layout
+    }
+
+    public var activePane: PaneState {
+        panes.first { $0.id == activePaneID } ?? panes[0]
+    }
+}
+
+/// The whole of one window's browsing state: tabs → panes. The `@Observable` `BrowserModel` in the app wraps this value
+/// and forwards every action, so the rules live here, pure and unit-tested.
+public struct BrowserState: Sendable, Equatable {
+    public private(set) var tabs: [TabState]
+    public private(set) var activeTabID: TabID
+
+    public init(startPath: URL, viewMode: String = "list") {
+        let pane = PaneState(path: startPath, viewMode: viewMode)
+        let tab = TabState(panes: [pane])
+        self.tabs = [tab]
+        self.activeTabID = tab.id
+    }
+
+    // MARK: lookup
+
+    public var activeTab: TabState { tabs.first { $0.id == activeTabID } ?? tabs[0] }
+    public var activePane: PaneState { activeTab.activePane }
+
+    public func pane(_ id: PaneID) -> PaneState? {
+        for tab in tabs { if let p = tab.panes.first(where: { $0.id == id }) { return p } }
+        return nil
+    }
+
+    public func tab(containing id: PaneID) -> TabState? {
+        tabs.first { $0.panes.contains { $0.id == id } }
+    }
+
+    // MARK: tabs
+
+    @discardableResult
+    public mutating func openTab(at url: URL, activate: Bool = true) -> TabID {
+        let src = activePane
+        let pane = PaneState(path: url, viewMode: src.viewMode, sort: src.sort, showHidden: src.showHidden)
+        let tab = TabState(panes: [pane])
+        tabs.append(tab)
+        if activate { activeTabID = tab.id }
+        return tab.id
+    }
+
+    /// The last tab is never closed.
+    public mutating func closeTab(_ id: TabID) {
+        guard tabs.count > 1, let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs.remove(at: i)
+        if activeTabID == id { activeTabID = tabs[min(i, tabs.count - 1)].id }
+    }
+
+    public mutating func activateTab(_ id: TabID) {
+        if tabs.contains(where: { $0.id == id }) { activeTabID = id }
+    }
+
+    public mutating func activatePane(_ id: PaneID) {
+        guard let ti = tabs.firstIndex(where: { $0.panes.contains { $0.id == id } }) else { return }
+        tabs[ti].activePaneID = id
+        activeTabID = tabs[ti].id
+    }
+
+    // MARK: pane actions
+
+    /// Run `body` on the pane with this id. Returns whether it exists.
+    @discardableResult
+    public mutating func mutatePane(_ id: PaneID, _ body: (inout PaneState) -> Void) -> Bool {
+        for ti in tabs.indices {
+            if let pi = tabs[ti].panes.firstIndex(where: { $0.id == id }) {
+                body(&tabs[ti].panes[pi])
+                return true
+            }
+        }
+        return false
+    }
+
+    public mutating func navigate(_ id: PaneID, to url: URL, select: [URL] = [], replace: Bool = false) {
+        mutatePane(id) { $0.navigate(to: url, select: select, replace: replace) }
+    }
+
+    @discardableResult public mutating func goBack(_ id: PaneID) -> Bool {
+        var changed = false
+        mutatePane(id) { changed = $0.goBack() }
+        return changed
+    }
+
+    @discardableResult public mutating func goForward(_ id: PaneID) -> Bool {
+        var changed = false
+        mutatePane(id) { changed = $0.goForward() }
+        return changed
+    }
+
+    @discardableResult public mutating func goUp(_ id: PaneID) -> Bool {
+        var changed = false
+        mutatePane(id) { changed = $0.goUp() }
+        return changed
+    }
+
+    public mutating func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil) {
+        mutatePane(id) {
+            $0.selection = urls.map(\.fileNormalized)
+            $0.anchor = anchor?.fileNormalized ?? $0.selection.last
+        }
+    }
+
+    public mutating func setViewMode(_ id: PaneID, _ mode: String) { mutatePane(id) { $0.viewMode = mode } }
+    public mutating func setSort(_ id: PaneID, _ sort: SortSpec) { mutatePane(id) { $0.sort = sort } }
+    public mutating func setShowHidden(_ id: PaneID, _ on: Bool) { mutatePane(id) { $0.showHidden = on } }
+}

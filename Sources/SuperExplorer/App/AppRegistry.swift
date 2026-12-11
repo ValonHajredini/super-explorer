@@ -1,0 +1,30 @@
+import AppKit
+import SuperExplorerCore
+
+/// Every contribution point of the app. Features fill it from `Feature.register(in:)`; the shell reads it.
+final class AppRegistry {
+    static let shared = AppRegistry()
+
+    let sidebarSections = ContributionList<SidebarSectionContribution>()
+    let toolbarItems = ContributionList<ToolbarItemContribution>()
+    let statusItems = ContributionList<StatusItemContribution>()
+    let views = ContributionList<ViewContribution>()
+    let paneOverrides = ContributionList<PaneOverrideContribution>()
+    let paneTops = ContributionList<PaneTopContribution>()
+    let entryFilters = ContributionList<EntryFilterContribution>()
+    let previewRenderers = ContributionList<PreviewRendererContribution>()
+    let contextMenuItems = ContributionList<ContextMenuContribution>()
+    let commands = ContributionList<Command>()
+    let overlays = ContributionList<OverlayContribution>()
+    let settingsPanes = ContributionList<SettingsPaneContribution>()
+    let testState = ContributionList<TestStateContribution>()
+
+    /// Register a view; a placeholder with the same id gives way to a real one.
+    func addView(_ view: ViewContribution) {
+        views.add(view, replacing: { $0.isPlaceholder })
+    }
+
+    func command(_ id: String) -> Command? { commands[id] }
+
+    func view(for mode: String) -> ViewContribution? { views[mode] }
+}

@@ -35,19 +35,436 @@ Every story is a **vertical slice**: a user can do something new in the running 
 - **AppKit app lifecycle** (`NSApplicationDelegate`, windows are `NSWindowController`s) hosting **SwiftUI** views;
   **AppKit controls** where Finder-grade behaviour or performance needs them (NSTableView/NSOutlineView for the
   list, NSCollectionView for icons, NSBrowser-like columns, drag and drop, the menu bar).
-- macOS 15+ deployment target. No third-party dependency without a strong reason (say why in the commit).
+- **macOS 26+ deployment target** (`platforms: [.macOS(.v26)]` in `Package.swift`, `LSMinimumSystemVersion` 26.0), built with
+  the macOS 27 SDK. This is not a formality: **the linker stamps the SDK version into the binary, and macOS runs an app linked
+  against an older SDK in compatibility mode — no Liquid Glass at all.** (A `.macOS(.v15)` target produced `sdk 15.0` in
+  `LC_BUILD_VERSION` and a window that looked like macOS 15.) Check with
+  `otool -l "dist/Super Explorer.app/Contents/MacOS/SuperExplorer" | grep -A5 LC_BUILD_VERSION` — `sdk` must be 26.0 or newer.
+- No third-party dependency without a strong reason (say why in the commit).
+
+## Look and feel: Liquid Glass, native first — the APIs and the checklist
+
+The two paragraphs at the top are the rule; this is how to follow it. **Use the system's APIs and let the system draw —
+never imitate glass** (no blurred `NSVisualEffectView` fakes, no hand-drawn capsules, no `CALayer` shadows).
+Look the names up in the SDK, don't guess: `SDK=$(xcrun --show-sdk-path)`, then
+`grep -n "macos(26" $SDK/System/Library/Frameworks/AppKit.framework/Headers/NSGlassEffectView.h` and
+`grep -n "glassEffect\|GlassEffectContainer\|backgroundExtensionEffect\|GlassButtonStyle" $SDK/System/Library/Frameworks/SwiftUI.framework/Modules/SwiftUI.swiftmodule/arm64e-apple-macos.swiftinterface`.
+
+**What you get for free from stock controls on this OS** (so just use them):
+
+| You write | The system draws |
+|---|---|
+| `NSToolbar` on a `.fullSizeContentView` window with `toolbarStyle = .unified` | the glass toolbar; bordered items sit in glass capsules, an `NSToolbarItemGroup` (`.expanded`, `.momentary` / `.selectOne`) becomes one segmented capsule; `isNavigational` for back / forward; the title is the window title |
+| `NSSplitViewItem(sidebarWithViewController:)` in an `NSSplitViewController`, content item with `automaticallyAdjustsSafeAreaInsets = true` | the system sidebar (glass material), content running under it, `toggleSidebar:` (⌃⌘S) and collapse for free |
+| `NSSplitViewItem.addBottomAlignedAccessoryViewController(_:)` / `addTopAlignedAccessoryViewController(_:)` (`NSSplitViewItemAccessoryViewController`) | a bar pinned to the content's edge with the system's scroll-edge effect behind it — **this is the status bar**; `preferredScrollEdgeEffectStyle = .soft` / `.hard` (**macOS 26.1+**: wrap in `if #available(macOS 26.1, *)`) |
+| `NSTableView` with `style = .inset` | Finder's list: system row height, header, selection highlight (accent when active, grey when not), rounded selection |
+| SwiftUI `List` + `.listStyle(.sidebar)`, `Label(_, systemImage:)` rows | a source list whose icon size follows System Settings ▸ Appearance ▸ Sidebar icon size |
+| `NSTitlebarAccessoryViewController`, `NSSplitViewItem` accessories | titlebar-integrated accessory bars |
+| `NSBackgroundExtensionView` (AppKit) / `.backgroundExtensionEffect()` (SwiftUI) | content (an image, a preview) extended under the sidebar / toolbar instead of cut off |
+
+**For a custom floating surface** (a Drop Stack card, a floating inspector, an overlay control — and only those):
+
+- SwiftUI: `view.glassEffect(.regular, in: .rect(cornerRadius: 12))` (`.clear` for media backdrops, `.interactive()` for
+  something the user presses, `.tint(_:)`), several of them inside one `GlassEffectContainer(spacing:)` (merges nearby glass,
+  one render pass), `.glassEffectID(_:in:)` + `@Namespace` for morphing, `.buttonStyle(.glass)` / `.buttonStyle(.glassProminent)`.
+- AppKit: `NSGlassEffectView` (`contentView`, `cornerRadius`, `tintColor`, `style` = `.regular` / `.clear`, `effectIsInteractive`
+  on 27) and `NSGlassEffectContainerView` (`contentView`, `spacing`) — put the content in `contentView`, never add subviews to the glass.
+- Glass floats **above** content (controls, bars, cards). Never glass-fill a list, a table or a whole window; never stack glass on glass
+  (use the container); keep text on glass at the system's label colours. Reduce Transparency / Increase Contrast / Reduce Motion
+  are honoured by these APIs — do not special-case them and do not paint over the effect with an opaque colour.
+
+**Screenshots.** Glass and vibrancy cannot be rendered into an off-screen bitmap (`cacheDisplay`), so `app.screenshot(…)` defaults to
+the **compositor capture** (`screencapture -l <window number>`, the window as the system draws it, glass included; an app may always
+capture its own windows). The driver falls back to the in-process render (flat, no glass) if that fails, says so in the answer,
+and the e2e screenshot tests fail on a fallback unless `SE_ALLOW_FLAT_SCREENSHOTS=1`. A story's screenshot must therefore come from
+a machine with a display. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
+ours look the same: a full-height glass column) — compare with a first-party app before "fixing" a native control.
+
+### Native first — checklist (tick every line for your story)
+
+- [ ] Every control is a stock one (`NSToolbar` item, `NSTableView`, `NSOutlineView`, `NSPathControl`, `NSSearchField`,
+      `NSSegmentedControl`, SwiftUI `Toggle` / `Picker` / `Form`) — nothing custom-drawn where a control exists. Where the design shows
+      something macOS has no control for, build it from stock controls (and glass, above).
+- [ ] Colours are system semantic colours (`labelColor`, `secondaryLabelColor`, `separatorColor`, `controlAccentColor`,
+      `selectedContentBackgroundColor`…; SwiftUI `.primary` / `.secondary` / `.tint`). No hex, no `Token` where a system colour exists.
+- [ ] Glyphs are SF Symbols (`NSImage(systemSymbolName:)`, `Image(systemName:)`, `SidebarItem(symbol:)`); file and folder pictures are
+      `NSWorkspace` icons. Text uses the system font at standard sizes (13 pt body, `.subheadline` / 11 pt secondary), sentence-case labels.
+- [ ] Every user-visible string goes through `String(localized:)` (or a SwiftUI `Text("…")` literal, which localises itself); numbers,
+      dates and sizes come from the system's formatters (`ByteCountFormatter`, `Date.FormatStyle`), never hand-built.
+- [ ] The menu bar is complete and standard: the story adds a `Command` with a `menu:` placement for everything the user can do, with
+      **Finder's shortcut where Finder has one**; Edit items are responder-chain selectors; Window / Help are the system-managed menus.
+- [ ] Dialogs are `NSAlert` / sheets, not custom windows; Quick Look, the share sheet, `NSWorkspace` open, the Trash and system sounds are
+      the system's. No custom animation beyond what the controls do.
+- [ ] Windows behave like Finder's: state restoration (`isRestorable`, `restorationClass`, `encodeRestorableState` — add what your
+      feature needs to remember), frame autosave, native tabs (`tabbingIdentifier`), full screen / Stage Manager / tiling.
+- [ ] Accessibility: every interactive element has an identifier (tests) and a label (VoiceOver); keyboard reachable.
+- [ ] Looks right with Reduce Transparency and Increase Contrast on, in light and dark, with a non-blue accent colour.
 
 ## Commands
 
-The S0.1 story fills this table in; keep it current.
-
 | What | Command |
 |---|---|
-| Build | `make build` |
-| Unit tests | `make test` |
-| App bundle | `make app` → `dist/Super Explorer.app` |
-| Run | `make run` |
-| E2E | `make e2e` (builds the app, runs `Tests/E2ETests`) |
+| Build (debug) | `make build` (`CONFIG=release make build` for an optimised build) |
+| Unit tests | `make test` — `swift test --skip E2ETests`: the Swift Testing suites in `Tests/CoreTests`, no app, ~0.02 s |
+| App bundle | `make app` → `dist/Super Explorer.app` (Info.plist, `Resources/icon.icns`, ad-hoc `codesign -s -`, verified) |
+| Run | `make run` (= `make app` + `open`) |
+| E2E | `make e2e` (= `make app` + `swift test --filter E2ETests`; the suite launches the **bundle**, so build it first) |
+| One e2e test | after a `make app`: `swift test --filter E2ETests/<TestName>` |
+| Clean | `make clean` (removes `.build` and `dist`) |
+| Format | none yet — keep to the style of the file you edit; never reformat files you did not author |
+
+Notes: there is **no `.xcodeproj`** — `Package.swift` is the project, new files are picked up by folder. One `.build`
+per worktree (the Mac is short on disk — never copy it between worktrees). The e2e suite needs a logged-in GUI session
+(it opens real windows) but **no macOS permission**: no Accessibility, no Screen Recording (see "Test driver").
+At most **2 e2e apps run at once on the whole machine** (`/private/tmp/se-e2e-slot-{0,1}.lock`, `flock`): E2EKit takes
+a slot before launching and waits for one, so several agents may run `make e2e` side by side without stalling the Mac.
+
+### Environment variables the app honours
+
+`SE_START_PATH` … `SE_E2E_SOCKET` are parsed in `SuperExplorerCore/AppEnvironment.swift` (pure, unit-tested; `AppServices.shared.environment`); use the same names in dev and in tests.
+
+| Variable | Effect |
+|---|---|
+| `SE_START_PATH` | folder the first tab opens (default: the home folder) |
+| `SE_USER_DATA` | overrides the settings folder (default `~/Library/Application Support/Super Explorer`) — isolates settings in tests |
+| `SE_HOME` | what Favorites and `~` mean (default: the real home) — e2e points it at a fixture so no real folder is ever shown |
+| `SE_APPEARANCE` | `light` or `dark` pins the appearance; unset = follow macOS. The e2e client pins it so a dark Mac never turns screenshots dark |
+| `SE_E2E=1` | test mode: the driver starts, the app is an `.accessory` (no Dock icon, no focus stealing), reports itself active, accessibility is switched on, and **no window state is saved or restored** (a test starts from `SE_START_PATH`) |
+| `SE_RESTORE=1` | **only with `SE_E2E=1`**: window restoration and frame autosave stay on (a relaunch test; the app is then a regular one, still never activated). A normal launch always restores |
+| `SE_WATCH_START_DELAY_MS` | **only with `SE_E2E=1`**: a newly watched folder's FSEvents stream starts this many ms late, so a test can make the "blind until live" gap deterministic |
+| `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
+| `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
+
+E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
+holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
+
+## Architecture — extension points (read before writing code)
+
+The app is built so parallel work never edits the same central file. **Add a feature by adding files in your own
+folder `Sources/SuperExplorer/Features/<Name>/`; the app discovers it at launch** (there is no list to edit) and
+the feature contributes to typed **contribution points** on the `AppRegistry`. The shell (window, sidebar, toolbar,
+pane, status bar, menu bar) only *renders* what is registered. Central files (`App/*`, `Shell/*`, `Model/*`,
+`Services/*`, `AppDelegate.swift`, `Package.swift`, the `E2E/` driver, `E2EKit`) belong to the foundation: touch them
+only when your story truly needs a new seam, keep the edit minimal and additive, and say so in your report.
+
+```
+Package.swift                         targets: SuperExplorerCore, SuperExplorer, E2EKit, CoreTests, E2ETests
+Makefile  Resources/{Info.plist,icon.icns}
+Sources/
+  SuperExplorerCore/                  Foundation-only library — NO AppKit/SwiftUI. All logic that can be pure lives here
+    FileEntry  Packages  Kinds        the entry value type; Hap's package-extension list and kind table, ported
+    Formatting  PathUtil  Sorting     formatSize/formatDate/itemCount; path helpers; FinderOrder (Finder-order sort)
+    BrowserState                      tabs → panes → {path, history, selection, viewMode, sort, showHidden}; navigation rules
+    DirectoryLister                   lists one folder (off the main thread); packages are files; hidden flag set, not dropped
+    SettingsStore  AppEnvironment     JSON per namespace; the SE_* variables
+    Favorites  ColorTokens            sidebar favorites spec; Hap's colour tokens, light + dark (for colours macOS lacks only)
+  SuperExplorer/                      the app (executable target; `.defaultIsolation(MainActor.self)`: all code is @MainActor
+    main.swift  AppDelegate.swift       unless marked `nonisolated`)
+    App/                              the extension machinery: Feature, AppRegistry, Contributions, Command, MenuBuilder,
+                                      KeyRouter, CommandDispatcher, ContextMenuBuilder, WindowContext, ObservationLoop
+    Model/                            BrowserModel (@Observable wrapper over BrowserState), PaneEntries (a pane's listing)
+    Services/                         DirectoryStore + DirectoryWatcher (FSEvents), IconProvider, OpenService, AppServices
+    Shell/                            BrowserWindowController, MainSplitViewController, SidebarView, ToolbarController,
+                                      ContentViewController, PaneAreaViewController, PaneViewController, StatusBarView
+    Theme/                            Tokens (Hap colour tokens as dynamic colours — only for what macOS has no colour for), Metrics
+    Features/<Name>/                  ONE FOLDER PER FEATURE (yours): Favorites, ItemCount, ListView, Navigation,
+                                      ShowHidden, ViewSwitch …
+    E2E/                              the in-process test driver (only started under SE_E2E=1)
+  E2EKit/                             client library for tests: launch, drive, wait, screenshot, fixtures, slot locks
+Tests/
+  CoreTests/                          Swift Testing, pure logic (`make test`)
+  E2ETests/                           drives the real bundle through E2EKit (`make e2e`); depends on E2EKit ONLY
+docs/screenshots/                     what the e2e specs save (fixture names only)
+```
+
+Rule of thumb for where code goes: **pure and testable without a window → `SuperExplorerCore`** (with a CoreTests
+suite); **anything that needs AppKit/SwiftUI → your feature folder**.
+
+### A feature
+
+```swift
+// Sources/SuperExplorer/Features/ItemCount/ItemCountFeature.swift
+final class ItemCountFeature: Feature {                       // subclass of `Feature` (an NSObject) = discovered
+    override class func register(in app: AppRegistry) {       // runs once at launch, before the first window
+        app.statusItems.add(StatusItemContribution(id: "status.item-count", order: 10, region: .left) { ctx in
+            AnyView(ItemCountView(context: ctx))              // ctx: WindowContext
+        })
+    }
+}
+```
+
+`FeatureLoader` (`App/Feature.swift`) lists the classes of the app's own executable and keeps the `Feature`
+subclasses, sorted by name, so registration order is deterministic (`state.app.featureClasses` shows them).
+It costs about 1 ms at launch (measured: 44 classes, 6 features) and asks the runtime for the image by the name the runtime
+itself uses (`class_getImageName(Feature.self)`) — not `Bundle.main.executablePath`, which differs when the app is started
+through a symlink (`swift run`, `.build/debug/…`) and then found no feature at all.
+Every contribution has a **unique `id`** (`ContributionList.add` asserts in debug builds and ignores the second one in
+release — two features picking the same id is a bug; prefix ids with your feature: `launcher.bar`, `search.scope`) and an `order` (lower first; ties keep registration order).
+
+### Contribution points (`app.<name>.add(…)`; types in `App/Contributions.swift` and `App/Command.swift`)
+
+| Point | Contribution | Where it shows up |
+|---|---|---|
+| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView } }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap like a volume's). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40; `.bottom` = pinned (disk card 10) |
+| `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state |
+| `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
+| `views` | `ViewContribution { id = PaneState.viewMode ("list","icon","column"), order, label, symbol, factory: (PaneContext) -> NSViewController, hidesPreviewPane, isHidden }` — register with **`app.addView(…)`** | a pane shows the view whose id is its `viewMode`; the toolbar's view switch lists them. A contribution with `factory: nil` is a dimmed *placeholder* (ViewSwitch registers icon/column that way); `addView` lets a real view with the same id replace it |
+| `paneOverrides` | `{ id, order, when: (PaneState) -> Bool, make: (PaneContext) -> NSViewController }` | replaces a pane's view (search results). First match wins |
+| `paneTops` | `{ id, order, make: (PaneContext) -> NSView }` | a strip above the view inside a pane (groups strip) |
+| `entryFilters` | `{ id, order, filter: (PaneState) -> (([FileEntry]) -> [FileEntry])? }` | narrows what list views show (groups hide the folders they hold); `nil` = no filter. Applied in `PaneEntries`, before the sort |
+| `previewRenderers` | `{ id, order, match: (FileEntry) -> Int, make: (FileEntry) -> NSViewController }` | preview pane for a single selection; highest score wins, 0 = no. **Declared, not rendered yet** — the preview-pane story adds the pane that reads it; until then registering one has no visible effect |
+| `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run }` | the native context menu (`ContextMenuBuilder`, delegated at the list). Same `group` = adjacent, groups separated by a divider. Group numbers (Finder-like, short): `open` 1–5 · `new` 10 (background menu only) · `file` 20–24 (Get Info, Rename, Duplicate, Compress, Share…) · `clipboard` 30–34 · `extras` 40–44 · `tags` 60 · `trash` 90 (always last). Put an item in the group it belongs to rather than inventing one |
+| `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ and Return both mean Open; they are not menu lines). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command |
+| `settingsPanes` | `SettingsPaneContribution { id, order, title, symbol, view: () -> AnyView }` | one tab of the Settings window (App menu ▸ Settings…, ⌘,); with none registered the window says there is nothing to set up. A feature with preferences adds its own tab |
+| `overlays` | `{ id, order, make: (WindowContext) -> NSViewController }` | sheets / modals / Quick Look over the window; each manages its own visibility |
+| `testState` | `{ id, order, provide: () -> Any }` | what the feature adds to the driver's `state` answer under `features.<id>` (JSON-compatible values only). Give every feature with visible state one, so its e2e asserts on state, not only on pixels |
+
+**Edit ▸ Cut / Copy / Paste for files are commands too.** Those menu lines are responder-chain actions (`cut:` `copy:`
+`paste:`): a text field that is being edited answers them natively. When a file view has the keyboard, nothing in the
+chain does, and the action reaches the window controller (`Shell/BrowserWindowController+EditCommands.swift`), which runs
+the command `edit.cut` / `edit.copy` / `edit.paste`. So the clipboard feature registers those three ids **without `menu:`
+and without `keys`** (the Edit menu already has the lines and ⌘X ⌘C ⌘V) and they work in the list, the icon grid and the
+columns alike — no view implements `copy:`. A line is dimmed while its command is missing or its `when` says no.
+
+```swift
+app.commands.add(Command(id: "edit.copy", title: "Copy", when: { !$0.selection.isEmpty }, run: { Clipboard.copy($0.selection) }))
+```
+
+The **KeyRouter only routes keys of a browser window that has no sheet** (and never during a modal session or while a
+text field is edited): Return in an alert, a sheet, Settings or an open panel belongs to that window, not to "Open".
+
+`KeyChord("cmd+shift+.")` parses the spec the menus and the driver share (`cmd`/`command`, `shift`, `opt`/`alt`,
+`ctrl`; keys: a character, or `up down left right return enter escape tab space delete`).
+
+Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go.forward` ⌘], `go.enclosing` ⌘↑,
+`file.open` ⌘O (+ ⌘↓, Return, Enter), `go.home` ⇧⌘H, `go.desktop` ⇧⌘D, `go.documents` ⇧⌘O, `go.downloads` ⌥⌘L,
+`go.applications` ⇧⌘A, `view.toggle-hidden` ⇧⌘. (`state.app.commands` lists every registered id).
+
+### The context objects
+
+- `WindowContext` — one window: `model` (BrowserModel), `registry`, `services`, `window`. Contributions that
+  build views/items get it.
+- `PaneContext` — `window` + a `paneID`: what a *view* works for (`pane` is the live `PaneState`).
+- `CommandContext` — `window` + `paneID`: what a *command / context-menu item* runs against: `pane`, `path`
+  (the pane's folder), `selection: [FileEntry]` (the entries the pane shows that are selected, in display order),
+  `model`, `registry`, `services`. `ctx.model.navigate(ctx.paneID, to: url)` works.
+  Get one with `windowContext.commandContext(paneID:)` (default: the active pane).
+
+### Model: tabs → panes
+
+`BrowserModel` (`Model/`, `@Observable`) is a thin wrapper over the pure `BrowserState` (Core; the navigation rules
+and their unit tests live there). One model per window: `tabs[] → panes[] → PaneState { path, history +
+historyIndex, selection [URL], anchor, viewMode, sort, showHidden }`. Actions (all take a `PaneID`):
+`navigate(_, to:, select:, replace:)` (to the current folder adds no history), `goBack / goForward / goUp`
+(**`goUp` leaves the folder you came from selected**), `setSelection(_, _, anchor:)`, `setViewMode`, `setSort`,
+`setShowHidden`, `openTab(at:)`, `activatePane`. Today every window has one tab with one pane; tabs/split are
+modelled (S1+) but have no UI yet. Selection is a list of normalised file URLs (`PathUtil.normalize`), not row indexes.
+
+- **Observe, don't poll.** SwiftUI reads the model directly. AppKit code follows it with `ObservationLoop` (a
+  `withObservationTracking` re-armed on the next main-actor turn): `loop = ObservationLoop { [weak self] in self?.update() }` —
+  the closure runs now and again whenever an `@Observable` property it **read** changes, so read what you need inside it and
+  push it into the AppKit view there. Keep the loop in a property of its owner (capture the owner weakly) and `cancel()` it on teardown.
+- **A pane's entries** are `model.paneEntries(paneID)` (`PaneEntries`): `entries` (filtered by `entryFilters` and
+  `showHidden`, **Finder-sorted** by `pane.sort`), `loadState` (`.loading / .loaded / .message(text, code)`). A list view
+  reads `entries` and pushes the user's selection back with `setSelection` (NSTableView's
+  `selectionIndexesForProposedSelection` does it synchronously, so the model is never a tick behind).
+  **The selection never names a row the pane does not show:** selected paths that vanish from disk are pruned by the next
+  fresh listing, and an entry the pane stops showing (hidden files turned off, an `entryFilters` filter) leaves the selection
+  at once. A selected path the listing does not have *yet* (`navigate(select:)`, Up, a file just created) is kept until a
+  fresh listing decides. `PaneEntries.display(raw, for: pane)` is the same hidden → filters → sort pipeline for a view that
+  lists other folders than the pane's own (parent columns).
+- **Sorting** (`FinderOrder.sorted(_, by: SortSpec, foldersFirst: false)`): `localizedStandardCompare`, so
+  "file2" < "file10", case/diacritics-insensitive, **folders mixed with files** (Finder's default; Hap's too).
+  Packages sort with the files. A size `nil` (a folder) sorts first ascending.
+- **Packages are files (Hap's Q2.1).** A directory with a package extension (`.app`, `.xcodeproj`, `.bundle`… — the list
+  in `Packages.swift`, by extension only) is listed `isDirectory: false, isPackage: true`, opens with NSWorkspace,
+  counts and sorts with the files, is never entered. Use `entry.isDirectoryOnDisk` where the question is "is this a
+  directory on disk?". Hidden = dot-files (flag `isHidden`); the list hides them unless `showHidden`.
+
+### Directory service (`Services/`)
+
+`AppServices.shared.directories` (`DirectoryStore`) hands out one **`DirectoryListing`** per folder (LRU of 40;
+stale-while-revalidate: a revisited folder shows its old entries at once and re-lists in the background).
+After a file operation `directories.refresh(folder)` lists a shown / cached folder again at once (FSEvents would say so
+~150 ms later anyway); `directories.cached(folder)` is the listing if there is one, never a new one.
+**An entry's URL is always `<the folder as the pane names it>/<name>`** (`entry.url.parentFolder == pane.path`): Foundation
+lists a folder reached through a symlink with resolved paths (`/tmp/x` → `/private/tmp/x/…`, a linked `~/Projects`), and
+then a pane's rows, selection and `entry:` identifiers named another path than the pane — `DirectoryLister` puts the
+asked-for folder back, and listings are cached by that path (two panes at `/tmp/x` and `/private/tmp/x` have a listing
+each and share ONE FSEvents stream, which goes by real path).
+A pane subscribes (`listing.subscribe { … }` → cancel on unbind); the **ref-counted FSEvents watcher**
+(`DirectoryWatcher`, per-folder stream, 150 ms latency, file-level events, events filtered to the folder's direct
+children, `WatchRoot`) runs while someone is subscribed, so an external create / rename / delete shows within ~0.5 s
+(measured 0.06 s). Two things bit us — both have tests: FSEvents reports **`realpath`** (`/private/tmp/x`), so the
+watcher must compare real paths (`URL.realPath` = POSIX `realpath`; `resolvingSymlinksInPath()` strips `/private`
+again!), and a brand-new stream is blind until it is live, so a listing re-checks the folder's `stat` mtime once ~0.5 s after
+its first listing and lists again if it moved (`DirectoryVerify`, Core; Hap's `directoryVerify`). The check uses `stat(2)`,
+not `URL.resourceValues` — a `URL` object caches what it read, so the second ask would return the first answer.
+`SE_WATCH_START_DELAY_MS` (e2e only) starts each stream that late so a test can change a folder while it is blind. Never rely on `URL.standardizedFileURL` either — it rewrites `/private/tmp` to `/tmp`; use
+`PathUtil.normalize` / `URL.fileNormalized`.
+Listing runs off the main thread (`@concurrent DirectoryLister.list`).
+**Big folders:** the list is a view-based `NSTableView`, which only creates the rows on screen; a list view that may show
+thousands of entries must stay windowed — never build a view per entry.
+
+### Settings, tokens, metrics
+
+- **Settings:** `SettingsStore` (Core) = one JSON file per namespace, `<SE_USER_DATA>/settings/<ns>.json`:
+  `settings.get(ns, fallback)` / `settings.set(ns, value)` (Codable). `AppServices.shared.settings`. A store that keeps a
+  namespace in memory must re-read it when the file changes under it once there is more than one window (E14.4's job).
+- **Colours: system colours first (native first).** `NSColor.labelColor` / `.secondaryLabelColor` / `.tertiaryLabelColor`,
+  `.controlBackgroundColor`, `.windowBackgroundColor`, `.separatorColor`, `.controlAccentColor`, `.selectedContentBackgroundColor`;
+  in SwiftUI `.primary` / `.secondary` / `.tint` / `.bar` / materials. They follow light/dark, the user's accent colour,
+  Increase Contrast and Reduce Transparency with no code. **Never write a hex or a hand-picked colour where a system colour
+  exists.** A stock `NSTableView` / `NSTableCellView` / `NSTextField` flips its text colour on a selected row by itself — set a
+  semantic colour and leave it. The S0.1 window uses nothing else.
+  `Token` (Core `ColorTokens.swift`, an exhaustive enum of the **62 colours of Hap's `tokens.css`**, each with a light and a
+  dark value, pinned by `ColorTokensTests`; `Token.x.nsColor` / `.color` in the app, `tokens` in the test driver) is kept only
+  for the colours macOS has **no** semantic colour for (a file-kind colour, a drop-target highlight…). Reach for it there,
+  and delete the tokens nobody ended up using.
+- **Sizes / fonts:** system font at standard sizes (`Metrics.bodyFont` = `NSFont.systemFontSize`; SwiftUI text styles
+  `.body`, `.subheadline`…), stock row heights and header, SF Symbols, `NSWorkspace` icons at 16 pt. `Metrics`
+  (`Theme/Metrics.swift`) holds only the layout numbers macOS has no standard for (sidebar width, window size, column widths, status bar
+  height), read off the Main artboard — the artboards give layout, content, hierarchy and copy; **macOS gives the style**.
+- **Icons:** `IconProvider` serves `NSWorkspace` file icons (real Finder folder/app icons), cached per path/extension.
+
+### Window shell
+
+`BrowserWindowController` owns a `BrowserWindow` (an `NSWindow` subclass: unified title bar + toolbar, `.fullSizeContentView`; title and
+`representedURL` follow the active folder) whose content is `MainSplitViewController`: the system **sidebar** split item (SwiftUI
+`List(.sidebar)` in an `NSHostingController`), the **content** item (`ContentViewController`: `PaneAreaViewController` →
+`PaneViewController` per pane (view from `views` / `paneOverrides`, `paneTops` above it) + the `overlays` host) running under the sidebar
+(`automaticallyAdjustsSafeAreaInsets`), and the SwiftUI **status bar** as the content item's bottom accessory.
+`ToolbarController` builds the `NSToolbar` from `toolbarItems`; it is customisable (right-click ▸ Customize Toolbar…) and autosaves its
+configuration (not under e2e).
+The list view is `Features/ListView`: `ListTableView` (an `NSTableView` subclass: first click works in an inactive
+window, `menu(for:)` delegates to the context-menu slot) with `style = .inset`, `EntryRowView` (a stock `NSTableRowView`: the system
+draws the selection highlight; it only carries the URL, and under `SE_E2E` reports itself emphasized because an e2e app is never
+the active one), `NameCellView` / `TextCellView` (a system `NSTextField` in a stock `NSTableCellView`) and the **stock header**.
+Sorting UI (click a header, the indicator) is L1's story, so the headers are plain for now.
+
+- **State restoration + frame autosave, the standard way.** The window is `isRestorable`, has `restorationClass = AppDelegate.self`
+  (`NSWindowRestoration.restoreWindow` rebuilds it at the folder `encodeRestorableState` saved, falling back to `SE_START_PATH` when
+  that folder is gone) and `setFrameAutosaveName`. Folder changes call `invalidateRestorableState()`. Two things were learned the hard way:
+  this macOS only keeps windows across a quit when the app opts in (`main.swift` registers `NSQuitAlwaysKeepsWindows = true` as a
+  *default*, so the user's own System Settings choice still wins), and AppKit restores windows between
+  `applicationWillFinishLaunching` and `applicationDidFinishLaunching`, so **features and the menu bar are loaded in
+  `WillFinishLaunching`** — a restored window is built from the registry like any other. A feature that has state worth restoring adds
+  it to `BrowserWindow.encodeRestorableState` / `restoreWindow` (N2 does so for tabs).
+- **Tabs.** `tabbingMode = .automatic` and one `tabbingIdentifier`: the system's native tab bar and ⌘T / Window ▸ Merge All Windows work
+  as soon as N2 adds the "new tab" command; windows already join a group when the user's "Prefer tabs" setting says so.
+- **Menu bar** (`App/MenuBuilder.swift`): the standard Apple layout. App (About, Settings… ⌘,, Services, Hide / Hide Others / Show All,
+  Quit), File (commands + Close Window), Edit (Undo / Redo / Cut / Copy / Paste / Select All as responder-chain selectors), View
+  (commands + Hide / Show Sidebar ⌃⌘S via `toggleSidebar:` + Enter Full Screen, which AppKit owns and decorates with its Globe-key
+  variants), Go (Finder's shortcuts), Window (`NSApp.windowsMenu`), Help (`NSApp.helpMenu`, so the search field comes free).
+  **Finder's shortcuts wherever Finder has one**; a story adds a `Command` and picks its Finder shortcut, never invents one.
+- **Strings and formats.** All user-visible text goes through `String(localized:)`; sizes, dates and the clock come from
+  `ByteCountFormatter` / `Date.FormatStyle` (Core `Formatting`, the system's region settings), so Date Modified reads "Today at 16:02"
+  and sizes "184 KB" the way Finder does; a folder's size is Finder's `--`. There is no `.xcstrings` catalogue yet — the first
+  localisation story adds one (`Resources/*.lproj` is copied into the bundle by `make app`).
+
+## Rules of the road (every feature)
+
+- **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and
+  derived from what it is, never from its position:
+  `entry:<absolute path>` on a list row (its `selected` flag is the row's selection), `column:<id>` on a header, `sidebar:<path>`
+  on a sidebar row, `toolbar.<item id>` on a toolbar button (the driver derives it from the item), `status.<name>`
+  on status-bar items, `<feature>.<element>` for your own controls (`search.field`, `launcher.slot-1`). SwiftUI:
+  `.accessibilityIdentifier("…")`; AppKit: `view.setAccessibilityIdentifier("…")`. A control without an identifier cannot be
+  tested — and neither can it be driven by VoiceOver users, so also give icon-only buttons an accessibility label.
+- **Everything the user can do is a `Command`** (so it gets a menu line, a shortcut, a test handle and, later, a
+  palette entry). Do not wire an `NSButton` action straight to model code.
+- **Keep logic pure.** Decide in Core (`Sorting`, `BrowserState`, `Formatting`…), test it in CoreTests, let the view just
+  show the result. A bug found in the UI gets a Core test first when the logic can be separated.
+- **Expected failures are states, not crashes.** An unreadable or vanished folder is `PaneEntries.loadState = .message(…)`
+  (plain words), never a `try!`.
+- **Never block the main thread** with file system work; use `@concurrent` / the directory service.
+- **Swift 6 strict concurrency stays clean** — no blanket `@unchecked Sendable`, no `nonisolated(unsafe)` unless the
+  reason is in a comment (FSEvents' C callback and its box are the only ones).
+- **Never use `file://` strings built by hand**; use `URL(fileURLWithPath:)` and `PathUtil.normalize`.
+
+## Test driver and E2EKit (how a story proves itself)
+
+E2E drives the **real `.app` bundle**. `make e2e` builds `dist/Super Explorer.app`; `E2EKit` spawns its binary with the
+`SE_*` environment (a fixture as start folder, a fixture home, a fresh user-data folder, appearance pinned) and talks to
+it over a Unix socket. The app side is `Sources/SuperExplorer/E2E/` (compiled into the app, **inert unless
+`SE_E2E=1`**). Everything happens **inside the app process**, so it needs **no Accessibility and no Screen Recording
+permission** and cannot touch any other app:
+
+| Driver command | Parameters | Does |
+|---|---|---|
+| `state` | – | windows → tabs → panes (path, history, selection, `visibleNames`, `loadState`, sort, flags); per window the title, frame, appearance, toolbar items with their enabled state, `sidebarCollapsed`, `isRestorable`, `tabbingIdentifier`, `frameAutosaveName`, `toolbarCustomizable`; `features.<id>` from `testState`; and `app` (pid, feature classes, command ids, `opened` = what `NSWorkspace` was asked to open, watched folders, cached listings, userData, home, `mainMenu` = the menu bar as titles + shortcuts, `otherWindows` = visible non-browser windows such as Settings) |
+| `elements` | `window?`, `verbose?` | the window's accessibility tree, flattened: `{ role, identifier, label, value, frame (window coords, top-left origin), enabled, selected, depth }`. Table rows and column headers are synthesised (`entry:`/`column:`) because AppKit's row proxies are opaque |
+| `click` | `identifier` \| `label`[+`role`] \| `x`,`y`; `count`, `modifiers` (`shift`,`cmd`,`opt`,`ctrl`), `button`, `index`, `timeout` (ms, default 3000), `window?` | a **real mouse event** at the element's centre through the app's event queue. Waits up to `timeout` for the element to exist (like Playwright) |
+| `key` | `key` (`"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`), `window?` | a real key event: menu key equivalents first, then the KeyRouter, then the first responder. Answers `{via: menu|router|responder}` |
+| `type` | `text` | one key event per character into the first responder |
+| `menu` | `path` (`["Go","Enclosing Folder"]`), `perform` (default true) | finds the **real menu bar item**, validates it, performs it; answers `{found, enabled, checked, performed, title, key}` |
+| `command` | `id` | runs a registered command (skipped if its `when` is false); `{performed}` |
+| `screenshot` | `path`, `method` (`compositor` default \| `in-process`), `scale` (in-process only) | the whole window — title bar, toolbar, sidebar, list, status bar — as a PNG. `compositor` = `screencapture -l <window>`: the real picture, **with Liquid Glass**; `in-process` = AppKit renders a bitmap, flat. The answer's `method` says which one you got (the driver falls back to in-process if the capture fails) |
+| `tokens` | – | every Hap colour token as `{light, dark, current}` under the window's appearance (the window's `appearance` name is also in `state`) |
+| `quit` | – | terminates the app |
+
+E2E-mode quirks you will otherwise lose hours to (all handled by the driver — do not "fix" them in app code):
+the app is an `.accessory` and reports itself active (an inactive app ignores row clicks); a context-menu popup is
+**modal** and blocks the main thread, so drive `contextMenuItems` through their commands or unit-test the menu
+builder; two clicks on the same spot inside `NSEvent.doubleClickInterval` are a double-click to an NSTableView whatever
+their `clickCount` says, so the driver waits that interval between separate clicks on one spot and before any double-click;
+a plain click on a row inside a multi-selection collapses the selection only after that interval (the driver waits it out);
+shifted letters need an upper-case `charactersIgnoringModifiers` (else ⇧⌘H is ⌘H = Hide); the SwiftUI accessibility tree
+only exists after `AXEnhancedUserInterface` is set (the app does it under `SE_E2E`); a menu item with no target (Hide Sidebar, Select All) is validated by the driver against the focused window's responder chain, because an e2e app has no key window; a process that dies takes its app with it
+(`SE_E2E_PARENT_PID`; the kernel tells the app, so it also goes while its main thread is busy).
+
+**The driver is private.** It starts only under `SE_E2E=1` (pinned by `E2EGateTests`), listens on a socket of mode `0600`
+inside a `0700` folder E2EKit makes per run (`/private/tmp/se-e2e-run-<id>/`), refuses a folder anyone else can enter,
+never unlinks anything that is not a socket, and drops a connection from another user (`getpeereid`). No command of the
+driver or of E2EKit goes through a shell (`Process` with an argument array only).
+
+### Writing an e2e test (Swift Testing, `Tests/E2ETests/<StoryId>*.swift`, depends on `E2EKit` only)
+
+```swift
+import E2EKit
+import Testing
+
+@Suite("S0.1 · Open Super Explorer and browse your folders")
+struct WalkingSkeletonTests {
+    @Test func upSelectsTheFolderYouCameFrom() async throws {
+        let fx = try Fixture.make(["Alpha/inner.txt": "x", "Beta": .folder, "notes.md": "# n"])   // /private/tmp/se-fixture-<id>
+        defer { fx.delete() }                                                                    // always clean up your fixture
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in                          // launches, always quits
+            let alpha = "entry:\(fx.path)/Alpha"
+            try await app.doubleClick(identifier: alpha)                                         // real mouse events
+            try await app.waitUntil("Alpha is open") { $0.pane.path == fx.path("Alpha") }
+            try await app.key("cmd+up")
+            try await app.waitUntil("Alpha is selected") { $0.pane.selectedNames == ["Alpha"] }
+            let els = try await app.elements()
+            #expect(els.text(identifier: "status.item-count") == "3 items")
+            try await app.screenshot("S0.1-walking-skeleton")                                     // docs/screenshots/<name>.png
+        }
+    }
+}
+```
+
+`SuperExplorerApp` (an actor): `withApp` / `launch(startPath:home:userData:appearance:env:)`, `state()`, `elements()`,
+`element(identifier:)`, `tokens()`, `click / doubleClick / rightClick`, `key`, `type`, `menu`, `command`, `screenshot`,
+`waitUntil(timeout:_:_:)` (polls `state`, the timeout message carries the last pane), `waitForElement`, `waitForText`,
+`quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
+it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
+answer within 60 s (its main thread is stuck — usually a modal menu or alert the test opened) fails with that reason
+instead of hanging the suite. Helpers on the `[UIElement]` list:
+`with(identifier:)`, `text(identifier:)`, `subtree(of:)`, `cells(ofRow:)`, `identifiers(withPrefix:)`.
+`Fixture.make([relative path: .folder / "text" / .data / .sized(bytes)])`, `Fixture.makeHome()`; `fx.path("Beta/b.md")`;
+`fx.write / mkdir / remove / rename` act on the disk while the app runs (live-update tests); `fx.delete()` removes the fixture —
+call it in a `defer`. The app's own home / user-data folders, socket and log are removed by `quit()`; anything stale (> 30 min) under
+the `se-*` names is swept at the next launch.
+- **Test through the UI, assert on state and pixels.** Drive with clicks and keys, wait with `waitUntil` (never
+  `sleep`), assert on `state` (`pane.path`, `selectedNames`, `visibleNames`) and on elements (`cells(ofRow:)`). **No
+  fixed sleeps** — poll.
+- **Screenshots show fixtures only** (names like `se-fixture-1a2b3c4d`, `Alpha`, `invoice-2026-11.pdf`), never the
+  developer's real folders; the e2e helper pins `SE_HOME` to a fixture for exactly that reason.
+- **Prove a new test bites:** break the feature on purpose, watch the test fail, restore. S0.1's mutations (hidden
+  filter, Up selection, FSEvents, packages, sorting, sidebar, appearance) are the pattern.
+- An app that a test leaves behind is a bug in the test: use `withApp`, or call `app.quit()` in a `defer`-like path.
+  **Kill only a PID you started** — never `pkill`/`killall`.
+- Machine-wide limit: **2 concurrent e2e apps** (slot locks). Don't launch more by hand from a script.
 
 ## Parallel-work rules (STRICT — many agents work at once in git worktrees)
 
@@ -67,9 +484,10 @@ The S0.1 story fills this table in; keep it current.
 ## Definition of done (every story)
 
 - [ ] Every acceptance criterion in `docs/plan/slices.md` works in the running app.
-- [ ] `make build`, `make test`, `make app` pass.
+- [ ] `make build`, `make test`, `make app` and `make e2e` pass (say the counts in your report).
 - [ ] An e2e test `Tests/E2ETests/<StoryId>*.swift` exercises the main AC through the running app and passes.
 - [ ] The e2e saves a screenshot `docs/screenshots/<story-id>-<slug>.png` showing the feature (fixture folders
       only — never the developer's own folder names).
-- [ ] UI matches the design artboard named in the story (layout, colours, spacing, copy), light and dark.
+- [ ] UI matches the design artboard named in the story for **layout, content, hierarchy and copy**, and looks like Finder on this macOS for
+      everything else (stock controls, system colours, SF Symbols) — light and dark.
 - [ ] Keyboard accessible; VoiceOver labels on icon-only buttons.
