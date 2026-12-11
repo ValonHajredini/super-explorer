@@ -679,7 +679,8 @@ struct GalleryViewTests {
             "02-anim.gif": .data(galleryImage(.gif, width: 400, height: 300, frames: 3)),
             "03-enormous.png": .data(galleryEnormousPNG(side: 20000)),
             "04-Empty": .folder,
-            "05-camera.dng": .data(galleryDNG(width: 600, height: 400)),
+            // small enough to fit the room the preview has UNDER the launcher bar (LB1): 600 × 400 needed 400 pt of it, and the bar takes ~18 pt
+            "05-camera.dng": .data(galleryDNG(width: 480, height: 320)),
             ".secret.png": .data(makePNG(width: 300, height: 200)),
         ])
         defer { fx.delete() }
@@ -761,7 +762,7 @@ struct GalleryViewTests {
             try await app.key("right")
             try await app.waitForGallery("the RAW photo is on show as a picture") { $0.previewPath == fx.path("05-camera.dng") && $0.previewContent == "picture" }
             #expect(abs(try await app.gallery().previewAspect - 1.5) < 0.02)
-            #expect(try await app.gallery().previewSize == CGSize(width: 600, height: 400), "a 600 × 400 RAW is drawn at its own size, not blown up")
+            #expect(try await app.gallery().previewSize == CGSize(width: 480, height: 320), "a 480 × 320 RAW is drawn at its own size, not blown up")
         }
     }
 

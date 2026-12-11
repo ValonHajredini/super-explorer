@@ -135,6 +135,11 @@ final class E2EDriver {
             return window
         }
         guard let window = try controller(p).window else { throw DriverError("window has no NSWindow") }
+        // `"sheet": true` means the sheet that window shows (LB1's setup sheet): its own tree, its own clicks and keys
+        if (p["sheet"] as? Bool) == true {
+            guard let sheet = window.attachedSheet else { throw DriverError("that window shows no sheet") }
+            return sheet
+        }
         return window
     }
 

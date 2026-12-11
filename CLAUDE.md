@@ -1134,6 +1134,60 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   `sidebarSpring`, `surface` (what the active pane's view shows: the highlighted row / tile, the blink, the frame), `pathControl`.
 - **Not in the app yet:** ⌘Z for a drag (U1); the transfer card (TR1) — until then a big drop blocks only its own background task, not the UI.
 
+### The "Open here" launcher bar (LB1: `Features/Launcher`, rules in `SuperExplorerCore/Launcher*.swift`)
+
+A bar of app buttons above every file list ("Open here  [Terminal ⌥1] [Xcode ⌥2] … [+ Add app]  Set on **Projects** · used by all subfolders"): a
+`paneTops` contribution (`launcher.bar`, order 10 — the first user of that point; it hides itself while `pane.isSearching`, the scope bar takes
+its place). Each chip is a stock `.accessoryBarAction` button with the app's real icon (`AppServices.shared.icons.pathIcon`) and opens the
+**target** — the one selected real folder (a package is a file), else the pane's folder — with `NSWorkspace.open([folder], withApplicationAt:)`.
+⌥1…⌥9 are commands `launcher.open1…9` (File menu lines, titles "Open Here in <App>", hidden while there is no Nth app, standing back while a
+text field or a sheet has the keyboard); `launcher.setup` (File ▸ "Set Apps for This Folder…", right-click ▸ "Set Apps…" in `extras` group 40,
+order 44: one selected folder — the background menu stays Finder's short one, F1 pins it) and `launcher.add-app` (the bar's "+ Add app": the sheet, with the app picker already up).
+
+- **Sets** (settings namespace `launcher` → `<userData>/settings/launcher.json`, `LauncherSettings { sets: [folder path: LauncherSet { items, inherit }] }`,
+  lossy decode, keys normalised): an item is an app (`appPath` + `bundleID`, so a moved app is found again) or a custom command, each with a "show when"
+  (`.always` | `.has([globs])`). Resolution (`LauncherRules.resolve`, Core): the **nearest saved set wins** — a folder's own set whatever its `inherit` flag,
+  an ancestor's only when `inherit` is on; with none, the default set, which lives on the home key, is **derived** (Terminal + whichever of Xcode, Visual
+  Studio Code, Fork, Tower `urlForApplication(withBundleIdentifier:)` finds — never a hard-coded path) and never saved. The set resolves for the PANE's
+  folder; "show when" is evaluated against the TARGET's names (Xcode only where there is a `*.xcodeproj` / `*.xcworkspace` / `Package.swift`; the folder
+  is read off the main thread by `LauncherNames`, which hands back only WHICH patterns matched — `LauncherGlob.matched`, one pass; the names never reach the main actor, so a 100,000-file folder costs milliseconds and L1's main-thread budgets hold; re-read when the pane's entries change); ⌥N counts the SHOWN items whose app is installed.
+- **The sheet** (`LauncherSetupSheet`, a standard `presentAsSheet`; identifiers `launcher.*`): "Apps for “<folder>”", the origin line, radios "Same as
+  <inherited folder> (…)" / "Custom apps for this folder", "Reset to Inherited", a table (App · Show when · Keys: ⌥N), Add App…,
+  Add Command… (an inline row: name + one-line command), Remove, "Use in all subfolders of …", Cancel (Esc) / Save (Return). Reorder by dragging a row,
+  ⌥↑ / ⌥↓, the row's context menu or VoiceOver actions; Delete removes. Editing while "Same as" is on flips to Custom (on a copy). Save refuses a blank
+  pattern or a bad command and says why (`launcher.sheet.problem`). `LauncherDraft` (Core) is the pure editing model.
+- **Custom commands never put the folder into shell text.** The folder is the working directory: a 0700 `.command` script
+  (`<per-user temp>/se-launcher-<uid>/<uuid>/` — `confstr(_CS_DARWIN_USER_TEMP_DIR)`, never `$TMPDIR`; the root is used only when `lstat` says it is a
+  real 0700 directory of ours; the run folder by `mkdir`, each file by `open(O_CREAT|O_EXCL|O_NOFOLLOW)` with its mode from the first byte, so nothing can be
+  planted or swapped before Terminal reads it) `cd`s to a folder read as DATA from a 0600 sidecar file (`IFS= read -r -d ''`), runs the user's own one-line
+  command text (in `zsh -il`: the user's zsh startup files run; a bash / fish user gets zsh for the command, then their own shell) and `exec`s the login
+  shell; it deletes itself, and leftovers older than a day are swept at launch. Terminal opens it with `NSWorkspace.open([script], withApplicationAt:)` —
+  no Apple Events (no Automation prompt), no shell between the app and Terminal.
+  `LauncherCommand` (Core) builds it; its unit test runs it in a real `/bin/zsh` against hostile folder names. Nothing is ever built with `sh -c "… \(path)"`.
+- **Follows moves**: a rename / move of a folder that holds a set (or an ancestor of one) moves the keys (`LauncherFollow.rebase`). **U1 is not on main**,
+  so `LauncherStore` watches `FileJournal.didRecord` for `.move` / `.rename` itself; when `FollowMoves.register` exists, replace that one subscription by
+  `FollowMoves.shared.register("launcher")` calling `LauncherFollow.rebased` (rebasing is idempotent, nothing else changes).
+- **P1 seam (the preview pane's "Apps for this folder" card)**: `Launcher.describe(folder:) -> LauncherStore.Description` (`folder`, `source` = the folder the set
+  lives on, `isDefault`, `isInherited`, `apps` = `[Item { title, appPath, isCommand }]`, `originText`, `originName`) and the command `launcher.setup` (opens the
+  sheet for the active pane's folder; `LauncherSetupSheet.present(folder:in:)` for another folder). P1 owns the card's text and layout.
+- **Test state** `features.launcher`: `sets` (per folder: `inherit`, `items`), `bar` (`hidden target setFolder isDefault origin items[{id title shortcut isCommand}]`),
+  `launches` (every open the e2e seam recorded: `folder` + `app`, or `command` + `script`), `defaults`, `e2eDrag`. Identifiers: `launcher.bar`, `launcher.chip:<itemID>`
+  (label "Open here in <name>"), `launcher.add`, `launcher.origin`; in the sheet `launcher.table`, `launcher.row:<id>`, `launcher.name:<id>`, `launcher.command:<id>`,
+  `launcher.when:<id>`, `launcher.pattern:<id>`, `launcher.source.same|custom`, `launcher.reset`, `launcher.add-app`, `launcher.add-command`, `launcher.remove`,
+  `launcher.inherit`, `launcher.sheet.title|origin|problem`, `launcher.cancel`, `launcher.save`.
+- **e2e seams (all inert without `SE_E2E=1`)**: nothing is ever launched — a launch is recorded in `features.launcher.launches` (a command also records the script text);
+  the "Add app" panel answers from `<userData>/e2e-launcher-pick.json` (`{"path": "/System/Applications/Notes.app"}`, consumed on use; absent = cancelled); a native
+  drag session cannot be finished by a test, so command `launcher.e2e-drag` reads `<userData>/e2e-launcher-drag.json` (`{"row": 0, "slot": 3}`) and runs the table's
+  pasteboard writer + `drop(id:toSlot:)` (outcome in `features.launcher.e2eDrag`). **A sheet is its own window**: the driver's `click` / `key` / `type` /
+  `elements` / `screenshot` take `"sheet": true` (E2EKit: `sheetElements`, `sheetClick`, `sheetKey`, `sheetType`, `waitForSheetElement`, `waitForNoSheet`,
+  `sheetScreenshot` in `SuperExplorerApp+Sheet.swift`) to act on the sheet attached to the window; the menu answer has `hidden` (a `menuHidden` line with nothing to offer).
+  A bare ⌥ chord (⌥1) goes to the menu bar first in `key`, like a real keystroke. Tests use system apps that exist on every Mac (Calculator, TextEdit, Notes).
+- **Gotchas**: an `NSControl` answers VoiceOver and the driver through its CELL — set identifier and label on both (`launcherIdentifier` / `launcherLabel` in
+  `LauncherBarView.swift`); the bar pins its row to its own `safeAreaLayoutGuide` (it sits under the glass toolbar and beside the floating sidebar, no manual
+  insets); a Sendable notification closure cannot read a MainActor value — observe `FileJournal.didRecord` and read `journal.entries` inside `MainActor.assumeIsolated`.
+- **Not done here (hand checks)**: the real "Add app" `NSOpenPanel`, a real app launch / a real Terminal running a command, and a mouse-driven row drag in the sheet
+  (the e2e covers the table's drop logic through the seam above).
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and

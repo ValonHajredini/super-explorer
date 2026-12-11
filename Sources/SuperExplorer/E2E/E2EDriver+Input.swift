@@ -125,7 +125,8 @@ extension E2EDriver {
         guard let spec = p["key"] as? String else { throw DriverError("key needs 'key'") }
         guard let chord = KeyChord(spec) else { throw DriverError("cannot parse key '\(spec)'") }
         let window = try window(p)
-        if p["windowNumber"] == nil, let controller = window.windowController as? BrowserWindowController {
+        // a sheet (`"sheet": true`) is keyed for the browser window it belongs to
+        if p["windowNumber"] == nil, let controller = (window.sheetParent ?? window).windowController as? BrowserWindowController {
             AppServices.shared.windows.markFocused(controller)
         }
         let via = try sendKey(chord, window: window)
@@ -166,7 +167,13 @@ extension E2EDriver {
                 isARepeat: false, keyCode: Self.keyCode(for: chord.key))
         else { throw DriverError("cannot build a key event for '\(chord.key)'") }
 
-        if flags.contains(.command) || flags.contains(.control), let item = Self.menuItem(matching: down), let menu = item.menu {
+        // ⌥ alone counts too (the launcher's ⌥1…⌥9 are menu key equivalents) — but only when no text field has the keyboard. That is
+        // what AppKit does (measured): a key with ⌥ and neither ⌘ nor ⌃ goes to the first responder FIRST and reaches the menu bar only
+        // when nothing in the responder chain takes it, so a text field types it (⌥5 is "[" on a German keyboard) and no menu line —
+        // enabled or not — ever sees it.
+        let optionOnly = flags.contains(.option) && !flags.contains(.command) && !flags.contains(.control)
+        let menuFirst = flags.contains(.command) || flags.contains(.control) || (optionOnly && !(window.firstResponder is NSText))
+        if menuFirst, let item = Self.menuItem(matching: down), let menu = item.menu {
             menu.update()
             if item.isEnabled || Self.responderValidates(item, window: window) {
                 Self.perform(item, in: window)
@@ -257,7 +264,7 @@ extension E2EDriver {
         }
         return [
             "found": true, "enabled": enabled, "performed": performed, "title": item.title,
-            "key": item.keyEquivalent, "checked": item.state == .on,
+            "key": item.keyEquivalent, "checked": item.state == .on, "hidden": item.isHidden,
         ]
     }
 
