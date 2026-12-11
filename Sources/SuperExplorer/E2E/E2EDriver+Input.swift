@@ -176,6 +176,10 @@ extension E2EDriver {
         // enabled or not — ever sees it.
         let optionOnly = flags.contains(.option) && !flags.contains(.command) && !flags.contains(.control)
         let menuFirst = flags.contains(.command) || flags.contains(.control) || (optionOnly && !(window.firstResponder is NSText))
+        // the real app's order (`SuperExplorerApplication.sendEvent`): the key router sees a key down BEFORE AppKit offers it to the menu
+        // bar — a chord a command lists in `extraKeys` (⌃Tab, ⇧⌘W, the ⌘R that Show Original and Show in Enclosing Folder share) is the
+        // router's, whatever menu line also carries it
+        if NSApp.modalWindow == nil, KeyRouter.handle(down, window: window) { return "router" }
         if menuFirst, let item = Self.menuItem(matching: down), let menu = item.menu {
             menu.update()
             if item.isEnabled || Self.responderValidates(item, window: window) {
@@ -183,7 +187,6 @@ extension E2EDriver {
             }
             return "menu"
         }
-        if KeyRouter.handle(down, window: window) { return "router" }
         window.sendEvent(down)
         window.sendEvent(up)
         return "responder"

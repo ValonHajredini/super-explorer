@@ -125,6 +125,10 @@ struct Q1_QuickLookTests {
                 try await app.waitUntil("a context menu was built") { ($0.feature("contextmenu")["popups"].int ?? 0) > before }
                 return try await app.state().feature("contextmenu")["lastOutline"].strings
             }
+            // a plain click first: in a window that has had no click yet (an e2e window is never key) a ⌘-click replaces the selection
+            // instead of adding to it — measured, with or without a right-click before it
+            try await app.click(identifier: Self.row(fx, "b.txt"))
+            try await app.waitUntil("b.txt is selected") { $0.pane.selectedNames == ["b.txt"] }
             var menu = try await rightClick("b.txt")
             #expect(try await app.state().pane.selectedNames == ["b.txt"])
             #expect(menu.contains("Quick Look “b.txt”"), "\(menu)")

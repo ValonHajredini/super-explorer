@@ -385,7 +385,7 @@ failures as `NSAlert` sheets (`FileOpAlerts`: "You can’t paste “Alpha” her
   right-click menu holds for the active pane — the real one is modal), `trashSounds`, `dimmed` (rows drawn faded), `cut`, `pasteboard`.
 - Context-menu groups used: `new` 10 (background only: New Folder / Text File / Markdown File), `file` 20 (Rename 2, Duplicate 4 — Finder's order, gaps for Get Info 1 / Compress 3),
   `clipboard` 30 (Copy, Cut, Paste Item), `trash` 6 (`ContextMenuGroup.trash`: Move to Trash sits in Finder's top block — C1). File menu groups: 5 new items, 10 open, 20 rename /
-  duplicate, 40 trash. `features.fileops.contextMenu` lists only this feature's own lines (`ContextMenuBuilder.build(for:idPrefixes:)`); the whole menu is `features.contextmenu`.
+  duplicate, 40 trash. `features.fileops.contextMenu` is the WHOLE right-click menu for the active pane's selection, built on each poll as a right-click builds it (`ContextMenuBuilder.build(for:)`, no popup counted; `outline` format) — other stories read their lines there; `features.contextmenu` is what the last real right-click built.
 
 ### The list view (L1: `Features/ListView/`, Core `ListColumns` / `ListViewSettings` / `RowSelection` / `NameFolding+TypeSelect` / `FastOrder` / `EntryPipeline` / `BulkListing`)
 
@@ -511,7 +511,8 @@ Finder's menu, built natively (`NSMenu`) from `contextMenuItems`. Files: `App/Co
   `isDirectory || isPackage`), and **Open resolves them** (`LinkOpening`, Core `FileLinks` / `OpenPlan`): a folder link enters the folder, a file link opens the original,
   a broken one says "The alias “x” can’t be opened because the original item can’t be found." Show Original (⌘R) goes to the original's folder and selects it;
   its right-click line sits where Finder has it, after Make Alias and before Quick Look (`file` block). ⌘R is shared with S1's `search.reveal` (Show in Enclosing
-  Folder, enabled only in search results), as in Finder: that line comes first in the File menu, so in results ⌘R reveals, elsewhere it shows the original. A chain of links is followed up to 16 steps and a loop
+  Folder, enabled only in search results), as in Finder. AppKit would stop at the first ⌘R line of the menu even while it is dimmed, so **both list ⌘R in
+  `extraKeys`**: the key router runs the first ENABLED one in `order` (reveal 50, in results; Show Original 83 elsewhere). Two commands that share a chord do the same. A chain of links is followed up to 16 steps and a loop
   (symbolic links or aliases pointing at each other) is reported as broken, never followed for ever (`FileLinksTests`).
   `Opening.open` (`NavigationFeature`) delegates to it, so ⌘O, ⌘↓ and a double-click all resolve.
   **Every lister must fill `isAlias`, and say "Alias" as the kind of a link — both paths.** `DirectoryLister.entry` (URL resource values) does: `.isAliasFileKey`,
@@ -537,15 +538,17 @@ Finder's menu, built natively (`NSMenu`) from `contextMenuItems`. Files: `App/Co
   for another app's menu; the user's own Automator / Shortcuts quick actions do reach this menu, as services. The **Cut** line of the clipboard block is F1's (Hap had
   it; Finder has none — ⌘X / Edit ▸ Cut stay either way).
   What AppKit appends is not in `NSMenu.items` — only the picture shows it.
+- **A view's own test state** that reports "the menu my right-click built" reads `ContextMenuBuilder.lastPopup` after calling `menu(for:)` — under e2e that call
+  answers nil (the menu is kept, not shown); the column view does.
 - **Test seams** (`features.contextmenu`, `features.openwith`): `lastOutline` / `last` (the menu the last right-click built: titles, `-` for a divider, `⌥ ` for an
   alternate; as data with ids, enabled, checked, submenus), `popups` (a counter to wait on), `servicesRequestor`, `servicesProbe` (command `contextmenu.services.probe`),
   `opened` (what `NSWorkspace.open(_:withApplicationAt:)` would have been asked), `picker` (the Other… panel; `openwith.picker.cancel`).
   **The real popup** (`contextmenu.popup-probe`, e2e only, `Features/ContextMenu/PopupProbe.swift`): shows the real menu for the selection for one second, notes
   what it holds (`popupProbe`) and closes it — the one test where AppKit really tracks the menu and asks the window for the files. With `SE_POPUP_CAPTURE=<png>`
   it takes a picture of the open menu (`screencapture -l` of the MENU's window number, found by pid and window level; only that window is in it), with
-  `SE_POPUP_SUBMENU="Open With"` of that submenu. `docs/screenshots/C1-context-menu-popup.png` is that picture: the lines, their order and what AppKit appended
-  are right, but **not the look** — taken alone, the menu window has nothing behind its glass and comes out flat grey. The menu's real material, and whether the
-  system shows item symbols, are checked by hand.
+  `SE_POPUP_SUBMENU="Open With"` of that submenu. `docs/screenshots/C1-context-menu-popup.png` is that picture (the menu over the window, as drawn): look at it after
+  touching the menu. On a locked screen the capture still works but the menu's material comes out flat grey — retake it unlocked.
+  Still checked by hand: the menu on a real right-click in an active window, and what the system adds there on another Mac (its own services).
 
 ### Quick Look (Q1)
 

@@ -87,11 +87,11 @@ final class FileOpsFeature: Feature {
                 ]
                 state["alert"] = FileOpAlerts.shared.testState ?? NSNull()
                 state["rename"] = InlineRename.testState ?? NSNull()
-                // what this feature's lines of the right-click menu are for the active pane right now (the real menu is modal under test; the
-                // whole menu — Open With, Share… — is `features.contextmenu`, C1)
+                // the whole right-click menu for the active pane's selection right now (the real menu is modal under test): built as a
+                // right-click builds it (C1's `ContextMenuBuilder.build` — no popup is counted), titles top to bottom, "-" a divider, "⌥ …"
+                // an alternate. Other stories read their lines here (LB1 Set Apps…, S1 Show in Enclosing Folder)
                 let ctx = AppServices.shared.windows.focused?.context.commandContext()
-                state["contextMenu"] =
-                    ctx.flatMap { ContextMenuBuilder.build(for: $0, idPrefixes: ["fileops.", "clipboard."]) }.map(ContextMenuBuilder.outline) ?? []
+                state["contextMenu"] = ctx.flatMap { ContextMenuBuilder.build(for: $0) }.map(ContextMenuBuilder.outline) ?? []
                 return state
             })
     }
