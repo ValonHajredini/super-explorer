@@ -37,6 +37,11 @@ public struct AppEnvironment: Sendable, Equatable {
     /// (a test's fixture under `/private/tmp` is not indexed, and the real index would show the developer's files). nil otherwise.
     public var spotlightRoot: URL?
 
+    /// `SE_LAUNCHER_DEFAULTS` — **only with `SE_E2E=1`**: the launcher's default set is these candidate ids
+    /// (`LauncherDefaults.candidates`, comma-separated, e.g. `terminal`) instead of every ranked app installed on this Mac, so a
+    /// screenshot never shows the developer's own apps. `installed` (or unset) = the real detection. E2EKit sets `terminal`.
+    public var launcherDefaultIDs: [String]?
+
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
         e2eSocketPath: String? = nil, watchStartDelayMilliseconds: Int = 0,
@@ -80,5 +85,10 @@ public struct AppEnvironment: Sendable, Equatable {
         }
         self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.spotlightRoot = env["SE_E2E"] == "1" ? nonEmpty("SE_SPOTLIGHT_ROOT").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
+        if env["SE_E2E"] == "1", let raw = nonEmpty("SE_LAUNCHER_DEFAULTS"), raw != "installed" {
+            self.launcherDefaultIDs = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        } else {
+            self.launcherDefaultIDs = nil
+        }
     }
 }

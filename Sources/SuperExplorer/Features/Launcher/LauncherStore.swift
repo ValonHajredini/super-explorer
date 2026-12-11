@@ -67,7 +67,11 @@ final class LauncherStore {
 
     private func refreshDefaults() {
         let apps = LauncherApps.shared
-        let items = LauncherDefaults.items { candidate in apps.installedPath(for: candidate) }
+        let only = AppServices.shared.environment.launcherDefaultIDs  // e2e: a fixed set, never this Mac's own apps
+        let items = LauncherDefaults.items { candidate in
+            if let only, !only.contains(candidate.id) { return nil }
+            return apps.installedPath(for: candidate)
+        }
         if items != defaultItems { defaultItems = items }
     }
 
