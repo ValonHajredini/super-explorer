@@ -125,7 +125,8 @@ extension E2EDriver {
         guard let spec = p["key"] as? String else { throw DriverError("key needs 'key'") }
         guard let chord = KeyChord(spec) else { throw DriverError("cannot parse key '\(spec)'") }
         let window = try window(p)
-        if p["windowNumber"] == nil, let controller = window.windowController as? BrowserWindowController {
+        // a sheet (`"sheet": true`) is keyed for the browser window it belongs to
+        if p["windowNumber"] == nil, let controller = (window.sheetParent ?? window).windowController as? BrowserWindowController {
             AppServices.shared.windows.markFocused(controller)
         }
         let via = try sendKey(chord, window: window)
@@ -166,7 +167,8 @@ extension E2EDriver {
                 isARepeat: false, keyCode: Self.keyCode(for: chord.key))
         else { throw DriverError("cannot build a key event for '\(chord.key)'") }
 
-        if flags.contains(.command) || flags.contains(.control), let item = Self.menuItem(matching: down), let menu = item.menu {
+        // (⌥ alone counts too: the launcher's ⌥1…⌥9 are menu key equivalents — a real keystroke reaches the menu bar first)
+        if flags.contains(.command) || flags.contains(.control) || flags.contains(.option), let item = Self.menuItem(matching: down), let menu = item.menu {
             menu.update()
             if item.isEnabled || Self.responderValidates(item, window: window) {
                 Self.perform(item, in: window)
@@ -257,7 +259,7 @@ extension E2EDriver {
         }
         return [
             "found": true, "enabled": enabled, "performed": performed, "title": item.title,
-            "key": item.keyEquivalent, "checked": item.state == .on,
+            "key": item.keyEquivalent, "checked": item.state == .on, "hidden": item.isHidden,
         ]
     }
 

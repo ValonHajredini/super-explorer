@@ -190,6 +190,8 @@ public struct MenuResult: Sendable {
     public let performed: Bool
     public let title: String
     public let checked: Bool
+    /// The menu line is hidden (`NSMenuItem.isHidden`): a command with `menuHidden` that has nothing to offer right now.
+    public let hidden: Bool
 }
 
 extension Collection where Element == UIElement {

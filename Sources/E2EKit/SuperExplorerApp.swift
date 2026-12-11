@@ -292,7 +292,8 @@ public actor SuperExplorerApp {
         let r = try await client.request("menu", params)
         return MenuResult(
             found: r["found"].bool ?? false, enabled: r["enabled"].bool ?? false, performed: r["performed"].bool ?? false,
-            title: r["title"].string ?? "", checked: r["checked"].bool ?? false)
+            title: r["title"].string ?? "", checked: r["checked"].bool ?? false,
+            hidden: r["hidden"].bool ?? false)
     }
 
     /// Run a registered command by id (skipped when its `when` says it is disabled). Returns whether it ran.
@@ -339,6 +340,12 @@ public actor SuperExplorerApp {
     public private(set) var lastScreenshotMethod: ScreenshotMethod?
     /// Why the compositor capture fell back to the in-process render, when it did.
     public private(set) var lastScreenshotNote: String?
+
+    /// For the extensions that take their own pictures (`SuperExplorerApp+Sheet.swift`).
+    func setLastScreenshot(method: ScreenshotMethod?, note: String?) {
+        lastScreenshotMethod = method
+        lastScreenshotNote = note
+    }
 
     /// Save the whole window (title bar, toolbar, sidebar, list, status bar) to `docs/screenshots/<name>.png` of the repo.
     /// Defaults to the compositor capture (the only picture with Liquid Glass); the driver falls back to the in-process
