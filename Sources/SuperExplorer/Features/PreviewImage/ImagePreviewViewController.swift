@@ -147,14 +147,19 @@ final class ImagePreviewViewController: NSViewController, PreviewRendering, Prev
             let headerSize = await size
             guard !Task.isCancelled, let self else { return }
             dimensions = headerSize.map { ImageZoom.dimensions(width: Int($0.width), height: Int($0.height)) }
-            show(decoded)
+            show(decoded, fileSize: headerSize)
         }
     }
 
-    private func show(_ decoded: ImageDecoding.Decoded) {
+    /// - Parameter fileSize: the picture's real size in pixels (from its header). A bitmap decoded smaller than that (a very big
+    ///   picture) is still the real size to the user: its zoom steps and "100 %" are the file's pixels, not the decoded ones.
+    private func show(_ decoded: ImageDecoding.Decoded, fileSize: CGSize?) {
         let image: NSImage?
         switch decoded {
-        case .bitmap(let cg): image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))  // 1 pixel = 1 point = 100 %
+        case .bitmap(let cg):
+            // 1 pixel = 1 point = 100 %
+            let size = fileSize.flatMap { $0.width >= 1 && $0.height >= 1 ? $0 : nil } ?? NSSize(width: cg.width, height: cg.height)
+            image = NSImage(cgImage: cg, size: size)
         case .data(let data): image = NSImage(data: data)
         case .failed: image = nil
         }

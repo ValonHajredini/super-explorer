@@ -1506,6 +1506,15 @@ Show in Finder: three buttons is what a 300-point pane holds), and the icon in t
   minimum closes the pane, which is the same as ⇧⌘P. Settings namespace `preview` = `{visible, width}` (a width is saved after the drag has rested; a drag
   that ends by closing the pane saves none). A view with `hidesPreviewPane` (the column view) takes the pane away while it is the ACTIVE pane's view
   (`PreviewPaneRules.isShown`; a `paneOverride` such as search results is a list again) without touching what ⇧⌘P chose.
+  **A window too narrow for the pane** (less than sidebar at its narrowest + 320 pt of list + 240 pt of pane = 740 pt; `PreviewWidth.roomNeeded` /
+  `windowHasRoom`) makes the pane step aside, as it does for the column view, and come back (at the width it had) once the window has 24 pt to spare.
+  Without that AppKit holds the window at the inspector's minimum and a window cannot be made narrow while the pane is open. The seam: an
+  `InspectorHosting.windowWillResize(toWidth:from:)` that `BrowserWindowController.windowWillResize` → `MainSplitViewController` forwards to every
+  inspector (a drag of the window's edge reaches the line already clamped, so the pane must be gone then). The pane's width follows the window:
+  300 pt from a 1100 pt window up, the compact 260 pt below it — the width is re-applied after a resize and after the opening animation's pinned limits are released.
+  **The default window is 1400 × 700** (`Metrics.windowSize`): the list's old 1100 + the pane's 300, so with the pane open the list is as wide as before the pane existed
+  (other stories' layouts and tests assume that width). A list that runs under the pane learns of a change of its insets by KVO on `scrollView.contentInsets`
+  (`ListViewController`), not only by the clip view's frame.
   The window's native tab bar ends where the pane begins, so the tab bar's "+" (AX label `add`) is not at the window's right edge while the pane is open — find it by label, never by position.
 - **A renderer** is a `previewRenderers` contribution: `match` scores the entry (image 20; 0 = not mine; text / PDF / media / HTML / sheets pick theirs, the
   info card is the fallback), `make` builds an `NSViewController` that fills the area above the title. The pane keeps the controller while the same file stays
@@ -1540,7 +1549,7 @@ final class PreviewTextFeature: Feature {
 - **A thumbnail for the info card**: `PreviewArtwork.thumbnail` (a closure V1's Quick Look service sets once from its `Feature.register`) replaces the
   large icon with a real thumbnail when it has one; the icon stays until it arrives.
 - **Images** (`Features/PreviewImage`): fitted to the pane with `NSScrollView` magnification (pinch, ⌘+ / ⌘−, double-click = Fit, or Fit ↔ actual size),
-  never enlarged past 100 % by Fit, pixels crisp from 200 %, EXIF orientation applied, pictures over 8192 px decoded smaller, SVG and animated GIF through
+  never enlarged past 100 % by Fit, pixels crisp from 200 %, EXIF orientation applied, pictures over 4096 px decoded smaller (they keep their real size for zoom; a 20,000 px scan costs 64 MB, not 1.6 GB), SVG and animated GIF through
   AppKit, a "can't be shown" message for a damaged file. Under the picture the **image toolbar**: "800 × 600 · Fit" (the dimensions from the file's header,
   then the zoom) and the icon buttons Zoom to Fit (only while zoomed), Zoom Out, Zoom In, Rotate (a quarter turn of the VIEW, never the file; a new
   selection starts unrotated).

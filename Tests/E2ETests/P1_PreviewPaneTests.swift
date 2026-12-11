@@ -325,6 +325,32 @@ struct P1_PreviewPaneTests {
         }
     }
 
+    @Test("a huge picture is drawn by Quick Look, not decoded by the app: its memory stays flat and it keeps its real size")
+    func hugePicture() async throws {
+        let fx = try Fixture.make(["huge.png": .data(Self.png(9000, 9000)), "tiny.png": .data(Self.png(40, 30))])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.click(identifier: Self.entry(fx, "tiny.png"))
+            try await Self.waitForImage(app)
+            let before = try await app.state().feature("thumbnails")["residentMB"].double ?? 0
+            try await app.click(identifier: Self.entry(fx, "huge.png"))
+            var peak = before
+            var loaded = false
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline, !loaded {
+                let state = try await app.state()
+                peak = max(peak, state.feature("thumbnails")["residentMB"].double ?? 0)
+                loaded = Self.preview(state).title == "huge.png" && Self.preview(state).image["state"].string == "loaded"
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(loaded, "the picture is shown")
+            let p = Self.preview(try await app.state())
+            #expect(p.image["status"].string == "9000 × 9000 · Fit", "the file's own size, not the size it was drawn at: \(p.image["status"])")
+            #expect(p.image["natural"]["width"].double == 9000)
+            #expect(peak < before + 150, "81 megapixels must not be decoded in this app (a PNG costs 324 MB whole): \(before) → \(peak) MB")
+        }
+    }
+
     // MARK: ⇧⌘P
 
     @Test("⇧⌘P, View ▸ Show Preview and the toolbar button hide and show the pane; the choice is remembered")

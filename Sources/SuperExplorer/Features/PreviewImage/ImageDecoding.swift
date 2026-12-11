@@ -1,13 +1,22 @@
 import AppKit
 import ImageIO
+import QuickLookThumbnailing
 import SuperExplorerCore
 import UniformTypeIdentifiers
 
 /// What the image preview needs to know about a file, read off the main thread.
 nonisolated enum ImageDecoding {
-    /// Pictures larger than this (pixels on the long side) are decoded smaller: a 12,000-pixel panorama does not need 576 MB of
-    /// bitmap to fill a 300-point pane, and 8,192 still holds 800 % of a 1,000-pixel screenshot.
-    static let maxPixelSize = 8192
+    /// Pictures larger than this (pixels on the long side) are decoded smaller: a 20,000-pixel scan does not need 1.6 GB of bitmap
+    /// to fill a 300-point pane (4,096 pixels are 64 MB at most, and still hold 400 % of a 1,000-pixel screenshot at full detail;
+    /// "Open Full Size" shows every pixel through Quick Look).
+    static let maxPixelSize = 4096
+
+    /// A picture of more than this many pixels is not decoded here at all: ImageIO reads some formats (a PNG) whole whatever size is
+    /// asked for — a 20,000 × 20,000 scan cost 400 MB of this app's memory — so Quick Look draws it, in its own process, as the
+    /// gallery view does. The pane then shows that picture (at the real size's proportions) and "Open Full Size" every pixel.
+    static let quickLookPixels = 64_000_000
+    /// The long side of the picture Quick Look makes for such a file.
+    static let quickLookSide: CGFloat = 2048
 
     enum Decoded: @unchecked Sendable {
         /// A bitmap, EXIF orientation applied, in pixels.
@@ -52,6 +61,7 @@ nonisolated enum ImageDecoding {
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
         let height = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        if width * height > quickLookPixels { return await quickLookPicture(of: url) }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,  // EXIF orientation
@@ -60,5 +70,14 @@ nonisolated enum ImageDecoding {
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return .failed }
         return .bitmap(image)
+    }
+
+    /// Quick Look's picture of the file, made in Quick Look's own process.
+    @concurrent
+    private static func quickLookPicture(of url: URL) async -> Decoded {
+        let request = QLThumbnailGenerator.Request(
+            fileAt: url, size: CGSize(width: quickLookSide, height: quickLookSide), scale: 1, representationTypes: .thumbnail)
+        guard let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return .failed }
+        return .bitmap(representation.cgImage)
     }
 }
