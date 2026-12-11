@@ -134,6 +134,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_WATCH_START_DELAY_MS` | **only with `SE_E2E=1`**: a newly watched folder's FSEvents stream starts this many ms late, so a test can make the "blind until live" gap deterministic |
 | `SE_TRASH_DIR` | **only with `SE_E2E=1`**: "Move to Trash" moves items into this folder instead of the real Trash (default under e2e: `<SE_USER_DATA>/Trash`), so a test never touches the developer's Trash |
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
+| `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
 
@@ -209,7 +210,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 
 | Point | Contribution | Where it shows up |
 |---|---|---|
-| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView } }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap like a volume's). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40; `.bottom` = pinned (disk card 10) |
+| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10). **See "Sidebar" below** |
 | `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state |
 | `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
 | `views` | `ViewContribution { id = PaneState.viewMode ("list","icon","column"), order, label, symbol, factory: (PaneContext) -> NSViewController, hidesPreviewPane, isHidden }` — register with **`app.addView(…)`** | a pane shows the view whose id is its `viewMode`; the toolbar's view switch lists them. A contribution with `factory: nil` is a dimmed *placeholder* (ViewSwitch registers icon/column that way); `addView` lets a real view with the same id replace it |
@@ -244,7 +245,8 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `file.open` ⌘O (+ ⌘↓; its Return / Enter fallbacks are shadowed by `file.rename` while anything is selected), `go.home` ⇧⌘H, `go.desktop` ⇧⌘D, `go.documents` ⇧⌘O, `go.downloads` ⌥⌘L,
 `go.applications` ⇧⌘A, `view.toggle-hidden` ⇧⌘. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
-through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. (`state.app.commands` lists every registered id).
+through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
+(File ▸ Eject). (`state.app.commands` lists every registered id).
 
 ### The context objects
 
@@ -418,6 +420,49 @@ Sorting UI (click a header, the indicator) is L1's story, so the headers are pla
   and sizes "184 KB" the way Finder does; a folder's size is Finder's `--`. There is no `.xcstrings` catalogue yet — the first
   localisation story adds one (`Resources/*.lproj` is copied into the bundle by `make app`).
 
+### Sidebar (SB1: `Features/Sidebar`, `Features/Favorites`, `Features/Volumes`, `Shell/SidebarView`)
+
+`SidebarView` is one `List(.sidebar)` (SwiftUI over AppKit's source list), so the system supplies the look: collapsible headers, icons that follow
+System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and reordering. **Do not draw your own rows** — contribute a section.
+- **Favorites** (`FavoritesStore`, one for the app; settings ns `favorites` = `{items: [{path, label?, bookmark?}]}`): the five defaults (Home,
+  Desktop, Documents, Downloads, Applications; `SE_HOME` honoured) are *shown, not saved* — only a change the user makes writes the file. Pin a
+  folder by dragging it between rows, File ▸ Add to Sidebar (**⌃⌘T**, command `favorites.add`: the selected folders, or the folder the pane
+  shows), or right-click ▸ Add to Sidebar; reorder by dragging; right-click ▸ Remove from Sidebar (also the command `favorites.remove`).
+  Every pin carries a **file-ID bookmark** (`FavoriteBookmarks`, Core), looked up again off the main thread when the app comes forward and every
+  2 s while active: a renamed / moved folder is the same favourite, a folder that is gone **or in a Trash folder** is *dimmed* (`isMissing`; no
+  `url`, so no navigation) and clicking it opens an alert offering "Remove from Sidebar". The pure rules (defaults, add at a slot, remove,
+  `move` with `List.onMove` semantics, follow a move, dedupe by normalised key) are `PinnedFolders` / `PinTargets` / `SidebarSymbols` in Core.
+- **Locations** (`VolumesStore`): this Mac's boot volume + every mounted volume Finder lists (`NSWorkspace` mount / unmount / rename
+  notifications; `mountedVolumeURLs(.skipHiddenVolumes)` — no Recovery, no installer images), `VolumeList.sorted` (boot, internal, external,
+  network; by name). Drives you can unplug (external / network) have a trailing **Eject** button (`NSWorkspace.unmountAndEjectDevice`, off the
+  main thread) and a right-click Eject; a failure is a sheet in plain words (`EjectFailure`); a pane that was inside an ejected drive goes
+  home. File ▸ Eject (**⌘E**, `volumes.eject`) ejects the drive the active pane is on. Under `SE_E2E=1` + `SE_VOLUMES_DIR` the list is that
+  folder (see the env table); Eject there records the request in `features.volumes.ejects`, takes the drive out of the list (never touches the
+  folder) and refuses a drive that has a file named `.busy`.
+- **Disk card** (`.bottom` section, order 10): the volume of the active pane's folder — name, the system's capacity gauge (accent tint) and
+  "120 GB available of 494 GB" from `volumeAvailableCapacityForImportantUsage` (what Finder calls available, purgeable space included). Re-read
+  when the pane goes somewhere and every 30 s while the sidebar is on screen (`VolumesStore.refreshCapacity`).
+- **Collapse state**: settings ns `sidebar` = `{collapsed: [section id]}` (`SidebarState`, all windows).
+- **Drop targets for D1.** Every `SidebarItem` with a `url` is a folder drop target once D1 installs `SidebarDropSeam.shared.handler`
+  (`Shell/SidebarState.swift`): the handler receives `SidebarDrop { urls, folder, window }` — `folder` is the row's `url`, nothing else to
+  look up — and returns whether it took the drop. Without a handler rows accept nothing. A drop *between* the rows of a section is that
+  section's own `dropURLs` (Favorites pins the folders), never the seam. D1 owns the drop logic (move / copy, spring-loading, drag image).
+- **Tests.** The sidebar rows are `sidebar:<path>` (a Locations row for `/` is `sidebar:/`), the eject button `sidebar.eject:<mount path>`
+  (a real `NSButton`, role `AXButton`, label "Eject <name>"), the disk card texts `sidebar.disk-card.name` / `.caption`. State:
+  `features.favorites` (items with `missing`), `features.volumes` (`locations`, `disk`, `ejects`), `features.sidebar` (sections with their
+  rows, `collapsed`, the `alert` that is up). An `NSAlert` sheet is invisible to the driver, so `PlainAlert` (reusable) mirrors it in
+  `features.sidebar.alert` and the commands `sidebar.alert-default` / `sidebar.alert-cancel` press its first / last button. Collapse a
+  section with `app.press(label: "Hide" | "Show", role: "AXUnknown", index: <header #>)` (the button is hover-only — a click cannot find it).
+  **A click in the sidebar leaves the keys with the file list** (Finder: the row is highlighted grey, ↓ walks the files): the list's
+  outline view refuses the keyboard focus (`SidebarKeysStayInTheList` in `Shell/SidebarView.swift`; VoiceOver is not affected). The disk card's 30 s tick and the Favorites' 2 s look-up
+  exist only while they can be seen (`OnScreenProbe` — window on screen, sidebar not collapsed; app in front): a hidden or minimised app
+  wakes nothing. `OnScreenProbe` (`Features/Volumes/DiskCardView.swift`) is reusable for any SwiftUI view that polls.
+  **A native drag cannot be started by a test**, so `SidebarE2EDrag` (e2e only; command `sidebar.e2e-drag`, job file
+  `<SE_USER_DATA>/e2e-sidebar-drag.json`) makes the calls AppKit makes during a drag — `validateDrop` then `acceptDrop` with a stand-in
+  `NSDraggingInfo` — on the sidebar's real outline-view data source, so SwiftUI's own `onInsert` / `onMove` wiring is what is tested
+  (`SB1_SidebarDragTests`). D1 can reuse it to prove drops on rows. It is not a second pointer-drag helper: moving the mouse with the
+  button down (a marquee, a column divider) is the driver's `drag` command; this seam only stands in for the DROP of a native drag session.
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and
@@ -451,6 +496,7 @@ permission** and cannot touch any other app:
 | `state` | – | windows → tabs → panes (path, history, selection, `visibleNames`, `loadState`, sort, flags); per window the title, frame, appearance, toolbar items with their enabled state, `sidebarCollapsed`, `isRestorable`, `tabbingIdentifier`, `frameAutosaveName`, `toolbarCustomizable`; `features.<id>` from `testState`; and `app` (pid, feature classes, command ids, `opened` = what `NSWorkspace` was asked to open, watched folders, cached listings, userData, home, `mainMenu` = the menu bar as titles + shortcuts, `otherWindows` = visible non-browser windows such as Settings) |
 | `elements` | `window?`, `verbose?` | the window's accessibility tree, flattened: `{ role, identifier, label, value, frame (window coords, top-left origin), enabled, selected, depth }`. Table rows and column headers are synthesised (`entry:`/`column:`) because AppKit's row proxies are opaque |
 | `click` | `identifier` \| `label`[+`role`] \| `x`,`y`; `count`, `modifiers` (`shift`,`cmd`,`opt`,`ctrl`), `button`, `index`, `timeout` (ms, default 3000), `window?` | a **real mouse event** at the element's centre through the app's event queue. Waits up to `timeout` for the element to exist (like Playwright) |
+| `press` | `identifier` \| `label`[+`role`], `index`, `timeout`, `window?` | the element's own accessibility **press** (VoiceOver's activate) — for what a mouse click cannot reach: a hover-only button (a sidebar section's `Hide` / `Show`, role `AXUnknown`) |
 | `key` | `key` (`"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`), `window?` | a real key event: menu key equivalents first, then the KeyRouter, then the first responder. Answers `{via: menu|router|responder}` |
 | `type` | `text` | one key event per character into the first responder |
 | `menu` | `path` (`["Go","Enclosing Folder"]`), `perform` (default true) | finds the **real menu bar item**, validates it, performs it; answers `{found, enabled, checked, performed, title, key}` |

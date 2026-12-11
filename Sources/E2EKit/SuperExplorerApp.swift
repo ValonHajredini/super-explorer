@@ -57,6 +57,14 @@ public actor SuperExplorerApp {
                 created.append(url)
                 userDataPath = url.path
             }
+            // the Locations section lists a fixture "/Volumes", never the developer's real drives: an EMPTY folder is "only this
+            // Mac", named Macintosh HD (no link to `/` in a temp folder that gets swept — a test that wants one makes its own)
+            let volumesPath: String
+            if let given = env["SE_VOLUMES_DIR"] { volumesPath = given } else {
+                let fixture = try Fixture.make([:], prefix: "se-vol")
+                created.append(fixture.url)
+                volumesPath = fixture.path
+            }
             // The driver's socket and the app's log live in a folder only this user can enter (0700, made here — `mkdir`
             // fails if the name is taken, so nobody can have put a link in its place): whoever reaches the socket can
             // drive the app. The app refuses to listen anywhere less private.
@@ -75,6 +83,7 @@ public actor SuperExplorerApp {
             environment["SE_START_PATH"] = startPath
             environment["SE_HOME"] = homePath
             environment["SE_USER_DATA"] = userDataPath
+            environment["SE_VOLUMES_DIR"] = volumesPath
             environment["SE_APPEARANCE"] = appearance.rawValue
             // the app exits by itself if this test process dies (see E2EDriver.watchParent)
             environment["SE_E2E_PARENT_PID"] = String(getpid())
@@ -215,6 +224,17 @@ public actor SuperExplorerApp {
         if let x, let y { params["x"] = x; params["y"] = y }
         if let window { params["window"] = window }
         _ = try await client.request("click", params)
+    }
+
+    /// The element's own accessibility **press** (what VoiceOver's activate does) — for a control a mouse click cannot reach,
+    /// like a sidebar section's hover-only Hide / Show button. `label` [+ `role`] or `identifier`, `index` among the matches.
+    public func press(identifier: String? = nil, label: String? = nil, role: String? = nil, index: Int = 0, window: Int? = nil) async throws {
+        var params: [String: Any] = ["index": index]
+        if let identifier { params["identifier"] = identifier }
+        if let label { params["label"] = label }
+        if let role { params["role"] = role }
+        if let window { params["window"] = window }
+        _ = try await client.request("press", params)
     }
 
     public func doubleClick(
