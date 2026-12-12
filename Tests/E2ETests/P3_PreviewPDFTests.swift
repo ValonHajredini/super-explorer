@@ -330,6 +330,7 @@ struct P3_PreviewPDFTests {
         let fx = try Fixture.make(["locked.pdf": .data(PDFFixtures.threePages(password: Self.secret)), "report.pdf": .data(PDFFixtures.threePages())])
         defer { fx.delete() }
         let ud = try Self.userData()
+        defer { try? FileManager.default.removeItem(atPath: ud) }
         try await SuperExplorerApp.withApp(startPath: fx.path, userData: ud) { app in
             try await Self.select(app, fx, "locked.pdf", state: "locked")
             var pane = try await Self.paneElements(app)
@@ -622,6 +623,7 @@ struct P3_PreviewPDFTests {
         let fx = try Fixture.make(Self.tree())
         defer { fx.delete() }
         let ud = try Self.userData(previewWidth: 240)
+        defer { try? FileManager.default.removeItem(atPath: ud) }
         try await SuperExplorerApp.withApp(startPath: fx.path, userData: ud) { app in
             try await Self.select(app, fx, "report.pdf")
             var state = try await app.state()
@@ -656,6 +658,7 @@ struct P3_PreviewPDFTests {
         let fx = try Fixture.make(Self.tree())
         defer { fx.delete() }
         let ud = try Self.userData(previewWidth: 600)
+        defer { try? FileManager.default.removeItem(atPath: ud) }
         try await SuperExplorerApp.withApp(startPath: fx.path, userData: ud) { app in
             try await Self.select(app, fx, "report.pdf")
             let p = Self.pdf(try await app.state())
@@ -706,6 +709,7 @@ struct P3_PreviewPDFTests {
         let home = try Fixture.makeHome()
         defer { fx.delete(); home.delete() }
         let ud = try Self.userData(previewWidth: 240)
+        defer { try? FileManager.default.removeItem(atPath: ud) }
         try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path, userData: ud) { app in
             try await Self.select(app, fx, "invoice-2026-11.pdf")
             try await Task.sleep(for: .milliseconds(500))
