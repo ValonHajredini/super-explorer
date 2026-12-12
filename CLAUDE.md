@@ -77,7 +77,18 @@ Look the names up in the SDK, don't guess: `SDK=$(xcrun --show-sdk-path)`, then
 the **compositor capture** (`screencapture -l <window number>`, the window as the system draws it, glass included; an app may always
 capture its own windows). The driver falls back to the in-process render (flat, no glass) if that fails, says so in the answer,
 and the e2e screenshot tests fail on a fallback unless `SE_ALLOW_FLAT_SCREENSHOTS=1`. A story's screenshot must therefore come from
-a machine with a display. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
+a machine with a display. **A capture never hangs** (FLK): `screencapture` can hang for good while the display sleeps or the session is
+locked (a full gate once stood still 3.5 h on it), so every place that runs it — the driver's screenshot and the sheet picture
+(`E2EDriver+Screenshot` / `+SheetCapture`), the Quick Look panel capture, the context-menu probe — goes through
+`WindowCapture.run(windowNumber:to:)` (`Sources/SuperExplorer/E2E/WindowCapture.swift`). It waits at most 15 s on the main thread (run
+loop pumped, like `waitUntilExit`), ends a helper that is still running **by its own pid** (`BoundedProcess`, Core: SIGTERM, SIGKILL after
+2 s — never by name or pattern) and returns a `CaptureFailure` that says "did not finish within 15 s and was ended" plus the display
+state ("the display is asleep", "the screen is locked", "awake and unlocked"). The screenshot does not ask a hanging capture
+again, stops its tries after 25 s and falls back to the in-process picture with that note, so a driver request ends far inside the
+client's 60 s answer timeout; on a sleeping or locked display the screenshot tests accept the flat picture through
+`Display.flatScreenshotsAllowed` and `.needsAwakeDisplay` skips the rest, as before. New code that runs a helper which could wait on
+the screen or the network uses `BoundedProcess.run`, never a bare `waitUntilExit()`. Test seams (only with `SE_E2E=1`, below):
+`SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS`; `FLK_ScreenshotHangTests` stands in a capture that sleeps for ever. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
 ours look the same: a full-height glass column) — compare with a first-party app before "fixing" a native control.
 
 ### Native first — checklist (tick every line for your story)
@@ -141,6 +152,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
+| `SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS` | **only with `SE_E2E=1`**: the program the app runs where it would run `/usr/sbin/screencapture`, and how long (ms, default 15000) it waits for one capture before ending it by its pid (`WindowCapture`, FLK). A test stands in a program that records its pid and sleeps for ever to prove the app does not wait for it; `AppEnvironment.screencaptureExecutable` / `.screencaptureTimeoutSeconds` |
 | `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1). The Finder tags (T1) use it the same way: the sidebar's tags in use and "files tagged X" walk this folder (`TagWalk`) instead of asking Spotlight. |
 | `SE_SUGGEST_DELAY_MS` | **only with `SE_E2E=1`**: Go to Folder and the path bar's field hold every folder-suggestion answer back this long (a busy machine, a slow disk), so a test can prove Enter never takes a late, older answer (Q2.12) |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
@@ -675,6 +687,11 @@ there**, because the transfers waiting for this one start only after it returns.
 - **Test seams:** `SE_COPY_THROTTLE_MS` (above); `features.transfers` in `state` (every transfer: title, kind, visible, waiting, cancelling, line, current, bytes / files, fraction, `published`; `visible`, `ring`,
   `popoverShown`, `buttons` = each window's ring: hidden, spinning, value); commands `transfers.test.cancel-1…3` (only under `SE_E2E=1`: Cancel of the n-th transfer — the popover is not a browser window); and the driver's **`target`
   parameter** (below), which lets `click` / `elements` / `screenshot` address the popover (`target: "transfers"`) — register such a window with `E2EAuxiliaryWindows.register(name) { window }`.
+- **Unit tests stop a copy from inside the copy, never from a second thread on a clock (FLK).** `TransferTracker(throttleMilliseconds:onProgress:)` (internal, `@testable`) calls `onProgress` **on the
+  copying thread**, right after it counted bytes, finished a file or named the next one, and the copy waits for it to return: a test cancels there, at a known point ("inside `big.bin`, past 300,000 bytes" —
+  `TransferEngineTests.trackerThatCancels(inside:after:)`), or holds the copy there until another thread has cancelled. A watcher task that polls `snapshot()` and cancels "once the big file has started" lost
+  that race whenever the whole unit suite ran on a busy Mac (Swift Testing's own parallel tests fill the cooperative pool, the watcher was not scheduled for the 0.3 s the copy took: 3 failed runs in 10, 0 in 50
+  since). A throttle of 1 ms stays in those tests only so that the file is written in 256 KiB chunks instead of cloned in one step. No wall-clock assertion either: "promptly" is "not one more chunk after the cancel".
 - Not covered by e2e (hand check): a real ⌘Q (the driver's quit is a timer), the ring next to other toolbar items in a very narrow window, a copy to another volume.
 
 ### Undo, redo and follow moved folders (U1)
@@ -1659,10 +1676,16 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   count that is running** (a folder that changes all the time would never be counted to the end): once it is over, at the earliest 400 ms after the change and at least as long after the last
   count as that count took. **Closing the window cancels the walk** (`Task` cancellation; `walkStats.cancelled` in the test state), and so does a rename / move of the item mid-count — which
   starts it again at the new path. **A drive being ejected** (`NSWorkspace.willUnmountNotification`) stops a count that walks it at once (its open folders would make the eject fail "in use";
-  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection).
+  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection). The
+  eject tests mount real disk images through E2EKit's `DriveFixture` (see "Writing an e2e test"): a drive a killed test process left mounted is detached by the next run instead of failing it.
 - **Live**: the parent folder is watched (`directories.watcher`), `FileJournal.didRecord` is folded in (`GetInfoFollow.apply`: a rename or move of the item or an ancestor re-targets the
   window — the SAME window, new title; the trash closes it), and an item changed behind the app's back is found again by a **file-ID bookmark** (`GetInfoLocator`: resolved path first
   would answer a stranger that took the name, so the file ID is compared; a path in a `.Trash` / `.Trashes` or nothing = gone → the window closes).
+  **A window never follows its item onto another volume (FLK):** the model keeps the `GetInfoVolume` (`st_dev` + the volume's UUID) the item was on when it was first read, `GetInfoLocator.locate(_:bookmark:volume:)`
+  answers `.gone` for anything found on another one, and a reload that finds something at the path on another volume treats the item as missing. It has to: with its volume ejected, a bookmark resolves to the
+  same place on a volume that **looks like it** (measured on macOS 27 with two disk images made the same way — same volume name, same file IDs, different UUIDs: the bookmark of `A/report.txt` answers
+  `B/report.txt`, flagged stale), so the windows of an ejected drive stayed open, re-targeted at the twin. An item is never on two volumes (a move across disks is a copy), so only this app's own move
+  (`journalDidRecord` → `.movedTo`) takes the window to another volume — it forgets bookmark and volume and reads both anew. Favorites' and Groups' bookmarks do not check the volume yet.
 - **Edits**: *Name* goes through the app's `fileOperations.rename` + `journal.record(.rename)` (journaled, undoable once U1 is in, every pane follows) with Finder's rules replicated from F1
   (`FileNaming.problem` — empty puts the old name back, `hidingName` "Use Dot", `extensionChange` "Keep .txt" default, taken name — through `FileOpAlerts`); *Hide extension* is the file's own
   `hasHiddenExtension`; *Comments* are Finder's own comment, the `com.apple.metadata:kMDItemFinderComment` extended attribute (a binary plist holding one string; empty removes it), saved when
@@ -1979,7 +2002,8 @@ that reuses the folder only for a *setting* and wants a fresh window removes `<u
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
 it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
 answer within 60 s (its main thread is stuck — usually a modal menu or alert the test opened) fails with that reason
-instead of hanging the suite. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
+instead of hanging the suite (`FLK_ScreenshotHangTests` proves it with a driver request held by a capture that never ends); `quit()` gives
+the app 5 s, then SIGKILLs its own pid and waits at most 10 s more before it releases the machine slot. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
 `click(x:y:)` and an element's `frame`), `app.drag(fromIdentifier:toX:toY:…)` or `app.drag(fromIdentifier:toIdentifier:…)`; the call shape is
 shared by several stories — extend it only by adding defaulted parameters. Helpers on the `[UIElement]` list:
 `with(identifier:)`, `text(identifier:)`, `subtree(of:)`, `cells(ofRow:)`, `identifiers(withPrefix:)`.
@@ -1987,6 +2011,16 @@ shared by several stories — extend it only by adding defaulted parameters. Hel
 `fx.write / mkdir / remove / rename` act on the disk while the app runs (live-update tests); `fx.delete()` removes the fixture —
 call it in a `defer`. The app's own home / user-data folders, socket and log are removed by `quit()`; anything stale (> 30 min) under
 the `se-*` names is swept at the next launch.
+- **A drive for a test is a `DriveFixture`** (`E2EKit/DriveFixture.swift`, FLK): `let drive = try DriveFixture.attach(); defer { drive.delete() }` makes a 4 MB HFS+ disk image and mounts it, hidden from Finder
+  (`-nobrowse`), at `/private/tmp/se-fixture-drive-<id>/Drive` (`drive.mountPoint`, `drive.path("report.txt")`); `drive.eject()` is the plain `hdiutil detach` a test asserts on (refused while something keeps the
+  drive busy); the volume name is unique (`SEDrive-<id>`) unless the test passes one (`attach(volumeName:)` twice with the same name and the same files = two look-alike drives, `I1_GetInfoTests.aWindowNeverFollowsItsItemOntoALookAlikeVolume`).
+  **A mounted image outlives its process**: a test process that is killed mid-test (an agent stopped, a timeout) runs no `defer`, and its drive used to stay mounted for every later run in every worktree. So each
+  fixture holds `<folder>/owner.lock` with `flock` for as long as it lives — the kernel drops the lock when the process dies, however it dies, so no process id is compared — and `attach` (and the once-per-process
+  `Cleanup.sweepOnce`) first runs `DriveFixture.sweepStale()`: a `se-fixture-drive-*` folder that is older than 2 minutes and whose lock is free has its image detached with a **plain `hdiutil detach`, never
+  forced**, and is removed; a folder with no lock file (made by a test from before FLK) counts as nobody's only after an hour, because a test may wait 45 minutes for a slot with its drive already mounted; a drive
+  that is busy stays for the next sweep. The sweep detaches nothing but `/private/tmp/se-fixture-drive-<id>/<folder>` (`isOurs(mountPoint:)`), and never removes a folder that still has a volume inside (that would
+  empty the volume) — which is also why the generic 30-minute sweep of `se-fixture-*` now skips these folders. A new test that mounts an image uses `DriveFixture`, never its own `hdiutil` calls
+  (`FLK_DriveFixtureTests` pins all of this on real images, with no app; D1's `TestVolume` — `/private/tmp/se-D1-mnt-*` — predates it and still leaks when its process is killed).
 - **Test through the UI, assert on state and pixels.** Drive with clicks and keys, wait with `waitUntil` (never
   `sleep`), assert on `state` (`pane.path`, `selectedNames`, `visibleNames`) and on elements (`cells(ofRow:)`). **No
   fixed sleeps** — poll.

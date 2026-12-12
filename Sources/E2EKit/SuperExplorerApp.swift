@@ -489,7 +489,11 @@ public actor SuperExplorerApp {
         if process.isRunning {
             // only the PID this launch recorded — never a pattern
             kill(pid, SIGKILL)
-            process.waitUntilExit()
+            // …and not waited for for ever (FLK): an app stuck in the kernel (a capture on a sleeping display) can outlive even SIGKILL
+            // for a while, and `waitUntilExit()` would hold the test — and the machine-wide slot below — until it lets go. The slot
+            // is released either way; a process that is still there after 10 s is the app's own (its parent-pid watch ends it).
+            let reaped = Date().addingTimeInterval(10)
+            while process.isRunning, Date() < reaped { try? await Task.sleep(for: .milliseconds(50)) }
         }
         slot.release()
         try? FileManager.default.removeItem(atPath: socketPath)

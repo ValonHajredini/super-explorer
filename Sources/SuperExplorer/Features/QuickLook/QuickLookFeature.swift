@@ -187,16 +187,15 @@ final class QuickLookFeature: Feature {
                         return
                     }
                     let path = userData.appendingPathComponent("quicklook-panel.png").path
-                    let process = Process()
-                    let errors = Pipe()
-                    process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                    process.arguments = ["-x", "-o", "-l\(panel.windowNumber)", path]
-                    process.standardError = errors
-                    try? process.run()
-                    process.waitUntilExit()
-                    // why a capture made no picture (the test shows it): screencapture's own words and exit status
-                    let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                    try? "window \(panel.windowNumber) onscreen=\(panel.isOnActiveSpace) exit \(process.terminationStatus): \(said)"
+                    // with a deadline: `screencapture` that hangs (display asleep) is ended, not waited for for ever (`WindowCapture`)
+                    let result = WindowCapture.run(windowNumber: panel.windowNumber, to: path)
+                    // why a capture made no picture (the test shows it): screencapture's own words, exit status and the display state
+                    let outcome: String
+                    switch result {
+                    case .success: outcome = "exit 0"
+                    case .failure(let failure): outcome = failure.description
+                    }
+                    try? "window \(panel.windowNumber) onscreen=\(panel.isOnActiveSpace) \(outcome)"
                         .write(to: note, atomically: true, encoding: .utf8)
                 }))
     }

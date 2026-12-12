@@ -42,18 +42,54 @@ public enum GetInfoFollow {
     }
 }
 
+/// The mounted volume an item is on: THIS mount, not one that looks like it. `device` (`st_dev`) tells the volumes mounted right
+/// now apart — two copies of one disk image included, which share a UUID — and `uuid` tells a volume from the next one that is given
+/// its device number after it was ejected (a volume without a UUID — a FAT card without a serial number, `devfs` — has `nil`).
+public struct GetInfoVolume: Sendable, Equatable {
+    public var device: Int32
+    public var uuid: String?
+
+    public init(device: Int32, uuid: String?) {
+        self.device = device
+        self.uuid = uuid
+    }
+
+    /// The volume `url` is on (a link is on the volume that holds the link, not on the one it points into); `nil` when nothing is there.
+    /// Blocking; off the main thread.
+    public static func of(_ url: URL) -> GetInfoVolume? {
+        let path = PathUtil.normalize(url.path)
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        // a URL of our own: resource values are cached on the URL they were asked of
+        let uuid = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+        return GetInfoVolume(device: info.st_dev, uuid: uuid)
+    }
+}
+
 /// Finds an item again when it has been moved behind our back (Finder, a shell): by its file identity, as Favorites do with
 /// bookmarks. Blocking; off the main thread.
 public enum GetInfoLocator {
     public enum Result: Sendable, Equatable {
         /// Still at its path, or found elsewhere.
         case found(URL)
-        /// Not there any more — or in a Trash.
+        /// Not there any more — or in a Trash, or only on another volume.
         case gone
     }
 
     /// The same item (a file-ID bookmark follows renames and moves on one volume) — `.gone` when it was deleted or trashed.
-    public static func locate(_ url: URL, bookmark: Data?) -> Result {
+    ///
+    /// `volume` is the one the item was on when the window opened, and the answer never leaves it. **A bookmark does**: with its
+    /// volume ejected it resolves to the same place on a volume that looks like it (measured on macOS 27 with two disk images made
+    /// the same way — same volume name, same file IDs, different UUIDs: the bookmark of `A/report.txt` answers `B/report.txt`,
+    /// "stale"), and a path answers whatever is mounted there now. An item is never on two volumes — a move across disks is a copy —
+    /// so anything found on another volume is somebody else's file, and ours is gone.
+    public static func locate(_ url: URL, bookmark: Data?, volume: GetInfoVolume? = nil) -> Result {
+        let answer = whereItIs(url, bookmark: bookmark)
+        if case .found(let found) = answer, let volume, GetInfoVolume.of(found) != volume { return .gone }
+        return answer
+    }
+
+    private static func whereItIs(_ url: URL, bookmark: Data?) -> Result {
         let path = PathUtil.normalize(url.path)
         if let bookmark {
             var stale = false
