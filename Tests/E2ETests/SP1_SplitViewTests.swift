@@ -29,8 +29,17 @@ struct SplitViewTests {
         return panes.indices.contains(number - 1) ? frame(panes[number - 1]) : .zero
     }
 
-    /// The width of the part of a pane the user sees: what the floating sidebar covers (the first 210 pt of the window) is not it.
-    static func visibleWidth(_ frame: CGRect, sidebar: Double = 210) -> Double { frame.maxX - max(frame.minX, sidebar) }
+    /// The width of the part of a pane the user sees: what the floating sidebar covers (the first 210 pt of the window) and what the
+    /// preview pane (P1) covers (from `trailingEdge` on) is not it.
+    static func visibleWidth(_ frame: CGRect, sidebar: Double = 210, trailingEdge: Double = .infinity) -> Double {
+        min(frame.maxX, trailingEdge) - max(frame.minX, sidebar)
+    }
+
+    /// Where the part of the window the panes show ends on the right: the preview pane's edge while it is open over them (P1: the
+    /// content runs under it, as it does under the sidebar), else the window's.
+    static func trailingEdge(_ state: AppState) -> Double {
+        (state.focusedWindow?.width ?? 0) - (state.feature("preview")["shown"].bool == true ? state.feature("preview")["width"].double ?? 0 : 0)
+    }
 
     static func entry(_ fx: Fixture, _ rel: String) -> String { "entry:\(fx.path(rel))" }
 
@@ -171,7 +180,8 @@ struct SplitViewTests {
             #expect(try await app.state().pane.path == fx.path("Alpha/Deep"))
             // the last pane of the grid spans the bottom
             let three = try await Self.split(app)["panes"].array.map(Self.frame)
-            #expect(abs(three[2].width - 1100) < 2, "the third pane spans the whole bottom: \(three)")
+            let windowWidth = try #require(try await app.state().focusedWindow?.width)
+            #expect(three[2].minX == 0 && abs(three[2].width - windowWidth) < 2, "the third pane spans the whole bottom: \(three)")
 
             // ✕ of the active pane: the pane before it takes over
             try await app.click(identifier: "split.close:2")
@@ -370,8 +380,11 @@ struct SplitViewTests {
             try await app.key("ctrl+cmd+2")
             try await Self.waitForLayout(app, "right", panes: 2)
             // the system's own dividers are in the accessibility tree
+            // (1400 pt window, 210 pt sidebar, 300 pt preview pane: the panes show 210…1100, 890 pt, the middle is 655)
             let splitters = try await app.elements().filter { $0.role == "AXSplitter" }
-            #expect(splitters.count == 2, "the sidebar's and the panes' divider: \(splitters.map(\.frame))")
+            #expect(
+                splitters.count == 3 && splitters.contains { abs($0.frame.midX - 655.5) < 2 },
+                "the sidebar's, the panes' and the preview pane's divider: \(splitters.map(\.frame))")
 
             func divider() async throws -> (x: Double, y: Double, share: Double) {
                 let d = try await Self.split(app)["dividers"].array[0]
@@ -384,7 +397,7 @@ struct SplitViewTests {
             try await app.drag(fromX: d.x, fromY: d.y, toX: d.x + 120, toY: d.y)
             try await app.waitUntil("the share grew") { ($0.feature("split")["sizes"]["col"].double ?? 0) > 0.55 }
             d = try await divider()
-            // usable width: 1100 − 210 (the sidebar) = 890; the divider is at 210 + share × 889
+            // usable width: 1100 (the preview pane's edge) − 210 (the sidebar) = 890; the divider is at 210 + share × 889
             #expect(abs((210 + d.share * 889) - (d.x - 0.5)) < 2, "the divider is where the share says: \(d)")
             #expect(abs(d.x - 775.5) < 3, "…and where the pointer left it: \(d)")
 
@@ -393,7 +406,9 @@ struct SplitViewTests {
             try await app.waitUntil("the left pane is at its minimum") { abs(Self.visibleWidth(Self.frame($0.feature("split")["panes"].array[0])) - 240) < 2 }
             d = try await divider()
             try await app.drag(fromX: d.x, fromY: d.y, toX: 1095, toY: d.y)
-            try await app.waitUntil("the right pane is at its minimum") { abs(Self.frame($0.feature("split")["panes"].array[1]).width - 240) < 2 }
+            try await app.waitUntil("the right pane is at its minimum") {
+                abs(Self.visibleWidth(Self.frame($0.feature("split")["panes"].array[1]), trailingEdge: Self.trailingEdge($0)) - 240) < 2
+            }
 
             // double-click goes back to the middle
             d = try await divider()
@@ -467,8 +482,9 @@ struct SplitViewTests {
             #expect(minimum >= 691, "the minimum covers the sidebar and two 240 pt columns: \(minimum)")
             let window = try #require(try await app.state().focusedWindow)
             #expect(window.width >= minimum - 0.5, "the window grew to fit: \(window.width) vs \(minimum)")
+            let edge = Self.trailingEdge(try await app.state())
             for pane in split["panes"].array {
-                #expect(Self.visibleWidth(Self.frame(pane)) >= 239, "every pane keeps its width: \(pane)")
+                #expect(Self.visibleWidth(Self.frame(pane), trailingEdge: edge) >= 239, "every pane keeps its width: \(pane)")
             }
 
             // …and back to one pane, the app's own minimum is back
@@ -496,9 +512,10 @@ struct SplitViewTests {
                 return window.width >= minWidth - 0.5 && window.height >= minHeight - 0.5
             }
             func everyPaneHasItsMinimum() async throws {
+                let edge = Self.trailingEdge(try await app.state())
                 for pane in try await Self.split(app)["panes"].array {
                     let frame = Self.frame(pane)
-                    #expect(Self.visibleWidth(frame) >= 239 && frame.height >= 159, "a pane under its minimum: \(pane)")
+                    #expect(Self.visibleWidth(frame, trailingEdge: edge) >= 239 && frame.height >= 159, "a pane under its minimum: \(pane)")
                 }
             }
 
@@ -616,8 +633,9 @@ struct SplitViewTests {
             try await app.waitUntil("the preview stepped aside for the panes") {
                 $0.feature("preview")["shown"].bool == false && $0.feature("preview")["userWants"].bool == true
             }
+            let edge = Self.trailingEdge(try await app.state())
             for pane in try await Self.split(app)["panes"].array {
-                #expect(Self.visibleWidth(Self.frame(pane)) >= 239, "every pane keeps its width: \(pane)")
+                #expect(Self.visibleWidth(Self.frame(pane), trailingEdge: edge) >= 239, "every pane keeps its width: \(pane)")
             }
             try await app.key("ctrl+cmd+1")
             try await Self.waitForLayout(app, "single", panes: 1)
@@ -921,8 +939,11 @@ struct SplitViewTests {
             let dividers = split["dividers"].array
             let col = try #require(dividers.first { $0["axis"].string == "column" })
             let row = try #require(dividers.first { $0["axis"].string == "row" })
-            // the dividers are where the shares say: 210 + share × 889 across, and 52 (the toolbar) + share × (usable − 1) down
-            #expect(abs((col["x"].double ?? 0) - (210 + share.col * 889 + 0.5)) < 3, "\(col)")
+            // the dividers are where the shares say: 210 + share × (usable − 1) across — four panes: the compact 260 pt preview pane, so
+            // 1400 − 210 − 260 = 930 — and 52 (the toolbar) + share × (usable − 1) down
+            let usable = Self.trailingEdge(try await second.state()) - 210
+            #expect(abs(usable - 930) < 1, "the panes show 210…1140: \(usable)")
+            #expect(abs((col["x"].double ?? 0) - (210 + share.col * (usable - 1) + 0.5)) < 3, "\(col)")
             #expect(abs((col["share"].double ?? 0) - share.col) < 0.003 && abs((row["share"].double ?? 0) - share.row) < 0.003)
             // and the other tab is a split down
             try await second.key("cmd+shift+]")
