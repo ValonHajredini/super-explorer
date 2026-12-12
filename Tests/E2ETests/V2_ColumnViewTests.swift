@@ -297,7 +297,9 @@ struct V2_ColumnViewTests {
             // the menu is the shared one, built for the item that was right-clicked. The real one is modal and keys do not reach it:
             // a click outside (on the status bar) closes it and is swallowed.
             #expect(s.columns.menu.contains("Rename") && s.columns.menu.contains("Move to Trash"), "\(s.columns.menu)")
-            try await app.click(x: 600, y: 686)
+            // (on the item count, which does nothing when clicked — never a fixed point: in the middle of the bar are the path's
+            // crumbs, which are buttons, and where they are depends on the window's width)
+            try await app.click(identifier: "status.item-count")
 
             // ⌘-click adds to the selection of a column; no folder column opens for several items
             // (the menu fades out first and swallows clicks meanwhile: click until one lands)
