@@ -38,7 +38,6 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
 
     private struct Loaded {
         var table: SheetTable
-        var widths: [Double]
         var headerRow: Bool
     }
 
@@ -49,6 +48,8 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
     private var cacheOrder: [Int] = []
     private var activeSheet = 0
     private var showFormulas = false
+    /// Where the grid was scrolled to when the file changed under it: put back once the sheet has been read again.
+    private var restoreOffset: NSPoint?
     private var loadTask: Task<Void, Never>?
     private var sheetTask: Task<Void, Never>?
 
@@ -265,8 +266,7 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
             case .failure(.cancelled): return
             case .failure(let error): fail(error)
             case .success(let table):
-                let loaded = Loaded(
-                    table: table, widths: SheetLayout.columnWidths(for: table), headerRow: table.rowCount > 1 && table.firstRowLooksLikeHeader)
+                let loaded = Loaded(table: table, headerRow: table.rowCount > 1 && table.firstRowLooksLikeHeader)
                 remember(loaded, at: index)
                 display(loaded)
             }
@@ -282,6 +282,11 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
     }
 
     private func fail(_ error: SheetError) {
+        // the grid is about to be hidden, and it may have the keyboard (a file that broke while it was being read)
+        if let context = (view.window?.windowController as? BrowserWindowController)?.context {
+            PreviewPanes.pane(for: context)?.giveUpKeyboard(of: box)
+        }
+        restoreOffset = nil
         current = nil
         setState(.failed(error))
         message.stringValue = SheetText.message(for: error)
@@ -333,12 +338,16 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
         tableView.beginUpdates()
         while let column = tableView.tableColumns.last { tableView.removeTableColumn(column) }
         let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        let hasFormulas = table.hasFormulas
+        if !hasFormulas { showFormulas = false }
+        // measured for what is shown now: a sheet first read in Values mode may be shown in Formulas mode
+        let widths = SheetLayout.columnWidths(for: table, showFormulas: showFormulas)
         for index in 0..<table.columnCount {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c\(index)"))
             column.title = SheetColumns.letters(index)
             column.headerCell.alignment = .center
             column.headerCell.font = font
-            column.width = loaded.widths[index]
+            column.width = widths[index]
             column.minWidth = 28
             column.maxWidth = 1000
             column.resizingMask = .userResizingMask
@@ -352,11 +361,22 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
         ruler.ruleThickness = SheetLayout.gutterWidth(rowCount: table.rowCount)
         ruler.needsDisplay = true
         statusLabel.stringValue = SheetText.status(for: table)
-        let hasFormulas = table.hasFormulas
         modeControl.isHidden = !hasFormulas
-        if !hasFormulas { showFormulas = false }
         modeControl.selectedSegment = showFormulas ? 1 : 0
         tableView.setAccessibilityLabel(String(localized: "\(workbook?.sheetNames[activeSheet] ?? entry.name) sheet"))
+        if let offset = restoreOffset {
+            restoreOffset = nil
+            scroll(to: offset)
+        }
+    }
+
+    /// Scroll the grid to `offset`, or as near as the sheet (which may have become shorter) allows.
+    private func scroll(to offset: NSPoint) {
+        tableView.tile()
+        let clip = scrollView.contentView
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: offset, size: clip.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clip)
+        ruler.needsDisplay = true
     }
 
     private func buildTabs(_ names: [String]) {
@@ -389,16 +409,17 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
         tabsScroll.reflectScrolledClipView(tabsScroll.contentView)
     }
 
-    @objc private func tabChanged(_ sender: NSSegmentedControl) { showSheet(sender.selectedSegment) }
+    @objc private func tabChanged(_ sender: NSSegmentedControl) {
+        restoreOffset = nil  // another sheet starts at its top
+        showSheet(sender.selectedSegment)
+    }
 
     @objc private func modeChanged(_ sender: NSSegmentedControl) {
         showFormulas = sender.selectedSegment == 1
-        guard var loaded = current else { return }
-        loaded.widths = SheetLayout.columnWidths(for: loaded.table, showFormulas: showFormulas)
-        current = loaded
-        remember(loaded, at: activeSheet)
-        for (index, column) in tableView.tableColumns.enumerated() where loaded.widths.indices.contains(index) {
-            column.width = loaded.widths[index]
+        guard let current else { return }
+        let widths = SheetLayout.columnWidths(for: current.table, showFormulas: showFormulas)
+        for (index, column) in tableView.tableColumns.enumerated() where widths.indices.contains(index) {
+            column.width = widths[index]
         }
         tableView.reloadData()
     }
@@ -410,21 +431,9 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
         let changed = new.modified != entry.modified || new.size != entry.size
         entry = new
         guard changed, isViewLoaded else { return true }
-        let offset = scrollView.contentView.bounds.origin
-        let sheet = activeSheet
-        load(keepingSheet: sheet)
-        // the scroll position comes back once the sheet is drawn again
-        Task { [weak self] in
-            for _ in 0..<50 {
-                try? await Task.sleep(for: .milliseconds(40))
-                guard let self else { return }
-                if state == .loaded {
-                    scrollView.contentView.scroll(to: offset)
-                    scrollView.reflectScrolledClipView(scrollView.contentView)
-                    return
-                }
-            }
-        }
+        // taken once: a second change before the first read is done must not remember a half-drawn place
+        if restoreOffset == nil, current != nil { restoreOffset = scrollView.contentView.bounds.origin }
+        load(keepingSheet: activeSheet)
         return true
     }
 
@@ -461,6 +470,8 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
             result["mountedRows"] = visible.length
             result["visibleRowNumbers"] = visible.length > 0 ? Array((visible.location + 1)...NSMaxRange(visible)) : []
             result["gutterWidth"] = Double(ruler.ruleThickness)
+            result["columnWidths"] = tableView.tableColumns.prefix(12).map { Double($0.width) }
+            result["keyboardInGrid"] = view.window?.firstResponder === tableView
             result["numericFirstDataRow"] = table.rows.count > 1 ? table.rows[1].prefix(12).map(\.isNumeric) : []
         }
         return result
@@ -471,7 +482,8 @@ final class SheetPreviewViewController: NSViewController, PreviewRendering, NSTa
     func numberOfRows(in tableView: NSTableView) -> Int { current?.table.rowCount ?? 0 }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let current, let tableColumn, let index = tableView.tableColumns.firstIndex(of: tableColumn) else { return nil }
+        // the column's place is in its identifier ("c12"): asking the table for it would walk up to 200 columns for every cell
+        guard let current, let tableColumn, let index = Int(tableColumn.identifier.rawValue.dropFirst()) else { return nil }
         let cell = tableView.makeView(withIdentifier: SheetCellView.identifier, owner: nil) as? SheetCellView ?? SheetCellView()
         let table = current.table
         cell.configure(

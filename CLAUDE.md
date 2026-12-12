@@ -2384,7 +2384,8 @@ click below); reading it needs a BIFF reader nobody could prove here without rea
   `cancelled` + `failed`, `peakInFlight` ≤ 2, `liveRenderers`).
   - `SheetCSV`: RFC 4180 and the files that exist — quoted fields with delimiters, `""` and line breaks, CRLF / LF / lone CR, ragged rows, Excel's `sep=;` line, and
     the delimiter detected from the first 40 records (`,` `;` tab `|`: the one that splits them into the same number of fields most often; `.tsv` pins the tab).
-    `SheetTextDecoding`: UTF-8 (± BOM), UTF-16 (BOM or the zero-byte pattern), else Windows-1252 — a legacy export always opens.
+    `SheetTextDecoding`: UTF-8 (± BOM), UTF-16 (BOM or the zero-byte pattern), else Windows-1252 — a legacy export always opens. Only a regular file is opened
+    (a named pipe would wait for a writer for good and hold a reading slot).
   - `SheetZip`: a small ZIP reader **internal to this lane** (central directory + one part at a time, raw DEFLATE through `compression_stream` in 64 KB pieces). P4's
     archive reader lists and extracts; this one only hands parts to the XML readers — do not merge them without need.
   - `SheetXLSX`: `workbook.xml` + its relationships (sheet names, hidden state, the 1900 / 1904 date system), `sharedStrings.xml` (rich-text runs joined, phonetic
@@ -2395,13 +2396,17 @@ click below); reading it needs a BIFF reader nobody could prove here without rea
   - `SheetODS`: one pass over `content.xml`; a cell shows its stored display text (`<text:p>`), `table:formula` feeds the Formulas view, `number-…-repeated`
     counts are clamped (a file may write 2⁶³ there). A document saved with a password says so (`META-INF/manifest.xml` has `encryption-data`).
 - **Limits** (`SheetLimits`; a 2 GB file is never read whole): CSV / TSV — the first **50 MB** of the file and **1,000,000 cells** (a 100,000-row export shows all
-  its rows); XLSX / ODS — **200,000 cells** and **50 MB of XML** per sheet (50 MB of shared strings); 200 columns drawn; a cell's text cut at 1,000 characters. A
+  its rows); XLSX / ODS — **200,000 cells** and **50 MB of XML** per sheet (50 MB of shared strings), 4,000,000 cells per .ods document (later sheets say "Too large to
+  preview"). **The cell count is what is kept in memory**: every cell a row stores up to its last filled one (the empty ones before a value in column GR too) and
+  every formula with no value — count anything new a reader keeps, or a kilobyte of repeats fills the memory. 1,000 format codes of 1,024 bytes per workbook; 200 columns drawn; a cell's text cut at 1,000 characters. A
   table that was cut says "Showing the first N rows" (`SheetTruncation`). The grid is a view-based `NSTableView` with a fixed row height: 100,000 rows cost the
   screenful that is mounted (`mountedRows` in the renderer state). Column widths fit the first 200 rows' text between 44 and 220 pt (`SheetLayout`; the user can
-  drag a column wider) and never the pane.
-- **A hostile file** (tests: `SheetXLSXTests`, `SheetZipTests`, e2e `xxe`):
-  - **XXE / entity bombs — three layers** (`SheetXML`, the ONE way this lane parses XML): (1) `declaresDoctype` reads the prolog before the parser sees a byte and
-    refuses any part with a `<!DOCTYPE` (an Office / OpenDocument part never has one; UTF-8 and UTF-16); (2) `XMLParser.shouldResolveExternalEntities = false`;
+  drag a column wider) and never the pane. A file saved again while shown keeps the sheet and the scroll position (`restoreOffset`, applied when the new table is
+  drawn — not on a timer); a read that fails gives the keyboard back to the list (`giveUpKeyboard`).
+- **A hostile file** (tests: `SheetXLSXTests`, `SheetHostileTests`, e2e `xxe`):
+  - **XXE / entity bombs — three layers** (`SheetXML`, the ONE way this lane parses XML): (1) `SheetXML.prolog` reads the prolog before the parser sees a byte and
+    hands on only a UTF-8 / UTF-16 part with no `<!DOCTYPE` (an Office / OpenDocument part never has one); a part that declares another encoding is refused,
+    because `XMLParser` honours `encoding="UTF-7"`, where a DOCTYPE cannot be seen in the bytes; (2) `XMLParser.shouldResolveExternalEntities = false`;
     (3) a delegate that stops at any entity declaration it is told about. Layer 1 exists because **`XMLParser` does not report an external entity declaration to its
     delegate while resolving is off** (measured on macOS 27: the reference and the text after it are silently dropped) — the delegate alone would show a hostile
     workbook with a hole in it instead of refusing it. Relationships with `TargetMode="External"` are never followed.
@@ -2419,7 +2424,7 @@ click below); reading it needs a BIFF reader nobody could prove here without rea
     has no tabs): guard with `segmentCount`.
 - **Test state** (`features.preview.rendererState`): `state` (`loading` / `loaded` / `failed` / `unsupported`), `format`, `sheets`, `activeSheet(Name)`, `tabsShown`,
   `rows`, `columns`, `headerRow`, `status`, `truncated(Rows|Columns)`, `formulasAvailable`, `showFormulas`, `columnLetters`, `firstRows` (12 × 12, formulas when the
-  switch is on), `lastRow`, `mountedRows`, `visibleRowNumbers`, `gutterWidth`, `delimiter`, `encoding`, `error`. On screen: `preview.sheet.table`, cells
+  switch is on), `lastRow`, `mountedRows`, `visibleRowNumbers`, `gutterWidth`, `columnWidths`, `keyboardInGrid`, `delimiter`, `encoding`, `error`. On screen: `preview.sheet.table`, cells
   `preview.sheet.cell:<A1 address>` (the mounted ones), column headers `column:c<index>`, the tabs and the Values / Formulas switch as `AXRadioButton`s found by
   label, `preview.sheet.status`, `preview.sheet.note`. Workbooks for tests are XML strings zipped with `/usr/bin/zip` (`SheetFixtures`, `P5_PreviewSheetsTests.workbook`).
 

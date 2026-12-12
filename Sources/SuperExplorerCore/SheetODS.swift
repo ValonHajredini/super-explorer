@@ -50,6 +50,9 @@ private final class ContentHandler: SheetXMLHandler {
     private var rows: [[SheetCell]] = []
     private var widest = 0
     private var cellCount = 0
+    /// The cells of the tables before this one: the document is read in one pass and all of it is kept.
+    private var cellsBefore = 0
+    private var lastFormulaRow = -1
     private var pendingEmptyRows = 0
     private var tableDone = false
     private var tableDepth = 0
@@ -95,12 +98,15 @@ private final class ContentHandler: SheetXMLHandler {
                 stop(parser)
                 return
             }
-            current = SheetTable(name: SheetXML.attribute(attributes, local: "name") ?? "Sheet\(tables.count + 1)")
+            current = SheetTable(name: SheetLimits.clipSheetName(SheetXML.attribute(attributes, local: "name") ?? "Sheet\(tables.count + 1)"))
             rows = []
             widest = 0
             cellCount = 0
+            lastFormulaRow = -1
             pendingEmptyRows = 0
             tableDone = false
+            // the document's own limit was reached: this sheet has its tab and says it is too large
+            if cellsBefore >= limits.maxWorkbookCells { markRowsCut(parser) }
         case "table-row" where tableDepth == 1 && !tableDone:
             inRow = true
             row = []
@@ -186,7 +192,6 @@ private final class ContentHandler: SheetXMLHandler {
             while row.count < column { row.append(.empty) }
             row.append(SheetCell(text: text, isNumeric: numeric))
             if let formula { rowFormulas[column] = limits.clip(formula) }
-            if !text.isEmpty { cellCount += 1 }
             column += 1
         }
         if cellRepeat > repeatCount { column += cellRepeat - repeatCount }
@@ -203,7 +208,10 @@ private final class ContentHandler: SheetXMLHandler {
             return
         }
         let repeatCount = max(1, min(rowRepeat, 1000))  // a repeated filled row is repeated, with a bound
-        for repetition in 0..<repeatCount {
+        // what the row costs is what it stores: its cells up to the last filled one (the empty ones before it too) and every
+        // formula past them — a sheet of formulas with no cached value, repeated a thousand times, must reach the limit too
+        let stored = row.count + rowFormulas.keys.count { $0 >= row.count }
+        for _ in 0..<repeatCount {
             if rows.count + pendingEmptyRows >= limits.maxRows {
                 markRowsCut(parser)
                 return
@@ -219,8 +227,9 @@ private final class ContentHandler: SheetXMLHandler {
                 current?.formulas[SheetCellAddress(row: index, column: formulaColumn)] = formula
                 widest = max(widest, formulaColumn + 1)  // a formula with no value yet is still a column of the sheet
             }
-            if repetition > 0 { cellCount += row.filter { !$0.isEmpty }.count }
-            if cellCount >= limits.maxCells {
+            if !rowFormulas.isEmpty { lastFormulaRow = index }
+            cellCount += stored
+            if cellCount >= limits.maxCells || cellsBefore + cellCount >= limits.maxWorkbookCells {
                 markRowsCut(parser)
                 return
             }
@@ -235,7 +244,9 @@ private final class ContentHandler: SheetXMLHandler {
 
     private func closeTable() {
         guard var table = current else { return }
-        while let last = rows.last, last.isEmpty { rows.removeLast() }
+        // blank rows at the end are not part of the sheet — but a row of formulas with no cached value is
+        while rows.count > lastFormulaRow + 1, let last = rows.last, last.isEmpty { rows.removeLast() }
+        cellsBefore += cellCount
         table.rows = rows
         table.columnCount = min(widest, limits.maxColumns)
         tables.append(table)

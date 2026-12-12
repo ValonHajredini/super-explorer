@@ -56,9 +56,12 @@ final class SheetZipArchive {
     private func read(at offset: Int, count: Int) throws -> Data {
         guard offset >= 0, count >= 0, offset + count <= fileSize else { throw SheetError.damaged }
         do {
-            try handle.seek(toOffset: UInt64(offset))
-            guard let data = try handle.read(upToCount: count), data.count == count else { throw SheetError.damaged }
-            return data
+            // (in a pool of its own: what `FileHandle` hands out is autoreleased, and an inflate asks for thousands of pieces)
+            return try autoreleasepool {
+                try handle.seek(toOffset: UInt64(offset))
+                guard let data = try handle.read(upToCount: count), data.count == count else { throw SheetError.damaged }
+                return data
+            }
         } catch let error as SheetError {
             throw error
         } catch {
@@ -188,6 +191,7 @@ final class SheetZipArchive {
                 stream.src_size = raw.count
                 repeat {
                     var produced = 0
+                    let pending = stream.src_size
                     let status: compression_status = outBuffer.withUnsafeMutableBufferPointer { out in
                         stream.dst_ptr = out.baseAddress!
                         stream.dst_size = out.count
@@ -209,9 +213,14 @@ final class SheetZipArchive {
                         finished = true
                         return
                     }
-                    if produced == 0, stream.src_size == 0 {
+                    if produced == 0, stream.src_size == 0 || stream.src_size == pending {
+                        // nothing came out, and either nothing is left to read or nothing was read: a decoder that makes no
+                        // progress must not keep this loop going
                         idleCalls += 1
-                        if idleCalls > 2 { break }  // nothing more to get from what we have
+                        if idleCalls > 2 {
+                            if stream.src_size > 0 { failure = .damaged }
+                            break
+                        }
                     } else {
                         idleCalls = 0
                     }

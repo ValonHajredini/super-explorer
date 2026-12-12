@@ -414,6 +414,66 @@ struct P5_PreviewSheetsTests {
         }
     }
 
+    // MARK: a file that changes under the preview, and the keyboard
+
+    /// A click on cell A1: the grid takes the keyboard.
+    static func focusGrid(_ app: SuperExplorerApp) async throws {
+        try await app.click(identifier: "preview.sheet.cell:A1")
+        try await app.waitUntil("the grid has the keyboard") { sheet($0).json["keyboardInGrid"].bool == true }
+    }
+
+    @Test("a file saved again while it is being read on in the pane stays scrolled where it was")
+    func keepsItsPlace() async throws {
+        let lines = (1...500).map { "row \($0),\($0)" }.joined(separator: "\n") + "\n"
+        let fx = try Fixture.make(["long.csv": .file(lines)])
+        defer { fx.delete() }
+        // the delay makes the second read outlast anything that does not wait for it
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_SHEET_DELAY_MS": "300"]) { app in
+            try await Self.select(app, fx, "long.csv")
+            try await Self.focusGrid(app)
+            try await app.key("end")
+            try await app.waitUntil("scrolled to the end") { Self.sheet($0).json["visibleRowNumbers"].array.compactMap(\.int).contains(500) }
+            try fx.write("long.csv", lines + "row 501,501\n")
+            try await app.waitUntil(timeout: 60, "the new row is read") { Self.sheet($0).rows == 501 }  // FSEvents lags on a busy Mac
+            try await Task.sleep(for: .milliseconds(500))
+            let visible = Self.sheet(try await app.state()).json["visibleRowNumbers"].array.compactMap(\.int)
+            #expect((visible.first ?? 0) > 400, "still at the end of the file: \(visible)")
+        }
+    }
+
+    @Test("a workbook that breaks while the grid has the keyboard gives it back to the list")
+    func keyboardBackFromABrokenFile() async throws {
+        let fx = try Fixture.make(["a.xlsx": .data(try Self.budget()), "b.txt": "two"])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.select(app, fx, "a.xlsx")
+            try await Self.focusGrid(app)
+            try fx.write("a.xlsx", "this is not a zip file any more")
+            try await app.waitUntil(timeout: 60, "the message") { Self.sheet($0).state == "failed" }
+            try await app.key("down")
+            try await app.waitUntil("↓ moves the list's selection") { Self.preview($0).title == "b.txt" }
+        }
+    }
+
+    @Test("in Formulas mode another sheet's columns are as wide as its formulas")
+    func formulaWidthsOnEverySheet() async throws {
+        let long = "<c r=\"A1\"><f>SUM(B1:B1)+SUM(C1:C1)+SUM(D1:D1)+SUM(E1:E1)</f><v>1</v></c>"
+        let xml = Self.sheetXML([(1, long)])
+        let fx = try Fixture.make(["two.xlsx": .data(try Self.workbook(sheets: [("One", xml), ("Two", xml)]))])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.select(app, fx, "two.xlsx")
+            try await app.click(label: "Formulas", role: "AXRadioButton")
+            try await app.waitUntil("formulas shown") { Self.sheet($0).showFormulas }
+            try await app.click(label: "Two", role: "AXRadioButton")
+            try await app.waitUntil("Two is shown") { Self.sheet($0).activeSheetName == "Two" && Self.sheet($0).state == "loaded" }
+            let s = Self.sheet(try await app.state())
+            #expect(s.showFormulas)
+            let width = s.json["columnWidths"].array.first?.double ?? 0
+            #expect(width > 150, "the column fits the formula, not the value 1: \(width)")
+        }
+    }
+
     // MARK: the look
 
     @Test("light mode: the budget workbook in the pane, and a CSV")

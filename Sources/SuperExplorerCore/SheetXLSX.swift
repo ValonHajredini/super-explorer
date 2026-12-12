@@ -104,7 +104,11 @@ enum SheetXLSX {
         let part = try zip.part(named: path, maxBytes: limits.maxPartBytes, allowPartial: true, cancel: cancel)
         let handler = StylesHandler(cancel: cancel)
         // a damaged styles part only costs the number formats (the numbers show as General) — a hostile one refuses the workbook
-        if SheetXML.declaresDoctype(part.data) { throw SheetError.damaged }
+        switch SheetXML.prolog(of: part.data) {
+        case .doctype, .foreignEncoding: throw SheetError.damaged
+        case .unreadable: return XLSXStyles(cellFormatIDs: [], customCodes: [:])
+        case .element: break
+        }
         do { try SheetXML.parse(part.data, with: handler, partial: true) } catch SheetError.cancelled { throw SheetError.cancelled } catch {
             if handler.hostile { throw SheetError.damaged }
         }
@@ -136,10 +140,12 @@ struct XLSXStyles: Sendable {
     var customCodes: [Int: String]
 }
 
-/// The formats of a workbook, made on demand per style index, and the formatter that uses them. Per read; not shared.
+/// The formats of a workbook, made on demand, and the formatter that uses them. Per read; not shared.
 final class XLSXFormats {
     private let styles: XLSXStyles
-    private var cache: [Int: SheetNumberFormat?] = [:]
+    /// By number-format id, not by style: a file can write 65,000 styles that all name one long code, and each code is
+    /// worth reading once.
+    private(set) var cache: [Int: SheetNumberFormat?] = [:]
     let formatter: SheetValueFormatter
 
     init(styles: XLSXStyles, date1904: Bool, locale: Locale = .current) {
@@ -148,17 +154,11 @@ final class XLSXFormats {
     }
 
     func format(forStyle style: Int) -> SheetNumberFormat? {
-        if let cached = cache[style] { return cached }
-        var result: SheetNumberFormat?
-        if styles.cellFormatIDs.indices.contains(style) {
-            let id = styles.cellFormatIDs[style]
-            if let code = styles.customCodes[id] {
-                result = SheetNumberFormat(code: code)
-            } else {
-                result = SheetNumberFormat.builtin(id: id)
-            }
-        }
-        cache[style] = result
+        guard styles.cellFormatIDs.indices.contains(style) else { return nil }
+        let id = styles.cellFormatIDs[style]
+        if let cached = cache[id] { return cached }
+        let result = styles.customCodes[id].map { SheetNumberFormat(code: $0) } ?? SheetNumberFormat.builtin(id: id)
+        cache.updateValue(result, forKey: id)
         return result
     }
 }
@@ -196,7 +196,8 @@ private final class WorkbookHandler: SheetXMLHandler {
         case "sheet":
             guard sheets.count < 512 else { return }
             let state = attributes["state"] ?? "visible"
-            sheets.append(Sheet(name: attributes["name"] ?? "Sheet\(sheets.count + 1)", relationshipID: SheetXML.attribute(attributes, local: "id"), hidden: state != "visible"))
+            let name = SheetLimits.clipSheetName(attributes["name"] ?? "Sheet\(sheets.count + 1)")
+            sheets.append(Sheet(name: name, relationshipID: SheetXML.attribute(attributes, local: "id"), hidden: state != "visible"))
         default: break
         }
     }
@@ -205,17 +206,23 @@ private final class WorkbookHandler: SheetXMLHandler {
 private final class StylesHandler: SheetXMLHandler {
     var customCodes: [Int: String] = [:]
     var cellFormatIDs: [Int] = []
+    static let maxCodeBytes = 1024
+    static let maxCustomCodes = 1000
+    static let maxCellFormats = 65_536
     private var inCellXfs = false
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes: [String: String] = [:]) {
         tick(parser)
         switch elementName {
         case "numFmt":
-            if let id = attributes["numFmtId"].flatMap({ Int($0) }), let code = attributes["formatCode"] { customCodes[id] = code }
+            // Excel's own limits and a little more: a code is at most 255 characters and a workbook has a few hundred of them.
+            // A longer code is not a format (the cell shows its plain number); every code costs a formatter when it is used.
+            guard let id = attributes["numFmtId"].flatMap({ Int($0) }), let code = attributes["formatCode"] else { break }
+            if code.utf8.count <= Self.maxCodeBytes, customCodes.count < Self.maxCustomCodes || customCodes[id] != nil { customCodes[id] = code }
         case "cellXfs":
             inCellXfs = true
         case "xf":
-            if inCellXfs { cellFormatIDs.append(attributes["numFmtId"].flatMap { Int($0) } ?? 0) }
+            if inCellXfs, cellFormatIDs.count < Self.maxCellFormats { cellFormatIDs.append(attributes["numFmtId"].flatMap { Int($0) } ?? 0) }
         default: break
         }
     }
@@ -280,7 +287,7 @@ private final class SheetDataHandler: SheetXMLHandler {
     private var inRow = false
     private var cellCount = 0
     private var widest = 0
-    private var stopAtRowEnd = false
+    private var lastFormulaRow = -1
 
     // the cell being read
     private var inCell = false
@@ -378,7 +385,6 @@ private final class SheetDataHandler: SheetXMLHandler {
         let cell = SheetCell(text: limits.clip(text), isNumeric: numeric)
         if row.count == column { row.append(cell) } else { row[column] = cell }
         if let formula { rowFormulas[SheetCellAddress(row: rowIndex, column: column)] = limits.clip(formula) }
-        if !text.isEmpty { cellCount += 1 }
     }
 
     private func finishRow(_ parser: XMLParser) {
@@ -386,9 +392,17 @@ private final class SheetDataHandler: SheetXMLHandler {
         while rows.count < rowIndex { rows.append([]) }
         if rows.count == rowIndex { rows.append(row) } else if rowIndex >= 0, rowIndex < rows.count { rows[rowIndex] = row }
         widest = max(widest, row.count)
+        // what the row costs is what it stores: its cells up to the last filled one (the empty ones before a value in column
+        // GR are 199 cells of memory) and every formula past them — so neither a sparse sheet nor one made of formulas with no
+        // cached value gets past the limit
+        cellCount += row.count
         if !rowFormulas.isEmpty {
             // a formula with no cached value is an empty cell, but its column is part of the sheet (the Formulas view shows it)
-            for address in rowFormulas.keys { widest = max(widest, address.column + 1) }
+            for address in rowFormulas.keys {
+                widest = max(widest, address.column + 1)
+                if address.column >= row.count { cellCount += 1 }
+            }
+            lastFormulaRow = max(lastFormulaRow, rowIndex)
             table.formulas.merge(rowFormulas) { _, new in new }
             rowFormulas.removeAll(keepingCapacity: true)
         }
@@ -441,7 +455,8 @@ private final class SheetDataHandler: SheetXMLHandler {
 
     /// Called once the parse is over, whichever way it ended: the rows collected become the table.
     func finish() {
-        while let last = rows.last, last.isEmpty { rows.removeLast() }
+        // blank rows at the end are not part of the sheet — but a row of formulas with no cached value is (the Formulas view shows it)
+        while rows.count > lastFormulaRow + 1, let last = rows.last, last.isEmpty { rows.removeLast() }
         table.rows = rows
         table.columnCount = min(widest, limits.maxColumns)
     }

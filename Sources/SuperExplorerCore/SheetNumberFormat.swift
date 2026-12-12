@@ -150,12 +150,12 @@ public struct SheetNumberFormat: Sendable, Equatable {
         let bare = stripDecorations(section).lowercased().replacingOccurrences(of: "general", with: "")
         if bare.contains("am/pm") || bare.contains("a/p") { return true }
         var sawScientific = false
-        for (index, ch) in bare.enumerated() {
+        let chars = Array(bare)
+        for (index, ch) in chars.enumerated() {
             switch ch {
             case "y", "d", "h", "s", "m": if !sawScientific { return true }
             case "e":
                 // "E+" / "E-" after a digit placeholder is scientific notation, not an era
-                let chars = Array(bare)
                 if index + 1 < chars.count, chars[index + 1] == "+" || chars[index + 1] == "-" { sawScientific = true }
             default: break
             }

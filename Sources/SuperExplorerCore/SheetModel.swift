@@ -138,8 +138,12 @@ public struct SheetTable: Sendable {
 
 /// How much of a file the preview reads. A 2 GB spreadsheet must never be read whole.
 public struct SheetLimits: Sendable, Equatable {
-    /// Filled cells per sheet; the table ends at the end of the row that reaches it.
+    /// Cells per sheet — every cell a row stores, up to its last filled one, and every formula; the table ends at the end of
+    /// the row that reaches it.
     public var maxCells: Int
+    /// Cells of a whole document that is read in one pass (an .ods): the sheets after the one that reaches it show nothing
+    /// and say so.
+    public var maxWorkbookCells = 4_000_000
     public var maxRows = 1_048_576
     /// Columns drawn (an `NSTableView` column is a real object).
     public var maxColumns = 200
@@ -160,7 +164,13 @@ public struct SheetLimits: Sendable, Equatable {
     public static let text = SheetLimits(maxCells: 1_000_000)
 
     func clip(_ text: String) -> String {
-        text.count > maxCellCharacters ? String(text.prefix(maxCellCharacters)) + "…" : text
+        // (a text of that many bytes or fewer has that many characters or fewer: most cells never count theirs)
+        text.utf8.count > maxCellCharacters && text.count > maxCellCharacters ? String(text.prefix(maxCellCharacters)) + "…" : text
+    }
+
+    /// A sheet's name as a tab shows it: Excel allows 31 characters, a file can write megabytes.
+    static func clipSheetName(_ name: String) -> String {
+        name.utf8.count > 100 && name.count > 100 ? String(name.prefix(100)) + "…" : name
     }
 }
 
@@ -224,7 +234,10 @@ public enum SheetText {
 
     /// The status line under the table.
     public static func status(for table: SheetTable) -> String {
-        if table.isEmpty { return String(localized: "Empty sheet") }
+        if table.isEmpty {
+            // nothing of it was read: the document's cell limit was reached in the sheets before it
+            return table.truncation.contains(.rows) ? String(localized: "Too large to preview") : String(localized: "Empty sheet")
+        }
         if !table.truncation.isEmpty {
             return truncated(rows: table.rowCount, columns: table.columnCount, cut: table.truncation)
         }
