@@ -277,4 +277,54 @@ struct GetInfoFollowTests {
         #expect(GetInfoLocator.locate(other, bookmark: otherBookmark) == .gone)
         #expect(GetInfoLocator.locate(other, bookmark: nil) == .gone)
     }
+
+    @Test func anItemIsFoundAgainOnItsOwnVolume() throws {
+        let box = try Sandbox()
+        let old = try box.file("before.txt")
+        let bookmark = try #require(GetInfoLocator.bookmark(for: old))
+        let home = try #require(GetInfoVolume.of(old))
+        #expect(GetInfoLocator.locate(old, bookmark: bookmark, volume: home) == .found(old))
+        #expect(GetInfoLocator.locate(old, bookmark: nil, volume: home) == .found(old))
+        let new = box.url("after.txt")
+        try FileManager.default.moveItem(at: old, to: new)
+        guard case .found(let found) = GetInfoLocator.locate(old, bookmark: bookmark, volume: home) else {
+            Issue.record("the renamed file was not found on its own volume")
+            return
+        }
+        #expect(found.realPath == new.realPath)
+        #expect(GetInfoVolume.of(new) == home, "a rename does not change the volume")
+        #expect(GetInfoVolume.of(box.url("nothing-here.txt")) == nil)
+    }
+
+    /// The window was opened on one volume; what a bookmark or the path answers now is on another (the drive was ejected and a
+    /// look-alike is mounted — see `I1_GetInfoTests.aWindowNeverFollowsItsItemOntoALookAlikeVolume` for the real thing with two disk
+    /// images). Here the "other volume" is made by saying the item used to be on a different one.
+    @Test func whatIsFoundOnAnotherVolumeIsNotOurItem() throws {
+        let box = try Sandbox()
+        let file = try box.file("report.txt")
+        let bookmark = try #require(GetInfoLocator.bookmark(for: file))
+        let here = try #require(GetInfoVolume.of(file))
+        let otherDevice = GetInfoVolume(device: here.device &+ 1, uuid: here.uuid)
+        let otherUUID = GetInfoVolume(device: here.device, uuid: "00000000-0000-0000-0000-000000000000")
+        for elsewhere in [otherDevice, otherUUID] {
+            #expect(GetInfoLocator.locate(file, bookmark: bookmark, volume: elsewhere) == .gone, "still at its path, but that is another volume: \(elsewhere)")
+            #expect(GetInfoLocator.locate(file, bookmark: nil, volume: elsewhere) == .gone, "the path alone answers the same")
+        }
+        // renamed: the bookmark finds it, on a volume that is not the window's
+        try FileManager.default.moveItem(at: file, to: box.url("renamed.txt"))
+        #expect(GetInfoLocator.locate(file, bookmark: bookmark, volume: otherDevice) == .gone)
+        #expect(GetInfoLocator.locate(file, bookmark: bookmark, volume: here) != .gone)
+    }
+
+    @Test func twoMountedVolumesAreToldApart() throws {
+        let box = try Sandbox()
+        let file = try box.file("a.txt")
+        let disk = try #require(GetInfoVolume.of(file))
+        let devices = try #require(GetInfoVolume.of(URL(fileURLWithPath: "/dev/null")))  // devfs: always mounted, never the disk
+        #expect(disk != devices && disk.device != devices.device)
+        #expect(disk.uuid != nil, "the disk has a UUID")
+        // a link is on the volume that holds it, wherever it points
+        try FileManager.default.createSymbolicLink(atPath: box.url("link").path, withDestinationPath: "/dev/null")
+        #expect(GetInfoVolume.of(box.url("link")) == disk)
+    }
 }

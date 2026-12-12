@@ -48,8 +48,11 @@ struct P1_PreviewPaneTests {
 
     static func entry(_ fx: Fixture, _ name: String) -> String { "entry:\(fx.path(name))" }
 
-    /// What the pane offers for a selection, in order: the header icon, the buttons (Open · Open With), then More… (Copy Path · Show in Finder).
-    static let selectionActions = ["preview.open", "preview.fullsize", "preview.open-with", "preview.more.copy-path", "preview.more.reveal"]
+    /// What the pane offers for a selection, in order: the header icon, the buttons (Open · Open With), then More… (Add to Drop Stack — DS1's
+    /// line — · Copy Path · Show in Finder).
+    static let selectionActions = [
+        "preview.open", "preview.fullsize", "preview.open-with", "dropstack.preview.add", "preview.more.copy-path", "preview.more.reveal",
+    ]
 
     // MARK: reading the pane
 
@@ -214,6 +217,77 @@ struct P1_PreviewPaneTests {
             #expect(p.subtitle.hasSuffix("folder sizes not included"), "a folder's size needs a walk: \(p.subtitle)")
             let els = try await app.elements()
             #expect(els.text(identifier: "preview.title") == "3 items")
+        }
+    }
+
+    // MARK: the card and the pane share one listing and one watch
+
+    @Test("the folder card shares the pane's listing and watch: the folder on screen is listed once, and only a selected subfolder gets a watch of its own")
+    func theFolderCardSharesThePanesListing() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        @Sendable func counted(_ state: AppState) -> String? { Self.preview(state).json["countedFolder"].string }
+        @Sendable func listings(_ state: AppState) -> Int? { Self.preview(state).json["countedListings"].int }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            // the folder you are in: its card counts the pane's own listing — a second listing would load every row / tile again and
+            // ask Quick Look for every thumbnail twice. Wait past the watcher's one verification (500 ms) so a late re-list would show
+            try await app.waitUntil("the folder card counts the folder on screen") {
+                Self.preview($0).target == "folder" && Self.preview($0).itemCount == 6 && counted($0) == fx.path
+            }
+            try await Task.sleep(for: .milliseconds(1_200))
+            var state = try await app.state()
+            #expect(listings(state) == 1, "the folder on screen was listed \(listings(state) ?? -1) times; once is the pane's own")
+            #expect(state.watchedFolders == 1, "one folder on screen, one watch: \(state.watchedFolders)")
+
+            // the count is still live — through the pane's watch
+            try fx.write("new.txt", "new")
+            try await app.waitUntil("7 items") { Self.preview($0).itemCount == 7 && $0.pane.visibleNames.contains("new.txt") }
+            let afterTheNewFile = try #require(listings(try await app.state()))
+
+            // the icon view: the same listing, the same watch
+            try await app.click(label: "Icons", role: "AXRadioButton")
+            try await app.waitUntil("the pane shows icons") { $0.pane.viewMode == "icon" && Self.preview($0).itemCount == 7 }
+            try await Task.sleep(for: .milliseconds(700))
+            state = try await app.state()
+            #expect(listings(state) == afterTheNewFile, "another view of the same folder lists nothing: \(listings(state) ?? -1) ≠ \(afterTheNewFile)")
+            #expect(state.watchedFolders == 1)
+
+            // a selected subfolder is not on screen: its card lists and watches it — one more watch, and its count is live
+            try await app.click(identifier: Self.entry(fx, "Photos"))
+            try await app.waitUntil("Photos is counted") { counted($0) == fx.path("Photos") && Self.preview($0).itemCount == 3 }
+            #expect(try await app.state().watchedFolders == 2, "the folder on screen and the one the card counts")
+            try fx.write("Photos/four.txt", "4")
+            try await app.waitUntil("4 items") { Self.preview($0).itemCount == 4 }
+
+            // … and that watch goes with the selection
+            try await app.click(identifier: Self.entry(fx, "notes.txt"))
+            try await app.waitUntil("a file: nothing is counted") { Self.preview($0).title == "notes.txt" && counted($0) == nil }
+            #expect(try await app.state().watchedFolders == 1)
+
+            // walking into a folder the card counts already: the pane lists it for itself (once), the card joins that listing and
+            // that watch — nothing more is listed for it, and the folder we left is let go
+            try await app.click(identifier: Self.entry(fx, "Solo"))
+            try await app.waitUntil("Solo is counted") { counted($0) == fx.path("Solo") && Self.preview($0).itemCount == 1 }
+            let whileSelected = try #require(listings(try await app.state()))
+            try await app.doubleClick(identifier: Self.entry(fx, "Solo"))
+            try await app.waitUntil("in Solo, its card up") {
+                $0.pane.path == fx.path("Solo") && $0.pane.selection.isEmpty && Self.preview($0).target == "folder"
+                    && counted($0) == fx.path("Solo") && Self.preview($0).itemCount == 1
+            }
+            try await Task.sleep(for: .milliseconds(1_200))
+            state = try await app.state()
+            #expect(
+                listings(state) == whileSelected + 1,
+                "Solo was listed \((listings(state) ?? -1) - whileSelected) times on the way in; once is the pane's own")
+            #expect(state.watchedFolders == 1, "the folder we left is let go: \(state.watchedFolders)")
+
+            // the column view previews the selection itself: the pane is away and counts nothing, whether the user wants it or not
+            try await app.key("cmd+3")
+            try await app.waitUntil("the column view: the pane is away") { $0.pane.viewMode == "column" && !Self.preview($0).shown && counted($0) == nil }
+            let inColumns = try await app.state().watchedFolders
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("the pane is not wanted") { !Self.preview($0).userWants }
+            #expect(try await app.state().watchedFolders == inColumns, "the pane adds no watch to the column view's own")
         }
     }
 
@@ -574,8 +648,9 @@ struct P1_PreviewPaneTests {
             try await app.waitUntil("opened with the default app") { $0.feature("openwith")["opened"].array.count == 1 }
             #expect(try await app.state().feature("openwith")["opened"].array[0]["paths"].strings == [fx.path("notes.txt")])
 
-            // More…: Copy Path (Edit ▸ Copy as Pathname — the app's pasteboard, never the developer's clipboard) · Show in Finder
-            #expect(try await popUp("More…") == ["Copy Path", "Show in Finder"])
+            // More…: Add to Drop Stack (DS1) · Copy Path (Edit ▸ Copy as Pathname — the app's pasteboard, never the developer's clipboard) ·
+            // Show in Finder
+            #expect(try await popUp("More…") == ["Add to Drop Stack", "Copy Path", "Show in Finder"])
             #expect(try await app.menu(["Context Menu", "Copy Path"]).performed)
             try await app.waitUntil("the path is on the clipboard") { _ in pasteboard().string(forType: .string) == fx.path("notes.txt") }
             _ = try await popUp("More…")

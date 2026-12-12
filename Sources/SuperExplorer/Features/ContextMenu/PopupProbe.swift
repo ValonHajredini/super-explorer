@@ -40,12 +40,13 @@ enum PopupProbe {
                     .first { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
                 found["menuWindowOnScreen"] = menuWindow != nil
                 if let path = ProcessInfo.processInfo.environment["SE_POPUP_CAPTURE"], let number = menuWindow?[kCGWindowNumber as String] as? Int {
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                    process.arguments = ["-x", "-o", "-l\(number)", path]
-                    try? process.run()
-                    process.waitUntilExit()
-                    found["captured"] = process.terminationStatus == 0
+                    // with a deadline (`WindowCapture`): a capture that hangs is ended and reported, the menu still closes
+                    switch WindowCapture.run(windowNumber: number, to: path) {
+                    case .success: found["captured"] = true
+                    case .failure(let failure):
+                        found["captured"] = false
+                        found["captureFailure"] = failure.description
+                    }
                 }
                 result = found
                 menu.cancelTracking()

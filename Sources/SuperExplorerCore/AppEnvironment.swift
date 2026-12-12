@@ -48,11 +48,20 @@ public struct AppEnvironment: Sendable, Equatable {
     /// screenshot never shows the developer's own apps. `installed` (or unset) = the real detection. E2EKit sets `terminal`.
     public var launcherDefaultIDs: [String]?
 
+    /// `SE_SCREENCAPTURE_PATH` — **only with `SE_E2E=1`**: the program the app runs where it would run `/usr/sbin/screencapture` (the driver's
+    /// compositor screenshots, the Quick Look panel and menu captures), so a test can stand a helper in that never ends and prove the
+    /// app does not wait for it for ever (FLK). nil otherwise — a real run cannot be pointed at another program by a stray variable.
+    public var screencaptureExecutable: URL?
+    /// `SE_SCREENCAPTURE_TIMEOUT_MS` — **only with `SE_E2E=1`**: how long the app waits for one capture before it ends the helper
+    /// (default 15 s, `WindowCapture.defaultTimeoutSeconds`), so a test of that deadline need not wait 15 s. nil otherwise.
+    public var screencaptureTimeoutSeconds: TimeInterval?
+
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
         e2eSocketPath: String? = nil, watchStartDelayMilliseconds: Int = 0,
         trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil, suggestDelayMilliseconds: Int = 0,
-        spotlightRoot: URL? = nil, copyThrottleMilliseconds: Int = 0
+        spotlightRoot: URL? = nil, copyThrottleMilliseconds: Int = 0, screencaptureExecutable: URL? = nil,
+        screencaptureTimeoutSeconds: TimeInterval? = nil
     ) {
         self.startPath = startPath
         self.userData = userData
@@ -67,6 +76,8 @@ public struct AppEnvironment: Sendable, Equatable {
         self.spotlightRoot = spotlightRoot
         self.suggestDelayMilliseconds = suggestDelayMilliseconds
         self.copyThrottleMilliseconds = isE2E ? max(0, copyThrottleMilliseconds) : 0
+        self.screencaptureExecutable = isE2E ? screencaptureExecutable : nil
+        self.screencaptureTimeoutSeconds = isE2E ? screencaptureTimeoutSeconds : nil
     }
 
     public init(env: [String: String], realHome: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -101,5 +112,9 @@ public struct AppEnvironment: Sendable, Equatable {
             self.launcherDefaultIDs = nil
         }
         self.suggestDelayMilliseconds = (env["SE_E2E"] == "1" ? nonEmpty("SE_SUGGEST_DELAY_MS").flatMap { Int($0) } : nil).map { max(0, $0) } ?? 0
+        self.screencaptureExecutable =
+            env["SE_E2E"] == "1" ? nonEmpty("SE_SCREENCAPTURE_PATH").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } : nil
+        self.screencaptureTimeoutSeconds =
+            env["SE_E2E"] == "1" ? nonEmpty("SE_SCREENCAPTURE_TIMEOUT_MS").flatMap { Double($0) }.map { max(0.05, $0 / 1000) } : nil
     }
 }
