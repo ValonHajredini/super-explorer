@@ -138,12 +138,15 @@ struct P1_PreviewPaneTests {
             #expect(p.rows["Where"] == "/private/tmp")
             #expect(p.renderer == nil, "a folder is the pane's own card")
             #expect(p.actions == ["preview.fullsize"], "nothing selected: only Open Full Size, which previews the folder you are in, as Finder does")
-            try await app.click(label: "Open Full Size", role: "AXButton")
-            try await app.waitUntil("Quick Look shows the folder") {
-                $0.feature("quicklook")["visible"].bool == true && $0.feature("quicklook")["items"].strings == [fx.path]
+            // the Quick Look panel needs an awake, unlocked display (it never shows on a locked or sleeping screen); the cards below do not
+            if !Display.isUnavailable {
+                try await app.click(label: "Open Full Size", role: "AXButton")
+                try await app.waitUntil("Quick Look shows the folder") {
+                    $0.feature("quicklook")["visible"].bool == true && $0.feature("quicklook")["items"].strings == [fx.path]
+                }
+                #expect(try await app.command("quicklook.toggle"), "the same command closes it")
+                try await app.waitUntil("Quick Look is closed") { $0.feature("quicklook")["visible"].bool == false }
             }
-            #expect(try await app.command("quicklook.toggle"), "the same command closes it")
-            try await app.waitUntil("Quick Look is closed") { $0.feature("quicklook")["visible"].bool == false }
 
             // a folder: name, "Folder · N items" (singular for one), the same rows
             try await app.click(identifier: Self.entry(fx, "Photos"))
