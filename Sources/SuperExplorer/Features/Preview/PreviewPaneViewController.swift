@@ -502,6 +502,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         if let count = state.itemCount { result["itemCount"] = count }
         // the folder whose items the card counts live — one more FSEvents watch while it is not the pane's own folder
         result["countedFolder"] = counter.url?.path as Any? ?? NSNull()
+        result["countedListings"] = counter.listings as Any? ?? NSNull()
         if let renderer = state.renderer { result["rendererState"] = renderer.testState }
         return result
     }

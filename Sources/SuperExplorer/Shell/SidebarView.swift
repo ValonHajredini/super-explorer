@@ -46,8 +46,9 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .accessibilityIdentifier("sidebar")
         .background(SidebarKeysStayInTheList())
-        // a bar, not a plain inset: the rows that scroll under the pinned card (a long Tags section) fade under the system's
-        // scroll-edge effect instead of showing through it
+        // a bar, not a plain inset: the system gives a bar its own scroll edge, so the rows that scroll under the pinned card (a
+        // sidebar longer than the window: a long Tags section, a Drop Stack with its list open) fade under the scroll-edge effect
+        // instead of showing through it, text over text
         .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 ForEach(bottomSections) { section in

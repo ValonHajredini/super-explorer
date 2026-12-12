@@ -21,12 +21,17 @@ final class SuperExplorerApplication: NSApplication {
     /// run's folder) with its call stack. Swallowed silently it can leave Swift's executor bookkeeping dangling, and the app
     /// crashes later somewhere unrelated (see "Never let an Objective-C exception unwind through Swift" in CLAUDE.md); the log
     /// line says where it really began. Behaviour is unchanged: AppKit still reports and goes on as before.
-    override func reportException(_ exception: NSException) {
+    ///
+    /// `nonisolated` for the same reason as `isActive`, and more: AppKit calls this exactly when an exception has just unwound
+    /// through Swift, so the executor check of a main-actor method reads that dangling bookkeeping and crashes before the first
+    /// line runs — the report was lost and the crash looked like it came from here.
+    override nonisolated func reportException(_ exception: NSException) {
         if Self.reportsActiveForE2E {
             let stack = exception.callStackSymbols.prefix(40).joined(separator: "\n  ")
             FileHandle.standardError.write(Data("SE-E2E swallowed exception \(exception.name.rawValue): \(exception.reason ?? "")\n  \(stack)\n".utf8))
         }
-        super.reportException(exception)
+        nonisolated(unsafe) let reported = exception  // AppKit's own call, on the thread it came in on
+        super.reportException(reported)
     }
 
     override func sendEvent(_ event: NSEvent) {

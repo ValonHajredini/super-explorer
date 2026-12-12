@@ -77,7 +77,18 @@ Look the names up in the SDK, don't guess: `SDK=$(xcrun --show-sdk-path)`, then
 the **compositor capture** (`screencapture -l <window number>`, the window as the system draws it, glass included; an app may always
 capture its own windows). The driver falls back to the in-process render (flat, no glass) if that fails, says so in the answer,
 and the e2e screenshot tests fail on a fallback unless `SE_ALLOW_FLAT_SCREENSHOTS=1`. A story's screenshot must therefore come from
-a machine with a display. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
+a machine with a display. **A capture never hangs** (FLK): `screencapture` can hang for good while the display sleeps or the session is
+locked (a full gate once stood still 3.5 h on it), so every place that runs it — the driver's screenshot and the sheet picture
+(`E2EDriver+Screenshot` / `+SheetCapture`), the Quick Look panel capture, the context-menu probe — goes through
+`WindowCapture.run(windowNumber:to:)` (`Sources/SuperExplorer/E2E/WindowCapture.swift`). It waits at most 15 s on the main thread (run
+loop pumped, like `waitUntilExit`), ends a helper that is still running **by its own pid** (`BoundedProcess`, Core: SIGTERM, SIGKILL after
+2 s — never by name or pattern) and returns a `CaptureFailure` that says "did not finish within 15 s and was ended" plus the display
+state ("the display is asleep", "the screen is locked", "awake and unlocked"). The screenshot does not ask a hanging capture
+again, stops its tries after 25 s and falls back to the in-process picture with that note, so a driver request ends far inside the
+client's 60 s answer timeout; on a sleeping or locked display the screenshot tests accept the flat picture through
+`Display.flatScreenshotsAllowed` and `.needsAwakeDisplay` skips the rest, as before. New code that runs a helper which could wait on
+the screen or the network uses `BoundedProcess.run`, never a bare `waitUntilExit()`. Test seams (only with `SE_E2E=1`, below):
+`SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS`; `FLK_ScreenshotHangTests` stands in a capture that sleeps for ever. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
 ours look the same: a full-height glass column) — compare with a first-party app before "fixing" a native control.
 
 ### Native first — checklist (tick every line for your story)
@@ -141,6 +152,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
+| `SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS` | **only with `SE_E2E=1`**: the program the app runs where it would run `/usr/sbin/screencapture`, and how long (ms, default 15000) it waits for one capture before ending it by its pid (`WindowCapture`, FLK). A test stands in a program that records its pid and sleeps for ever to prove the app does not wait for it; `AppEnvironment.screencaptureExecutable` / `.screencaptureTimeoutSeconds` |
 | `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1). The Finder tags (T1) use it the same way: the sidebar's tags in use and "files tagged X" walk this folder (`TagWalk`) instead of asking Spotlight. |
 | `SE_SUGGEST_DELAY_MS` | **only with `SE_E2E=1`**: Go to Folder and the path bar's field hold every folder-suggestion answer back this long (a busy machine, a slow disk), so a test can prove Enter never takes a late, older answer (Q2.12) |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
@@ -234,7 +246,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 
 | Point | Contribution | Where it shows up |
 |---|---|---|
-| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10; a `safeAreaBar`, so rows that scroll under it fade under the scroll-edge effect). **See "Sidebar" below** |
+| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10; drawn in a `safeAreaBar`, so the system ends the list's rows above it with its own scroll edge when the sidebar is longer than the window — a card at the top, like the Drop Stack, makes that the usual case). **See "Sidebar" below** |
 | `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing/.inspector, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state. `.inspector` items sit at the far right, over the inspector (after a tracking separator) |
 | `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
 | `bottomBars` | `BottomBarContribution { id, order, make: (WindowContext) -> NSSplitViewItemAccessoryViewController }` | a bottom accessory of the content area, added **before** the status bar so it sits just **above** it (the path bar, where Finder has it: path bar, then the status bar at the window's bottom edge). The controller shows / hides itself with `isHidden` and then takes no room |
@@ -351,7 +363,7 @@ lists a folder reached through a symlink with resolved paths (`/tmp/x` → `/pri
 then a pane's rows, selection and `entry:` identifiers named another path than the pane — `DirectoryLister` puts the
 asked-for folder back, and listings are cached by that path (two panes at `/tmp/x` and `/private/tmp/x` have a listing
 each and share ONE FSEvents stream, which goes by real path).
-A pane subscribes (`listing.subscribe { … }` → cancel on unbind; **`subscribe` lists the folder again — a listener that only follows a folder a pane already shows passes `refreshing: false`**, or every such listener reloads the pane's tiles and asks Quick Look for every thumbnail twice: T1's tags did, `followingTagsDoesNotRelist` and V1's thumbnail request count caught it); the **ref-counted FSEvents watcher**
+A pane subscribes (`listing.subscribe { … }` → cancel on unbind; **`subscribe` lists the folder again — a listener that only follows a folder a pane already shows passes `refreshing: false`**, or every such listener reloads the pane's tiles and asks Quick Look for every thumbnail twice: T1's tags did, `followingTagsDoesNotRelist` and V1's thumbnail request count caught it. A listener of a folder that MAY be on screen — the preview pane's folder card counts the folder you are in, or a selected subfolder nobody shows — passes `refreshing: !listing.isKeptCurrent`: `isKeptCurrent` = the folder is watched and a listing started under that watch, so the pane's listing and watch are shared and only a folder nobody keeps current is listed for the listener; `P1_PreviewPaneTests.theFolderCardSharesThePanesListing`); the **ref-counted FSEvents watcher**
 (`DirectoryWatcher`, per-folder stream, 150 ms latency, file-level events, events filtered to the folder's direct
 children, `WatchRoot`) runs while someone is subscribed, so an external create / rename / delete shows within ~0.5 s
 (measured 0.06 s). Two things bit us — both have tests: FSEvents reports **`realpath`** (`/private/tmp/x`), so the
@@ -675,6 +687,11 @@ there**, because the transfers waiting for this one start only after it returns.
 - **Test seams:** `SE_COPY_THROTTLE_MS` (above); `features.transfers` in `state` (every transfer: title, kind, visible, waiting, cancelling, line, current, bytes / files, fraction, `published`; `visible`, `ring`,
   `popoverShown`, `buttons` = each window's ring: hidden, spinning, value); commands `transfers.test.cancel-1…3` (only under `SE_E2E=1`: Cancel of the n-th transfer — the popover is not a browser window); and the driver's **`target`
   parameter** (below), which lets `click` / `elements` / `screenshot` address the popover (`target: "transfers"`) — register such a window with `E2EAuxiliaryWindows.register(name) { window }`.
+- **Unit tests stop a copy from inside the copy, never from a second thread on a clock (FLK).** `TransferTracker(throttleMilliseconds:onProgress:)` (internal, `@testable`) calls `onProgress` **on the
+  copying thread**, right after it counted bytes, finished a file or named the next one, and the copy waits for it to return: a test cancels there, at a known point ("inside `big.bin`, past 300,000 bytes" —
+  `TransferEngineTests.trackerThatCancels(inside:after:)`), or holds the copy there until another thread has cancelled. A watcher task that polls `snapshot()` and cancels "once the big file has started" lost
+  that race whenever the whole unit suite ran on a busy Mac (Swift Testing's own parallel tests fill the cooperative pool, the watcher was not scheduled for the 0.3 s the copy took: 3 failed runs in 10, 0 in 50
+  since). A throttle of 1 ms stays in those tests only so that the file is written in 256 KiB chunks instead of cloned in one step. No wall-clock assertion either: "promptly" is "not one more chunk after the cancel".
 - Not covered by e2e (hand check): a real ⌘Q (the driver's quit is a timer), the ring next to other toolbar items in a very narrow window, a copy to another volume.
 
 ### Undo, redo and follow moved folders (U1)
@@ -712,7 +729,7 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
   anchor — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent and a search it had open there ends; a
   searched folder that is renamed keeps its search), the **per-folder view memory** (V1, `FolderViewStore.followMoves`) and the **per-folder sort and columns** (L1,
   `ListSettingsStore.followMoves` → `ListViewSettings.followMoves`, Core), **folder groups** (G1, `GroupsStore.followMoves` / `forget(trashed:)`) and the **launcher sets** (LB1,
-  `LauncherStore.followMoves`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing. **Still to subscribe when it lands:** the Drop Stack.
+  `LauncherStore.followMoves`), the **Drop Stack** (DS1, registered in `DropStackFeature`: `DropStackStore.followJournalMoves` / `followTrashed`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing.
 - **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `recorded` / `captured` = operations registered / with their identities and stamps taken — the capture runs off the main thread right after the operation, so a test that changes an item behind the app's back waits for `captured`, never sleeps —, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
   `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
 - Not covered yet: compress / extract (no journal op exists — the story that adds them (I2, …) adds `case compress` / `case extract` to `JournalOp`; the compiler then points at
@@ -873,7 +890,7 @@ and the data a copy keeps (F1 proved it). What was measured on macOS 27 and deci
 then the named tags in use (Spotlight's value list, most files first, ≤ 12), each with a **coloured dot** — `SidebarItem.tint: NSColor?` (new,
 additive: the symbol's colour through SwiftUI's `.listItemTint(.fixed)`, kept by the system when the row is selected). `SidebarItem.isCurrent`
 (new) highlights a row that has no `url` to compare with the pane (the tag whose list the pane shows). Refreshed when the app comes forward and
-2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>`.
+2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>` (Tags is the sidebar's last section: under the Drop Stack card its last rows are scrolled out of a default-sized window — a test that clicks one calls `TagsTests.showEveryTag(app)` first, see "Drop Stack").
 
 **"Files tagged X" — a pane state, not a view.** `PaneState.taggedFiles: String?` (Core) is the tag the pane lists instead of its folder.
 It is one of two **overlays** a pane can have (the other is S1's `search`): at most one is open — `setTaggedFiles(name)` ends a search and
@@ -1779,10 +1796,16 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   count that is running** (a folder that changes all the time would never be counted to the end): once it is over, at the earliest 400 ms after the change and at least as long after the last
   count as that count took. **Closing the window cancels the walk** (`Task` cancellation; `walkStats.cancelled` in the test state), and so does a rename / move of the item mid-count — which
   starts it again at the new path. **A drive being ejected** (`NSWorkspace.willUnmountNotification`) stops a count that walks it at once (its open folders would make the eject fail "in use";
-  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection).
+  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection). The
+  eject tests mount real disk images through E2EKit's `DriveFixture` (see "Writing an e2e test"): a drive a killed test process left mounted is detached by the next run instead of failing it.
 - **Live**: the parent folder is watched (`directories.watcher`), `FileJournal.didRecord` is folded in (`GetInfoFollow.apply`: a rename or move of the item or an ancestor re-targets the
   window — the SAME window, new title; the trash closes it), and an item changed behind the app's back is found again by a **file-ID bookmark** (`GetInfoLocator`: resolved path first
   would answer a stranger that took the name, so the file ID is compared; a path in a `.Trash` / `.Trashes` or nothing = gone → the window closes).
+  **A window never follows its item onto another volume (FLK):** the model keeps the `GetInfoVolume` (`st_dev` + the volume's UUID) the item was on when it was first read, `GetInfoLocator.locate(_:bookmark:volume:)`
+  answers `.gone` for anything found on another one, and a reload that finds something at the path on another volume treats the item as missing. It has to: with its volume ejected, a bookmark resolves to the
+  same place on a volume that **looks like it** (measured on macOS 27 with two disk images made the same way — same volume name, same file IDs, different UUIDs: the bookmark of `A/report.txt` answers
+  `B/report.txt`, flagged stale), so the windows of an ejected drive stayed open, re-targeted at the twin. An item is never on two volumes (a move across disks is a copy), so only this app's own move
+  (`journalDidRecord` → `.movedTo`) takes the window to another volume — it forgets bookmark and volume and reads both anew. Favorites' and Groups' bookmarks do not check the volume yet.
 - **Edits**: *Name* goes through the app's `fileOperations.rename` + `journal.record(.rename)` (journaled, undoable once U1 is in, every pane follows) with Finder's rules replicated from F1
   (`FileNaming.problem` — empty puts the old name back, `hidingName` "Use Dot", `extensionChange` "Keep .txt" default, taken name — through `FileOpAlerts`); *Hide extension* is the file's own
   `hasHiddenExtension`; *Comments* are Finder's own comment, the `com.apple.metadata:kMDItemFinderComment` extended attribute (a binary plist holding one string; empty removes it), saved when
@@ -1822,7 +1845,7 @@ It follows the **active pane's selection**: one item → the best `previewRender
 stacked icons + the files' total size; nothing → the pane's own folder (like Hap). The info card is the large `NSWorkspace` icon, the name, "Kind · size"
 (folders: "Folder · N items", live while the card is up), the rows (`previewInfoRows`: Created, Modified, Where — a link that shows the folder in the
 active pane with the item selected — a "Size  --" row for a folder, the seam for FS1 — and Tags as coloured dots + names when the item has Finder
-tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack once DS1 exists · Copy Path ·
+tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack — DS1's line, `dropstack.preview.add` — · Copy Path ·
 Show in Finder: three buttons is what a 300-point pane holds), and the icon in the top-right corner is **Open Full Size**.
 
 - **One width.** `PreviewWidth` (Core): 300 pt, 260 pt in a window narrower than 1100 or with four panes, dragged between 240 and 640 by the pane's edge
@@ -1917,7 +1940,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
 ```
 
 - **Test state** (`state.feature("preview")`): `target` (`none/folder/single/multiple`), `shown`, `userWants`, `width`, `savedWidth`, `title`, `subtitle`, `rows`,
-  `itemCount`, `countedFolder` (the folder the card counts live — one more watch), `renderer` (the contribution id), `actions`, `rendererState`, `openWithApps`, `revealed`; `features.preview-image` = the image decoder's `requests` /
+  `itemCount`, `countedFolder` (the folder the card counts live — the folder you are in rides the pane's own listing and watch, `PreviewFolderCounter`; only a selected subfolder is one more watch, let go when the selection moves on or the pane is put away), `countedListings` (how often that folder has been listed: the folder on screen once, by its pane), `renderer` (the contribution id), `actions`, `rendererState`, `openWithApps`, `revealed`; `features.preview-image` = the image decoder's `requests` /
   `decoded` / `cancelled` / `inFlight` / `peakInFlight` and `liveRenderers`. While the pane is away `target` is `none`, `renderer` and `countedFolder` are null. On screen: `preview.pane` (the group), `preview.title`, `preview.subtitle`,
   `preview.row:<label>` (the text; "Where" is clickable text), buttons `Open` / `Open With` / `More…` / `Open Full Size` (found by label), `toolbar.preview.toggle`;
   the image renderer adds `preview.image.scroll` (double-click it) and the toolbar's buttons `Zoom to Fit` / `Zoom Out` / `Zoom In` / `Rotate` (by label; its line is
@@ -1949,6 +1972,72 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   change does not move the date, so T1's row must follow its own tag store; colours from `NSWorkspace.fileLabelColors`); FS1 adds a "Size" row of a higher `priority`
   (it replaces the folder's "Size  --"; an `@Observable` size store keeps it live) and the subtitle's size.
 
+### Drop Stack (DS1: `Features/DropStack`, rules in `SuperExplorerCore/DropStack*.swift`)
+
+A card at the top of the sidebar (`sidebarSections` `dropstack`, order 1, untitled `.view`; Favorites is 10) that COLLECTS files from many folders and moves
+them together. Empty it is a dashed drop zone ("Drag files here to collect them, then move them together"); with items: a fan of the real icons / thumbnails
+(the last three collected; the drag handle) with the count as a badge on it, beside "Drop Stack" and "5 items from 3 folders · 2.6 MB" (sizes of files only —
+folders are not walked; the tooltip says so), "Hide / Show items" + "Clear", the list (icon, name, source folder, ✕ — a lazy list capped at 5 rows high), "Move
+all to…" (prominent) and "Copy all to…" (side by side when the sidebar is wide enough, `ViewThatFits`), "Keep the stack after moving", and a status line. It is
+kept short on purpose: it is the first thing in the sidebar and must not push Favorites out of a default-sized window. It is sidebar content: system fills / controls only, no glass on glass. A sidebar row
+truncates every `Text` to one line unless it has an explicit `lineLimit` — set one on anything that must wrap.
+
+- **Collecting never touches a file** — references only. Ways in: a drop on the card (`DropStackDrop`, a SwiftUI `DropDelegate`; reads the drag pasteboard through
+  `FileDrop`, so a Hap drag and Finder's both work; answers a `copy` cursor, never a move, so the source never believes its files left), right-click ▸ Add to Drop
+  Stack (context group `extras` 40, order 40), File ▸ Add to Drop Stack, the preview pane's More… ▸ Add to Drop Stack (`previewActions` `dropstack.preview.add`,
+  order 30 `.more` — first of More…'s lines, offered like the right-click line), and **the seams other code uses: the command `dropstack.add` (the active pane's selection) and
+  `DropStackStore.shared.add(_ urls: [URL])`**. The File menu group 42 also has Move / Copy Drop Stack to…, Clear Drop Stack and "Keep Drop Stack After Moving"
+  (checked), hidden while the stack is empty. No key chords.
+- **State**: `DropStackStore.shared` (`@Observable`, one for the whole app; settings namespace `dropstack` → `<userData>/settings/dropstack.json`,
+  `DropStackFile { items: [{path}], keepAfterMove, expanded }`, lossy decode); the rules are `DropStack` (Core: normalised + NFC-keyed paths, deduped, order kept,
+  at most 10,000, `rebase`, `forget(subtreesOf:)`), `DropStackMoves.rebase` (innermost move wins, no chain), `DropStackSummary`, `DropStackCheck`, and
+  `DropStackOutcome` (what a transfer did, read off `PasteResult` by `from → to` — never by guessing names).
+- **Using it**: *Drag out* — `DropStackDragHandle` (an AppKit view over the fan) starts ONE native session with a file URL for every available top-most item
+  (an item inside another travels with its folder), `FileDrop.localMask` / `outsideMask`, the Finder-style picture (`DragRowImage`: icon + name pill, AppKit
+  stacks them and adds the badge), reported through `FileDrop.dragBegan` / `dragEnded` — so D1's destinations choose move / copy (⌥ copies, another disk or app
+  copies). The stack learns what a drop did from the journal: a `.move` entry (not an undo's replay) is "its own drop" only by `DropStackDrag.judge` (Core) — the
+  drag is still in flight, or AppKit said it ended WITH a move ≤ 6 s ago and the system drag pasteboard's `changeCount` is still the one the session left (no drag
+  has begun since, in any app — D1's rule), and every moved file is one the drag carried. Then "Keep" off removes the items, on makes them follow; anything else
+  (a cancelled or copying drag followed by ⌘X ⌘V, a pane's drag or Finder's drag of the same files) is followed like any move; a copy changes nothing. The `changeCount` rule holds **while the drag is in flight too** (as `FileDrop.isOwn(urls:)`): a drag whose "ended" never reached the fan can
+  not stay "in flight" and claim a later move — the next drag that begins anywhere ends it. A drop the stack cannot prove its own errs on the safe side: the items follow and stay. *Move all to… / Copy all to…* — an `NSOpenPanel` sheet (folders
+  only; `DropStackFolderPicker`), then `FileOperations.paste` off the main thread for the top-most available items, journaled (`.copy` for what was copied, `.move`
+  for what moved: ⌘Z), never overwrites ("name 2"). Outcome per item: arrived (→ with Keep on the item follows to its new path; off it leaves), already in the
+  folder (a move: leaves, no error), failed (stays, its reason in plain words on the row and in the status line — no alert sheet), a copy never changes the
+  stack. The arrivals are selected in panes showing the folder. **It is a transfer (TR1)** like every paste: `TransferCenter.begin` / `run` with
+  `ops.paste(…, transfer:)` — the toolbar's ring and row with Cancel, turns with other transfers in the same folders, the quit cancels it — and the card
+  says "Moving 3 items to “Dest”…" meanwhile. The journal is recorded in `finished`, inside `recordingOwnOutcome` (which holds back the follow-up of exactly
+  those entries; any other move / trash meanwhile is followed), **and the outcome is applied to the stack and saved in that same `finished`** — never after
+  the `await`: a ⌘Q that cancels the transfer goes on the moment it is over, and the next launch must not find moved items at their old place. A cancel keeps what it never reached in the stack, without an error ("Copied “a.txt” to
+  Dest. Cancelled: 2 items not copied."). A drop of the dragged-out stack is D1's transfer: its journal entry may come minutes later, so
+  `DropStackDrag.judge` keeps the moment open while the DROP's transfer runs (`dropTransferRunning`: one begun since the drag began and
+  before the 6 s grace ran out — a copy that was already running, or one begun later, never stretches it).
+- **Staying correct**: items follow a move / rename made in the app (an undo's too) and leave when trashed — U1's `FollowMoves.shared.register("dropstack", …)`
+  in `DropStackFeature` calls `followJournalMoves` / `followTrashed` (except for the stack transfer's own entries); the drop-of-its-own-drag check reads the
+  announced entry as `journal.last` (op `.move`, not a replay — the handlers are told no op). Outside the app: each source folder (≤ 24, a `DirectoryWatcher` of the store's own — the
+  panes' `watchedFolders` count is untouched), app activation and volume mount / unmount trigger a debounced re-check (`lstat` off the main thread). **An item that is
+  gone** (ENOENT on a mounted volume) is dimmed with "Missing — removing" for 1.8 s (`SE_DROPSTACK_LINGER_MS`, e2e only), re-checked, then dropped with a line that
+  says so — an editor that replaces a file in place does not lose it; **nothing is let go while the app itself is moving files** (a TR1 transfer of
+  kind `.move` is running, or an undo — `DropStackStore.aMoveIsAtWork`): across disks a move is copy → check → remove, item after item, and its
+  journal entry comes only when the whole transfer is over, so the first items are gone from their old place for as long as the rest takes — they
+  are moving, not deleted, and follow the moment the journal says where to (e2e `aSlowMoveToAnotherDiskIsFollowed`, on a `DriveFixture`); **an item on a volume that is not connected** (`/Volumes/<name>` is no mount point —
+  missing, or a folder left behind on `/Volumes`' own device: `DropStackCheck.isMountPoint`) only looks gone: it stays,
+  dimmed, "Disk not connected", and is left out of a transfer; an item the app may not look at (EACCES…) is kept.
+- **Test state** `features.dropstack` (a running transfer of the stack is also in `features.transfers`): `items[{path name source state(present|missing|offline) vanishing reason isFolder}]`, `count folders summary bytes keep
+  expanded busy notice{text problem} saved watched checks leftOut available roots lastAsk{mode count picked}`. Identifiers: `dropstack.card|empty|fan|count|summary|
+  clear|toggle-items|list|move-all|copy-all|keep|notice`, `dropstack.row:<path>`, `dropstack.remove:<path>` (label "Remove <name> from Drop Stack"). Commands:
+  `dropstack.add|move-all|copy-all|clear|keep`.
+- **e2e seams (inert without `SE_E2E=1`)**: the command `dropstack.e2e-drag-cancelled` (registered only under e2e) is AppKit's "the stack drag ended and nobody
+  took it" — a test's real drag session never ends by itself; the folder picker answers from `<userData>/e2e-dropstack-pick.json` (`{"path": "/folder"}`, consumed on use; absent =
+  cancelled); a drop on the card goes through D1's `dragdrop.e2e-drop` with `target: {point: [x, y]}` at `dropstack.card`'s frame. **A real drag session started by a
+  test never ends** (the window server owns the pointer): the drag-out tests do a real mouse drag from `dropstack.fan` (asserting what the session carries in
+  `features.dragdrop.log`) and then hand the destination the drop through the seam. **`app.press` (AXPress) does not reach SwiftUI buttons inside the sidebar list under
+  e2e — use `click`.** An e2e run rewrites every story's screenshots flat while the screen is locked: `git checkout -- docs/screenshots` the ones that are not yours.
+  **The card makes the sidebar longer than a default-sized window** (card, Favorites, Locations, Tags): the list scrolls, as Finder's does, and a row that is
+  scrolled out of view is not drawn — so it is not there for `click` / `element` either. A test that needs a row far down the sidebar (T1's last tags) first makes
+  the window taller: `try await app.setWindowHeight(940)` (E2EKit; `TagsTests.showEveryTag`). Never count on a sidebar row being on screen without it.
+- **Not done here (hand checks)**: the real `NSOpenPanel`, a real drag from the fan into Finder / the Dock / Mail, VoiceOver activation of the card's buttons
+  (AXPress). The screenshots `docs/screenshots/DS1-*.png` are compositor captures (review, unlocked screen).
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and
@@ -1979,6 +2068,9 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   `frame(ofRow:)` / `scrollRowToVisible` with a too-large row and `selectedRowIndexes` / `frame(ofColumn:)` / `width(ofColumn:)` /
   `reloadColumn` past the last column are harmless. Reading `NSEvent.clickCount` of a key event raises too (an action that arrow keys
   also send — `sendsActionOnArrowKeys` — must not ask it).
+  `JSONSerialization` raises too, on a NaN or infinite number (`try?` does not help): write JSON that holds geometry with Core
+  `FiniteJSON.data` (`CGRect.null` has an infinite origin; SwiftUI nodes not yet laid out report it). The driver's `elements`
+  leaves such nodes out. Under `SE_E2E=1` the exception and where it was thrown are in `app.log` (`SE-E2E swallowed exception`).
 
 ## Test driver and E2EKit (how a story proves itself)
 
@@ -2099,7 +2191,8 @@ that reuses the folder only for a *setting* and wants a fresh window removes `<u
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
 it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
 answer within 60 s (its main thread is stuck — usually a modal menu or alert the test opened) fails with that reason
-instead of hanging the suite. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
+instead of hanging the suite (`FLK_ScreenshotHangTests` proves it with a driver request held by a capture that never ends); `quit()` gives
+the app 5 s, then SIGKILLs its own pid and waits at most 10 s more before it releases the machine slot. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
 `click(x:y:)` and an element's `frame`), `app.drag(fromIdentifier:toX:toY:…)` or `app.drag(fromIdentifier:toIdentifier:…)`; the call shape is
 shared by several stories — extend it only by adding defaulted parameters. Helpers on the `[UIElement]` list:
 `with(identifier:)`, `text(identifier:)`, `subtree(of:)`, `cells(ofRow:)`, `identifiers(withPrefix:)`.
@@ -2107,6 +2200,16 @@ shared by several stories — extend it only by adding defaulted parameters. Hel
 `fx.write / mkdir / remove / rename` act on the disk while the app runs (live-update tests); `fx.delete()` removes the fixture —
 call it in a `defer`. The app's own home / user-data folders, socket and log are removed by `quit()`; anything stale (> 30 min) under
 the `se-*` names is swept at the next launch.
+- **A drive for a test is a `DriveFixture`** (`E2EKit/DriveFixture.swift`, FLK): `let drive = try DriveFixture.attach(); defer { drive.delete() }` makes a 4 MB HFS+ disk image and mounts it, hidden from Finder
+  (`-nobrowse`), at `/private/tmp/se-fixture-drive-<id>/Drive` (`drive.mountPoint`, `drive.path("report.txt")`); `drive.eject()` is the plain `hdiutil detach` a test asserts on (refused while something keeps the
+  drive busy); the volume name is unique (`SEDrive-<id>`) unless the test passes one (`attach(volumeName:)` twice with the same name and the same files = two look-alike drives, `I1_GetInfoTests.aWindowNeverFollowsItsItemOntoALookAlikeVolume`).
+  **A mounted image outlives its process**: a test process that is killed mid-test (an agent stopped, a timeout) runs no `defer`, and its drive used to stay mounted for every later run in every worktree. So each
+  fixture holds `<folder>/owner.lock` with `flock` for as long as it lives — the kernel drops the lock when the process dies, however it dies, so no process id is compared — and `attach` (and the once-per-process
+  `Cleanup.sweepOnce`) first runs `DriveFixture.sweepStale()`: a `se-fixture-drive-*` folder that is older than 2 minutes and whose lock is free has its image detached with a **plain `hdiutil detach`, never
+  forced**, and is removed; a folder with no lock file (made by a test from before FLK) counts as nobody's only after an hour, because a test may wait 45 minutes for a slot with its drive already mounted; a drive
+  that is busy stays for the next sweep. The sweep detaches nothing but `/private/tmp/se-fixture-drive-<id>/<folder>` (`isOurs(mountPoint:)`), and never removes a folder that still has a volume inside (that would
+  empty the volume) — which is also why the generic 30-minute sweep of `se-fixture-*` now skips these folders. A new test that mounts an image uses `DriveFixture`, never its own `hdiutil` calls
+  (`FLK_DriveFixtureTests` pins all of this on real images, with no app; D1's `TestVolume` — `/private/tmp/se-D1-mnt-*` — predates it and still leaks when its process is killed).
 - **Test through the UI, assert on state and pixels.** Drive with clicks and keys, wait with `waitUntil` (never
   `sleep`), assert on `state` (`pane.path`, `selectedNames`, `visibleNames`) and on elements (`cells(ofRow:)`). **No
   fixed sleeps** — poll.

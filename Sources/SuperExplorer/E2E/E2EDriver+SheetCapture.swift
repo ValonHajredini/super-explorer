@@ -12,14 +12,8 @@ extension E2EDriver {
         guard window.attachedSheet === sheet, sheet.isVisible else { return false }
         let sheetPath = path + ".sheet.png"
         defer { try? FileManager.default.removeItem(atPath: sheetPath) }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-x", "-o", "-l\(sheet.windowNumber)", sheetPath]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return false }
-        process.waitUntilExit()
-        guard process.terminationStatus == 0,
+        // a capture that fails or hangs (ended at its deadline, `WindowCapture`) leaves the parent's picture as it was
+        guard case .success = WindowCapture.run(windowNumber: sheet.windowNumber, to: sheetPath),
             let base = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap(NSBitmapImageRep.init(data:))?.cgImage,
             let top = (try? Data(contentsOf: URL(fileURLWithPath: sheetPath))).flatMap(NSBitmapImageRep.init(data:))?.cgImage,
             window.frame.width > 0,

@@ -67,6 +67,14 @@ struct TagsTests {
 
     static func entry(_ fx: Fixture, _ name: String) -> String { "entry:\(fx.path(name))" }
 
+    /// Tags is the sidebar's last section — under the Drop Stack card (DS1), Favorites and Locations — so in a window of the default
+    /// height its last rows are scrolled out of view, and a row that is not drawn is not there for the driver either. A taller window
+    /// shows every tag (what the user gets by scrolling the sidebar).
+    static func showEveryTag(_ app: SuperExplorerApp, last name: String = "Urgent") async throws {
+        try await app.setWindowHeight(940)
+        try await app.waitForElement("the row of \(name), the last tag, is on screen") { $0.identifier == "sidebar.tag:\(name)" }
+    }
+
     static func showIcons(_ app: SuperExplorerApp) async throws {
         try await app.click(label: "Icons", role: "AXRadioButton")
         try await app.waitUntil("the pane shows icons") { $0.pane.viewMode == "icon" }
@@ -134,6 +142,15 @@ struct TagsTests {
                 $0.pane.path == fx.path && $0.feature("tags")["dots"].array.count >= 3
                     && $0.feature("tags")["store"]["folders"].array.map(\.string) == [fx.path]
             }
+            // Back brings the selection back (Sub — N1), and the preview pane (P1) counts a selected folder's items live: that one
+            // watch more is the card's, not the tags', and it goes with the selection
+            try await app.waitUntil("the folder on screen, and Sub for the card that counts it") {
+                $0.pane.selection == [fx.path("Sub")] && $0.feature("preview")["countedFolder"].string == fx.path("Sub") && $0.watchedFolders == 2
+            }
+            try await app.click(identifier: Self.entry(fx, "Plain.txt"))
+            try await app.waitUntil("a file is selected: no folder is counted") {
+                $0.pane.selection == [fx.path("Plain.txt")] && $0.feature("preview")["countedFolder"] == .null
+            }
             #expect(try await app.state().watchedFolders == 1)
         }
     }
@@ -168,6 +185,7 @@ struct TagsTests {
             }
             #expect(try await app.tagsState()["sidebar"].array.first { $0["name"].string == "Clients" }?["color"].string == "none")
             #expect(try await app.tagsState()["index"].string == "walk")
+            try await Self.showEveryTag(app)
             var els = try await app.elements()
             #expect(els.identifiers(withPrefix: "sidebar.tag:").count == 9)
 
@@ -497,6 +515,7 @@ struct TagsTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_SPOTLIGHT_ROOT": fx.path]) { app in
             try await app.waitUntil("Urgent is listed") { $0.feature("tags")["sidebar"].array.contains { $0["name"].string == "Urgent" } }
+            try await Self.showEveryTag(app)
             try await app.click(identifier: "sidebar.tag:Urgent")
             try await app.waitUntil("the list of Urgent") { $0.pane.visibleNames == ["Deep.txt", "Work.txt"] }
 
@@ -535,6 +554,8 @@ struct TagsTests {
                 try await app.waitUntil("Urgent is red") {
                     $0.feature("tags")["sidebar"].array.first { $0["name"].string == "Urgent" }?["color"].string == "Red"
                 }
+                // the whole Tags section in the picture (it is the last one of the sidebar)
+                try await Self.showEveryTag(app)
                 try await app.click(identifier: Self.entry(fx, "Many.txt"))
                 try await app.waitUntil("selected") { $0.pane.selectedNames == ["Many.txt"] }
                 try await app.screenshot("T1-tags\(suffix)")
@@ -554,6 +575,7 @@ struct TagsTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_SPOTLIGHT_ROOT": fx.path]) { app in
             try await app.waitUntil("the named tags are listed") { $0.feature("tags")["sidebar"].array.count == 9 }
+            try await Self.showEveryTag(app)
 
             // a search typed while a tag's list is open takes its place …
             try await app.click(identifier: "sidebar.tag:Urgent")
@@ -619,6 +641,7 @@ struct TagsTests {
             try await app.waitUntil("Red one.txt lost its dot") { !$0.feature("list")["accessories"].strings.contains("Red one.txt") }
 
             // a tag's list in the list view: its files, their dots, Back closes it
+            try await Self.showEveryTag(app)
             try await app.click(identifier: "sidebar.tag:Urgent")
             try await app.waitUntil("the list of Urgent") { $0.pane.visibleNames == ["Deep.txt", "Work.txt"] }
             try await app.waitUntil("their dots") { $0.feature("list")["accessories"].strings == ["Deep.txt", "Work.txt"] }
