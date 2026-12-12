@@ -20,6 +20,8 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     /// The preview of the selected file. `NSBrowser` keeps only the controller's VIEW in its last column, so we own the controller.
     private var previewController: ColumnPreviewViewController?
     private var lastPane: PaneState?
+    /// The pane folder whose listing was asked to look again because a column showed it gone (`leaveVanishedFolder`, once each).
+    private var relistAsked: URL?
     private var syncScheduled = false
     /// How often each folder's column was reloaded (the test driver reports it: a change must reload only the column it is in).
     private var reloads: [String: Int] = [:]
@@ -294,9 +296,13 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     }
 
     /// A folder on the way from the first column down to the pane's folder is gone (deleted or renamed outside the app while it
-    /// was a middle column): its column and the ones to its right have nothing to show, so the pane goes to the folder that
-    /// held it — in place of the dead history entry. The listing is asked first (no file system work for the usual change), and
-    /// the disk has the last word: a listing can be a moment behind a folder that was only just made.
+    /// was a middle column, or the pane's own): its column and the ones to its right have nothing to show. Where the pane goes is
+    /// `Features/Vanished`'s call (R1) — the same in every view: it waits the settle (the app's own moves tell the pane first),
+    /// follows a rename in place, drops the dead places from the history and says so. It acts once the pane's OWN listing says
+    /// "gone", and that listing can be a moment behind the column that showed the change (each folder has its own watch): it is
+    /// asked to look again, never overtaken by a navigation of the column view's own (which would land in the parent while the
+    /// folder was only renamed). The listing is asked first (no file system work for the usual change), and the disk has the last
+    /// word: a listing can be a moment behind a folder that was only just made.
     private func leaveVanishedFolder() {
         guard let pane = model.pane(paneID) else { return }
         let chain = ColumnLayout.folders(root: root, path: pane.path)
@@ -304,8 +310,11 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
             guard let listed = folders[parent], listed.isLoaded, listed.failure == nil else { return }
             guard !listed.holds(child) else { continue }
             guard !FileManager.default.fileExists(atPath: child.path) else { return }
-            model.navigate(paneID, to: parent, replace: true)
-            lastPane = model.pane(paneID)
+            // already failed: R1 has it (and its empty state is about to replace this view)
+            if case .failed = model.paneEntries(paneID).loadState { return }
+            guard relistAsked != pane.path else { return }
+            relistAsked = pane.path
+            AppServices.shared.directories.refresh(pane.path)
             return
         }
     }
@@ -531,7 +540,12 @@ enum ColumnRoots {
     private static var parked: [PaneID: (root: URL, at: Date)] = [:]
     private static let lifetime: TimeInterval = 30
 
-    static func park(_ root: URL, for pane: PaneID) { parked[pane] = (root, Date()) }
+    static func park(_ root: URL, for pane: PaneID) {
+        // a pane that was closed while its root waited never comes for it: stale entries go when the next one is parked
+        let now = Date()
+        parked = parked.filter { now.timeIntervalSince($0.value.at) < lifetime }
+        parked[pane] = (root, now)
+    }
 
     /// The parked root for `pane`, if it is fresh and `path` is its folder or below it (it is used up).
     static func take(for pane: PaneID, path: URL) -> URL? {

@@ -16,8 +16,10 @@ final class OpenFromOutside {
     private var queue = OpenQueue()
     /// Classifying happens off the main thread; deliveries are chained so they open in the order they arrived.
     private var chain: Task<Void, Never>?
-    /// For the test driver: what was handed over and what became of it.
+    /// For the test driver: what was handed over and what became of it. Kept only under e2e — an app that runs for weeks must not
+    /// remember every path it was ever handed.
     private(set) var batches: [[String: Any]] = []
+    private let recordsBatches = AppServices.shared.environment.isE2E
 
     /// What AppKit hands to `application(_:open:)`.
     func receive(_ urls: [URL]) {
@@ -45,11 +47,13 @@ final class OpenFromOutside {
     }
 
     private func submit(_ targets: [OpenTarget], from urls: [URL]) {
-        batches.append([
-            "urls": urls.map(\.path),
-            "targets": targets.map { ["folder": $0.folder.path, "select": $0.select?.path ?? NSNull()] as [String: Any] },
-            "queued": !queue.isReady,
-        ])
+        if recordsBatches {
+            batches.append([
+                "urls": urls.map(\.path),
+                "targets": targets.map { ["folder": $0.folder.path, "select": $0.select?.path ?? NSNull()] as [String: Any] },
+                "queued": !queue.isReady,
+            ])
+        }
         let now = queue.submit(targets)
         if !now.isEmpty { open(now) }
     }

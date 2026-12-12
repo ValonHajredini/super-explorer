@@ -1008,9 +1008,11 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   arrives and for what Quick Look cannot draw); name and details are leading-aligned, as in Finder.
 - **A folder that goes away under the columns** (deleted or renamed outside the app while it is a middle column — or Back into one that
   is gone): `leaveVanishedFolder` walks the folders from the first column down to the pane's; when a column's listing no longer holds the
-  next one (asked of the raw listing, so a hidden folder counts as there) and a `stat` agrees, the pane goes to the folder that held it
-  (`navigate(replace: true)` — the dead history entry is replaced) and the columns to the right go. Only the first column's own folder
-  vanishing is left to the pane's load state.
+  next one (asked of the raw listing, so a hidden folder counts as there) and a `stat` agrees, the pane's own listing is asked to look
+  again (`relistAsked`, once per folder) — it never navigates itself. Where the pane goes is R1's `Features/Vanished` (below), the same
+  in every view: settle, a rename in place followed, the dead places out of the history, the notice. (Each folder has its own watch, so
+  the column that shows the change can be a moment ahead of the pane's listing; a navigation of the column view's own used to win that
+  race and land in the parent of a folder that was only renamed.)
 - **A folder that cannot be listed** (no permission) is an empty last column that says why in plain words: the note is a label inside
   that column's table (`placeMessage`; `features.column-view.message`), never a banner across the dividers.
 - **Links**: a linked folder is a branch and lists what it points to under its own path (`DirectoryLister.listSync` lists the real folder
@@ -1543,7 +1545,8 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
   the front window — each tab chained after the one before (`WindowManager.openTab(at:from:select:activate:)`), only the last one `activate: true` — and
   with no window open the first target opens a window and the rest are its tabs. The app is never brought forward (`NSApp.activate` is Launch Services'
   job). **During launch** `OpenQueue` (Core) holds what arrives until `sessionRestored()` (plus one run-loop turn, so the restore's own "put the key
-  window back" has happened); the queue keeps the first 30. Test state `features.openFromOutside` = `{ready, pending, batches: [{urls, targets, queued}]}`.
+  window back" has happened); the queue keeps the first 30. Test state `features.openFromOutside` = `{ready, pending, batches: [{urls, targets, queued}]}`
+  (`batches` is kept under `SE_E2E` only: an app that runs for weeks does not remember every path it was handed).
   e2e seam (only `SE_E2E=1`): command `open-from-outside.e2e-deliver` (also with no window) reads `<SE_USER_DATA>/e2e-open-urls.json` (array of paths) and
   calls `NSApp.delegate.application(_:open:)` exactly like AppKit; `SE_E2E_OPEN_ON_LAUNCH` does so from the feature's `register`, before the first window.
   Never test with `open -a` (Launch Services could reach the owner's running copy): the real Dock drop / Open With is a hand check.
@@ -1563,7 +1566,11 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
   `access.open-privacy-settings`, which opens one of two FIXED `x-apple.systempreferences:` URLs (`PrivacyPane`) — never built from a path; under
   `SE_E2E` it records the URL in `features.access.privacyOpened` instead of opening System Settings. Test state `features.access` = `{screens: [{paneID,
   path, kind, symbol, title, message, hint, technical, privacy}], privacyOpened}`; accessibility ids `access.title` / `access.message` / `access.hint` /
-  `access.open-privacy-settings`. `SE_FAKE_EPERM` makes `DirectoryStore.listFault` fail a folder with the `EPERM` the prompt leaves behind. A test must not
+  `access.open-privacy-settings`. **Access given in System Settings changes nothing on disk, so no watcher reports it**: when the app comes
+  forward again (`NSApplication.didBecomeActiveNotification`) every empty state on screen that is about access (`protected` / `denied`) lists its
+  folder again (`FolderErrorViewController.recheckAccess`, counted in `features.access.rechecks`) and the pane puts its view back by itself. e2e: the
+  command `access.e2e-app-activated` says "the app came forward" (an e2e app never does), and `SE_FAKE_EPERM` stops failing once
+  `<SE_USER_DATA>/e2e-fake-eperm-lifted` exists. `SE_FAKE_EPERM` makes `DirectoryStore.listFault` fail a folder with the `EPERM` the prompt leaves behind. A test must not
   START inside a failing folder (launch waits for a list view): navigate into it afterwards. **The override REPLACES the pane's view, so a column
   view is torn down and a new one built when the folder reads again**: `ColumnRoots` (`ColumnViewController.swift`) parks the old view's root in its `deinit`
   when the listing was failed, and the next view for that pane (≤ 30 s) takes it up again while the path is inside it — else the columns to the left of
@@ -1572,15 +1579,20 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
   notice) watches every pane's `paneEntries.loadState` through an `ObservationLoop`. A pane whose listing fails with `ENOENT` / `ENOTDIR`
   (`FolderErrors.isGone`) shows the "no longer exists" state and waits the **settle** (600 ms, `SE_VANISHED_SETTLE_MS`). **That settle is what keeps it off
   U1's follow-moves**: a rename / move / trash done in the app moves its panes through the file journal in the same breath, so at the end of the settle the
-  pane is no longer on the dead path and nothing happens (a pane already moved is also filtered out before navigating). Then, off the main thread,
+  pane is no longer on the dead path and nothing happens (a pane already moved is also filtered out before navigating). The one operation of the
+  app that takes longer than a breath is a **move to another disk** (copy, delete the originals one by one, THEN the journal): while
+  `TransferCenter` holds a `.move` transfer nothing steps away — the settle starts over (`heldForMoves`) until the move and its journal entry
+  are done, so a pane inside a folder on its way to another disk is followed there instead of being stepped out of it. Then, off the main thread,
   `VanishedFolder.resolve`: the nearest existing ancestor (`SessionSanitizer.nearestExistingFolder`; a vanished mount point goes home), and a **rename in
   place is found by file identity** (`FileIdentity` = device + inode, captured while the folder was `.loaded`, looked up by `opendir` + `lstat` in the
-  surviving ancestor — never `stat`, a link to the folder is not the folder; ≤ 50,000 names). Every pane of the window on the dead path then `navigate(…,
-  replace: true)` (the history entry is replaced, Back never returns into the dead folder) and a glass-capsule notice says "“X” was moved or deleted" /
-  "Followed “X” to “Y”" (5 s, VoiceOver announcement; `glassEffect`; centred in the overlay's SAFE AREA — the file area the sidebar leaves — not in the window); a delete names the folder that went (`VanishedFolder.goneFolder`: the first one below the
+  surviving ancestor — never `stat`, a link to the folder is not the folder; ≤ 50,000 names). The panes of the window then move by U1's rules,
+  never a plain navigation: a rename is `model.followMoves` (path, history and selection point at the new name — Back still leads into it), a
+  delete is `model.followTrashed([goneFolder])` (every pane inside the dead tree goes to the folder above it, and the dead places leave the
+  histories, so Back never returns into one), a lost disk is `navigate(…, replace: true)` home. A glass-capsule notice says "“X” was moved or deleted" /
+  "Followed “X” to “Y”" (5 s, VoiceOver announcement; `glassEffect`; ONE line, a long name loses its middle; centred in the overlay's SAFE AREA — the file area the sidebar and the preview pane leave — not in the window); a delete names the folder that went (`VanishedFolder.goneFolder`: the first one below the
   survivor — a pane deep inside a deleted tree says the tree's name), a rename the pane's own folder. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
-  undo) stays: its listing is read afresh, at most once per 10 s per folder. Not-gone errors (EPERM…) never move the pane. The column view's own
-  `leaveVanishedFolder` for the columns of a path is separate (V2). Test state `features.vanished` = `{steps, settling, identified, identityReads, notices, noticeOnScreen}` (a folder that came back is another folder: its identity is read again, so a later rename of it is still followed).
+  undo) stays: its listing is read afresh, at most once per 10 s per folder (a second time inside those 10 s is looked at again when they are over, never dropped). Not-gone errors (EPERM…) never move the pane. The column view
+  never moves a pane away from a vanished folder itself: its `leaveVanishedFolder` (V2) only makes the pane's listing look again. Test state `features.vanished` = `{steps, settling, identified, identityReads, heldForMoves, notices, noticeOnScreen}` (a folder that came back is another folder: its identity is read again, so a later rename of it is still followed).
 - e2e: `Tests/E2ETests/R1_AtHomeTests.swift` (every case above, plus pictures `docs/screenshots/R1-*.png`, light and dark). `chmod 000` is the real EACCES
   (restore the mode in a `defer`), `SE_FAKE_EPERM` the EPERM.
 

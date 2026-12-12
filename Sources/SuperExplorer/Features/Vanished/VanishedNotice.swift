@@ -38,10 +38,13 @@ final class VanishedNoticeController: NSViewController {
         shownMessages.append(message)
         host.rootView = AnyView(VanishedNoticeView(text: message))
         host.isHidden = false
-        // VoiceOver says it too: the pane moved without the user asking
-        NSAccessibility.post(
-            element: NSApp as Any, notification: .announcementRequested,
-            userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        // VoiceOver says it too: the pane moved without the user asking. Only the tab that shows speaks — a folder open in five
+        // tabs steps five panes (one notice each, in its own window), and is announced once
+        if view.window?.isVisible == true {
+            NSAccessibility.post(
+                element: NSApp as Any, notification: .announcementRequested,
+                userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: Self.lifetime)
@@ -58,6 +61,9 @@ private struct VanishedNoticeView: View {
     var body: some View {
         Text(text)
             .font(.callout)
+            // one line whatever the folder is called: a long name loses its middle, the capsule never grows into a block of text
+            .lineLimit(1)
+            .truncationMode(.middle)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .glassEffect(.regular, in: .capsule)

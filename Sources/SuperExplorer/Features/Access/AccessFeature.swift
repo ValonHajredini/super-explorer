@@ -7,16 +7,35 @@ import SuperExplorerCore
 /// `FolderErrorViewController` (a `paneOverrides` contribution) draws them in every view alike.
 ///
 /// Test seam: `SE_FAKE_EPERM=<folder>[:<folder>…]` (only with `SE_E2E=1`) makes listing that folder, or anything in it, fail with the
-/// `EPERM` macOS gives an app the user has not allowed into Documents / Desktop… — a test cannot make the real prompt say no.
+/// `EPERM` macOS gives an app the user has not allowed into Documents / Desktop… — a test cannot make the real prompt say no. It
+/// stops failing once `<SE_USER_DATA>/e2e-fake-eperm-lifted` exists (the user gave access), and the command
+/// `access.e2e-app-activated` (e2e only) says "the app came forward", which an e2e app never does.
 final class AccessFeature: Feature {
     static let openPrivacySettings = "access.open-privacy-settings"
 
     override class func register(in app: AppRegistry) {
         let environment = AtHomeEnvironment.current
         if !environment.fakePermissionDenied.isEmpty {
+            // "the user turned the switch on in System Settings": a test writes this file, and the folders list again from then on
+            let lifted = AppServices.shared.environment.userData.appendingPathComponent("e2e-fake-eperm-lifted").path
             AppServices.shared.directories.listFault = { url in
-                environment.failsWithPermissionDenied(url) ? AtHomeEnvironment.permissionDeniedError(for: url) : nil
+                guard environment.failsWithPermissionDenied(url), !FileManager.default.fileExists(atPath: lifted) else { return nil }
+                return AtHomeEnvironment.permissionDeniedError(for: url)
             }
+        }
+
+        // Back from System Settings with the switch turned on: nothing on disk changed, so no watcher says so. When the app comes
+        // forward, every pane that says "no access" lists its folder again — and puts its view back by itself if it now reads.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { FolderErrorViewController.recheckAccess() }
+        }
+        if AppServices.shared.environment.isE2E {
+            // an e2e app is never activated: the test says "the app came forward" itself
+            let activated: @MainActor () -> Void = {
+                NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            }
+            app.commands.add(
+                Command(id: "access.e2e-app-activated", order: 951, title: "E2E App Activated", runWithoutWindow: activated, run: { _ in activated() }))
         }
 
         app.paneOverrides.add(
@@ -40,6 +59,7 @@ final class AccessFeature: Feature {
                 [
                     "screens": FolderErrorViewController.testScreens,
                     "privacyOpened": PrivacySettings.recorded,
+                    "rechecks": FolderErrorViewController.rechecks,
                 ] as [String: Any]
             })
     }

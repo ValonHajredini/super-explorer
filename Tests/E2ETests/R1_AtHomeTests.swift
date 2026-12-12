@@ -268,6 +268,28 @@ struct R1_AtHomeTests {
         }
     }
 
+    @Test("access given in System Settings: the folder lists by itself when the app comes forward again")
+    func accessGivenWhileAway() async throws {
+        let home = try Fixture.makeHome(["Documents/Taxes.pdf": "x"])
+        let userData = try Self.makeUserData()
+        defer { home.delete(); try? FileManager.default.removeItem(at: userData) }
+        let documents = home.path("Documents")
+
+        try await SuperExplorerApp.withApp(startPath: home.path, home: home.path, userData: userData.path, env: ["SE_FAKE_EPERM": documents]) { app in
+            try await app.doubleClick(identifier: "entry:\(documents)")
+            _ = try await Self.waitForEmptyState(app, kind: "protected")
+            // the user turns the switch on in System Settings: nothing on disk changes, so nothing tells the pane
+            try Data().write(to: userData.appendingPathComponent("e2e-fake-eperm-lifted"))
+            try await Task.sleep(for: .seconds(1))
+            #expect(Self.screens(try await app.state()).contains { $0["kind"].string == "protected" }, "no watcher reports a privacy switch")
+            // … and comes back to Super Explorer
+            #expect(try await app.command("access.e2e-app-activated"))
+            try await app.waitUntil(timeout: 8, "Documents lists") { $0.pane.path == documents && $0.pane.visibleNames == ["Taxes.pdf"] && Self.screens($0).isEmpty }
+            #expect(try await app.state().feature("access")["rechecks"].int == 1)
+            _ = try await app.waitForElement(timeout: 5, "the list is back") { $0.identifier == "list" }
+        }
+    }
+
     // MARK: a folder that vanishes
 
     @Test("a folder deleted from outside shows “no longer exists” while it waits")
@@ -295,22 +317,25 @@ struct R1_AtHomeTests {
         let home = try Fixture.makeHome()
         defer { fx.delete(); home.delete() }
 
-        try await SuperExplorerApp.withApp(startPath: fx.path("Projects"), home: home.path) { app in
-            try await app.doubleClick(identifier: Self.entry(fx, "Projects/app"))
-            try await app.waitUntil("app is open") { $0.pane.path == fx.path("Projects/app") && $0.pane.visibleNames == ["main.swift"] }
+        try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path) { app in
+            for folder in ["Projects", "Projects/app"] {
+                try await app.doubleClick(identifier: Self.entry(fx, folder))
+                try await app.waitUntil("\(folder) is open") { $0.pane.path == fx.path(folder) && $0.pane.loadState == "loaded" }
+            }
             try fx.remove("Projects/app")
             try await app.waitUntil(timeout: 8, "the pane is back in Projects") { $0.pane.path == fx.path("Projects") && Self.screens($0).isEmpty }
             let state = try await app.state()
-            #expect(state.pane.visibleNames == ["app", "lib"].filter { $0 == "lib" }, "Projects lists what is left: \(state.pane.visibleNames)")
-            #expect(!state.pane.history.contains(fx.path("Projects/app")), "history is replaced, not pushed: \(state.pane.history)")
-            #expect(state.pane.history[state.pane.historyIndex] == fx.path("Projects"))
+            #expect(state.pane.visibleNames == ["lib"], "Projects lists what is left: \(state.pane.visibleNames)")
+            // the dead entry is gone, and the pane is not in Projects twice in a row (Back would be a step that goes nowhere)
+            #expect(state.pane.history == [fx.path, fx.path("Projects")] && state.pane.historyIndex == 1, "\(state.pane.history)")
+            #expect(state.pane.canGoForward == false)
             #expect(state.feature("vanished")["notices"].strings == ["“app” was moved or deleted"])
+            #expect(state.feature("vanished")["steps"].int == 1)
             _ = try await app.waitForElement(timeout: 3, "the notice") { $0.identifier == "vanished.notice" }
 
-            // Back goes to where it was before, not into the dead folder
-            #expect(state.pane.canGoBack == true)
+            // Back goes to where the pane was before Projects, not into the dead folder and not to Projects again
             try await app.key("cmd+[")
-            try await app.waitUntil("back one step, never into app") { $0.pane.path != fx.path("Projects/app") && Self.screens($0).isEmpty }
+            try await app.waitUntil("back in the folder before") { $0.pane.path == fx.path && Self.screens($0).isEmpty }
         }
     }
 
@@ -349,6 +374,37 @@ struct R1_AtHomeTests {
             let state = try await app.state()
             #expect(state.feature("vanished")["notices"].strings == ["“api-server” was moved or deleted"], "the folder that went, not the one the pane was in")
             #expect(state.columns.names(1) == ["mobile-app"])
+            // every folder of the dead tree left the history with it: Back never walks into one
+            #expect(state.pane.history == [fx.path, p("Projects")], "\(state.pane.history)")
+        }
+    }
+
+    @Test("column view: the pane's own folder renamed from outside is followed, its columns with it")
+    func columnsFollowARename() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        let p = { @Sendable (rel: String) -> String in fx.path(rel) }
+
+        try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path) { app in
+            try await app.key("cmd+3")
+            try await app.waitUntil("the column view") { $0.pane.viewMode == "column" && $0.columns.folders.count == 1 }
+            // a folder that is selected is only a column; the pane is inside it once something in it is selected
+            try await app.click(identifier: Self.entry(fx, "Reports"))
+            try await app.waitUntil("Reports has its column") { $0.columns.folders == [fx.path, p("Reports")] }
+            try await app.click(identifier: Self.entry(fx, "Reports/q1.txt"))
+            try await app.waitUntil("the pane is inside Reports, which is known") {
+                $0.pane.path == p("Reports") && $0.pane.selectedNames == ["q1.txt"]
+                    && $0.feature("vanished")["identified"].strings.contains(p("Reports"))
+            }
+            try fx.rename("Reports", to: "Reports 2026")
+            try await app.waitUntil(timeout: 10, "the pane follows, with its columns") {
+                $0.pane.path == p("Reports 2026") && $0.columns.folders == [fx.path, p("Reports 2026")] && Self.screens($0).isEmpty
+            }
+            let state = try await app.state()
+            #expect(state.feature("vanished")["notices"].strings == ["Followed “Reports” to “Reports 2026”"])
+            #expect(state.pane.history == [fx.path, p("Reports 2026")], "the same folder under its new name: \(state.pane.history)")
+            #expect(state.columns.names(1) == ["q1.txt"])
         }
     }
 
@@ -359,18 +415,30 @@ struct R1_AtHomeTests {
         defer { fx.delete(); home.delete() }
 
         try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path) { app in
-            try await app.doubleClick(identifier: Self.entry(fx, "Reports"))
-            try await app.waitUntil("Reports is open and known") {
-                $0.pane.path == fx.path("Reports") && $0.pane.visibleNames == ["q1.txt"]
-                    && $0.feature("vanished")["identified"].strings.contains(fx.path("Reports"))
+            for folder in ["Projects", "Projects/app"] {
+                try await app.doubleClick(identifier: Self.entry(fx, folder))
+                try await app.waitUntil("\(folder) is open") { $0.pane.path == fx.path(folder) && $0.pane.loadState == "loaded" }
             }
-            try fx.rename("Reports", to: "Reports 2026")
+            // back in Projects: Forward leads into app, inside the folder that is about to be renamed
+            try await app.key("cmd+[")
+            try await app.waitUntil("Projects is open and known") {
+                $0.pane.path == fx.path("Projects") && $0.pane.visibleNames == ["app", "lib"] && $0.pane.canGoForward
+                    && $0.feature("vanished")["identified"].strings.contains(fx.path("Projects"))
+            }
+            try fx.rename("Projects", to: "Projects 2026")
             try await app.waitUntil(timeout: 8, "the pane follows") {
-                $0.pane.path == fx.path("Reports 2026") && $0.pane.visibleNames == ["q1.txt"] && Self.screens($0).isEmpty
+                $0.pane.path == fx.path("Projects 2026") && $0.pane.visibleNames == ["app", "lib"] && Self.screens($0).isEmpty
             }
             let state = try await app.state()
-            #expect(state.feature("vanished")["notices"].strings == ["Followed “Reports” to “Reports 2026”"])
-            #expect(state.pane.history == [fx.path, fx.path("Reports 2026")], "the entry is replaced: \(state.pane.history)")
+            #expect(state.feature("vanished")["notices"].strings == ["Followed “Projects” to “Projects 2026”"])
+            // the same folder under another name: the whole history points at it, as after a rename in the app (U1)
+            #expect(
+                state.pane.history == [fx.path, fx.path("Projects 2026"), fx.path("Projects 2026/app")] && state.pane.historyIndex == 1,
+                "\(state.pane.history)")
+            try await app.key("cmd+]")
+            try await app.waitUntil("Forward still leads into app, under its new path") {
+                $0.pane.path == fx.path("Projects 2026/app") && $0.pane.visibleNames == ["main.swift"] && Self.screens($0).isEmpty
+            }
         }
     }
 
@@ -473,6 +541,101 @@ struct R1_AtHomeTests {
                 $0.pane.path == fx.path("Projects/app-renamed") && $0.pane.visibleNames == ["again.txt"]
             }
             #expect(try await app.state().feature("vanished")["notices"].strings == ["Followed “app” to “app-renamed”"])
+        }
+    }
+
+    @Test("a folder replaced twice in a row lists again both times")
+    func aFolderReplacedTwice() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+
+        try await SuperExplorerApp.withApp(startPath: fx.path("Projects"), home: home.path, env: ["SE_VANISHED_SETTLE_MS": "1200"]) { app in
+            try await app.doubleClick(identifier: Self.entry(fx, "Projects/app"))
+            try await app.waitUntil("app is open") { $0.pane.path == fx.path("Projects/app") && $0.pane.visibleNames == ["main.swift"] }
+            // a build that wipes its output folder and makes it again, twice in a row: the pane never ends up saying "no longer
+            // exists" beside a folder that is there, and is never stepped away. (The folder's own watch reports the new folder, so
+            // this does not prove the host's own re-read — the fallback for a watch that stays quiet; it proves the two never fight.)
+            for round in 1...2 {
+                try fx.remove("Projects/app")
+                _ = try await Self.waitForEmptyState(app, kind: "gone")
+                try FileManager.default.createDirectory(atPath: fx.path("Projects/app"), withIntermediateDirectories: true)
+                try await app.waitUntil(timeout: 20, "the folder lists again, in place (round \(round))") {
+                    $0.pane.path == fx.path("Projects/app") && $0.pane.loadState == "loaded" && $0.pane.visibleNames.isEmpty && Self.screens($0).isEmpty
+                }
+            }
+            let state = try await app.state()
+            #expect(state.feature("vanished")["steps"].int == 0 && state.feature("vanished")["notices"].strings.isEmpty)
+        }
+    }
+
+    @Test("the app's own move to another disk is never stepped away from: the pane waits for the journal")
+    func theAppsOwnMoveToAnotherDiskIsWaitedFor() async throws {
+        let volume = try TestVolume.mount()
+        defer { volume.unmount() }
+        // the disk's own spelling of the mount point (`/private/tmp/…`): what a pane on it says
+        let disk = try #require(realpath(volume.path, nil).map { pointer -> String in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        })
+        let fx = try Fixture.make(["Projects/app/main.swift": "x", "Projects/lib/lib.swift": "x", "big.bin": .sized(2 * 1024 * 1024)])
+        let home = try Fixture.makeHome()
+        let userData = try Self.makeUserData()
+        defer { fx.delete(); home.delete(); try? FileManager.default.removeItem(at: userData) }
+        // 2 MiB at 256 KiB a step, 600 ms a step: the move runs for about five seconds
+        let env = ["SE_COPY_THROTTLE_MS": "600", "SE_PASTEBOARD": "se.test.\(UUID().uuidString.prefix(8))"]
+
+        try await SuperExplorerApp.withApp(startPath: fx.path("Projects/app"), home: home.path, userData: userData.path, env: env) { app in
+            try await app.waitUntil("app is known") { $0.feature("vanished")["identified"].strings.contains(fx.path("Projects/app")) }
+            // tab 1: the fixture, big.bin copied; tab 2: the other disk, Move Item Here
+            try await Self.deliver(app, userData, [fx.path])
+            try await app.waitUntil("a tab on the fixture") { Self.tabPaths($0).last == fx.path && $0.focusedWindow?.activeTab?.index == 1 }
+            try await app.click(identifier: Self.entry(fx, "big.bin"))
+            try await app.waitUntil("big.bin is selected") { $0.pane.selectedNames == ["big.bin"] }
+            try await app.key("cmd+c")
+            try await Self.deliver(app, userData, [volume.path])
+            try await app.waitUntil("a tab on the other disk") { Self.tabPaths($0).last == disk && $0.focusedWindow?.activeTab?.index == 2 }
+            #expect(try await app.command("file.move-here"))
+            try await app.waitUntil("the move runs") { $0.feature("transfers")["transfers"].array.contains { $0["kind"].string == "move" } }
+
+            // meanwhile the folder of tab 0 goes: while the app is moving files nobody steps away from anything
+            try fx.remove("Projects/app")
+            try await app.waitUntil(timeout: 8, "the step was put off") { ($0.feature("vanished")["heldForMoves"].int ?? 0) >= 1 }
+            var state = try await app.state()
+            #expect(state.feature("transfers")["transfers"].array.contains { $0["kind"].string == "move" }, "the move is still running")
+            #expect(Self.tabPaths(state)[0] == fx.path("Projects/app") && state.feature("vanished")["steps"].int == 0, "tab 0 waits: \(Self.tabPaths(state))")
+
+            // the move is over (its journal entry said nothing about this folder): now the pane steps
+            try await app.waitUntil(timeout: 30, "the move is over and tab 0 stepped to Projects") {
+                $0.feature("transfers")["transfers"].array.isEmpty && Self.tabPaths($0)[0] == fx.path("Projects")
+            }
+            state = try await app.state()
+            #expect(state.feature("vanished")["notices"].strings == ["“app” was moved or deleted"])
+            #expect(FileManager.default.fileExists(atPath: disk + "/big.bin") && !FileManager.default.fileExists(atPath: fx.path("big.bin")))
+        }
+    }
+
+    @Test("the notice is one line in the middle of the file area, beside the preview pane, whatever the folder is called")
+    func theNoticeFitsTheFileArea() async throws {
+        let long = "A folder with a very long name " + String(repeating: "that goes on and on ", count: 8) + "to the end"
+        let fx = try Fixture.make(["Projects/\(long)/f.txt": "x", "Projects/lib/lib.swift": "x"])
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+
+        try await SuperExplorerApp.withApp(startPath: fx.path("Projects/\(long)"), home: home.path) { app in
+            try await app.waitUntil("the preview pane shows") { $0.feature("preview")["shown"].bool == true }
+            try fx.remove("Projects/\(long)")
+            try await app.waitUntil(timeout: 8, "the pane is back in Projects") { $0.pane.path == fx.path("Projects") && Self.screens($0).isEmpty }
+            let notice = try await app.waitForElement(timeout: 3, "the notice") { $0.identifier == "vanished.notice" }
+            // the file area is what the sidebar and the preview pane leave; the path bar spans it
+            let sidebar = try #require(try await app.element(identifier: "sidebar")).frame
+            let preview = try #require(try await app.element(identifier: "preview.pane")).frame
+            let pathBar = try #require(try await app.element(identifier: "pathbar")).frame
+            #expect(notice.frame.height < 22, "one line, the middle of the name cut out: \(notice.frame)")
+            #expect(notice.frame.minX >= sidebar.maxX + 16 && notice.frame.maxX <= preview.minX - 16, "beside the sidebar and the preview pane: \(notice.frame)")
+            #expect(abs(notice.frame.midX - pathBar.midX) < 2, "in the middle of the file area: \(notice.frame) over \(pathBar)")
+            #expect(notice.frame.maxY < pathBar.minY, "above the path bar: \(notice.frame)")
+            #expect(notice.text.hasPrefix("“A folder with a very long name") && notice.text.hasSuffix("was moved or deleted"))
         }
     }
 

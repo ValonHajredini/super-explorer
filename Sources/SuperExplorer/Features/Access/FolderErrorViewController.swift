@@ -79,6 +79,22 @@ final class FolderErrorViewController: NSViewController {
             home: environment.home.path, volumes: ["/Volumes"] + [environment.volumesDir?.path].compactMap { $0 })
     }
 
+    /// How many folders were listed again because the app came forward (the test driver).
+    private(set) static var rechecks = 0
+
+    /// The app came forward — the user may be back from System Settings, where access was given. That changes nothing on disk, so
+    /// no watcher reports it: every empty state on screen that is about access (macOS said no, or the folder did) lists its folder
+    /// again. A folder that is gone is not asked about: `Features/Vanished` looks after it.
+    static func recheckAccess() {
+        for controller in live.allObjects {
+            guard let shown = controller.shown, shown.kind == .protected || shown.kind == .denied, let path = controller.shownPath,
+                controller.viewIfLoaded?.window != nil
+            else { continue }
+            rechecks += 1
+            AppServices.shared.directories.refresh(path)
+        }
+    }
+
     /// For the test driver: every empty state that is up.
     static var testScreens: [[String: Any]] {
         live.allObjects.compactMap { controller -> [String: Any]? in
