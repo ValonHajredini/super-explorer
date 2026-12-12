@@ -14,7 +14,7 @@ struct SidebarView: View {
     var body: some View {
         let model = context.model
         let sections = context.registry.sidebarSections.items
-        let listSections = sections.filter { $0.placement == .list }
+        let listSections = sections.filter { $0.placement == .list && $0.isOff?() != true }
         let bottomSections = sections.filter { $0.placement == .bottom }
         let current = model.activePane.path
 

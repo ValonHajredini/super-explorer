@@ -17,14 +17,24 @@ final class DropStackFeature: Feature {
 
         // the card: the first thing in the sidebar (Favorites is 10, Groups 20, Locations 30, Tags 40)
         app.sidebarSections.add(
-            SidebarSectionContribution(id: "dropstack", order: 1, title: nil, content: .view { context in AnyView(DropStackCardView(context: context)) }))
+            SidebarSectionContribution(
+                id: "dropstack", order: 1, title: nil, content: .view { context in AnyView(DropStackCardView(context: context)) },
+                isOff: { DropStackVisibility.shared.isHidden }))
+
+        // View ▸ Hide Drop Stack / Show Drop Stack (DS2); the card's right-click has the same "Hide Drop Stack"
+        app.commands.add(
+            Command(
+                id: "view.toggle-drop-stack", title: String(localized: "Hide Drop Stack"), menu: .view(40, order: 11),
+                menuTitle: { _ in DropStackVisibility.shared.isHidden ? String(localized: "Show Drop Stack") : String(localized: "Hide Drop Stack") },
+                run: { _ in DropStackVisibility.shared.toggle() }))
 
         // File ▸ Add to Drop Stack — the selection; right-click ▸ Add to Drop Stack — the same
         app.commands.add(
             Command(
                 id: "dropstack.add", order: 110, title: String(localized: "Add to Drop Stack"), menu: .file(42, order: 1),
                 symbol: "square.stack.3d.down.right",
-                when: { DropStackActions.canAdd($0) }, run: { DropStackActions.addSelection($0) }))
+                when: { DropStackActions.canAdd($0) }, menuHidden: { _ in DropStackVisibility.shared.isHidden },
+                run: { DropStackActions.addSelection($0) }))
         app.contextMenuItems.add(
             ContextMenuContribution(
                 id: "dropstack.add", order: 40, group: 40, title: { _ in String(localized: "Add to Drop Stack") },
@@ -37,10 +47,12 @@ final class DropStackFeature: Feature {
                 id: "dropstack.preview.add", order: 30, placement: .more, title: String(localized: "Add to Drop Stack"),
                 when: { DropStackActions.canAdd($0) }, run: { DropStackActions.addSelection($0) }))
 
-        // the rest of the File menu's Drop Stack group is there only while the stack holds something
-        let showing: @MainActor (CommandContext) -> Bool = { _ in !DropStackStore.shared.isEmpty }
-        let hidden: @MainActor (CommandContext) -> Bool = { _ in DropStackStore.shared.isEmpty }
-        let canTransfer: @MainActor (CommandContext) -> Bool = { _ in !DropStackStore.shared.available.isEmpty && !DropStackStore.shared.busy }
+        // the rest of the File menu's Drop Stack group is there only while the Drop Stack is on and holds something
+        let showing: @MainActor (CommandContext) -> Bool = { _ in !DropStackVisibility.shared.isHidden && !DropStackStore.shared.isEmpty }
+        let hidden: @MainActor (CommandContext) -> Bool = { ctx in !showing(ctx) }
+        let canTransfer: @MainActor (CommandContext) -> Bool = { ctx in
+            showing(ctx) && !DropStackStore.shared.available.isEmpty && !DropStackStore.shared.busy
+        }
         app.commands.add(
             Command(
                 id: "dropstack.move-all", order: 111, title: String(localized: "Move Drop Stack to…"), menu: .file(42, order: 2),
@@ -54,7 +66,7 @@ final class DropStackFeature: Feature {
         app.commands.add(
             Command(
                 id: "dropstack.clear", order: 113, title: String(localized: "Clear Drop Stack"), menu: .file(42, order: 4),
-                when: { _ in !DropStackStore.shared.isEmpty && !DropStackStore.shared.busy }, menuHidden: hidden,
+                when: { ctx in showing(ctx) && !DropStackStore.shared.busy }, menuHidden: hidden,
                 run: { _ in DropStackStore.shared.clear() }))
         app.commands.add(
             Command(
@@ -94,7 +106,7 @@ enum DropStackProbe {
         return [
             "items": items, "count": store.count, "folders": summary.folders, "summary": summary.text, "bytes": summary.bytes,
             "keep": store.keepAfterMove, "expanded": store.expanded, "busy": store.busy, "notice": notice,
-            "saved": store.hasSavedFile, "watched": store.watchedFolderCount, "checks": store.checkCount, "leftOut": store.leftOut,
+            "hidden": DropStackVisibility.shared.isHidden, "saved": store.hasSavedFile, "watched": store.watchedFolderCount, "checks": store.checkCount, "leftOut": store.leftOut,
             "available": store.available.count, "roots": store.roots, "lastAsk": DropStackActions.lastAsk,
         ]
     }
