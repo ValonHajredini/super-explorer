@@ -386,4 +386,23 @@ struct DropStackDragTests {
         #expect(drag.judge(froms: ["/a/one.txt"], now: t0.addingTimeInterval(120), changeCount: 7, transferRunning: true) == .ours)
         #expect(drag.judge(froms: ["/a/one.txt"], now: t0.addingTimeInterval(120), changeCount: 8, transferRunning: true) == .expired)
     }
+
+    @Test func onlyTheDropsOwnTransferKeepsTheMomentOpen() {
+        // a long copy was already running when the stack drag began: it is never the drop's, so it keeps nothing open
+        let before = UUID(), drop = UUID(), later = UUID()
+        var drag = DropStackDrag(carrying: ["/a/one.txt"], changeCount: 7, transfersRunning: [before])
+        #expect(!drag.dropTransferRunning(among: [before]))
+        // during the grace any transfer begun since the drag began may be the drop's (a sidebar drop begins its own a moment late)
+        #expect(drag.dropTransferRunning(among: [before, drop]))
+        _ = drag.ended(moved: true, at: t0)
+        drag.closeGrace(running: [before, drop])
+        #expect(drag.dropTransfers == [drop])
+        #expect(drag.dropTransferRunning(among: [before, drop, later]))
+        // the drop's transfer is done: one begun after the grace (the user's own ⌘X ⌘V of the same files) does not stretch the moment
+        #expect(!drag.dropTransferRunning(among: [before, later]))
+        #expect(
+            drag.judge(
+                froms: ["/a/one.txt"], now: t0.addingTimeInterval(120), changeCount: 7,
+                transferRunning: drag.dropTransferRunning(among: [before, later])) == .expired)
+    }
 }

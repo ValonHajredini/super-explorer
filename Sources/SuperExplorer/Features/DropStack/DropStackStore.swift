@@ -204,8 +204,11 @@ final class DropStackStore {
 
     /// The drag of the whole stack started: `urls` are what it carries, `changeCount` the drag pasteboard's once the session wrote it.
     func stackDragBegan(_ urls: [URL], changeCount: Int) {
-        stackDrag = DropStackDrag(carrying: urls.map(\.path), changeCount: changeCount)
+        stackDrag = DropStackDrag(carrying: urls.map(\.path), changeCount: changeCount, transfersRunning: Self.runningTransfers)
     }
+
+    /// The transfers (TR1) running now: only one begun since the stack drag began can be its drop's.
+    private static var runningTransfers: Set<UUID> { Set(TransferCenter.shared.transfers.map(\.id)) }
 
     /// AppKit says how the drag ended. Only a drop that MOVED can have moved the items (`DropStackDrag`): after a cancelled drag, a copy, a
     /// link or the Dock's Trash (that one comes back as a trash entry) a later move of the same files is never taken for the stack's drop.
@@ -218,10 +221,14 @@ final class DropStackStore {
         }
         stackDrag = drag
         // the drop's journal entry is recorded once the destination's transfer is done: a moment after the drag ended, or as long as a
-        // big transfer takes
+        // big transfer takes — the drop's own, never one that was running before or began after (`DropStackDrag.dropTransferRunning`)
         Task {
             try? await Task.sleep(for: .seconds(DropStackDrag.graceSeconds))
-            while stackDrag?.endedAt == ended, TransferCenter.shared.hasTransfers { try? await Task.sleep(for: .seconds(1)) }
+            guard stackDrag?.endedAt == ended else { return }
+            stackDrag?.closeGrace(running: Self.runningTransfers)
+            while stackDrag?.endedAt == ended, stackDrag?.dropTransferRunning(among: Self.runningTransfers) == true {
+                try? await Task.sleep(for: .seconds(1))
+            }
             if stackDrag?.endedAt == ended { stackDrag = nil }
         }
     }
@@ -232,7 +239,7 @@ final class DropStackStore {
         guard let drag = stackDrag else { return false }
         let verdict = drag.judge(
             froms: moves.map(\.from), now: Date(), changeCount: NSPasteboard(name: .drag).changeCount,
-            transferRunning: TransferCenter.shared.hasTransfers)
+            transferRunning: drag.dropTransferRunning(among: Self.runningTransfers))
         switch verdict {
         case .ours: return true
         case .notOurs: return false

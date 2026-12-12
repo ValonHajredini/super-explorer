@@ -1762,7 +1762,8 @@ truncates every `Text` to one line unless it has an explicit `lineLimit` — set
   those entries; any other move / trash meanwhile is followed), **and the outcome is applied to the stack and saved in that same `finished`** — never after
   the `await`: a ⌘Q that cancels the transfer goes on the moment it is over, and the next launch must not find moved items at their old place. A cancel keeps what it never reached in the stack, without an error ("Copied “a.txt” to
   Dest. Cancelled: 2 items not copied."). A drop of the dragged-out stack is D1's transfer: its journal entry may come minutes later, so
-  `DropStackDrag.judge` keeps the moment open while `TransferCenter.shared.hasTransfers`.
+  `DropStackDrag.judge` keeps the moment open while the DROP's transfer runs (`dropTransferRunning`: one begun since the drag began and
+  before the 6 s grace ran out — a copy that was already running, or one begun later, never stretches it).
 - **Staying correct**: items follow a move / rename made in the app (an undo's too) and leave when trashed — U1's `FollowMoves.shared.register("dropstack", …)`
   in `DropStackFeature` calls `followJournalMoves` / `followTrashed` (except for the stack transfer's own entries); the drop-of-its-own-drag check reads the
   announced entry as `journal.last` (op `.move`, not a replay — the handlers are told no op). Outside the app: each source folder (≤ 24, a `DirectoryWatcher` of the store's own — the

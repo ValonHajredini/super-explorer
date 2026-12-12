@@ -189,7 +189,8 @@ extension DropStack {
 /// moved". A move is taken for the stack's drop — so that, with "Keep the stack after moving" off, its items leave the stack — only when
 /// it cannot be anything else:
 /// - the drag is still in flight (AppKit hands the drop to the destination before it tells the source the drag ended), or it ended a
-///   moment ago (`graceSeconds`, or while a transfer is still at work) WITH a move — a cancelled drag, a copy (⌥, another disk, the card itself), a link or the Dock's Trash has
+///   moment ago (`graceSeconds`, or while the DROP's transfer is still at work — one begun since the drag began and before the grace ran
+///   out: `dropTransferRunning`) WITH a move — a cancelled drag, a copy (⌥, another disk, the card itself), a link or the Dock's Trash has
 ///   no move to match;
 /// - no other drag has begun since ours — while it is in flight too: the system-wide drag pasteboard still has the `changeCount` our
 ///   session left (every drag that starts, in any app, rewrites it — D1's rule for its own drags, `FileDrop.isOwn(urls:)`), so a Finder
@@ -205,10 +206,29 @@ public struct DropStackDrag: Equatable, Sendable {
     public let changeCount: Int
     /// When the drag ended with a move (nil = still in flight).
     public private(set) var endedAt: Date?
+    /// The transfers (TR1 ids) that were already running when the drag began: none of them can be its drop.
+    public let transfersBefore: Set<UUID>
+    /// The transfers that may be the drop's, fixed once the grace is over (`closeGrace`): a transfer begun later is somebody else's.
+    public private(set) var dropTransfers: Set<UUID>?
 
-    public init(carrying paths: [String], changeCount: Int) {
+    public init(carrying paths: [String], changeCount: Int, transfersRunning: Set<UUID> = []) {
         keys = Set(paths.map(DropStack.key))
         self.changeCount = changeCount
+        transfersBefore = transfersRunning
+    }
+
+    /// Is the drop's own transfer still at work, among the transfers `running` now? Only one begun since the drag began counts — a long
+    /// copy that was already running, or (once the grace is over) one begun later, never keeps the moment open, so a move made meanwhile
+    /// (⌘X ⌘V of the same files) is not taken for the drop.
+    public func dropTransferRunning(among running: Set<UUID>) -> Bool {
+        if let dropTransfers { return !running.isDisjoint(with: dropTransfers) }
+        return !running.subtracting(transfersBefore).isEmpty
+    }
+
+    /// The grace after the drag ended is over: the drop began its transfer by now (D1 begins it at the drop; a sidebar drop a moment
+    /// later, once it has read the URLs), so the transfers that can be the drop's are the ones `running` now that began since the drag did.
+    public mutating func closeGrace(running: Set<UUID>) {
+        dropTransfers = running.subtracting(transfersBefore)
     }
 
     /// AppKit says the drag ended; `moved` = its operation holds a move (or the generic one Finder may answer). `false` = no drop of this
@@ -228,8 +248,9 @@ public struct DropStackDrag: Equatable, Sendable {
         case expired
     }
 
-    /// `froms` = where the moved files were; `changeCount` = the drag pasteboard's now; `transferRunning` = a transfer (TR1) is still
-    /// at work — a big drop journals its move only when its transfer is done, minutes later perhaps, so the moment lasts while one runs.
+    /// `froms` = where the moved files were; `changeCount` = the drag pasteboard's now; `transferRunning` = the drop's transfer (TR1) is
+    /// still at work (`dropTransferRunning`) — a big drop journals its move only when its transfer is done, minutes later perhaps, so the
+    /// moment lasts while it runs.
     public func judge(froms: [String], now: Date, changeCount current: Int, transferRunning: Bool = false) -> Verdict {
         // another drag began since ours — in flight or ended, ours is over (one pointer drags one thing at a time): this is also what
         // ends a drag whose "ended" AppKit never delivered, so it can never stay "in flight" and claim some later move
