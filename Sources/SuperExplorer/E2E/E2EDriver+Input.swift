@@ -94,11 +94,25 @@ extension E2EDriver {
         let timeout = Double((p["timeout"] as? Int) ?? 3000) / 1000
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while true {
-            do { return try resolvePoint(p, window: window) } catch {
+            do {
+                let point = try resolvePoint(p, window: window)
+                // a named element whose place is still empty toolbar is not there to be pressed yet: wait, and after the
+                // timeout press anyway
+                if p["x"] != nil || !Self.isOnBareToolbar(point, window: window) || ProcessInfo.processInfo.systemUptime > deadline {
+                    return point
+                }
+            } catch {
                 if ProcessInfo.processInfo.systemUptime > deadline { throw error }
-                await settle(40)
             }
+            await settle(40)
         }
+    }
+
+    /// Right after launch a toolbar item is reported at its place a moment before its glass capsule can take the mouse: a press
+    /// there lands on the toolbar itself and is lost (seen with the layout switch beside the view switch, SP1).
+    private static func isOnBareToolbar(_ point: NSPoint, window: NSWindow) -> Bool {
+        guard let hit = window.contentView?.superview?.hitTest(point) else { return false }
+        return String(describing: Swift.type(of: hit)) == "NSToolbarView"
     }
 
     /// Is `point` (window base coordinates) on a selected row of a table that has several rows selected?

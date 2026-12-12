@@ -229,7 +229,7 @@ struct GalleryViewTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             // the view switch lists it, live (not a dimmed placeholder), after the others
-            let segments = try await app.elements().filter { $0.role == "AXRadioButton" }
+            let segments = try await app.elements().filter { $0.role == "AXRadioButton" && ["Icons", "List", "Columns", "Gallery"].contains($0.label) }  // not SP1's layout switch
             #expect(segments.map(\.label).last == "Gallery", "the view switch: \(segments.map(\.label))")
             #expect(segments.last?.enabled == true)
             #expect(segments.last?.value == "0")

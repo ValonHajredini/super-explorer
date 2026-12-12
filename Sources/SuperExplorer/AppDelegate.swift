@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             openWindow(at: env.startPath)
         }
+        // folders handed over while the app was starting (Dock drop, `open -a`) open now, as tabs of the window that is back (R1)
+        OpenFromOutside.shared.sessionRestored()
 
         if env.isE2E, let socket = env.e2eSocketPath {
             e2eDriver = E2EDriver(socketPath: socket)
@@ -47,6 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     @objc func showSettings(_ sender: Any?) { SettingsWindowController.shared.show() }
+
+    /// A folder dropped on the Dock icon, `open -a "Super Explorer" <path>`, Finder ▸ Open With ▸ Super Explorer: new tabs of the front
+    /// window (Features/OpenFromOutside, R1). It can arrive before `applicationDidFinishLaunching`: the feature queues until the session is back.
+    func application(_ application: NSApplication, open urls: [URL]) { OpenFromOutside.shared.receive(urls) }
 
     @discardableResult
     func openWindow(at path: URL) -> BrowserWindowController {

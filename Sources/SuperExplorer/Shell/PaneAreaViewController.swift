@@ -1,13 +1,13 @@
 import AppKit
 import SuperExplorerCore
 
-/// Lays out the active tab's panes. One pane now (`TabLayout.single`); the split story adds right / down / quad here.
+/// Lays out the active tab's panes: one, two side by side, two stacked, or four in a grid (SP1). The panes' view controllers live
+/// here; `Features/SplitView/SplitGridView` puts their views in stock split views and keeps the dividers where the tab says.
 final class PaneAreaViewController: NSViewController {
     private let context: WindowContext
     private var controllers: [PaneID: PaneViewController] = [:]
-    private var order: [PaneID] = []
     private var loop: ObservationLoop?
-    private let split = NSSplitView()
+    let grid = SplitGridView()
 
     init(context: WindowContext) {
         self.context = context
@@ -17,20 +17,22 @@ final class PaneAreaViewController: NSViewController {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
     override func loadView() {
-        split.isVertical = true  // panes side by side
-        split.dividerStyle = .thin
-        view = split
+        view = grid
+        grid.onUserResize = { [weak self] sizes in self?.context.model.setSplitSizes(sizes) }
+        grid.onRearranged = { [weak self] in self?.focusActivePane() }
+        grid.onKeyboardMoved = { [weak self] id in
+            guard let model = self?.context.model, model.activeTab.activePaneID != id else { return }
+            model.activatePane(id)
+        }
         loop = ObservationLoop { [weak self] in self?.sync() }
     }
 
     private func sync() {
         let tab = context.model.activeTab
         let ids = tab.panes.map(\.id)
-        if ids == order { return }
         // add / remove pane controllers to match the tab
-        for id in order where !ids.contains(id) {
+        for id in controllers.keys where !ids.contains(id) {
             if let vc = controllers.removeValue(forKey: id) {
-                split.removeArrangedSubview(vc.view)
                 vc.view.removeFromSuperview()
                 vc.removeFromParent()
             }
@@ -39,9 +41,10 @@ final class PaneAreaViewController: NSViewController {
             let vc = PaneViewController(context: context.paneContext(id))
             controllers[id] = vc
             addChild(vc)
-            split.addArrangedSubview(vc.view)
+            _ = vc.view
         }
-        order = ids
+        grid.apply(
+            shape: tab.shape, sizes: tab.split, views: controllers.mapValues(\.view), active: tab.activePaneID)
     }
 
     func focusActivePane() {

@@ -95,6 +95,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         let pane = model.activePane
 
         // the user's wish, unless the active pane's view previews the selection itself or the window has no room
+        checkRoom()  // a tab that was split needs more of the window for its panes (SP1)
         let shown = currentShown()
         applyVisibility(shown)
         // A pane nobody sees does nothing: it reads no selection, stats and watches no folder, sums nothing and holds no renderer
@@ -213,6 +214,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     }
 
     private func setContent(_ controller: NSViewController?, key: String?, entry: FileEntry?) {
+        if let old = state.content, old !== controller, old.isViewLoaded, holdsKeyboard(old.view) { handBackKeyboard() }
         rendererKey = key
         renderedEntry = entry
         contentGeneration += 1
@@ -220,6 +222,24 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         // a new controller is a new SwiftUI identity, also for the same file (a renderer that could not refresh in place): the
         // host shows the controller it was made with, so the same id would leave the old one on screen
         state.contentKey = key.map { "\($0)#\(contentGeneration)" } ?? ""
+    }
+
+    // MARK: the keyboard
+
+    private func holdsKeyboard(_ view: NSView) -> Bool {
+        (view.window?.firstResponder as? NSView)?.isDescendant(of: view) ?? false
+    }
+
+    /// What had the keyboard here (a PDF being read, its find field) is going away — the pane is hidden, another file is shown:
+    /// the active pane's view gets it, or the arrows would move nothing until a click.
+    private func handBackKeyboard() {
+        guard let window = context.window else { return }
+        window.makeFirstResponder(nil)
+        // a turn later: the pane's view may be changing too (columns take the preview pane away); unless a press took it meanwhile
+        Task { [weak self] in
+            guard let self, window.firstResponder === window else { return }
+            SplitActions.focusActivePane(in: context)
+        }
     }
 
     // MARK: shown / hidden
@@ -259,7 +279,49 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
 
     private var roomNeeded: Double {
         let sidebarCollapsed = split?.splitViewItems.first?.isCollapsed ?? false
-        return PreviewWidth.roomNeeded(sidebar: sidebarCollapsed ? 0 : Double(Metrics.sidebarMinWidth), contentMinimum: Double(Metrics.contentMinWidth))
+        let onePane = PreviewWidth.roomNeeded(sidebar: sidebarCollapsed ? 0 : Double(Metrics.sidebarMinWidth), contentMinimum: Double(Metrics.contentMinWidth))
+        // a split tab (SP1): every column of panes keeps its minimum beside the sidebar as it is, or the pane steps aside
+        guard let panes = panesMinimum else { return onePane }
+        return max(onePane, PreviewWidth.roomNeeded(sidebar: Double(restingSidebarWidth), contentMinimum: panes))
+    }
+
+    /// The sidebar's width as the user left it. While the pane opens or closes AppKit swings the sidebar for a moment (out to its
+    /// maximum while an inspector opens with pinned limits, in to its minimum while one closes) before it settles back: read then,
+    /// a split tab's room would look too small and push the pane straight out again — and the sidebar would stay at its maximum.
+    private var restingSidebarWidth: CGFloat {
+        if !visibilitySettling { lastRestingSidebarWidth = sidebarWidth }
+        return lastRestingSidebarWidth
+    }
+    private var lastRestingSidebarWidth = Metrics.sidebarWidth
+    private var visibilitySettling = false
+    private var settleGeneration = 0
+
+    /// The pane was just opened or closed: the sidebar's width is AppKit's, not the user's, for a moment; then the room is read again.
+    private func visibilityChanged() {
+        settleGeneration += 1
+        let generation = settleGeneration
+        visibilitySettling = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, generation == settleGeneration else { return }
+            visibilitySettling = false
+            checkRoom()
+            windowResized()
+        }
+    }
+
+    /// The width the panes of a split tab need side by side (SP1: 240 pt a column); `nil` with one pane.
+    private var panesMinimum: Double? {
+        let shape = context.model.activeTab.shape
+        guard shape.ids.count > 1 else { return nil }
+        return SplitMetrics.minimumSize(of: shape, dividerThickness: Double(split?.splitView.dividerThickness ?? 1)).width
+    }
+
+    /// What the window must leave the panes: one list column, or a split tab's columns.
+    private var contentMinimum: CGFloat { max(Metrics.contentMinWidth, CGFloat(panesMinimum ?? 0)) }
+
+    private var sidebarWidth: CGFloat {
+        split?.splitViewItems.first.map { $0.isCollapsed ? 0 : $0.viewController.view.frame.width } ?? 0
     }
 
     /// Re-read the room: the window's width as it is now.
@@ -298,11 +360,15 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
             item.minimumThickness = width
             item.maximumThickness = width
         }
+        if item.isCollapsed == shown { visibilityChanged() }
+        // asked before the collapse: AppKit takes the keyboard from a collapsing item and gives it to nobody
+        let heldKeyboard = !shown && isViewLoaded && holdsKeyboard(view)
         suppressCollapseEvents = true
         if animate { item.animator().isCollapsed = !shown } else { item.isCollapsed = !shown }
         suppressCollapseEvents = false
         if shown { widthApplied = false; view.needsLayout = true }
         if pinned { releaseThicknessSoon() }
+        if heldKeyboard { handBackKeyboard() }
     }
 
     private var releaseGeneration = 0
@@ -361,8 +427,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     /// The width the pane should have right now (the user's, else the default for this window), within what the window leaves.
     private func wantedWidth() -> CGFloat {
         guard let splitView = split?.splitView else { return CGFloat(PreviewWidth.standard) }
-        let sidebar = split?.splitViewItems.first.map { $0.isCollapsed ? 0 : $0.viewController.view.frame.width } ?? 0
-        let available = Double(splitView.bounds.width - sidebar - Metrics.contentMinWidth - splitView.dividerThickness)
+        let available = Double(splitView.bounds.width - restingSidebarWidth - contentMinimum - splitView.dividerThickness)
         return CGFloat(
             PreviewWidth.resolved(saved: draggedWidth ?? savedWidth, windowWidth: windowWidth, paneCount: paneCount, available: available))
     }
@@ -459,6 +524,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         if let count = state.itemCount { result["itemCount"] = count }
         // the folder whose items the card counts live — one more FSEvents watch while it is not the pane's own folder
         result["countedFolder"] = counter.url?.path as Any? ?? NSNull()
+        result["countedListings"] = counter.listings as Any? ?? NSNull()
         if let renderer = state.renderer { result["rendererState"] = renderer.testState }
         return result
     }

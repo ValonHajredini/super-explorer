@@ -657,6 +657,101 @@ struct LauncherTests {
         }
     }
 
+    // MARK: a narrow pane (a split tab's panes go down to 240 pt)
+
+    static let preview = LauncherWorld.App(name: "Preview", path: "/System/Applications/Preview.app", bundleID: "com.apple.Preview")
+    static let stickies = LauncherWorld.App(name: "Stickies", path: "/System/Applications/Stickies.app", bundleID: "com.apple.Stickies")
+    static let chess = LauncherWorld.App(name: "Chess", path: "/System/Applications/Chess.app", bundleID: "com.apple.Chess")
+
+    /// The pieces of the bar of pane 1 that show, left to right — none may leave the pane or lie over another.
+    static func barPieces(_ app: SuperExplorerApp) async throws -> [UIElement] {
+        let pane = try await SplitViewTests.paneFrame(app, 1)
+        let pieces = try await app.elements().filter {
+            ($0.identifier.hasPrefix("launcher.chip:") || ["launcher.add", "launcher.overflow", "launcher.origin"].contains($0.identifier))
+                && pane.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+        }.sorted { $0.frame.minX < $1.frame.minX }
+        for (a, b) in zip(pieces, pieces.dropFirst()) {
+            #expect(a.frame.maxX <= b.frame.minX + 0.5, "\(a.identifier) lies over \(b.identifier): \(a.frame) / \(b.frame)")
+        }
+        for piece in pieces {
+            #expect(piece.frame.minX >= max(pane.minX, 210) - 0.5 && piece.frame.maxX <= pane.maxX + 0.5, "\(piece.identifier) leaves its pane: \(piece.frame) in \(pane)")
+            #expect(piece.frame.width >= 16 && piece.frame.height >= 14, "\(piece.identifier) is squeezed: \(piece.frame)")
+        }
+        return pieces
+    }
+
+    @Test("in a narrow pane the bar gives way like a toolbar: the origin text leaves, the buttons become icons, and what still has no room goes into a » menu")
+    func narrowPane() async throws {
+        let world = try LauncherWorld(Self.tree)
+        defer { world.delete() }
+        let projects = world.fixture.path("Projects")
+        let apps = [Self.calculator, Self.textEdit, Self.notes, Self.preview, Self.stickies, Self.chess]
+        let ids = ["a", "b", "c", "d", "e", "f"]
+        try world.seed([projects: (zip(ids, apps).map { Self.item($0, $1) }, true)])
+        try await world.run(startPath: projects) { app in
+            try await app.waitForBar(apps.map(\.name))
+            func fit() async throws -> JSONValue { try await app.launcher()["bar"]["fit"] }
+
+            // one wide pane: every button with its name, and Add app (six names leave no room for the origin text: it went first)
+            try await app.waitForLauncher("the wide bar shows the names") {
+                $0["bar"]["fit"]["style"].string == "full" && $0["bar"]["fit"]["visible"].strings == ids && $0["bar"]["fit"]["addInBar"].bool == true
+            }
+            var pieces = try await Self.barPieces(app)
+            #expect(pieces.map(\.identifier).filter { $0 != "launcher.origin" } == ids.map { "launcher.chip:\($0)" } + ["launcher.add"])
+            #expect(pieces.allSatisfy { $0.identifier == "launcher.origin" || $0.frame.width > 60 }, "buttons with their names")
+
+            // four panes of ~445 pt: six names have no room — icons only, every one still a button with its label, nothing in a menu
+            try await app.key("ctrl+cmd+4")
+            try await SplitViewTests.waitForLayout(app, "quad", panes: 4)
+            try await app.waitForLauncher("icons only") { $0["bar"]["fit"]["style"].string == "icons" && ($0["bar"]["fit"]["width"].double ?? 999) < 500 }
+            var state = try await fit()
+            #expect(state["visible"].strings == ids && state["overflowShown"].bool == false && state["addInBar"].bool == true && state["originShown"].bool == false)
+            pieces = try await Self.barPieces(app)
+            #expect(pieces.map(\.identifier) == ids.map { "launcher.chip:\($0)" } + ["launcher.add"])
+            #expect(pieces.map(\.label) == apps.map { "Open here in \($0.name)" } + ["Add app"], "an icon keeps its VoiceOver label")
+            #expect(pieces.allSatisfy { $0.frame.width < 44 }, "icons, not names: \(pieces.map(\.frame.width))")
+            let chess = try #require(pieces.first { $0.identifier == "launcher.chip:f" }).frame
+            try await app.click(x: chess.midX, y: chess.midY)
+            try await app.waitForLauncher("an icon opens the folder") { $0["launches"].array.count == 1 }
+            #expect(try await app.launcher()["launches"].array[0]["app"].string == Self.chess.path)
+
+            // the window at its smallest: panes of 240 pt — some icons stay, the rest and Add app are lines of the » menu
+            let frame = try #require(try await app.state().focusedWindow?.frame)
+            _ = try await app.setFrame(CGRect(x: frame.minX, y: frame.minY, width: 500, height: frame.height))
+            try await app.waitForLauncher("the » menu holds what has no room") {
+                $0["bar"]["fit"]["overflowShown"].bool == true && ($0["bar"]["fit"]["width"].double ?? 999) < 260
+            }
+            state = try await fit()
+            let shown = state["visible"].strings, hidden = state["overflow"].strings
+            #expect(!shown.isEmpty && !hidden.isEmpty && shown + hidden == ids, "in the bar \(shown), in the menu \(hidden)")
+            #expect(state["addInBar"].bool == false && state["titleShown"].bool == true)
+            pieces = try await Self.barPieces(app)
+            #expect(pieces.map(\.identifier) == shown.map { "launcher.chip:\($0)" } + ["launcher.overflow"])
+            #expect(pieces.last?.label == "More apps")
+
+            // the menu: the hidden apps in order, then Add App…; choosing one opens the folder in it, and ⌥N still does too
+            let hiddenNames = hidden.map { id in apps[ids.firstIndex(of: id)!].name }
+            let more = try #require(pieces.last).frame
+            let titles = try #require(try await app.contextMenu(x: more.midX, y: more.midY))
+            #expect(titles == hiddenNames + ["-", "Add App…"])
+            try await app.contextMenu(x: more.midX, y: more.midY, pick: 0)
+            try await app.waitForLauncher("the menu line opened the folder") { $0["launches"].array.count == 2 }
+            #expect(try await app.launcher()["launches"].array[1]["app"].string == apps[shown.count].path)
+            #expect(try await app.launcher()["launches"].array[1]["folder"].string == projects)
+            try await app.key("opt+6")
+            try await app.waitForLauncher("⌥6 opens the sixth app although it is in the menu") { $0["launches"].array.count == 3 }
+            #expect(try await app.launcher()["launches"].array[2]["app"].string == Self.chess.path)
+            try await Self.capture(app, "LB1-launcher-narrow-panes")
+
+            // back to one pane in a window as wide as before: everything is a named button again
+            try await app.key("ctrl+cmd+1")
+            _ = try await app.setFrame(frame)
+            try await app.waitForLauncher("the wide bar is back") { $0["bar"]["fit"]["style"].string == "full" && $0["bar"]["fit"]["visible"].strings == ids }
+            pieces = try await Self.barPieces(app)
+            #expect(pieces.first { $0.identifier == "launcher.overflow" } == nil)
+        }
+    }
+
     // MARK: screenshots
 
     static let terminal = LauncherWorld.App(name: "Terminal", path: "/System/Applications/Utilities/Terminal.app", bundleID: "com.apple.Terminal")

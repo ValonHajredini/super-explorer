@@ -117,7 +117,7 @@ struct IconViewTests {
             #expect(try await app.element(identifier: "status.icon-size") == nil, "the slider belongs to the icon view only")
 
             // the toolbar's view switch is live now (it was a dimmed placeholder in S0.1)
-            let switchButtons = try await app.elements().filter { $0.role == "AXRadioButton" }
+            let switchButtons = try await app.elements().filter { $0.role == "AXRadioButton" && ["Icons", "List", "Columns", "Gallery"].contains($0.label) }  // not SP1's layout switch
             #expect(switchButtons.map(\.label) == ["Icons", "List", "Columns", "Gallery"])
             #expect(switchButtons.first { $0.label == "Icons" }?.enabled == true)
             try await Self.showIcons(app, expecting: Self.visible.count)

@@ -1,7 +1,7 @@
 import AppKit
 
 extension E2EDriver {
-    /// `press`: `{identifier | label [, role], index?, window?}` — performs the element's own accessibility **press** action,
+    /// `press`: `{identifier | label | role, index?, window?}` — performs the element's own accessibility **press** action,
     /// what VoiceOver's "activate" does. For controls a mouse click cannot reach: a hover-only button (a sidebar section's
     /// Hide / Show), or one SwiftUI draws with no frame of its own. Answers `{pressed, role, label}`.
     func press(_ p: [String: Any]) async throws -> Any {
@@ -10,7 +10,7 @@ extension E2EDriver {
         let id = p["identifier"] as? String
         let label = p["label"] as? String
         let role = p["role"] as? String
-        guard id != nil || label != nil else { throw DriverError("press needs identifier or label") }
+        guard id != nil || label != nil || role != nil else { throw DriverError("press needs identifier, label or role") }
         let index = (p["index"] as? Int) ?? 0
         let timeout = Double((p["timeout"] as? Int) ?? 3000) / 1000
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
@@ -55,7 +55,17 @@ extension E2EDriver {
         guard let object = node as? NSObject else { return false }
         let selector = NSSelectorFromString("accessibilityPerformAction:")
         guard object.responds(to: selector) else { return false }
-        _ = object.perform(selector, with: NSAccessibility.Action.press.rawValue)
+        _ = object.perform(selector, with: pressAction(of: object))
         return true
+    }
+
+    /// The name the element itself gives its press: "AXPress" — except PDFKit's link elements, which list (and only answer)
+    /// "AXPressAction".
+    private static func pressAction(of object: NSObject) -> String {
+        let press = NSAccessibility.Action.press.rawValue
+        let selector = NSSelectorFromString("accessibilityActionNames")
+        guard object.responds(to: selector), let names = object.perform(selector)?.takeUnretainedValue() as? [String], !names.contains(press)
+        else { return press }
+        return names.first { $0.hasPrefix(press) } ?? press
     }
 }
