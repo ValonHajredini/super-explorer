@@ -224,15 +224,17 @@ struct P6_PreviewMediaTests {
 
     // MARK: files that cannot be played
 
-    @Test("a broken, a truncated and an empty file say so in plain words; the pane still offers Open")
+    @Test("a broken, a truncated, an empty, a trackless and an unsupported file say so in plain words; the pane still offers Open")
     func brokenFiles() async throws {
         let fx = try await Self.makeFolder(extra: [
             "broken.mp4": "this is not a movie", "broken.mp3": "nor is this a song", "empty.mov": .data(Data()),
         ])
         defer { fx.delete() }
         try P6MediaFixtures.truncated(URL(fileURLWithPath: fx.path("clip.mp4")), to: URL(fileURLWithPath: fx.path("truncated.mp4")))
+        try P6MediaFixtures.movieWithoutTracks(at: URL(fileURLWithPath: fx.path("nothing.mp4")))  // opens, but holds nothing to play
+        try P6MediaFixtures.matroskaStub(at: URL(fileURLWithPath: fx.path("unsupported.mkv")))  // a format macOS does not read
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
-            for name in ["broken.mp4", "truncated.mp4", "empty.mov"] {
+            for name in ["broken.mp4", "truncated.mp4", "empty.mov", "nothing.mp4", "unsupported.mkv"] {
                 try await Self.select(app, fx, name, until: "failed")
                 let p = Self.preview(try await app.state())
                 #expect(p.media["message"].string?.hasPrefix("This video can’t be played") == true, "\(name): \(p.media["message"])")

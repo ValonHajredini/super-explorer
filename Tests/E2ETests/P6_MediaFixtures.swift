@@ -179,6 +179,27 @@ enum P6MediaFixtures {
         try data.prefix(Int(Double(data.count) * fraction)).write(to: url)
     }
 
+    /// A well-formed MPEG-4 file that holds nothing: the type box and a movie header, no track. It opens without an error, so
+    /// it is the file that only "is there anything to play?" turns down.
+    static func movieWithoutTracks(at url: URL) throws {
+        func be32(_ n: UInt32) -> [UInt8] { [UInt8(n >> 24), UInt8((n >> 16) & 0xFF), UInt8((n >> 8) & 0xFF), UInt8(n & 0xFF)] }
+        func box(_ type: String, _ body: [UInt8]) -> [UInt8] { be32(UInt32(body.count + 8)) + Array(type.utf8) + body }
+        var header: [UInt8] = [0, 0, 0, 0]  // version 0, no flags
+        header += be32(0) + be32(0) + be32(600) + be32(0)  // created, modified, time scale, duration
+        header += be32(0x0001_0000) + [0x01, 0x00] + [UInt8](repeating: 0, count: 10)  // rate 1.0, volume 1.0, reserved
+        for value: UInt32 in [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000] { header += be32(value) }  // the unit matrix
+        header += [UInt8](repeating: 0, count: 24) + be32(1)  // predefined, next track id
+        let file = box("ftyp", Array("isom".utf8) + be32(0x200) + Array("isommp41".utf8)) + box("moov", box("mvhd", header))
+        try Data(file).write(to: url)
+    }
+
+    /// The first bytes of a Matroska file (`.mkv`): a real container macOS has no reader for.
+    static func matroskaStub(at url: URL) throws {
+        var data = Data([0x1A, 0x45, 0xDF, 0xA3, 0x93, 0x42, 0x82, 0x88] + Array("matroska".utf8) + [0x42, 0x87, 0x81, 0x04, 0x42, 0x85, 0x81, 0x02])
+        data.append(Data(count: 4096))
+        try data.write(to: url)
+    }
+
     /// `source` followed by one `free` box that claims `gigabytes` GB: a sparse hole, so the file is that long and a few KB on
     /// disk. A player that skips unknown boxes must reach the movie without reading what is inside.
     static func huge(_ source: URL, to url: URL, gigabytes: Int = 3) throws {

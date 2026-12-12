@@ -1736,7 +1736,8 @@ Pure rules live in `SuperExplorerCore/PreviewMedia.swift` (`PreviewMediaKinds.ki
   movie is probed and drawn like a small one (the e2e watches `features.preview-media.residentMB`). Results sit in `MediaFactsStore.shared` (`@Observable`, LRU 40,
   keyed on url + mtime + size) and reach the SwiftUI info rows the way `TagReader` does. An unreadable / truncated / empty file, or one with no playable track, is
   `.unplayable` ("This video can’t be played. It may be damaged or in a format macOS does not support."; "This audio …"); a file with protected content is
-  `.protected` ("copy-protected (DRM)"). The DRM branch is only unit-tested (no local fixture can be made).
+  `.protected` ("copy-protected (DRM)"). The DRM branch is only unit-tested (no local fixture can be made). Every asset comes from `MediaProbe.asset(_:)`, which
+  refuses a local movie's references to media on the network (the preview never goes online); a playlist (`.m3u8`) is not media here for the same reason.
 - **Video** is an `AVPlayerView` (inline controls, no fullscreen / sharing / PiP, `updatesNowPlayingInfoCenter = false`) under the poster; the poster is in
   its `contentOverlayView` and goes when playback starts. **Do not put the `AVPlayerView` under Auto Layout inside the pane**: it reports a minimum width of about
   320 pt and widens the whole renderer past the 268 pt the pane gives it (the pane's one width must never change, Q2.2). `StageView` places it by FRAME, aspect-fit,
@@ -1760,8 +1761,9 @@ Pure rules live in `SuperExplorerCore/PreviewMedia.swift` (`PreviewMediaKinds.ki
   `live` (controllers alive), `probing`, `residentMB`, `players`. With `SE_E2E`: commands `preview.media.test.hover-in` / `hover-out` (the pointer, which a
   test cannot move over a window it is not in front of) and `preview.media.test.app-hide` (posts `NSApplication.willHideNotification`). On screen: the player's
   controls are AVKit's (`AXCheckBox` "play"), the cover is an `AXImage` "Cover art", the tags and the message are plain static text.
-- **Fixtures** are generated in the test (`Tests/E2ETests/P6_MediaFixtures.swift`): an H.264 clip by `AVAssetWriter`, tones by `AVAudioFile` (AIFF / WAV), a tagged
-  M4A with a cover by `AVAssetExportSession`, a truncated copy, and a 3 GB movie made by appending a `free` box and sparse-truncating the file. Run with
+- **Fixtures** are generated in the test (`Tests/E2ETests/P6_MediaFixtures.swift`): an H.264 clip by `AVAssetWriter`, tones by `AVAudioFile` (AIFF / WAV / FLAC / a bare
+  AAC stream), a tagged M4A with a cover by `AVAssetExportSession`, an MP3 written byte by byte (silent MPEG frames + an ID3v2.4 tag with a cover — macOS has no MP3
+  encoder), a truncated copy, an MPEG-4 file with no track, a Matroska stub, and a 3 GB movie made by appending a `free` box and sparse-truncating the file. Run with
   `swift test --skip-build --filter P6_PreviewMediaTests`; the Core rules with `--filter PreviewMediaTests`. The Space test needs the display awake (`.needsAwakeDisplay`).
 
 ## Rules of the road (every feature)

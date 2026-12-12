@@ -14,10 +14,17 @@ nonisolated enum MediaProbe {
         var artwork: CGImage?
     }
 
+    /// The asset of a local file, for the probe, the poster and the player alike. A QuickTime movie can point at media that
+    /// lives somewhere else; one that points at the network is not followed (the preview never goes online for a file). That is
+    /// AVFoundation's default for a local file — said here so it stays the rule if the default ever moves.
+    static func asset(_ url: URL) -> AVURLAsset {
+        AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidLocalReferenceToRemote.rawValue])
+    }
+
     /// Never fails: a file AVFoundation cannot open is `MediaFacts.unplayable`.
     @concurrent
     static func probe(_ url: URL) async -> Probed {
-        let asset = AVURLAsset(url: url)
+        let asset = asset(url)
         do {
             let (playable, protected, duration) = try await asset.load(.isPlayable, .hasProtectedContent, .duration)
             let videoTracks = try await asset.loadTracks(withMediaType: .video)
@@ -93,7 +100,7 @@ nonisolated enum MediaProbe {
     /// from the previous keyframe). `nil` when there is no picture to make.
     @concurrent
     static func poster(of url: URL, at seconds: Double, maxPoints: Double) async -> PosterFrame? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        let generator = AVAssetImageGenerator(asset: asset(url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maxPoints * 2, height: maxPoints * 2)
         generator.requestedTimeToleranceBefore = .positiveInfinity

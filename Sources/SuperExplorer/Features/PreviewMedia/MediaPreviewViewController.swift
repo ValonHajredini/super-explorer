@@ -295,7 +295,7 @@ final class MediaPreviewViewController: NSViewController, PreviewRendering {
         phase = .ready
         message.isHidden = true
         ended = false
-        player.replaceCurrentItem(with: AVPlayerItem(asset: AVURLAsset(url: entry.url)))
+        player.replaceCurrentItem(with: AVPlayerItem(asset: MediaProbe.asset(entry.url)))
         if facts.hasVideo {
             show(.video)
             fitVideo(width: facts.width, height: facts.height)
