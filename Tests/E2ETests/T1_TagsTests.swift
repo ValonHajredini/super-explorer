@@ -134,6 +134,15 @@ struct TagsTests {
                 $0.pane.path == fx.path && $0.feature("tags")["dots"].array.count >= 3
                     && $0.feature("tags")["store"]["folders"].array.map(\.string) == [fx.path]
             }
+            // Back brings the selection back (Sub — N1), and the preview pane (P1) counts a selected folder's items live: that one
+            // watch more is the card's, not the tags', and it goes with the selection
+            try await app.waitUntil("the folder on screen, and Sub for the card that counts it") {
+                $0.pane.selection == [fx.path("Sub")] && $0.feature("preview")["countedFolder"].string == fx.path("Sub") && $0.watchedFolders == 2
+            }
+            try await app.click(identifier: Self.entry(fx, "Plain.txt"))
+            try await app.waitUntil("a file is selected: no folder is counted") {
+                $0.pane.selection == [fx.path("Plain.txt")] && $0.feature("preview")["countedFolder"] == .null
+            }
             #expect(try await app.state().watchedFolders == 1)
         }
     }
