@@ -2126,7 +2126,8 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
 
 `Features/PreviewMedia` (renderer `preview.media`, score 18: below the image renderer's 20 and above text) plays video and audio inside the pane.
 Pure rules live in `SuperExplorerCore/PreviewMedia.swift` (`PreviewMediaKinds.kind(contentType:ext:)`, `PreviewMediaRules`, `PreviewMediaFormat`,
-`PreviewMediaSettings`), tested in `Tests/CoreTests/PreviewMediaTests.swift`. `.ts` is never a video here (TypeScript wins); a playlist is not media.
+`PreviewMediaSettings`), tested in `Tests/CoreTests/PreviewMediaTests.swift`. `.ts` is never a video here (TypeScript wins), a `.mts` under 1 MB is not one either (a TypeScript module; an AVCHD clip is
+bigger), and a playlist is not media.
 
 - **The file is probed off the main thread** (`MediaProbe`, `@concurrent`: `AVURLAsset` `load(…)` for playable / protected / duration / tracks / metadata, an
   `AVAssetImageGenerator` poster at `min(duration × 0.1, 1 s)` ≤ 640 pt, the cover from the tags through ImageIO ≤ 400 px). Nothing reads the whole file: a 3 GB
@@ -2153,6 +2154,9 @@ Pure rules live in `SuperExplorerCore/PreviewMedia.swift` (`PreviewMediaKinds.ki
   with a fresh player at 0:00 —, another tab chosen (`MediaRootView` follows `window.tabGroup?.selectedWindow` by KVO: the window's occlusion state says it only
   while the display is awake), the view hidden or leaving its window, the window closing / miniaturising / being ordered out, the app hiding or terminating,
   the screens or the Mac going to sleep, and Quick Look's panel becoming key. There is no background audio. A new file always starts paused at 0:00.
+  **One player sounds at a time**: the one that starts pauses those of every other window (`MediaPlayback.pauseAll(but:)`). A file rewritten on disk
+  while the player has the keyboard hands it back to the file list (`PreviewPaneViewController.updateContent`, `.refresh`) — any renderer that
+  takes its focused view out in `update(entry:)` gets the same. A split tab has one preview pane, so one player: it follows the active pane.
 - **Info rows** (`previewInfoRows`, orders 22 / 24 / 26 / 28): Duration (rounded to the whole second, `m:ss` / `h:mm:ss`), Dimensions (video, rotation applied),
   Frame Rate (video), Codecs (H.264, HEVC, AAC, PCM …). A broken file gets none of them.
 - **Test seams.** `features.preview.rendererState` carries `phase` (`loading` / `ready` / `failed`), `presentation` (`video` / `audio` / `message`), `playing`,

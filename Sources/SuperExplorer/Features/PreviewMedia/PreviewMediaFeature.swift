@@ -11,13 +11,13 @@ final class PreviewMediaFeature: Feature {
             PreviewRendererContribution(
                 id: "preview.media", order: 40,
                 match: { entry in
-                    !entry.isDirectoryOnDisk && PreviewMediaKinds.kind(contentType: entry.contentTypeIdentifier, ext: entry.ext) != nil ? 18 : 0
+                    !entry.isDirectoryOnDisk && PreviewMediaKinds.kind(contentType: entry.contentTypeIdentifier, ext: entry.ext, size: entry.size) != nil ? 18 : 0
                 },
                 make: { entry in MediaPreviewViewController(entry: entry) }))
 
         // The rows under the title. Each one appears when the file has been read and has that fact; they sit between Modified and Where.
         func facts(_ entry: FileEntry) -> MediaFacts? {
-            guard PreviewMediaKinds.kind(contentType: entry.contentTypeIdentifier, ext: entry.ext) != nil else { return nil }
+            guard PreviewMediaKinds.kind(contentType: entry.contentTypeIdentifier, ext: entry.ext, size: entry.size) != nil else { return nil }
             return MediaFactsStore.shared.result(for: entry)?.facts
         }
         app.previewInfoRows.add(

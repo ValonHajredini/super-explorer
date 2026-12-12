@@ -51,6 +51,11 @@ enum MediaPlayback {
         for controller in live where window == nil || controller.view.window === window { controller.pause() }
     }
 
+    /// One player sounds at a time (Hap's rule): the one that starts pauses every other window's.
+    static func pauseAll(but current: MediaPreviewViewController) {
+        for controller in live where controller !== current { controller.pause() }
+    }
+
     private static let listener = Listener()
 
     private static func startObserving() {

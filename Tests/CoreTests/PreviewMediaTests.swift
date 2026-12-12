@@ -44,6 +44,13 @@ struct PreviewMediaTests {
         #expect(PreviewMediaKinds.kind(contentType: nil, ext: "m2ts") == .video)
     }
 
+    @Test func aSmallMtsFileIsATypeScriptModuleABigOneACamcorderClip() {
+        let type = "public.avchd-mpeg-2-transport-stream"
+        #expect(PreviewMediaKinds.kind(contentType: type, ext: "mts", size: 4_200) == nil)
+        #expect(PreviewMediaKinds.kind(contentType: type, ext: "MTS", size: 48_000_000) == .video)
+        #expect(PreviewMediaKinds.kind(contentType: type, ext: "m2ts", size: 4_200) == .video, "nothing else calls itself m2ts")
+    }
+
     @Test func aPlaylistIsNotMedia() {
         #expect(PreviewMediaKinds.kind(contentType: "public.m3u-playlist", ext: "m3u") == nil)
     }

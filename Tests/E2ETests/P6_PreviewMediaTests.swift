@@ -337,6 +337,13 @@ struct P6_PreviewMediaTests {
         #expect(count == 1, "one player plays")
     }
 
+    /// A real click on the player's own play button, once the poster says AVKit has laid the player out.
+    static func clickPlay(_ app: SuperExplorerApp) async throws {
+        try await app.waitUntil("the poster is on") { Self.preview($0).media["posterVisible"].bool == true }
+        try await app.click(label: "play", role: "AXCheckBox")
+        try await app.waitUntil("it plays") { Self.preview($0).playing }
+    }
+
     static func waitForSilence(_ app: SuperExplorerApp, _ why: String) async throws {
         try await app.waitUntil(why) { Self.playingCount($0) == 0 }
     }
@@ -408,6 +415,99 @@ struct P6_PreviewMediaTests {
         }
     }
 
+    // MARK: with the rest of the app
+
+    @Test("one player sounds at a time: pressing play in another window pauses the first")
+    func onePlayerAtATime() async throws {
+        let fx = try await Self.makeFolder()
+        try P6MediaFixtures.tone(at: URL(fileURLWithPath: fx.path("long.wav")), seconds: 20)
+        defer { fx.delete() }
+        // the fixture is the home folder too, so the new window shows it
+        try await SuperExplorerApp.withApp(startPath: fx.path, home: fx.path) { app in
+            try await Self.startPlaying(app, fx, "long.wav")
+            try await app.key("cmd+n")
+            try await app.waitUntil("a second window") { $0.windows.count == 2 }
+            #expect(Self.playingCount(try await app.state()) == 1, "opening a window stops nothing")
+            try await app.waitUntil("the second window shows the fixture") { $0.pane.path == fx.path && $0.pane.visibleNames.contains("tone.wav") }
+            try await app.click(identifier: Self.entry(fx, "tone.wav"))
+            try await app.waitUntil("its player is ready") { $0.feature("preview-media")["live"].int == 2 && Self.preview($0).title == "tone.wav" && Self.preview($0).phase == "ready" }
+            try await app.menu(["View", "Play"])
+            try await app.waitUntil("the second player plays, the first is paused") {
+                Self.playingCount($0) == 1 && Self.preview($0).playing && Self.preview($0).title == "tone.wav"
+            }
+        }
+    }
+
+    @Test("the pane put away, or the file rewritten on disk, while the player has the keyboard: the file list gets it back")
+    func theKeyboardComesBackFromThePlayer() async throws {
+        let fx = try await Self.makeFolder()
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            // ---- ⇧⌘P: the pane and its player go ----
+            try await Self.select(app, fx, "clip.mp4")
+            try await Self.clickPlay(app)  // the player has the keyboard now
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("the pane is gone") { Self.preview($0).json["shown"].bool == false }
+            try await Task.sleep(for: .milliseconds(200))  // the keyboard is handed back a turn later
+            try await app.key("down")
+            try await app.waitUntil("the arrow moves the selection") { $0.pane.selectedNames == ["notes.txt"] }
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("the pane is back") { Self.preview($0).json["shown"].bool == true }
+
+            // ---- the file is rewritten: the player is taken out to read it again ----
+            try await Self.select(app, fx, "clip.mp4")
+            try await Self.clickPlay(app)
+            // The folder watch is FSEvents, which a busy Mac delivers many seconds late (13 s measured outside the app): write
+            // again until the pane has read the file.
+            for attempt in 0..<12 where Self.preview(try await app.state()).phase != "failed" {
+                try fx.write("clip.mp4", "this is not a movie any more" + String(repeating: ".", count: attempt))
+                _ = try? await app.waitUntil(timeout: 8, "the pane reads the file again") { Self.preview($0).phase == "failed" }
+            }
+            try await app.waitUntil("it says it cannot be played") { Self.preview($0).phase == "failed" && !Self.preview($0).playing }
+            #expect(try await app.state().pane.selectedNames == ["clip.mp4"])
+            try await Task.sleep(for: .milliseconds(200))  // the keyboard is handed back a turn later
+            try await app.key("down")
+            try await app.waitUntil("the arrow moves the selection") { $0.pane.selectedNames == ["notes.txt"] }
+        }
+    }
+
+    @Test("in a split tab the player follows the active pane: one player, gone when the pane shows something else")
+    func splitView() async throws {
+        let fx = try await Self.makeFolder()
+        try P6MediaFixtures.tone(at: URL(fileURLWithPath: fx.path("long.wav")), seconds: 20)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.startPlaying(app, fx, "long.wav")
+            // the new pane is a copy with nothing selected; the active pane stays the one that plays
+            try await app.menu(["View", "Split", "Split Right"])
+            try await SplitViewTests.waitForLayout(app, "right", panes: 2)
+            #expect(Self.preview(try await app.state()).title == "long.wav")
+
+            try await app.key("cmd+opt+2")
+            try await app.waitUntil("pane 2 is active and has no player") { $0.feature("preview-media")["live"].int == 0 }
+            #expect(Self.playingCount(try await app.state()) == 0, "the pane no longer shows the file")
+            try await app.key("cmd+opt+1")
+            try await app.waitUntil("back in pane 1") { Self.preview($0).title == "long.wav" && Self.preview($0).phase == "ready" }
+            var state = try await app.state()
+            #expect(!Self.preview(state).playing && state.feature("preview-media")["live"].int == 1)
+
+            // four panes: the pane takes its compact width, and the player stays inside it
+            try await app.menu(["View", "Split", "Four Panes"])
+            try await SplitViewTests.waitForLayout(app, "quad", panes: 4)
+            try await app.waitUntil("the compact pane") { Self.preview($0).width < 280 && Self.preview($0).width > 0 }
+            for name in ["long.wav", "clip.mp4"] {
+                try await SplitViewTests.click(app, fx.path(name), inPane: 1)
+                try await app.waitUntil("\(name) is previewed") { Self.preview($0).title == name && Self.preview($0).phase == "ready" }
+                try await Task.sleep(for: .milliseconds(300))
+                state = try await app.state()
+                let media = Self.preview(state).media
+                let player = media["player"]["width"].double ?? 0, stage = media["stage"]["width"].double ?? 0
+                #expect(player > 0 && player <= stage + 0.5 && stage <= Self.preview(state).width - 31, "\(name): player \(player), stage \(stage), pane \(Self.preview(state).width)")
+                #expect(state.feature("preview-media")["live"].int == 1, "one player for the one preview pane")
+            }
+        }
+    }
+
     // MARK: Space, Quick Look and the player
 
     @Test("Space in the file list is Quick Look's, as in Finder; Space in the player plays and pauses it", .needsAwakeDisplay)
@@ -434,6 +534,23 @@ struct P6_PreviewMediaTests {
             #expect(ql == false, "and it did not open Quick Look")
             try await app.key("space")
             try await app.waitUntil("Space plays it again") { Self.preview($0).playing }
+        }
+    }
+
+    @Test("Quick Look opening pauses the pane's player", .needsAwakeDisplay)
+    func quickLookPausesThePlayer() async throws {
+        let fx = try Fixture.make(["notes.txt": "plain notes"])
+        defer { fx.delete() }
+        // a silent clip (no sound track): Quick Look starts a movie by itself
+        try await P6MediaFixtures.video(at: URL(fileURLWithPath: fx.path("silent.mp4")), seconds: 20)
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.startPlaying(app, fx, "silent.mp4")
+            try await app.menu(["File", "Quick Look “silent.mp4”"])
+            try await app.waitUntil("Quick Look opens") { $0.feature("quicklook")["visible"].bool == true }
+            try await Self.waitForSilence(app, "Quick Look takes over")
+            try await app.key("cmd+y")
+            try await app.waitUntil("Quick Look closes") { $0.feature("quicklook")["visible"].bool == false }
+            #expect(Self.playingCount(try await app.state()) == 0, "and the pane's player stays paused")
         }
     }
 

@@ -426,6 +426,7 @@ final class MediaPreviewViewController: NSViewController, PreviewRendering {
     }
 
     private func playbackChanged() {
+        if player.timeControlStatus != .paused { MediaPlayback.pauseAll(but: self) }
         // the poster is the picture until the first frame plays, then the player's own picture takes over
         if player.timeControlStatus == .playing { posterView.isHidden = true }
     }

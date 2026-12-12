@@ -23,11 +23,15 @@ public enum PreviewMediaKinds {
     /// `.ts` is a TypeScript file far more often than an MPEG-2 transport stream (and AVFoundation does not play those anyway):
     /// the text preview keeps it, whatever type the system guessed.
     public static let notMediaExtensions: Set<String> = ["ts", "tsx"]
+    /// `.mts` is both a camcorder's AVCHD clip and a TypeScript module. The size tells them apart: a second of AVCHD is over a
+    /// megabyte, a source file is far under one.
+    public static let smallestCamcorderClip: Int64 = 1_000_000
 
     /// `nil` = not something this preview plays.
-    public static func kind(contentType: String?, ext: String) -> PreviewMediaKind? {
+    public static func kind(contentType: String?, ext: String, size: Int64? = nil) -> PreviewMediaKind? {
         let ext = ext.lowercased()
         if notMediaExtensions.contains(ext) { return nil }
+        if ext == "mts", let size, size < smallestCamcorderClip { return nil }
         if let id = contentType, let type = UTType(id) {
             // a playlist (`.m3u`) is text about media, not media
             if type.conforms(to: .playlist) { return nil }

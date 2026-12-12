@@ -203,8 +203,12 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         case .keep:
             return
         case .refresh:
+            let view = state.content.flatMap { $0.isViewLoaded ? $0.view : nil }
+            let heldKeyboard = view.map { holdsKeyboard($0) } ?? false
             if let current = state.renderer, current.update(entry: entry) {
                 renderedEntry = entry
+                // reading the file again may have taken out what had the keyboard (a player being used)
+                if heldKeyboard, let view, !holdsKeyboard(view) { handBackKeyboard() }
                 return
             }
             setContent(renderer.make(entry), key: key, entry: entry)
