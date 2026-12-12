@@ -1,9 +1,10 @@
 import Foundation
 import Observation
+import Synchronization
 import SuperExplorerCore
 
 /// Everything the preview needs of a text file, worked out off the main thread (the read, the decoding, the colours, the Markdown parse).
-struct LoadedText: Sendable {
+nonisolated struct LoadedText: Sendable {
     var model: TextDecoding.Model
     /// Syntax colours of `model.text` (code; and Markdown's source). Empty for plain text.
     var spans: [HighlightSpan]
@@ -17,20 +18,69 @@ struct LoadedText: Sendable {
     var coloredLength: Int
 }
 
-enum TextLoadResult: Sendable {
+nonisolated enum TextLoadResult: Sendable {
     case unreadable
     case loaded(LoadedText)
 }
 
-enum TextLoader {
-    /// Reads and prepares the file. Cancellable between the steps; a file that is gone, unreadable or not a regular file is `.unreadable`.
-    @concurrent static func load(_ url: URL, kind: TextKind) async -> TextLoadResult {
+/// What the text preview's loader has done (the driver reads it: `features.preview-text`).
+nonisolated struct TextLoadStats: Sendable {
+    var requests = 0
+    var loaded = 0
+    var cancelled = 0
+    var inFlight = 0
+    var peakInFlight = 0
+}
+
+nonisolated enum TextLoader {
+    /// At most this many files are read and prepared at once, the newest request first (`LIFOGate`): arrowing through a folder of
+    /// logs faster than they load leaves the ones stepped past in the queue — their renderer is released, its task cancelled, and a
+    /// cancelled request leaves the queue without reading its megabyte.
+    static let maxConcurrent = 2
+    private static let gate = LIFOGate(limit: maxConcurrent)
+    private static let statistics = Mutex(TextLoadStats())
+    static var stats: TextLoadStats { statistics.withLock { $0 } }
+
+    /// e2e only (`SE_E2E=1` + `SE_PREVIEW_DELAY_MS`, the image renderer's variable): every load waits this long (cancellably) once it
+    /// has its slot, so a test can step on faster than files load and watch the stepped-past ones be cancelled.
+    private static let e2eDelayMilliseconds: Int = {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SE_E2E"] == "1" else { return 0 }
+        return env["SE_PREVIEW_DELAY_MS"].flatMap { Int($0) }.map { max(0, $0) } ?? 0
+    }()
+
+    /// Reads and prepares the file: bounded and cancellable. `nil` = the calling task was cancelled (the selection moved on);
+    /// a file that is gone, unreadable or not a regular file is `.unreadable`.
+    @concurrent static func load(_ url: URL, kind: TextKind) async -> TextLoadResult? {
+        statistics.withLock { $0.requests += 1 }
+        do { try await gate.acquire() } catch {
+            statistics.withLock { $0.cancelled += 1 }
+            return nil
+        }
+        statistics.withLock {
+            $0.inFlight += 1
+            $0.peakInFlight = max($0.peakInFlight, $0.inFlight)
+        }
+        if e2eDelayMilliseconds > 0 { try? await Task.sleep(for: .milliseconds(e2eDelayMilliseconds)) }
+        let result = Task.isCancelled ? nil : prepare(url, kind: kind)
+        await gate.release()
+        let cancelled = result == nil || Task.isCancelled
+        statistics.withLock {
+            $0.inFlight -= 1
+            if cancelled { $0.cancelled += 1 } else { $0.loaded += 1 }
+        }
+        return cancelled ? nil : result
+    }
+
+    /// The read, the decoding, the colours and the Markdown parse, with a look at the task's cancellation between the steps.
+    private static func prepare(_ url: URL, kind: TextKind) -> TextLoadResult? {
         guard let read = try? TextFileReader.read(url) else { return .unreadable }
-        if Task.isCancelled { return .unreadable }
+        if Task.isCancelled { return nil }
         let model = TextDecoding.build(bytes: read.bytes, fileSize: read.fileSize)
         guard model.content == .text else {
             return .loaded(LoadedText(model: model, spans: [], lineStarts: [], blocks: nil, renderCut: false, coloredLength: 0))
         }
+        if Task.isCancelled { return nil }
         var spans: [HighlightSpan] = []
         var blocks: [MarkdownBlock]?
         var cut = false
@@ -42,7 +92,7 @@ enum TextLoader {
             spans = SyntaxHighlighter.spans(in: model.text, language: kind.language)
         case .markdown:
             spans = SyntaxHighlighter.spans(in: model.text, language: .markdown)
-            if Task.isCancelled { return .unreadable }
+            if Task.isCancelled { return nil }
             let prefix = TextDecoding.markdownPrefix(model.text)
             cut = prefix != nil
             blocks = MarkdownParser.parse(prefix ?? model.text)

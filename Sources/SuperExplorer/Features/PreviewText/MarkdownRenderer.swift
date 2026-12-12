@@ -24,9 +24,14 @@ struct MarkdownRenderer {
         var links = 0
         var inertLinks = 0
         var images = 0
+        /// Tables that show only their first rows, the rows they leave out, and tables shown as rows of text (`MarkdownTableBudget`).
+        var tablesCut = 0
+        var tableRowsHidden = 0
+        var tablesAsText = 0
     }
 
     private(set) var stats = Stats()
+    private var tableBudget = MarkdownTableBudget()
     private let output = NSMutableAttributedString()
     private let bodySize: CGFloat = NSFont.systemFontSize
     private static let listIndent: CGFloat = 22
@@ -205,11 +210,29 @@ struct MarkdownRenderer {
     private mutating func appendTable(_ table: MarkdownTable, _ context: Context) {
         let columns = table.columnCount
         guard columns > 0 else { return }
+        // a text table is laid out whole, on the main thread: only so many cells are drawn as one (see `MarkdownTableBudget`)
+        let shownRows: Int
+        switch tableBudget.plan(columns: columns, rows: table.rows.count) {
+        case .text:
+            stats.tablesAsText += 1
+            appendTableAsText(table, context)
+            return
+        case .grid(let rows):
+            shownRows = rows
+        }
+        defer {
+            if shownRows < table.rows.count {
+                stats.tablesCut += 1
+                stats.tableRowsHidden += table.rows.count - shownRows
+                appendCaption(
+                    String(localized: "Showing the first \(shownRows.formatted()) of \(table.rows.count.formatted()) rows. Source has them all."), context)
+            }
+        }
         let grid = NSTextTable()
         grid.numberOfColumns = columns
         grid.collapsesBorders = true
         grid.setContentWidth(100, type: .percentageValueType)
-        let rows = [table.header] + table.rows
+        let rows = [table.header] + table.rows.prefix(shownRows)
         for (rowIndex, row) in rows.enumerated() {
             let isHeader = rowIndex == 0
             let isLast = rowIndex == rows.count - 1
@@ -236,6 +259,26 @@ struct MarkdownRenderer {
                 output.append(cell)
             }
         }
+    }
+
+    /// A table that is not drawn as one: each row a line of text, the cells set apart by " | ", in the box code gets.
+    private mutating func appendTableAsText(_ table: MarkdownTable, _ context: Context) {
+        let rows = ([table.header] + table.rows).map { row in row.map { cell in cell.map(\.text).joined() }.joined(separator: " | ") }
+        appendCodeLines(rows.joined(separator: "\n"), language: nil, context, tint: nil)
+        let columns = table.columnCount
+        appendCaption(
+            columns > MarkdownTableBudget.maxColumns
+                ? String(localized: "A table of \(columns.formatted()) columns is shown as text.")
+                : String(localized: "This document has many large tables: this one is shown as text."), context)
+    }
+
+    /// A quiet line under a block that says what the preview left out.
+    private mutating func appendCaption(_ text: String, _ context: Context) {
+        let style = paragraphStyle(context, before: 0, after: 8)
+        output.append(
+            NSAttributedString(
+                string: text + "\n",
+                attributes: [.font: NSFont.preferredFont(forTextStyle: .caption1), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]))
     }
 
     // MARK: text

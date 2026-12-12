@@ -513,6 +513,153 @@ struct P2_PreviewTextTests {
         }
     }
 
+    @Test("Markdown that is built to be slow stays quick: a 19,000-row table shows its first rows, a 200-column table is text, 20,000 tasks render")
+    func hostileMarkdown() async throws {
+        func table(_ rows: Int, _ columns: Int) -> String {
+            "|" + String(repeating: " h |", count: columns) + "\n|" + String(repeating: "---|", count: columns) + "\n"
+                + String(repeating: "|" + String(repeating: " c |", count: columns) + "\n", count: rows)
+        }
+        let fx = try Fixture.make([
+            "long.md": .file("Before\n\n" + table(19_000, 3) + "\nAfter\n"), "wide.md": .file(table(5, 200)), "sheet.md": .file(table(1_000, 60)),
+            "many.md": .file(String(repeating: table(40, 5) + "\ntext between\n\n", count: 300)),
+            "tasks.md": .file(String(repeating: "- [ ] a\n", count: 19_000)),
+            "quotes.md": .file(String(repeating: "> ", count: 3_000) + "deep\n\n" + String(repeating: String(repeating: ">", count: 24) + " text\n\n", count: 3_000)),
+            "small.md": .file("# ok\n"),
+        ])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            /// Shows the file and says how long it took until the renderer was ready AND the app answered again.
+            func timed(_ name: String) async throws -> JSONValue {
+                let began = Date()
+                let t = try await Self.show(app, fx, name, timeout: 60)
+                _ = try await app.state()
+                let took = Date().timeIntervalSince(began)
+                print("P2-TIMING \(name) ready after \(took) s")
+                // (a text table is laid out whole on the main thread: uncut, these took 6 to 16 seconds)
+                #expect(took < 5, "\(name) is on screen and the app answers within seconds: \(took) s")
+                return t
+            }
+
+            // a long table: its header and first rows are a real table, a line under it says how many there are
+            var t = try await timed("long.md")
+            var md = t["markdown"]
+            #expect(md["tables"].int == 1 && md["tablesCut"].int == 1 && md["tablesAsText"].int == 0, "\(md)")
+            let hidden = md["tableRowsHidden"].int ?? 0
+            #expect(hidden > 18_000 && hidden < 19_000, "most of the 19,000 rows are left out: \(hidden)")
+            let shown = 19_000 - hidden
+            let all = t["string"].string ?? ""
+            #expect(all.hasPrefix("Before\nh\nh\nh\nc\n"), "the text before the table, then its cells")
+            #expect(all.contains("Showing the first \(shown.formatted()) of \(19_000.formatted()) rows. Source has them all."), "\(all.suffix(120))")
+            #expect(all.hasSuffix("After"), "what comes after the table is still there")
+            #expect(t["length"].int == all.count, "and nothing more than that is in the view: \(t["length"])")
+            try await Self.shoot(app, "P2-long-table")
+            // Source has every row
+            try await app.click(label: "Source", role: "AXRadioButton")
+            try await app.waitUntil("the source of the long table") { Self.text($0)["mode"].string == "source" }
+            #expect(Self.text(try await app.state())["gutter"]["lines"].int == 19_006)
+            try await app.click(label: "Rendered", role: "AXRadioButton")
+            try await app.waitUntil("rendered again") { Self.text($0)["mode"].string == "rendered" }
+
+            // tables too wide for any pane: their rows as text, with a line that says why
+            t = try await timed("wide.md")
+            md = t["markdown"]
+            #expect(md["tables"].int == 1 && md["tablesAsText"].int == 1 && md["tablesCut"].int == 0, "\(md)")
+            #expect(t["string"].string?.hasPrefix("h | h | h") == true)
+            #expect(t["string"].string?.contains("A table of 200 columns is shown as text.") == true)
+            t = try await timed("sheet.md")
+            #expect(t["markdown"]["tablesAsText"].int == 1)
+
+            // many tables: the first ones are tables, the rest text; nothing is left out
+            t = try await timed("many.md")
+            md = t["markdown"]
+            #expect((md["tables"].int ?? 0) >= 300 && (md["tablesAsText"].int ?? 0) > 200 && (md["tablesAsText"].int ?? 0) < (md["tables"].int ?? 0), "\(md)")
+            #expect(md["tableRowsHidden"].int == 0 || md["tablesCut"].int == 1, "at most the table at the edge of the budget is cut: \(md)")
+
+            t = try await timed("tasks.md")
+            #expect(t["markdown"]["tasksOpen"].int == 19_000)
+            t = try await timed("quotes.md")
+            #expect((t["markdown"]["paragraphs"].int ?? 0) > 3_000)
+
+            // and an ordinary file after all that
+            t = try await timed("small.md")
+            #expect(t["string"].string == "ok")
+        }
+    }
+
+    @Test("find in the text: the find bar searches the preview, survives the file changing, and a mode switch starts at the top with nothing selected")
+    func findAndSwitch() async throws {
+        let body = (1...3_000).map { "needle line \($0) of the log" }.joined(separator: "\n")
+        let list = (1...400).map { "- needle item \($0)" }.joined(separator: "\n")
+        let fx = try Fixture.make(["a.log": .file(body + "\n"), "b.md": .file(list + "\n")])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            var t = try await Self.show(app, fx, "a.log")
+            #expect(t["findBarShown"].bool == false)
+            #expect(try await app.command("preview.text.find"))
+            try await app.waitUntil("the find bar is up") { Self.text($0)["findBarShown"].bool == true }
+            try await app.type("needle")
+            let typed = try await app.waitForElement("the find bar's field holds what was typed") { $0.role == "AXTextField" && $0.value == "needle" }
+            #expect(typed.identifier != "search.field", "it is the preview's own field, not the toolbar's search")
+            #expect(try await app.state().pane.path == fx.path, "and nothing searched the folder")
+
+            // the file shrinks to one line under the open find bar: the preview follows and the bar still works
+            try fx.write("a.log", "short needle\n")
+            try await app.waitUntil("the new text is shown") { Self.text($0)["string"].string == "short needle" }
+            try await app.type("s")
+            _ = try await app.waitForElement("typing goes on") { $0.role == "AXTextField" && $0.value == "needles" }
+            t = Self.text(try await app.state())
+            #expect(t["state"].string == "ready" && t["findBarShown"].bool == true && t["scrollOffset"].double == 0)
+
+            // Markdown: select everything in the rendered text, then switch — the selection belonged to the old text
+            t = try await Self.show(app, fx, "b.md")
+            // (the text is longer than the pane: its middle is off screen, so the click goes to its first lines)
+            let whole = try #require(try await app.element(identifier: "preview.text.view")).frame
+            try await app.click(x: whole.minX + 60, y: whole.minY + 40)
+            try await app.waitUntil("the text has the keyboard") { Self.text($0)["firstResponder"].bool == true }
+            try await app.key("cmd+a")
+            try await app.waitUntil("everything is selected") { (Self.text($0)["selectedLength"].int ?? 0) > 1_000 }
+            #expect(try await app.command("preview.text.find"))
+            try await app.waitUntil("the find bar is up") { Self.text($0)["findBarShown"].bool == true }
+            try await app.type("item 4")
+            #expect(try await app.command("preview.text.toggle-markdown"))
+            try await app.waitUntil("the source is shown") { Self.text($0)["mode"].string == "source" }
+            t = Self.text(try await app.state())
+            #expect(t["string"].string?.hasPrefix("- needle item 1\n") == true)
+            #expect(t["scrollOffset"].double == 0, "the first line is under the find bar, not behind it: \(t["scrollOffset"])")
+            #expect((t["selectedLength"].int ?? 0) < 1_000, "the old selection is gone: \(t["selectedLength"])")
+            #expect(try await app.command("preview.text.toggle-markdown"))
+            try await app.waitUntil("rendered again") { Self.text($0)["mode"].string == "rendered" && Self.text($0)["findBarShown"].bool == true }
+            #expect(Self.text(try await app.state())["scrollOffset"].double == 0)
+        }
+    }
+
+    @Test("arrowing through text files faster than they load: the ones stepped past are cancelled, only the last one is read, no renderer is left behind")
+    func fastArrowing() async throws {
+        var tree: [String: Fixture.Node] = [:]
+        for index in 0..<40 { tree[String(format: "log-%02d.log", index)] = .file(String(repeating: "line \(index)\n", count: 2_000)) }
+        let fx = try Fixture.make(tree)
+        defer { fx.delete() }
+        // every load waits 400 ms once it has its slot: far slower than the arrow key
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_PREVIEW_DELAY_MS": "400"]) { app in
+            try await Self.show(app, fx, "log-00.log")
+            let started = Date()
+            for _ in 1..<40 { try await app.key("down") }
+            let elapsed = Date().timeIntervalSince(started)
+            try await app.waitUntil("the last file is shown") {
+                Self.preview($0)["title"].string == "log-39.log" && Self.text($0)["state"].string == "ready" && Self.text($0)["string"].string?.hasPrefix("line 39\n") == true
+            }
+            try await app.waitUntil("the renderers stepped past are gone") { $0.feature("preview-text")["liveRenderers"].int == 1 }
+            try await app.waitUntil("nothing is still loading") { $0.feature("preview-text")["inFlight"].int == 0 }
+            let stats = try await app.state().feature("preview-text")
+            let loaded = stats["loaded"].int ?? -1, peak = stats["peakInFlight"].int ?? -1
+            #expect(loaded >= 2 && loaded <= 4, "the first and the last file, not the 38 in between: \(stats)")
+            #expect(peak <= 2, "never more than two loads at once: \(stats)")
+            #expect((stats["cancelled"].int ?? 0) + loaded == (stats["requests"].int ?? -1), "every other request was cancelled: \(stats)")
+            // the main thread answered every arrow key at once (39 driver round trips), it never waited for a load
+            #expect(elapsed < 39 * 0.4, "39 arrow keys took \(elapsed) s")
+        }
+    }
+
     // MARK: following the file
 
     @Test("the text follows the file: an edit on disk updates the preview; a folder or a picture is not the text renderer's")

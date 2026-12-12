@@ -16,6 +16,16 @@ final class PreviewTextFeature: Feature {
                 },
                 make: { entry in TextPreviewViewController(entry: entry) }))
 
+        // what the loader did, and how many text renderers are alive
+        app.testState.add(
+            TestStateContribution(id: "preview-text") {
+                let stats = TextLoader.stats
+                return [
+                    "requests": stats.requests, "loaded": stats.loaded, "cancelled": stats.cancelled, "inFlight": stats.inFlight,
+                    "peakInFlight": stats.peakInFlight, "liveRenderers": TextPreviewViewController.live,
+                ] as [String: Any]
+            })
+
         // what the read found out about the file: how long it is, and its encoding when that is not UTF-8
         app.previewInfoRows.add(
             PreviewInfoRowContribution(id: "preview.text.lines", order: 25, label: String(localized: "Lines")) { entry in
@@ -32,6 +42,17 @@ final class PreviewTextFeature: Feature {
             let controller = pane.state.renderer as? TextPreviewViewController
             return controller?.isMarkdown == true ? controller : nil
         }
+        // Find in the text of the preview: what ⌘F does while the text has the keyboard (`PreviewTextView.performKeyEquivalent`).
+        // It has no menu line and no key of its own: Edit ▸ Find and ⌘F belong to "find files in this folder".
+        func text(_ ctx: CommandContext) -> TextPreviewViewController? {
+            guard let pane = PreviewPanes.pane(for: ctx.window), pane.isShowing else { return nil }
+            let controller = pane.state.renderer as? TextPreviewViewController
+            return controller?.phase == .ready ? controller : nil
+        }
+        app.commands.add(
+            Command(
+                id: "preview.text.find", order: 51, title: String(localized: "Find in Preview"),
+                when: { text($0) != nil }, run: { text($0)?.showFind() }))
         app.commands.add(
             Command(
                 id: "preview.text.toggle-markdown", order: 50, title: String(localized: "Show Markdown Source"), menu: .view(30, order: 10),

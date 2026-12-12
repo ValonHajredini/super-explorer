@@ -389,18 +389,67 @@ struct SyntaxHighlighterTests {
         #expect(SyntaxHighlighter.scannedLength(of: "short") == 5)
     }
 
-    @Test func pathologicalInputIsLinear() {
-        // quotes, comment openers and tag openers with no closers must not make the scanners quadratic
-        let inputs = [
-            String(repeating: "\"", count: 150_000), String(repeating: "/*", count: 75_000), String(repeating: "<a ", count: 60_000),
-            String(repeating: "[a](", count: 40_000), String(repeating: "`", count: 150_000), String(repeating: "*a ", count: 50_000),
-            String(repeating: "{a:", count: 50_000), String(repeating: "(", count: 150_000),
-        ]
-        let start = Date()
-        for language in [SyntaxLanguage.swift, .javascript, .python, .html, .css, .markdown, .yaml, .shell, .rust] {
-            for input in inputs { _ = SyntaxHighlighter.spans(in: input, language: language) }
+    /// Unclosed quotes, comment openers, tag openers, link and emphasis openers: text a scanner that searches ahead for a closer
+    /// would search again and again. Each is scanned at 100,000 units (half the cap), which takes a linear scanner a few milliseconds;
+    /// one that is slow is scanned again at 25,000: four times the text may take four times as long, a quadratic scanner takes sixteen.
+    @Test func pathologicalInputIsLinear() async {
+        // runs of backticks of ever different lengths: no run closes another
+        var ticks = ""
+        var run = 1
+        while ticks.utf16.count < 100_000 {
+            ticks += String(repeating: "`", count: run) + "a"
+            run = run % 700 + 1
         }
-        #expect(Date().timeIntervalSince(start) < 10, "ten seconds for 72 scans of 150 KB is generous; a quadratic scanner takes minutes")
+        let patterns = [
+            "\"", "'", "/*", "<a ", "<!--", "<script>", "[a](", "[a]", "[a](b", "`", "``a`", "*a ", "**a ", "_a ", "{a:", "(", "${", "$(", "#[", "\\",
+            "a:b;", "<a href=\"", "'''", "r#\"", ticks,
+        ]
+        func seconds(_ pattern: String, _ length: Int, _ language: SyntaxLanguage) -> Double {
+            let repeated = String(repeating: pattern, count: length / pattern.utf16.count + 1)
+            let text = String(decoding: Array(repeated.utf16.prefix(length)), as: UTF16.self)
+            let start = Date()
+            _ = SyntaxHighlighter.spans(in: text, language: language)
+            return Date().timeIntervalSince(start)
+        }
+        for language in SyntaxLanguage.allCases where language != .plain {
+            for pattern in patterns {
+                // a busy machine can stall one measurement: only a scan that is slow AND grows faster than its text three times over fails
+                var superlinear = 0
+                var worst = (small: 0.0, big: 0.0)
+                for _ in 0..<3 {
+                    let big = seconds(pattern, 100_000, language)
+                    guard big > 0.2 else { break }  // (the quadratic inline scanner took 0.4 to 1.3 s here, a linear one takes 5 ms)
+                    let small = seconds(pattern, 25_000, language)
+                    guard big > small * 9 else { break }
+                    superlinear += 1
+                    worst = (small, big)
+                }
+                #expect(
+                    superlinear < 3,
+                    "\(language.rawValue) on \(pattern.prefix(12).debugDescription): \(worst.small) s for 25,000 units, \(worst.big) s for 100,000")
+                await Task.yield()  // a CPU-bound test must not hold a thread of the pool the timing-sensitive suites share
+            }
+        }
+    }
+
+    @Test func markdownInlineSearchesAreRemembered() {
+        // a search for a closer that fails is not repeated, and what comes after it is still found
+        var t = tokens("*a **b** *c _d_ __e", .markdown)
+        #expect(has(t, "**b**", .emphasis) && has(t, "_d_", .emphasis))
+        #expect(!t.contains { $0.0.contains("*a") || $0.0.contains("*c") || $0.0.contains("__e") })
+        t = tokens("[a] [b] [c](https://x.y) [d] [e](z", .markdown)
+        #expect(t.filter { $0.1 == .link }.map(\.0) == ["[c](https://x.y)"])
+        t = tokens("[a](b [c](d) [e](f) [g](", .markdown)
+        #expect(t.filter { $0.1 == .link }.map(\.0) == ["[a](b [c](d)", "[e](f)"])
+        t = tokens("`a ``b`` `c` ```d ``e``", .markdown)
+        #expect(t.filter { $0.1 == .string }.map(\.0) == ["`a ``b`` `", "``e``"])
+        // a run of backticks too long to be inline code opens nothing and hides nothing after it
+        let long = String(repeating: "`", count: 40)
+        t = tokens("x \(long)a\(long) `b` *c*", .markdown)  // (at the start of a line they would open a fence)
+        #expect(t.filter { $0.1 == .string }.map(\.0) == ["`b`"] && has(t, "*c*", .emphasis))
+        // each line starts afresh
+        t = tokens("*a\n*b*\n[c](\n[d](e)", .markdown)
+        #expect(has(t, "*b*", .emphasis) && has(t, "[d](e)", .link))
     }
 }
 
@@ -493,10 +542,55 @@ struct MarkdownDocumentTests {
 
     @Test func emptyAndBrokenInputNeverCrash() {
         #expect(MarkdownParser.parse("").isEmpty)
-        #expect(!MarkdownParser.parse("\u{0}\u{1}[](()](").isEmpty || true)
+        _ = MarkdownParser.parse("\u{0}\u{1}[](()](")
         _ = MarkdownParser.parse(String(repeating: "> ", count: 5_000) + "deep")
         _ = MarkdownParser.parse(String(repeating: "- ", count: 2_000) + "deep")
         _ = MarkdownParser.parse(String(repeating: "|a", count: 5_000) + "|\n" + String(repeating: "|-", count: 5_000) + "|")
+    }
+
+    @Test func aTableIsDrawnAsATableOnlyWithinItsBudget() {
+        // an ordinary table: all of it, and it costs its cells (header included)
+        var budget = MarkdownTableBudget()
+        #expect(budget.plan(columns: 3, rows: 10) == .grid(rows: 10))
+        #expect(budget.cellsLeft == MarkdownTableBudget.maxCellsPerDocument - 33)
+        // a header with no rows is still a table
+        #expect(budget.plan(columns: 4, rows: 0) == .grid(rows: 0))
+
+        // a long table: its first rows, as many as the table's own budget holds beside the header
+        budget = MarkdownTableBudget()
+        let fits = MarkdownTableBudget.maxCellsPerTable / 3 - 1
+        #expect(budget.plan(columns: 3, rows: 19_000) == .grid(rows: fits))
+        #expect(budget.plan(columns: 3, rows: fits) == .grid(rows: fits), "exactly what fits is not cut")
+        #expect(budget.plan(columns: MarkdownTableBudget.maxColumns, rows: 1_000) == .grid(rows: MarkdownTableBudget.maxCellsPerTable / MarkdownTableBudget.maxColumns - 1))
+
+        // a table wider than any pane can show is text, and costs nothing
+        budget = MarkdownTableBudget()
+        #expect(budget.plan(columns: MarkdownTableBudget.maxColumns + 1, rows: 2) == .text)
+        #expect(budget.plan(columns: 200, rows: 50) == .text)
+        #expect(budget.plan(columns: 0, rows: 5) == .text)
+        #expect(budget.cellsLeft == MarkdownTableBudget.maxCellsPerDocument)
+
+        // many tables: the document's budget runs out, the last one that fits is cut to what is left, the rest are text
+        budget = MarkdownTableBudget(cells: 100)
+        #expect(budget.plan(columns: 5, rows: 9) == .grid(rows: 9))  // 50 cells
+        #expect(budget.plan(columns: 5, rows: 20) == .grid(rows: 9))  // the 50 that are left
+        #expect(budget.cellsLeft == 0)
+        #expect(budget.plan(columns: 5, rows: 3) == .text)
+        #expect(budget.plan(columns: 1, rows: 0) == .text, "not even a header fits")
+        budget = MarkdownTableBudget(cells: 9)
+        #expect(budget.plan(columns: 5, rows: 3) == .text, "a header alone is not a table of three rows")
+        #expect(budget.cellsLeft == 9)
+
+        // whatever is asked, the cells granted never pass the budgets
+        budget = MarkdownTableBudget()
+        var granted = 0
+        for (columns, rows) in [(1, 100_000), (24, 100_000), (7, 3), (13, 999), (2, 5_000), (24, 1), (3, 100_000), (5, 100_000), (1, 1), (9, 100_000)] {
+            if case .grid(let shown) = budget.plan(columns: columns, rows: rows) {
+                #expect(shown <= rows && (shown + 1) * columns <= MarkdownTableBudget.maxCellsPerTable)
+                granted += (shown + 1) * columns
+            }
+        }
+        #expect(granted <= MarkdownTableBudget.maxCellsPerDocument && granted + budget.cellsLeft == MarkdownTableBudget.maxCellsPerDocument)
     }
 
     @Test func onlyWebAndMailLinksAreOffered() {

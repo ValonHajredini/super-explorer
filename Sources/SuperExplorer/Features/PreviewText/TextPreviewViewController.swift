@@ -54,11 +54,20 @@ final class TextPreviewViewController: NSViewController, PreviewRendering, NSTex
             mode = saved.markdownMode == .source ? .source : .rendered
         }
         super.init(nibName: nil, bundle: nil)
+        Self.live += 1
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
-    isolated deinit { loadTask?.cancel() }
+    /// How many text renderers are alive (the test state: the pane must let go of the ones the selection passed).
+    private(set) static var live = 0
+
+    /// The pane lets go of a renderer the moment the selection moves on: its load is cancelled with it (`TextLoader.load` leaves
+    /// the queue, or its result is dropped).
+    isolated deinit {
+        loadTask?.cancel()
+        Self.live -= 1
+    }
 
     // MARK: views
 
@@ -175,8 +184,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering, NSTex
         let url = entry.url
         let kind = kind
         loadTask = Task { [weak self] in
-            let result = await TextLoader.load(url, kind: kind)
-            guard !Task.isCancelled, let self else { return }
+            guard let result = await TextLoader.load(url, kind: kind), !Task.isCancelled, let self else { return }
             apply(result)
         }
     }
@@ -243,13 +251,17 @@ final class TextPreviewViewController: NSViewController, PreviewRendering, NSTex
         }
         let keep = pendingScroll
         pendingScroll = nil
-        textView.textStorage?.setAttributedString(attributed)
+        // A new storage, not `setAttributedString` on the old one: replacing 20,000 list paragraphs in place took the text system a
+        // second (measured), a fresh storage takes milliseconds. The selection is dropped first: its range belongs to the old text.
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        textView.layoutManager?.replaceTextStorage(NSTextStorage(attributedString: attributed))
         ruler.lineStarts = wantsGutter ? loaded.lineStarts : []
         scrollView.hasVerticalRuler = wantsGutter
         scrollView.rulersVisible = wantsGutter
         textView.setAccessibilityLabel(
             mode == .rendered ? String(localized: "Rendered Markdown of \(entry.name)") : String(localized: "Contents of \(entry.name)"))
-        scrollView.contentView.scroll(to: keep ?? .zero)
+        // the top of the text is below the find bar when that is up (the bar insets the clip view), not at zero
+        scrollView.contentView.scroll(to: keep ?? NSPoint(x: 0, y: -scrollView.contentView.contentInsets.top))
         scrollView.reflectScrolledClipView(scrollView.contentView)
 
         var words: [String] = []
@@ -288,6 +300,13 @@ final class TextPreviewViewController: NSViewController, PreviewRendering, NSTex
     }
 
     var isMarkdown: Bool { kind.type == .markdown }
+
+    /// The text takes the keyboard and shows its find bar (command `preview.text.find`).
+    func showFind() {
+        guard phase == .ready else { return }
+        view.window?.makeFirstResponder(textView)
+        textView.showFindBar()
+    }
 
     func toggleMarkdownMode() { setMarkdownMode(mode == .source ? .rendered : .source) }
 
@@ -336,6 +355,8 @@ final class TextPreviewViewController: NSViewController, PreviewRendering, NSTex
             result["length"] = textView.textStorage?.length ?? 0
             result["string"] = String((textView.textStorage?.string ?? "").prefix(6_000))
             result["selectedLength"] = textView.selectedRange().length
+            // how far the text is scrolled from its top (0 = the first line is the first thing under the find bar, if that is up)
+            result["scrollOffset"] = Double(scrollView.contentView.bounds.origin.y + scrollView.contentView.contentInsets.top)
             result["gutter"] = ["visible": scrollView.rulersVisible, "digits": ruler.digits, "lines": ruler.lineStarts.count, "width": Double(ruler.ruleThickness)]
             result["wraps"] = textView.textContainer?.widthTracksTextView ?? false
             result["highlightedLength"] = loaded.coloredLength
@@ -348,6 +369,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering, NSTex
                     "headings": stats.headings, "paragraphs": stats.paragraphs, "lists": stats.lists, "tasksOpen": stats.tasksOpen,
                     "tasksDone": stats.tasksDone, "tables": stats.tables, "codeBlocks": stats.codeBlocks, "quotes": stats.quotes,
                     "rules": stats.rules, "links": stats.links, "inertLinks": stats.inertLinks, "images": stats.images,
+                    "tablesCut": stats.tablesCut, "tableRowsHidden": stats.tableRowsHidden, "tablesAsText": stats.tablesAsText,
                     "renderCut": loaded.renderCut,
                 ]
                 result["linkFrames"] = linkFrames()

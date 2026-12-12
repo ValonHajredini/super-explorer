@@ -361,15 +361,31 @@ extension Tokenizer {
         if let language, language != .markdown { run(language, from..<to) } else { add(.string, from, to) }
     }
 
+    /// The longest run of backticks that can open inline code. (A longer run opens nothing: with no bound, a line made of runs of
+    /// ever different lengths would be searched once per length.)
+    static let maxCodeTicks = 16
+
     /// `code`, [links](url), **strong**, *emphasis* and <tags> inside one line.
+    ///
+    /// Linear in the line's length: every search for a closer either consumes what it searched (the closer was found) or is
+    /// remembered, so the rest of the line is never searched twice for the same thing. A closer is defined by where it is alone
+    /// (a `]`, a `)`, a run of exactly n backticks or stars), never by where the search started, which is what makes the memory valid.
     mutating func inline(_ from: Int, _ to: Int) {
         var i = from
+        // the first `]` at or after the last place it was looked for from, and the same for `)` (`to` = there is none)
+        var closeBracket = from - 1
+        var closeParen = from - 1
+        // run lengths (bit n) of backticks, stars and underscores that have no closer in the rest of the line
+        var deadTicks: UInt32 = 0
+        var deadStars: UInt8 = 0
+        var deadUnderscores: UInt8 = 0
         while i < to {
             let c = u[i]
             switch c {
             case 0x60:  // `code` — closed by a run of backticks as long as the opening one
                 var n = 0
                 while i + n < to, u[i + n] == 0x60 { n += 1 }
+                guard n <= Tokenizer.maxCodeTicks, deadTicks & (1 << UInt32(n)) == 0 else { i += n; continue }
                 var j = i + n
                 var closed: Int?
                 while j < to {
@@ -382,13 +398,27 @@ extension Tokenizer {
                         j += 1
                     }
                 }
-                if let closed { add(.string, i, closed); i = closed } else { i += n }
+                if let closed {
+                    add(.string, i, closed)
+                    i = closed
+                } else {
+                    deadTicks |= 1 << UInt32(n)
+                    i += n
+                }
             case 0x5B:  // [text](url)
-                var j = i + 1
-                while j < to, u[j] != 0x5D { j += 1 }
-                if j + 1 < to, u[j] == 0x5D, u[j + 1] == 0x28 {
-                    var k = j + 2
-                    while k < to, u[k] != 0x29 { k += 1 }
+                if closeBracket <= i {
+                    var j = i + 1
+                    while j < to, u[j] != 0x5D { j += 1 }
+                    closeBracket = j
+                }
+                let j = closeBracket
+                if j + 1 < to, u[j + 1] == 0x28 {
+                    if closeParen < j + 2 {
+                        var k = j + 2
+                        while k < to, u[k] != 0x29 { k += 1 }
+                        closeParen = k
+                    }
+                    let k = closeParen
                     if k < to {
                         add(.link, i, k + 1)
                         i = k + 1
@@ -400,7 +430,8 @@ extension Tokenizer {
                 var n = 0
                 while i + n < to, u[i + n] == c { n += 1 }
                 let intraWord = c == 0x5F && i > from && Tokenizer.isWordPart(u[i - 1])
-                if n <= 3, !intraWord, i + n < to, !Tokenizer.isBlank(u[i + n]) {
+                let dead = c == 0x2A ? deadStars : deadUnderscores
+                if n <= 3, dead & (1 << UInt8(n)) == 0, !intraWord, i + n < to, !Tokenizer.isBlank(u[i + n]) {
                     var j = i + n
                     var closed: Int?
                     while j < to {
@@ -414,6 +445,7 @@ extension Tokenizer {
                         }
                     }
                     if let closed { add(.emphasis, i, closed); i = closed; continue }
+                    if c == 0x2A { deadStars |= 1 << UInt8(n) } else { deadUnderscores |= 1 << UInt8(n) }
                 }
                 i += max(n, 1)
             case 0x3C:  // <a href…> / <https://…>

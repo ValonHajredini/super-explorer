@@ -212,6 +212,44 @@ public enum MarkdownParser {
     }
 }
 
+// MARK: - how much of a table is drawn as a table
+
+/// A text table is laid out whole: TextKit measures every cell before it can place the first row, on the main thread. Measured in the
+/// pane, 3,000 cells take about a tenth of a second, 60,000 take sixteen seconds and 200 columns take seconds whatever the rows. So a
+/// rendered document draws a bounded number of cells as real tables: a long table shows its first rows and says how many there are, a
+/// table too wide for any pane (or one that comes after the document's budget is spent) is shown as its rows of text. Source always
+/// shows all of it.
+public struct MarkdownTableBudget: Equatable, Sendable {
+    /// More columns than this cannot be read in a pane of 240 to 640 points, and cost the most to lay out.
+    public static let maxColumns = 24
+    /// Cells of one table that are drawn (its header row included).
+    public static let maxCellsPerTable = 2_000
+    /// Cells of all the tables of one document.
+    public static let maxCellsPerDocument = 10_000
+
+    public enum Plan: Equatable, Sendable {
+        /// A real table with its header and the first `rows` body rows.
+        case grid(rows: Int)
+        /// The rows as lines of text.
+        case text
+    }
+
+    public private(set) var cellsLeft: Int
+
+    public init(cells: Int = MarkdownTableBudget.maxCellsPerDocument) { cellsLeft = cells }
+
+    /// What to draw of a table of `columns` columns and `rows` body rows; takes what it grants out of the document's budget.
+    public mutating func plan(columns: Int, rows: Int) -> Plan {
+        guard columns > 0, columns <= Self.maxColumns else { return .text }
+        let cells = min(Self.maxCellsPerTable, cellsLeft)
+        let fits = cells / columns - 1  // body rows beside the header
+        guard fits >= min(max(rows, 0), 1) else { return .text }
+        let shown = min(max(rows, 0), fits)
+        cellsLeft -= (shown + 1) * columns
+        return .grid(rows: shown)
+    }
+}
+
 // MARK: - links
 
 /// What a click on a link in a rendered document may do. The preview is a picture of the file, not a browser: a link is never followed
