@@ -214,6 +214,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     }
 
     private func setContent(_ controller: NSViewController?, key: String?, entry: FileEntry?) {
+        if let old = state.content, old !== controller, old.isViewLoaded, holdsKeyboard(old.view) { handBackKeyboard() }
         rendererKey = key
         renderedEntry = entry
         contentGeneration += 1
@@ -221,6 +222,24 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         // a new controller is a new SwiftUI identity, also for the same file (a renderer that could not refresh in place): the
         // host shows the controller it was made with, so the same id would leave the old one on screen
         state.contentKey = key.map { "\($0)#\(contentGeneration)" } ?? ""
+    }
+
+    // MARK: the keyboard
+
+    private func holdsKeyboard(_ view: NSView) -> Bool {
+        (view.window?.firstResponder as? NSView)?.isDescendant(of: view) ?? false
+    }
+
+    /// What had the keyboard here (a PDF being read, its find field) is going away — the pane is hidden, another file is shown:
+    /// the active pane's view gets it, or the arrows would move nothing until a click.
+    private func handBackKeyboard() {
+        guard let window = context.window else { return }
+        window.makeFirstResponder(nil)
+        // a turn later: the pane's view may be changing too (columns take the preview pane away); unless a press took it meanwhile
+        Task { [weak self] in
+            guard let self, window.firstResponder === window else { return }
+            SplitActions.focusActivePane(in: context)
+        }
     }
 
     // MARK: shown / hidden
@@ -342,11 +361,14 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
             item.maximumThickness = width
         }
         if item.isCollapsed == shown { visibilityChanged() }
+        // asked before the collapse: AppKit takes the keyboard from a collapsing item and gives it to nobody
+        let heldKeyboard = !shown && isViewLoaded && holdsKeyboard(view)
         suppressCollapseEvents = true
         if animate { item.animator().isCollapsed = !shown } else { item.isCollapsed = !shown }
         suppressCollapseEvents = false
         if shown { widthApplied = false; view.needsLayout = true }
         if pinned { releaseThicknessSoon() }
+        if heldKeyboard { handBackKeyboard() }
     }
 
     private var releaseGeneration = 0
