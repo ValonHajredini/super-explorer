@@ -27,7 +27,7 @@ struct PreviewActionContribution: Contribution {
         case button
         /// A line of the **More…** menu next to the buttons (hidden while no action applies).
         case more
-        /// A small icon button in the pane's top-right corner (Open Full Size, Share).
+        /// A small icon button at the right of the pane's title (Open Full Size, Share) — beside the name, never over the content.
         case header
     }
     let id: String

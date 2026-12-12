@@ -8,13 +8,24 @@ import SuperExplorerCore
 /// It is a `paneTops` contribution, so every pane carries its own. It hides itself while the pane searches (the search's scope bar
 /// takes its place) and `NSStackView` then gives the room back to the list. The pane's top lies under the toolbar, so the bar adds
 /// the toolbar's height itself (its safe area) and keeps its content beside the floating sidebar.
+///
+/// **A narrow pane** (a split tab's panes go down to 240 pt): the bar gives way like a toolbar and never clips — the origin text is
+/// cut, then leaves; the buttons lose their names (icons only); the ones that still do not fit move into a » menu. The order is
+/// `LauncherBarFit` (Core, unit-tested); `layoutRow` measures the pieces and places what it says.
 final class LauncherBarView: NSView {
     private let context: PaneContext
     private let titleLabel = NSTextField(labelWithString: String(localized: "Open here"))
-    private let chips = NSStackView()
-    private let scroll = NSScrollView()
     private let originLabel = NSTextField(labelWithString: "")
-    private let row = NSStackView()
+    private let row = LauncherRowView()
+    private let overflowButton = OverflowButton()
+    private var chipButtons: [ChipButton] = []
+    private var addButton: NSButton?
+    /// What the buttons measure with their names and as icons alone (taken when they are built).
+    private var chipWidths: [(full: CGFloat, icon: CGFloat)] = []
+    private var addWidths: (full: CGFloat, icon: CGFloat) = (0, 0)
+    private var originText = ""
+    /// How the bar is laid out now (the test driver reads it).
+    private(set) var plan = LauncherBarFit.Plan(style: .full, showsTitle: true, visibleChips: 0, showsAdd: true, showsOverflow: false, originWidth: 0)
     private var loop: ObservationLoop?
     private var entriesLoop: ObservationLoop?
     /// What the buttons were built for: the bar is rebuilt only when this changes (a selection that stays on the same folder is not a change).
@@ -24,6 +35,9 @@ final class LauncherBarView: NSView {
     private var patterns: Set<String> = []
 
     private static let chipHeight: CGFloat = 24
+    /// As high as the bar has always been: a button and 2 pt above and below it.
+    private static let rowHeight: CGFloat = chipHeight + 4
+    private static let rowInset: CGFloat = 16
 
     init(context: PaneContext) {
         self.context = context
@@ -34,46 +48,29 @@ final class LauncherBarView: NSView {
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        chips.orientation = .horizontal
-        chips.spacing = 6
-        chips.alignment = .centerY
-        chips.translatesAutoresizingMaskIntoConstraints = false
-
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
-        scroll.hasHorizontalScroller = true
-        scroll.hasVerticalScroller = false
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        scroll.horizontalScrollElasticity = .allowed
-        scroll.verticalScrollElasticity = .none
-        scroll.documentView = chips
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.setContentHuggingPriority(.init(1), for: .horizontal)
-        scroll.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        scroll.setAccessibilityElement(false)
-        let clip = scroll.contentView
-        NSLayoutConstraint.activate([
-            chips.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            chips.topAnchor.constraint(equalTo: clip.topAnchor),
-            chips.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: Self.chipHeight + 4),
-        ])
-
         originLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         originLabel.textColor = .secondaryLabelColor
         originLabel.lineBreakMode = .byTruncatingMiddle
         originLabel.alignment = .right
-        originLabel.setContentHuggingPriority(.init(250), for: .horizontal)
-        originLabel.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         originLabel.launcherIdentifier("launcher.origin")
 
-        row.orientation = .horizontal
-        row.spacing = 8
-        row.alignment = .centerY
-        row.edgeInsets = NSEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
-        row.setViews([titleLabel, scroll, originLabel], in: .leading)
-        row.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        overflowButton.bezelStyle = .accessoryBarAction
+        overflowButton.controlSize = .small
+        overflowButton.imagePosition = .imageOnly
+        overflowButton.image = NSImage(systemSymbolName: "chevron.right.2", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        overflowButton.title = ""
+        overflowButton.target = self
+        overflowButton.action = #selector(showOverflow(_:))
+        overflowButton.toolTip = String(localized: "More apps")
+        overflowButton.launcherLabel(String(localized: "More apps"))
+        overflowButton.launcherIdentifier("launcher.overflow")
+        overflowButton.menuProvider = { [weak self] in self?.overflowMenu() }
+        overflowButton.isHidden = true
+
+        // the row's pieces are placed by hand (`layoutRow`): which of them show depends on the width
+        row.onLayout = { [weak self] in self?.layoutRow() }
+        for view in [titleLabel, originLabel, overflowButton] as [NSView] { row.addSubview(view) }
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
 
@@ -89,6 +86,7 @@ final class LauncherBarView: NSView {
             row.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
             row.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
             row.bottomAnchor.constraint(equalTo: separator.topAnchor),
+            row.heightAnchor.constraint(equalToConstant: Self.rowHeight),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -154,16 +152,14 @@ final class LauncherBarView: NSView {
     }
 
     private func rebuild(shown: LauncherShown, origin: LauncherOrigin, folder: URL) {
-        for view in chips.arrangedSubviews {
-            chips.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
+        for view in chipButtons as [NSView] + [addButton].compactMap({ $0 }) { view.removeFromSuperview() }
+        chipButtons = []
+        chipWidths = []
         let folderName = PathUtil.folderTitle(folder, rootName: String(localized: "Macintosh HD"))
         for (index, entry) in shown.entries.enumerated() {
             let chip = ChipButton(item: entry.item)
             chip.bezelStyle = .accessoryBarAction
             chip.controlSize = .small
-            chip.imagePosition = .imageLeading
             chip.image = Self.icon(for: entry)
             chip.imageScaling = .scaleProportionallyDown
             let hint = index < LauncherRules.shortcutCount ? "⌥\(index + 1)" : nil
@@ -179,25 +175,144 @@ final class LauncherBarView: NSView {
             }
             chip.launcherIdentifier("launcher.chip:\(entry.item.id)")
             chip.menu = menu
-            chip.heightAnchor.constraint(equalToConstant: Self.chipHeight).isActive = true
-            chips.addArrangedSubview(chip)
+            chipWidths.append(Self.measure(chip))
+            chipButtons.append(chip)
+            row.addSubview(chip)
         }
         let add = NSButton(title: "", target: self, action: #selector(addApp))
         add.bezelStyle = .accessoryBarAction
         add.controlSize = .small
-        add.imagePosition = .imageLeading
         add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
         add.attributedTitle = Self.title(String(localized: "Add app"), hint: nil)
         add.toolTip = String(localized: "Choose the apps for “\(folderName)”")
         add.launcherLabel(String(localized: "Add app"))
         add.launcherIdentifier("launcher.add")
-        add.heightAnchor.constraint(equalToConstant: Self.chipHeight).isActive = true
-        chips.addArrangedSubview(add)
+        addWidths = Self.measure(add)
+        addButton = add
+        row.addSubview(add)
 
+        originText = origin.text
         originLabel.attributedStringValue = Self.originString(origin)
         originLabel.toolTip = origin.text
         originLabel.setAccessibilityLabel(origin.text)
-        chips.needsLayout = true
+        row.needsLayout = true
+    }
+
+    /// A button's width with its name and as an icon alone. It is left showing its name.
+    private static func measure(_ button: NSButton) -> (full: CGFloat, icon: CGFloat) {
+        button.imagePosition = .imageOnly
+        let icon = ceil(button.intrinsicContentSize.width)
+        button.imagePosition = .imageLeading
+        return (ceil(button.intrinsicContentSize.width), icon)
+    }
+
+    // MARK: fitting the width (see `LauncherBarFit`)
+
+    private func layoutRow() {
+        let bounds = row.bounds
+        let available = bounds.width - 2 * Self.rowInset
+        let titleWidth = ceil(titleLabel.intrinsicContentSize.width)
+        let overflowWidth = ceil(overflowButton.intrinsicContentSize.width)
+        let originWidth = originText.isEmpty ? 0 : ceil(originLabel.attributedStringValue.size().width) + 6
+        let pieces = LauncherBarFit.Pieces(
+            title: titleWidth, chipsFull: chipWidths.map { Double($0.full) }, chipsIcon: chipWidths.map { Double($0.icon) },
+            addFull: Double(addWidths.full), addIcon: Double(addWidths.icon), overflow: Double(overflowWidth), origin: Double(originWidth))
+        let plan = LauncherBarFit.plan(available: Double(max(0, available)), pieces: pieces)
+        self.plan = plan
+        let icons = plan.style == .icons
+        var x = Self.rowInset
+
+        func place(_ view: NSView, width: CGFloat, height: CGFloat) {
+            let frame = NSRect(x: x, y: ((bounds.height - height) / 2).rounded(), width: width, height: height)
+            if view.frame != frame { view.frame = frame }
+        }
+        func show(_ view: NSView, _ shown: Bool) { if view.isHidden == shown { view.isHidden = !shown } }
+        func style(_ button: NSButton) {
+            let position: NSControl.ImagePosition = icons ? .imageOnly : .imageLeading
+            if button.imagePosition != position { button.imagePosition = position }
+        }
+
+        show(titleLabel, plan.showsTitle)
+        if plan.showsTitle {
+            place(titleLabel, width: titleWidth, height: ceil(titleLabel.intrinsicContentSize.height))
+            x += titleWidth + CGFloat(pieces.gap)
+        }
+        for (index, chip) in chipButtons.enumerated() {
+            let shown = index < plan.visibleChips
+            show(chip, shown)
+            guard shown else { continue }
+            style(chip)
+            let width = icons ? chipWidths[index].icon : chipWidths[index].full
+            place(chip, width: width, height: Self.chipHeight)
+            x += width + CGFloat(pieces.spacing)
+        }
+        if let addButton {
+            show(addButton, plan.showsAdd)
+            if plan.showsAdd {
+                style(addButton)
+                let width = icons ? addWidths.icon : addWidths.full
+                place(addButton, width: width, height: Self.chipHeight)
+                x += width + CGFloat(pieces.spacing)
+            }
+        }
+        show(overflowButton, plan.showsOverflow)
+        if plan.showsOverflow { place(overflowButton, width: overflowWidth, height: Self.chipHeight) }
+
+        show(originLabel, plan.originWidth > 0)
+        if plan.originWidth > 0 {
+            x = bounds.width - Self.rowInset - CGFloat(plan.originWidth)
+            place(originLabel, width: CGFloat(plan.originWidth), height: ceil(originLabel.intrinsicContentSize.height))
+        }
+        // where the set comes from stays one hover away when its text has no room
+        let titleTip = plan.originWidth > 0 || originText.isEmpty ? nil : originText
+        if titleLabel.toolTip != titleTip { titleLabel.toolTip = titleTip }
+    }
+
+    /// The » menu: the apps that have no room in the bar (with the keys that open them) and, when it has none either, "Add App…".
+    private func overflowMenu() -> NSMenu? {
+        guard plan.showsOverflow else { return nil }
+        let shown = LauncherShown.current(pane: context.pane, model: context.model)
+        let menu = NSMenu()
+        for (index, entry) in shown.entries.enumerated() where index >= plan.visibleChips {
+            let item = NSMenuItem(title: entry.title, action: #selector(openFromMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = entry.item.id
+            item.image = Self.icon(for: entry)
+            if index < LauncherRules.shortcutCount {
+                // shown beside the name, as on the button; the key itself is the File menu's (`launcher.openN`)
+                item.keyEquivalent = "\(index + 1)"
+                item.keyEquivalentModifierMask = [.option]
+            }
+            menu.addItem(item)
+        }
+        if !plan.showsAdd {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            let add = NSMenuItem(title: String(localized: "Add App…"), action: #selector(addApp), keyEquivalent: "")
+            add.target = self
+            menu.addItem(add)
+        }
+        return menu
+    }
+
+    @objc private func showOverflow(_ sender: NSButton) {
+        // a menu is modal while it is open: an e2e app never pops one up (the driver reads and picks it through `menu(for:)`)
+        guard !AppServices.shared.environment.isE2E, let menu = overflowMenu() else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+    }
+
+    @objc private func openFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        open(itemID: id)
+    }
+
+    /// What the test driver reports about the active pane's bar.
+    var fitState: [String: Any] {
+        [
+            "style": plan.style.rawValue, "width": Double(row.bounds.width),
+            "visible": chipButtons.prefix(plan.visibleChips).map(\.item.id),
+            "overflow": chipButtons.dropFirst(plan.visibleChips).map(\.item.id),
+            "addInBar": plan.showsAdd, "overflowShown": plan.showsOverflow, "originShown": plan.originWidth > 0, "titleShown": plan.showsTitle,
+        ]
     }
 
     private static func icon(for entry: LauncherShown.Entry) -> NSImage {
@@ -218,7 +333,12 @@ final class LauncherBarView: NSView {
 
     private static func originString(_ origin: LauncherOrigin) -> NSAttributedString {
         let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        let text = NSMutableAttributedString(string: origin.text, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+        // an attributed label takes its line breaking from the string: without this a text that has no room is cut at a word, with no "…"
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.alignment = .right
+        let text = NSMutableAttributedString(
+            string: origin.text, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph])
         let range = (origin.text as NSString).range(of: origin.name)
         if range.location != NSNotFound, !origin.name.isEmpty {
             text.addAttributes(
@@ -231,8 +351,12 @@ final class LauncherBarView: NSView {
 
     @objc private func openWithChip(_ sender: ChipButton) {
         // the target is read now, not when the button was built: the selection may have changed since
+        open(itemID: sender.item.id)
+    }
+
+    private func open(itemID: String) {
         let shown = LauncherShown.current(pane: context.pane, model: context.model)
-        guard let entry = shown.entries.first(where: { $0.item.id == sender.item.id }) else { return }
+        guard let entry = shown.entries.first(where: { $0.item.id == itemID }) else { return }
         LauncherLaunch.run(entry.item, folder: shown.target, in: window)
     }
 
@@ -251,6 +375,22 @@ final class LauncherBarView: NSView {
         }
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
     }
+}
+
+/// The bar's row: its pieces are placed by hand whenever its width changes.
+private final class LauncherRowView: NSView {
+    var onLayout: (() -> Void)?
+    override var isFlipped: Bool { true }
+    override func layout() {
+        super.layout()
+        onLayout?()
+    }
+}
+
+/// The » button: a click pops its menu up, and so does a right-click (the same menu, built when asked).
+private final class OverflowButton: NSButton {
+    var menuProvider: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
 }
 
 extension NSControl {

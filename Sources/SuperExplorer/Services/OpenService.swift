@@ -45,4 +45,18 @@ final class OpenService {
             NSWorkspace.shared.activateFileViewerSelecting(urls)
         }
     }
+
+    /// Web addresses handed to the default browser (a link clicked in a PDF preview). Recorded, never opened, under e2e.
+    private(set) var links: [String] = []
+
+    /// Open a web address in the default browser. The caller has already decided that it is one a click may open
+    /// (`PDFPreview.webLink`): this is only the door to `NSWorkspace`, and the place a test reads what went through it.
+    func openLink(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }  // this door is for web addresses only
+        if recordOnly {
+            links.append(url.absoluteString)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
 }

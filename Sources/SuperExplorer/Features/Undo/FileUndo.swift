@@ -192,7 +192,9 @@ final class FileUndo {
         guard let first = arrivals.first, let context = AppServices.shared.windows.focused?.context else { return }
         let folder = first.parentFolder
         guard arrivals.allSatisfy({ $0.parentFolder == folder }) else { return }
-        let paneID = context.model.activePane.id
+        // the active pane when it shows that folder, else another pane of a split tab that does (SP1)
+        let tab = context.model.activeTab
+        let paneID = ([tab.activePane] + tab.panes).first { $0.path == folder }?.id ?? tab.activePaneID
         Task {
             await ListingWaiter.wait(for: arrivals, in: folder)
             guard let pane = context.model.pane(paneID), pane.path == folder else { return }

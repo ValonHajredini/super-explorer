@@ -82,11 +82,14 @@ public struct SessionTab: Codable, Equatable, Sendable {
     public var layout: String
     public var activePane: Int
     public var panes: [SessionPane]
+    /// Where the dividers of a split tab sit (SP1).
+    public var split: SplitSizes
 
-    public init(layout: String = TabLayout.single.rawValue, activePane: Int = 0, panes: [SessionPane]) {
+    public init(layout: String = TabLayout.single.rawValue, activePane: Int = 0, panes: [SessionPane], split: SplitSizes = .equal) {
         self.layout = layout
         self.activePane = activePane
         self.panes = panes
+        self.split = split
     }
 
     public init(from decoder: any Decoder) throws {
@@ -94,6 +97,7 @@ public struct SessionTab: Codable, Equatable, Sendable {
         panes = try c.decode([SessionPane].self, forKey: .panes)
         layout = (try? c.decodeIfPresent(String.self, forKey: .layout)) ?? TabLayout.single.rawValue
         activePane = (try? c.decodeIfPresent(Int.self, forKey: .activePane)) ?? 0
+        split = (try? c.decodeIfPresent(SplitSizes.self, forKey: .split)) ?? .equal
     }
 }
 
@@ -207,15 +211,17 @@ extension TabState {
     public var sessionSnapshot: SessionTab {
         SessionTab(
             layout: layout.rawValue, activePane: panes.firstIndex { $0.id == activePaneID } ?? 0,
-            panes: panes.map(\.sessionSnapshot))
+            panes: panes.map(\.sessionSnapshot), split: split)
     }
 
-    /// A tab as the session left it; `nil` when it holds no pane (nothing to show).
+    /// A tab as the session left it; `nil` when it holds no pane (nothing to show). A layout that does not fit the panes the file
+    /// holds (damaged, hand-edited, or more than four panes) becomes the one that does (`TabLayout.fitting`).
     public init?(restoring saved: SessionTab) {
-        let panes = saved.panes.map { PaneState(restoring: $0) }
+        let panes = saved.panes.prefix(4).map { PaneState(restoring: $0) }
         guard !panes.isEmpty else { return nil }
         let active = panes.indices.contains(saved.activePane) ? panes[saved.activePane].id : panes[0].id
-        self.init(panes: panes, activePaneID: active, layout: TabLayout(rawValue: saved.layout) ?? .single)
+        let layout = TabLayout.fitting(paneCount: panes.count, preferring: TabLayout(rawValue: saved.layout) ?? .single)
+        self.init(panes: Array(panes), activePaneID: active, layout: layout, split: saved.split)
     }
 }
 

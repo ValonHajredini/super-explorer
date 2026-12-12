@@ -77,7 +77,18 @@ Look the names up in the SDK, don't guess: `SDK=$(xcrun --show-sdk-path)`, then
 the **compositor capture** (`screencapture -l <window number>`, the window as the system draws it, glass included; an app may always
 capture its own windows). The driver falls back to the in-process render (flat, no glass) if that fails, says so in the answer,
 and the e2e screenshot tests fail on a fallback unless `SE_ALLOW_FLAT_SCREENSHOTS=1`. A story's screenshot must therefore come from
-a machine with a display. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
+a machine with a display. **A capture never hangs** (FLK): `screencapture` can hang for good while the display sleeps or the session is
+locked (a full gate once stood still 3.5 h on it), so every place that runs it — the driver's screenshot and the sheet picture
+(`E2EDriver+Screenshot` / `+SheetCapture`), the Quick Look panel capture, the context-menu probe — goes through
+`WindowCapture.run(windowNumber:to:)` (`Sources/SuperExplorer/E2E/WindowCapture.swift`). It waits at most 15 s on the main thread (run
+loop pumped, like `waitUntilExit`), ends a helper that is still running **by its own pid** (`BoundedProcess`, Core: SIGTERM, SIGKILL after
+2 s — never by name or pattern) and returns a `CaptureFailure` that says "did not finish within 15 s and was ended" plus the display
+state ("the display is asleep", "the screen is locked", "awake and unlocked"). The screenshot does not ask a hanging capture
+again, stops its tries after 25 s and falls back to the in-process picture with that note, so a driver request ends far inside the
+client's 60 s answer timeout; on a sleeping or locked display the screenshot tests accept the flat picture through
+`Display.flatScreenshotsAllowed` and `.needsAwakeDisplay` skips the rest, as before. New code that runs a helper which could wait on
+the screen or the network uses `BoundedProcess.run`, never a bare `waitUntilExit()`. Test seams (only with `SE_E2E=1`, below):
+`SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS`; `FLK_ScreenshotHangTests` stands in a capture that sleeps for ever. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
 ours look the same: a full-height glass column) — compare with a first-party app before "fixing" a native control.
 
 ### Native first — checklist (tick every line for your story)
@@ -141,6 +152,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
+| `SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS` | **only with `SE_E2E=1`**: the program the app runs where it would run `/usr/sbin/screencapture`, and how long (ms, default 15000) it waits for one capture before ending it by its pid (`WindowCapture`, FLK). A test stands in a program that records its pid and sleeps for ever to prove the app does not wait for it; `AppEnvironment.screencaptureExecutable` / `.screencaptureTimeoutSeconds` |
 | `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1). The Finder tags (T1) use it the same way: the sidebar's tags in use and "files tagged X" walk this folder (`TagWalk`) instead of asking Spotlight. |
 | `SE_SUGGEST_DELAY_MS` | **only with `SE_E2E=1`**: Go to Folder and the path bar's field hold every folder-suggestion answer back this long (a busy machine, a slow disk), so a test can prove Enter never takes a late, older answer (Q2.12) |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
@@ -153,6 +165,9 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 | `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
 | `SE_DRAG_IMAGE_DIR` | **only with `SE_E2E=1`**: every drag the app starts writes its drag image (all dragging items, laid out as they are) as a PNG into this folder, and the log says what pieces it is made of — D1 |
+| `SE_FAKE_EPERM` | **only with `SE_E2E=1`**: these folders (`:`-separated, and everything inside them) fail to list with the `EPERM` macOS gives an app the user has not allowed into Documents / Desktop… — a test cannot make the real privacy prompt say no (R1) |
+| `SE_VANISHED_SETTLE_MS` | **only with `SE_E2E=1`**: how long a folder that lists as gone is left alone before its pane steps away (default 600; a long value freezes the "no longer exists" state for a screenshot) — R1 |
+| `SE_E2E_OPEN_ON_LAUNCH` | **only with `SE_E2E=1`**: a JSON array of paths handed to `application(_:open:)` while the app is still launching, before the session is back — what an `open-file` that starts the app does (R1) |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
 holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
@@ -234,18 +249,18 @@ release — two features picking the same id is a bug; prefix ids with your feat
 
 | Point | Contribution | Where it shows up |
 |---|---|---|
-| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10; a `safeAreaBar`, so rows that scroll under it fade under the scroll-edge effect). **See "Sidebar" below** |
+| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10; drawn in a `safeAreaBar`, so the system ends the list's rows above it with its own scroll edge when the sidebar is longer than the window — a card at the top, like the Drop Stack, makes that the usual case). **See "Sidebar" below** |
 | `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing/.inspector, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state. `.inspector` items sit at the far right, over the inspector (after a tracking separator) |
 | `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
 | `bottomBars` | `BottomBarContribution { id, order, make: (WindowContext) -> NSSplitViewItemAccessoryViewController }` | a bottom accessory of the content area, added **before** the status bar so it sits just **above** it (the path bar, where Finder has it: path bar, then the status bar at the window's bottom edge). The controller shows / hides itself with `isHidden` and then takes no room |
 | `views` | `ViewContribution { id = PaneState.viewMode ("list","icon","column"), order, label, symbol, factory: (PaneContext) -> NSViewController, hidesPreviewPane, isHidden }` — register with **`app.addView(…)`** | a pane shows the view whose id is its `viewMode`; the toolbar's view switch lists them. A contribution with `factory: nil` is a dimmed *placeholder* (ViewSwitch registers icon/column that way); `addView` lets a real view with the same id replace it **whichever registers first** (features register in class-name order, so `ColumnViewFeature` runs before `ViewSwitchFeature`'s placeholder). `hidesPreviewPane: true` (set by the column view, which previews the selection in its own last column) means the preview pane must not show while that view is the active pane's view — the preview-pane story reads it; the ⇧⌘P state is kept for the other views |
-| `paneOverrides` | `{ id, order, when: (PaneState) -> Bool, make: (PaneContext) -> NSViewController }` | replaces a pane's view (search results). First match wins |
+| `paneOverrides` | `{ id, order, when: (PaneState) -> Bool, make: (PaneContext) -> NSViewController, matches?: (PaneContext) -> Bool }` | replaces a pane's view (search results, the unreadable-folder empty state). First match wins; `when` is a pure function of the pane state, `matches` may read anything observable through the context (the pane's `paneEntries.loadState`) — the pane re-evaluates both inside its `ObservationLoop` |
 | `paneTops` | `{ id, order, make: (PaneContext) -> NSView }` | a strip above the view inside a pane (groups strip) |
 | `entryFilters` | `{ id, order, filter: (PaneState) -> (([FileEntry]) -> [FileEntry])? }` | narrows what list views show (groups hide the folders they hold); `nil` = no filter. Applied in `PaneEntries`, before the sort |
 | `previewRenderers` | `{ id, order, match: (FileEntry) -> Int, make: (FileEntry) -> NSViewController }` | the preview pane for a single selection; highest score wins (the earlier `order` on a tie), 0 = no; nobody claims it → the pane's own info card. See "The preview pane" below |
 | `previewInfoRows` | `PreviewInfoRowContribution { id, order, label, priority, value: (FileEntry) -> .text / .folder(URL) / .tags([PreviewTagDot]) / nil }` | a row of the list under the preview's title ("Created", "Tags"…); the same `label` collapses to the highest `priority` that has a value (FS1 replaces the placeholder "Size  --" of a folder, T1 the baseline Tags row) |
 | `previewSections` | `PreviewSectionContribution { id, order, when?(FileEntry), view: (WindowContext, FileEntry) -> AnyView }` | a block under the rows and above the buttons for the entry the pane describes — the seam for LB1's "Apps for this folder · Set apps for a folder…" (`when: { $0.isDirectory }`) |
-| `previewActions` | `PreviewActionContribution { id, order, placement: .button/.more/.header, title, symbol?, when?, menu?, run }` | the action bar (`.button`; with `menu` it drops a menu: Open With), lines of its More… menu (`.more`), small icon buttons in the pane's top-right corner (`.header`: Open Full Size). Order: Open 10 · Open With 20 · Add to Drop Stack 30 (DS1) · Copy Path 40 · Show in Finder 50 |
+| `previewActions` | `PreviewActionContribution { id, order, placement: .button/.more/.header, title, symbol?, when?, menu?, run }` | the action bar (`.button`; with `menu` it drops a menu: Open With), lines of its More… menu (`.more`), small icon buttons at the right of the pane's title, never over the content (`.header`: Open Full Size). Order: Open 10 · Open With 20 · Add to Drop Stack 30 (DS1) · Copy Path 40 · Show in Finder 50 |
 | `inspectors` | `InspectorContribution { id, order, make: (WindowContext) -> NSViewController }` | a pane docked at the window's right edge as a native `NSSplitViewItem(inspectorWithViewController:)`; adopt `InspectorHosting` to get the item (`attached(to:in:)`). Only the preview pane uses it |
 | `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run }` | the native context menu (`ContextMenuBuilder`, delegated at the list). Same `group` = adjacent, groups separated by a divider. Group numbers (Finder-like, short): `open` 1–5 · `new` 10 (background menu only) · `file` 20–24 (Get Info, Rename, Duplicate, Compress, Share…) · `clipboard` 30–34 · `extras` 40–44 · `tags` 60 · `trash` 90 (always last). Put an item in the group it belongs to rather than inventing one |
 | `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, menuTitle?, menuHidden?, runWithoutWindow?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ means Open and, since F1, Return means Rename — the first enabled command in `order` wins, and `file.rename` has `order: 50`; neither is a menu line). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command. `menuTitle` / `menuHidden` change the menu line with the window it acts on (⌘W reads "Close Tab" while there are tabs, "Close Window" otherwise; ⇧⌘W shows only with tabs — a hidden line has no key equivalent, so such a command also lists its chord in `extraKeys`); `runWithoutWindow` keeps a command enabled with no window open (File ▸ New Window) |
@@ -304,7 +319,7 @@ historyIndex, selection [URL], anchor, viewMode, sort, showHidden }`. Actions (a
 `navigate(_, to:, select:, replace:)` (to the current folder adds no history), `goBack / goForward / goUp`
 (**`goUp` leaves the folder you came from selected**), `setSelection(_, _, anchor:)`, `setViewMode`, `setSort`,
 `setShowHidden`, `activatePane`. **A tab is a native window tab, i.e. a window controller with its own `BrowserModel`** (N2):
-the model's `state` holds exactly one `TabState` — the panes of that tab (E9's split layouts live there) — and `BrowserModel.openTab`
+the model's `state` holds exactly one `TabState` — the panes of that tab (its `layout` and `split` sizes: see "Split panes") — and `BrowserModel.openTab`
 / `BrowserState.openTab` are not used by the shell (new tabs are new controllers, see "Windows, tabs and the session").
 Selection is a list of normalised file URLs (`PathUtil.normalize`), not row indexes.
 
@@ -351,7 +366,7 @@ lists a folder reached through a symlink with resolved paths (`/tmp/x` → `/pri
 then a pane's rows, selection and `entry:` identifiers named another path than the pane — `DirectoryLister` puts the
 asked-for folder back, and listings are cached by that path (two panes at `/tmp/x` and `/private/tmp/x` have a listing
 each and share ONE FSEvents stream, which goes by real path).
-A pane subscribes (`listing.subscribe { … }` → cancel on unbind; **`subscribe` lists the folder again — a listener that only follows a folder a pane already shows passes `refreshing: false`**, or every such listener reloads the pane's tiles and asks Quick Look for every thumbnail twice: T1's tags did, `followingTagsDoesNotRelist` and V1's thumbnail request count caught it); the **ref-counted FSEvents watcher**
+A pane subscribes (`listing.subscribe { … }` → cancel on unbind; **`subscribe` lists the folder again — a listener that only follows a folder a pane already shows passes `refreshing: false`**, or every such listener reloads the pane's tiles and asks Quick Look for every thumbnail twice: T1's tags did, `followingTagsDoesNotRelist` and V1's thumbnail request count caught it. A listener of a folder that MAY be on screen — the preview pane's folder card counts the folder you are in, or a selected subfolder nobody shows — passes `refreshing: !listing.isKeptCurrent`: `isKeptCurrent` = the folder is watched and a listing started under that watch, so the pane's listing and watch are shared and only a folder nobody keeps current is listed for the listener; `P1_PreviewPaneTests.theFolderCardSharesThePanesListing`); the **ref-counted FSEvents watcher**
 (`DirectoryWatcher`, per-folder stream, 150 ms latency, file-level events, events filtered to the folder's direct
 children, `WatchRoot`) runs while someone is subscribed, so an external create / rename / delete shows within ~0.5 s
 (measured 0.06 s). Two things bit us — both have tests: FSEvents reports **`realpath`** (`/private/tmp/x`), so the
@@ -675,6 +690,11 @@ there**, because the transfers waiting for this one start only after it returns.
 - **Test seams:** `SE_COPY_THROTTLE_MS` (above); `features.transfers` in `state` (every transfer: title, kind, visible, waiting, cancelling, line, current, bytes / files, fraction, `published`; `visible`, `ring`,
   `popoverShown`, `buttons` = each window's ring: hidden, spinning, value); commands `transfers.test.cancel-1…3` (only under `SE_E2E=1`: Cancel of the n-th transfer — the popover is not a browser window); and the driver's **`target`
   parameter** (below), which lets `click` / `elements` / `screenshot` address the popover (`target: "transfers"`) — register such a window with `E2EAuxiliaryWindows.register(name) { window }`.
+- **Unit tests stop a copy from inside the copy, never from a second thread on a clock (FLK).** `TransferTracker(throttleMilliseconds:onProgress:)` (internal, `@testable`) calls `onProgress` **on the
+  copying thread**, right after it counted bytes, finished a file or named the next one, and the copy waits for it to return: a test cancels there, at a known point ("inside `big.bin`, past 300,000 bytes" —
+  `TransferEngineTests.trackerThatCancels(inside:after:)`), or holds the copy there until another thread has cancelled. A watcher task that polls `snapshot()` and cancels "once the big file has started" lost
+  that race whenever the whole unit suite ran on a busy Mac (Swift Testing's own parallel tests fill the cooperative pool, the watcher was not scheduled for the 0.3 s the copy took: 3 failed runs in 10, 0 in 50
+  since). A throttle of 1 ms stays in those tests only so that the file is written in 256 KiB chunks instead of cloned in one step. No wall-clock assertion either: "promptly" is "not one more chunk after the cancel".
 - Not covered by e2e (hand check): a real ⌘Q (the driver's quit is a timer), the ring next to other toolbar items in a very narrow window, a copy to another volume.
 
 ### Undo, redo and follow moved folders (U1)
@@ -712,7 +732,7 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
   anchor — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent and a search it had open there ends; a
   searched folder that is renamed keeps its search), the **per-folder view memory** (V1, `FolderViewStore.followMoves`) and the **per-folder sort and columns** (L1,
   `ListSettingsStore.followMoves` → `ListViewSettings.followMoves`, Core), **folder groups** (G1, `GroupsStore.followMoves` / `forget(trashed:)`) and the **launcher sets** (LB1,
-  `LauncherStore.followMoves`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing. **Still to subscribe when it lands:** the Drop Stack.
+  `LauncherStore.followMoves`), the **Drop Stack** (DS1, registered in `DropStackFeature`: `DropStackStore.followJournalMoves` / `followTrashed`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing.
 - **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `recorded` / `captured` = operations registered / with their identities and stamps taken — the capture runs off the main thread right after the operation, so a test that changes an item behind the app's back waits for `captured`, never sleeps —, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
   `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
 - Not covered yet: compress / extract (no journal op exists — the story that adds them (I2, …) adds `case compress` / `case extract` to `JournalOp`; the compiler then points at
@@ -801,6 +821,8 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
   rows, `collapsed`, the `alert` that is up). An `NSAlert` sheet is invisible to the driver, so `PlainAlert` (reusable) mirrors it in
   `features.sidebar.alert` and the commands `sidebar.alert-default` / `sidebar.alert-cancel` press its first / last button. Collapse a
   section with `app.press(label: "Hide" | "Show", role: "AXUnknown", index: <header #>)` (the button is hover-only — a click cannot find it).
+  `press` also takes a `role` alone (`app.press(role: "AXLink")`, P3) and uses the element's own name for its press when that is not "AXPress" (PDFKit's link elements list, and
+  only answer, "AXPressAction").
   **A click in the sidebar leaves the keys with the file list** (Finder: the row is highlighted grey, ↓ walks the files): the list's
   outline view refuses the keyboard focus (`SidebarKeysStayInTheList` in `Shell/SidebarView.swift`; VoiceOver is not affected). The disk card's 30 s tick and the Favorites' 2 s look-up
   exist only while they can be seen (`OnScreenProbe` — window on screen, sidebar not collapsed; app in front): a hidden or minimised app
@@ -873,7 +895,7 @@ and the data a copy keeps (F1 proved it). What was measured on macOS 27 and deci
 then the named tags in use (Spotlight's value list, most files first, ≤ 12), each with a **coloured dot** — `SidebarItem.tint: NSColor?` (new,
 additive: the symbol's colour through SwiftUI's `.listItemTint(.fixed)`, kept by the system when the row is selected). `SidebarItem.isCurrent`
 (new) highlights a row that has no `url` to compare with the pane (the tag whose list the pane shows). Refreshed when the app comes forward and
-2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>`.
+2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>` (Tags is the sidebar's last section: under the Drop Stack card its last rows are scrolled out of a default-sized window — a test that clicks one calls `TagsTests.showEveryTag(app)` first, see "Drop Stack").
 
 **"Files tagged X" — a pane state, not a view.** `PaneState.taggedFiles: String?` (Core) is the tag the pane lists instead of its folder.
 It is one of two **overlays** a pane can have (the other is S1's `search`): at most one is open — `setTaggedFiles(name)` ends a search and
@@ -1107,9 +1129,11 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   arrives and for what Quick Look cannot draw); name and details are leading-aligned, as in Finder.
 - **A folder that goes away under the columns** (deleted or renamed outside the app while it is a middle column — or Back into one that
   is gone): `leaveVanishedFolder` walks the folders from the first column down to the pane's; when a column's listing no longer holds the
-  next one (asked of the raw listing, so a hidden folder counts as there) and a `stat` agrees, the pane goes to the folder that held it
-  (`navigate(replace: true)` — the dead history entry is replaced) and the columns to the right go. Only the first column's own folder
-  vanishing is left to the pane's load state.
+  next one (asked of the raw listing, so a hidden folder counts as there) and a `stat` agrees, the pane's own listing is asked to look
+  again (`relistAsked`, once per folder) — it never navigates itself. Where the pane goes is R1's `Features/Vanished` (below), the same
+  in every view: settle, a rename in place followed, the dead places out of the history, the notice. (Each folder has its own watch, so
+  the column that shows the change can be a moment ahead of the pane's listing; a navigation of the column view's own used to win that
+  race and land in the parent of a folder that was only renamed.)
 - **A folder that cannot be listed** (no permission) is an empty last column that says why in plain words: the note is a label inside
   that column's table (`placeMessage`; `features.column-view.message`), never a banner across the dividers.
 - **Links**: a linked folder is a branch and lists what it points to under its own path (`DirectoryLister.listSync` lists the real folder
@@ -1560,6 +1584,13 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   shell; it deletes itself, and leftovers older than a day are swept at launch. Terminal opens it with `NSWorkspace.open([script], withApplicationAt:)` —
   no Apple Events (no Automation prompt), no shell between the app and Terminal.
   `LauncherCommand` (Core) builds it; its unit test runs it in a real `/bin/zsh` against hostile folder names. Nothing is ever built with `sh -c "… \(path)"`.
+- **A narrow pane (SP1 puts a bar in every pane, down to 240 pt): the bar gives way like an `NSToolbar`** — `LauncherBarFit.plan` (Core, pure,
+  `LauncherBarFitTests`) decides from measured widths, in this order: the origin text is cut (never under 96 pt) and then leaves (it stays the title's
+  tooltip) → the buttons lose their names (icons only; the tooltip and the accessibility label say the app) → the buttons that still have no room, and
+  "Add App…", go into a **» menu** (`launcher.overflow`, "More apps": icon, name, ⌥N) → the "Open here" title leaves last. Nothing ever clips or scrolls.
+  So the row is laid out by frames (`LauncherRowView` → `layoutRow()`), not by a stack view; ⌥1…9 open their app whether its button is in the bar or in
+  the menu. State: `features.launcher.bar.fit` = `{ style (full|icons), width, visible [ids], overflow [ids], addInBar, overflowShown, originShown,
+  titleShown }`. A new piece of the bar must be measured into `LauncherBarFit.Pieces` and placed in `layoutRow()`.
 - **Follows moves**: a rename / move of a folder that holds a set (or an ancestor of one) moves the keys (`LauncherFollow.rebase`), an undo's too: U1's
   `FollowMoves` calls `LauncherStore.followMoves` ("launcher", registered in `FollowMovesFeature`).
 - **P1 seam (the preview pane's "Apps for this folder" card)**: `Launcher.describe(folder:) -> LauncherStore.Description` (`folder`, `source` = the folder the set
@@ -1567,7 +1598,7 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   sheet for the active pane's folder; `LauncherSetupSheet.present(folder:in:)` for another folder). P1 owns the card's text and layout.
 - **Test state** `features.launcher`: `sets` (per folder: `inherit`, `items`), `bar` (`hidden target setFolder isDefault origin items[{id title shortcut isCommand}]`),
   `launches` (every open the e2e seam recorded: `folder` + `app`, or `command` + `script`), `defaults`, `e2eDrag`. Identifiers: `launcher.bar`, `launcher.chip:<itemID>`
-  (label "Open here in <name>"), `launcher.add`, `launcher.origin`; in the sheet `launcher.table`, `launcher.row:<id>`, `launcher.name:<id>`, `launcher.command:<id>`,
+  (label "Open here in <name>"), `launcher.add`, `launcher.overflow`, `launcher.origin`; in the sheet `launcher.table`, `launcher.row:<id>`, `launcher.name:<id>`, `launcher.command:<id>`,
   `launcher.when:<id>`, `launcher.pattern:<id>`, `launcher.source.same|custom`, `launcher.reset`, `launcher.add-app`, `launcher.add-command`, `launcher.remove`,
   `launcher.inherit`, `launcher.sheet.title|origin|problem`, `launcher.cancel`, `launcher.save`.
 - **e2e seams (all inert without `SE_E2E=1`)**: nothing is ever launched — a launch is recorded in `features.launcher.launches` (a command also records the script text);
@@ -1579,9 +1610,137 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   A bare ⌥ chord (⌥1) goes to the menu bar first in `key`, like a real keystroke. Tests use system apps that exist on every Mac (Calculator, TextEdit, Notes).
 - **Gotchas**: an `NSControl` answers VoiceOver and the driver through its CELL — set identifier and label on both (`launcherIdentifier` / `launcherLabel` in
   `LauncherBarView.swift`); the bar pins its row to its own `safeAreaLayoutGuide` (it sits under the glass toolbar and beside the floating sidebar, no manual
-  insets); a Sendable notification closure cannot read a MainActor value — observe `FileJournal.didRecord` and read `journal.entries` inside `MainActor.assumeIsolated`.
-- **Not done here (hand checks)**: the real "Add app" `NSOpenPanel`, a real app launch / a real Terminal running a command, and a mouse-driven row drag in the sheet
+  insets); a label with an `attributedStringValue` takes its line breaking from the string's paragraph style, not from `lineBreakMode` (without one
+  the origin text was cut at a word with no "…"); a pull-down menu is never popped up under `SE_E2E` (a menu's tracking loop blocks the driver) — a
+  test asks the » button for its menu with `contextMenu(x:y:pick:)`; a Sendable notification closure cannot read a MainActor value — observe `FileJournal.didRecord` and read `journal.entries` inside `MainActor.assumeIsolated`.
+- **Not done here (hand checks)**: a real click on » (the popped-up menu), the real "Add app" `NSOpenPanel`, a real app launch / a real Terminal running a command, and a mouse-driven row drag in the sheet
   (the e2e covers the table's drop logic through the seam above).
+
+### Split panes (SP1: `Features/SplitView`, `Shell/PaneAreaViewController`, Core `SplitLayout.swift`)
+
+A tab shows **one, two or four panes** (Hap's E9). Each pane is a full browser — its own folder, view, selection, sort, history
+(Back / Forward per pane), search and scroll — and the window's chrome follows the **active** pane: title, proxy icon, path bar, status
+bar, toolbar view switch, ⌘F, Get Info / Inspector, Quick Look, New Folder, Copy / Paste, the preview pane (P1, see below). Never
+write "the pane" as `panes[0]` or `model.activePane` baked in at creation: a command takes `ctx.paneID` (the active one unless
+a caller says another), a view takes its own `PaneContext`.
+
+- **The rules are Core's, pure and unit-tested** (`SplitLayout.swift`, `SplitLayoutTests`): `TabLayout` = `single / right / down /
+  quad` (`paneCount` 1 / 2 / 2 / 4); `TabState.setLayout(_:)` appends **copies of the active pane** (folder, view mode, sort, hidden
+  flag — no history, no selection) or, going smaller, keeps the active pane plus the earliest others in their order
+  (`TabState.keptPanes`) — **Single keeps the pane you were in**; `closePane(_:)` never closes the last pane, a grid of four keeps its
+  grid with three (two on top, one spanning the bottom), a grid of three becomes Split Right when the spanning pane went and Split Down
+  otherwise, and a closed active pane hands over to the one **before** it (the first when it was first). `SplitShape` = the grid as rows of
+  pane ids (the numbers 1…4 are the reading order; `next(after:)` / `previous(before:)` wrap). `SplitSizes {col,row}` (0…1, the share of
+  the first column / row; a damaged number reads 0.5) and `SplitRatio` (clamp to the 240 × 160 pt minimums, 2 % key steps, four decimals;
+  too little room = the middle). `BrowserModel.setLayout / closePane / setSplitSizes` call them and bring up / let go of the
+  `PaneEntries` and scroll savers of panes that came / went — **a new way to remove a pane must go through them**.
+- **Session** (N2): `SessionTab.split` (`{col,row}`) next to `layout` and `activePane`; an older file without it reads as 50 / 50, a layout
+  that does not fit the panes the file holds becomes the one that does (`TabLayout.fitting`), more than four panes are cut at four.
+- **The grid** (`SplitGridView`, hosted by `PaneAreaViewController`, which owns the `PaneViewController`s): **stock `NSSplitView`s with thin
+  dividers** — one pane is just its container; right = a vertical-divider split; down = a horizontal one; four / three = an outer split of
+  rows whose rows are inner splits. So the dividers are the system's (the resize cursor, AX `AXSplitter` elements, the delegate's
+  minimums). **The tab owns the positions, not the split views**: every layout puts each divider back at its share (`place`), a drag writes
+  the share back when the mouse goes up (`DividerSplitView.onDragEnded` → `BrowserModel.setSplitSizes` → the session; so does a
+  `setPosition` that is not the grid's own — VoiceOver sets the splitter's value, and without this the next layout undid it;
+  e2e command `split.e2e-accessibility-divider`), and in a grid the
+  vertical divider is **one line through both rows** (the inner splits follow each other while one is dragged). A split view draws its
+  divider's line as a layer of its own, placed by ITS layout: when `place` moves a divider from inside a layout pass (every window resize — the
+  split view resizes in proportion first) `DividerSplitView.layout()` lays out once more, or the old line stays behind, straight across a pane
+  (the panes are see-through; `dividers[].lineOffset` in the state is that line's distance from the gap, 0 = right). Shares are shares of the
+  **safe area** — the content runs under the floating sidebar, the toolbar and the bottom bars, so "50 %" is half of what the user sees
+  (hiding the sidebar re-lays the panes out and the shares stay). **Double-click** a divider = back to 50 / 50 on its axis.
+- **A narrow window — decision: panes keep a 240 × 160 pt minimum and the window's minimum size grows with the layout** (two columns:
+  ~691 pt wide with the sidebar; four panes also ~481 pt high), never a fallback to fewer panes. `SplitGridView.updateWindowMinimum` sets
+  `NSWindow.minSize` (so the user cannot drag the window smaller than its panes) and `ensureRoom` grows a window that is already too small
+  when a bigger layout is chosen. `minSize` only stops the user's own drag, so the grid also checks at every layout (`growIfTooSmall`): a
+  visible window that shows a split tab and is smaller than its panes need — made small behind another tab of the window (native tabs
+  share one frame), set by code, restored — grows to the minimum (once per minimum, never in a live resize or full screen; a hidden tab's
+  window is measured again when it comes forward, on `didChangeOcclusionState`). The divider delegate keeps every pane at its minimum.
+  The state says `windowMinSize`.
+- **The active pane is marked twice, quietly** — `ActivePaneMarker`: a 2 pt frame inside the pane's visible area (its safe area: below the
+  toolbar, above the bars; shown only while the tab is split; takes no clicks) in the **system focus-ring colour**
+  (`keyboardFocusIndicatorColor` — the user's accent at half strength, what AppKit draws around the control that has the keyboard, so it
+  reads as "the keyboard is here", not as a selection), the full `controlAccentColor` under **Increase Contrast**, a grey
+  `tertiaryLabelColor` while the window is not key; and its **header** is tinted with the accent (12 %, 28 % under Increase Contrast) with a
+  filled number badge. All of them are system colours re-read on `NSColor.systemColorsDidChangeNotification` / the workspace's
+  `accessibilityDisplayOptionsDidChangeNotification` / key changes, so light, dark, a non-blue accent and Increase Contrast follow by
+  themselves (`activeMarkColor` in the state: `focus | accent | inactive`). Under `SE_E2E` the frame is drawn as for a key window (an e2e
+  app never is).
+- **The grid lays out only when its structure or shares change.** `PaneAreaViewController` calls `SplitGridView.apply` on every change
+  of the tab, a selection included; asking for a layout each time took a click in a 100,000-item folder from ~60 ms of held main thread
+  to ~120 ms, with one pane too. `features.split.layoutPasses` counts them (`SplitViewTests.selectingDoesNotLayTheGridOut`). The same
+  for anything new that hangs on the whole tab (`model.activeTab`): do no layout, file system or per-item work there.
+- **The pane header** (`PaneHeaderView`, a `paneTops` contribution, order 0 — above the groups strip and the launcher bar; hidden, no
+  height, with one pane): the number (`N.square` SF Symbol), **Back of THIS pane** (`go.back` with this pane's context), "parent › folder",
+  "N items · M selected" (it goes first when the pane is narrow) and ✕ (`split.close:N`, `PaneCloseButton`). Accessibility identifiers
+  `split.header`, `split.back:N`, `split.crumbs`, `split.count`, `split.close:N`, `split.badge`; labels "Close Pane N", "Pane N".
+- **A click anywhere in a pane activates it** (`PaneActivation`, one local `NSEvent` monitor for left / right / other mouse-down: the view
+  under the pointer in the whole window, so the toolbar, sidebar and bars are not "in" a pane): rows already did, this covers empty space
+  and the strip. The ✕ of a pane never activates it (closing an inactive pane keeps the active one). `BrowserModel.activatePane` is the
+  only state change; whoever activates by keyboard also gives the pane the keyboard (`SplitActions.activate`). After the grid is rebuilt
+  (a layout change moves views, and AppKit drops the first responder with them) `onRearranged` gives the keyboard back to the active pane.
+- **The active pane and the keyboard never part.** (1) The pane the keyboard goes into becomes the active one: the grid observes
+  `NSWindow.firstResponder` (`SplitGridView.onKeyboardMoved` → `activatePane`) — a Full Keyboard Access Tab walk, VoiceOver, any
+  `makeFirstResponder`. Not while the window is being put on screen (`isVisible` is still false when AppKit picks a first key view of its
+  own — that would undo the restored active pane). (2) **A pane view takes the keyboard in `viewDidAppear` only when it is the active pane's**
+  (`PaneContext.isActivePane`; list, icon, column and gallery views do) — a new view kind must do the same, or a pane that appears steals
+  the keyboard, and with (1) the active pane. (3) A layout change or closing a pane first ends a text field being edited in the grid
+  (`SplitActions.finishEditing`: the rename field commits, as a click elsewhere would) — the rebuild would drop the typed name.
+- **Keys — none is Finder's, none collides with another command here** (verified against the registry): **⌃⌘1 / 2 / 3 / 4** Single / Split
+  Right / Split Down / Four Panes (⌘1–4 are the views, ⌥1–9 the launcher; ⌃ + ⌘ is the pair Finder leaves alone), **Tab / ⇧Tab** next /
+  previous pane (the dual-pane file managers' key — ForkLift, Commander One, Total Commander; a hidden shortcut, **never a menu key
+  equivalent**: that would take Tab from every text field; it runs only with ≥ 2 panes, no text being edited, the keyboard in a pane
+  — `keyboardIsInPane` — and **Full Keyboard Access off** (`SplitActions.tabWalksControls` = `NSApp.isFullKeyboardAccessEnabled`: with it on,
+  Tab is the system's key for walking every control, the pane headers' buttons included, and the pane the walk enters becomes active; ⌥⌘←/→
+  and ⌥⌘1–4 stay) — so Tab stays the key-view key in the rename field, the search field, the path field, the sidebar, and in a single pane), **⌥⌘→ / ⌥⌘←** next / previous (menu lines), **⌥⌘1–4** go to pane N (the number in its header), **⌃⌥⌘ ← → ↑ ↓** move the
+  divider 2 % (the accessible, keyboard way to resize), **⌃⌥⌘ =** equalize. All of them are lines of **View ▸ Split ▸ …** — the first
+  **submenu** of the menu bar: `MenuPlacement.view(group, order:, submenu: "Split")` (`MenuBuilder` puts the submenu where its first command
+  would be; groups inside it are separated by dividers; a submenu line is an ordinary command line with a key equivalent). The toolbar
+  has the same four layouts as a segmented `NSToolbarItemGroup` (`split-switch`, order 15, `.selectOne`, SF Symbols
+  `rectangle` / `rectangle.split.2x1` / `rectangle.split.1x2` / `rectangle.split.2x2`; its value follows the tab's layout, the keyboard too).
+- **The status bar** says which pane the bar is about: `status.panes` (left region, order 30) "4 panes · active: 1 (Projects)", short
+  "4 panes", absent with one pane. The count and selection items are the active pane's (the header strip says each pane's own).
+- **Files between panes** are D1's, unchanged: a pane's list is a `DropSurface` (a drop on its background = its folder, on a folder row = in
+  it; move by default, ⌥ copies; a TR1 transfer). Copy in one pane, activate the other, Paste: `ctx.path` is the active pane's folder.
+  An e2e drop names the pane (`"pane": "<id>"` in the `dragdrop.e2e-drop` job; `state.features.split.panes[].id`).
+- **The preview pane (P1) is the active pane's**: it reads `model.activePane` inside its `ObservationLoop`, so a click, ⌥⌘1–4 or Tab
+  into another pane re-targets it even when that pane's selection does not change. It is one per window and floats over the panes'
+  trailing edge, so a share is a share of what is left beside it: the grid lays out again whenever its **safe area** changes with no change
+  of its own frame (the preview opening, closing or resized, the sidebar) — a hidden `safeAreaProbe` pinned to the safe-area guide makes
+  Auto Layout lay the grid out then. A split tab needs more room beside the preview than one list column: `PreviewPaneViewController.roomNeeded`
+  adds the panes' minimum width (`SplitMetrics.minimumSize`) beside the sidebar **as the user left it** (`restingSidebarWidth`: AppKit
+  swings the sidebar out to its maximum for a moment while the inspector opens — read then, the pane would step aside at once and the sidebar
+  stay wide), so in a window too narrow for the panes the preview steps aside (the user's ⇧⌘P wish is kept) and comes back with one pane or
+  a wider window. The window's minimum does **not** count the preview (it makes room by stepping aside). Four panes get the compact 260 pt
+  (P1's rule). `SplitViewTests.previewFollowsTheActivePane` proves all of it.
+- **Test state** `features.split` = `{ layout, paneCount, active (1…4), sizes {col,row} (the tab's), gridSizes (the grid's), panes [{ number, id,
+  active, path, frame (window coordinates, top-left) }], dividers [{ axis, share, x, yFromTop, lineOffset }], windowMinSize, activeMarkVisible,
+  activeMarkColor, keyboardPane (1…4 = the pane the first responder is in, 0 = none), fullKeyboardAccess }`. Two e2e-only commands (a launch
+  argument cannot switch Full Keyboard Access on — `-AppleKeyboardUIMode` never reaches `NSApp.isFullKeyboardAccessEnabled`):
+  `split.e2e-full-keyboard-access` toggles what `tabWalksControls` answers, `split.e2e-keyboard-to-next-pane` moves the first responder into
+  the next pane WITHOUT activating it (what a Tab walk does).
+  A tab's own panes (path, view mode, selection, history…) are in `state.windows[].tabs[].panes`.
+- **Writing an e2e test with panes**: two panes in one folder show the **same** `entry:<path>` identifiers — pick a row by its frame
+  inside the pane's frame (`SplitViewTests.row(_:_:inPane:)`; a list row is wider than its pane, so click 60 pt in from its left edge, not
+  its middle), or give each pane its own folder. A new pane is a copy of the active one, so after Split Right both panes show the same
+  folder. The toolbar buttons are `AXRadioButton`s labelled "Single Pane" / "Split Right" / "Split Down" / "Four Panes" (the selected one has
+  `value == "1"`).
+- **Two AppKit timings a test must wait out** (measured on main too, one pane, nothing of SP1's): a `toggleSidebar:` that arrives as the
+  collapse animation ends (200–250 ms after Hide Sidebar) is dropped about one time in ten — show the sidebar again with
+  `SplitViewTests.showSidebar` (it chooses the line again while it still reads "Show Sidebar"); and a click on a row within the
+  double-click interval after the double-click that opened the folder is selected half a second late (the table's own click recognizers
+  hold the press) — wait for the selection before a screenshot or an assertion that needs it.
+- **The Drop Stack (DS1) in a split window**: File ▸ Add to Drop Stack takes the ACTIVE pane's selection, "Move all to…" starts its
+  picker in the active pane's folder, and what arrives is selected in every pane that shows the folder (`SplitViewTests.dropStackInASplitWindow`).
+- **Four Panes on a grid of three** (one of four was closed) brings the fourth pane back; any other layout the tab already has is a no-op
+  (`SplitActions.setLayout`).
+- **Undo in a split window** (U1): a rename / move follows in every pane (`BrowserModel.followMoves`), and what ⌘Z puts back is selected in
+  the pane that shows its folder — the active one when it does, else another pane of the tab (`FileUndo.select(arrivalsOf:)`).
+- **Known limits (hand check)**: the "Open here" launcher bar (LB1) lives in every pane (the artboard has one for the window) — it gives
+  way in a narrow pane, see its section; a real Tab walk with Full Keyboard Access on and the look under Increase Contrast are checked by
+  hand (the e2e goes through the seams above); an open Quick Look panel follows the active pane's selection, a Get
+  Info window stays with the items it was opened for; a click on the toolbar or the sidebar never changes the active pane (they are not
+  in a pane).
 
 ### Release builds, the DMG and About (R2: `scripts/`, `Makefile`, `VERSION`, `Features/About`, Core `DistributionBuild` / `AboutInfo`)
 
@@ -1632,6 +1791,74 @@ order 44: one selected folder — the background menu stays Finder's short one, 
 - **e2e and tracked screenshots.** An e2e run on a locked / asleep display overwrites the committed `docs/screenshots/*.png` with flat
   in-process pictures (no glass): after one, `git status docs/screenshots` and `git checkout --` everything that is not yours.
 
+### Feels at home: open from outside, unreadable folders, folders that vanish (R1: `Features/OpenFromOutside`, `Features/Access`, `Features/Vanished`, Core `OpenPaths` / `FolderError` / `VanishedFolder` / `AtHomeEnvironment`)
+
+Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are pure Core and unit-tested; the features only decide when.
+
+- **Open from outside.** A folder dropped on the Dock icon, `open -a "Super Explorer" <path>`, Finder ▸ Open With ▸ Super Explorer: AppKit calls
+  `application(_:open:)`, which is the ONE hook in `AppDelegate` (plus `OpenFromOutside.shared.sessionRestored()` after the saved windows are
+  back). `OpenPaths.classify` (Core) turns the URLs into `OpenTarget`s: non-file URLs skipped, `realpath` (the disk's spelling), a folder opens itself,
+  a file **or a package** opens its parent with the file selected, missing paths skipped, repeats dropped, at most **30** tabs (`maxOpen`; at most 200
+  paths are looked at, `maxProbed`). It runs off the main thread (`classifyOffMain`, deliveries chained so they stay in order). They open as NEW TABS of
+  the front window — each tab chained after the one before (`WindowManager.openTab(at:from:select:activate:)`), only the last one `activate: true` — and
+  with no window open the first target opens a window and the rest are its tabs. The app is never brought forward (`NSApp.activate` is Launch Services'
+  job). **During launch** `OpenQueue` (Core) holds what arrives until `sessionRestored()` (plus one run-loop turn, so the restore's own "put the key
+  window back" has happened); the queue keeps the first 30. Test state `features.openFromOutside` = `{ready, pending, batches: [{urls, targets, queued}]}`
+  (`batches` is kept under `SE_E2E` only: an app that runs for weeks does not remember every path it was handed).
+  e2e seam (only `SE_E2E=1`): command `open-from-outside.e2e-deliver` (also with no window) reads `<SE_USER_DATA>/e2e-open-urls.json` (array of paths) and
+  calls `NSApp.delegate.application(_:open:)` exactly like AppKit; `SE_E2E_OPEN_ON_LAUNCH` does so from the feature's `register`, before the first window.
+  Never test with `open -a` (Launch Services could reach the owner's running copy): the real Dock drop / Open With is a hand check.
+- **An unreadable folder says so (`Features/Access`).** One `paneOverrides` contribution whose `matches` is "this pane's `paneEntries.loadState` is
+  `.failed`": the SAME `FolderErrorViewController` replaces list, icons, columns and gallery (their own message labels stay for what they show
+  alongside — the column view's in-column note for a middle column). It is a SwiftUI `ContentUnavailableView` (symbol, title, message, hint, and **Open
+  Privacy Settings** `.borderedProminent` when macOS is what says no) in an `NSHostingView` with `sizingOptions = []` and the lowest hugging /
+  compression priorities — **the pane's strips (launcher bar, groups) sit above it in a stack view, and a content view with an intrinsic size
+  stretches them instead**. Its background is the system's content-background material (`NSVisualEffectView`, `.contentBackground`) on the
+  controller's root view, not a `controlBackgroundColor` fill: in dark mode the wallpaper tints a list's background and a plain fill (AppKit's
+  or SwiftUI's) stays neutral grey — measured in the compositor pictures, the pane changed colour as the list gave way. The words are Core `describeFolderError(path:code:rawMessage:home:volumes:)` (the errno decides): `EPERM` → "Super Explorer can’t open
+  “X” because macOS hasn’t given it access." (+ the pane: Files & Folders for Desktop / Documents / Downloads under home and anything under `/Volumes/*`,
+  else Full Disk Access), `EACCES` → "You don’t have permission to see the contents of “X”.", `ENOENT` → "“X” no longer exists.", `ENOTDIR` → "“X” is a
+  file, not a folder.", anything else → "Super Explorer can’t open “X”." + the system's text small. **The errno is not in the Foundation error's own code**:
+  a failing `contentsOfDirectory` is `NSCocoaErrorDomain` 257 with the POSIX error underneath (`FolderErrors.posixCode(of:)` walks the chain;
+  missing is Cocoa 260 / OSStatus -43), so `DirectoryListing.failurePosix` carries it next to `failure`. The button runs the command
+  `access.open-privacy-settings`, which opens one of two FIXED `x-apple.systempreferences:` URLs (`PrivacyPane`) — never built from a path; under
+  `SE_E2E` it records the URL in `features.access.privacyOpened` instead of opening System Settings. Test state `features.access` = `{screens: [{paneID,
+  path, kind, symbol, title, message, hint, technical, privacy}], privacyOpened}`; accessibility ids `access.title` / `access.message` / `access.hint` /
+  `access.open-privacy-settings`. **A split tab's pane can be far smaller than the empty state** (four panes: about 240 × 110 pt under the strips):
+  `FolderErrorContent` is a `ViewThatFits` — the whole state, else the sentence and the button, else that in a scroll view — so the button is never
+  cut off. The controller is `FocusableContent` (its background view takes the keyboard when nobody has it, only for the active pane, and is no
+  key-view stop): without it Tab into such a pane left the keyboard in the pane just left, and Tab stopped working. **Access given in System Settings changes nothing on disk, so no watcher reports it**: when the app comes
+  forward again (`NSApplication.didBecomeActiveNotification`) every empty state on screen that is about access (`protected` / `denied`) lists its
+  folder again (`FolderErrorViewController.recheckAccess`, counted in `features.access.rechecks`) and the pane puts its view back by itself. e2e: the
+  command `access.e2e-app-activated` says "the app came forward" (an e2e app never does), and `SE_FAKE_EPERM` stops failing once
+  `<SE_USER_DATA>/e2e-fake-eperm-lifted` exists. `SE_FAKE_EPERM` makes `DirectoryStore.listFault` fail a folder with the `EPERM` the prompt leaves behind. A test must not
+  START inside a failing folder (launch waits for a list view): navigate into it afterwards. **The override REPLACES the pane's view, so a column
+  view is torn down and a new one built when the folder reads again**: `ColumnRoots` (`ColumnViewController.swift`) parks the old view's root in its `deinit`
+  when the listing was failed, and the next view for that pane (≤ 30 s) takes it up again while the path is inside it — else the columns to the left of
+  where the pane lands would be lost. The same goes for anything else a view keeps that is not in the pane model.
+- **A folder that vanishes (`Features/Vanished`).** `VanishedHostController` (an `overlays` contribution, one per window, no view of its own but the
+  notice) watches every pane's `paneEntries.loadState` through an `ObservationLoop`. A pane whose listing fails with `ENOENT` / `ENOTDIR`
+  (`FolderErrors.isGone`) shows the "no longer exists" state and waits the **settle** (600 ms, `SE_VANISHED_SETTLE_MS`). **That settle is what keeps it off
+  U1's follow-moves**: a rename / move / trash done in the app moves its panes through the file journal in the same breath, so at the end of the settle the
+  pane is no longer on the dead path and nothing happens (a pane already moved is also filtered out before navigating). The one operation of the
+  app that takes longer than a breath is a **move to another disk** (copy, delete the originals one by one, THEN the journal): while
+  `TransferCenter` holds a `.move` transfer nothing steps away — the settle starts over (`heldForMoves`) until the move and its journal entry
+  are done, so a pane inside a folder on its way to another disk is followed there instead of being stepped out of it. Then, off the main thread,
+  `VanishedFolder.resolve`: the nearest existing ancestor (`SessionSanitizer.nearestExistingFolder`; a vanished mount point goes home), and a **rename in
+  place is found by file identity** (`FileIdentity` = device + inode, captured while the folder was `.loaded`, looked up by `opendir` + `lstat` in the
+  surviving ancestor — never `stat`, a link to the folder is not the folder; ≤ 50,000 names). The panes of the window then move by U1's rules,
+  never a plain navigation: a rename is `model.followMoves` (path, history and selection point at the new name — Back still leads into it), a
+  delete is `model.followTrashed([goneFolder])` (every pane inside the dead tree goes to the folder above it, and the dead places leave the
+  histories, so Back never returns into one), a lost disk is `navigate(…, replace: true)` home. A glass-capsule notice says "“X” was moved or deleted" /
+  "Followed “X” to “Y”" (5 s, VoiceOver announcement; `glassEffect`; ONE line, a long name loses its middle; centred in the overlay's SAFE AREA — the file area the sidebar and the preview pane leave — not in the window); a delete names the folder that went (`VanishedFolder.goneFolder`: the first one below the
+  survivor — a pane deep inside a deleted tree says the tree's name), a rename the pane's own folder. In a split tab a pane deep inside a folder
+  that another pane shows follows THAT folder's rename too (the identities of all the window's panes are asked about the folder that went),
+  whichever pane's settle ends first. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
+  undo) stays: its listing is read afresh, at most once per 10 s per folder (a second time inside those 10 s is looked at again when they are over, never dropped). Not-gone errors (EPERM…) never move the pane. The column view
+  never moves a pane away from a vanished folder itself: its `leaveVanishedFolder` (V2) only makes the pane's listing look again. Test state `features.vanished` = `{steps, settling, identified, identityReads, heldForMoves, notices, noticeOnScreen}` (a folder that came back is another folder: its identity is read again, so a later rename of it is still followed).
+- e2e: `Tests/E2ETests/R1_AtHomeTests.swift` (every case above, plus pictures `docs/screenshots/R1-*.png`, light and dark). `chmod 000` is the real EACCES
+  (restore the mode in a `defer`), `SE_FAKE_EPERM` the EPERM.
+
 ### Get Info (I1: `Features/GetInfo`, Core `GetInfo*.swift`)
 
 **⌘I** (File ▸ Get Info, command `file.get-info`) opens one Get Info window per selected item — nothing selected = the folder the pane shows —
@@ -1660,10 +1887,16 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   count that is running** (a folder that changes all the time would never be counted to the end): once it is over, at the earliest 400 ms after the change and at least as long after the last
   count as that count took. **Closing the window cancels the walk** (`Task` cancellation; `walkStats.cancelled` in the test state), and so does a rename / move of the item mid-count — which
   starts it again at the new path. **A drive being ejected** (`NSWorkspace.willUnmountNotification`) stops a count that walks it at once (its open folders would make the eject fail "in use";
-  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection).
+  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection). The
+  eject tests mount real disk images through E2EKit's `DriveFixture` (see "Writing an e2e test"): a drive a killed test process left mounted is detached by the next run instead of failing it.
 - **Live**: the parent folder is watched (`directories.watcher`), `FileJournal.didRecord` is folded in (`GetInfoFollow.apply`: a rename or move of the item or an ancestor re-targets the
   window — the SAME window, new title; the trash closes it), and an item changed behind the app's back is found again by a **file-ID bookmark** (`GetInfoLocator`: resolved path first
   would answer a stranger that took the name, so the file ID is compared; a path in a `.Trash` / `.Trashes` or nothing = gone → the window closes).
+  **A window never follows its item onto another volume (FLK):** the model keeps the `GetInfoVolume` (`st_dev` + the volume's UUID) the item was on when it was first read, `GetInfoLocator.locate(_:bookmark:volume:)`
+  answers `.gone` for anything found on another one, and a reload that finds something at the path on another volume treats the item as missing. It has to: with its volume ejected, a bookmark resolves to the
+  same place on a volume that **looks like it** (measured on macOS 27 with two disk images made the same way — same volume name, same file IDs, different UUIDs: the bookmark of `A/report.txt` answers
+  `B/report.txt`, flagged stale), so the windows of an ejected drive stayed open, re-targeted at the twin. An item is never on two volumes (a move across disks is a copy), so only this app's own move
+  (`journalDidRecord` → `.movedTo`) takes the window to another volume — it forgets bookmark and volume and reads both anew. Favorites' and Groups' bookmarks do not check the volume yet.
 - **Edits**: *Name* goes through the app's `fileOperations.rename` + `journal.record(.rename)` (journaled, undoable once U1 is in, every pane follows) with Finder's rules replicated from F1
   (`FileNaming.problem` — empty puts the old name back, `hidingName` "Use Dot", `extensionChange` "Keep .txt" default, taken name — through `FileOpAlerts`); *Hide extension* is the file's own
   `hasHiddenExtension`; *Comments* are Finder's own comment, the `com.apple.metadata:kMDItemFinderComment` extended attribute (a binary plist holding one string; empty removes it), saved when
@@ -1703,15 +1936,18 @@ It follows the **active pane's selection**: one item → the best `previewRender
 stacked icons + the files' total size; nothing → the pane's own folder (like Hap). The info card is the large `NSWorkspace` icon, the name, "Kind · size"
 (folders: "Folder · N items", live while the card is up), the rows (`previewInfoRows`: Created, Modified, Where — a link that shows the folder in the
 active pane with the item selected — a "Size  --" row for a folder, the seam for FS1 — and Tags as coloured dots + names when the item has Finder
-tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack once DS1 exists · Copy Path ·
-Show in Finder: three buttons is what a 300-point pane holds), and the icon in the top-right corner is **Open Full Size**.
+tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack — DS1's line, `dropstack.preview.add` — · Copy Path ·
+Show in Finder: three buttons is what a 300-point pane holds), and the icon at the right of the title is **Open Full Size** (in the title's row, so it never covers a renderer's page, picture or scroll bar).
 
+- **The keyboard is never left with nobody.** When what has the keyboard in the pane goes away (a PDF being read or its find field; the
+  pane hidden by ⇧⌘P, the column view or a narrow window; another file shown), the active pane's view gets it (`handBackKeyboard`).
+  Ask before collapsing the item: AppKit takes the first responder from a collapsing item and gives it to the window.
 - **One width.** `PreviewWidth` (Core): 300 pt, 260 pt in a window narrower than 1100 or with four panes, dragged between 240 and 640 by the pane's edge
   and never wider than leaves the panes 320 pt (`Metrics.contentMinWidth`). What is selected never changes it (Hap's Q2.2). Dragging the edge past the
   minimum closes the pane, which is the same as ⇧⌘P. Settings namespace `preview` = `{visible, width}` (a width is saved after the drag has rested; a drag
   that ends by closing the pane saves none). A view with `hidesPreviewPane` (the column view) takes the pane away while it is the ACTIVE pane's view
   (`PreviewPaneRules.isShown`; a `paneOverride` such as search results is a list again) without touching what ⇧⌘P chose.
-  **A window too narrow for the pane** (less than sidebar at its narrowest + 320 pt of list + 240 pt of pane = 740 pt; `PreviewWidth.roomNeeded` /
+  **A window too narrow for the pane** (less than sidebar at its narrowest + 320 pt of list + 240 pt of pane = 740 pt — a split tab: its panes' minimum beside the sidebar as it is, see Split panes; `PreviewWidth.roomNeeded` /
   `windowHasRoom`) makes the pane step aside, as it does for the column view, and come back (at the width it had) once the window has 24 pt to spare.
   Without that AppKit holds the window at the inspector's minimum and a window cannot be made narrow while the pane is open. The seam: an
   `InspectorHosting.windowWillResize(toWidth:from:)` that `BrowserWindowController.windowWillResize` → `MainSplitViewController` forwards to every
@@ -1798,7 +2034,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
 ```
 
 - **Test state** (`state.feature("preview")`): `target` (`none/folder/single/multiple`), `shown`, `userWants`, `width`, `savedWidth`, `title`, `subtitle`, `rows`,
-  `itemCount`, `countedFolder` (the folder the card counts live — one more watch), `renderer` (the contribution id), `actions`, `rendererState`, `openWithApps`, `revealed`; `features.preview-image` = the image decoder's `requests` /
+  `itemCount`, `countedFolder` (the folder the card counts live — the folder you are in rides the pane's own listing and watch, `PreviewFolderCounter`; only a selected subfolder is one more watch, let go when the selection moves on or the pane is put away), `countedListings` (how often that folder has been listed: the folder on screen once, by its pane), `renderer` (the contribution id), `actions`, `rendererState`, `openWithApps`, `revealed`; `features.preview-image` = the image decoder's `requests` /
   `decoded` / `cancelled` / `inFlight` / `peakInFlight` and `liveRenderers`. While the pane is away `target` is `none`, `renderer` and `countedFolder` are null. On screen: `preview.pane` (the group), `preview.title`, `preview.subtitle`,
   `preview.row:<label>` (the text; "Where" is clickable text), buttons `Open` / `Open With` / `More…` / `Open Full Size` (found by label), `toolbar.preview.toggle`;
   the image renderer adds `preview.image.scroll` (double-click it) and the toolbar's buttons `Zoom to Fit` / `Zoom Out` / `Zoom In` / `Rotate` (by label; its line is
@@ -1813,7 +2049,64 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   Also: a "can't be shown" message for a damaged file. Under the picture the **image toolbar**: "800 × 600 · Fit" (the dimensions from the file's header,
   then the zoom) and the icon buttons Zoom to Fit (only while zoomed), Zoom Out, Zoom In, Rotate (a quarter turn of the VIEW, never the file; a new
   selection starts unrotated).
-- **Open Full Size** (the corner icon) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing
+- **PDFs** (P3: `Features/PreviewPDF`, rules in `SuperExplorerCore/PreviewPDF.swift` — `PDFPreview`, `PDFFindState`; score 20, like images): a PDFKit `PDFView`
+  (subclass `PreviewPDFView`) fitted to the pane, continuous scroll, transparent background (the pane's own material shows), above a **page bar**
+  ("Page 2 of 12", ▲ ▼ previous / next page, Fit while zoomed, − +) and a **find bar** ("Find in PDF" `NSSearchField`, "3 of 12", ▲ ▼).
+  - **Thumbnails.** `PDFThumbnailView` in a 60 pt column LEFT of the page (the design's strip). macOS has no horizontal `PDFThumbnailView` (a wide short one lays
+    out one centred column; `layoutMode` is iOS-only), and PDFKit draws each page 28 pt smaller than `thumbnailSize` (so `thumbnailSize` is 60 × 76 for ~32 pt pages),
+    so the strip is **vertical only**, steps aside when the renderer is under 250 pt wide (the narrowest pane, 208 pt, with a 12 pt hysteresis: `PDFPreview.showsThumbnails`)
+    and View ▸ Show / Hide Page Thumbnails (`preview.pdf.toggle-thumbnails`) overrides it; the choice is kept in settings namespace `preview-pdf` = `{thumbnails: Bool?}`.
+    The strip never changes the pane's width, it takes room from the page. Its inner scroll view is forced to overlay scrollers (a legacy one eats a third of 60 pt).
+    PDFKit makes thumbnails lazily (a 2,000-page file has a handful of images).
+  - **Which page is "Page N"**: `PDFPreview.currentPage` (Hap's rule: stay on the page while it is fully in view, else the page with most area in view). A page the app itself
+    scrolled to (Next / Previous Page, Page Up / Down, a Find match) is **pinned** until the user moves the view (`Pin`: the clip view's origin at the end of `go(to:)`), because
+    in a short pane two pages are in view at once and the rule alone would keep naming the first. Page Up / Page Down (plain, with the PDF focused) = previous / next page, never
+    a screenful; arrows scroll as PDFKit does.
+  - **Find** runs on PDFKit's own thread (`PDFDocument.beginFindString`, `PDFFinder`), case-insensitive, matches arrive one at a time ("1 of 3+" while it runs), capped at
+    2,000 ("1 of 2000+", the search is cancelled). Highlights are handed over in 60 ms batches, the current match is orange and scrolled to (`go(to: rect, on: page)` with a little
+    of what is above it). The field is debounced 200 ms; Return / ⇧Return = next / previous; Esc clears; a new file or a rewritten one cancels and re-runs the search.
+    Commands: `preview.pdf.find` (⌥⌘F, Edit ▸ Find in PDF), `preview.pdf.find-next` (⌘G) / `find-previous` (no key — ⇧⌘G is Go to Folder; ⇧Return in the field and ▲ do it; both only with matches), `preview.pdf.next-page` / `previous-page` (View). They have their own menu blocks (`.edit(62, …)`, `.view(38, …)`): 61 is the search's, 35–37 the split's.
+  - **Zoom**: Fit (the default, `autoScales`), ⌘+ ⌘− ⌘9 ⌘0 through `PreviewZoomable` with the image preview's steps (`ImageZoom.stepZoom`), pinch (PDFView's own), range 5 – 800 %.
+  - **Locked PDF**: a lock, "This PDF is locked", a secure field and Unlock; a wrong one says "That password isn't right."; the field is emptied at once and the password is passed to
+    `PDFDocument.unlock(withPassword:)` and nowhere else (never stored, logged or put in test state). Selecting another file and coming back asks again.
+  - **Security: a PDF is shown, never run and never followed — one kind of link opens, and only on a click.** PDFKit has no JavaScript. `PreviewPDFView` takes every press over
+    an action annotation itself (`hitTest`, for press events only, so a scroll or a pinch over a page that is one big link still reaches PDFKit). On the release:
+    a **click** (press and release within 4 pt, on the same annotation, primary button — `PDFPreview.isClick`) on a link whose address passes **`PDFPreview.webLink`** (Core, pure:
+    `http` / `https`, a host, no `user:password@` before it — `https://apple.com@evil.example/` is refused — at most 8,192 bytes) goes to `services.opener.openLink(url)` =
+    `NSWorkspace.shared.open` (the default browser; **recorded, never opened, under e2e**: `rendererState.openedLinks`). Everything else does nothing and is counted in
+    `blockedActions`: `file:`, `javascript:`, `mailto:`, an app's own scheme, a relative address, a Launch action (PDFKit hands it over as a `PDFActionURL` with a file URL),
+    a jump to a page, a named action (Print, Next Page), another PDF (`GoToR`). `perform(_ action:)` is where an **assistive
+    technology's press** on a link ends (VoiceOver activating it: PDFKit's `PDFAccessibilityNodeLink` performs the link's action, with no event at all): it follows the rule of the
+    click — a `PDFActionURL` whose address passes `PDFPreview.webLink` **and** is the address of a link on a page that is on screen goes to `openLink`; every other action, and
+    anything asked for while a document is being put into the view, is refused and counted. (Measured on macOS 27: PDFKit calls `perform` for nothing else on its own — not for an
+    `/OpenAction` of any kind, not for a page's or an annotation's `/AA` — and a mouse click on a link never reaches it.) The `PDFViewDelegate` refuses link, print, find, go-to and
+    remote-go-to requests — so a press PDFKit handled itself can only ever do nothing. **Text that merely reads like an address** (`www.…`, `file:///…`, a mail address, a phone
+    number — PDFKit's data detectors) is not a link: a click on it is refused in `perform`, and **PDFKit's own context menu is cut down to a whitelist**
+    (`PDFPreview.allowedMenuActions` / `keptMenuLines`, applied in `menu(for:)` and again in `menuWillOpen`: Copy, Copy Link, Look Up, Translate, Search with Google, the zoom lines,
+    Next / Previous Page) — without it the menu offers Open Link (any scheme), Open With, Quick Look Link / File, Compose Email, Add to Contacts, FaceTime. A line a later macOS
+    adds is dropped until its action is added to the whitelist. `acceptsFirstMouse` is false over a link (the click that brings a background window forward opens nothing; PDFKit's
+    own answer is true), and a force click on a link never reaches PDFKit's preview-of-the-target (`immediateActionRecognizerWillPrepare:`; a force click on plain text still looks
+    the word up — check by hand, a test cannot force-click). Nothing opens when
+    a document is opened or scrolled (`/OpenAction` is never run), on hover, on a drag across a link or with the secondary button (no "Open Link" menu). A new way to open
+    something from a PDF goes through `PDFPreview.webLink` and `openLink` (which checks the scheme again) — never `NSWorkspace` directly. `P3_PreviewPDFTests.webLink` /
+    `.hostile` (ten kinds of link — a 10,000-byte web address among them — each also asked for by the file's own `/OpenAction`) prove both sides, `.assistivePress` the same for the accessibility press (`app.press(role: "AXLink")`)
+    and `.textThatReadsLikeAnAddress` the menu (`rendererState.selection` / `selectionMenu` = the actions of the menu on the selected text); add a kind to `PDFFixtures.hostileLinks` before touching the rule.
+  - **Loading** (`PDFLoading.openForPreview`, `@concurrent`, through a `LIFOGate` of 2 like the image decoder: holding ↓ through a folder of PDFs opens the newest first and a
+    request whose renderer was let go leaves the queue unread; `features.preview-pdf` = `requests` / `opened` / `failed` / `cancelled` / `inFlight` / `peakInFlight` /
+    `liveRenderers`): a file up to 48 MB (`PDFPreview.inMemoryLimit`) is read into `Data` first, so a PDF rewritten in place can never pull the
+    pages from under the viewer (a mapped file that shrinks is a bus error); a bigger one is opened by URL and read lazily by PDFKit (never whole). Core Graphics maps it privately, and on macOS 27 a private
+    mapping keeps the pages it had: a file cut short or rewritten while shown is no bus error, and the reload then says what is there now (`.hugeFile` proves it).
+    Known limit (any PDFKit app): a volume or share that goes away under a shown file. Empty / unreadable / not a PDF → `PreviewMessage`: "This PDF can't be shown. It may be damaged or unsupported."
+    `update(entry:)` reloads when the file changed (rewritten in place, or replaced by a new file of the same name), keeping page, zoom and search.
+    The "Pages" row of the info card comes from `PDFPageCounts` (filled when a document opens; no row until then). A 2,000-page PDF opens in ~0.1 s (PDFKit reads the
+    cross-reference table, pages and thumbnails on demand). Numbers in "Page 1,877 of 2,000" are written the way the Mac's region writes them (tests compare the digits).
+  - **Test state** `rendererState`: `state` (`loading/loaded/locked/failed`), `pageCount`, `page`, `pageLabel`, `thumbnails` (frame, `hidden`, `choice`), `pages`, `fit`, `zoomPercent`,
+    `zoomLabel`, `find` (`query`, `state` idle/searching/done, `count`, `current`, `currentPage`, `label`, `capped`, `highlighted`), `blockedActions`, `openedLinks`, `locked`, `lockError`, `message`,
+    `keyboardInPDF`, `openMilliseconds`, `pane`. The AppKit controls' accessibility identifiers (`preview.pdf.*`) do not reach the driver (an `NSButton`'s proxy answers none): find
+    them by label (`Next Page`, `Previous Page`, `Zoom Out`, `Zoom In`, `Zoom to Fit`, `Next Match`, `Previous Match`, `Unlock`) and by role (`AXTextField` below the toolbar).
+    **The driver walks at most 4,000 elements**, depth-first, and PDFKit exposes every page's text: in a PDF of a few hundred pages (the 2,000-page fixture) the footer (find field, buttons) is past the limit —
+    drive Find through the menu (`Edit ▸ Find in PDF`) there.
+- **Open Full Size** (the icon beside the title) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing
   is selected) goes to the system's Quick Look panel and a second press closes it. **Open With** is the right-click menu's list (C1's `OpenWithService` /
   `OpenWithApps`: the default first and marked, the others, "Other…" — `PreviewOpenWith`), opened through `services.opener` (recorded under e2e:
   `features.openwith.opened`). **Copy Path** runs C1's `edit.copy-pathname` (the app's pasteboard — `SE_PASTEBOARD` under e2e, never the developer's clipboard)
@@ -1881,6 +2174,76 @@ the preview pane's "Size" row of a folder (P1's `previewInfoRows` seam). **There
   (`status.e2e.fs1-install`) installs it BEFORE selecting a folder — the bar asks a source once per folder per selection.
 - **P1 tests after FS1:** a folder's "Size" row is no longer `--`: `P1_PreviewPaneTests.cards` waits for a filled row; the numbers are read by `FS1_FolderSizeTests.previewRow`.
 
+### Drop Stack (DS1: `Features/DropStack`, rules in `SuperExplorerCore/DropStack*.swift`)
+
+A card at the top of the sidebar (`sidebarSections` `dropstack`, order 1, untitled `.view`; Favorites is 10) that COLLECTS files from many folders and moves
+them together. Empty it is a dashed drop zone ("Drag files here to collect them, then move them together"); with items: a fan of the real icons / thumbnails
+(the last three collected; the drag handle) with the count as a badge on it, beside "Drop Stack" and "5 items from 3 folders · 2.6 MB" (sizes of files only —
+folders are not walked; the tooltip says so), "Hide / Show items" + "Clear", the list (icon, name, source folder, ✕ — a lazy list capped at 5 rows high), "Move
+all to…" (prominent) and "Copy all to…" (side by side when the sidebar is wide enough, `ViewThatFits`), "Keep the stack after moving", and a status line. It is
+kept short on purpose: it is the first thing in the sidebar and must not push Favorites out of a default-sized window. It is sidebar content: system fills / controls only, no glass on glass. A sidebar row
+truncates every `Text` to one line unless it has an explicit `lineLimit` — set one on anything that must wrap.
+
+- **On / off (DS2)**: View ▸ Hide / Show Drop Stack (command `view.toggle-drop-stack`, no key chord) and the card's right-click ▸ Hide Drop Stack.
+  `DropStackVisibility.shared` (settings namespace `dropstack-card` = `{hidden}`), shown by default. Off: no card (`SidebarSectionContribution.isOff`),
+  `canAdd` is false, and every Drop Stack line leaves the File menu; the collected items stay saved. **Anything new that shows or collects
+  into the stack must check it.** Test state `features.dropstack.hidden`.
+- **Collecting never touches a file** — references only. Ways in: a drop on the card (`DropStackDrop`, a SwiftUI `DropDelegate`; reads the drag pasteboard through
+  `FileDrop`, so a Hap drag and Finder's both work; answers a `copy` cursor, never a move, so the source never believes its files left), right-click ▸ Add to Drop
+  Stack (context group `extras` 40, order 40), File ▸ Add to Drop Stack, the preview pane's More… ▸ Add to Drop Stack (`previewActions` `dropstack.preview.add`,
+  order 30 `.more` — first of More…'s lines, offered like the right-click line), and **the seams other code uses: the command `dropstack.add` (the active pane's selection) and
+  `DropStackStore.shared.add(_ urls: [URL])`**. The File menu group 42 also has Move / Copy Drop Stack to…, Clear Drop Stack and "Keep Drop Stack After Moving"
+  (checked), hidden while the stack is empty. No key chords.
+- **State**: `DropStackStore.shared` (`@Observable`, one for the whole app; settings namespace `dropstack` → `<userData>/settings/dropstack.json`,
+  `DropStackFile { items: [{path}], keepAfterMove, expanded }`, lossy decode); the rules are `DropStack` (Core: normalised + NFC-keyed paths, deduped, order kept,
+  at most 10,000, `rebase`, `forget(subtreesOf:)`), `DropStackMoves.rebase` (innermost move wins, no chain), `DropStackSummary`, `DropStackCheck`, and
+  `DropStackOutcome` (what a transfer did, read off `PasteResult` by `from → to` — never by guessing names).
+- **Using it**: *Drag out* — `DropStackDragHandle` (an AppKit view over the fan) starts ONE native session with a file URL for every available top-most item
+  (an item inside another travels with its folder), `FileDrop.localMask` / `outsideMask`, the Finder-style picture (`DragRowImage`: icon + name pill, AppKit
+  stacks them and adds the badge), reported through `FileDrop.dragBegan` / `dragEnded` — so D1's destinations choose move / copy (⌥ copies, another disk or app
+  copies). The stack learns what a drop did from the journal: a `.move` entry (not an undo's replay) is "its own drop" only by `DropStackDrag.judge` (Core) — the
+  drag is still in flight, or AppKit said it ended WITH a move ≤ 6 s ago and the system drag pasteboard's `changeCount` is still the one the session left (no drag
+  has begun since, in any app — D1's rule), and every moved file is one the drag carried. Then "Keep" off removes the items, on makes them follow; anything else
+  (a cancelled or copying drag followed by ⌘X ⌘V, a pane's drag or Finder's drag of the same files) is followed like any move; a copy changes nothing. The `changeCount` rule holds **while the drag is in flight too** (as `FileDrop.isOwn(urls:)`): a drag whose "ended" never reached the fan can
+  not stay "in flight" and claim a later move — the next drag that begins anywhere ends it. A drop the stack cannot prove its own errs on the safe side: the items follow and stay. *Move all to… / Copy all to…* — an `NSOpenPanel` sheet (folders
+  only; `DropStackFolderPicker`), then `FileOperations.paste` off the main thread for the top-most available items, journaled (`.copy` for what was copied, `.move`
+  for what moved: ⌘Z), never overwrites ("name 2"). Outcome per item: arrived (→ with Keep on the item follows to its new path; off it leaves), already in the
+  folder (a move: leaves, no error), failed (stays, its reason in plain words on the row and in the status line — no alert sheet), a copy never changes the
+  stack. The arrivals are selected in panes showing the folder. **It is a transfer (TR1)** like every paste: `TransferCenter.begin` / `run` with
+  `ops.paste(…, transfer:)` — the toolbar's ring and row with Cancel, turns with other transfers in the same folders, the quit cancels it — and the card
+  says "Moving 3 items to “Dest”…" meanwhile. The journal is recorded in `finished`, inside `recordingOwnOutcome` (which holds back the follow-up of exactly
+  those entries; any other move / trash meanwhile is followed), **and the outcome is applied to the stack and saved in that same `finished`** — never after
+  the `await`: a ⌘Q that cancels the transfer goes on the moment it is over, and the next launch must not find moved items at their old place. A cancel keeps what it never reached in the stack, without an error ("Copied “a.txt” to
+  Dest. Cancelled: 2 items not copied."). A drop of the dragged-out stack is D1's transfer: its journal entry may come minutes later, so
+  `DropStackDrag.judge` keeps the moment open while the DROP's transfer runs (`dropTransferRunning`: one begun since the drag began and
+  before the 6 s grace ran out — a copy that was already running, or one begun later, never stretches it).
+- **Staying correct**: items follow a move / rename made in the app (an undo's too) and leave when trashed — U1's `FollowMoves.shared.register("dropstack", …)`
+  in `DropStackFeature` calls `followJournalMoves` / `followTrashed` (except for the stack transfer's own entries); the drop-of-its-own-drag check reads the
+  announced entry as `journal.last` (op `.move`, not a replay — the handlers are told no op). Outside the app: each source folder (≤ 24, a `DirectoryWatcher` of the store's own — the
+  panes' `watchedFolders` count is untouched), app activation and volume mount / unmount trigger a debounced re-check (`lstat` off the main thread). **An item that is
+  gone** (ENOENT on a mounted volume) is dimmed with "Missing — removing" for 1.8 s (`SE_DROPSTACK_LINGER_MS`, e2e only), re-checked, then dropped with a line that
+  says so — an editor that replaces a file in place does not lose it; **nothing is let go while the app itself is moving files** (a TR1 transfer of
+  kind `.move` is running, or an undo — `DropStackStore.aMoveIsAtWork`): across disks a move is copy → check → remove, item after item, and its
+  journal entry comes only when the whole transfer is over, so the first items are gone from their old place for as long as the rest takes — they
+  are moving, not deleted, and follow the moment the journal says where to (e2e `aSlowMoveToAnotherDiskIsFollowed`, on a `DriveFixture`); **an item on a volume that is not connected** (`/Volumes/<name>` is no mount point —
+  missing, or a folder left behind on `/Volumes`' own device: `DropStackCheck.isMountPoint`) only looks gone: it stays,
+  dimmed, "Disk not connected", and is left out of a transfer; an item the app may not look at (EACCES…) is kept.
+- **Test state** `features.dropstack` (a running transfer of the stack is also in `features.transfers`): `items[{path name source state(present|missing|offline) vanishing reason isFolder}]`, `count folders summary bytes keep
+  expanded busy notice{text problem} saved watched checks leftOut available roots lastAsk{mode count picked}`. Identifiers: `dropstack.card|empty|fan|count|summary|
+  clear|toggle-items|list|move-all|copy-all|keep|notice`, `dropstack.row:<path>`, `dropstack.remove:<path>` (label "Remove <name> from Drop Stack"). Commands:
+  `dropstack.add|move-all|copy-all|clear|keep`.
+- **e2e seams (inert without `SE_E2E=1`)**: the command `dropstack.e2e-drag-cancelled` (registered only under e2e) is AppKit's "the stack drag ended and nobody
+  took it" — a test's real drag session never ends by itself; the folder picker answers from `<userData>/e2e-dropstack-pick.json` (`{"path": "/folder"}`, consumed on use; absent =
+  cancelled); a drop on the card goes through D1's `dragdrop.e2e-drop` with `target: {point: [x, y]}` at `dropstack.card`'s frame. **A real drag session started by a
+  test never ends** (the window server owns the pointer): the drag-out tests do a real mouse drag from `dropstack.fan` (asserting what the session carries in
+  `features.dragdrop.log`) and then hand the destination the drop through the seam. **`app.press` (AXPress) does not reach SwiftUI buttons inside the sidebar list under
+  e2e — use `click`.** An e2e run rewrites every story's screenshots flat while the screen is locked: `git checkout -- docs/screenshots` the ones that are not yours.
+  **The card makes the sidebar longer than a default-sized window** (card, Favorites, Locations, Tags): the list scrolls, as Finder's does, and a row that is
+  scrolled out of view is not drawn — so it is not there for `click` / `element` either. A test that needs a row far down the sidebar (T1's last tags) first makes
+  the window taller: `try await app.setWindowHeight(940)` (E2EKit; `TagsTests.showEveryTag`). Never count on a sidebar row being on screen without it.
+- **Not done here (hand checks)**: the real `NSOpenPanel`, a real drag from the fan into Finder / the Dock / Mail, VoiceOver activation of the card's buttons
+  (AXPress). The screenshots `docs/screenshots/DS1-*.png` are compositor captures (review, unlocked screen).
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and
@@ -1911,6 +2274,9 @@ the preview pane's "Size" row of a folder (P1's `previewInfoRows` seam). **There
   `frame(ofRow:)` / `scrollRowToVisible` with a too-large row and `selectedRowIndexes` / `frame(ofColumn:)` / `width(ofColumn:)` /
   `reloadColumn` past the last column are harmless. Reading `NSEvent.clickCount` of a key event raises too (an action that arrow keys
   also send — `sendsActionOnArrowKeys` — must not ask it).
+  `JSONSerialization` raises too, on a NaN or infinite number (`try?` does not help): write JSON that holds geometry with Core
+  `FiniteJSON.data` (`CGRect.null` has an infinite origin; SwiftUI nodes not yet laid out report it). The driver's `elements`
+  leaves such nodes out. Under `SE_E2E=1` the exception and where it was thrown are in `app.log` (`SE-E2E swallowed exception`).
 
 ## Test driver and E2EKit (how a story proves itself)
 
@@ -2031,7 +2397,8 @@ that reuses the folder only for a *setting* and wants a fresh window removes `<u
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
 it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
 answer within 60 s (its main thread is stuck — usually a modal menu or alert the test opened) fails with that reason
-instead of hanging the suite. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
+instead of hanging the suite (`FLK_ScreenshotHangTests` proves it with a driver request held by a capture that never ends); `quit()` gives
+the app 5 s, then SIGKILLs its own pid and waits at most 10 s more before it releases the machine slot. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
 `click(x:y:)` and an element's `frame`), `app.drag(fromIdentifier:toX:toY:…)` or `app.drag(fromIdentifier:toIdentifier:…)`; the call shape is
 shared by several stories — extend it only by adding defaulted parameters. Helpers on the `[UIElement]` list:
 `with(identifier:)`, `text(identifier:)`, `subtree(of:)`, `cells(ofRow:)`, `identifiers(withPrefix:)`.
@@ -2039,6 +2406,16 @@ shared by several stories — extend it only by adding defaulted parameters. Hel
 `fx.write / mkdir / remove / rename` act on the disk while the app runs (live-update tests); `fx.delete()` removes the fixture —
 call it in a `defer`. The app's own home / user-data folders, socket and log are removed by `quit()`; anything stale (> 30 min) under
 the `se-*` names is swept at the next launch.
+- **A drive for a test is a `DriveFixture`** (`E2EKit/DriveFixture.swift`, FLK): `let drive = try DriveFixture.attach(); defer { drive.delete() }` makes a 4 MB HFS+ disk image and mounts it, hidden from Finder
+  (`-nobrowse`), at `/private/tmp/se-fixture-drive-<id>/Drive` (`drive.mountPoint`, `drive.path("report.txt")`); `drive.eject()` is the plain `hdiutil detach` a test asserts on (refused while something keeps the
+  drive busy); the volume name is unique (`SEDrive-<id>`) unless the test passes one (`attach(volumeName:)` twice with the same name and the same files = two look-alike drives, `I1_GetInfoTests.aWindowNeverFollowsItsItemOntoALookAlikeVolume`).
+  **A mounted image outlives its process**: a test process that is killed mid-test (an agent stopped, a timeout) runs no `defer`, and its drive used to stay mounted for every later run in every worktree. So each
+  fixture holds `<folder>/owner.lock` with `flock` for as long as it lives — the kernel drops the lock when the process dies, however it dies, so no process id is compared — and `attach` (and the once-per-process
+  `Cleanup.sweepOnce`) first runs `DriveFixture.sweepStale()`: a `se-fixture-drive-*` folder that is older than 2 minutes and whose lock is free has its image detached with a **plain `hdiutil detach`, never
+  forced**, and is removed; a folder with no lock file (made by a test from before FLK) counts as nobody's only after an hour, because a test may wait 45 minutes for a slot with its drive already mounted; a drive
+  that is busy stays for the next sweep. The sweep detaches nothing but `/private/tmp/se-fixture-drive-<id>/<folder>` (`isOurs(mountPoint:)`), and never removes a folder that still has a volume inside (that would
+  empty the volume) — which is also why the generic 30-minute sweep of `se-fixture-*` now skips these folders. A new test that mounts an image uses `DriveFixture`, never its own `hdiutil` calls
+  (`FLK_DriveFixtureTests` pins all of this on real images, with no app; D1's `TestVolume` — `/private/tmp/se-D1-mnt-*` — predates it and still leaks when its process is killed).
 - **Test through the UI, assert on state and pixels.** Drive with clicks and keys, wait with `waitUntil` (never
   `sleep`), assert on `state` (`pane.path`, `selectedNames`, `visibleNames`) and on elements (`cells(ofRow:)`). **No
   fixed sleeps** — poll.

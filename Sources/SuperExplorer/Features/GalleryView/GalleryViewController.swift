@@ -177,7 +177,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        view.window?.makeFirstResponder(collectionView)
+        if context.isActivePane { view.window?.makeFirstResponder(collectionView) }  // only the active pane's view: another pane of a split tab never takes the keyboard (SP1)
         GalleryProbe.current = self
         if let window = view.window {
             observers.removeAll()

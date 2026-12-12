@@ -12,6 +12,9 @@ final class DirectoryListing {
     /// `true` once a listing finished (successfully or not).
     private(set) var hasLoaded = false
     private(set) var failure: Failure?
+    /// The `errno` behind `failure` (`EPERM` macOS says no, `EACCES` the folder says no, `ENOENT` it is gone…), when one can be named —
+    /// `FolderErrors.posixCode(of:)`; `failure`'s own `code` is a Cocoa code and cannot tell the first two apart (R1).
+    private(set) var failurePosix: Int32?
     /// Increments after every finished listing.
     private(set) var completedRefreshes = 0
     /// How long the last listing took to read the folder, in ms (reported by the test driver).
@@ -27,11 +30,16 @@ final class DirectoryListing {
     private var listedStamp: Date?
     /// A new watch was started and has not been verified yet.
     private var verifyPending = false
+    /// A listing started while the folder was watched, and that watch has not ended since.
+    private var listedUnderWatch = false
     private let watcher: DirectoryWatcher
+    /// A test seam (`DirectoryStore.listFault`): an error to fail with instead of listing the folder.
+    private let fault: (@Sendable (URL) -> Error?)?
 
-    init(url: URL, watcher: DirectoryWatcher) {
+    init(url: URL, watcher: DirectoryWatcher, fault: (@Sendable (URL) -> Error?)? = nil) {
         self.url = url
         self.watcher = watcher
+        self.fault = fault
     }
 
     /// Be told when `entries` / `failure` changed. Cancel the subscription to stop (and to let the watch go).
@@ -48,6 +56,12 @@ final class DirectoryListing {
         }
         deinit { MainActor.assumeIsolated { cancel() } }
     }
+
+    /// Somebody already keeps this listing current: the folder is watched, and a listing started under that watch (it may still be
+    /// on its way — its subscribers hear when it lands). What it read plus the watch make `entries` as fresh as a new listing would.
+    /// A listener that joins a folder which MAY be on screen subscribes with `refreshing: !listing.isKeptCurrent` (the preview pane's
+    /// folder card): it shares the pane's listing and watch when the folder is on screen, and lists for itself only when nobody does.
+    var isKeptCurrent: Bool { watchToken != nil && listedUnderWatch }
 
     /// `refreshing: false` = "tell me about listings that happen anyway": no list of its own is started, so a listener that only
     /// follows a folder some pane already shows (T1's tags) does not make every tile of it load again.
@@ -68,6 +82,7 @@ final class DirectoryListing {
         if subscribers.isEmpty {
             watchToken?.cancel()
             watchToken = nil
+            listedUnderWatch = false  // nobody watches: what is cached may be stale from now on
         }
     }
 
@@ -80,11 +95,16 @@ final class DirectoryListing {
             return
         }
         inFlight = true
+        if watchToken != nil { listedUnderWatch = true }
         let target = url
         let started = ContinuousClock.now
         Task { [weak self] in
             let result: Result<DirectoryLister.Stamped, Error>
-            do { result = .success(try await DirectoryLister.listStamped(target)) } catch { result = .failure(error) }
+            if let injected = self?.fault?(target) {
+                result = .failure(injected)
+            } else {
+                do { result = .success(try await DirectoryLister.listStamped(target)) } catch { result = .failure(error) }
+            }
             self?.lastListMilliseconds = started.duration(to: .now).milliseconds
             self?.finish(result)
         }
@@ -109,6 +129,7 @@ final class DirectoryListing {
             entries = listing.entries
             listedStamp = listing.stamp
             failure = nil
+            failurePosix = nil
             if verifyPending {
                 verifyPending = false
                 scheduleVerify()
@@ -118,6 +139,7 @@ final class DirectoryListing {
             let f = Failure.message(ns.localizedDescription, code: ns.code)
             entries = []
             failure = f
+            failurePosix = FolderErrors.posixCode(of: error)
         }
         // subscribers hear about EVERY finished listing (selection pruning waits for a fresh one); they compare themselves
         notify()
@@ -146,6 +168,9 @@ final class DirectoryStore {
 
     private var listings: [String: DirectoryListing] = [:]
     private let capacity = 40
+    /// **Only under `SE_E2E=1`** (R1's `SE_FAKE_EPERM`): decides, for a folder about to be listed, an error to fail with instead — a
+    /// test cannot make the real privacy prompt say no. Set once at launch, before any listing exists; listings made later copy it.
+    var listFault: (@Sendable (URL) -> Error?)?
 
     func listing(for url: URL) -> DirectoryListing {
         let folder = url.fileNormalized
@@ -160,7 +185,7 @@ final class DirectoryStore {
                 listings[victim.key] = nil
             }
         }
-        let l = DirectoryListing(url: folder, watcher: watcher)
+        let l = DirectoryListing(url: folder, watcher: watcher, fault: listFault)
         listings[key] = l
         return l
     }

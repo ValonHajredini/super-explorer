@@ -111,10 +111,15 @@ struct V2_ColumnViewRobustnessTests {
             try await app.waitUntil("the column says why") { $0.columns.message?.contains("permission") == true }
 
             try await app.key("cmd+down")
-            try await app.waitUntil("the pane is in Locked, which cannot be read") {
-                $0.pane.path == p("Locked") && $0.pane.loadState.hasPrefix("failed") && $0.columns.message?.contains("permission") == true
+            // R1: the pane's own folder that cannot be read is not a column any more: the pane shows the same empty state in every view
+            // (features.access), in plain words — the column view's in-column note stays for the columns in the middle of the path
+            try await app.waitUntil("the pane is in Locked, which cannot be read, and says so") {
+                $0.pane.path == p("Locked") && $0.pane.loadState.hasPrefix("failed")
+                    && $0.feature("access")["screens"].array.contains {
+                        $0["kind"].string == "denied" && $0["message"].string?.contains("permission") == true
+                    }
             }
-            #expect(try await app.state().columns.folders == [fx.path, p("Locked")], "the pane stays: the folder is there, only closed to us")
+            #expect(try await app.state().pane.path == p("Locked"), "the pane stays: the folder is there, only closed to us")
 
             // the way back, and on to a folder that can be read
             try await app.key("cmd+up")

@@ -89,10 +89,15 @@ struct MenuPlacement {
     /// An ⌥ alternate: shown instead of the item before it while Option is held (Edit ▸ Copy → Copy as Pathname). The Edit menu
     /// puts it right behind the standard Copy line; its key equivalent must differ from that line's by a modifier.
     var isAlternate = false
+    /// The line sits in a submenu of this name (View ▸ Split ▸ …) instead of in the menu itself; the submenu takes the place of its first
+    /// command, and the `group`s of its commands separate the lines inside it.
+    var submenu: String?
 
     static func file(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .file, group: group, order: order) }
     static func edit(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .edit, group: group, order: order) }
-    static func view(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .view, group: group, order: order) }
+    static func view(_ group: Int = 50, order: Int = 100, submenu: String? = nil) -> MenuPlacement {
+        .init(menu: .view, group: group, order: order, submenu: submenu)
+    }
     static func go(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .go, group: group, order: order) }
     static func window(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .window, group: group, order: order) }
 }

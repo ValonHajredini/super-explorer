@@ -105,10 +105,14 @@ struct SidebarSectionContribution: Contribution, Identifiable {
     /// The whole section — header included — is left out while it has no rows (S1's "Results by folder", there only while a search
     /// has hits in subfolders). Ignored when `emptyHint` is set.
     var hidesWhenEmpty = false
+    /// The user turned the section off (View ▸ Hide Drop Stack): it is left out altogether. Read inside the SwiftUI body, so an
+    /// `@Observable` behind it keeps the sidebar current.
+    var isOff: (@MainActor () -> Bool)?
 
-    /// The section is in the sidebar right now (a `hidesWhenEmpty` section without rows is not). Whoever maps sections to the
-    /// outline's header rows must skip the ones that are not.
+    /// The section is in the sidebar right now (one that is off, or a `hidesWhenEmpty` section without rows, is not). Whoever maps
+    /// sections to the outline's header rows must skip the ones that are not.
     func isShown(in context: WindowContext) -> Bool {
+        if isOff?() == true { return false }
         guard hidesWhenEmpty, emptyHint == nil, case .items(let make) = content else { return true }
         return !make(context).isEmpty
     }
@@ -199,6 +203,9 @@ struct PaneOverrideContribution: Contribution {
     var order: Int
     var when: @MainActor (PaneState) -> Bool
     var make: @MainActor (PaneContext) -> NSViewController
+    /// A second way to match, for a condition that lives outside `PaneState` — it also sees the pane's window and so its
+    /// `PaneEntries` (R1: an unreadable folder). It runs inside the pane's observation, so what it reads of an `@Observable` re-runs it.
+    var matches: (@MainActor (PaneContext) -> Bool)? = nil
 }
 
 /// A strip above the view inside a pane (the groups strip).

@@ -129,7 +129,9 @@ final class LauncherFeature: Feature {
             let pane = context.model.activePane
             let shown = LauncherShown.current(pane: pane, model: context.model)
             let origin = LauncherOrigin.label(for: pane.path.path, resolved: shown.resolved, rootName: String(localized: "Macintosh HD"))
+            let view = context.window?.contentViewController?.paneController(pane.id)?.view.firstDescendant(LauncherBarView.self)
             bar = [
+                "fit": view?.fitState ?? [:],
                 "hidden": pane.isSearching, "target": shown.target.path, "setFolder": shown.resolved.folder, "isDefault": shown.resolved.isDefault,
                 "origin": origin.text,
                 "items": shown.entries.enumerated().map { index, entry -> [String: Any] in
@@ -158,4 +160,14 @@ enum Launcher {
 
     /// The command that opens the setup sheet for the active pane's folder (`CommandDispatcher.shared.run(commandID:)`).
     static let setupCommandID = "launcher.setup"
+}
+
+extension NSView {
+    /// The first view of this type below this one (depth first).
+    func firstDescendant<T: NSView>(_ type: T.Type) -> T? {
+        for view in subviews {
+            if let found = view as? T ?? view.firstDescendant(type) { return found }
+        }
+        return nil
+    }
 }
