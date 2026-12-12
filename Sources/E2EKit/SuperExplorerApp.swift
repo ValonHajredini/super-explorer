@@ -369,6 +369,17 @@ public actor SuperExplorerApp {
         return CGRect(x: r["x"].double ?? 0, y: r["y"].double ?? 0, width: r["width"].double ?? 0, height: r["height"].double ?? 0)
     }
 
+    /// Make the focused window `height` points tall, its top-left corner staying where it is (the size a user drags it to). For a test
+    /// that needs rows far down a long sidebar — or a long list — on screen: the sidebar scrolls once its sections (the Drop Stack card,
+    /// Favorites, Locations, Tags…) are longer than the window, and a row that is scrolled out of view is not drawn, so `click`,
+    /// `element` and `elements` do not find it either. Answers the frame the window has afterwards.
+    @discardableResult
+    public func setWindowHeight(_ height: Double) async throws -> CGRect {
+        guard let window = try await state().focusedWindow else { throw E2EError.notFound("no window to resize") }
+        // screen coordinates have their origin at the bottom-left: the top edge stays, the bottom edge moves
+        return try await setFrame(CGRect(x: window.x, y: window.y + window.height - height, width: window.width, height: height))
+    }
+
     /// Move a tab (default: the showing one) to position `to` of its window's tab bar, as dragging it within the bar would.
     public func moveTab(to position: Int, window: Int? = nil, tab: Int? = nil) async throws {
         var params: [String: Any] = ["to": position]

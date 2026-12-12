@@ -246,7 +246,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 
 | Point | Contribution | Where it shows up |
 |---|---|---|
-| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10; a `safeAreaBar`, so rows that scroll under it fade under the scroll-edge effect). **See "Sidebar" below** |
+| `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10; drawn in a `safeAreaBar`, so the system ends the list's rows above it with its own scroll edge when the sidebar is longer than the window — a card at the top, like the Drop Stack, makes that the usual case). **See "Sidebar" below** |
 | `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing/.inspector, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state. `.inspector` items sit at the far right, over the inspector (after a tracking separator) |
 | `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
 | `bottomBars` | `BottomBarContribution { id, order, make: (WindowContext) -> NSSplitViewItemAccessoryViewController }` | a bottom accessory of the content area, added **before** the status bar so it sits just **above** it (the path bar, where Finder has it: path bar, then the status bar at the window's bottom edge). The controller shows / hides itself with `isHidden` and then takes no room |
@@ -729,7 +729,7 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
   anchor — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent and a search it had open there ends; a
   searched folder that is renamed keeps its search), the **per-folder view memory** (V1, `FolderViewStore.followMoves`) and the **per-folder sort and columns** (L1,
   `ListSettingsStore.followMoves` → `ListViewSettings.followMoves`, Core), **folder groups** (G1, `GroupsStore.followMoves` / `forget(trashed:)`) and the **launcher sets** (LB1,
-  `LauncherStore.followMoves`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing. **Still to subscribe when it lands:** the Drop Stack.
+  `LauncherStore.followMoves`), the **Drop Stack** (DS1, registered in `DropStackFeature`: `DropStackStore.followJournalMoves` / `followTrashed`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing.
 - **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `recorded` / `captured` = operations registered / with their identities and stamps taken — the capture runs off the main thread right after the operation, so a test that changes an item behind the app's back waits for `captured`, never sleeps —, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
   `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
 - Not covered yet: compress / extract (no journal op exists — the story that adds them (I2, …) adds `case compress` / `case extract` to `JournalOp`; the compiler then points at
@@ -890,7 +890,7 @@ and the data a copy keeps (F1 proved it). What was measured on macOS 27 and deci
 then the named tags in use (Spotlight's value list, most files first, ≤ 12), each with a **coloured dot** — `SidebarItem.tint: NSColor?` (new,
 additive: the symbol's colour through SwiftUI's `.listItemTint(.fixed)`, kept by the system when the row is selected). `SidebarItem.isCurrent`
 (new) highlights a row that has no `url` to compare with the pane (the tag whose list the pane shows). Refreshed when the app comes forward and
-2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>`.
+2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>` (Tags is the sidebar's last section: under the Drop Stack card its last rows are scrolled out of a default-sized window — a test that clicks one calls `TagsTests.showEveryTag(app)` first, see "Drop Stack").
 
 **"Files tagged X" — a pane state, not a view.** `PaneState.taggedFiles: String?` (Core) is the tag the pane lists instead of its folder.
 It is one of two **overlays** a pane can have (the other is S1's `search`): at most one is open — `setTaggedFiles(name)` ends a search and
@@ -1725,7 +1725,7 @@ It follows the **active pane's selection**: one item → the best `previewRender
 stacked icons + the files' total size; nothing → the pane's own folder (like Hap). The info card is the large `NSWorkspace` icon, the name, "Kind · size"
 (folders: "Folder · N items", live while the card is up), the rows (`previewInfoRows`: Created, Modified, Where — a link that shows the folder in the
 active pane with the item selected — a "Size  --" row for a folder, the seam for FS1 — and Tags as coloured dots + names when the item has Finder
-tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack once DS1 exists · Copy Path ·
+tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack — DS1's line, `dropstack.preview.add` — · Copy Path ·
 Show in Finder: three buttons is what a 300-point pane holds), and the icon in the top-right corner is **Open Full Size**.
 
 - **One width.** `PreviewWidth` (Core): 300 pt, 260 pt in a window narrower than 1100 or with four panes, dragged between 240 and 640 by the pane's edge
@@ -1851,6 +1851,72 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   command); T1 adds a `previewInfoRows` "Tags" row of a higher `priority` (the baseline reads `URLResourceValues.tagNames`, keyed by path + modification date — a tag
   change does not move the date, so T1's row must follow its own tag store; colours from `NSWorkspace.fileLabelColors`); FS1 adds a "Size" row of a higher `priority`
   (it replaces the folder's "Size  --"; an `@Observable` size store keeps it live) and the subtitle's size.
+
+### Drop Stack (DS1: `Features/DropStack`, rules in `SuperExplorerCore/DropStack*.swift`)
+
+A card at the top of the sidebar (`sidebarSections` `dropstack`, order 1, untitled `.view`; Favorites is 10) that COLLECTS files from many folders and moves
+them together. Empty it is a dashed drop zone ("Drag files here to collect them, then move them together"); with items: a fan of the real icons / thumbnails
+(the last three collected; the drag handle) with the count as a badge on it, beside "Drop Stack" and "5 items from 3 folders · 2.6 MB" (sizes of files only —
+folders are not walked; the tooltip says so), "Hide / Show items" + "Clear", the list (icon, name, source folder, ✕ — a lazy list capped at 5 rows high), "Move
+all to…" (prominent) and "Copy all to…" (side by side when the sidebar is wide enough, `ViewThatFits`), "Keep the stack after moving", and a status line. It is
+kept short on purpose: it is the first thing in the sidebar and must not push Favorites out of a default-sized window. It is sidebar content: system fills / controls only, no glass on glass. A sidebar row
+truncates every `Text` to one line unless it has an explicit `lineLimit` — set one on anything that must wrap.
+
+- **Collecting never touches a file** — references only. Ways in: a drop on the card (`DropStackDrop`, a SwiftUI `DropDelegate`; reads the drag pasteboard through
+  `FileDrop`, so a Hap drag and Finder's both work; answers a `copy` cursor, never a move, so the source never believes its files left), right-click ▸ Add to Drop
+  Stack (context group `extras` 40, order 40), File ▸ Add to Drop Stack, the preview pane's More… ▸ Add to Drop Stack (`previewActions` `dropstack.preview.add`,
+  order 30 `.more` — first of More…'s lines, offered like the right-click line), and **the seams other code uses: the command `dropstack.add` (the active pane's selection) and
+  `DropStackStore.shared.add(_ urls: [URL])`**. The File menu group 42 also has Move / Copy Drop Stack to…, Clear Drop Stack and "Keep Drop Stack After Moving"
+  (checked), hidden while the stack is empty. No key chords.
+- **State**: `DropStackStore.shared` (`@Observable`, one for the whole app; settings namespace `dropstack` → `<userData>/settings/dropstack.json`,
+  `DropStackFile { items: [{path}], keepAfterMove, expanded }`, lossy decode); the rules are `DropStack` (Core: normalised + NFC-keyed paths, deduped, order kept,
+  at most 10,000, `rebase`, `forget(subtreesOf:)`), `DropStackMoves.rebase` (innermost move wins, no chain), `DropStackSummary`, `DropStackCheck`, and
+  `DropStackOutcome` (what a transfer did, read off `PasteResult` by `from → to` — never by guessing names).
+- **Using it**: *Drag out* — `DropStackDragHandle` (an AppKit view over the fan) starts ONE native session with a file URL for every available top-most item
+  (an item inside another travels with its folder), `FileDrop.localMask` / `outsideMask`, the Finder-style picture (`DragRowImage`: icon + name pill, AppKit
+  stacks them and adds the badge), reported through `FileDrop.dragBegan` / `dragEnded` — so D1's destinations choose move / copy (⌥ copies, another disk or app
+  copies). The stack learns what a drop did from the journal: a `.move` entry (not an undo's replay) is "its own drop" only by `DropStackDrag.judge` (Core) — the
+  drag is still in flight, or AppKit said it ended WITH a move ≤ 6 s ago and the system drag pasteboard's `changeCount` is still the one the session left (no drag
+  has begun since, in any app — D1's rule), and every moved file is one the drag carried. Then "Keep" off removes the items, on makes them follow; anything else
+  (a cancelled or copying drag followed by ⌘X ⌘V, a pane's drag or Finder's drag of the same files) is followed like any move; a copy changes nothing. The `changeCount` rule holds **while the drag is in flight too** (as `FileDrop.isOwn(urls:)`): a drag whose "ended" never reached the fan can
+  not stay "in flight" and claim a later move — the next drag that begins anywhere ends it. A drop the stack cannot prove its own errs on the safe side: the items follow and stay. *Move all to… / Copy all to…* — an `NSOpenPanel` sheet (folders
+  only; `DropStackFolderPicker`), then `FileOperations.paste` off the main thread for the top-most available items, journaled (`.copy` for what was copied, `.move`
+  for what moved: ⌘Z), never overwrites ("name 2"). Outcome per item: arrived (→ with Keep on the item follows to its new path; off it leaves), already in the
+  folder (a move: leaves, no error), failed (stays, its reason in plain words on the row and in the status line — no alert sheet), a copy never changes the
+  stack. The arrivals are selected in panes showing the folder. **It is a transfer (TR1)** like every paste: `TransferCenter.begin` / `run` with
+  `ops.paste(…, transfer:)` — the toolbar's ring and row with Cancel, turns with other transfers in the same folders, the quit cancels it — and the card
+  says "Moving 3 items to “Dest”…" meanwhile. The journal is recorded in `finished`, inside `recordingOwnOutcome` (which holds back the follow-up of exactly
+  those entries; any other move / trash meanwhile is followed), **and the outcome is applied to the stack and saved in that same `finished`** — never after
+  the `await`: a ⌘Q that cancels the transfer goes on the moment it is over, and the next launch must not find moved items at their old place. A cancel keeps what it never reached in the stack, without an error ("Copied “a.txt” to
+  Dest. Cancelled: 2 items not copied."). A drop of the dragged-out stack is D1's transfer: its journal entry may come minutes later, so
+  `DropStackDrag.judge` keeps the moment open while the DROP's transfer runs (`dropTransferRunning`: one begun since the drag began and
+  before the 6 s grace ran out — a copy that was already running, or one begun later, never stretches it).
+- **Staying correct**: items follow a move / rename made in the app (an undo's too) and leave when trashed — U1's `FollowMoves.shared.register("dropstack", …)`
+  in `DropStackFeature` calls `followJournalMoves` / `followTrashed` (except for the stack transfer's own entries); the drop-of-its-own-drag check reads the
+  announced entry as `journal.last` (op `.move`, not a replay — the handlers are told no op). Outside the app: each source folder (≤ 24, a `DirectoryWatcher` of the store's own — the
+  panes' `watchedFolders` count is untouched), app activation and volume mount / unmount trigger a debounced re-check (`lstat` off the main thread). **An item that is
+  gone** (ENOENT on a mounted volume) is dimmed with "Missing — removing" for 1.8 s (`SE_DROPSTACK_LINGER_MS`, e2e only), re-checked, then dropped with a line that
+  says so — an editor that replaces a file in place does not lose it; **nothing is let go while the app itself is moving files** (a TR1 transfer of
+  kind `.move` is running, or an undo — `DropStackStore.aMoveIsAtWork`): across disks a move is copy → check → remove, item after item, and its
+  journal entry comes only when the whole transfer is over, so the first items are gone from their old place for as long as the rest takes — they
+  are moving, not deleted, and follow the moment the journal says where to (e2e `aSlowMoveToAnotherDiskIsFollowed`, on a `DriveFixture`); **an item on a volume that is not connected** (`/Volumes/<name>` is no mount point —
+  missing, or a folder left behind on `/Volumes`' own device: `DropStackCheck.isMountPoint`) only looks gone: it stays,
+  dimmed, "Disk not connected", and is left out of a transfer; an item the app may not look at (EACCES…) is kept.
+- **Test state** `features.dropstack` (a running transfer of the stack is also in `features.transfers`): `items[{path name source state(present|missing|offline) vanishing reason isFolder}]`, `count folders summary bytes keep
+  expanded busy notice{text problem} saved watched checks leftOut available roots lastAsk{mode count picked}`. Identifiers: `dropstack.card|empty|fan|count|summary|
+  clear|toggle-items|list|move-all|copy-all|keep|notice`, `dropstack.row:<path>`, `dropstack.remove:<path>` (label "Remove <name> from Drop Stack"). Commands:
+  `dropstack.add|move-all|copy-all|clear|keep`.
+- **e2e seams (inert without `SE_E2E=1`)**: the command `dropstack.e2e-drag-cancelled` (registered only under e2e) is AppKit's "the stack drag ended and nobody
+  took it" — a test's real drag session never ends by itself; the folder picker answers from `<userData>/e2e-dropstack-pick.json` (`{"path": "/folder"}`, consumed on use; absent =
+  cancelled); a drop on the card goes through D1's `dragdrop.e2e-drop` with `target: {point: [x, y]}` at `dropstack.card`'s frame. **A real drag session started by a
+  test never ends** (the window server owns the pointer): the drag-out tests do a real mouse drag from `dropstack.fan` (asserting what the session carries in
+  `features.dragdrop.log`) and then hand the destination the drop through the seam. **`app.press` (AXPress) does not reach SwiftUI buttons inside the sidebar list under
+  e2e — use `click`.** An e2e run rewrites every story's screenshots flat while the screen is locked: `git checkout -- docs/screenshots` the ones that are not yours.
+  **The card makes the sidebar longer than a default-sized window** (card, Favorites, Locations, Tags): the list scrolls, as Finder's does, and a row that is
+  scrolled out of view is not drawn — so it is not there for `click` / `element` either. A test that needs a row far down the sidebar (T1's last tags) first makes
+  the window taller: `try await app.setWindowHeight(940)` (E2EKit; `TagsTests.showEveryTag`). Never count on a sidebar row being on screen without it.
+- **Not done here (hand checks)**: the real `NSOpenPanel`, a real drag from the fan into Finder / the Dock / Mail, VoiceOver activation of the card's buttons
+  (AXPress). The screenshots `docs/screenshots/DS1-*.png` are compositor captures (review, unlocked screen).
 
 ## Rules of the road (every feature)
 
