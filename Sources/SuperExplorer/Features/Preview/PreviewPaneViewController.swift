@@ -203,8 +203,12 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         case .keep:
             return
         case .refresh:
+            let view = state.content.flatMap { $0.isViewLoaded ? $0.view : nil }
+            let heldKeyboard = view.map { holdsKeyboard($0) } ?? false
             if let current = state.renderer, current.update(entry: entry) {
                 renderedEntry = entry
+                // reading the file again may have taken out what had the keyboard (a player being used)
+                if heldKeyboard, let view, !holdsKeyboard(view) { handBackKeyboard() }
                 return
             }
             setContent(renderer.make(entry), key: key, entry: entry)
@@ -228,6 +232,11 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
 
     private func holdsKeyboard(_ view: NSView) -> Bool {
         (view.window?.firstResponder as? NSView)?.isDescendant(of: view) ?? false
+    }
+
+    /// A renderer is about to hide `view`: if the keyboard is in it, the active pane gets it.
+    func giveUpKeyboard(of view: NSView) {
+        if holdsKeyboard(view) { handBackKeyboard() }
     }
 
     /// What had the keyboard here (a PDF being read, its find field) is going away — the pane is hidden, another file is shown:
