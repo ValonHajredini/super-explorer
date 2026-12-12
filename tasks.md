@@ -1,9 +1,9 @@
 # Super Explorer — tasks
 
-Status as of Sunday 13 December 2026, 00:53. GitLab main `946dc61`; local main has P2 merged on top (not pushed). Build and unit tests
+Status as of Sunday 13 December 2026, 00:53. P2 is on GitLab main. Build and unit tests
 pass (1049). The full e2e run is still owed: it follows the P6 and FS1 merges.
 
-## Done: on GitLab main (31)
+## Done: on GitLab main (32)
 
 - [x] S0.1 — app window, file list
 - [x] SB1 — sidebar
@@ -36,10 +36,7 @@ pass (1049). The full e2e run is still owed: it follows the P6 and FS1 merges.
 - [x] DS2 — View ▸ Hide Drop Stack
 - [x] P3 — PDF preview
 - [x] R1 — open from Dock / Finder (Dock drop, `open -a`, Open With, privacy prompt: check by hand)
-
-## Merged locally, not pushed (1)
-
-- [~] P2 — code / text / Markdown preview
+- [x] P2 — code / text / Markdown preview
 
 ## Not done (10)
 
