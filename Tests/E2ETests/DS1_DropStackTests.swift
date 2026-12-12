@@ -506,6 +506,87 @@ struct DS1_DropStackTests {
         }
     }
 
+    @Test("Items the app is moving to another disk are not taken for deleted while the rest is still being copied: they follow once the move is done")
+    func aSlowMoveToAnotherDiskIsFollowed() async throws {
+        // across disks a move is, item after item: copy, check, remove the original — and the journal says where everything went only
+        // when the whole transfer is over. So a.bin is gone from its folder for as long as b.bin takes, far longer than the linger.
+        let world = try World(World.tree.merging(["Big/a.bin": .sized(300 * 1024), "Big/b.bin": .sized(8 * 1024 * 1024)]) { $1 })
+        defer { world.delete() }
+        // a disk image of the test's own stands in for a USB drive; the pane shows the folder it is mounted in, so the drive is a folder row
+        let drive = try DriveFixture.attach(megabytes: 24)
+        defer { drive.delete() }
+        // a pause after every 256 KiB written (and no clone): b.bin takes about eight seconds; an item that is gone is let go after 0.3 s
+        try await world.run(["SE_COPY_THROTTLE_MS": "250", "SE_DROPSTACK_LINGER_MS": "300"], startPath: drive.work.path) { app in
+            let items = [world.path("Big/a.bin"), world.path("Big/b.bin")]
+            try await Self.dropOnCard(app, world, items)
+            try await Self.waitForStack(app, items)
+            // ⌘-drop onto the drive: a move, even to another disk (D1's rule) — the files are dragged from a pane, not from the stack
+            let job: [String: Any] = ["urls": items, "source": "own", "modifiers": ["cmd"], "phase": "drop", "target": ["entry": drive.mountPoint]]
+            try JSONSerialization.data(withJSONObject: job).write(to: world.userData.appendingPathComponent("e2e-drop.json"))
+            #expect(try await app.command("dragdrop.e2e-drop"))
+            #expect(try await app.state().feature("dragdrop")["e2e"]["performed"].bool == true)
+            try await app.waitUntil(timeout: 15, "a.bin is on the drive and gone from its folder") { _ in
+                FileManager.default.fileExists(atPath: drive.path("a.bin")) && !world.exists("Big/a.bin")
+            }
+            // the stack sees that a.bin is not where it was — while the move that took it is still at work on b.bin
+            try await app.waitUntil(timeout: 6, "a.bin is seen missing while b.bin is still being copied") {
+                $0.feature("dropstack")["items"].array.first?["state"].string == "missing"
+                    && $0.feature("transfers")["transfers"].array.contains { $0["kind"].string == "move" }
+            }
+            // well past the linger: nothing is let go while the move runs
+            try await Task.sleep(for: .milliseconds(1_200))
+            let during = try await app.state()
+            #expect(during.feature("transfers")["transfers"].array.contains { $0["kind"].string == "move" }, "the move is still at work")
+            #expect(during.feature("dropstack")["items"].array.map { $0["path"].string ?? "" } == items, "a.bin is moving, not deleted: it stays in the stack")
+            // the move is done, the journal says where both went: both follow
+            try await Self.waitForStack(app, [drive.path("a.bin"), drive.path("b.bin")], timeout: 40)
+            #expect(!world.exists("Big/b.bin") && FileManager.default.fileExists(atPath: drive.path("b.bin")), "moved, not copied")
+            try await app.waitUntil("the followed items are real") { $0.feature("dropstack")["items"].array.allSatisfy { $0["state"].string == "present" } }
+            let notice = try await Self.stack(app)["notice"]["text"].string ?? ""
+            #expect(!notice.contains("left the Drop Stack"), "nothing was let go: \(notice)")
+        }
+    }
+
+    @Test("From a tag's list (T1) — files that live in three folders — right-click ▸ Add to Drop Stack collects them where they are and Move all to… takes them all; the menu keeps its blocks in order")
+    func collectsFromATagsList() async throws {
+        let world = try World()
+        defer { world.delete() }
+        let tagged = ["A/one.txt", "A/sub/deep.txt", "B/three.txt"]
+        for file in tagged { try Tagging.set(["Red"], on: world.path(file)) }
+        // Spotlight does not index /private/tmp: the tag index is T1's stand-in, a walk below this folder
+        try await world.run(["SE_SPOTLIGHT_ROOT": world.fx.path]) { app in
+            try await app.waitForElement("the Red tag in the sidebar, under the card") { $0.identifier == "sidebar.tag:Red" }
+            try await app.click(identifier: "sidebar.tag:Red")
+            try await app.waitUntil("the list of Red") { Set($0.pane.visibleNames) == ["one.txt", "deep.txt", "three.txt"] }
+            _ = try await app.key("cmd+a")
+            try await app.waitUntil("all three selected") { $0.pane.selectedNames.count == 3 }
+
+            // right-clicking one of the selected keeps them all; Finder's order: … Share ▸ | Add to Drop Stack (our extras) | Tags ▸ last
+            let outline = try await TagsTests.rightClick(app, world.fx, "B/three.txt")
+            let share = try #require(outline.firstIndex { $0.hasPrefix("Share") }, "\(outline)")
+            let add = try #require(outline.firstIndex(of: "Add to Drop Stack"), "\(outline)")
+            let tags = try #require(outline.firstIndex(of: "Tags"), "\(outline)")
+            #expect(share < add && add < tags && outline.last == "Tags", "\(outline)")
+            #expect(outline[share + 1] == "-" && outline[tags - 1] == "-", "each block has its divider: \(outline)")
+
+            #expect(try await app.menu(["Context Menu", "Add to Drop Stack"]).performed)
+            try await app.waitUntil("the three are in the stack, each at its own place") {
+                Set($0.feature("dropstack")["items"].array.map { $0["path"].string ?? "" }) == Set(tagged.map { world.path($0) })
+            }
+            #expect(try await Self.stack(app)["folders"].int == 3, "from three folders")
+            #expect(tagged.allSatisfy { world.exists($0) }, "collecting moves nothing")
+
+            try world.answerPicker(with: world.path("Dest"))
+            try await Self.pressButton(app, "dropstack.move-all")
+            try await Self.waitForStack(app, [])
+            for name in ["one.txt", "deep.txt", "three.txt"] {
+                #expect(world.exists("Dest/\(name)"), "\(name) arrived")
+                #expect(Tagging.names(world.path("Dest/\(name)")) == ["Red"], "\(name) kept its tag")
+            }
+            #expect(tagged.allSatisfy { !world.exists($0) }, "moved out of all three folders")
+        }
+    }
+
     // MARK: persistence
 
     @Test("The stack, its order and “Keep the stack after moving” survive a relaunch")

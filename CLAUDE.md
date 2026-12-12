@@ -890,7 +890,7 @@ and the data a copy keeps (F1 proved it). What was measured on macOS 27 and deci
 then the named tags in use (Spotlight's value list, most files first, ≤ 12), each with a **coloured dot** — `SidebarItem.tint: NSColor?` (new,
 additive: the symbol's colour through SwiftUI's `.listItemTint(.fixed)`, kept by the system when the row is selected). `SidebarItem.isCurrent`
 (new) highlights a row that has no `url` to compare with the pane (the tag whose list the pane shows). Refreshed when the app comes forward and
-2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>`.
+2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>` (Tags is the sidebar's last section: under the Drop Stack card its last rows are scrolled out of a default-sized window — a test that clicks one calls `TagsTests.showEveryTag(app)` first, see "Drop Stack").
 
 **"Files tagged X" — a pane state, not a view.** `PaneState.taggedFiles: String?` (Core) is the tag the pane lists instead of its folder.
 It is one of two **overlays** a pane can have (the other is S1's `search`): at most one is open — `setTaggedFiles(name)` ends a search and
@@ -1896,7 +1896,10 @@ truncates every `Text` to one line unless it has an explicit `lineLimit` — set
   announced entry as `journal.last` (op `.move`, not a replay — the handlers are told no op). Outside the app: each source folder (≤ 24, a `DirectoryWatcher` of the store's own — the
   panes' `watchedFolders` count is untouched), app activation and volume mount / unmount trigger a debounced re-check (`lstat` off the main thread). **An item that is
   gone** (ENOENT on a mounted volume) is dimmed with "Missing — removing" for 1.8 s (`SE_DROPSTACK_LINGER_MS`, e2e only), re-checked, then dropped with a line that
-  says so — an editor that replaces a file in place does not lose it; **an item on a volume that is not connected** (`/Volumes/<name>` is no mount point —
+  says so — an editor that replaces a file in place does not lose it; **nothing is let go while the app itself is moving files** (a TR1 transfer of
+  kind `.move` is running, or an undo — `DropStackStore.aMoveIsAtWork`): across disks a move is copy → check → remove, item after item, and its
+  journal entry comes only when the whole transfer is over, so the first items are gone from their old place for as long as the rest takes — they
+  are moving, not deleted, and follow the moment the journal says where to (e2e `aSlowMoveToAnotherDiskIsFollowed`, on a `DriveFixture`); **an item on a volume that is not connected** (`/Volumes/<name>` is no mount point —
   missing, or a folder left behind on `/Volumes`' own device: `DropStackCheck.isMountPoint`) only looks gone: it stays,
   dimmed, "Disk not connected", and is left out of a transfer; an item the app may not look at (EACCES…) is kept.
 - **Test state** `features.dropstack` (a running transfer of the stack is also in `features.transfers`): `items[{path name source state(present|missing|offline) vanishing reason isFolder}]`, `count folders summary bytes keep
@@ -1909,6 +1912,9 @@ truncates every `Text` to one line unless it has an explicit `lineLimit` — set
   test never ends** (the window server owns the pointer): the drag-out tests do a real mouse drag from `dropstack.fan` (asserting what the session carries in
   `features.dragdrop.log`) and then hand the destination the drop through the seam. **`app.press` (AXPress) does not reach SwiftUI buttons inside the sidebar list under
   e2e — use `click`.** An e2e run rewrites every story's screenshots flat while the screen is locked: `git checkout -- docs/screenshots` the ones that are not yours.
+  **The card makes the sidebar longer than a default-sized window** (card, Favorites, Locations, Tags): the list scrolls, as Finder's does, and a row that is
+  scrolled out of view is not drawn — so it is not there for `click` / `element` either. A test that needs a row far down the sidebar (T1's last tags) first makes
+  the window taller: `try await app.setWindowHeight(940)` (E2EKit; `TagsTests.showEveryTag`). Never count on a sidebar row being on screen without it.
 - **Not done here (hand checks)**: the real `NSOpenPanel`, a real drag from the fan into Finder / the Dock / Mail, VoiceOver activation of the card's buttons
   (AXPress). The screenshots `docs/screenshots/DS1-*.png` are compositor captures (review, unlocked screen).
 

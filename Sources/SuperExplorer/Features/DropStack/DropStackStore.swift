@@ -449,9 +449,24 @@ final class DropStackStore {
         }
     }
 
+    /// A move the app is making says where its items went only once ALL of it is done (the journal entry is recorded when the transfer
+    /// ends). Across disks every item is copied and its original removed, one after the other — so the first items are gone from their
+    /// old place for as long as the rest takes, which is far longer than the linger. They are not deleted, they are moving, and
+    /// `followJournalMoves` is about to say where to: nothing is let go while a move (TR1), or an undo (which moves too), is at work.
+    private var aMoveIsAtWork: Bool {
+        TransferCenter.shared.transfers.contains { $0.kind == .move } || FileUndo.shared.isBusy
+    }
+
+    /// Not now (`aMoveIsAtWork`): look again in a moment — by then the move has said where the items are (they follow, and are no longer
+    /// missing), or they really are gone.
+    private func holdVanishing() {
+        if vanishTask == nil, stack.paths.contains(where: { isVanishing($0) }) { scheduleVanish() }
+    }
+
     /// The linger is over: look once more, and let go of what is still gone.
     private func finishVanishing() async {
         vanishTask = nil
+        guard !aMoveIsAtWork else { return holdVanishing() }
         let now = Date()
         let due = stack.paths.filter { path in
             guard isVanishing(path), let since = missingSince[DropStack.key(path)] else { return false }
@@ -463,6 +478,8 @@ final class DropStackStore {
         }
         let fresh = await Task.detached(priority: .utility) { Self.probe(due) }.value
         apply(fresh)
+        // a move that began while this looked may be what took them
+        guard !aMoveIsAtWork else { return holdVanishing() }
         let gone = due.filter { fresh[$0]?.status == .missing }
         var next = stack
         let before = next.count
