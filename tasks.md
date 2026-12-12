@@ -1,8 +1,7 @@
 # Super Explorer — tasks
 
-Status as of Sunday 13 December 2026, 00:49. DS2, P3 and R1 are on GitLab main. Build and unit tests passed (1005). No full e2e run
-was clean: timing and midnight failures; three tests (Get Info comments, undo history, undo screenshot)
-still to be confirmed on a quiet Mac.
+Status as of Sunday 13 December 2026, 00:53. GitLab main `946dc61`; local main has P2 merged on top (not pushed). Build and unit tests
+pass (1049). The full e2e run is still owed: it follows the P6 and FS1 merges.
 
 ## Done: on GitLab main (31)
 
@@ -38,15 +37,18 @@ still to be confirmed on a quiet Mac.
 - [x] P3 — PDF preview
 - [x] R1 — open from Dock / Finder (Dock drop, `open -a`, Open With, privacy prompt: check by hand)
 
-## Not done (11)
+## Merged locally, not pushed (1)
+
+- [~] P2 — code / text / Markdown preview
+
+## Not done (10)
 
 ### Reviewed, waiting for merge
 
-- [ ] P6 — video / audio preview (`15c526b`)
+- [ ] P6 — video / audio preview
 
 ### In review
 
-- [ ] P2 — code / text / Markdown preview
 - [ ] FS1 — folder sizes
 
 ### Unfinished (WIP commit)
