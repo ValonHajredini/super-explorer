@@ -1566,6 +1566,11 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
 - **Live**: the parent folder is watched (`directories.watcher`), `FileJournal.didRecord` is folded in (`GetInfoFollow.apply`: a rename or move of the item or an ancestor re-targets the
   window — the SAME window, new title; the trash closes it), and an item changed behind the app's back is found again by a **file-ID bookmark** (`GetInfoLocator`: resolved path first
   would answer a stranger that took the name, so the file ID is compared; a path in a `.Trash` / `.Trashes` or nothing = gone → the window closes).
+  **A window never follows its item onto another volume (FLK):** the model keeps the `GetInfoVolume` (`st_dev` + the volume's UUID) the item was on when it was first read, `GetInfoLocator.locate(_:bookmark:volume:)`
+  answers `.gone` for anything found on another one, and a reload that finds something at the path on another volume treats the item as missing. It has to: with its volume ejected, a bookmark resolves to the
+  same place on a volume that **looks like it** (measured on macOS 27 with two disk images made the same way — same volume name, same file IDs, different UUIDs: the bookmark of `A/report.txt` answers
+  `B/report.txt`, flagged stale), so the windows of an ejected drive stayed open, re-targeted at the twin. An item is never on two volumes (a move across disks is a copy), so only this app's own move
+  (`journalDidRecord` → `.movedTo`) takes the window to another volume — it forgets bookmark and volume and reads both anew. Favorites' and Groups' bookmarks do not check the volume yet.
 - **Edits**: *Name* goes through the app's `fileOperations.rename` + `journal.record(.rename)` (journaled, undoable once U1 is in, every pane follows) with Finder's rules replicated from F1
   (`FileNaming.problem` — empty puts the old name back, `hidingName` "Use Dot", `extensionChange` "Keep .txt" default, taken name — through `FileOpAlerts`); *Hide extension* is the file's own
   `hasHiddenExtension`; *Comments* are Finder's own comment, the `com.apple.metadata:kMDItemFinderComment` extended attribute (a binary plist holding one string; empty removes it), saved when

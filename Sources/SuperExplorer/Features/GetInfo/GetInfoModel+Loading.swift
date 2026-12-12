@@ -10,6 +10,8 @@ extension GetInfoModel {
         var facts: GetInfoFacts?
         var comment: String
         var bookmark: Data?
+        /// The volume the item is on right now (read every time: it is what tells a look-alike on another volume from ours).
+        var volume: GetInfoVolume?
     }
 
     nonisolated struct AppsLoaded: Sendable {
@@ -74,7 +76,9 @@ extension GetInfoModel {
 
     @concurrent static func load(_ url: URL, wantsBookmark: Bool) async -> Loaded {
         guard let facts = GetInfoReader.read(url) else { return Loaded(facts: nil, comment: "", bookmark: nil) }
-        return Loaded(facts: facts, comment: GetInfoComment.read(url), bookmark: wantsBookmark ? GetInfoLocator.bookmark(for: url) : nil)
+        return Loaded(
+            facts: facts, comment: GetInfoComment.read(url), bookmark: wantsBookmark ? GetInfoLocator.bookmark(for: url) : nil,
+            volume: GetInfoVolume.of(url))
     }
 
     private func apply(_ loaded: Loaded, for url: URL, initial: Bool) {
@@ -83,9 +87,16 @@ extension GetInfoModel {
             itemIsMissing(url)
             return
         }
+        // something is at the path, but on another volume than the window was opened on (the drive went and another one is
+        // mounted in its place): that is not our item
+        if let home = volume, let now = loaded.volume, now != home {
+            itemIsMissing(url)
+            return
+        }
         let first = !hasLoaded
         hasLoaded = true
         if let bookmark = loaded.bookmark { self.bookmark = bookmark }
+        if volume == nil { volume = loaded.volume }
         let changedContents = first || facts.modified != loadedModified
         loadedModified = facts.modified
         let kindChanged = self.facts?.contentType != facts.contentType || first
@@ -106,8 +117,9 @@ extension GetInfoModel {
     private func itemIsMissing(_ url: URL) {
         let token = generation
         let bookmark = self.bookmark
+        let volume = self.volume
         Task { [weak self] in
-            let result = await Self.locate(url, bookmark: bookmark)
+            let result = await Self.locate(url, bookmark: bookmark, volume: volume)
             guard let self, self.generation == token, self.targets == [url] else { return }
             switch result {
             case .found(let found) where found.fileNormalized != url: self.retarget(to: found)
@@ -117,8 +129,8 @@ extension GetInfoModel {
         }
     }
 
-    @concurrent static func locate(_ url: URL, bookmark: Data?) async -> GetInfoLocator.Result {
-        GetInfoLocator.locate(url, bookmark: bookmark)
+    @concurrent static func locate(_ url: URL, bookmark: Data?, volume: GetInfoVolume?) async -> GetInfoLocator.Result {
+        GetInfoLocator.locate(url, bookmark: bookmark, volume: volume)
     }
 
     func markGone() {
@@ -416,7 +428,11 @@ extension GetInfoModel {
         if targets.count == 1 {
             switch GetInfoFollow.apply(op: entry.op, items: entry.items, to: targets[0]) {
             case .unchanged: break
-            case .movedTo(let new): retarget(to: new)
+            case .movedTo(let new):
+                // this app moved it, perhaps to another disk (a copy: a new file): the place it is in now is read anew
+                bookmark = nil
+                volume = nil
+                retarget(to: new)
             case .gone: markGone()
             }
             return

@@ -642,6 +642,43 @@ struct I1_GetInfoTests {
         }
     }
 
+    /// Two drives that look the same — same volume name, same files made in the same order, so the same file IDs: what a second
+    /// copy of a backup stick is, and what a killed test's leftover image was to the next run. A file-ID bookmark of an item on the
+    /// ejected one resolves to its twin (measured), so the window used to stay open, re-targeted at the other drive's file.
+    @Test("A drive ejected while a look-alike drive is mounted: its Get Info windows close — none follows its item onto the other volume")
+    func aWindowNeverFollowsItsItemOntoALookAlikeVolume() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        let drive = try DriveFixture.attach(volumeName: "SEI1Twin")
+        defer { drive.delete() }
+        let twin = try DriveFixture.attach(volumeName: "SEI1Twin")
+        defer { twin.delete() }
+        try Self.fill(drive)
+        try Self.fill(twin)
+
+        try await Self.launch(env, startPath: drive.mountPoint) { app in
+            let file = drive.path("report.txt"), folder = drive.path("Folder")
+            try await app.waitUntil("the drive is listed") { $0.pane.visibleNames.contains("report.txt") }
+            try await Self.select(app, paths: [file, folder])
+            try await app.key("cmd+i")
+            try await Self.waitCount(app, 2)
+            try await Self.waitWindow(app, file)
+            try await Self.waitWindow(app, folder)
+
+            #expect(drive.eject(), "the drive ejects")
+            #expect(Self.exists(twin.path("report.txt")) && Self.exists(twin.path("Folder")), "the look-alike is still there, with the same items")
+            do {
+                try await Self.waitCount(app, 0, "windows once the drive is gone")
+            } catch {
+                let targets = try await Self.windows(app).map { $0["targets"].strings }
+                Issue.record("the windows did not close; they show \(targets) — the twin drive is \(twin.mountPoint)")
+                throw error
+            }
+            let journal = try await app.state().feature("fileops")["journal"].array
+            #expect(journal.isEmpty, "nothing was moved or renamed: \(journal)")
+        }
+    }
+
     // MARK: comments
 
     @Test("Comments are Finder's comments: typed into the window they are saved in the file's own metadata, and read back")
