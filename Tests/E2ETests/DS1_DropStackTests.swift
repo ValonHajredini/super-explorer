@@ -225,6 +225,30 @@ struct DS1_DropStackTests {
         }
     }
 
+    @Test("The preview pane's More… ▸ Add to Drop Stack collects the selection; what the stack already holds is not offered again")
+    func previewPaneAdds() async throws {
+        let world = try World()
+        defer { world.delete() }
+        try await world.run(startPath: world.path("A")) { app in
+            // a popup is modal: an e2e app keeps the button's menu for the driver (`["Context Menu", …]`) instead of showing it
+            func more() async throws -> [String] {
+                let before = try await app.state().feature("contextmenu")["popups"].int ?? 0
+                try await app.click(label: "More…", role: "AXButton")
+                try await app.waitUntil("the More… menu was built") { ($0.feature("contextmenu")["popups"].int ?? 0) > before }
+                return try await app.state().feature("contextmenu")["last"].array.map { $0["title"].string ?? "-" }
+            }
+            try await Self.select(app, world, ["A/one.txt", "A/two.txt"])
+            try await app.waitUntil("the pane shows both") { $0.feature("preview")["title"].string == "2 items" }
+            #expect(try await more().first == "Add to Drop Stack", "the first line of More…, before Copy Path")
+            #expect(try await app.menu(["Context Menu", "Add to Drop Stack"]).performed)
+            try await Self.waitForStack(app, [world.path("A/one.txt"), world.path("A/two.txt")])
+            #expect(world.exists("A/one.txt") && world.exists("A/two.txt"), "collecting moves nothing")
+            // both are in the stack now: the pane stops offering the line (it follows the stack, no new selection needed)
+            try await app.waitUntil("the line is gone") { !$0.feature("preview")["actions"].strings.contains("dropstack.preview.add") }
+            #expect(try await more().contains("Add to Drop Stack") == false)
+        }
+    }
+
     // MARK: remove and clear
 
     @Test("✕ removes one item, Clear empties the stack; neither touches a file; both are saved")

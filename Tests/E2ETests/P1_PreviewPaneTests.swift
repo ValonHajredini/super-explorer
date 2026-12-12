@@ -48,8 +48,11 @@ struct P1_PreviewPaneTests {
 
     static func entry(_ fx: Fixture, _ name: String) -> String { "entry:\(fx.path(name))" }
 
-    /// What the pane offers for a selection, in order: the header icon, the buttons (Open · Open With), then More… (Copy Path · Show in Finder).
-    static let selectionActions = ["preview.open", "preview.fullsize", "preview.open-with", "preview.more.copy-path", "preview.more.reveal"]
+    /// What the pane offers for a selection, in order: the header icon, the buttons (Open · Open With), then More… (Add to Drop Stack — DS1's
+    /// line — · Copy Path · Show in Finder).
+    static let selectionActions = [
+        "preview.open", "preview.fullsize", "preview.open-with", "dropstack.preview.add", "preview.more.copy-path", "preview.more.reveal",
+    ]
 
     // MARK: reading the pane
 
@@ -574,8 +577,9 @@ struct P1_PreviewPaneTests {
             try await app.waitUntil("opened with the default app") { $0.feature("openwith")["opened"].array.count == 1 }
             #expect(try await app.state().feature("openwith")["opened"].array[0]["paths"].strings == [fx.path("notes.txt")])
 
-            // More…: Copy Path (Edit ▸ Copy as Pathname — the app's pasteboard, never the developer's clipboard) · Show in Finder
-            #expect(try await popUp("More…") == ["Copy Path", "Show in Finder"])
+            // More…: Add to Drop Stack (DS1) · Copy Path (Edit ▸ Copy as Pathname — the app's pasteboard, never the developer's clipboard) ·
+            // Show in Finder
+            #expect(try await popUp("More…") == ["Add to Drop Stack", "Copy Path", "Show in Finder"])
             #expect(try await app.menu(["Context Menu", "Copy Path"]).performed)
             try await app.waitUntil("the path is on the clipboard") { _ in pasteboard().string(forType: .string) == fx.path("notes.txt") }
             _ = try await popUp("More…")

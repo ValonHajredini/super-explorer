@@ -1598,7 +1598,7 @@ It follows the **active pane's selection**: one item → the best `previewRender
 stacked icons + the files' total size; nothing → the pane's own folder (like Hap). The info card is the large `NSWorkspace` icon, the name, "Kind · size"
 (folders: "Folder · N items", live while the card is up), the rows (`previewInfoRows`: Created, Modified, Where — a link that shows the folder in the
 active pane with the item selected — a "Size  --" row for a folder, the seam for FS1 — and Tags as coloured dots + names when the item has Finder
-tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack once DS1 exists · Copy Path ·
+tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack — DS1's line, `dropstack.preview.add` — · Copy Path ·
 Show in Finder: three buttons is what a 300-point pane holds), and the icon in the top-right corner is **Open Full Size**.
 
 - **One width.** `PreviewWidth` (Core): 300 pt, 260 pt in a window narrower than 1100 or with four panes, dragged between 240 and 640 by the pane's edge
@@ -1737,7 +1737,8 @@ truncates every `Text` to one line unless it has an explicit `lineLimit` — set
 
 - **Collecting never touches a file** — references only. Ways in: a drop on the card (`DropStackDrop`, a SwiftUI `DropDelegate`; reads the drag pasteboard through
   `FileDrop`, so a Hap drag and Finder's both work; answers a `copy` cursor, never a move, so the source never believes its files left), right-click ▸ Add to Drop
-  Stack (context group `extras` 40, order 40), File ▸ Add to Drop Stack, and **the seams P1 uses: the command `dropstack.add` (the active pane's selection) and
+  Stack (context group `extras` 40, order 40), File ▸ Add to Drop Stack, the preview pane's More… ▸ Add to Drop Stack (`previewActions` `dropstack.preview.add`,
+  order 30 `.more` — first of More…'s lines, offered like the right-click line), and **the seams other code uses: the command `dropstack.add` (the active pane's selection) and
   `DropStackStore.shared.add(_ urls: [URL])`**. The File menu group 42 also has Move / Copy Drop Stack to…, Clear Drop Stack and "Keep Drop Stack After Moving"
   (checked), hidden while the stack is empty. No key chords.
 - **State**: `DropStackStore.shared` (`@Observable`, one for the whole app; settings namespace `dropstack` → `<userData>/settings/dropstack.json`,

@@ -3,7 +3,7 @@ import SuperExplorerCore
 import SwiftUI
 
 /// **Drop Stack (DS1; Hap's E8).** A card at the top of the sidebar that collects files from many folders — drag them in (from a Hap pane or
-/// from Finder), right-click ▸ Add to Drop Stack, File ▸ Add to Drop Stack — and then moves them together: drag the whole stack out, or
+/// from Finder), right-click ▸ Add to Drop Stack, File ▸ Add to Drop Stack, the preview pane's More… ▸ Add to Drop Stack — and then moves them together: drag the whole stack out, or
 /// "Move all to…" / "Copy all to…" into a folder you pick. Collecting never touches a file.
 ///
 /// Seams other features use: the command `dropstack.add` (adds the focused pane's selection — P1's preview pane button runs it) and
@@ -28,6 +28,13 @@ final class DropStackFeature: Feature {
         app.contextMenuItems.add(
             ContextMenuContribution(
                 id: "dropstack.add", order: 40, group: 40, title: { _ in String(localized: "Add to Drop Stack") },
+                when: { DropStackActions.canAdd($0) }, run: { DropStackActions.addSelection($0) }))
+
+        // the preview pane (P1): More… ▸ Add to Drop Stack — first of its lines, before Copy Path, and offered like the right-click line
+        // (not for what the stack already holds; the pane re-reads it as the stack changes)
+        app.previewActions.add(
+            PreviewActionContribution(
+                id: "dropstack.preview.add", order: 30, placement: .more, title: String(localized: "Add to Drop Stack"),
                 when: { DropStackActions.canAdd($0) }, run: { DropStackActions.addSelection($0) }))
 
         // the rest of the File menu's Drop Stack group is there only while the stack holds something
