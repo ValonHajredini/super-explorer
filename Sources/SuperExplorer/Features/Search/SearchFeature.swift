@@ -93,7 +93,7 @@ final class SearchFeature: Feature {
         let paneID = ctx.model.activePane.id
         guard let session = ctx.search.session(for: paneID), session.scope != .mac, !session.isStale else { return [] }
         let active = session.folderFilter
-        return SearchOrdering.topFolders(session.hits).map { group in
+        return session.folderGroups.map { group in
             let isActive = group.name == active
             // the folder in use is the sidebar's current row; its ✕ (or Esc, or another folder) lists all the hits again
             var item = SidebarItem(
@@ -167,6 +167,15 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
             entry.identifier = NSUserInterfaceItemIdentifier("search.scope.\(scope.rawValue)")
             scopeMenu.addItem(entry)
         }
+        // S2: what the search matches — names, or names and the text inside files (a choice before anything is typed, too)
+        scopeMenu.addItem(.separator())
+        for (index, match) in SearchMatch.allCases.enumerated() {
+            let entry = NSMenuItem(title: Self.matchMenuTitle(match), action: #selector(pickMatch(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.tag = Self.matchTag + index
+            entry.identifier = NSUserInterfaceItemIdentifier("search.match.\(match.rawValue)")
+            scopeMenu.addItem(entry)
+        }
         // the developer default (skip generated folders) is a visible choice before anything is typed, not only in the scope bar
         scopeMenu.addItem(.separator())
         let skip = NSMenuItem(title: String(localized: "Skip node_modules, .git, build"), action: #selector(toggleSkip(_:)), keyEquivalent: "")
@@ -178,12 +187,28 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
 
     /// The magnifier menu's "Skip node_modules, .git, build" item (the scope items are tagged with their index).
     private static let skipTag = 1000
+    /// S2's "Search Names Only" / "Search Names and Contents" items: `matchTag` + the match's index.
+    private static let matchTag = 2000
+
+    private static func matchMenuTitle(_ match: SearchMatch) -> String {
+        match == .name ? String(localized: "Search Names Only") : String(localized: "Search Names and Contents")
+    }
+
+    private func matchIndex(of tag: Int) -> SearchMatch? {
+        let index = tag - Self.matchTag
+        return SearchMatch.allCases.indices.contains(index) ? SearchMatch.allCases[index] : nil
+    }
 
     /// Ticks the scope the search has (and names the folder) and the skip switch. The template is set again when it changed: the
     /// field draws its menu from a copy.
-    private func syncMenu(scope: SearchScope, rootName: String?) {
+    private func syncMenu(scope: SearchScope, rootName: String?, match: SearchMatch) {
         var changed = false
         for entry in scopeMenu.items where !entry.isSeparatorItem {
+            if let entryMatch = matchIndex(of: entry.tag) {
+                let state: NSControl.StateValue = entryMatch == match ? .on : .off
+                if entry.state != state { entry.state = state; changed = true }
+                continue
+            }
             if entry.tag == Self.skipTag {
                 let state: NSControl.StateValue = context.search.skipHeavyFolders ? .on : .off
                 if entry.state != state { entry.state = state; changed = true }
@@ -248,7 +273,7 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
             field.stringValue = wanted
         }
         // the scope menu ticks the scope the search has, and names the folder
-        syncMenu(scope: scope, rootName: rootName)
+        syncMenu(scope: scope, rootName: rootName, match: pane.search?.match ?? store.defaultMatch)
     }
 
     // MARK: field → model
@@ -291,12 +316,20 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
         context.search.chooseScope(SearchScope.allCases[sender.tag], in: context.model.activePane.id)
     }
 
+    @objc private func pickMatch(_ sender: NSMenuItem) {
+        guard let match = matchIndex(of: sender.tag) else { return }
+        context.search.setMatch(match, in: context.model.activePane.id)
+    }
+
     @objc private func toggleSkip(_ sender: NSMenuItem) { context.search.skipHeavyFolders.toggle() }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         let current = context.search.scope(for: context.model.activePane.id)
+        let match = context.search.match(for: context.model.activePane.id)
         for entry in menu.items where !entry.isSeparatorItem {
-            if entry.tag == Self.skipTag {
+            if let entryMatch = matchIndex(of: entry.tag) {
+                entry.state = entryMatch == match ? .on : .off
+            } else if entry.tag == Self.skipTag {
                 entry.state = context.search.skipHeavyFolders ? .on : .off
             } else if SearchScope.allCases.indices.contains(entry.tag) {
                 entry.state = SearchScope.allCases[entry.tag] == current ? .on : .off
@@ -429,7 +462,7 @@ enum SearchProbe {
             state["foldersScanned"] = session.summary?.foldersScanned ?? 0
             state["header"] = SearchLabels.header(
                 total: session.summary?.total ?? session.hits.count, truncated: session.summary?.truncated ?? false, rootName: session.rootName,
-                scope: session.scope)
+                scope: session.scope, filters: session.spec.filters)
             state["folderFilter"] = session.folderFilter ?? NSNull()
             state["sort"] = session.sort.map { "\($0.column.rawValue) \($0.ascending ? "asc" : "desc")" } ?? "relevance"
         }

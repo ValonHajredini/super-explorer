@@ -22,6 +22,10 @@ final class SearchStore {
     private(set) var sessions: [PaneID: SearchSession] = [:]
     /// The scope the next search starts with, and what the field's menu ticks while nothing is typed.
     var defaultScope: SearchScope = .subfolders
+    /// S2: what the next search matches (names, or names and the text inside files) and the filters it starts with — like the scope,
+    /// kept per window in memory (`Features/SearchContents`).
+    var defaultMatch: SearchMatch = .name
+    var defaultFilters: [SearchFilter] = []
     /// "Skip node_modules, .git, build" (on by default).
     var skipHeavyFolders = true
     /// Bumped by a file operation: results that may have changed search again.
@@ -61,7 +65,9 @@ final class SearchStore {
     /// The text of the search field changed (every keystroke, and the clear button): open, change or end the pane's search.
     func setQuery(_ text: String, in paneID: PaneID) {
         let current = context.model.pane(paneID)?.search
-        context.model.setSearch(paneID, SearchSpec(text: text, scope: current?.scope ?? defaultScope))
+        var spec = current ?? SearchSpec(text: text, scope: defaultScope, match: defaultMatch, filters: defaultFilters)
+        spec.text = text
+        context.model.setSearch(paneID, spec)
     }
 
     func setScope(_ scope: SearchScope, in paneID: PaneID) {
@@ -89,7 +95,7 @@ final class SearchStore {
             guard let spec = pane.search else { continue }
             let key = SearchRunKey(
                 query: spec.trimmedText, scope: spec.scope, root: pane.path, includeHidden: pane.showHidden,
-                skipHeavyFolders: skipHeavyFolders, generation: generation)
+                skipHeavyFolders: skipHeavyFolders, generation: generation, match: spec.match, filters: spec.filters)
             if let session = sessions[pane.id] {
                 session.spec = spec
                 // the folder itself was renamed or moved (a pane follows it, U1): the search goes on there
@@ -155,7 +161,7 @@ final class SearchStore {
         let delay: Duration = typed ? Self.debounce : .milliseconds(30)
         let request = SearchRequest(
             root: key.root, query: key.query, scope: key.scope, skipNames: key.skipHeavyFolders ? SearchEngine.defaultSkipNames : [],
-            includeHidden: key.includeHidden)
+            includeHidden: key.includeHidden, contents: key.match == .nameAndContents ? ContentSearchOptions() : nil, filters: key.filters)
         let home = AppServices.shared.environment.home
         session.task = Task { [weak session] in
             try? await Task.sleep(for: delay)
@@ -163,7 +169,9 @@ final class SearchStore {
             session.started()
             let stream: AsyncStream<SearchEvent>
             if key.scope == .mac {
-                stream = SpotlightSearch.run(query: key.query, includeHidden: request.includeHidden, skipNames: request.skipNames, home: home, maxResults: request.maxResults)
+                stream = SpotlightSearch.run(
+                    query: key.query, includeHidden: request.includeHidden, skipNames: request.skipNames, home: home, maxResults: request.maxResults,
+                    contents: request.contents, filters: request.filters)
             } else {
                 stream = SearchEngine.run(request)
             }

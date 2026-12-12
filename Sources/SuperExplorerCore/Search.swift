@@ -22,10 +22,16 @@ public struct SearchSpec: Sendable, Equatable {
     /// The text as typed (the walk trims it).
     public var text: String
     public var scope: SearchScope
+    /// S2: names only, or also the text inside files.
+    public var match: SearchMatch
+    /// S2: Kind / Date Modified / Size, all of which a result must meet (AND).
+    public var filters: [SearchFilter]
 
-    public init(text: String, scope: SearchScope = .subfolders) {
+    public init(text: String, scope: SearchScope = .subfolders, match: SearchMatch = .name, filters: [SearchFilter] = []) {
         self.text = text
         self.scope = scope
+        self.match = match
+        self.filters = filters
     }
 
     public var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -42,13 +48,18 @@ public struct SearchHit: Sendable, Hashable, Identifiable {
     /// The folder that holds the entry, relative to the search root, `/`-separated; `""` = the root itself. For a Spotlight
     /// search (no root) it is the entry's absolute folder path.
     public let relativeFolder: String
-    /// A line after the folder in the results ("contains “auth” ×4" — S2); `nil` for a name match.
+    /// S2: the line of text around the first match inside the file ("…ship Quick Look next week…"); `nil` for a name match.
     public var note: String?
+    /// S2: how many times the text occurs in the file, and the line of the first (both `nil` for a name match).
+    public var matchCount: Int?
+    public var matchLine: Int?
 
-    public init(entry: FileEntry, relativeFolder: String, note: String? = nil) {
+    public init(entry: FileEntry, relativeFolder: String, note: String? = nil, matchCount: Int? = nil, matchLine: Int? = nil) {
         self.entry = entry
         self.relativeFolder = relativeFolder
         self.note = note
+        self.matchCount = matchCount
+        self.matchLine = matchLine
     }
 
     /// How many folders below the root the entry sits (0 = directly in it).
@@ -64,13 +75,21 @@ public struct SearchSummary: Sendable, Equatable {
     public var elapsed: TimeInterval = 0
     /// The search was stopped before it ran out of folders; the numbers are partial.
     public var cancelled = false
+    /// S2: files not read for their text because they were over the size limit, and whether the reading budget ran out.
+    public var contentTooLarge = 0
+    public var contentLimited = false
 
-    public init(total: Int = 0, foldersScanned: Int = 0, truncated: Bool = false, elapsed: TimeInterval = 0, cancelled: Bool = false) {
+    public init(
+        total: Int = 0, foldersScanned: Int = 0, truncated: Bool = false, elapsed: TimeInterval = 0, cancelled: Bool = false,
+        contentTooLarge: Int = 0, contentLimited: Bool = false
+    ) {
         self.total = total
         self.foldersScanned = foldersScanned
         self.truncated = truncated
         self.elapsed = elapsed
         self.cancelled = cancelled
+        self.contentTooLarge = contentTooLarge
+        self.contentLimited = contentLimited
     }
 }
 
@@ -91,8 +110,12 @@ public struct SearchRequest: Sendable {
     /// Walk and list hidden entries too (the pane shows hidden files, or the query itself starts with a dot).
     public var includeHidden: Bool
     public var maxResults: Int
-    /// S2's seam: a further per-entry test (kind, date, size) after the name matched.
+    /// S2's seam: a further per-entry test after the name matched (the filters below are applied as well).
     public var accepts: (@Sendable (FileEntry) -> Bool)?
+    /// S2: look inside text files too (a file whose name does not match is a hit when its text does); `nil` = names only.
+    public var contents: ContentSearchOptions?
+    /// S2: Kind / Date Modified / Size, all of which a hit must meet. Applied before a hit counts against `maxResults`.
+    public var filters: [SearchFilter]
     /// Hits are handed over in batches of at most this many, at most `batchInterval` apart.
     public var batchSize: Int
     public var batchInterval: TimeInterval
@@ -102,6 +125,7 @@ public struct SearchRequest: Sendable {
     public init(
         root: URL, query: String, scope: SearchScope = .subfolders, skipNames: Set<String> = SearchEngine.defaultSkipNames,
         includeHidden: Bool = false, maxResults: Int = SearchEngine.defaultMaxResults, accepts: (@Sendable (FileEntry) -> Bool)? = nil,
+        contents: ContentSearchOptions? = nil, filters: [SearchFilter] = [],
         batchSize: Int = 64, batchInterval: TimeInterval = 0.05, workers: Int = 6
     ) {
         self.root = root
@@ -111,6 +135,8 @@ public struct SearchRequest: Sendable {
         self.includeHidden = includeHidden
         self.maxResults = maxResults
         self.accepts = accepts
+        self.contents = contents
+        self.filters = filters
         self.batchSize = max(1, batchSize)
         self.batchInterval = batchInterval
         self.workers = max(1, workers)
@@ -156,7 +182,9 @@ public enum SearchEngine {
             matcher: matcher, skip: request.skipNames.map { Array($0.utf8) },
             includeHidden: request.includeHidden || request.query.trimmingCharacters(in: .whitespaces).hasPrefix("."),
             descends: request.scope == .subfolders, accepts: request.accepts, maxResults: request.maxResults,
-            batchSize: request.batchSize, batchInterval: request.batchInterval)
+            batchSize: request.batchSize, batchInterval: request.batchInterval,
+            contents: request.contents.flatMap { ContentReader(query: request.query, options: $0) },
+            filters: SearchFilterSet(request.filters))
         let rootPath = request.root.path.count > 1 && request.root.path.hasSuffix("/") ? String(request.root.path.dropLast()) : request.root.path
 
         var level = [Folder(path: rootPath, relative: "")]
@@ -183,7 +211,10 @@ public enum SearchEngine {
             level = following
         }
         let counts = context.counts()
-        return SearchSummary(total: counts.total, foldersScanned: counts.folders, truncated: counts.truncated, elapsed: elapsed(), cancelled: Task.isCancelled)
+        let unread = context.contents?.skipped ?? (0, false)
+        return SearchSummary(
+            total: counts.total, foldersScanned: counts.folders, truncated: counts.truncated, elapsed: elapsed(), cancelled: Task.isCancelled,
+            contentTooLarge: unread.0, contentLimited: unread.1)
     }
 
     // MARK: one folder
@@ -209,6 +240,9 @@ public enum SearchEngine {
         let maxResults: Int
         let batchSize: Int
         let batchInterval: TimeInterval
+        /// S2: reads files for their text (`nil` = names only) and the filters every hit must pass.
+        let contents: ContentReader?
+        let filters: SearchFilterSet
         private struct Counters {
             var total = 0
             var folders = 0
@@ -218,8 +252,10 @@ public enum SearchEngine {
 
         init(
             matcher: NameMatcher, skip: [[UInt8]], includeHidden: Bool, descends: Bool, accepts: (@Sendable (FileEntry) -> Bool)?,
-            maxResults: Int, batchSize: Int, batchInterval: TimeInterval
+            maxResults: Int, batchSize: Int, batchInterval: TimeInterval, contents: ContentReader? = nil, filters: SearchFilterSet = SearchFilterSet([])
         ) {
+            self.contents = contents
+            self.filters = filters
             self.matcher = matcher
             self.skip = skip
             self.includeHidden = includeHidden
@@ -314,8 +350,11 @@ public enum SearchEngine {
                     let isDirectory = type == UInt8(DT_DIR)
                     if isDirectory || type == UInt8(DT_LNK), context.skip.contains(where: { $0.elementsEqual(name) }) { return Raw.skipped }
                     let matches = context.matcher.matches(utf8: name)
-                    // the name becomes a String for the entries that matter: a match, or a folder that may be walked
-                    return Raw(isDirectory: isDirectory, matches: matches, name: (isDirectory || matches) ? String(decoding: name, as: UTF8.self) : nil)
+                    let reads = context.contents != nil && type == UInt8(DT_REG)  // S2: a regular file may match by its text
+                    // the name becomes a String for the entries that matter: a match, a file to read, or a folder that may be walked
+                    return Raw(
+                        isDirectory: isDirectory, matches: matches, readsContents: reads,
+                        name: (isDirectory || matches || reads) ? String(decoding: name, as: UTF8.self) : nil)
                 }
             }
             guard let name = raw.name else { continue }
@@ -328,14 +367,21 @@ public enum SearchEngine {
                     children.append(Folder(path: path, relative: folder.relative.isEmpty ? name : folder.relative + "/" + name))
                 }
             }
-            guard raw.matches else { continue }
+            // S2: a file whose name did not match is still a hit when the text inside does (and a name match gets its snippet too)
+            // (not once the results are full: the other readers would each still open up to 255 files before they look up again)
+            var found: ContentMatch?
+            if raw.readsContents, let reader = context.contents, !context.isCapped {
+                found = reader.probe(path: path, name: name, filters: context.filters)
+            }
+            guard raw.matches || found != nil else { continue }
 
             if parentURL == nil { parentURL = URL(fileURLWithPath: folder.path, isDirectory: true) }
             guard let entry = DirectoryLister.entry(for: URL(fileURLWithPath: path), listedIn: parentURL), context.includeHidden || !entry.isHidden
             else { continue }
             if let accepts = context.accepts, !accepts(entry) { continue }
+            if !context.filters.isEmpty, !context.filters.accepts(entry) { continue }
             guard context.reserveHit() else { break }
-            batch.add(SearchHit(entry: entry, relativeFolder: folder.relative))
+            batch.add(SearchHit(entry: entry, relativeFolder: folder.relative, note: found?.snippet, matchCount: found?.count, matchLine: found?.line))
         }
         batch.flushIfDue()
         return children
@@ -345,6 +391,8 @@ public enum SearchEngine {
     private struct Raw {
         var isDirectory = false
         var matches = false
+        /// S2: a regular file the walk may read for its text.
+        var readsContents = false
         /// `nil`: nothing to do with this entry (skipped, or no match and no folder).
         var name: String?
 
