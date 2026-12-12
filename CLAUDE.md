@@ -1559,6 +1559,13 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   shell; it deletes itself, and leftovers older than a day are swept at launch. Terminal opens it with `NSWorkspace.open([script], withApplicationAt:)` —
   no Apple Events (no Automation prompt), no shell between the app and Terminal.
   `LauncherCommand` (Core) builds it; its unit test runs it in a real `/bin/zsh` against hostile folder names. Nothing is ever built with `sh -c "… \(path)"`.
+- **A narrow pane (SP1 puts a bar in every pane, down to 240 pt): the bar gives way like an `NSToolbar`** — `LauncherBarFit.plan` (Core, pure,
+  `LauncherBarFitTests`) decides from measured widths, in this order: the origin text is cut (never under 96 pt) and then leaves (it stays the title's
+  tooltip) → the buttons lose their names (icons only; the tooltip and the accessibility label say the app) → the buttons that still have no room, and
+  "Add App…", go into a **» menu** (`launcher.overflow`, "More apps": icon, name, ⌥N) → the "Open here" title leaves last. Nothing ever clips or scrolls.
+  So the row is laid out by frames (`LauncherRowView` → `layoutRow()`), not by a stack view; ⌥1…9 open their app whether its button is in the bar or in
+  the menu. State: `features.launcher.bar.fit` = `{ style (full|icons), width, visible [ids], overflow [ids], addInBar, overflowShown, originShown,
+  titleShown }`. A new piece of the bar must be measured into `LauncherBarFit.Pieces` and placed in `layoutRow()`.
 - **Follows moves**: a rename / move of a folder that holds a set (or an ancestor of one) moves the keys (`LauncherFollow.rebase`), an undo's too: U1's
   `FollowMoves` calls `LauncherStore.followMoves` ("launcher", registered in `FollowMovesFeature`).
 - **P1 seam (the preview pane's "Apps for this folder" card)**: `Launcher.describe(folder:) -> LauncherStore.Description` (`folder`, `source` = the folder the set
@@ -1566,7 +1573,7 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   sheet for the active pane's folder; `LauncherSetupSheet.present(folder:in:)` for another folder). P1 owns the card's text and layout.
 - **Test state** `features.launcher`: `sets` (per folder: `inherit`, `items`), `bar` (`hidden target setFolder isDefault origin items[{id title shortcut isCommand}]`),
   `launches` (every open the e2e seam recorded: `folder` + `app`, or `command` + `script`), `defaults`, `e2eDrag`. Identifiers: `launcher.bar`, `launcher.chip:<itemID>`
-  (label "Open here in <name>"), `launcher.add`, `launcher.origin`; in the sheet `launcher.table`, `launcher.row:<id>`, `launcher.name:<id>`, `launcher.command:<id>`,
+  (label "Open here in <name>"), `launcher.add`, `launcher.overflow`, `launcher.origin`; in the sheet `launcher.table`, `launcher.row:<id>`, `launcher.name:<id>`, `launcher.command:<id>`,
   `launcher.when:<id>`, `launcher.pattern:<id>`, `launcher.source.same|custom`, `launcher.reset`, `launcher.add-app`, `launcher.add-command`, `launcher.remove`,
   `launcher.inherit`, `launcher.sheet.title|origin|problem`, `launcher.cancel`, `launcher.save`.
 - **e2e seams (all inert without `SE_E2E=1`)**: nothing is ever launched — a launch is recorded in `features.launcher.launches` (a command also records the script text);
@@ -1578,8 +1585,10 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   A bare ⌥ chord (⌥1) goes to the menu bar first in `key`, like a real keystroke. Tests use system apps that exist on every Mac (Calculator, TextEdit, Notes).
 - **Gotchas**: an `NSControl` answers VoiceOver and the driver through its CELL — set identifier and label on both (`launcherIdentifier` / `launcherLabel` in
   `LauncherBarView.swift`); the bar pins its row to its own `safeAreaLayoutGuide` (it sits under the glass toolbar and beside the floating sidebar, no manual
-  insets); a Sendable notification closure cannot read a MainActor value — observe `FileJournal.didRecord` and read `journal.entries` inside `MainActor.assumeIsolated`.
-- **Not done here (hand checks)**: the real "Add app" `NSOpenPanel`, a real app launch / a real Terminal running a command, and a mouse-driven row drag in the sheet
+  insets); a label with an `attributedStringValue` takes its line breaking from the string's paragraph style, not from `lineBreakMode` (without one
+  the origin text was cut at a word with no "…"); a pull-down menu is never popped up under `SE_E2E` (a menu's tracking loop blocks the driver) — a
+  test asks the » button for its menu with `contextMenu(x:y:pick:)`; a Sendable notification closure cannot read a MainActor value — observe `FileJournal.didRecord` and read `journal.entries` inside `MainActor.assumeIsolated`.
+- **Not done here (hand checks)**: a real click on » (the popped-up menu), the real "Add app" `NSOpenPanel`, a real app launch / a real Terminal running a command, and a mouse-driven row drag in the sheet
   (the e2e covers the table's drop logic through the seam above).
 
 ### Split panes (SP1: `Features/SplitView`, `Shell/PaneAreaViewController`, Core `SplitLayout.swift`)
@@ -1607,7 +1616,10 @@ a caller says another), a view takes its own `PaneContext`.
   rows whose rows are inner splits. So the dividers are the system's (the resize cursor, AX `AXSplitter` elements, the delegate's
   minimums). **The tab owns the positions, not the split views**: every layout puts each divider back at its share (`place`), a drag writes
   the share back when the mouse goes up (`DividerSplitView.onDragEnded` → `BrowserModel.setSplitSizes` → the session), and in a grid the
-  vertical divider is **one line through both rows** (the inner splits follow each other while one is dragged). Shares are shares of the
+  vertical divider is **one line through both rows** (the inner splits follow each other while one is dragged). A split view draws its
+  divider's line as a layer of its own, placed by ITS layout: when `place` moves a divider from inside a layout pass (every window resize — the
+  split view resizes in proportion first) `DividerSplitView.layout()` lays out once more, or the old line stays behind, straight across a pane
+  (the panes are see-through; `dividers[].lineOffset` in the state is that line's distance from the gap, 0 = right). Shares are shares of the
   **safe area** — the content runs under the floating sidebar, the toolbar and the bottom bars, so "50 %" is half of what the user sees
   (hiding the sidebar re-lays the panes out and the shares stay). **Double-click** a divider = back to 50 / 50 on its axis.
 - **A narrow window — decision: panes keep a 240 × 160 pt minimum and the window's minimum size grows with the layout** (two columns:
@@ -1618,10 +1630,15 @@ a caller says another), a view takes its own `PaneContext`.
   share one frame), set by code, restored — grows to the minimum (once per minimum, never in a live resize or full screen; a hidden tab's
   window is measured again when it comes forward, on `didChangeOcclusionState`). The divider delegate keeps every pane at its minimum.
   The state says `windowMinSize`.
-- **The active pane is marked twice, quietly** — `ActivePaneMarker`: a 2 pt `controlAccentColor` frame inside the pane's visible area
-  (its safe area: below the toolbar, above the bars; a grey `tertiaryLabelColor` while the window is not key; shown only while the tab is
-  split; takes no clicks), and its **header** is tinted with the accent (12 %) with a filled number badge. Colours are system colours:
-  light / dark / accent / Increase Contrast follow. Under `SE_E2E` the frame is drawn as for a key window (an e2e app never is).
+- **The active pane is marked twice, quietly** — `ActivePaneMarker`: a 2 pt frame inside the pane's visible area (its safe area: below the
+  toolbar, above the bars; shown only while the tab is split; takes no clicks) in the **system focus-ring colour**
+  (`keyboardFocusIndicatorColor` — the user's accent at half strength, what AppKit draws around the control that has the keyboard, so it
+  reads as "the keyboard is here", not as a selection), the full `controlAccentColor` under **Increase Contrast**, a grey
+  `tertiaryLabelColor` while the window is not key; and its **header** is tinted with the accent (12 %, 28 % under Increase Contrast) with a
+  filled number badge. All of them are system colours re-read on `NSColor.systemColorsDidChangeNotification` / the workspace's
+  `accessibilityDisplayOptionsDidChangeNotification` / key changes, so light, dark, a non-blue accent and Increase Contrast follow by
+  themselves (`activeMarkColor` in the state: `focus | accent | inactive`). Under `SE_E2E` the frame is drawn as for a key window (an e2e
+  app never is).
 - **The pane header** (`PaneHeaderView`, a `paneTops` contribution, order 0 — above the groups strip and the launcher bar; hidden, no
   height, with one pane): the number (`N.square` SF Symbol), **Back of THIS pane** (`go.back` with this pane's context), "parent › folder",
   "N items · M selected" (it goes first when the pane is narrow) and ✕ (`split.close:N`, `PaneCloseButton`). Accessibility identifiers
@@ -1631,12 +1648,20 @@ a caller says another), a view takes its own `PaneContext`.
   and the strip. The ✕ of a pane never activates it (closing an inactive pane keeps the active one). `BrowserModel.activatePane` is the
   only state change; whoever activates by keyboard also gives the pane the keyboard (`SplitActions.activate`). After the grid is rebuilt
   (a layout change moves views, and AppKit drops the first responder with them) `onRearranged` gives the keyboard back to the active pane.
+- **The active pane and the keyboard never part.** (1) The pane the keyboard goes into becomes the active one: the grid observes
+  `NSWindow.firstResponder` (`SplitGridView.onKeyboardMoved` → `activatePane`) — a Full Keyboard Access Tab walk, VoiceOver, any
+  `makeFirstResponder`. Not while the window is being put on screen (`isVisible` is still false when AppKit picks a first key view of its
+  own — that would undo the restored active pane). (2) **A pane view takes the keyboard in `viewDidAppear` only when it is the active pane's**
+  (`PaneContext.isActivePane`; list, icon, column and gallery views do) — a new view kind must do the same, or a pane that appears steals
+  the keyboard, and with (1) the active pane. (3) A layout change or closing a pane first ends a text field being edited in the grid
+  (`SplitActions.finishEditing`: the rename field commits, as a click elsewhere would) — the rebuild would drop the typed name.
 - **Keys — none is Finder's, none collides with another command here** (verified against the registry): **⌃⌘1 / 2 / 3 / 4** Single / Split
   Right / Split Down / Four Panes (⌘1–4 are the views, ⌥1–9 the launcher; ⌃ + ⌘ is the pair Finder leaves alone), **Tab / ⇧Tab** next /
   previous pane (the dual-pane file managers' key — ForkLift, Commander One, Total Commander; a hidden shortcut, **never a menu key
-  equivalent**: that would take Tab from every text field; it runs only with ≥ 2 panes, no text being edited and the keyboard in a pane
-  — `keyboardIsInPane` — so Tab stays the key-view key in the path field, the sidebar, the toolbar with Full Keyboard Access, and in a
-  single pane), **⌥⌘→ / ⌥⌘←** next / previous (menu lines), **⌥⌘1–4** go to pane N (the number in its header), **⌃⌥⌘ ← → ↑ ↓** move the
+  equivalent**: that would take Tab from every text field; it runs only with ≥ 2 panes, no text being edited, the keyboard in a pane
+  — `keyboardIsInPane` — and **Full Keyboard Access off** (`SplitActions.tabWalksControls` = `NSApp.isFullKeyboardAccessEnabled`: with it on,
+  Tab is the system's key for walking every control, the pane headers' buttons included, and the pane the walk enters becomes active; ⌥⌘←/→
+  and ⌥⌘1–4 stay) — so Tab stays the key-view key in the rename field, the search field, the path field, the sidebar, and in a single pane), **⌥⌘→ / ⌥⌘←** next / previous (menu lines), **⌥⌘1–4** go to pane N (the number in its header), **⌃⌥⌘ ← → ↑ ↓** move the
   divider 2 % (the accessible, keyboard way to resize), **⌃⌥⌘ =** equalize. All of them are lines of **View ▸ Split ▸ …** — the first
   **submenu** of the menu bar: `MenuPlacement.view(group, order:, submenu: "Split")` (`MenuBuilder` puts the submenu where its first command
   would be; groups inside it are separated by dividers; a submenu line is an ordinary command line with a key equivalent). The toolbar
@@ -1647,19 +1672,33 @@ a caller says another), a view takes its own `PaneContext`.
 - **Files between panes** are D1's, unchanged: a pane's list is a `DropSurface` (a drop on its background = its folder, on a folder row = in
   it; move by default, ⌥ copies; a TR1 transfer). Copy in one pane, activate the other, Paste: `ctx.path` is the active pane's folder.
   An e2e drop names the pane (`"pane": "<id>"` in the `dragdrop.e2e-drop` job; `state.features.split.panes[].id`).
-- **The preview pane (P1) is not on main yet.** It must read the ACTIVE pane's selection — `model.activePane` / `ctx.selection` inside an
-  `ObservationLoop` — and nothing in SP1 stands in its way (the window already has exactly one place that follows the active pane).
-  When P1 merges: do not cache a pane id at creation; do check that a click in another pane re-targets it.
+- **The preview pane (P1) is the active pane's**: it reads `model.activePane` inside its `ObservationLoop`, so a click, ⌥⌘1–4 or Tab
+  into another pane re-targets it even when that pane's selection does not change. It is one per window and floats over the panes'
+  trailing edge, so a share is a share of what is left beside it: the grid lays out again whenever its **safe area** changes with no change
+  of its own frame (the preview opening, closing or resized, the sidebar) — a hidden `safeAreaProbe` pinned to the safe-area guide makes
+  Auto Layout lay the grid out then. A split tab needs more room beside the preview than one list column: `PreviewPaneViewController.roomNeeded`
+  adds the panes' minimum width (`SplitMetrics.minimumSize`) beside the sidebar **as the user left it** (`restingSidebarWidth`: AppKit
+  swings the sidebar out to its maximum for a moment while the inspector opens — read then, the pane would step aside at once and the sidebar
+  stay wide), so in a window too narrow for the panes the preview steps aside (the user's ⇧⌘P wish is kept) and comes back with one pane or
+  a wider window. The window's minimum does **not** count the preview (it makes room by stepping aside). Four panes get the compact 260 pt
+  (P1's rule). `SplitViewTests.previewFollowsTheActivePane` proves all of it.
 - **Test state** `features.split` = `{ layout, paneCount, active (1…4), sizes {col,row} (the tab's), gridSizes (the grid's), panes [{ number, id,
-  active, path, frame (window coordinates, top-left) }], dividers [{ axis, share, x, yFromTop }], windowMinSize, activeMarkVisible }`.
+  active, path, frame (window coordinates, top-left) }], dividers [{ axis, share, x, yFromTop, lineOffset }], windowMinSize, activeMarkVisible,
+  activeMarkColor, keyboardPane (1…4 = the pane the first responder is in, 0 = none), fullKeyboardAccess }`. Two e2e-only commands (a launch
+  argument cannot switch Full Keyboard Access on — `-AppleKeyboardUIMode` never reaches `NSApp.isFullKeyboardAccessEnabled`):
+  `split.e2e-full-keyboard-access` toggles what `tabWalksControls` answers, `split.e2e-keyboard-to-next-pane` moves the first responder into
+  the next pane WITHOUT activating it (what a Tab walk does).
   A tab's own panes (path, view mode, selection, history…) are in `state.windows[].tabs[].panes`.
 - **Writing an e2e test with panes**: two panes in one folder show the **same** `entry:<path>` identifiers — pick a row by its frame
   inside the pane's frame (`SplitViewTests.row(_:_:inPane:)`; a list row is wider than its pane, so click 60 pt in from its left edge, not
   its middle), or give each pane its own folder. A new pane is a copy of the active one, so after Split Right both panes show the same
   folder. The toolbar buttons are `AXRadioButton`s labelled "Single Pane" / "Split Right" / "Split Down" / "Four Panes" (the selected one has
   `value == "1"`).
-- **Known limits (hand check)**: the "Open here" launcher bar (LB1) lives in every pane and is wide for a 240 pt pane (its chips clip and
-  the origin text truncates) — a story of LB1's for narrow panes; Quick Look and Get Info act on the active pane as it is when they
+- **Undo in a split window** (U1): a rename / move follows in every pane (`BrowserModel.followMoves`), and what ⌘Z puts back is selected in
+  the pane that shows its folder — the active one when it does, else another pane of the tab (`FileUndo.select(arrivalsOf:)`).
+- **Known limits (hand check)**: the "Open here" launcher bar (LB1) lives in every pane (the artboard has one for the window) — it gives
+  way in a narrow pane, see its section; a real Tab walk with Full Keyboard Access on and the look under Increase Contrast are checked by
+  hand (the e2e goes through the seams above); Quick Look and Get Info act on the active pane as it is when they
   open (`ctx.paneID`), so changing pane with the panel open is a P1 / Q1 question; a click on the toolbar or the sidebar never changes
   the active pane (they are not in a pane).
 
@@ -1791,7 +1830,7 @@ Show in Finder: three buttons is what a 300-point pane holds), and the icon in t
   minimum closes the pane, which is the same as ⇧⌘P. Settings namespace `preview` = `{visible, width}` (a width is saved after the drag has rested; a drag
   that ends by closing the pane saves none). A view with `hidesPreviewPane` (the column view) takes the pane away while it is the ACTIVE pane's view
   (`PreviewPaneRules.isShown`; a `paneOverride` such as search results is a list again) without touching what ⇧⌘P chose.
-  **A window too narrow for the pane** (less than sidebar at its narrowest + 320 pt of list + 240 pt of pane = 740 pt; `PreviewWidth.roomNeeded` /
+  **A window too narrow for the pane** (less than sidebar at its narrowest + 320 pt of list + 240 pt of pane = 740 pt — a split tab: its panes' minimum beside the sidebar as it is, see Split panes; `PreviewWidth.roomNeeded` /
   `windowHasRoom`) makes the pane step aside, as it does for the column view, and come back (at the width it had) once the window has 24 pt to spare.
   Without that AppKit holds the window at the inspector's minimum and a window cannot be made narrow while the pane is open. The seam: an
   `InspectorHosting.windowWillResize(toWidth:from:)` that `BrowserWindowController.windowWillResize` → `MainSplitViewController` forwards to every

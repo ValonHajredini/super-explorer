@@ -17,6 +17,22 @@ extension WindowContext {
 /// What the split commands, the toolbar group, the pane header and the divider keys do. Each goes through the model; the grid follows.
 @MainActor
 enum SplitActions {
+    /// Full Keyboard Access is on: Tab is the key that walks every control, so it is never "next pane". An e2e app does not read
+    /// the developer's own setting (and no launch argument reaches it): a test turns it on with `split.e2e-full-keyboard-access`.
+    static var tabWalksControls: Bool {
+        AppServices.shared.environment.isE2E ? e2eFullKeyboardAccess : NSApp.isFullKeyboardAccessEnabled
+    }
+    static var e2eFullKeyboardAccess = false
+
+    /// A name being typed in a pane (a rename) is kept before the panes are rearranged or one is closed, as a click elsewhere keeps
+    /// it: taking the field's view out of the window would drop what was typed.
+    static func finishEditing(in window: WindowContext) {
+        guard let nswindow = window.window, let editor = nswindow.firstResponder as? NSText, let grid = window.splitGrid,
+            editor.isDescendant(of: grid)
+        else { return }
+        nswindow.makeFirstResponder(nil)
+    }
+
     static func focusActivePane(in window: WindowContext) {
         (window.window?.contentViewController as? MainSplitViewController)?.focusActivePane()
     }
@@ -24,11 +40,13 @@ enum SplitActions {
     /// Show the tab as one / two / four panes. The window grows when it is too small for them; the keyboard stays with the active pane.
     static func setLayout(_ layout: TabLayout, in window: WindowContext) {
         guard window.model.activeTab.layout != layout else { return }
+        finishEditing(in: window)
         window.model.setLayout(layout)  // the grid follows: it makes room for more panes and gives the keyboard back (`SplitGridView.apply`)
     }
 
     static func close(_ id: PaneID, in window: WindowContext) {
         guard window.model.activeTab.panes.count > 1 else { return }
+        finishEditing(in: window)
         window.model.closePane(id)
     }
 

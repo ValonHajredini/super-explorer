@@ -12,7 +12,9 @@ import SwiftUI
 ///   is the modifier pair Finder leaves alone (⌃⌘T / G / A / I are ours already) and the digit says "how many layout".
 /// - Tab / ⇧Tab — next / previous pane, as in every dual-pane file manager (ForkLift, Commander One, Total Commander). Only while
 ///   the tab has several panes and the keyboard is in a pane's file view, so Tab keeps its key-view meaning in a text field, the
-///   sidebar and the toolbar (Full Keyboard Access). A hidden shortcut: the menu line carries ⌥⌘→ / ⌥⌘← for the same thing.
+///   sidebar and the toolbar — and not at all with Full Keyboard Access on (System Settings ▸ Keyboard ▸ Keyboard navigation):
+///   there Tab walks the controls, the panes' own strips included, and the pane the keyboard walks into becomes the active one.
+///   A hidden shortcut: the menu line carries ⌥⌘→ / ⌥⌘← for the same thing.
 /// - ⌥⌘1 / 2 / 3 / 4 — go to pane N (the badge on its header). ⌥ + ⌘ + digit is "jump to number N" next to the launcher's ⌥ + digit.
 /// - ⌃⌥⌘ + arrows — move the divider (2 % of the space a key), ⌃⌥⌘= equalizes. Three modifiers on purpose: nothing else moves a
 ///   divider, and a plain arrow always belongs to the list.
@@ -46,8 +48,11 @@ final class SplitViewFeature: Feature {
             Command(
                 id: "split.previous-pane", order: 411, title: String(localized: "Previous Pane"), keys: KeyChord("cmd+opt+left"),
                 menu: .view(35, order: 12, submenu: submenu), when: several, run: { SplitActions.goNext(in: $0.window, reverse: true) }))
-        // Tab / ⇧Tab: no menu line (a menu key equivalent would take Tab from every text field), and only with the keyboard in a pane
-        let tabbing: @MainActor (CommandContext) -> Bool = { $0.model.activeTab.panes.count > 1 && !$0.isEditingText && $0.keyboardIsInPane }
+        // Tab / ⇧Tab: no menu line (a menu key equivalent would take Tab from every text field), only with the keyboard in a pane, and
+        // never with Full Keyboard Access on — there Tab walks every control of the window, and a pane that took it would be a trap
+        let tabbing: @MainActor (CommandContext) -> Bool = {
+            $0.model.activeTab.panes.count > 1 && !$0.isEditingText && $0.keyboardIsInPane && !SplitActions.tabWalksControls
+        }
         app.commands.add(
             Command(
                 id: "split.key-next", order: 412, title: String(localized: "Next Pane"), keys: KeyChord("tab"), when: tabbing,
@@ -123,6 +128,20 @@ final class SplitViewFeature: Feature {
         app.statusItems.add(
             StatusItemContribution(id: "status.panes", order: 30, region: .left) { ctx in AnyView(StatusPanesView(context: ctx)) })
         app.testState.add(TestStateContribution(id: "split") { SplitProbe.snapshot() })
+        // test handle: Full Keyboard Access is a system setting no launch argument reaches — this says it is on (or off again)
+        if AppServices.shared.environment.isE2E {
+            app.commands.add(
+                Command(id: "split.e2e-full-keyboard-access", order: 911, title: "E2E Full Keyboard Access") { _ in
+                    SplitActions.e2eFullKeyboardAccess.toggle()
+                })
+            // …and this walks the keyboard into the next pane the way its Tab does: the first responder moves, nothing is activated
+            app.commands.add(
+                Command(id: "split.e2e-keyboard-to-next-pane", order: 912, title: "E2E Keyboard to Next Pane") { ctx in
+                    let tab = ctx.model.activeTab
+                    guard let next = tab.shape.next(after: tab.activePaneID) else { return }
+                    ctx.window.window?.contentViewController?.paneController(next)?.focusContent()
+                })
+        }
         PaneActivation.install()
     }
 }
@@ -240,6 +259,10 @@ enum SplitProbe {
             "dividers": grid?.dividerReport() ?? [],
             "windowMinSize": ["width": controller.window?.minSize.width ?? 0, "height": controller.window?.minSize.height ?? 0],
             "activeMarkVisible": grid?.activeMarkVisible ?? false,
+            "activeMarkColor": ActivePaneMarker.color(windowIsKey: controller.window?.isKeyWindow ?? false).name,
+            // the pane the keyboard is in (0 = none of them: the toolbar, the sidebar, a bar, nobody)
+            "keyboardPane": grid?.keyboardPane.map { SplitPaneNumbering.number(of: $0, in: tab) } ?? 0,
+            "fullKeyboardAccess": SplitActions.tabWalksControls,
         ]
     }
 }

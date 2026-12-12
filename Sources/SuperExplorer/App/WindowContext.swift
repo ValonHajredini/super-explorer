@@ -31,6 +31,9 @@ struct PaneContext {
     let paneID: PaneID
     var model: BrowserModel { window.model }
     var pane: PaneState { model.pane(paneID) ?? model.activePane }
+    /// Is this the pane the user is in (SP1)? A pane's view takes the keyboard on its own only then: in a split tab the view of
+    /// another pane that appears (a new pane, the grid rebuilt around it) must not take it away from the active one.
+    var isActivePane: Bool { model.activeTab.activePaneID == paneID }
 }
 
 /// What a command (and a context-menu item) runs against: window, pane, folder and selection.

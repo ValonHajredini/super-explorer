@@ -20,6 +20,10 @@ final class PaneAreaViewController: NSViewController {
         view = grid
         grid.onUserResize = { [weak self] sizes in self?.context.model.setSplitSizes(sizes) }
         grid.onRearranged = { [weak self] in self?.focusActivePane() }
+        grid.onKeyboardMoved = { [weak self] id in
+            guard let model = self?.context.model, model.activeTab.activePaneID != id else { return }
+            model.activatePane(id)
+        }
         loop = ObservationLoop { [weak self] in self?.sync() }
     }
 

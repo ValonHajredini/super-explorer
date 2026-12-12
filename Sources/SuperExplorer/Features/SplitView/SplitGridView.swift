@@ -18,6 +18,10 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
     /// The panes were put into a new arrangement while the keyboard was in them (or nowhere): AppKit dropped the focus with the
     /// views that moved, so whoever owns the active pane gives it back.
     var onRearranged: (() -> Void)?
+    /// The keyboard went into another pane without a click or a pane key (Full Keyboard Access' Tab, a feature that focuses a view):
+    /// that pane is the one the user is in now.
+    var onKeyboardMoved: ((PaneID) -> Void)?
+    private var focusObservation: NSKeyValueObservation?
 
     private(set) var shape = SplitShape(layout: .single, panes: [])
     private(set) var sizes = SplitSizes.equal
@@ -32,9 +36,24 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
     /// The thickness of a `.thin` divider.
     static let dividerThickness: CGFloat = 1
 
+    /// Laid out against the grid's safe area and never seen: when the safe area changes with no change of the grid's own frame (the
+    /// preview pane opens or closes over the panes, the sidebar is shown) Auto Layout moves this view, and so lays the grid out.
+    private let safeAreaProbe = NSView()
+    private var placedForInsets = NSEdgeInsetsZero
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(false)
+        safeAreaProbe.isHidden = true
+        safeAreaProbe.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(safeAreaProbe)
+        let guide = safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            safeAreaProbe.topAnchor.constraint(equalTo: guide.topAnchor),
+            safeAreaProbe.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            safeAreaProbe.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            safeAreaProbe.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+        ])
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
@@ -116,8 +135,8 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         split.onDoubleClick = { [weak self] in self?.equalize(vertical: vertical) }
         // a split has laid its two panes out: this is the moment to put its divider at the tab's share
         split.afterLayout = { [weak self, weak split] in
-            guard let self, let split, self.dragged == nil else { return }
-            self.place(split, share: vertical ? self.sizes.col : self.sizes.row)
+            guard let self, let split, self.dragged == nil else { return false }
+            return self.place(split, share: vertical ? self.sizes.col : self.sizes.row)
         }
         return split
     }
@@ -126,6 +145,14 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
 
     override func layout() {
         super.layout()
+        // The shares are shares of the safe area. A split view only lays out (and so puts its divider back, `afterLayout`) when its
+        // own frame changes — not when something slides over the panes or away: the preview pane (P1) opening, closing or changing
+        // its width, the sidebar. The grid is laid out then (`safeAreaProbe`), before its split views in the same pass.
+        let insets = safeAreaInsets
+        if !NSEdgeInsetsEqual(insets, placedForInsets) {
+            placedForInsets = insets
+            applyShares()
+        }
         updateWindowMinimum()
         growIfTooSmall()
     }
@@ -159,12 +186,30 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        focusObservation = nil
         guard let window else { return }
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowShowedOrHid), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        // `firstResponder` is KVO-compliant and only ever changes on the main thread
+        focusObservation = window.observe(\.firstResponder) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.keyboardMoved() }
+        }
     }
 
     @objc private func windowShowedOrHid() { needsLayout = true }
+
+    /// The pane the keyboard is in (a view of it, a field being edited in it), if it is in one.
+    var keyboardPane: PaneID? {
+        guard let view = window?.firstResponder as? NSView, view.isDescendant(of: self) else { return nil }
+        return paneID(containing: view)
+    }
+
+    private func keyboardMoved() {
+        // a window that is being put on screen picks a first key view on its own (the first pane's list): that is AppKit, not the
+        // user — the active pane a session saved stays, and `present` gives it the keyboard
+        guard shape.ids.count > 1, window?.isVisible == true, let id = keyboardPane else { return }
+        onKeyboardMoved?(id)
+    }
 
     /// Put every divider at the share the tab remembers (within what the minimum pane sizes allow).
     func applyShares() {
@@ -182,16 +227,19 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         return (lead, Double(total - lead - trail - split.dividerThickness))
     }
 
-    private func place(_ split: DividerSplitView, share: Double) {
-        guard split.arrangedSubviews.count == 2 else { return }
+    /// Returns whether the divider moved.
+    @discardableResult
+    private func place(_ split: DividerSplitView, share: Double) -> Bool {
+        guard split.arrangedSubviews.count == 2 else { return false }
         let (lead, available) = extent(of: split)
-        guard available > 0 else { return }
+        guard available > 0 else { return false }
         let wanted = SplitRatio.clamp(share, available: available, min: minimum(of: split))
         let target = lead + CGFloat(available * wanted).rounded()
-        guard abs(firstExtent(of: split) - target) >= 1 else { return }
+        guard abs(firstExtent(of: split) - target) >= 1 else { return false }
         applying = true
         split.setPosition(target, ofDividerAt: 0)
         applying = false
+        return true
     }
 
     private func firstExtent(of split: NSSplitView) -> CGFloat {
@@ -296,8 +344,10 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         guard shape.ids.count > 1 else { return .zero }
         let grid = SplitMetrics.minimumSize(of: shape, dividerThickness: Double(Self.dividerThickness))
         let insets = safeAreaInsets
-        let usable = NSSize(
-            width: bounds.width - insets.left - insets.right, height: bounds.height - insets.top - insets.bottom)
+        // What lies over the panes' trailing edge is an inspector (the preview pane, P1), and an inspector makes room for the panes —
+        // it gets narrower and then steps aside (`PreviewPaneViewController.contentMinimum`) — so it is not part of what the window
+        // needs: counted in, a wide preview pane would keep a split window from being made narrow at all.
+        let usable = NSSize(width: bounds.width - insets.left, height: bounds.height - insets.top - insets.bottom)
         let outside = NSSize(width: window.frame.width - usable.width, height: window.frame.height - usable.height)
         return NSSize(width: outside.width + CGFloat(grid.width), height: outside.height + CGFloat(grid.height))
     }
@@ -344,9 +394,13 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
             let line = split.isVertical ? NSRect(x: first.maxX, y: first.minY, width: second.minX - first.maxX, height: first.height)
                 : NSRect(x: first.minX, y: first.maxY, width: first.width, height: second.minY - first.maxY)
             let onScreen = split.convert(line, to: nil)
+            // where the split view draws the divider's line (a layer of its own): 0 = in the gap between the two panes, where it belongs
+            let drawn = (split.layer?.sublayers ?? []).first { $0.delegate === split && $0 !== split.layer }?.frame
+            let lineOffset: Any = drawn.map { Double(split.isVertical ? abs($0.minX - first.maxX) : abs($0.minY - first.maxY)) } ?? NSNull()
             out.append([
                 "axis": split.isVertical ? "column" : "row",
                 "share": share(of: split),
+                "lineOffset": lineOffset,
                 "x": onScreen.midX, "yFromTop": (window.map { $0.contentView?.bounds.height ?? 0 } ?? 0) - onScreen.midY,
             ])
         }
@@ -371,11 +425,15 @@ final class DividerSplitView: NSSplitView {
     var onDragBegan: (() -> Void)?
     var onDragEnded: (() -> Void)?
     var onDoubleClick: (() -> Void)?
-    var afterLayout: (() -> Void)?
+    /// Called when the split has laid its panes out; answers whether it moved the divider.
+    var afterLayout: (() -> Bool)?
 
     override func layout() {
         super.layout()
-        afterLayout?()
+        // The split view keeps the line it draws for a divider (a layer of its own) where ITS layout put the divider — after a
+        // window resize, the proportional place. Moved from here, the panes go to the tab's share but that line would stay behind,
+        // straight through a pane (the panes are see-through): lay out once more, so the line follows the panes.
+        if afterLayout?() == true { super.layout() }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -408,8 +466,8 @@ final class DividerSplitView: NSSplitView {
 
 // MARK: one pane inside the grid
 
-/// A pane's view with the mark that says it is the active one: an accent-coloured frame inside the pane's visible area (below the
-/// toolbar, above the bars — its safe area), drawn only while the tab is split. It takes no clicks.
+/// A pane's view with the mark that says it is the active one: a frame in the system's focus-ring colour inside the pane's visible
+/// area (below the toolbar, above the bars — its safe area), drawn only while the tab is split. It takes no clicks.
 final class SplitPaneContainer: NSView {
     let paneID: PaneID
     private let marker = ActivePaneMarker()
@@ -444,7 +502,9 @@ final class SplitPaneContainer: NSView {
     var isMarked: Bool { !marker.isHidden }
 }
 
-/// The accent frame of the active pane.
+/// The frame of the active pane, in the colour of the system's own focus ring (`keyboardFocusIndicatorColor`: the user's accent,
+/// half transparent) — the pane "has the focus" the way a focused list does with Full Keyboard Access. With Increase Contrast it is
+/// the full accent colour; while the window is not the key one, a quiet grey.
 final class ActivePaneMarker: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -458,10 +518,16 @@ final class ActivePaneMarker: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// The colour the frame has now (the test driver reads which of the three it is).
+    static func color(windowIsKey: Bool) -> (name: String, color: NSColor) {
+        // an e2e app is never the active one, and still shows the frame as a key window does
+        guard windowIsKey || AppServices.shared.environment.isE2E else { return ("inactive", .tertiaryLabelColor) }
+        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast { return ("accent", .controlAccentColor) }
+        return ("focus", .keyboardFocusIndicatorColor)
+    }
+
     override func updateLayer() {
-        // the system accent while the window is the active one (an e2e app never is, and still shows it), a quiet grey otherwise
-        let active = (window?.isKeyWindow ?? false) || AppServices.shared.environment.isE2E
-        let color: NSColor = active ? .controlAccentColor : .tertiaryLabelColor
+        let color = Self.color(windowIsKey: window?.isKeyWindow ?? false).color
         effectiveAppearance.performAsCurrentDrawingAppearance { layer?.borderColor = color.cgColor }
     }
 
@@ -471,13 +537,22 @@ final class ActivePaneMarker: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self)
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            center.removeObserver(self, name: name, object: nil)
+        }
+        center.removeObserver(self, name: NSColor.systemColorsDidChangeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         guard let window else { return }
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.needsDisplay = true }
-            }
+            center.addObserver(self, selector: #selector(looksChanged), name: name, object: window)
         }
+        // the accent colour or Increase Contrast was changed in System Settings
+        center.addObserver(self, selector: #selector(looksChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(looksChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         needsDisplay = true
     }
+
+    @objc private func looksChanged() { needsDisplay = true }
 }

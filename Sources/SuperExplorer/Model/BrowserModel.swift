@@ -39,8 +39,10 @@ final class BrowserModel {
     func paneEntries(_ id: PaneID) -> PaneEntries {
         if let existing = entriesByPane[id] { return existing }
         let entries = PaneEntries(paneID: id, model: self)
+        // a pane that was closed (SP1) may still be asked by a view of its that is being taken down: an empty answer, never kept
+        guard let pane = state.pane(id) else { return entries }
         entriesByPane[id] = entries
-        if let pane = state.pane(id) { entries.bind(pane) }
+        entries.bind(pane)
         return entries
     }
 

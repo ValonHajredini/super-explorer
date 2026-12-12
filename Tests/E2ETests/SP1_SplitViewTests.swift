@@ -198,7 +198,7 @@ struct SplitViewTests {
             try await Self.waitForLayout(app, "right", panes: 2)
 
             try await Self.click(app, fx.path("Alpha"), inPane: 2, count: 2)
-            try await app.waitUntil("pane 2 is in Alpha") { try $0.focusedWindow!.activeTab!.panes[1].path == fx.path("Alpha") }
+            try await app.waitUntil("pane 2 is in Alpha") { $0.focusedWindow!.activeTab!.panes[1].path == fx.path("Alpha") }
             var panes = try await Self.panes(app)
             #expect(panes[0].path == fx.path, "pane 1 did not move")
             #expect(panes[1].canGoBack && !panes[0].canGoBack, "history is per pane")
@@ -206,7 +206,7 @@ struct SplitViewTests {
             #expect(try await app.state().focusedWindow?.title == "Alpha", "the window title follows the active pane")
 
             try await Self.click(app, fx.path("Beta"), inPane: 1, count: 2)
-            try await app.waitUntil("pane 1 is in Beta") { try $0.focusedWindow!.activeTab!.panes[0].path == fx.path("Beta") }
+            try await app.waitUntil("pane 1 is in Beta") { $0.focusedWindow!.activeTab!.panes[0].path == fx.path("Beta") }
             panes = try await Self.panes(app)
             #expect(panes[1].path == fx.path("Alpha"))
             #expect(try await Self.activeNumber(app) == 1)
@@ -214,7 +214,7 @@ struct SplitViewTests {
 
             // pane 2's own Back button (on its strip) goes back in pane 2 only
             try await app.click(identifier: "split.back:2")
-            try await app.waitUntil("pane 2 went back") { try $0.focusedWindow!.activeTab!.panes[1].path == fx.path }
+            try await app.waitUntil("pane 2 went back") { $0.focusedWindow!.activeTab!.panes[1].path == fx.path }
             panes = try await Self.panes(app)
             #expect(panes[0].path == fx.path("Beta") && !panes[1].canGoBack && panes[1].canGoForward)
             // the strip reads "parent › folder" and how many items the pane holds
@@ -261,7 +261,7 @@ struct SplitViewTests {
 
             // the keyboard went with the pane: an arrow key selects in pane 4 and nowhere else
             try await app.key("down")
-            try await app.waitUntil("pane 4 selected a row") { try $0.focusedWindow!.activeTab!.panes[3].selectionCount == 1 }
+            try await app.waitUntil("pane 4 selected a row") { $0.focusedWindow!.activeTab!.panes[3].selectionCount == 1 }
             let panes = try await Self.panes(app)
             #expect(panes[0].selectionCount == 0 && panes[2].selectionCount == 0, "the others did not move: \(panes.map(\.selectionCount))")
             #expect(panes[1].selectionCount == 1, "…pane 2 keeps what the click selected")
@@ -271,6 +271,92 @@ struct SplitViewTests {
             try await app.key("tab")
             #expect(try await Self.activeNumber(app) == 4)
             try await app.key("escape")
+        }
+    }
+
+    @Test("Tab stays the key of a text field — the rename field, the search field — and of Full Keyboard Access; the pane the keyboard walks into is the active one")
+    func tabBelongsToTextFieldsAndFullKeyboardAccess() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path) { app in
+            try await app.key("ctrl+cmd+2")
+            try await Self.waitForLayout(app, "right", panes: 2)
+            // the new pane did not take the keyboard from the one the user is in
+            #expect(try await Self.split(app)["keyboardPane"].int == 1)
+            #expect(try await Self.activeNumber(app) == 1)
+
+            // the rename field: Tab is the field's (AppKit ends the editing, keeping the name), never "next pane"
+            try await Self.click(app, fx.path("notes.md"), inPane: 1)
+            try await app.key("return")
+            try await app.waitUntil("the rename field is up") { $0.feature("fileops")["rename"]["path"].string == fx.path("notes.md") }
+            try await app.type("minutes")
+            #expect(try await app.key("tab") != "router")
+            try await app.waitUntil("the name was kept") { $0.feature("fileops")["rename"].isNull && FileManager.default.fileExists(atPath: fx.path("minutes.md")) }
+            #expect(try await Self.activeNumber(app) == 1, "Tab in the rename field did not change pane")
+
+            // the search field
+            try await Self.click(app, fx.path("report.txt"), inPane: 1)
+            try await app.key("cmd+f")
+            try await app.waitUntil("the search field has the keyboard") { $0.feature("search")["fieldHasKeyboard"].bool == true }
+            #expect(try await app.key("tab") != "router")
+            #expect(try await Self.activeNumber(app) == 1, "Tab in the search field did not change pane")
+            try await app.key("escape")
+
+            // back in the list, Tab is "next pane"
+            try await Self.click(app, fx.path("report.txt"), inPane: 1)
+            #expect(try await app.key("tab") == "router")
+            try await Self.waitForActive(app, 2)
+
+            // Full Keyboard Access: Tab walks the controls, so the panes leave it alone; ⌥⌘→ still changes pane
+            #expect(try await app.command("split.e2e-full-keyboard-access"))
+            #expect(try await Self.split(app)["fullKeyboardAccess"].bool == true)
+            #expect(try await app.key("tab") != "router")
+            #expect(try await app.key("shift+tab") != "router")
+            #expect(try await Self.activeNumber(app) == 2, "Tab is not a pane key with Full Keyboard Access")
+            try await app.key("cmd+opt+right")
+            try await Self.waitForActive(app, 1)
+            // …and when its Tab walks the keyboard into another pane, that pane is the active one (commands follow the keyboard)
+            #expect(try await app.command("split.e2e-keyboard-to-next-pane"))
+            try await app.waitUntil("the pane with the keyboard is the active one") {
+                $0.feature("split")["keyboardPane"].int == 2 && $0.feature("split")["active"].int == 2
+            }
+            #expect(try await app.command("split.e2e-full-keyboard-access"))
+            #expect(try await app.key("tab") == "router")
+            try await Self.waitForActive(app, 1)
+        }
+    }
+
+    @Test("a name being typed is kept when the layout changes or its pane is closed; the panes that come never take the keyboard")
+    func renameSurvivesALayoutChange() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.key("ctrl+cmd+2")
+            try await Self.waitForLayout(app, "right", panes: 2)
+            try await Self.click(app, fx.path("report.txt"), inPane: 1)
+            try await app.key("return")
+            try await app.waitUntil("the rename field is up") { $0.feature("fileops")["rename"]["path"].string == fx.path("report.txt") }
+            try await app.type("summary")
+            try await app.key("ctrl+cmd+4")
+            try await Self.waitForLayout(app, "quad", panes: 4)
+            try await app.waitUntil("the typed name was kept") { $0.feature("fileops")["rename"].isNull && FileManager.default.fileExists(atPath: fx.path("summary.txt")) }
+            try await app.waitUntil("pane 1 is still the active one and has the keyboard") {
+                $0.feature("split")["active"].int == 1 && $0.feature("split")["keyboardPane"].int == 1
+            }
+
+            // the same when the pane is closed under the field
+            try await Self.click(app, fx.path("notes.md"), inPane: 2)
+            try await Self.waitForActive(app, 2)
+            try await app.key("return")
+            try await app.waitUntil("the rename field is up in pane 2") { $0.feature("fileops")["rename"]["path"].string == fx.path("notes.md") }
+            try await app.type("ideas")
+            try await app.click(identifier: "split.close:2")
+            try await app.waitUntil("three panes") { $0.feature("split")["paneCount"].int == 3 }
+            try await app.waitUntil("the typed name was kept") { _ in FileManager.default.fileExists(atPath: fx.path("ideas.md")) }
+            try await app.waitUntil("the keyboard is with the active pane") {
+                $0.feature("split")["active"].int == 1 && $0.feature("split")["keyboardPane"].int == 1
+            }
         }
     }
 
@@ -436,6 +522,37 @@ struct SplitViewTests {
         }
     }
 
+    @Test("resizing the window keeps every divider's line in the gap between its panes — no line is left across a pane")
+    func dividerLinesFollowAResize() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.key("ctrl+cmd+4")
+            try await Self.waitForLayout(app, "quad", panes: 4)
+            let frame = try #require(try await app.state().focusedWindow?.frame)
+            // the split view draws a divider's line as a layer of its own; `lineOffset` is how far that line is from the gap
+            let lines = try await Self.split(app)["dividers"].array.map { $0["lineOffset"].double }
+            #expect(lines.count == 3 && lines.allSatisfy { $0 != nil }, "the probe sees the three lines: \(lines)")
+            func linesAreInPlace(_ what: String) async throws {
+                try await app.waitUntil("\(what): the lines are between the panes") { state in
+                    let dividers = state.feature("split")["dividers"].array
+                    return dividers.count == 3 && dividers.allSatisfy { ($0["lineOffset"].double ?? 99) < 1 && abs(($0["share"].double ?? 0) - 0.5) < 0.01 }
+                }
+            }
+            try await linesAreInPlace("at first")
+            // narrower (down to the minimum), wider, lower: the split view resizes its panes in proportion and the grid puts them back
+            // at the tab's share — of the visible area, so the proportional place is never the right one
+            for (width, height) in [(820.0, frame.height), (640, frame.height), (1000, frame.height - 120), (frame.width, frame.height)] {
+                let set = try await app.setFrame(CGRect(x: frame.minX, y: frame.minY, width: width, height: height))
+                try await app.waitUntil("the window is \(width) wide (or its minimum)") { abs(($0.focusedWindow?.width ?? 0) - max(width, 691)) < 2 }
+                try await linesAreInPlace("at \(set.width) × \(set.height)")
+            }
+            try await app.menu(["View", "Hide Sidebar"])
+            try await app.waitUntil("the sidebar is hidden") { $0.focusedWindow?.sidebarCollapsed == true }
+            try await linesAreInPlace("without the sidebar")
+        }
+    }
+
     @Test("hiding the sidebar gives the panes its room back; the shares stay")
     func sidebarToggle() async throws {
         let fx = try Fixture.make(Self.tree)
@@ -455,6 +572,75 @@ struct SplitViewTests {
             try await app.menu(["View", "Show Sidebar"])
             try await app.waitUntil("the sidebar is back") { $0.focusedWindow?.sidebarCollapsed == false }
             try await app.waitUntil("the divider is back") { abs(($0.feature("split")["dividers"].array.first?["x"].double ?? 0) - 655.5) < 4 }
+        }
+    }
+
+    // MARK: the preview pane (P1)
+
+    @Test("the preview pane shows the active pane's selection, gives the panes its room back when it closes and steps aside when they need it")
+    func previewFollowsTheActivePane() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            let shows: @Sendable (String) -> @Sendable (AppState) -> Bool = { title in { $0.feature("preview")["title"].string == title } }
+            let divider: @Sendable (AppState) -> Double = { $0.feature("split")["dividers"].array.first?["x"].double ?? 0 }
+            try await app.waitUntil("the preview pane is open") { $0.feature("preview")["shown"].bool == true }
+            try await app.key("ctrl+cmd+2")
+            try await Self.waitForLayout(app, "right", panes: 2)
+
+            // each pane its own selection; the preview is the active pane's — also when a key activates a pane and selects nothing
+            try await Self.click(app, fx.path("notes.md"), inPane: 1)
+            try await app.waitUntil("the preview shows pane 1's notes.md", shows("notes.md"))
+            try await Self.click(app, fx.path("report.txt"), inPane: 2)
+            try await app.waitUntil("the preview shows pane 2's report.txt", shows("report.txt"))
+            try await app.key("cmd+alt+1")
+            try await Self.waitForActive(app, 1)
+            try await app.waitUntil("⌥⌘1: the preview is pane 1's again", shows("notes.md"))
+            try await app.key("tab")
+            try await Self.waitForActive(app, 2)
+            try await app.waitUntil("Tab: the preview is pane 2's again", shows("report.txt"))
+
+            // the shares are of what the panes show: the preview closing and opening moves the divider (1400 pt window, 210 pt sidebar,
+            // 300 pt preview: the middle of 210…1100 is 655; without the preview, of 210…1400 it is 805)
+            try await app.waitUntil("the divider is in the middle beside the preview") { abs(divider($0) - 655.5) < 4 }
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("the preview is closed") { $0.feature("preview")["shown"].bool == false }
+            try await app.waitUntil("the panes took its room") { abs(divider($0) - 805.5) < 4 }
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("the preview is open again", shows("report.txt"))
+            try await app.waitUntil("the panes gave its room back") { abs(divider($0) - 655.5) < 4 }
+
+            // a window with no room for two 240 pt columns beside the preview: it steps aside (the user's wish stays), not over a pane
+            let screen = try #require(try await app.state().screens.first)
+            _ = try await app.setFrame(CGRect(x: screen.minX + 60, y: screen.minY + 60, width: 800, height: 580))
+            try await app.waitUntil("the preview stepped aside for the panes") {
+                $0.feature("preview")["shown"].bool == false && $0.feature("preview")["userWants"].bool == true
+            }
+            for pane in try await Self.split(app)["panes"].array {
+                #expect(Self.visibleWidth(Self.frame(pane)) >= 239, "every pane keeps its width: \(pane)")
+            }
+            try await app.key("ctrl+cmd+1")
+            try await Self.waitForLayout(app, "single", panes: 1)
+            try await app.waitUntil("one pane has room for the preview again") { $0.feature("preview")["shown"].bool == true }
+
+            // four panes in a window made as small as they allow and then wider: the preview comes back (compact, 260 pt) and the
+            // sidebar keeps its width — AppKit swings the sidebar out for a moment while the preview opens, which is not the user's width
+            try await app.key("ctrl+cmd+4")
+            try await Self.waitForLayout(app, "quad", panes: 4)
+            _ = try await app.setFrame(CGRect(x: screen.minX + 60, y: screen.minY + 60, width: 650, height: 410))
+            try await app.waitUntil("the window is as small as four panes allow, the preview away") {
+                ($0.focusedWindow?.width ?? 0) < 700 && $0.feature("preview")["shown"].bool == false
+            }
+            _ = try await app.setFrame(CGRect(x: screen.minX + 60, y: screen.minY + 60, width: 1000, height: 580))
+            try await app.waitUntil("the preview is back beside four panes") { $0.feature("preview")["shown"].bool == true }
+            try await Task.sleep(for: .milliseconds(800))  // past the moment AppKit settles the sidebar
+            let state = try await app.state()
+            #expect(state.feature("preview")["shown"].bool == true, "the preview stays: \(state.feature("preview"))")
+            #expect(state.feature("preview")["width"].double == 260, "four panes: the compact width")
+            // the sidebar's edge is the leftmost vertical splitter (the grid's row divider is a horizontal one at x = 0)
+            let sidebar = try await app.elements().filter { $0.role == "AXSplitter" && $0.frame.height > $0.frame.width }.map(\.frame.minX).min() ?? 0
+            #expect(abs(sidebar - 209.5) < 2, "the sidebar keeps its width: its edge is at \(sidebar)")
+            #expect((state.feature("split")["windowMinSize"]["width"].double ?? 0) < 700, "the minimum is still sidebar + two columns")
         }
     }
 
@@ -588,6 +774,53 @@ struct SplitViewTests {
             let root = (try? FileManager.default.contentsOfDirectory(atPath: fx.path)) ?? []
             #expect(!root.contains { $0.hasPrefix("untitled folder") }, "not in pane 1's folder: \(root)")
             try await app.key("return")
+        }
+    }
+
+    @Test("undo in a split window: a folder renamed in one pane takes the other pane along, ⌘Z brings both back; what ⌘Z moves back is selected in the pane that shows it")
+    func undoInASplitWindow() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            func paths() async throws -> [String] { try await Self.panes(app).map(\.path) }
+            try await app.key("ctrl+cmd+2")
+            try await Self.waitForLayout(app, "right", panes: 2)
+            try await Self.click(app, fx.path("Alpha"), inPane: 2, count: 2)
+            try await app.waitUntil("pane 2 is in Alpha") { ($0.focusedWindow?.activeTab?.panes.map(\.path)) == [fx.path, fx.path("Alpha")] }
+
+            // pane 1 renames the folder pane 2 is in: pane 2 follows, and ⌘Z takes both back
+            try await Self.click(app, fx.path("Alpha"), inPane: 1)
+            try await Self.waitForActive(app, 1)
+            try await app.key("return")
+            try await app.waitUntil("the rename field is up") { $0.feature("fileops")["rename"]["path"].string == fx.path("Alpha") }
+            try await app.type("Omega")
+            try await app.key("return")
+            try await app.waitUntil("pane 2 followed the rename") { ($0.focusedWindow?.activeTab?.panes.map(\.path)) == [fx.path, fx.path("Omega")] }
+            try await app.key("cmd+z")
+            try await app.waitUntil("⌘Z: the folder and pane 2 are back") {
+                ($0.focusedWindow?.activeTab?.panes.map(\.path)) == [fx.path, fx.path("Alpha")] && FileManager.default.fileExists(atPath: fx.path("Alpha/a1.txt"))
+            }
+            #expect(try await Self.split(app)["paneCount"].int == 2)
+
+            // move a file from pane 1's folder into pane 2's; undo it from pane 2: it is back — and selected — in pane 1
+            try await Self.click(app, fx.path("report.txt"), inPane: 1)
+            try await app.key("cmd+c")
+            try await Self.click(app, fx.path("Alpha/a1.txt"), inPane: 2)
+            try await Self.waitForActive(app, 2)
+            try await app.key("cmd+opt+v")
+            try await app.waitUntil("moved into pane 2's folder") { _ in
+                FileManager.default.fileExists(atPath: fx.path("Alpha/report.txt")) && !FileManager.default.fileExists(atPath: fx.path("report.txt"))
+            }
+            // pane 1 selects something else meanwhile (its old selection must not pass for the one undo makes), then back to pane 2
+            try await Self.click(app, fx.path("notes.md"), inPane: 1)
+            try await app.waitUntil("pane 1 has another selection") { ($0.focusedWindow?.activeTab?.panes.first?.selectedNames) == ["notes.md"] }
+            try await Self.click(app, fx.path("Alpha/a1.txt"), inPane: 2)
+            try await Self.waitForActive(app, 2)
+            try await app.key("cmd+z")
+            try await app.waitUntil("⌘Z from pane 2: back in pane 1's folder, selected there") {
+                FileManager.default.fileExists(atPath: fx.path("report.txt")) && ($0.focusedWindow?.activeTab?.panes.first?.selectedNames) == ["report.txt"]
+            }
+            #expect(try await Self.activeNumber(app) == 2, "undo does not change the pane the user is in")
         }
     }
 

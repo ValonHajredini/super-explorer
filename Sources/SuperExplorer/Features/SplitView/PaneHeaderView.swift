@@ -92,7 +92,12 @@ final class PaneHeaderView: NSView {
             closeButton.widthAnchor.constraint(equalToConstant: 18),
         ])
         loop = ObservationLoop { [weak self] in self?.update() }
+        // the accent colour was changed in System Settings: the tint is made of it
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(systemColorsChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
     }
+
+    @objc private func systemColorsChanged() { update() }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -159,8 +164,10 @@ final class PaneHeaderView: NSView {
         closeButton.setAccessibilityIdentifier("split.close:\(number)")
         backButton.setAccessibilityIdentifier("split.back:\(number)")
 
+        // a wash of the accent colour; stronger with Increase Contrast, where 12 % is hard to tell from none
+        let wash = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.28 : 0.12
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            tint.layer?.backgroundColor = active ? NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor : nil
+            tint.layer?.backgroundColor = active ? NSColor.controlAccentColor.withAlphaComponent(wash).cgColor : nil
         }
     }
 
