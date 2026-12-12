@@ -17,6 +17,18 @@ final class SuperExplorerApplication: NSApplication {
         Self.reportsActiveForE2E ? true : super.isActive
     }
 
+    /// Under `SE_E2E=1`, an Objective-C exception that AppKit catches and swallows is written to the app's log (`app.log` in the
+    /// run's folder) with its call stack. Swallowed silently it can leave Swift's executor bookkeeping dangling, and the app
+    /// crashes later somewhere unrelated (see "Never let an Objective-C exception unwind through Swift" in CLAUDE.md); the log
+    /// line says where it really began. Behaviour is unchanged: AppKit still reports and goes on as before.
+    override func reportException(_ exception: NSException) {
+        if Self.reportsActiveForE2E {
+            let stack = exception.callStackSymbols.prefix(40).joined(separator: "\n  ")
+            FileHandle.standardError.write(Data("SE-E2E swallowed exception \(exception.name.rawValue): \(exception.reason ?? "")\n  \(stack)\n".utf8))
+        }
+        super.reportException(exception)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         // the KEY window decides: with an alert, Settings or a panel in front, the browser window's shortcuts stay out of it
         // (a modal session has no browser key window either)

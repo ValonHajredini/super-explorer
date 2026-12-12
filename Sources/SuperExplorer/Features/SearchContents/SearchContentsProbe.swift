@@ -99,27 +99,35 @@ enum SearchContentsProbe {
 final class StallMeter {
     static let shared = StallMeter()
     private var observer: CFRunLoopObserver?
-    private var woke: CFTimeInterval = 0
-    private var wokeCPU: UInt64 = 0
-    private var maxCPU: Double = 0
-    private var cpuOver50 = 0
-    private var cpuOver100 = 0
-    private var turns = 0
-    private var maxTurn: Double = 0
-    private var over16 = 0
-    private var over33 = 0
-    private var over50 = 0
-    private var over100 = 0
-    private var slowest: [Double] = []
+    nonisolated(unsafe) private var woke: CFTimeInterval = 0
+    nonisolated(unsafe) private var wokeCPU: UInt64 = 0
+    nonisolated(unsafe) private var maxCPU: Double = 0
+    nonisolated(unsafe) private var cpuOver50 = 0
+    nonisolated(unsafe) private var cpuOver100 = 0
+    nonisolated(unsafe) private var turns = 0
+    nonisolated(unsafe) private var maxTurn: Double = 0
+    nonisolated(unsafe) private var over16 = 0
+    nonisolated(unsafe) private var over33 = 0
+    nonisolated(unsafe) private var over50 = 0
+    nonisolated(unsafe) private var over100 = 0
+    nonisolated(unsafe) private var slowest: [Double] = []
 
     func start() {
         guard observer == nil else { return }
-        let activities: CFRunLoopActivity = [.afterWaiting, .beforeWaiting]
-        let made = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, 0) { [weak self] _, activity in
-            MainActor.assumeIsolated { self?.note(activity) }
-        }
+        let made = Self.makeObserver(for: self)
         CFRunLoopAddObserver(CFRunLoopGetMain(), made, .commonModes)
         observer = made
+    }
+
+    /// A C callback on the main run loop must not ask the Swift concurrency runtime where it runs: `MainActor.assumeIsolated` here
+    /// crashed the app under e2e (SIGSEGV in `swift_task_isMainExecutorImpl`; `MainThreadStalls` crashed the same way). The closure is
+    /// made `nonisolated` + `@Sendable`, so it carries no isolation check; it only ever runs on the main thread (it is added to the main
+    /// run loop), which is what makes the `nonisolated(unsafe)` counters safe.
+    nonisolated private static func makeObserver(for meter: StallMeter) -> CFRunLoopObserver {
+        let activities: CFRunLoopActivity = [.afterWaiting, .beforeWaiting]
+        return CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, 0) { @Sendable [weak meter] _, activity in
+            meter?.note(activity)
+        }
     }
 
     func reset() {
@@ -136,7 +144,7 @@ final class StallMeter {
         cpuOver100 = 0
     }
 
-    private func note(_ activity: CFRunLoopActivity) {
+    nonisolated private func note(_ activity: CFRunLoopActivity) {
         let now = CACurrentMediaTime()
         if activity == .afterWaiting {
             woke = now

@@ -23,7 +23,9 @@ public actor SuperExplorerApp {
             await app.quit()
             return result
         } catch {
-            // an app that died under the test explains more than "the connection closed": say so, with its last words
+            // an app that died under the test explains more than "the connection closed": say so, with its last words. A crashing
+            // app closes the connection while the system is still writing its crash report, so give it a moment to be gone.
+            if case SocketClient.ClientError.closed = error { await app.waitForExit(seconds: 5) }
             let crash = await app.crashReport()
             await app.quit()
             if let crash { throw E2EError.appDied("\(error)\n\(crash)") }
@@ -192,6 +194,12 @@ public actor SuperExplorerApp {
             try await Task.sleep(for: .milliseconds(50))
         }
         throw E2EError.timeout("the app's test driver (30 s)")
+    }
+
+    /// Waits until the app's process has ended, at most `seconds` (it returns at once when it already has).
+    func waitForExit(seconds: Double) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while process.isRunning, Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     /// `nil` while the app runs; else how it ended and the tail of its log (read BEFORE `quit()` removes the log).

@@ -10,13 +10,24 @@ enum MainThreadStalls {
     private nonisolated(unsafe) static var wokeAt: CFAbsoluteTime = 0
     private(set) nonisolated(unsafe) static var longestMs: Double = 0
     private(set) nonisolated(unsafe) static var overFrame = 0
-    static let frameMs = 1000.0 / 60
+    nonisolated static let frameMs = 1000.0 / 60
 
     static func start() {
         guard observer == nil else { return }
+        let created = makeObserver()
+        observer = created
+        CFRunLoopAddObserver(CFRunLoopGetMain(), created, .commonModes)
+    }
+
+    /// The callback is a C callback on the main run loop: it must not ask the Swift concurrency runtime where it runs. A closure made
+    /// in this module is MainActor by default, and Swift checks that at its entry (`swift_task_isCurrentExecutor`) — a check that
+    /// crashed the app three times under e2e (SIGSEGV in `swift_task_isMainExecutorImpl`, reading a bad executor reference). Made
+    /// here, `nonisolated` and `@Sendable`, the closure carries no such check; it only ever runs on the main thread anyway (it is
+    /// added to the main run loop), which is what makes the `nonisolated(unsafe)` state safe.
+    nonisolated private static func makeObserver() -> CFRunLoopObserver {
         let activities = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue
         // runs on the main thread only (it is added to the main run loop), in every mode — also inside event-tracking loops
-        let created = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { _, activity in
+        return CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { @Sendable _, activity in
             let now = CFAbsoluteTimeGetCurrent()
             if activity == .afterWaiting {
                 wokeAt = now
@@ -27,8 +38,6 @@ enum MainThreadStalls {
                 wokeAt = 0
             }
         }
-        observer = created
-        CFRunLoopAddObserver(CFRunLoopGetMain(), created, .commonModes)
     }
 
     static func reset() {
