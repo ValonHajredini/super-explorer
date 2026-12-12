@@ -25,7 +25,8 @@ struct FolderSizeCardModel: Equatable {
         guard let target = state.target else { return nil }
         let store = FolderSizeStore.shared
         _ = store.version  // answers coming in redraw the card
-        let name = target.url.lastPathComponent.isEmpty ? volume.name : target.url.lastPathComponent
+        // (the root of the start-up disk is "/" to a URL: the card says the disk's name)
+        let name = target.url.isFilesystemRoot ? volume.name : target.url.lastPathComponent
         var model = FolderSizeCardModel(
             kind: target.kind, path: target.url.path, kicker: DiskBar.kicker(target.kind), name: name, size: "—", legend: nil,
             isCalculating: false, needsCalculate: false, segments: nil)
@@ -48,8 +49,8 @@ struct FolderSizeCardModel: Equatable {
     }
 }
 
-/// The disk card's usage bar: dark accent for what is used, a light slice of it for the selected / current folder, the system's
-/// quaternary fill for what is free. Native colours only — the accent the user chose and a lighter tint of it.
+/// The disk card's usage bar: the accent for what is used, a light blue slice of it for the selected / current folder, the system's
+/// quaternary fill for what is free. System colours only.
 struct FolderSizeDiskBar: View {
     let context: WindowContext
     let volume: VolumeInfo
@@ -64,7 +65,8 @@ struct FolderSizeDiskBar: View {
                 Rectangle().fill(.quaternary)
                 HStack(spacing: 0) {
                     Rectangle().fill(Color.accentColor).frame(width: width * segments.used)
-                    Rectangle().fill(Color.accentColor.mix(with: .white, by: 0.55)).frame(width: width * segments.highlight)
+                    // (the legend calls the slice light blue, so it is the system's blue whatever the accent is)
+                    Rectangle().fill(Color.blue.mix(with: .white, by: 0.55)).frame(width: width * segments.highlight)
                         .accessibilityIdentifier("folder-size.card.slice")
                 }
             }

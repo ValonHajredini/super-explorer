@@ -25,7 +25,7 @@ final class FolderSizeFeature: Feature {
                     FolderSizeSettings.shared.setShowInList(on)
                     // the cells change, and a list sorted by Size sorts by what it now knows (or by what the listing says)
                     ListViewHooks.shared.invalidateRowStyles()
-                    NotificationCenter.default.post(name: PaneEntries.filtersDidChange, object: nil)
+                    NotificationCenter.default.post(name: PaneEntries.folderSizesDidChange, object: nil)
                 }))
 
         // the list's Size column: a folder row says "Calculating…", then its size
@@ -67,7 +67,7 @@ final class FolderSizeFeature: Feature {
 
     /// The text of a folder row's Size cell while Show Folder Sizes is on, nil = the list's own ("--").
     @MainActor static func cellText(for entry: FileEntry) -> String? {
-        guard FolderSizeSettings.shared.showInList, entry.isDirectoryOnDisk else { return nil }
+        guard FolderSizeSettings.shared.showInList, entry.hasMeasurableSize else { return nil }
         let store = FolderSizeStore.shared
         if let result = store.result(of: entry.url) { return FolderSizeText.listCell(result) }
         // a volume's root is not measured on its own: it keeps "--"
@@ -82,6 +82,8 @@ final class FolderSizeFeature: Feature {
         let store = FolderSizeStore.shared
         _ = store.version
         let result = store.result(of: entry.url)
+        // a link to a folder keeps "--" — unless it is the folder the pane is in, which the disk card has measured through the link
+        if entry.isSymlink, result == nil { return nil }
         return FolderSizeText.previewRow(
             result, isManualOnly: result == nil && FolderSizeStore.isManualOnly(entry.url), soFar: store.progressBytes(of: entry.url))
     }

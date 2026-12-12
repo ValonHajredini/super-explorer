@@ -61,6 +61,8 @@ final class StatusBarModel {
     @ObservationIgnored private var refreshVolumeAgain = false
     /// What FS1 told us changed: reading it in the loop's body makes a new measurement re-sum the selection.
     private var folderSizesVersion = 0
+    /// New sizes arrived while a big selection was being added up: it is added up once more when that sum is in.
+    @ObservationIgnored private var sizesChangedWhileSizing = false
     @ObservationIgnored private var requestedMeasurement = Set<URL>()
 
     private init(context: WindowContext) {
@@ -82,7 +84,7 @@ final class StatusBarModel {
             })
         observers.append(
             center.addObserver(forName: StatusBarSeams.folderSizesDidChange, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.folderSizesVersion += 1 }
+                Task { @MainActor in self?.folderSizesChanged() }
             })
         if let window = context?.window {
             observers.append(
@@ -105,6 +107,16 @@ final class StatusBarModel {
         isSizing = false
         // the next start reads the volume again, whatever folder it finds
         lastVolumeFolder = nil
+    }
+
+    /// FS1 has new numbers — every 80 ms while it walks. A sum of 100,000 selected rows takes longer than that, so one that is under way is
+    /// left to finish (restarting it each time would never show a total); a selection without folders cannot have changed.
+    private func folderSizesChanged() {
+        if isSizing {
+            sizesChangedWhileSizing = true
+        } else if selectionSummary?.folders != 0 {
+            folderSizesVersion += 1
+        }
     }
 
     /// After a file operation: only a window that is on screen reads the free space again. The numbers are `VolumesStore`'s,
@@ -158,6 +170,7 @@ final class StatusBarModel {
 
         backgroundSums += 1
         isSizing = true
+        sizesChangedWhileSizing = false
         // what is shown belongs to another selection: leave the size out now, not after the debounce — holding ⇧↓ in a huge
         // folder would otherwise show the old total next to every new count. (`==` on an untouched array is a pointer check.)
         if selection != summarizedSelection {
@@ -173,6 +186,10 @@ final class StatusBarModel {
             self.summarizedSelection = selection
             self.isSizing = false
             self.ask(source, toMeasure: summary)
+            if self.sizesChangedWhileSizing {
+                self.sizesChangedWhileSizing = false
+                self.folderSizesVersion += 1
+            }
         }
     }
 

@@ -58,8 +58,12 @@ final class PaneEntries {
 
     /// FS1 (folder sizes): the measured size of every folder, for a pane whose list is sorted by Size with View ▸ Show Folder Sizes on —
     /// the folders then sort by their real size, the ones not measured yet last (`FolderSizeRanking`). `nil` = the folders sort by
-    /// what the listing says. Set once by `FolderSizeFeature`; when what it answers changes, post `filtersDidChange`.
+    /// what the listing says. Set once by `FolderSizeFeature`; when what it answers changes, post `folderSizesDidChange`.
     static var folderSizesForSort: ((PaneState) -> [URL: Int64]?)?
+
+    /// The answers of `folderSizesForSort` changed: only the panes sorted by Size compute their order again.
+    static let folderSizesDidChange = Notification.Name("SuperExplorer.PaneEntries.folderSizesDidChange")
+    @ObservationIgnored private var folderSizesObserver: NSObjectProtocol?
 
     /// Post this when what an `entryFilters` contribution answers changed on its own (a group was made: its folders leave every list
     /// of its folder): every bound pane computes what it shows again, and lets go of a selected entry it now hides (G1).
@@ -85,6 +89,12 @@ final class PaneEntries {
             filtersObserver = NotificationCenter.default.addObserver(forName: Self.filtersDidChange, object: nil, queue: .main) {
                 [weak self] _ in
                 MainActor.assumeIsolated { self?.filtersChanged() }
+            }
+            folderSizesObserver = NotificationCenter.default.addObserver(forName: Self.folderSizesDidChange, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    if self?.lastPane?.sort.key == .size, self?.showsSource == false { self?.filtersChanged() }
+                }
             }
         }
         if boundPath != pane.path {
@@ -279,6 +289,8 @@ final class PaneEntries {
         PaneEntrySources.shared.remove(paneID)
         if let filtersObserver { NotificationCenter.default.removeObserver(filtersObserver) }
         filtersObserver = nil
+        if let folderSizesObserver { NotificationCenter.default.removeObserver(folderSizesObserver) }
+        folderSizesObserver = nil
         subscription?.cancel()
         subscription = nil
         listing = nil

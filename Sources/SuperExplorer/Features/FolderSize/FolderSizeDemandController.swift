@@ -50,7 +50,8 @@ final class FolderSizeDemandController: NSViewController {
         loop = ObservationLoop { [weak self] in self?.refresh() }
         observers.append(
             NotificationCenter.default.addObserver(forName: ListViewHooks.visibleRowsDidChange, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshSoon() }
+                // (the rows matter only while the list shows folder sizes: no work per scroll otherwise)
+                MainActor.assumeIsolated { if FolderSizeSettings.shared.showInList { self?.refreshSoon() } }
             })
     }
 
@@ -115,19 +116,35 @@ final class FolderSizeDemandController: NSViewController {
         wasShowing = false
     }
 
+    /// The folders among the first 4,000 selected items — looked up once per selection and listing, not again on every scroll (an
+    /// unchanged selection is the same array, which compares in O(1)).
+    private var selectionCache: (version: Int, selection: [URL], folders: [URL])?
+
+    private func foldersAmong(_ selection: [URL], in listed: PaneEntries, of pane: PaneID) -> [URL] {
+        let entries = listed.entries  // (read on a cache hit too: the observation loop must follow it)
+        // ⌘A (as many selected as listed): every folder there is, from the list's own cache — no URL is compared or looked up, also
+        // while a re-sort has the selection in another order than the rows
+        if selection.count == entries.count { return foldersOf(pane: pane, listed, skippingRoots: false, mounts: []).urls }
+        if let hit = selectionCache, hit.version == listed.entriesVersion, hit.selection == selection { return hit.folders }
+        // (the row index of a big list is built in the background once something is selected; with nothing selected it is not
+        // touched, or this would build it on the main thread)
+        let index = listed.index
+        var folders: [URL] = []
+        for url in selection.prefix(4_000) {
+            guard let row = index.row(of: url), row < entries.count, entries[row].hasMeasurableSize else { continue }
+            folders.append(url)
+        }
+        selectionCache = (listed.entriesVersion, selection, folders)
+        return folders
+    }
+
     /// Every folder of a list in display order, and the row of each — rebuilt only when the list's entries are other ones.
     private var folderCache: [PaneID: (version: Int, skipping: Bool, urls: [URL], rows: [Int])] = [:]
 
     private func foldersOf(pane: PaneID, _ listed: PaneEntries, skippingRoots: Bool, mounts: [String]) -> (urls: [URL], rows: [Int]) {
         let version = listed.entriesVersion
         if let hit = folderCache[pane], hit.version == version, hit.skipping == skippingRoots { return (hit.urls, hit.rows) }
-        var urls: [URL] = []
-        var rows: [Int] = []
-        for (row, entry) in listed.entries.enumerated() where entry.isDirectoryOnDisk {
-            if skippingRoots, FolderSizePolicy.isManualOnly(entry.url, mounts: mounts) { continue }
-            urls.append(entry.url)
-            rows.append(row)
-        }
+        let (urls, rows) = FolderSizeRanking.measurableFolders(in: listed.entries, skippingRootsOf: skippingRoots ? mounts : nil)
         folderCache[pane] = (version, skippingRoots, urls, rows)
         return (urls, rows)
     }
@@ -146,6 +163,13 @@ final class FolderSizeDemandController: NSViewController {
     /// How many entries the sorted list has (the re-sort's pace follows it).
     private(set) var sortedListCount = 0
     private(set) var sortsBySize = false
+    /// More folders are selected than are measured at once: as answers come in, the next ones take their place.
+    private(set) var selectionIsTruncated = false
+
+    /// The store has new answers.
+    func answersChanged() {
+        if selectionIsTruncated { refreshSoon() }
+    }
 
     // MARK: what the window wants
 
@@ -165,17 +189,14 @@ final class FolderSizeDemandController: NSViewController {
         var selectedEntry: FileEntry?
         var selectedFolders: [URL] = []
         if !selection.isEmpty {
-            // (the row index of a big list is built in the background once something is selected; with nothing selected it is not
-            // touched here, or this would build it on the main thread)
-            let index = paneEntries.index
-            if selection.count == 1, let row = index.row(of: selection[0]), row < entries.count { selectedEntry = entries[row] }
-            if selection.count > 1 {
-                for url in selection.prefix(4_000) {
-                    guard let row = index.row(of: url), row < entries.count, entries[row].isDirectoryOnDisk else { continue }
-                    selectedFolders.append(url)
-                    if selectedFolders.count >= FolderSizePolicy.selectionLimit { break }
-                }
-            }
+            if selection.count == 1, let row = paneEntries.index.row(of: selection[0]), row < entries.count { selectedEntry = entries[row] }
+            if selection.count > 1 { selectedFolders = foldersAmong(selection, in: paneEntries, of: active.id) }
+        }
+        // more folders than are measured at once: the ones without a fresh answer first
+        selectionIsTruncated = selectedFolders.count > FolderSizePolicy.selectionLimit
+        if selectionIsTruncated {
+            selectedFolders = Array(
+                selectedFolders.lazy.filter { store.result(of: $0)?.isStale ?? true }.prefix(FolderSizePolicy.selectionLimit))
         }
         let target = FolderSizePolicy.target(paneFolder: active.path, selectedEntry: selectedEntry)
         let mounts = volumes.flatMap(\.mountPaths)
@@ -208,7 +229,7 @@ final class FolderSizeDemandController: NSViewController {
             let handle = ListViews.handle(for: pane.id)
             let shownRows = handle?.visibleRows() ?? 0..<0
             let shown = handle?.visibleEntries() ?? []
-            let visible = shown.filter { $0.isDirectoryOnDisk && !(mayHoldRoots && FolderSizePolicy.isManualOnly($0.url, mounts: mounts)) }.map(\.url)
+            let visible = shown.filter { $0.hasMeasurableSize && !(mayHoldRoots && FolderSizePolicy.isManualOnly($0.url, mounts: mounts)) }.map(\.url)
             var folders: [URL] = []
             var focus = 0
             if pane.sort.key == .size {
@@ -223,7 +244,7 @@ final class FolderSizeDemandController: NSViewController {
         sortsBySize = !sortedPanes.isEmpty
         for stale in paneOwners.subtracting(live) { store.removeOwner(stale) }
         paneOwners = live
-        for gone in folderCache.keys where !live.contains("\(owner).\(gone)") { folderCache[gone] = nil }
+        for gone in folderCache.keys where !live.contains("\(owner).\(gone)") && gone != active.id { folderCache[gone] = nil }
 
         // ---- where to watch ----
         // the folders of every pane being measured for: the stream is recursive, so the pane's folder covers its rows and its selection

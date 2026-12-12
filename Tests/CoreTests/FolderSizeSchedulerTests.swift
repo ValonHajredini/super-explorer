@@ -239,4 +239,94 @@ struct FolderSizeSchedulerTests {
         }
         #expect(Date().timeIntervalSince(began) < 5, "the cursor skips what is settled; planning does not walk the settled part again")
     }
+
+    @Test func whatIsBelowAFolderNobodyWatchesAnyMoreIsMeasuredAgainWhenNextWanted() {
+        var s = FolderSizeScheduler()
+        let a = folder("p/a"), deep = folder("p/kept/b"), away = folder("q/c")
+        s.setPane(owner: "w", visible: [a, deep, away], now: 0)
+        _ = start(&s, at: 1)
+        for url in [a, deep, away] { s.finished(url, totals: totals(1), now: 1.1) }
+        s.setPane(owner: "w", visible: [], now: 2)  // the pane leaves
+        s.distrust(under: folder("p"), watched: [folder("p/kept")])
+        #expect(s.result(of: a)?.isStale == true, "nobody watches it any more")
+        #expect(s.result(of: deep)?.isStale == false, "still under a watched folder")
+        #expect(s.result(of: away)?.isStale == false, "outside the folder that was let go")
+        s.setPane(owner: "w", visible: [a, deep, away], now: 10)
+        #expect(start(&s, at: 10.2) == [a], "shown from memory, and walked again; the others are trusted")
+        #expect(s.result(of: a) != nil)
+    }
+
+    @Test func aListThatOnlyScrolledIsStillSettledAndAChangeInItIsStillFound() {
+        var s = FolderSizeScheduler()
+        let all = folders(50)
+        s.setPane(owner: "p", visible: [], listed: all, focus: 0, now: 0)
+        var now = 1.0
+        while true {
+            let batch = s.plan(now: now).start
+            if batch.isEmpty { break }
+            for url in batch { s.finished(url, totals: totals(1), now: now) }
+            now += 0.001
+        }
+        s.setPane(owner: "p", visible: Array(all[20..<25]), listed: all, focus: 20, now: now)
+        #expect(s.plan(now: now + 1).isEmpty)
+        s.invalidate(under: all[40], now: now + 1)
+        #expect(start(&s, at: now + 5) == [all[40]])
+    }
+
+    @Test func aRowThatScrollsOutOfViewBeforeItsWalkIsStillMeasuredForASortedList() {
+        var s = FolderSizeScheduler()
+        let all = folders(10)
+        s.setPane(owner: "p", visible: [all[0], all[1], all[2], all[3]], listed: all, focus: 0, now: 0)
+        var walked: Set<URL> = []
+        var now = 1.0
+        var batch = start(&s, at: now)
+        // the view scrolls down while the first walks run: all[3], on screen until now, has not been walked
+        s.setPane(owner: "p", visible: [all[8], all[9]], listed: all, focus: 8, now: now)
+        for _ in 0..<20 {
+            for url in batch where s.running[url] != nil {
+                s.finished(url, totals: totals(1), now: now)
+                walked.insert(url)
+            }
+            now += 1
+            batch = start(&s, at: now)
+        }
+        #expect(walked.isSuperset(of: all.dropFirst(3)), "everything the list holds is measured in the end")
+    }
+
+    @Test func aListTooBigForTheMemoryOfAnswersKeepsThemAllWhileItIsWanted() {
+        var options = FolderSizeScheduler.Options()
+        options.maxResults = 100
+        var s = FolderSizeScheduler(options: options)
+        let all = folders(400)
+        s.setPane(owner: "p", visible: [], listed: all, focus: 0, now: 0)
+        var now = 1.0
+        while true {
+            let batch = s.plan(now: now).start
+            if batch.isEmpty { break }
+            for url in batch { s.finished(url, totals: totals(1), now: now) }
+            now += 0.001
+        }
+        #expect(s.results.count == 400, "what is wanted is never dropped (and never walked twice)")
+        s.removeOwner("p", now: now)
+        s.setPane(owner: "p", visible: [folder("z")], now: now)
+        _ = start(&s, at: now + 1)
+        for _ in 0..<60 { s.finished(folder("z"), totals: totals(1), now: now + 2) }
+        #expect(s.results.count <= 401)
+    }
+
+    @Test func scrollingAndSelectingInAHugeSortedListStaysCheap() {
+        var s = FolderSizeScheduler()
+        let all = folders(100_000)
+        s.setPane(owner: "p", visible: Array(all[0..<40]), listed: all, focus: 0, now: 0)
+        _ = s.plan(now: 1)
+        let began = Date()
+        for i in 1...50 {
+            s.setPane(owner: "p", visible: Array(all[i..<(i + 40)]), listed: all, focus: i, now: 1 + Double(i) / 100)
+            s.setSelected(owner: "w", [all[i]], now: 1 + Double(i) / 100)
+            _ = s.plan(now: 1 + Double(i) / 100)
+        }
+        let each = Date().timeIntervalSince(began) / 50
+        print("FS1 scheduler: a scroll and a selection in a list of 100,000 folders: \(each * 1000) ms")
+        #expect(each < 0.05, "no set of 100,000 folders is rebuilt per scroll or arrow key")
+    }
 }

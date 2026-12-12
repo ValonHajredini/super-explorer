@@ -397,6 +397,69 @@ struct FS1_FolderSizeTests {
         }
     }
 
+    // MARK: leaving, split panes, links and folders nobody may open
+
+    @Test("closing one of two panes on the same folder keeps the walks; leaving the folder cancels them")
+    func leavingCancels() async throws {
+        var extra: [String: Fixture.Node] = ["Plain/readme.txt": "x"]
+        for i in 0..<6 { extra["dir\(i)/f.bin"] = .sized(1_000) }
+        let fx = try Self.makeFixture(extra: extra)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.waitCard(app, "the folder itself is measured") { $0["size"].string != nil && $0["calculating"].bool == false }
+            #expect(try await app.command("folder-size.test.hold-walks"))
+            try await app.key("cmd+opt+s")
+            try await app.waitUntil(timeout: 10, "three walks are running") { $0.feature("folder-size")["running"].strings.count == 3 }
+            let rows = try await Self.state(app)["running"].strings
+
+            // a second pane on the same folder wants the same rows: nothing new, and closing it takes nothing away
+            try await app.key("ctrl+cmd+2")
+            try await app.waitUntil("two panes") { $0.feature("split")["paneCount"].int == 2 }
+            #expect(try await app.command("split.close-pane"))
+            try await app.waitUntil("one pane") { $0.feature("split")["paneCount"].int == 1 }
+            let kept = try await Self.state(app)
+            #expect(kept["running"].strings == rows, "the walks went on: \(kept["walks"])")
+            #expect(kept["walks"]["cancelled"].int == 0)
+
+            // into a folder without folders: the walks for the rows left behind are cancelled
+            try await app.doubleClick(identifier: Self.row(fx, "Plain"))
+            try await app.waitUntil("inside Plain") { $0.pane.path == fx.path("Plain") }
+            try await app.waitUntil(timeout: 10, "only the folder we are in is walked") { $0.feature("folder-size")["running"].strings == [fx.path("Plain")] }
+            try await app.waitUntil(timeout: 5, "the cancelled walks ended") { ($0.feature("folder-size")["walks"]["stopped"].int ?? 0) >= 3 }
+            #expect(try await app.command("folder-size.test.release-walks"))
+        }
+    }
+
+    @Test("a link to a folder keeps -- and is not measured, a folder nobody may open says so, and a folder changed while you were elsewhere is measured again")
+    func linksLockedFoldersAndComingBack() async throws {
+        let fx = try Fixture.make(["Real/a.bin": .sized(300_000), "Other/b.bin": .sized(100_000), "Locked/secret.bin": .sized(1_000)])
+        defer { fx.delete() }
+        try FileManager.default.createSymbolicLink(atPath: fx.path("Link"), withDestinationPath: fx.path("Real"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fx.path("Locked"))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fx.path("Locked")) }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.key("cmd+opt+s")
+            try await Self.waitCell(app, fx, "Real") { $0 == "300 KB" }
+            try await Self.waitCell(app, fx, "Other") { $0 == "100 KB" }
+            #expect(try await Self.sizeCell(app, fx, "Link") == "--", "the link is not measured through")
+            #expect(try await Self.sizeCell(app, fx, "Locked") == "--")
+
+            try await Self.select(app, fx, "Link")
+            try await Self.waitCard(app, "a selected link is no selected folder") { $0["kicker"].string == "This folder" }
+            try await Self.select(app, fx, "Locked")
+            try await Self.waitCard(app, "a folder nobody may open") { $0["name"].string == "Locked" && $0["size"].string == "—" }
+
+            // away, a change in a folder nobody watches meanwhile, and back
+            try await app.doubleClick(identifier: Self.row(fx, "Real"))
+            try await app.waitUntil("inside Real") { $0.pane.path == fx.path("Real") }
+            try await Self.waitCard(app, "Real") { $0["name"].string == "Real" && $0["size"].string == "300 KB" }
+            try fx.create("Other/new.bin", .sized(1_000_000))
+            try await app.key("cmd+up")
+            try await app.waitUntil("back") { $0.pane.path == fx.path }
+            try await Self.waitCell(app, fx, "Other", timeout: 20) { Self.matches($0, "1.1", "MB") }
+        }
+    }
+
     // MARK: L1's budgets with Show Folder Sizes on
 
     @Test("100,300 items with Show Folder Sizes on: opening, ⌘A, sorting by Size and Name, End — the main thread stays within L1's budgets")
@@ -410,6 +473,10 @@ struct FS1_FolderSizeTests {
             try await app.waitUntil("sizes are on") { $0.feature("folder-size")["showInList"].bool == true }
             var worst = 0
             func quietly(_ what: String, pause: Int = 1500, budget: Int, _ action: () async throws -> Void) async throws {
+                // (twice, with a breath between: the step before ends by reading the state of 100,000 selected rows — half a second on the
+                // main thread — and a reset in the same run-loop turn would count that as this step's stall)
+                try await app.command("list.debug.reset-stalls")
+                try await Task.sleep(for: .milliseconds(300))
                 try await app.command("list.debug.reset-stalls")
                 try await action()
                 try await Task.sleep(for: .milliseconds(pause))

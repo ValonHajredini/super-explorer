@@ -26,11 +26,6 @@ nonisolated final class PublishedFolderSizes: FolderSizeSource {
 
     func measuredSize(of folder: URL) -> Int64? { state.withLock { $0[folder] } }
 
-    /// Called on the main thread (the status bar's contract): FS1 starts measuring the folders the selection holds.
-    func requestMeasurement(of folders: [URL]) {
-        MainActor.assumeIsolated { FolderSizeStore.shared.request(folders) }
-    }
-
     /// Every measured folder's bytes — the sort's input. A copy-on-write handle: cheap to take, safe to hand to a background task.
     func snapshot() -> [URL: Int64] { state.withLock { $0 } }
     var count: Int { state.withLock { $0.count } }
@@ -49,11 +44,13 @@ nonisolated final class PublishedFolderSizes: FolderSizeSource {
 ///
 /// **Who asks.** Nobody calls "measure this" and waits: the windows say what they *want* — `FolderSizeDemandController` (one per window)
 /// sets the selection's folders and the rows on screen — and the store measures what is wanted, cancelling what no longer is. A reader
-/// takes what is there (`snapshot(of:)`, `result(of:)`) and is told when it changes (`FolderSizeStore.didChange`).
+/// takes what is there (`snapshot(of:)`, `result(of:)`) and is told when it changes (`FolderSizeStore.didChange`). The status bar's
+/// `requestMeasurement` is left to its default (nothing): its window already wants the selected folders, and drops them the moment
+/// they are deselected.
 ///
 /// **For P1 (the preview pane):** a folder that is selected in the active pane is already wanted by its window, so
 /// `FolderSizeStore.shared.snapshot(of: url)` is all the preview needs; it reads `version` inside a SwiftUI body (or observes
-/// `didChange`) to stay live. To ask for a folder that is not selected, `request(_:)` (a 15 s lease).
+/// `didChange`) to stay live.
 @Observable
 final class FolderSizeStore {
     static let shared = FolderSizeStore()
@@ -90,7 +87,6 @@ final class FolderSizeStore {
     @ObservationIgnored private var nextWalkID = 0
     @ObservationIgnored private var wake: Task<Void, Never>?
     @ObservationIgnored private var wakeAt: TimeInterval?
-    @ObservationIgnored private var leases: [URL: TimeInterval] = [:]
     @ObservationIgnored private var changed = Set<URL>()
     @ObservationIgnored private var notifyScheduled = false
     /// The folders each window selected / shows on its card: their walks report progress.
@@ -161,28 +157,6 @@ final class FolderSizeStore {
         applyWatchRoots()
     }
 
-    /// Somebody (the status bar, the preview) wants these measured: kept for 15 s, measured with the selected folders' priority. A folder
-    /// a window has selected is wanted for as long as it is selected anyway, so it needs no lease (and is dropped the moment it is
-    /// deselected, not 15 s later).
-    func request(_ folders: [URL]) {
-        let until = now() + 15
-        for folder in folders where !FolderSizeStore.isManualOnly(folder) && !isSelectedInAWindow(folder) { leases[folder] = until }
-        if leases.count > FolderSizePolicy.selectionLimit {  // keep the newest
-            let keep = leases.sorted { $0.value > $1.value }.prefix(FolderSizePolicy.selectionLimit)
-            leases = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
-        }
-        applyLeases()
-    }
-
-    private func isSelectedInAWindow(_ folder: URL) -> Bool { selectedByOwner.values.contains { $0.contains(folder) } }
-
-    private func applyLeases() {
-        let t = now()
-        leases = leases.filter { $0.value > t }
-        scheduler.setSelected(owner: "requests", leases.keys.sorted { $0.path < $1.path }, now: t)
-        reconcile()
-    }
-
     /// A volume's root: measured only when the person says so (`measureNow`).
     static func isManualOnly(_ folder: URL) -> Bool {
         var mounts = VolumesStore.shared.volumes.flatMap(\.mountPaths)
@@ -239,10 +213,6 @@ final class FolderSizeStore {
 
     private func reconcile() {
         let t = now()
-        if !leases.isEmpty, leases.contains(where: { $0.value <= t }) {
-            leases = leases.filter { $0.value > t }
-            scheduler.setSelected(owner: "requests", leases.keys.sorted { $0.path < $1.path }, now: t)
-        }
         let plan = scheduler.plan(now: t)
         for folder in plan.cancel {
             if let walk = walks.removeValue(forKey: folder) {
@@ -253,9 +223,7 @@ final class FolderSizeStore {
         }
         for folder in plan.start { startWalk(folder) }
         stats.peak = max(stats.peak, walks.count)
-        var due = plan.wakeAt
-        if let lease = leases.values.min() { due = min(due ?? lease, lease) }
-        scheduleWake(at: due)
+        scheduleWake(at: plan.wakeAt)
     }
 
     private func scheduleWake(at moment: TimeInterval?) {
@@ -292,7 +260,7 @@ final class FolderSizeStore {
 
     /// What a walk calls (off the main thread) to say how many bytes it has met — only for folders a window selected.
     private func reporter(for folder: URL, id: Int) -> @Sendable (Int64) -> Void {
-        guard selectedByOwner.values.contains(where: { $0.contains(folder) }) || leases[folder] != nil else { return { _ in } }
+        guard selectedByOwner.values.contains(where: { $0.contains(folder) }) else { return { _ in } }
         return { bytes in
             Task { @MainActor in FolderSizeStore.shared.noteProgress(folder, id: id, bytes: bytes) }
         }
@@ -341,6 +309,10 @@ final class FolderSizeStore {
 
     private func applyWatchRoots() {
         let wanted = Set(watchRoots.values.joined())
+        // what was measured below a folder nobody watches any more cannot be trusted for long
+        for root in watchedRoots where !wanted.contains(root) {
+            scheduler.distrust(under: PathUtil.url(root), watched: wanted.map { PathUtil.url($0) })
+        }
         guard !wanted.isEmpty else {
             watcher?.stopAll()
             return

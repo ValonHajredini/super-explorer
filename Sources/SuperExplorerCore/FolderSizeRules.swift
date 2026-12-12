@@ -62,7 +62,7 @@ public enum FolderSizePolicy {
     /// - Parameters:
     ///   - selectedEntry: the entry of the pane's selection when exactly one item is selected (the caller looks it up), else `nil`.
     public static func target(paneFolder: URL, selectedEntry: FileEntry?) -> Target {
-        if let entry = selectedEntry, entry.isDirectoryOnDisk { return Target(url: entry.url, kind: .selected) }
+        if let entry = selectedEntry, entry.hasMeasurableSize { return Target(url: entry.url, kind: .selected) }
         return Target(url: paneFolder, kind: .current)
     }
 

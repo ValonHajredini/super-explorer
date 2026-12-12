@@ -28,6 +28,7 @@ final class FolderSizeCoordinator {
     private func answersChanged() {
         if FolderSizeSettings.shared.showInList { ListViewHooks.shared.invalidateRowStyles() }
         NotificationCenter.default.post(name: StatusBarSeams.folderSizesDidChange, object: nil)
+        for controller in controllers.allObjects { controller.answersChanged() }
         if FolderSizeSettings.shared.showInList, sortingPanes { resortSoon() }
     }
 
@@ -52,6 +53,6 @@ final class FolderSizeCoordinator {
     func resortNow() {
         lastSort = ProcessInfo.processInfo.systemUptime
         resorts += 1
-        NotificationCenter.default.post(name: PaneEntries.filtersDidChange, object: nil)
+        NotificationCenter.default.post(name: PaneEntries.folderSizesDidChange, object: nil)
     }
 }

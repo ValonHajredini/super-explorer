@@ -1,5 +1,6 @@
 import CoreServices
 import Foundation
+import Synchronization
 
 /// Tells the store which folders had something happen inside them: one FSEvents stream per folder it is asked to watch (a pane's folder —
 /// FSEvents is recursive, so every folder that is measured on that pane's behalf is below it). Events are coalesced over half a second,
@@ -21,11 +22,50 @@ final class FolderSizeWatcher {
         }
     }
 
-    private struct Stream {
-        let ref: FSEventStreamRef
-        let box: Unmanaged<Box>
-        let startedAt: TimeInterval
-        let started: Bool
+    /// One watched root's stream. FSEvents calls talk to `fseventsd` and can take hundreds of milliseconds on a busy Mac, so the
+    /// stream is made, started and torn down on the watcher's queue, never on the main thread.
+    private nonisolated final class Stream: Sendable {
+        /// When it was started; nil = not (yet) running.
+        let startedAt = Mutex<TimeInterval?>(nil)
+        /// Touched on the watcher's (serial) queue only.
+        nonisolated(unsafe) var ref: FSEventStreamRef?
+        nonisolated(unsafe) var box: Unmanaged<Box>?
+
+        func start(root: String, box wrapped: Box, on queue: DispatchQueue) {
+            let unmanaged = Unmanaged.passRetained(wrapped)
+            var context = FSEventStreamContext(version: 0, info: unmanaged.toOpaque(), retain: nil, release: nil, copyDescription: nil)
+            // file-level events: a file that grows reports itself (a folder-level stream only says a folder's entries changed)
+            let flags = UInt32(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
+            guard
+                let created = FSEventStreamCreate(
+                    kCFAllocatorDefault, folderSizeCallback, &context, [root] as CFArray,
+                    FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.4, flags)
+            else {
+                unmanaged.release()
+                return
+            }
+            FSEventStreamSetDispatchQueue(created, queue)
+            guard FSEventStreamStart(created) else {
+                FSEventStreamInvalidate(created)
+                FSEventStreamRelease(created)
+                unmanaged.release()
+                return
+            }
+            ref = created
+            box = unmanaged
+            startedAt.withLock { $0 = ProcessInfo.processInfo.systemUptime }
+        }
+
+        /// On the queue, like the callback: no callback can be reading the box while it is released.
+        func stop() {
+            guard let running = ref else { return }
+            FSEventStreamStop(running)
+            FSEventStreamInvalidate(running)
+            FSEventStreamRelease(running)
+            box?.release()
+            ref = nil
+            box = nil
+        }
     }
 
     /// How long a stream is blind after it starts (measured: FSEvents needs a few tenths of a second to be live).
@@ -45,7 +85,7 @@ final class FolderSizeWatcher {
     /// The roots whose stream has been running longer than `blindSeconds`.
     var liveRoots: [String] {
         let now = ProcessInfo.processInfo.systemUptime
-        return streams.filter { $0.value.started && now - $0.value.startedAt >= Self.blindSeconds }.keys.sorted()
+        return streams.filter { entry in entry.value.startedAt.withLock { $0.map { now - $0 >= Self.blindSeconds } ?? false } }.keys.sorted()
     }
 
     /// Watch exactly these folders: streams for new ones start, streams for the ones that are not named any more stop.
@@ -55,39 +95,22 @@ final class FolderSizeWatcher {
     }
 
     private func start(_ root: String) {
-        let url = URL(fileURLWithPath: root)
-        let real = url.realPath
+        let real = URL(fileURLWithPath: root).realPath
         let handler = onChange
         let box = Box(realRoot: real, root: root) { folders, rescan in
             Task { @MainActor in
                 handler(folders.map { URL(fileURLWithPath: $0) }, rescan ? URL(fileURLWithPath: root) : nil)
             }
         }
-        let unmanaged = Unmanaged.passRetained(box)
-        var context = FSEventStreamContext(version: 0, info: unmanaged.toOpaque(), retain: nil, release: nil, copyDescription: nil)
-        // file-level events: a file that grows reports itself (a folder-level stream only says a folder's entries changed)
-        let flags = UInt32(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
-        guard
-            let ref = FSEventStreamCreate(
-                kCFAllocatorDefault, folderSizeCallback, &context, [real] as CFArray,
-                FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.4, flags)
-        else {
-            unmanaged.release()
-            return
-        }
-        FSEventStreamSetDispatchQueue(ref, queue)
-        let started = FSEventStreamStart(ref)
-        streams[root] = Stream(ref: ref, box: unmanaged, startedAt: ProcessInfo.processInfo.systemUptime, started: started)
+        let stream = Stream()
+        streams[root] = stream
+        let queue = queue
+        queue.async { @Sendable in stream.start(root: real, box: box, on: queue) }
     }
 
     private func stop(_ root: String) {
         guard let stream = streams.removeValue(forKey: root) else { return }
-        if stream.started { FSEventStreamStop(stream.ref) }
-        FSEventStreamInvalidate(stream.ref)
-        FSEventStreamRelease(stream.ref)
-        // the callback may be running right now and read the box: release it on the (serial) queue, after that callback
-        let box = stream.box
-        queue.async { box.release() }
+        queue.async { @Sendable in stream.stop() }
     }
 
     func stopAll() { for root in Array(streams.keys) { stop(root) } }

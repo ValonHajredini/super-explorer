@@ -14,7 +14,7 @@ import SuperExplorerCore
 final class FileJournal {
     /// Posted (on the main thread) once per recorded entry; `object` is the journal, `userInfo["entry"]` the `JournalEntry`.
     static let didRecord = Notification.Name("SuperExplorer.FileJournal.didRecord")
-    static let entryKey = "entry"
+    nonisolated static let entryKey = "entry"
 
     let capacity: Int
     private(set) var entries: [JournalEntry] = []
@@ -40,5 +40,5 @@ final class FileJournal {
 
 extension Notification {
     /// The `JournalEntry` of a `FileJournal.didRecord` notification.
-    var journalEntry: JournalEntry? { userInfo?[FileJournal.entryKey] as? JournalEntry }
+    nonisolated var journalEntry: JournalEntry? { userInfo?[FileJournal.entryKey] as? JournalEntry }
 }

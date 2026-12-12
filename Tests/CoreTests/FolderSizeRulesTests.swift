@@ -124,6 +124,14 @@ struct FolderSizeRulesTests {
         #expect(down == ["big.bin", "Media", "Notes", "small.txt", "Empty", "Locked"])
     }
 
+    @Test func aLinkToAFolderIsNeverGivenItsTargetsSize() {
+        let link = FileEntry(url: PathUtil.url("/tmp/fs1/link"), isDirectory: true, isSymlink: true)
+        #expect(!link.hasMeasurableSize)
+        let sorted = FolderSizeRanking.sorted([folder("big"), link], by: SortSpec(.size, ascending: false), sizes: [link.url: 99, folder("big").url: 5])
+        #expect(sorted.map(\.name) == ["big", "link"], "the number under the link's URL is not used")
+        #expect(FolderSizePolicy.target(paneFolder: PathUtil.url("/tmp/fs1"), selectedEntry: link).kind == .current)
+    }
+
     @Test func theSortDoesNotLeaveMadeUpSizesOnTheEntries() {
         let list = [folder("A"), file("f", 1)]
         let sorted = FolderSizeRanking.sorted(list, by: SortSpec(.size), sizes: [folder("A").url: 99])

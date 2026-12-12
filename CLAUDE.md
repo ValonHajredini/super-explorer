@@ -1231,7 +1231,7 @@ slider, order 5) must sit AFTER it: the slider keeps the far-right place.
   can and its tooltip says folders are not counted.
 - **Seams** (`StatusBarSeams.shared`, set from your own `Feature.register(in:)`; documented in `StatusBarSeams.swift`):
   `groupCount: ((PaneContext) -> Int)?` (G1: "7 items, 3 groups"; read inside the SwiftUI body, so `@Observable` state keeps it live) and
-  `folderSizes: (any FolderSizeSource)?` (FS1: `measuredSize(of:)` is a lookup in memory, `requestMeasurement(of:)` asks for more; post
+  `folderSizes: (any FolderSizeSource)?` (FS1: `measuredSize(of:)` is a lookup in memory, `requestMeasurement(of:)` says which are missing (FS1 ignores it: the window already wants its selection); post
   `StatusBarSeams.folderSizesDidChange` when it has new numbers and the bar adds the selection up again). A measured folder counts in the total, one that is not
   yet leaves the "(…)" without it and is asked about. FS1 walks with Core's `FolderSize.measure` (I1's — the app's one folder walker, see "Get Info").
 - **View ▸ Hide Status Bar / Show Status Bar (⌘/, Finder's; command `view.toggle-status-bar`)** — one choice for every window, remembered in settings namespace
@@ -2134,7 +2134,10 @@ the preview pane's "Size" row of a folder (P1's `previewInfoRows` seam). **There
   selection and the folder the card names, settle 0.3 s), `setPane(visible:listed:focus:)` (tier 1 the rows on screen, settle 0.15 s, top row first; tier 2 — only while a list
   is sorted by Size — the rest of its folders, nearest to the visible rows first), `plan(now:) → {start, cancel, wakeAt}`: **at most 3 walks at a time**, a walk for a folder nobody
   wants any more is cancelled, a running walk is never pre-empted by a more important one. `finished(_:totals:)` (nil totals = cancelled, records nothing). `invalidate(under:)`
-  marks the folder and every ancestor stale (a walk that was running becomes dirty and is followed by another); a stale folder is measured again after `max(0.5 s, 10 × its last walk)`
+  marks the folder and every ancestor stale (a walk that was running becomes dirty and is followed by another); `distrust(under:watched:)` marks what lies below a watched
+  root that was let go (the pane went elsewhere), so it is shown from memory and walked again when next wanted. A list can hold 100,000 folders: `since` (the settle clock) is
+  kept for selected and visible folders only, each pane keeps its own list as a set that a scroll reuses, and pruning never re-sorts answers that are all wanted —
+  nothing per scroll or arrow key is proportional to the list. A stale folder is measured again after `max(0.5 s, 10 × its last walk)`
   (never later than 30 s after the first change, so a folder that changes all the time still gets re-measured), a result older than 5 min is refreshed only while somebody looks at it.
   `FolderSizePolicy` (selection limit 200, `isManualOnly`, the card's target, `sortInterval`), `DiskBar` (segments, "too small", the legend), `FolderSizeText`, `FolderSizeRanking`.
 - **`FolderSizeStore` (`@Observable`, one per app)** owns a scheduler, runs the walks (`@concurrent`, `Task` per walk, identified by a token so an old cancelled task finishing never
@@ -2142,17 +2145,19 @@ the preview pane's "Size" row of a folder (P1's `previewInfoRows` seam). **There
   `FolderSizeStore.didChange` notification with the folders that changed) and watches them. **Nothing runs on the main thread but bookkeeping**; `store.published`
   (`PublishedFolderSizes`, a `Mutex<[URL: Int64]>`) is the thread-safe mirror the status bar (`FolderSizeSource`) and a background sort read.
 - **Who asks:** nobody calls "measure this". `FolderSizeDemandController` (one hidden `overlays` controller per window, an `ObservationLoop`) tells the store what its window
-  wants — the selected folders (≤ 200) and the folder the disk card names, and with Show Folder Sizes on the folders of each list pane that are on screen (`ListViewHandle.visibleEntries()`,
+  wants — the selected folders (200 at a time among the first 4,000 selected; the next ones follow as answers come in) and the folder the disk card names, and with Show Folder Sizes on the folders of each list pane that are on screen (`ListViewHandle.visibleEntries()`,
   re-read when `ListViewHooks.visibleRowsDidChange` is posted by a scroll / resize / new entries) plus, while sorted by Size, all its folders — and withdraws it all while the window is
   closed or minimised. **The preview pane's row** (`FolderSizeFeature.previewText`, wording in Core `FolderSizeText.previewRow`) reads the store inside the pane's SwiftUI body —
   `version` and `progress` are observed, so it says "Calculating… 1.2 GB" while a long walk runs and follows every later change; the folder the pane describes (the one
   selected in the active pane, else the pane's own) is already wanted by its window. Anyone else reads `FolderSizeStore.shared.snapshot(of: url)` the same way (or observes
-  `didChange`); for a folder no window has selected call `request([url])` (a 15 s lease). **A volume's root is never measured on its own** (`/`, a mount point): the card says "—" and offers **Calculate**
+  `didChange`). The status bar's `requestMeasurement` is deliberately not implemented: what it would ask for is the selection, which its window already wants (and drops when
+  it is deselected). **A symbolic link to a folder is not measured** (`FileEntry.hasMeasurableSize`; Finder and Get Info show the link itself): its row keeps "--", a selected one
+  leaves the card on "This folder" — a pane INSIDE a linked folder is measured through the link. **A volume's root is never measured on its own** (`/`, a mount point): the card says "—" and offers **Calculate**
   (`FolderSizeWindowState.calculate()`), the list keeps "--", the status bar leaves it out.
 - **Show Folder Sizes** (`view.show-folder-sizes`, ⌥⌘S, View ▸ after Show Hidden Files; **off by default**; settings namespace `folder-size` = `{showInList}`, one choice for the app):
   the Size cell of a folder (and package) row is a `ListRowStyle.columnText[.size]` contribution (`folder-size.cell`): "Calculating…" until its walk has answered, then the size, "--" for a
   folder nobody may open; rows are redrawn in place (`invalidateRowStyles()`) when answers arrive. A file keeps its own size.
-- **Sorting by Size uses the real sizes** while the setting is on: `PaneEntries.folderSizesForSort` (a closure set by the feature) hands `EntryPipeline.prepare(folderSizes:)` a snapshot,
+- **Sorting by Size uses the real sizes** while the setting is on: `PaneEntries.folderSizesForSort` (a closure set by the feature; when its answers change post `PaneEntries.folderSizesDidChange`, which only panes sorted by Size follow) hands `EntryPipeline.prepare(folderSizes:)` a snapshot,
   `FolderSizeRanking.sorted` substitutes it for the sort only (**entries are never mutated**: the icon view and the status bar still read `entry.size`) and a folder **not measured yet has size −1,
   which sorts last in both directions** (`Sorting.isUnmeasured`, mirrored in `FastOrder`; equal unmeasured ones by name). With the setting off a folder still has no size (nil) and sorts first ascending
   as in L1. While answers come in `FolderSizeCoordinator` re-sorts at most once per `FolderSizePolicy.sortInterval` (≥ 0.4 s, 2.5 s at 100,000 entries) so rows move in steps.
@@ -2160,8 +2165,9 @@ the preview pane's "Size" row of a folder (P1's `previewInfoRows` seam). **There
   sizes are on, never a volume's root, mapped back from `/private/…` to the spelling the app uses; a batch invalidates only the changed folders and their ancestors, and
   `FileJournal.didRecord` (our own copies, moves, trashes) does the same at once. A brand-new stream is blind for ~0.7 s: `features["folder-size"].watch.live` lists the roots that are past it
   (an e2e waits for it before changing a folder). Lost events (`MustScanSubDirs`, dropped) invalidate everything under the root.
+  **Make, start and stop the stream on the watcher's queue**: those FSEvents calls wait for `fseventsd` and held the main thread up to 323 ms on a busy Mac.
 - **Disk card seams** (`Features/Volumes/DiskCardSeams.swift`, additive in SB1's `DiskCardView`): `bar(context, volume) → AnyView?` replaces the stock gauge, `footer(context, volume) → AnyView?`
-  adds rows under the caption. FS1's bar is a 6 pt capsule — system accent for what is used, `accent.mix(white 55 %)` for the folder's slice, `.quaternary` track, **no hex**; the slice is
+  adds rows under the caption. FS1's bar is a 6 pt capsule — system accent for what is used, a light system blue for the folder's slice (the legend says "Light blue", whatever the accent is), `.quaternary` track, **no hex**; the slice is
   taken out of the used part, never thinner than 1.2 % of the bar ("too small to show" below 0.05 %: the legend says so). The words come from `FolderSizeCardModel` (one place for the card and the test state).
 - **Test state** `features["folder-size"]`: `showInList`, `running` (paths of the walks that run), `results`, `walks {started, finished, cancelled, peak, waitingAtGate}`, `held`,
   `watch {roots, live, batches, invalidations}`, `resorts`, `version`, `diskCard {kind, path, kicker, name, size, legend, calculating, needsCalculate, volume, usedPercent, slicePercent, tooSmall}`,

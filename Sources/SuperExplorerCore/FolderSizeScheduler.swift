@@ -91,6 +91,10 @@ public struct FolderSizeScheduler: Sendable {
         var visible: [URL]
         var listed: [URL]
         var focus: Int
+        /// `listed` as a set, and when the pane first gave a list: a background folder settles from then (`since` holds only the
+        /// selected and the visible folders — a list can hold 100,000 and must not be walked over on every scroll or arrow key).
+        var listedSet: Set<URL>
+        var listedSince: TimeInterval
         /// `listed` indices, nearest to `focus` first.
         var order: [Int32]
         /// Where `order` starts looking again: everything before it is settled (fresh) — reset by anything that could change that.
@@ -103,7 +107,6 @@ public struct FolderSizeScheduler: Sendable {
     private var paneOwners: [String] = []
     private var selectedSet = Set<URL>()
     private var visibleSet = Set<URL>()
-    private var listedSet = Set<URL>()
     /// The first moment a folder has been wanted without a break.
     private var since: [URL: TimeInterval] = [:]
 
@@ -116,11 +119,10 @@ public struct FolderSizeScheduler: Sendable {
     public func result(of folder: URL) -> FolderSizeResult? { results[folder] }
     public func isRunning(_ folder: URL) -> Bool { running[folder] != nil }
     public func isWanted(_ folder: URL) -> Bool {
-        selectedSet.contains(folder) || visibleSet.contains(folder) || listedSet.contains(folder)
+        selectedSet.contains(folder) || visibleSet.contains(folder) || panes.values.contains { $0.listedSet.contains(folder) }
     }
     /// Is somebody waiting for this folder's FIRST answer (it has none, and it is wanted)?
     public func isAwaiting(_ folder: URL) -> Bool { results[folder] == nil && isWanted(folder) }
-    public var wantedCount: Int { selectedSet.count + visibleSet.count + listedSet.count }
 
     // MARK: demand
 
@@ -147,8 +149,16 @@ public struct FolderSizeScheduler: Sendable {
             let focus = listed.isEmpty ? 0 : min(max(focus, 0), listed.count - 1)
             if let old = panes[owner], old.visible == visible, old.listed == listed, old.focus == focus { return }
             if panes[owner] == nil { paneOwners.append(owner) }
-            panes[owner] = PaneDemand(
-                visible: visible, listed: listed, focus: focus, order: Self.nearestFirst(count: listed.count, focus: focus))
+            let old = panes[owner]
+            // the same list, only scrolled: its set is reused (arrays sharing one buffer compare in O(1)), and a list whose every
+            // folder was settled stays so
+            let same = old?.listed == listed
+            var demand = PaneDemand(
+                visible: visible, listed: listed, focus: focus, listedSet: same ? old!.listedSet : Set(listed),
+                listedSince: (old?.listed.isEmpty ?? true) ? now : old!.listedSince,
+                order: Self.nearestFirst(count: listed.count, focus: focus))
+            if same, let old, old.cursor >= old.order.count { demand.cursor = demand.order.count }
+            panes[owner] = demand
         }
         demandChanged(now: now)
     }
@@ -186,13 +196,16 @@ public struct FolderSizeScheduler: Sendable {
     private mutating func demandChanged(now: TimeInterval) {
         selectedSet = Set(selected.values.joined())
         visibleSet = Set(panes.values.lazy.flatMap(\.visible))
-        listedSet = Set(panes.values.lazy.flatMap(\.listed))
         // a folder wanted without a break keeps its first moment; one nobody wants forgets it (it settles again next time)
         var kept = [URL: TimeInterval](minimumCapacity: since.count)
-        for set in [selectedSet, visibleSet, listedSet] {
+        for set in [selectedSet, visibleSet] {
             for folder in set where kept[folder] == nil { kept[folder] = since[folder] ?? now }
         }
         since = kept
+    }
+
+    /// Something made a settled folder due again: every list is looked through from the start.
+    private mutating func rescanLists() {
         for key in Array(panes.keys) { panes[key]?.cursor = 0 }
     }
 
@@ -221,7 +234,28 @@ public struct FolderSizeScheduler: Sendable {
             if folder.isFilesystemRoot { break }
             folder = folder.parentFolder
         }
-        for key in Array(panes.keys) { panes[key]?.cursor = 0 }
+        rescanLists()
+    }
+
+    /// Nobody watches `root` any more (its pane went elsewhere): what is known at and below it — except under a folder that is still
+    /// `watched` — may go out of date unnoticed, so it is walked again when next wanted (at once when the walk was cheap, after the
+    /// usual pause when it was not). The answer is shown until the new one arrives.
+    public mutating func distrust(under root: URL, watched: [URL]) {
+        var changed = false
+        for (folder, result) in results where result.staleSince == nil {
+            guard folder == root || PathUtil.isInside(folder, of: root),
+                !watched.contains(where: { folder == $0 || PathUtil.isInside(folder, of: $0) })
+            else { continue }
+            var stale = result
+            stale.staleSince = result.measuredAt
+            stale.refreshAt = result.measuredAt + refreshPause(after: result.walkSeconds)
+            results[folder] = stale
+            changed = true
+        }
+        if changed {
+            version += 1
+            rescanLists()
+        }
     }
 
     /// Forget what is known about `folder` and everything inside it (it was moved, trashed or its volume went away).
@@ -229,18 +263,25 @@ public struct FolderSizeScheduler: Sendable {
         let root = folder.fileNormalized
         let gone = results.keys.filter { $0 == root || PathUtil.isInside($0, of: root) }
         for key in gone { results[key] = nil }
-        if !gone.isEmpty { version += 1 }
+        if !gone.isEmpty {
+            version += 1
+            rescanLists()
+        }
     }
 
     private mutating func markStale(_ folder: URL, now: TimeInterval) {
         guard var result = results[folder] else { return }
-        let wait = max(options.refreshDebounce, min(result.walkSeconds * options.refreshCostFactor, options.ttl))
+        let wait = refreshPause(after: result.walkSeconds)
         let first = result.staleSince ?? now
         result.staleSince = first
         // each change pushes the refresh out (it waits for quiet), but never beyond `maxStaleDelay` after the first one
         result.refreshAt = min(now + wait, first + max(options.maxStaleDelay, wait))
         results[folder] = result
         version += 1
+    }
+
+    private func refreshPause(after walkSeconds: TimeInterval) -> TimeInterval {
+        max(options.refreshDebounce, min(walkSeconds * options.refreshCostFactor, options.ttl))
     }
 
     // MARK: planning
@@ -267,8 +308,8 @@ public struct FolderSizeScheduler: Sendable {
     }
 
     /// When `folder` is due for a walk: ≤ now = now, `.infinity` = nothing to do.
-    private func readyAt(_ folder: URL, settle: TimeInterval, now: TimeInterval) -> TimeInterval {
-        let wantedSince = since[folder] ?? now
+    private func readyAt(_ folder: URL, settle: TimeInterval, now: TimeInterval, listedSince: TimeInterval? = nil) -> TimeInterval {
+        let wantedSince = since[folder] ?? listedSince ?? now
         guard let result = results[folder] else { return wantedSince + settle }
         if let _ = result.staleSince { return max(result.refreshAt, wantedSince + settle) }
         if now - result.measuredAt > max(options.ttl, result.walkSeconds * options.ttlCostFactor) { return now }
@@ -321,18 +362,19 @@ public struct FolderSizeScheduler: Sendable {
             var position = demand.cursor
             while position < demand.order.count {
                 let folder = demand.listed[Int(demand.order[position])]
-                if visibleSet.contains(folder) || selectedSet.contains(folder) || running[folder] != nil {
-                    position += 1
-                    continue
-                }
-                let at = readyAt(folder, settle: options.visibleSettle, now: now)
+                let at = readyAt(folder, settle: options.visibleSettle, now: now, listedSince: demand.listedSince)
                 if at == .infinity {
                     // settled: nothing to do for it until something changes (the cursor may move past it)
                     if advancing { demand.cursor = position + 1 }
                     position += 1
                     continue
                 }
+                // not settled: the cursor stays before it, also while it is walked or wanted by a tier above
                 advancing = false
+                if running[folder] != nil || visibleSet.contains(folder) || selectedSet.contains(folder) {
+                    position += 1
+                    continue
+                }
                 if at > now {
                     wakeAt = min(wakeAt, at)
                     position += 1
@@ -350,14 +392,19 @@ public struct FolderSizeScheduler: Sendable {
         return (best, wakeAt)
     }
 
+    /// Only wanted answers can be over the limit (a list of 100,000 folders sorted by Size): then pruning finds nothing to drop, and
+    /// must not sort them all again after every walk.
+    private var pruneAt = 0
+
     private mutating func prune() {
-        guard results.count > options.maxResults else { return }
+        guard results.count > max(options.maxResults, pruneAt) else { return }
         let target = options.maxResults * 8 / 10
         let oldestFirst = results.sorted { $0.value.measuredAt < $1.value.measuredAt }
         for (folder, _) in oldestFirst {
             if results.count <= target { break }
             if !isWanted(folder) && running[folder] == nil { results[folder] = nil }
         }
+        pruneAt = results.count + max(1, options.maxResults / 10)
         version += 1
     }
 }
