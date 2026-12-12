@@ -675,6 +675,11 @@ there**, because the transfers waiting for this one start only after it returns.
 - **Test seams:** `SE_COPY_THROTTLE_MS` (above); `features.transfers` in `state` (every transfer: title, kind, visible, waiting, cancelling, line, current, bytes / files, fraction, `published`; `visible`, `ring`,
   `popoverShown`, `buttons` = each window's ring: hidden, spinning, value); commands `transfers.test.cancel-1…3` (only under `SE_E2E=1`: Cancel of the n-th transfer — the popover is not a browser window); and the driver's **`target`
   parameter** (below), which lets `click` / `elements` / `screenshot` address the popover (`target: "transfers"`) — register such a window with `E2EAuxiliaryWindows.register(name) { window }`.
+- **Unit tests stop a copy from inside the copy, never from a second thread on a clock (FLK).** `TransferTracker(throttleMilliseconds:onProgress:)` (internal, `@testable`) calls `onProgress` **on the
+  copying thread**, right after it counted bytes, finished a file or named the next one, and the copy waits for it to return: a test cancels there, at a known point ("inside `big.bin`, past 300,000 bytes" —
+  `TransferEngineTests.trackerThatCancels(inside:after:)`), or holds the copy there until another thread has cancelled. A watcher task that polls `snapshot()` and cancels "once the big file has started" lost
+  that race whenever the whole unit suite ran on a busy Mac (Swift Testing's own parallel tests fill the cooperative pool, the watcher was not scheduled for the 0.3 s the copy took: 3 failed runs in 10, 0 in 50
+  since). A throttle of 1 ms stays in those tests only so that the file is written in 256 KiB chunks instead of cloned in one step. No wall-clock assertion either: "promptly" is "not one more chunk after the cancel".
 - Not covered by e2e (hand check): a real ⌘Q (the driver's quit is a timer), the ring next to other toolbar items in a very narrow window, a copy to another volume.
 
 ### Undo, redo and follow moved folders (U1)

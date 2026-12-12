@@ -98,16 +98,47 @@ struct TransferEngineTests {
 
     // MARK: cancel
 
+    /// A tracker that cancels its transfer from inside the copy, at a known point: the copying thread itself says stop right after it
+    /// wrote the chunk that took the transfer past `bytes` while `name` is the file being written. (A second thread that polls the
+    /// counters and cancels "once the big file has started" loses the race on a busy machine: the copy is over before it runs.)
+    /// Throttled by 1 ms a chunk only so that the file is written in 256 KiB chunks instead of cloned in one step.
+    static func trackerThatCancels(inside name: String, after bytes: Int64 = 300_000) -> TransferTracker {
+        TransferTracker(throttleMilliseconds: 1) { tracker in
+            let now = tracker.snapshot()
+            if now.currentName == name, now.bytesDone >= bytes { tracker.cancel() }
+        }
+    }
+
+    /// The cancel comes from ANOTHER thread, as the app's does — and yet at a known point: the copying thread stops after its second
+    /// chunk until that thread has cancelled. No clock decides whether the copy is "in the middle".
     @Test func aCancelStopsACopyInTheMiddleOfAFilePromptlyAndLeavesNoPartialFile() throws {
         let box = try Sandbox()
-        try box.file("big.bin", String(repeating: "x", count: 6_000_000))
-        let tracker = TransferTracker(throttleMilliseconds: 30)  // 256 KiB chunks, ~24 of them: ~0.7 s if left alone
-        let started = Date()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { tracker.cancel() }
+        try box.file("big.bin", String(repeating: "x", count: 6_000_000))  // 23 chunks of 256 KiB
+        let reached = DispatchSemaphore(value: 0)
+        let cancelled = DispatchSemaphore(value: 0)
+        let bytesAtCancel = Mutex<Int64?>(nil)
+        let tracker = TransferTracker(throttleMilliseconds: 1) { tracker in  // throttled: written in chunks, never cloned
+            let done = tracker.snapshot().bytesDone
+            guard done >= 2 * Int64(CopyEngine.throttledChunkBytes) else { return }
+            let first = bytesAtCancel.withLock { seen in
+                defer { seen = seen ?? done }
+                return seen == nil
+            }
+            guard first else { return }
+            reached.signal()
+            _ = cancelled.wait(timeout: .now() + 60)  // the copy stands still until the other thread has cancelled
+        }
+        let canceller = Thread {
+            reached.wait()
+            tracker.cancel()
+            cancelled.signal()
+        }
+        canceller.start()
         #expect(throws: TransferCancelled.self) { try CopyEngine.copy(from: box.url("big.bin"), to: box.url("copy.bin"), tracker: tracker) }
-        #expect(Date().timeIntervalSince(started) < 0.6, "it stopped at the cancel, not at the end")
+        let atCancel = try #require(bytesAtCancel.withLock { $0 }, "the copy never got as far as its second chunk")
         let done = tracker.snapshot().bytesDone
-        #expect(done > 0 && done < 6_000_000, "part of the file was written before the cancel: \(done)")
+        #expect(atCancel > 0 && atCancel < 6_000_000, "the cancel came in the middle of the file: \(atCancel)")
+        #expect(done == atCancel, "it stopped at the cancel, not at the end: not one more chunk was written (\(done) of 6000000)")
         #expect(!FileManager.default.fileExists(atPath: box.url("copy.bin").path), "copyfile removes the partial file itself")
         #expect(try box.text("big.bin").count == 6_000_000, "the original is untouched")
     }
@@ -128,16 +159,12 @@ struct TransferEngineTests {
         try box.file("A/never.txt", "never")
         try box.folder("B")
         try box.file("B/already.txt", "was here before")
-        let tracker = TransferTracker(throttleMilliseconds: 20)
-        // cancel as soon as the big file has started to arrive
-        let watcher = Task.detached {
-            while tracker.snapshot().currentName != "big.bin" || tracker.snapshot().bytesDone < 300_000 { try await Task.sleep(for: .milliseconds(5)) }
-            tracker.cancel()
-        }
+        let tracker = Self.trackerThatCancels(inside: "big.bin")
         let r = ops.paste([box.url("A/first.txt"), box.url("A/big.bin"), box.url("A/never.txt")], into: box.url("B"), mode: .copy, transfer: tracker)
-        watcher.cancel()
 
         #expect(r.cancelled)
+        let done = tracker.snapshot().bytesDone
+        #expect(done >= 300_000 && done < 4_000_000, "the cancel came in the middle of big.bin: \(done)")
         #expect(r.failures.isEmpty, "a cancel is not a failure: \(r.failures)")
         #expect(r.copied == [JournalItem(from: box.url("A/first.txt"), to: box.url("B/first.txt"))], "what finished stays, and is journaled")
         #expect(try box.names("B") == ["already.txt", "first.txt"], "no half big.bin, no working folder, nothing of never.txt, and what was there stays")
@@ -158,13 +185,8 @@ struct TransferEngineTests {
                 throw FileSystem.posixError(EXDEV)
             }
         }
-        let tracker = TransferTracker(throttleMilliseconds: 20)
-        let watcher = Task.detached {
-            while tracker.snapshot().currentName != "big.bin" || tracker.snapshot().bytesDone < 300_000 { try await Task.sleep(for: .milliseconds(5)) }
-            tracker.cancel()
-        }
+        let tracker = Self.trackerThatCancels(inside: "big.bin")
         let r = crossDisk.paste([box.url("A/done.txt"), box.url("A/big.bin")], into: box.url("B"), mode: .move, transfer: tracker)
-        watcher.cancel()
 
         #expect(r.cancelled && r.failures.isEmpty)
         #expect(r.moved == [JournalItem(from: box.url("A/done.txt"), to: box.url("B/done.txt"))], "the finished item was moved for good")
@@ -178,13 +200,8 @@ struct TransferEngineTests {
         let box = try Sandbox()
         try box.file("one.txt", "1")
         try box.file("two.bin", String(repeating: "x", count: 4_000_000))
-        let tracker = TransferTracker(throttleMilliseconds: 20)
-        let watcher = Task.detached {
-            while tracker.snapshot().currentName != "two.bin" || tracker.snapshot().bytesDone < 300_000 { try await Task.sleep(for: .milliseconds(5)) }
-            tracker.cancel()
-        }
+        let tracker = Self.trackerThatCancels(inside: "two.bin")
         let r = ops.duplicate([box.url("one.txt"), box.url("two.bin")], transfer: tracker)
-        watcher.cancel()
         #expect(r.cancelled && r.failures.isEmpty)
         #expect(r.items == [JournalItem(from: box.url("one.txt"), to: box.url("one copy.txt"))])
         #expect(try box.names() == ["one copy.txt", "one.txt", "two.bin"])
