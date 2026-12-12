@@ -37,6 +37,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     var anchorRow: Int?
     var needsSelectionRestore = false
     private var clipObserver: NSObjectProtocol?
+    private var insetsObserver: NSKeyValueObservation?
     /// How the rows were last brought up to date — a refresh that touched a few files should be a diff, not a reload (e2e checks).
     private(set) var diffUpdates = 0
     private(set) var reloads = 0
@@ -155,6 +156,11 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         // controller's own view changing size: the filler column has to follow
         scrollView.contentView.postsFrameChangedNotifications = true
         clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fitFiller() }
+        }
+        // the insets change without the clip view's frame doing so when a docked pane (the preview pane, P1) opens, closes or is
+        // dragged: the list runs under it, so what is visible changes
+        insetsObserver = scrollView.observe(\.contentInsets, options: [.new]) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.fitFiller() }
         }
         loop = ObservationLoop { [weak self] in self?.applyModel() }

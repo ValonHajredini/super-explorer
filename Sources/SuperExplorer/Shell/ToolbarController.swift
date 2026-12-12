@@ -25,7 +25,9 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         let navigation = contributions.filter { $0.placement == .navigation }.map { NSToolbarItem.Identifier($0.id) }
         let trailing = contributions.filter { $0.placement == .trailing }.map { NSToolbarItem.Identifier($0.id) }
+        let inspector = contributions.filter { $0.placement == .inspector }.map { NSToolbarItem.Identifier($0.id) }
         return [.toggleSidebar, .sidebarTrackingSeparator] + navigation + [.flexibleSpace] + trailing
+            + (inspector.isEmpty ? [] : [.inspectorTrackingSeparator, .flexibleSpace] + inspector)
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {

@@ -23,7 +23,8 @@ public enum WindowPlacement {
         _ saved: SessionFrame, screens: [SessionFrame], minSize: (width: Double, height: Double) = (640, 400), cascadeIndex: Int = 0
     ) -> SessionFrame {
         guard let primary = screens.first else { return saved }
-        guard saved.isUsable else { return centered(width: 1100, height: 700, in: primary, minSize: minSize, cascadeIndex: cascadeIndex) }
+        // a frame that cannot be used is a new window's: the app's default size (`Metrics.windowSize`)
+        guard saved.isUsable else { return centered(width: 1400, height: 700, in: primary, minSize: minSize, cascadeIndex: cascadeIndex) }
         if let screen = reachableScreen(for: saved, in: screens) {
             return fit(saved, in: screen, minSize: minSize)
         }
@@ -62,6 +63,22 @@ public enum WindowPlacement {
         var f = SessionFrame(x: screen.x + (screen.width - w) / 2, y: screen.y + (screen.height - h) / 2, width: w, height: h)
         if cascadeIndex > 0 { f = cascaded(f, steps: cascadeIndex, in: screen) }
         return f
+    }
+
+    /// How much room a brand-new window leaves around itself on a screen it would otherwise fill.
+    public static let newWindowMargin: Double = 20
+
+    /// The size of a brand-new window (no saved frame): `preferred`, shrunk to what the screen it opens on leaves (`newWindowMargin`
+    /// on each side), never below `minSize` unless the screen itself is smaller. A 1,400-point default fits a 13" MacBook Air (1,470
+    /// points) as it is and is cut to fit a smaller display instead of opening partly off it. `screen` = its visible frame.
+    public static func newWindowSize(
+        preferred: (width: Double, height: Double), screen: SessionFrame?, minSize: (width: Double, height: Double) = (640, 400)
+    ) -> (width: Double, height: Double) {
+        guard let screen, screen.isUsable else { return preferred }
+        let roomW = max(screen.width - 2 * newWindowMargin, 0), roomH = max(screen.height - 2 * newWindowMargin, 0)
+        let width = max(min(preferred.width, roomW), min(minSize.width, screen.width))
+        let height = max(min(preferred.height, roomH), min(minSize.height, screen.height))
+        return (width, height)
     }
 
     /// `frame` moved `steps` cascade steps down and to the right, wrapping back to the screen's top-left corner when the

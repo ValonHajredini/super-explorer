@@ -148,6 +148,8 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_THUMBNAIL_DELAY_MS` | **only with `SE_E2E=1`**: every Quick Look thumbnail request waits this long first, so a test can scroll away while requests are still queued and watch them leave the queue (V1) |
 | `SE_ICON_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the icon view's scripted benchmark scroll (`icon-view.bench-scroll`, default 4000) |
 | `SE_GALLERY_DELAY_MS` | **only with `SE_E2E=1`**: every big-preview request of the gallery view waits this long (cancellably) before it decodes, so a test can step on while requests are still queued and watch them be cancelled (V3) |
+| `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1) |
+| `SE_PREVIEW_PROBE=1` | **only with `SE_E2E=1`**: registers a probe `previewRenderers` contribution for `*.seprobe` files — a plain `NSViewController` that asks for 2,000 points of width and counts itself (`features.preview-probe`: `made` / `loaded` / `live`), so a test can pin what every renderer relies on (`P1_PreviewPaneTests.aRendererIsAGuest`) |
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 | `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
 | `SE_DRAG_IMAGE_DIR` | **only with `SE_E2E=1`**: every drag the app starts writes its drag image (all dragging items, laid out as they are) as a PNG into this folder, and the log says what pieces it is made of — D1 |
@@ -184,6 +186,7 @@ Sources/
                                       ClipboardPlan, journal value types — F1
     IconGrid  NameFitting  Thumbnails  grid metrics + settings, two-line middle-cut names, ⇧ ranges / arrow moves; thumbnail buckets / keys / policy
     LIFOGate  FolderItemCount  FolderViewMemory   the thumbnail queue (newest first, cancellable); "N items"; the per-folder view choice
+    PreviewPane  ImageZoom            the preview pane's rules: width, visibility, renderer scoring, info-row merge, copy; image fit / zoom steps
   SuperExplorer/                      the app (executable target; `.defaultIsolation(MainActor.self)`: all code is @MainActor
     main.swift  AppDelegate.swift       unless marked `nonisolated`)
     App/                              the extension machinery: Feature, AppRegistry, Contributions, Command, MenuBuilder,
@@ -194,7 +197,7 @@ Sources/
                                       ContentViewController, PaneAreaViewController, PaneViewController, StatusBarView
     Theme/                            Tokens (Hap colour tokens as dynamic colours — only for what macOS has no colour for), Metrics
     Features/<Name>/                  ONE FOLDER PER FEATURE (yours): Favorites, IconView, StatusBar, ListView, Navigation,
-                                      ShowHidden, Thumbnails, ViewSwitch, Clipboard, FileOps, Tabs, Windows …
+                                      Preview, PreviewImage, ShowHidden, Thumbnails, ViewSwitch, Clipboard, FileOps, Tabs, Windows …
     E2E/                              the in-process test driver (only started under SE_E2E=1)
   E2EKit/                             client library for tests: launch, drive, wait, screenshot, fixtures, slot locks
 Tests/
@@ -232,14 +235,19 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | Point | Contribution | Where it shows up |
 |---|---|---|
 | `sidebarSections` | `SidebarSectionContribution { id, order, title?, placement: .list/.bottom, content: .items { ctx in [SidebarItem] } / .view { ctx in AnyView }, reorder?, dropURLs?, emptyHint? }` | the native sidebar (source-list rows: `SidebarItem(symbol: "house")` — an SF Symbol, or `icon:` for a bitmap). `.items` is evaluated inside the SwiftUI body, so reading an `@Observable` there keeps it live. A `SidebarItem` with a `url` navigates the active pane there and is highlighted while the pane is exactly there; `activate` runs instead (tags, groups). A section with a `title` collapses (Finder's "Hide" / "Show" on hover, remembered). More on a row: `symbol` (SF Symbol, scaled by System Settings' sidebar icon size — prefer it to `icon`), `isDimmed`, `help`, `accessory` (a trailing button: eject), `menu` (right-click). `reorder` / `dropURLs` make a section's rows draggable / a place folders can be dropped between rows. Convention for `order`: Favorites 10, Groups 20, Locations 30, Tags 40 (a Drop Stack card sits above Favorites, order < 10); `.bottom` = pinned (disk card 10). **See "Sidebar" below** |
-| `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state |
+| `toolbarItems` | `ToolbarItemContribution { id, order, placement: .navigation/.trailing/.inspector, label, make: (ctx) -> NSToolbarItem, refresh? }` | the unified toolbar. An item or group sub-item whose `itemIdentifier` is a **command id** is enabled/disabled from that command's `when`; `refresh` (re-run when the model it reads changes) updates selection state (the view switch). Command items set `autovalidates = false` — the controller owns enabled state. `.inspector` items sit at the far right, over the inspector (after a tracking separator) |
 | `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
 | `bottomBars` | `BottomBarContribution { id, order, make: (WindowContext) -> NSSplitViewItemAccessoryViewController }` | a bottom accessory of the content area, added **before** the status bar so it sits just **above** it (the path bar, where Finder has it: path bar, then the status bar at the window's bottom edge). The controller shows / hides itself with `isHidden` and then takes no room |
 | `views` | `ViewContribution { id = PaneState.viewMode ("list","icon","column"), order, label, symbol, factory: (PaneContext) -> NSViewController, hidesPreviewPane, isHidden }` — register with **`app.addView(…)`** | a pane shows the view whose id is its `viewMode`; the toolbar's view switch lists them. A contribution with `factory: nil` is a dimmed *placeholder* (ViewSwitch registers icon/column that way); `addView` lets a real view with the same id replace it **whichever registers first** (features register in class-name order, so `ColumnViewFeature` runs before `ViewSwitchFeature`'s placeholder). `hidesPreviewPane: true` (set by the column view, which previews the selection in its own last column) means the preview pane must not show while that view is the active pane's view — the preview-pane story reads it; the ⇧⌘P state is kept for the other views |
 | `paneOverrides` | `{ id, order, when: (PaneState) -> Bool, make: (PaneContext) -> NSViewController }` | replaces a pane's view (search results). First match wins |
 | `paneTops` | `{ id, order, make: (PaneContext) -> NSView }` | a strip above the view inside a pane (groups strip) |
 | `entryFilters` | `{ id, order, filter: (PaneState) -> (([FileEntry]) -> [FileEntry])? }` | narrows what list views show (groups hide the folders they hold); `nil` = no filter. Applied in `PaneEntries`, before the sort |
-| `previewRenderers` | `{ id, order, match: (FileEntry) -> Int, make: (FileEntry) -> NSViewController }` | preview pane for a single selection; highest score wins, 0 = no. **Declared, not rendered yet** — the preview-pane story adds the pane that reads it; until then registering one has no visible effect |
+| `previewRenderers` | `{ id, order, match: (FileEntry) -> Int, make: (FileEntry) -> NSViewController }` | the preview pane for a single selection; highest score wins (the earlier `order` on a tie), 0 = no; nobody claims it → the pane's own info card. See "The preview pane" below |
+| `previewInfoRows` | `PreviewInfoRowContribution { id, order, label, priority, value: (FileEntry) -> .text / .folder(URL) / .tags([PreviewTagDot]) / nil }` | a row of the list under the preview's title ("Created", "Tags"…); the same `label` collapses to the highest `priority` that has a value (FS1 replaces the placeholder "Size  --" of a folder, T1 the baseline Tags row) |
+| `previewSections` | `PreviewSectionContribution { id, order, when?(FileEntry), view: (WindowContext, FileEntry) -> AnyView }` | a block under the rows and above the buttons for the entry the pane describes — the seam for LB1's "Apps for this folder · Set apps for a folder…" (`when: { $0.isDirectory }`) |
+| `previewActions` | `PreviewActionContribution { id, order, placement: .button/.more/.header, title, symbol?, when?, menu?, run }` | the action bar (`.button`; with `menu` it drops a menu: Open With), lines of its More… menu (`.more`), small icon buttons in the pane's top-right corner (`.header`: Open Full Size). Order: Open 10 · Open With 20 · Add to Drop Stack 30 (DS1) · Copy Path 40 · Show in Finder 50 |
+| `inspectors` | `InspectorContribution { id, order, make: (WindowContext) -> NSViewController }` | a pane docked at the window's right edge as a native `NSSplitViewItem(inspectorWithViewController:)`; adopt `InspectorHosting` to get the item (`attached(to:in:)`). Only the preview pane uses it |
+| `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run }` | the native context menu (`ContextMenuBuilder`, delegated at the list). Same `group` = adjacent, groups separated by a divider. Group numbers (Finder-like, short): `open` 1–5 · `new` 10 (background menu only) · `file` 20–24 (Get Info, Rename, Duplicate, Compress, Share…) · `clipboard` 30–34 · `extras` 40–44 · `tags` 60 · `trash` 90 (always last). Put an item in the group it belongs to rather than inventing one |
 | `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, menuTitle?, menuHidden?, runWithoutWindow?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ means Open and, since F1, Return means Rename — the first enabled command in `order` wins, and `file.rename` has `order: 50`; neither is a menu line). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command. `menuTitle` / `menuHidden` change the menu line with the window it acts on (⌘W reads "Close Tab" while there are tabs, "Close Window" otherwise; ⇧⌘W shows only with tabs — a hidden line has no key equivalent, so such a command also lists its chord in `extraKeys`); `runWithoutWindow` keeps a command enabled with no window open (File ▸ New Window) |
 | `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run, symbol?, enabled?, alternateOf?, lines? }` | the native context menu (`ContextMenuBuilder`, one shared path for every view — see "The right-click menu (C1)"). Same `group` = adjacent, groups separated by a divider. Group numbers = Finder's blocks (`ContextMenuGroup` in Core): `open` 1 (Open 1, Open With ▸ 2, Open in New Tab 3 / Window 4 — the tabs feature's —, Show Package Contents 5) · **`trash` 6 (Move to Trash — Finder puts it right under the open block, NOT last)** · `new` 10 (background menu only) · `file` 20 (Get Info 1, Rename 2, Compress 3, Duplicate 4, Make Alias 5, Show Original 5 — registered after Make Alias —, Quick Look 6) · `clipboard` 30 (Copy, Cut, Paste, Share) · `extras` 40–44 · `view` 50 (background menu: as Icons / List / Columns, Sort By ▸, Show View Options) · `tags` 60 — and after the last block the Services, which AppKit appends itself (never a contribution). Put an item in the group it belongs to rather than inventing one. `lines` = a submenu / several lines / a native `NSMenuItem`; `alternateOf: "<id>"` = the ⌥ alternate of that item (shown in its place while Option is held) |
 | `settingsPanes` | `SettingsPaneContribution { id, order, title, symbol, view: () -> AnyView }` | one tab of the Settings window (App menu ▸ Settings…, ⌘,); with none registered the window says there is nothing to set up. A feature with preferences adds its own tab |
@@ -271,7 +279,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy).
+(File ▸ Eject). P1 added `preview.toggle` ⇧⌘P (View ▸ Show / Hide Preview, titled with `menuTitle`), `preview.zoom-in` ⌘+, `preview.zoom-out` ⌘−, `preview.zoom-fit` ⌘9 and `preview.zoom-actual` ⌘0 (they act on the preview pane's image). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -736,7 +744,7 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
 ### Window shell
 
 `BrowserWindowController` owns a `BrowserWindow` (an `NSWindow` subclass, declared with its Edit ▸ Undo / Redo in `Features/Undo/BrowserWindow+Undo.swift`: unified title bar + toolbar, `.fullSizeContentView`; title and
-`representedURL` follow the active folder) whose content is `MainSplitViewController`: the system **sidebar** split item (SwiftUI
+`representedURL` follow the active folder) whose content is `MainSplitViewController` (sidebar | content | **inspectors**, see "The preview pane"): the system **sidebar** split item (SwiftUI
 `List(.sidebar)` in an `NSHostingController`), the **content** item (`ContentViewController`: `PaneAreaViewController` →
 `PaneViewController` per pane (view from `views` / `paneOverrides`, `paneTops` above it) + the `overlays` host) running under the sidebar
 (`automaticallyAdjustsSafeAreaInsets`), and the SwiftUI **status bar** as the content item's bottom accessory.
@@ -1534,6 +1542,142 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   in a screenshot while `~/Documents` does not; `kMDItemTitle` is the file's own name for plain text, so a "Title" equal to the name is not shown.
 - **Not built:** Finder's own copy of a comment in the folder's `.DS_Store` (only the attribute is written — whether Finder's window shows a comment written here is a
   check by hand), ACLs / Finder's "custom access", the privileged "click the lock" unlock (only the user's own items are editable), editing several items together (the summary window only reads), the Inspector's "follow the pointer" mode.
+
+### The preview pane (P1)
+
+⇧⌘P (View ▸ Show Preview / Hide Preview, and the toolbar button over the pane) shows a native **inspector** at the right edge of the
+window — `Features/Preview/PreviewPaneViewController`, added through the `inspectors` point as an
+`NSSplitViewItem(inspectorWithViewController:)`, so it gets the system's glass and full-height look. One pane per window (so per window tab).
+It follows the **active pane's selection**: one item → the best `previewRenderers` match, else the pane's own **info card**; several → "3 items" +
+stacked icons + the files' total size; nothing → the pane's own folder (like Hap). The info card is the large `NSWorkspace` icon, the name, "Kind · size"
+(folders: "Folder · N items", live while the card is up), the rows (`previewInfoRows`: Created, Modified, Where — a link that shows the folder in the
+active pane with the item selected — a "Size  --" row for a folder, the seam for FS1 — and Tags as coloured dots + names when the item has Finder
+tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack once DS1 exists · Copy Path ·
+Show in Finder: three buttons is what a 300-point pane holds), and the icon in the top-right corner is **Open Full Size**.
+
+- **One width.** `PreviewWidth` (Core): 300 pt, 260 pt in a window narrower than 1100 or with four panes, dragged between 240 and 640 by the pane's edge
+  and never wider than leaves the panes 320 pt (`Metrics.contentMinWidth`). What is selected never changes it (Hap's Q2.2). Dragging the edge past the
+  minimum closes the pane, which is the same as ⇧⌘P. Settings namespace `preview` = `{visible, width}` (a width is saved after the drag has rested; a drag
+  that ends by closing the pane saves none). A view with `hidesPreviewPane` (the column view) takes the pane away while it is the ACTIVE pane's view
+  (`PreviewPaneRules.isShown`; a `paneOverride` such as search results is a list again) without touching what ⇧⌘P chose.
+  **A window too narrow for the pane** (less than sidebar at its narrowest + 320 pt of list + 240 pt of pane = 740 pt; `PreviewWidth.roomNeeded` /
+  `windowHasRoom`) makes the pane step aside, as it does for the column view, and come back (at the width it had) once the window has 24 pt to spare.
+  Without that AppKit holds the window at the inspector's minimum and a window cannot be made narrow while the pane is open. The seam: an
+  `InspectorHosting.windowWillResize(toWidth:from:)` that `BrowserWindowController.windowWillResize` → `MainSplitViewController` forwards to every
+  inspector (a drag of the window's edge reaches the line already clamped, so the pane must be gone then). The pane's width follows the window:
+  300 pt from a 1100 pt window up, the compact 260 pt below it — the width is re-applied after a resize and after the opening animation's pinned limits are released.
+  **The default window is 1400 × 700** (`Metrics.windowSize`): the list's old 1100 + the pane's 300, so with the pane open the list is as wide as before the pane existed
+  (other stories' layouts and tests assume that width). Only a NEW window gets it, cut to the screen it opens on (`WindowPlacement.newWindowSize`: 20 pt to spare on
+  each side — a 13" MacBook Air's 1470 pt holds it as it is, a 1280 pt display gets 1240); a restored window keeps its saved frame (N2). A list that runs under the pane learns of a change of its insets by KVO on `scrollView.contentInsets`
+  (`ListViewController`), not only by the clip view's frame.
+  The window's native tab bar ends where the pane begins, so the tab bar's "+" (AX label `add`) is not at the window's right edge while the pane is open — find it by label, never by position.
+- **A renderer** is a `previewRenderers` contribution: `match(entry) -> Int` scores the entry (image 20; 0 = not mine; text / PDF / media / HTML / sheets pick theirs, the
+  info card is the fallback), `make(entry) -> NSViewController` builds the controller that fills the area above the title. The rules every renderer (P2–P6) follows:
+  - **`match` is asked on the main thread at every selection change** (and by the driver's `state`): decide from the `FileEntry` alone — extension,
+    `contentTypeIdentifier`, size — never open or stat the file there.
+  - **Lifetime = the selection, and the pane decides it** (`PreviewRendererLifetime`, Core): the controller is **kept and left alone** while the same file stays
+    selected and unchanged (another file of the folder changing, a re-listing, a layout pass never reach it); when the file's **size or modification date**
+    changes the pane calls `PreviewRendering.update(entry:)` — refresh in place, keep zoom and scroll, return `true`; a renderer that returns `false`, or is a
+    plain `NSViewController`, is replaced by a fresh `make(entry)` — and the pane **lets go of it the moment the selection moves on**: a new file gets a new
+    controller, so its state starts fresh. `update(entry:)` is therefore only ever called with a changed file; it need not compare dates itself. Start the work
+    in `loadView` / `viewDidLoad` (a controller the user arrowed past before it was drawn never loads its view) and cancel it in `isolated deinit`
+    (`task?.cancel()`; a task must hold `self` weakly, or the `deinit` never comes): nothing may keep running for a file nobody looks at
+    (`features.preview-image.liveRenderers` proves the image renderer is released).
+  - **A pane nobody sees holds no renderer.** While the pane is away (⇧⌘P, the column view, a window too narrow) it makes no controller, counts and watches
+    no folder and sums nothing; the controller it had is released (so its work is cancelled), and showing the pane again makes a fresh one for what is
+    selected then. A renderer needs no "am I visible?" check of its own.
+  - **Never read the disk on the main thread**, and bound the work: read / decode / parse in a `@concurrent` function that checks `Task.isCancelled` before the expensive
+    part and goes through a `LIFOGate` (Core: newest first, a cancelled waiter leaves the queue) — `ImageDecoding.decodeForPreview` is the pattern (2 at a time; holding ↓
+    through 1,000 photos decodes the first and the last, `P1_PreviewPaneTests.fastArrowing`; measured with 1,000 pictures of 3000 × 2000: a step costs the
+    main thread about 2 ms more with the pane open than with it hidden). Something expensive that only matters once the user stays (full detail, a second
+    page) waits for the selection to rest — the image renderer's detailed pass starts 150 ms after the quick one is on screen. A Quick Look request is cancelled in Quick Look (`withTaskCancellationHandler`).
+  - **The pane's size is not the renderer's.** `PreviewContentHost` gives the controller's view exactly the room it is offered (its own wishes — a long line, a wide
+    table — are ignored, and what it draws is clipped): it can never widen the pane or push the title off it. Read well from 240 pt up: wrap, or scroll inside.
+  - **Errors are plain words, never a throw or a blank area:** put `PreviewMessage.label("This PDF can’t be shown. It may be damaged.")` in the middle of the view
+    (`PreviewMessage.center(_:in:)`; secondary colour, centred, identifier `preview.message` — `P1_PreviewPaneTests.damagedPicture` reads it) — the image renderer does it for a damaged picture.
+  - Adopt `PreviewZoomable` and View ▸ Zoom In / Zoom Out / Zoom to Fit / Actual Size (⌘+ ⌘− ⌘9 ⌘0) act on it; adopt `PreviewRendering`'s `testState` for
+    `features.preview.rendererState` in the driver. A renderer adds its own information as `previewInfoRows` (Tags; a text renderer's "Lines") and its own buttons as
+    `previewActions` (`.more` lines are the cheapest: the bar holds three buttons).
+
+```swift
+// Features/PreviewText/PreviewTextFeature.swift
+final class PreviewTextFeature: Feature {
+    override class func register(in app: AppRegistry) {
+        app.previewRenderers.add(PreviewRendererContribution(
+            id: "preview.text", order: 30,
+            match: { isText($0) ? 15 : 0 },          // beat the info card, lose to nothing that is more specific
+            make: { TextPreviewViewController(entry: $0) }))
+        app.previewInfoRows.add(PreviewInfoRowContribution(id: "preview.row.lines", order: 26, label: String(localized: "Lines")) { entry in
+            LineCounter.shared.count(for: entry).map { .text("\($0)") }   // nil while it is still counting: no row (an @Observable keeps it live)
+        })
+        app.previewActions.add(PreviewActionContribution(id: "preview.text.copy", order: 45, placement: .more, title: String(localized: "Copy Text"),
+                                                         when: { $0.selection.count == 1 }, run: { … }))
+    }
+}
+
+final class TextPreviewViewController: NSViewController, PreviewRendering {
+    private var entry: FileEntry
+    private var task: Task<Void, Never>?
+    private let message = PreviewMessage.label()
+    init(entry: FileEntry) { self.entry = entry; super.init(nibName: nil, bundle: nil) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+    isolated deinit { task?.cancel() }                         // the selection moved on: stop reading
+
+    override func loadView() {
+        view = NSView()                                         // + a scroll view that fills it; never a fixed width
+        message.isHidden = true
+        PreviewMessage.center(message, in: view)
+        load()
+    }
+    private func load() {
+        task?.cancel()
+        task = Task { [weak self, url = entry.url] in
+            let text = await TextLoading.read(url)              // @concurrent, bounded (LIFOGate), checks Task.isCancelled
+            guard !Task.isCancelled, let self else { return }
+            if let text { show(text) } else { message.stringValue = String(localized: "This file can’t be shown."); message.isHidden = false }
+        }
+    }
+    func update(entry new: FileEntry) -> Bool {                 // only called when the same file changed on disk: read it again, keep the scroll
+        entry = new
+        if isViewLoaded { load() }
+        return true
+    }
+    var testState: [String: Any] { ["lines": …] }              // features.preview.rendererState
+}
+```
+
+- **Test state** (`state.feature("preview")`): `target` (`none/folder/single/multiple`), `shown`, `userWants`, `width`, `savedWidth`, `title`, `subtitle`, `rows`,
+  `itemCount`, `countedFolder` (the folder the card counts live — one more watch), `renderer` (the contribution id), `actions`, `rendererState`, `openWithApps`, `revealed`; `features.preview-image` = the image decoder's `requests` /
+  `decoded` / `cancelled` / `inFlight` / `peakInFlight` and `liveRenderers`. While the pane is away `target` is `none`, `renderer` and `countedFolder` are null. On screen: `preview.pane` (the group), `preview.title`, `preview.subtitle`,
+  `preview.row:<label>` (the text; "Where" is clickable text), buttons `Open` / `Open With` / `More…` / `Open Full Size` (found by label), `toolbar.preview.toggle`;
+  the image renderer adds `preview.image.scroll` (double-click it) and the toolbar's buttons `Zoom to Fit` / `Zoom Out` / `Zoom In` / `Rotate` (by label; its line is
+  the static text "800 × 600 · Fit"). SwiftUI `Button`s have no frame the in-process driver can click,
+  so the pane's buttons are AppKit `NSButton`s and the "Where" link is a tappable `Text`.
+- **A thumbnail for the info card**: `PreviewArtwork.thumbnail` (a closure V1's Quick Look service sets once from its `Feature.register`) replaces the
+  large icon with a real thumbnail when it has one; the icon stays until it arrives.
+- **Images** (`Features/PreviewImage`): fitted to the pane with `NSScrollView` magnification (pinch, ⌘+ / ⌘−, double-click = Fit, or Fit ↔ actual size),
+  never enlarged past 100 % by Fit, pixels crisp from 200 %, EXIF orientation applied, pictures over 4096 px decoded smaller (they keep their real size for zoom; a 20,000 px scan costs 64 MB, not 1.6 GB), a picture of more than 64 megapixels drawn by Quick Look in its own process, SVG and animated GIF through
+  AppKit. **A big picture is decoded in two passes** (`ImageDecodePlan`, Core): 1280 px first — all the pane needs at Fit, and two to three times as quick (measured: 12 MP 31 ms instead of 63, 48 MP 76 ms instead of 255) —
+  then, once it has rested 150 ms, at full detail for zooming; the second pass swaps the bitmap under the same zoom, scroll and rotation (`rendererState.bitmapSide` says which one is up; `P1_PreviewPaneTests.twoPasses`). A picture under 2560 px is decoded once.
+  Also: a "can't be shown" message for a damaged file. Under the picture the **image toolbar**: "800 × 600 · Fit" (the dimensions from the file's header,
+  then the zoom) and the icon buttons Zoom to Fit (only while zoomed), Zoom Out, Zoom In, Rotate (a quarter turn of the VIEW, never the file; a new
+  selection starts unrotated).
+- **Open Full Size** (the corner icon) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing
+  is selected) goes to the system's Quick Look panel and a second press closes it. **Open With** is the right-click menu's list (C1's `OpenWithService` /
+  `OpenWithApps`: the default first and marked, the others, "Other…" — `PreviewOpenWith`), opened through `services.opener` (recorded under e2e:
+  `features.openwith.opened`). **Copy Path** runs C1's `edit.copy-pathname` (the app's pasteboard — `SE_PASTEBOARD` under e2e, never the developer's clipboard)
+  and **Show in Finder** is `services.opener.reveal(urls)` (recorded under e2e: `features.preview.revealed`). New actions run commands or services the same
+  way — never `NSPasteboard.general` or `NSWorkspace` directly. **The buttons' menus under e2e:** a popup is modal, so an e2e app does not show Open With's or
+  More…'s menu: it is kept like a right-click menu (`ContextMenuBuilder.keepForTests`), described in `features.contextmenu.last` (`popups` counts them), and
+  the driver runs its real items with `app.menu(["Context Menu", "Copy Path"])` (`P1_PreviewPaneTests.menus`).
+- **LB1's card** (`previewSections` `preview.launcher`, `PreviewLauncherSection`, words in Core `PreviewLauncherText`): for a folder (the selected one, or the folder you
+  are in) "Apps for this folder — Uses the launcher from **home**: Terminal." / "This folder has its own apps: …" and the link "Set apps just for Photos…"
+  (`preview.launcher.setup`; the pane's own folder runs `launcher.setup`, a selected one opens `LauncherSetupSheet` for it). `LauncherStore` is `@Observable`: a
+  set saved in the sheet shows at once.
+- **Seams for later stories**: DS1 adds `PreviewActionContribution(id: "dropstack.add", order: 30, placement: .more, …)` (a line of More…, run through DS1's own
+  command); T1 adds a `previewInfoRows` "Tags" row of a higher `priority` (the baseline reads `URLResourceValues.tagNames`, keyed by path + modification date — a tag
+  change does not move the date, so T1's row must follow its own tag store; colours from `NSWorkspace.fileLabelColors`); FS1 adds a "Size" row of a higher `priority`
+  (it replaces the folder's "Size  --"; an `@Observable` size store keeps it live) and the subtitle's size.
 
 ## Rules of the road (every feature)
 

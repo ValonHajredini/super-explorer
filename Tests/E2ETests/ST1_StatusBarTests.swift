@@ -89,6 +89,12 @@ struct ST1_StatusBarTests {
 
     /// Make the window `width` points wide and wait until the bar has been laid out for it.
     static func resize(_ app: SuperExplorerApp, to width: Int) async throws {
+        // the bar sits under the list, with the preview pane full height beside it: these width tests are about the bar and the
+        // window's whole width, so the pane (P1) is put away first (⇧⌘P)
+        if try await app.state().feature("preview")["shown"].bool == true {
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("the preview pane is away") { $0.feature("preview")["shown"].bool != true }
+        }
         let window = try #require(try await app.state().focusedWindow)
         let frame = try await app.setFrame(CGRect(x: window.x, y: window.y, width: Double(width), height: window.height))
         #expect(abs(frame.width - Double(width)) < 1, "the window cannot be \(width) wide: \(frame)")

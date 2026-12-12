@@ -79,9 +79,12 @@ struct N1_PathBarEditTests {
         try await SuperExplorerApp.withApp(startPath: fx.path("Beta")) { app in
             try await app.waitUntil("listed") { $0.pane.loadState == "loaded" }
             let last = try await N1_PathBarTests.crumb(app, "Beta")
-            let width = try #require(try await app.state().focusedWindow?.width)
-            // the far right of the bar, past the last crumb
-            try await app.click(x: width - 40, y: last.frame.midY)
+            let state = try await app.state()
+            let width = try #require(state.focusedWindow?.width)
+            // the far right of the bar, past the last crumb — left of the preview pane (P1) when that is shown
+            let right = width - (state.feature("preview")["width"].double ?? 0)
+            #expect(right - 40 > last.frame.maxX, "room right of the last crumb")
+            try await app.click(x: right - 40, y: last.frame.midY)
             try await app.waitUntil("the bar became a field") { $0.feature("pathbar")["editing"].bool == true }
             #expect(try await Self.field(app) == fx.path("Beta") + "/")
             try await app.type("..")

@@ -78,8 +78,12 @@ struct S0_1_FoundationTests {
             try await app.waitUntil("back at the start") { $0.pane.path == fx.path }
             try await app.key("cmd+]")
             try await app.waitUntil("forward again") { $0.pane.path == fx.path("Alpha") }
-            // three folders were shown; the two that are cached for an instant Back hold no FSEvents stream
-            try await app.waitUntil("one watch") { $0.watchedFolders == 1 }
+            // three folders were shown; the two that are cached for an instant Back hold no FSEvents stream. Back / Forward bring the
+            // selection back (Deep), and the preview pane (P1) counts a selected folder's items live: that folder is on screen too
+            try await app.waitUntil("one watch, and one for the folder the preview pane counts") { state in
+                let counted = state.feature("preview")["countedFolder"].string
+                return state.watchedFolders == Set([state.pane.path] + (counted.map { [$0] } ?? [])).count
+            }
 
             // a cached folder that changed while nobody watched it is fresh when it is shown again
             try fx.write("late.txt", "made while the pane was elsewhere")

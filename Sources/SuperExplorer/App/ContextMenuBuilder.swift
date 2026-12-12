@@ -116,6 +116,14 @@ enum ContextMenuBuilder {
     /// The paths that were selected when it was built.
     private(set) static var lastPopupSelection: [String] = []
 
+    /// Another popup menu an e2e app must not show (a button's drop-down menu: the preview pane's Open With / More…): kept the same
+    /// way, so the driver's `menu` verb runs its real items with the path `["Context Menu", …]`.
+    static func keepForTests(_ menu: NSMenu, selection: [String]) {
+        lastPopup = menu
+        lastPopupSelection = selection
+        popupCount += 1
+    }
+
     /// A menu as plain data: titles, dividers, enabled / checked, alternates, symbols, ids, submenus — for the driver's `state`.
     static func describe(_ menu: NSMenu) -> [[String: Any]] {
         menu.items.map { item -> [String: Any] in

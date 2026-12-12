@@ -116,6 +116,8 @@ struct ToolbarItemContribution: Contribution {
         case navigation
         /// After the title, flexible space then trailing items (view switch, search).
         case trailing
+        /// At the far right, over the inspector (the preview pane's toggle); a tracking separator keeps these above the pane.
+        case inspector
     }
     let id: String
     var order: Int
@@ -206,6 +208,31 @@ struct EntryFilterContribution: Contribution {
     let id: String
     var order: Int
     var filter: @MainActor (PaneState) -> (@MainActor ([FileEntry]) -> [FileEntry])?
+}
+
+// MARK: inspector (the pane docked at the window's right edge)
+
+/// A pane docked at the right edge of the window as a native **inspector** split item (`NSSplitViewItem(inspectorWithViewController:)`:
+/// the system's glass and full-height look). The preview pane is the only one so far. The shell adds one item per contribution, in `order`;
+/// the controller manages its own width, collapsing and persistence (`splitViewItem` tells it which item it sits in).
+struct InspectorContribution: Contribution {
+    let id: String
+    var order: Int = 100
+    var make: @MainActor (WindowContext) -> NSViewController
+}
+
+/// What an inspector's view controller adopts to manage its own split item: the shell calls `attached` right after
+/// `addSplitViewItem` (before the window is shown), so the controller can collapse, size and watch the item.
+@MainActor
+protocol InspectorHosting: AnyObject {
+    func attached(to item: NSSplitViewItem, in split: NSSplitViewController)
+    /// The user is dragging the window's edge: it would be `width` wide (now `current`). Before AppKit holds the window at the least
+    /// its content allows, an inspector that does not fit can step aside.
+    func windowWillResize(toWidth width: CGFloat, from current: CGFloat)
+}
+
+extension InspectorHosting {
+    func windowWillResize(toWidth width: CGFloat, from current: CGFloat) {}
 }
 
 // MARK: preview, context menu, overlays
