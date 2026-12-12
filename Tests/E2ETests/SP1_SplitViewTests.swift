@@ -870,6 +870,36 @@ struct SplitViewTests {
         }
     }
 
+    @Test("selecting never lays the pane grid out again, with one pane or with several (a layout of it for every click doubled the click in a big folder)")
+    func selectingDoesNotLayTheGridOut() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            func passes() async throws -> Int { try #require(try await Self.split(app)["layoutPasses"].int) }
+            func selectAround(_ pane: Int, _ what: String) async throws {
+                let before = try await passes()
+                try await Self.click(app, fx.path("notes.md"), inPane: pane)
+                try await app.waitUntil("notes.md is selected") { $0.pane.selectedNames == ["notes.md"] }
+                try await app.key("cmd+a")
+                try await app.waitUntil("everything is selected") { $0.pane.selectionCount == $0.pane.visibleCount }
+                try await Self.click(app, fx.path("report.txt"), inPane: pane)
+                try await app.waitUntil("report.txt is selected") { $0.pane.selectedNames == ["report.txt"] }
+                #expect(try await passes() == before, "\(what): a selection is none of the grid's business")
+            }
+            try await selectAround(1, "one pane")
+
+            let single = try await passes()
+            try await app.key("ctrl+cmd+2")
+            try await Self.waitForLayout(app, "right", panes: 2)
+            #expect(try await passes() > single, "a layout change does lay the grid out")
+            try await selectAround(1, "two panes")
+            let split = try await passes()
+            try await app.key("cmd+opt+2")
+            try await Self.waitForActive(app, 2)
+            #expect(try await passes() == split, "neither is changing the active pane")
+        }
+    }
+
     @Test("the Drop Stack (DS1) in a split window: it collects the active pane's selection, and what Move all to… brings is listed and selected in the pane that shows the folder; ⌘Z takes it back to the other pane")
     func dropStackInASplitWindow() async throws {
         let world = try DS1_DropStackTests.World()

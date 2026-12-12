@@ -25,6 +25,8 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
 
     private(set) var shape = SplitShape(layout: .single, panes: [])
     private(set) var sizes = SplitSizes.equal
+    /// How often `apply` asked for a layout (the test driver reads it).
+    private(set) var layoutPasses = 0
     private var containers: [PaneID: SplitPaneContainer] = [:]
     private var root: NSView?
     private var rowSplit: DividerSplitView?
@@ -81,9 +83,14 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
                 if keyboardWasHere { self?.onRearranged?() }
             }
         }
+        let resized = dragged == nil && sizes != newSizes
         if dragged == nil { sizes = newSizes }
         let marked = newShape.ids.count > 1
         for (id, container) in containers { container.setActive(id == active, marked: marked) }
+        // the caller runs on every change of the tab, a selection included: a layout of the grid for each of those doubled
+        // what a click costs in a folder of 100,000 items
+        guard structureChanged || resized else { return }
+        layoutPasses += 1
         needsLayout = true
     }
 

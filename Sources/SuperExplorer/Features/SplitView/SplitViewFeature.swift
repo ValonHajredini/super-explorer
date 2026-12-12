@@ -262,6 +262,7 @@ enum SplitProbe {
             "gridSizes": ["col": grid?.sizes.col ?? 0.5, "row": grid?.sizes.row ?? 0.5],
             "panes": panes,
             "dividers": grid?.dividerReport() ?? [],
+            "layoutPasses": grid?.layoutPasses ?? 0,
             "windowMinSize": ["width": controller.window?.minSize.width ?? 0, "height": controller.window?.minSize.height ?? 0],
             "activeMarkVisible": grid?.activeMarkVisible ?? false,
             "activeMarkColor": ActivePaneMarker.color(windowIsKey: controller.window?.isKeyWindow ?? false).name,

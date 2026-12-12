@@ -1658,6 +1658,10 @@ a caller says another), a view takes its own `PaneContext`.
   `accessibilityDisplayOptionsDidChangeNotification` / key changes, so light, dark, a non-blue accent and Increase Contrast follow by
   themselves (`activeMarkColor` in the state: `focus | accent | inactive`). Under `SE_E2E` the frame is drawn as for a key window (an e2e
   app never is).
+- **The grid lays out only when its structure or shares change.** `PaneAreaViewController` calls `SplitGridView.apply` on every change
+  of the tab, a selection included; asking for a layout each time took a click in a 100,000-item folder from ~60 ms of held main thread
+  to ~120 ms, with one pane too. `features.split.layoutPasses` counts them (`SplitViewTests.selectingDoesNotLayTheGridOut`). The same
+  for anything new that hangs on the whole tab (`model.activeTab`): do no layout, file system or per-item work there.
 - **The pane header** (`PaneHeaderView`, a `paneTops` contribution, order 0 — above the groups strip and the launcher bar; hidden, no
   height, with one pane): the number (`N.square` SF Symbol), **Back of THIS pane** (`go.back` with this pane's context), "parent › folder",
   "N items · M selected" (it goes first when the pane is narrow) and ✕ (`split.close:N`, `PaneCloseButton`). Accessibility identifiers
