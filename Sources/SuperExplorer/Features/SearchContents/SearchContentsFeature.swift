@@ -4,8 +4,8 @@ import SuperExplorerCore
 /// S2 — search inside files, and filter the results (Hap's E5.3 / E5.4, Finder's search criteria).
 ///
 /// Everything here plugs into S1's search through its seams — nothing in `Features/Search` knows this feature by name:
-/// - `SearchScopeBar.accessories`: the **Name / Name and contents** segmented control and the **Add Filter** button on the scope row;
-/// - `SearchScopeBar.panels`: the filter rows under it (**Kind**, **Date Modified**, **Size** — one row each, AND-combined);
+/// - `SearchScopeBar.panels`: a strip under the scope row with the **Name / Name and contents** segmented control and the **Add Filter**
+///   button, and under it the filter rows (**Kind**, **Date Modified**, **Size** — one row each, AND-combined);
 /// - `SearchSpec.match` / `.filters` (Core): what the walk looks for; `SearchStore` turns them into a `SearchRequest`, and a change
 ///   of either searches again at once (old results stay on screen until the first batch of the new walk);
 /// - `SearchHit.note` (the snippet of text around the match) is drawn as the second line of the Name cell by `MarkedTextCellView`.

@@ -368,8 +368,11 @@ public enum SearchEngine {
                 }
             }
             // S2: a file whose name did not match is still a hit when the text inside does (and a name match gets its snippet too)
+            // (not once the results are full: the other readers would each still open up to 255 files before they look up again)
             var found: ContentMatch?
-            if raw.readsContents, let reader = context.contents { found = reader.probe(path: path, name: name, filters: context.filters) }
+            if raw.readsContents, let reader = context.contents, !context.isCapped {
+                found = reader.probe(path: path, name: name, filters: context.filters)
+            }
             guard raw.matches || found != nil else { continue }
 
             if parentURL == nil { parentURL = URL(fileURLWithPath: folder.path, isDirectory: true) }

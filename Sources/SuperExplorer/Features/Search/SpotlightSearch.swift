@@ -40,11 +40,9 @@ enum SpotlightSearch {
                 }
                 let elapsed = ContinuousClock.now - started
                 let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-                let unread = reader?.skipped ?? (0, false)
-                continuation.yield(
-                    .finished(
-                        SearchSummary(
-                            total: total, truncated: truncated, elapsed: seconds, cancelled: Task.isCancelled, contentTooLarge: unread.0, contentLimited: unread.1)))
+                // no "files over 8 MB were not searched inside" here: Spotlight's index did search them — the reader only fetches snippets,
+                // and what it leaves unread is a hit without a snippet, not a file the search missed
+                continuation.yield(.finished(SearchSummary(total: total, truncated: truncated, elapsed: seconds, cancelled: Task.isCancelled)))
                 continuation.finish()
             }
             continuation.onTermination = { _ in

@@ -229,6 +229,43 @@ struct SearchContentsTests {
         }
     }
 
+    @Test("Back closes a contents search with its filters first and stays in the folder; the next Back goes back, the next search has them again")
+    func backClosesAFilteredContentsSearchFirst() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path("Work"), home: home.path) { app in
+            try await app.doubleClick(identifier: Self.row(fx, "Work/Notes"))
+            try await app.waitUntil("in Notes") { $0.pane.path == fx.path("Work/Notes") }
+            try await app.command("search.match.contents")
+            try await app.searchFor("quick look")
+            try await app.command("search.filter.add")
+            try await Self.choose(app, "search.filter.kind.value", "Document")
+            try await app.waitForFinished("quick look", match: "nameAndContents", filters: ["kind:document"])
+            #expect(try await app.search()["count"].int == 3, "meeting.md, todo.txt and the file named Quick Look plans.txt")
+            #expect(try await app.state().pane.canGoBack)
+
+            // Back (N1's ⌘[): the search closes — rows, strip and snippets go with it — and the pane has not moved
+            try await app.key("cmd+[")
+            try await app.waitUntil("first Back ends the search") { $0.feature("search")["active"].bool == false }
+            #expect(try await app.state().pane.path == fx.path("Work/Notes"), "still in Notes")
+            try await app.waitForElement("the folder's own rows are back") { $0.identifier == Self.row(fx, "Work/Notes/lunch.txt") }
+            let after = try await app.elements()
+            #expect(after.with(identifier: "search.filters") == nil && after.with(identifier: "search.match-bar") == nil && after.with(identifier: "search.snippet") == nil)
+            #expect(try await app.state().pane.canGoForward == false, "closing a search is not a step in the history")
+
+            // the next Back is the history's
+            try await app.key("cmd+[")
+            try await app.waitUntil("second Back goes back") { $0.pane.path == fx.path("Work") }
+            #expect(try await app.state().pane.canGoForward)
+
+            // the window remembers what to match and the filter: the next search starts with both
+            try await app.searchFor("quick look")
+            try await app.waitForFinished("quick look", match: "nameAndContents", filters: ["kind:document"])
+            #expect(Set(Self.results(try await app.search(), fx)) == ["Notes/meeting.md", "Notes/todo.txt", "Notes/Quick Look plans.txt", "Elsewhere/readme.txt"])
+        }
+    }
+
     // MARK: filters
 
     static let kindTree: [String: Fixture.Node] = [

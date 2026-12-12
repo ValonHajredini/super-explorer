@@ -296,6 +296,19 @@ struct SearchContentsTests {
         #expect(!withHidden.relative.contains { $0.hasPrefix("Tools.app/") }, "still never into a package")
     }
 
+    @Test func linksAreNeverFollowedSoALoopOfFoldersEndsAndAFileIsReadOnce() async throws {
+        let root = try Self.makeTree(["a/notes.txt": "the needle is here\n", "a/b/deep.txt": "another needle\n"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        // a folder that links back to its own parent, one that links to the root, and a link to a file that holds the text
+        try fm.createSymbolicLink(atPath: root.appendingPathComponent("a/b/up").path, withDestinationPath: "..")
+        try fm.createSymbolicLink(atPath: root.appendingPathComponent("a/root").path, withDestinationPath: root.path)
+        try fm.createSymbolicLink(atPath: root.appendingPathComponent("a/alias.txt").path, withDestinationPath: "notes.txt")
+        let result = await Self.search(root, "needle")
+        #expect(result.relative == ["a/b/deep.txt", "a/notes.txt"], "each file once, the links' targets never read: \(result.relative)")
+        #expect(!result.summary.cancelled && result.summary.foldersScanned == 3, "root, a, a/b — and nothing behind a link: \(result.summary.foldersScanned)")
+    }
+
     @Test func filtersApplyToNameAndContentHitsAndTheCapCountsWhatPasses() async throws {
         var files: [String: Any] = [:]
         for i in 0..<30 { files["notes/note-\(i).txt"] = "auth \(i)" }

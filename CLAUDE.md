@@ -1190,7 +1190,7 @@ so S2 adds no accessories to it. Everything is applied live to the walk: a chang
   `NameFolding` (accents, case, composed/decomposed) on the decoded text; a line of megabytes is looked at in pieces; a line with non-ASCII letters is folded letter by letter
   through `ContentScanner.FoldCache` (the file's letters folded once each — `NameFolding.fold` per line read a text with an accent on every line at ~3 MB/s, the cache at
   ~80 MB/s on a debug build). The file is opened `O_NOFOLLOW | O_NONBLOCK` and `fstat`ed: one swapped for a FIFO since the walk's `lstat` never blocks a worker. Measured
-  (reviewer): 20,000 files + six 100 MB logs + 24 accented 7 MB texts — the app's memory rose 26 MB during the search. Packages and folders are never read. A name match still
+  (reviewer): 20,000 files + six 100 MB logs + 24 accented 7 MB texts — the app's memory rose 26 MB during the search. Packages and folders are never read, a symlink is never followed (a loop of folder links ends; a link to a file is not read a second time), and once the results are full (5,000) no worker opens another file. A name match still
   gets its snippet when the text also holds the query. `SearchHit.note` = the one-line snippet (≈ 28 characters before the match, 90 after, whitespace collapsed, "…" at cut
   ends), `matchCount` / `matchLine` feed the row's tooltip ("3 matches, the first on line 12").
 - **Results view**: with contents on, rows are 40 pt tall: the name, and under it the snippet (`search.snippet`, 11 pt secondary label, one line, tail-truncated, the match in
@@ -1213,7 +1213,7 @@ so S2 adds no accessories to it. Everything is applied live to the walk: a chang
   "Filter by", "Kind", "Date Modified", "Size comparison", "Size unit", "Remove Kind filter"…) and identifiers `search.filter.<attribute>` (the row), `.attribute`, `.value`, `.operator`,
   `.amount`, `.unit`, `.from`, `.to`, `.remove` (attribute = `kind` | `modified` | `size`).
 - **This Mac**: the predicate is `kMDItemFSName CONTAINS[cd]` OR (contents) `kMDItemTextContent CONTAINS[cd]` (a substring like the folder walk's match — `BEGINSWITH` would only match the start of a word); every hit is judged
-  by `SpotlightJudge` (the filters, and the snippet read with `ContentReader`), so the filters mean the same in both scopes. Under e2e `SE_SPOTLIGHT_ROOT` still stands the index in.
+  by `SpotlightJudge` (the filters, and the snippet read with `ContentReader`), so the filters mean the same in both scopes. The real index's summary never says "files over 8 MB were not searched inside": Spotlight did search them — a file the reader leaves unread there is only a hit without a snippet. Under e2e `SE_SPOTLIGHT_ROOT` still stands the index in.
 - **Cost control while results stream (do not undo — measured)**: the table redraws at most every 250 ms while a walk runs (`SearchResultsViewController.shouldRedraw`; the last
   redraw is immediate once the walk is done) and when the visible rows are unchanged only `noteNumberOfRowsChanged()` runs (no `reloadData()`, no new cells);
   `SearchSession` orders / publishes at most every 200 ms while running (`scheduleOrdering(urgent:)`: the end of the walk, a header sort and a sidebar folder click wake the wait at once,
