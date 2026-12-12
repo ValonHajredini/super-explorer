@@ -22,6 +22,16 @@ final class PreviewPDFFeature: Feature {
                 return PDFPageCounts.shared.count(for: entry).map { .text("\($0)") }
             })
 
+        // what the loader did, and how many PDF renderers are alive (the pane must let go of the ones the selection passed)
+        app.testState.add(
+            TestStateContribution(id: "preview-pdf") {
+                let stats = PDFLoading.stats
+                return [
+                    "requests": stats.requests, "opened": stats.opened, "failed": stats.failed, "cancelled": stats.cancelled,
+                    "inFlight": stats.inFlight, "peakInFlight": stats.peakInFlight, "liveRenderers": PDFPreviewViewController.live,
+                ] as [String: Any]
+            })
+
         func pdf(_ ctx: CommandContext) -> PDFPreviewViewController? {
             guard let pane = PreviewPanes.pane(for: ctx.window), pane.isShowing else { return nil }
             return pane.state.renderer as? PDFPreviewViewController
@@ -39,7 +49,8 @@ final class PreviewPDFFeature: Feature {
                 when: { pdf($0)?.hasMatches == true }, run: { pdf($0)?.findNext() }))
         app.commands.add(
             Command(
-                id: "preview.pdf.find-previous", order: 62, title: String(localized: "Find Previous in PDF"), menu: .edit(61, order: 3), when: { pdf($0)?.hasMatches == true }, run: { pdf($0)?.findPrevious() }))
+                id: "preview.pdf.find-previous", order: 62, title: String(localized: "Find Previous in PDF"), menu: .edit(61, order: 3),
+                when: { pdf($0)?.hasMatches == true }, run: { pdf($0)?.findPrevious() }))
         // View ▸ Hide / Show Page Thumbnails
         app.commands.add(
             Command(

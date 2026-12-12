@@ -3,11 +3,11 @@ import PDFKit
 import SuperExplorerCore
 
 /// The PDF renderer of the preview pane: PDFKit's `PDFView` fitted to the pane's width and scrolling continuously, a strip of page
-/// thumbnails (`PDFThumbnailView`, left of the page — under it in a narrow pane), "Page N of M" with previous / next, Find in PDF with
+/// thumbnails (`PDFThumbnailView`, left of the page — it steps aside in a narrow pane), "Page N of M" with previous / next, Find in PDF with
 /// its own counter and next / previous, and zoom (Fit, − / +, pinch, View ▸ Zoom In / Out / to Fit / Actual Size).
 /// A locked PDF shows a lock and a password field; a damaged one says so. The document is opened off the main thread and a search runs on
-/// PDFKit's own thread; both stop when the selection moves on (the pane drops this controller). A PDF is shown, never run: see
-/// `PreviewPDFView` for what a link or an action can do (nothing).
+/// PDFKit's own thread; both stop when the selection moves on (the pane drops this controller). A PDF is shown, never run and never
+/// followed: see `PreviewPDFView` for what a link or an action can do (a click on a web address opens it in the browser; nothing else).
 final class PDFPreviewViewController: NSViewController, PreviewRendering, PreviewZoomable, PDFViewDelegate, NSSearchFieldDelegate {
     private(set) var entry: FileEntry
 
@@ -18,7 +18,7 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
     private let pdfView = PreviewPDFView()
     private let thumbnails = PDFThumbnailView()
     private let lockView = PDFLockView()
-    private let message = NSTextField(wrappingLabelWithString: "")
+    private let message = PreviewMessage.label()
     private let spinner = NSProgressIndicator()
 
     private let pageLabel = NSTextField(labelWithString: "")
@@ -66,14 +66,21 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
     private static let stripWidth: CGFloat = 60
     private static let thumbnailSize = NSSize(width: 60, height: 76)
 
+    /// How many of these exist right now (the driver checks that the pane lets go of the ones the selection stepped past).
+    private(set) static var live = 0
+
     init(entry: FileEntry) {
         self.entry = entry
         super.init(nibName: nil, bundle: nil)
+        Self.live += 1
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The pane lets go of a renderer the moment the selection moves on: its open is cancelled with it (`openForPreview` leaves the
+    /// queue, or its result is dropped) and so is a search that is still reading pages.
     isolated deinit {
+        Self.live -= 1
         openTask?.cancel()
         searchTask?.cancel()
         highlightTask?.cancel()
@@ -103,6 +110,7 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
         pdfView.backgroundColor = .clear
         pdfView.delegate = self
         pdfView.onPageKey = { [weak self] step in self?.stepPage(step) }
+        pdfView.onWebLink = { url in AppServices.shared.opener.openLink(url) }  // the default browser; recorded, not opened, under e2e
         pdfView.setAccessibilityIdentifier("preview.pdf.view")
         pdfView.setAccessibilityLabel(entry.name)
         area.addSubview(pdfView)
@@ -123,13 +131,8 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
         lockView.isHidden = true
         area.addSubview(lockView)
 
-        message.alignment = .center
-        message.textColor = .secondaryLabelColor
-        message.font = .preferredFont(forTextStyle: .callout)
-        message.translatesAutoresizingMaskIntoConstraints = false
         message.isHidden = true
-        message.setAccessibilityIdentifier("preview.pdf.message")
-        area.addSubview(message)
+        PreviewMessage.center(message, in: area)
 
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -169,10 +172,6 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
             lockView.bottomAnchor.constraint(equalTo: area.bottomAnchor),
             lockView.leadingAnchor.constraint(equalTo: area.leadingAnchor),
             lockView.trailingAnchor.constraint(equalTo: area.trailingAnchor),
-            message.centerXAnchor.constraint(equalTo: area.centerXAnchor),
-            message.centerYAnchor.constraint(equalTo: area.centerYAnchor),
-            message.leadingAnchor.constraint(greaterThanOrEqualTo: area.leadingAnchor, constant: 8),
-            message.trailingAnchor.constraint(lessThanOrEqualTo: area.trailingAnchor, constant: -8),
             spinner.centerXAnchor.constraint(equalTo: area.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: area.centerYAnchor),
         ])
@@ -345,9 +344,8 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
         openedAt = .now
         let url = entry.url
         openTask = Task { [weak self] in
-            let document = await PDFLoading.open(url)
-            guard !Task.isCancelled, let self else { return }
-            show(document)
+            guard let opened = await PDFLoading.openForPreview(url), !Task.isCancelled, let self else { return }
+            if case .document(let document) = opened { show(document) } else { show(nil) }
         }
     }
 
@@ -362,7 +360,7 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
         guard let document else {
             pdfView.document = nil
             phase = .failed
-            message.stringValue = String(localized: "This PDF can’t be shown. It may be damaged or in a format the preview doesn’t support.")
+            message.stringValue = String(localized: "This PDF can’t be shown. It may be damaged or unsupported.")
             applyPhase()
             return
         }
@@ -642,11 +640,14 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
 
     // MARK: PDFViewDelegate — a document is shown, never followed: every request of its own is refused
 
-    func pdfViewWillClick(onLink sender: PDFView, with url: URL) {}
-    func pdfViewPerformPrint(_ sender: PDFView) {}
-    func pdfViewPerformFind(_ sender: PDFView) {}
-    func pdfViewPerformGo(toPage sender: PDFView) {}
-    func pdfViewOpenPDF(_ sender: PDFView, forRemoteGoToAction action: PDFActionRemoteGoTo) {}
+    // (a link opens in one place only: the user's own click on a web address, in `PreviewPDFView.mouseUp`. Whatever PDFKit comes to ask
+    // here it decided for itself — a link it handled some other way, the document's own Print / Find / Go to Page / other-PDF actions.)
+
+    func pdfViewWillClick(onLink sender: PDFView, with url: URL) { pdfView.refused() }
+    func pdfViewPerformPrint(_ sender: PDFView) { pdfView.refused() }
+    func pdfViewPerformFind(_ sender: PDFView) { pdfView.refused() }
+    func pdfViewPerformGo(toPage sender: PDFView) { pdfView.refused() }
+    func pdfViewOpenPDF(_ sender: PDFView, forRemoteGoToAction action: PDFActionRemoteGoTo) { pdfView.refused() }
 
     // MARK: PreviewRendering
 
@@ -682,6 +683,7 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
             "zoomLabel": PDFPreview.zoomLabel(scale: scale, isFit: pdfView.autoScales),
             "find": findState,
             "blockedActions": pdfView.blockedActions,
+            "openedLinks": AppServices.shared.opener.links,
             "locked": phase == .locked,
             "lockError": lockView.hasFailure,
             "pane": ["width": Double(view.bounds.width), "height": Double(view.bounds.height)],

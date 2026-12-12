@@ -22,6 +22,39 @@ struct PreviewPDFTests {
         #expect(PDFPreview.clampPage(-3, count: 4) == 1)
     }
 
+    // MARK: links
+
+    @Test func onlyAWebAddressIsALinkAClickMayOpen() {
+        func link(_ s: String) -> String? { PDFPreview.webLink(URL(string: s))?.absoluteString }
+        #expect(link("https://example.com/a?b=c#d") == "https://example.com/a?b=c#d")
+        #expect(link("http://example.com") == "http://example.com")
+        #expect(link("HTTPS://Example.com/") == "HTTPS://Example.com/", "the scheme is compared without case")
+        #expect(link("https://example.com:8443/x") != nil)
+        #expect(PDFPreview.webLink(nil) == nil)
+        for refused in [
+            "file:///etc/passwd", "file:///Applications/Calculator.app", "javascript:alert(1)", "mailto:someone@example.com", "tel:+123",
+            "x-apple.systempreferences:com.apple.preference.security", "ftp://example.com/file", "smb://server/share", "data:text/html,hi",
+            "vnc://example.com", "ssh://example.com", "shortcuts://run-shortcut?name=x", "/etc/passwd", "relative/page.html", "//example.com/x",
+            "https:///nohost", "https://", "http:example.com",
+        ] {
+            #expect(link(refused) == nil, "\(refused) must not open")
+        }
+    }
+
+    @Test func aWebAddressThatHidesWhereItGoesIsRefused() {
+        #expect(PDFPreview.webLink(URL(string: "https://apple.com@evil.example/")) == nil, "a name before the host: it goes to evil.example")
+        #expect(PDFPreview.webLink(URL(string: "https://apple.com:pw@evil.example/")) == nil)
+        let long = "https://example.com/" + String(repeating: "a", count: PDFPreview.maxLinkLength)
+        #expect(PDFPreview.webLink(URL(string: long)) == nil, "a megabyte of address is not a link")
+    }
+
+    @Test func aClickIsAPressAndAReleaseInOnePlace() {
+        #expect(PDFPreview.isClick(downX: 10, downY: 10, upX: 10, upY: 10))
+        #expect(PDFPreview.isClick(downX: 10, downY: 10, upX: 13, upY: 7))
+        #expect(!PDFPreview.isClick(downX: 10, downY: 10, upX: 30, upY: 10), "a drag across a link opens nothing")
+        #expect(!PDFPreview.isClick(downX: 10, downY: 10, upX: 10, upY: 15))
+    }
+
     // MARK: the current page (Hap's currentPageAt)
 
     private func extents(_ pairs: [(Int, Double, Double)]) -> [PDFPreview.PageExtent] {

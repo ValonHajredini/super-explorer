@@ -19,6 +19,7 @@ struct P3_PreviewPDFTests {
         var fit: Bool { json["fit"].bool ?? false }
         var zoomPercent: Double { json["zoomPercent"].double ?? 0 }
         var blockedActions: Int { json["blockedActions"].int ?? 0 }
+        var openedLinks: [String] { json["openedLinks"].strings }
         var findLabel: String { json["find"]["label"].string ?? "" }
         var findState: String { json["find"]["state"].string ?? "" }
         var findCount: Int { json["find"]["count"].int ?? 0 }
@@ -35,6 +36,7 @@ struct P3_PreviewPDFTests {
         var keyboardInPDF: Bool { json["keyboardInPDF"].bool ?? false }
     }
 
+    static func digits(_ text: String) -> String { text.filter(\.isNumber) }
     static func pdf(_ state: AppState) -> PDF { PDF(json: state.feature("preview")["rendererState"]) }
     static func preview(_ state: AppState) -> JSONValue { state.feature("preview") }
     static func entry(_ fx: Fixture, _ name: String) -> String { "entry:\(fx.path(name))" }
@@ -243,7 +245,7 @@ struct P3_PreviewPDFTests {
             try await app.menu(["Edit", "Find Previous in PDF"])
             try await Self.waitForPDF(app, "Find Previous goes back (wrapping) to 2 of 2") { $0.findLabel == "2 of 2" }
             let lines = try await app.state().mainMenu.flatMap { $0.items }.filter { $0.key.contains("shift") && $0.key.contains("cmd") && !$0.key.contains("ctrl") && $0.key.hasSuffix("+g") }
-            #expect(lines.isEmpty, "⇧⌘G is left to Go to Folder: \(lines.map(\.title))")
+            #expect(lines.allSatisfy { !$0.title.contains("PDF") }, "⇧⌘G is left to Go to Folder: \(lines.map(\.title))")
 
             // case-insensitive; a query with no hit says so
             try await Self.focusField(app)
@@ -398,28 +400,40 @@ struct P3_PreviewPDFTests {
         }
     }
 
-    @Test("a 500-page PDF opens fast, its thumbnails load lazily, Find reads every page without freezing the app")
+    @Test("a 2,000-page PDF opens fast, its thumbnails load lazily, Find reads every page without freezing the app")
     func longPDF() async throws {
-        let fx = try Fixture.make(["long.pdf": .data(PDFFixtures.long(500)), "report.pdf": .data(PDFFixtures.threePages())])
+        let fx = try Fixture.make(["long.pdf": .data(PDFFixtures.long(2000)), "report.pdf": .data(PDFFixtures.threePages())])
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             let started = Date()
             try await Self.select(app, fx, "long.pdf", timeout: 20)
             let wall = Date().timeIntervalSince(started)
             let p = Self.pdf(try await app.state())
-            #expect(p.pageCount == 500 && p.pageLabel == "Page 1 of 500")
+            // (numbers are written the way the Mac's region writes them: "Page 1 of 2,000", "2.000", "2 000")
+            #expect(p.pageCount == 2000 && Self.digits(p.pageLabel) == "12000" && p.pageLabel.hasPrefix("Page 1 of 2"), "\(p.pageLabel)")
             #expect((p.openMilliseconds ?? .max) < 2500, "the document opened in \(p.openMilliseconds ?? -1) ms")
             #expect(wall < 8, "select to drawn took \(wall) s")
-            // lazy thumbnails: the strip has few images (a screenful), not 500
+            // lazy thumbnails: the strip has few images (a screenful), not 2,000
             let thumbs = try await Self.thumbnails(app)
             #expect(thumbs.count < 40, "\(thumbs.count) thumbnails were made")
 
-            // Find walks all 500 pages on PDFKit's own thread: the app keeps answering, and the hit is far away
-            try await app.menu(["Edit", "Find in PDF"])  // (a 500-page tree is longer than the driver walks: the menu finds the field)
-            try await app.type("unique-377")
-            try await Self.waitForPDF(app, "the match on page 377", timeout: 30) { $0.findState == "done" && $0.findCount == 1 }
+            // Find walks all 2,000 pages on PDFKit's own thread: the app keeps answering while it does, and the hit is far away
+            try await app.menu(["Edit", "Find in PDF"])  // (a 2,000-page tree is longer than the driver walks: the menu finds the field)
+            try await app.type("unique-1877")
+            var slowest = 0.0, answers = 0
+            let deadline = Date().addingTimeInterval(60)
+            while Date() < deadline {
+                let asked = Date()
+                let now = Self.pdf(try await app.state(light: true))
+                slowest = max(slowest, Date().timeIntervalSince(asked))
+                answers += 1
+                if now.findState == "done" && now.findCount == 1 { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
             let found = Self.pdf(try await app.state())
-            #expect(found.findPage == 377 && found.page == 377 && found.pageLabel == "Page 377 of 500")
+            #expect(found.findState == "done" && found.findCount == 1, "the search ended: \(found.findLabel)")
+            #expect(found.findPage == 1877 && found.page == 1877 && Self.digits(found.pageLabel) == "18772000", "\(found.pageLabel)")
+            #expect(slowest < 1.5, "the app answered within \(slowest) s every time (\(answers) questions) while 2,000 pages were searched")
 
             // a search that is still running stops when the file changes
             for _ in 0..<10 { try await app.key("delete") }
@@ -488,28 +502,115 @@ struct P3_PreviewPDFTests {
             #expect(p.pageLabel.hasSuffix("of 5"))
             #expect(!p.fit, "the zoom stays")
             #expect(Self.preview(try await app.state())["rows"].array.contains { $0["label"].string == "Pages" && $0["value"].string == "5" })
+
+            // replaced by another file of the same name (written beside it and renamed over it, as most apps save): two pages now
+            let replacement = URL(fileURLWithPath: fx.path(".live.pdf.tmp"))
+            try PDFFixtures.make(pages: [["Replaced"], ["Beta"]]).write(to: replacement)
+            _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: fx.path("live.pdf")), withItemAt: replacement)
+            try await Self.waitForPDF(app, "the replaced file is shown", timeout: 15) { $0.pageCount == 2 && $0.findCount == 1 }
+            let replaced = Self.pdf(try await app.state())
+            #expect(replaced.state == "loaded" && replaced.page <= 2 && !replaced.fit, "still loaded, a page that exists, the zoom kept")
         }
     }
 
-    @Test("links and actions do nothing: a click on a link of a hostile PDF opens nothing, runs nothing and is counted as refused")
-    func hostile() async throws {
+    @Test("a click on a web link opens it in the browser, once; opening, hovering, dragging and right-clicking open nothing")
+    func webLink() async throws {
         let fx = try Fixture.make([
-            "hostile.pdf": .data(PDFFixtures.hostile()),
-            "web.pdf": .data(PDFFixtures.make(pages: [["Web"]], linkOnEveryPage: URL(string: "https://se-test.invalid/click"))),
+            // a link to a web address — and the document asks for another address the moment it is opened
+            "web.pdf": .data(
+                PDFFixtures.linked(
+                    "/A << /S /URI /URI (https://se-test.invalid/click) >>", openAction: "<< /S /URI /URI (https://se-test.invalid/on-open) >>")),
+            // the link annotation Core Graphics (every "Print to PDF") writes, plain http
+            "printed.pdf": .data(PDFFixtures.make(pages: [["Printed"]], linkOnEveryPage: URL(string: "http://se-test.invalid/printed?a=1#b"))),
         ])
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
-            for name in ["hostile.pdf", "web.pdf"] {
+            try await Self.select(app, fx, "web.pdf")
+            let windowsBefore = try await app.state().windows.count
+            let area = try await Self.pageArea(app)
+            let (x, y) = (area.frame.midX, area.frame.midY)
+            try await Task.sleep(for: .milliseconds(600))  // anything the document started on its own has started by now
+            #expect(Self.pdf(try await app.state()).openedLinks.isEmpty, "opening the PDF opens nothing")
+
+            // a drag across the link, and the secondary button on it, are not clicks
+            try await app.drag(fromX: x, fromY: y, toX: x + 40, toY: y + 60)
+            try await app.click(x: x, y: y, button: .right)
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(Self.pdf(try await app.state()).openedLinks.isEmpty, "a drag and a right-click open nothing")
+
+            // the click: the address goes to the browser (recorded under e2e), exactly once
+            try await app.click(x: x, y: y)
+            try await Self.waitForPDF(app, "the link was handed to the browser") { !$0.openedLinks.isEmpty }
+            try await Task.sleep(for: .milliseconds(400))
+            var state = try await app.state()
+            #expect(Self.pdf(state).openedLinks == ["https://se-test.invalid/click"])
+            #expect(Self.pdf(state).state == "loaded" && Self.pdf(state).page == 1, "the pane stayed where it was")
+            #expect(state.opened.isEmpty && state.windows.count == windowsBefore, "nothing else was opened: \(state.opened)")
+
+            try await Self.select(app, fx, "printed.pdf")
+            let printed = try await Self.pageArea(app)
+            try await app.click(x: printed.frame.midX, y: printed.frame.midY)
+            try await Self.waitForPDF(app, "the http link was handed to the browser") { $0.openedLinks.count == 2 }
+            state = try await app.state()
+            #expect(Self.pdf(state).openedLinks.last == "http://se-test.invalid/printed?a=1#b")
+        }
+    }
+
+    @Test("every other link does nothing: script, file, app scheme, disguised address, launch, jump, named action, another PDF")
+    func hostile() async throws {
+        var tree: [String: Fixture.Node] = [:]
+        for (name, link) in PDFFixtures.hostileLinks {
+            tree["\(name).pdf"] = .data(PDFFixtures.linked(link, openAction: PDFFixtures.scriptOnOpen, title: "Hostile"))
+        }
+        let fx = try Fixture.make(tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            for (kind, _) in PDFFixtures.hostileLinks {
+                let name = "\(kind).pdf"
                 try await Self.select(app, fx, name)
                 let windowsBefore = try await app.state().windows.count
+                #expect(Self.pdf(try await app.state()).blockedActions == 0, "\(name): nothing was asked for before the click")
                 let area = try await Self.pageArea(app)
                 try await app.click(x: area.frame.midX, y: area.frame.midY)
                 try await Self.waitForPDF(app, "\(name): the click was refused") { $0.blockedActions >= 1 }
-                try await Task.sleep(for: .milliseconds(600))  // anything it would have started has started by now
+                try await Task.sleep(for: .milliseconds(400))  // anything it would have started has started by now
                 let state = try await app.state()
+                #expect(Self.pdf(state).openedLinks.isEmpty, "\(name): nothing went to the browser: \(Self.pdf(state).openedLinks)")
                 #expect(state.opened.isEmpty, "\(name): nothing was opened: \(state.opened)")
                 #expect(state.windows.count == windowsBefore, "\(name): no window appeared")
                 #expect(Self.pdf(state).state == "loaded" && Self.pdf(state).page == 1, "\(name): the pane stayed where it was")
+            }
+        }
+    }
+
+    @Test("holding ↓ through a folder of PDFs: the ones stepped past are let go, only the last is shown, a search dies with its PDF")
+    func fastArrowing() async throws {
+        var tree: [String: Fixture.Node] = ["zz-notes.txt": "plain notes"]
+        let pdf = PDFFixtures.threePages()
+        for index in 0..<30 { tree[String(format: "doc-%02d.pdf", index)] = .data(pdf) }
+        let fx = try Fixture.make(tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.select(app, fx, "doc-00.pdf")
+            try await Self.focusField(app)
+            try await app.type("Beta")
+            try await Self.waitForPDF(app, "a search in the first PDF") { $0.findCount == 2 }
+            try await app.click(identifier: Self.entry(fx, "doc-00.pdf"))  // the keyboard back in the list
+            for _ in 1..<30 { try await app.key("down") }
+            try await app.waitUntil("the last PDF is shown") {
+                Self.preview($0)["title"].string == "doc-29.pdf" && Self.pdf($0).state == "loaded"
+            }
+            try await app.waitUntil("the renderers stepped past are gone") { $0.feature("preview-pdf")["liveRenderers"].int == 1 }
+            let stats = try await app.state().feature("preview-pdf")
+            #expect((stats["peakInFlight"].int ?? 99) <= 2, "never more than two PDFs opened at once: \(stats)")
+            #expect(stats["inFlight"].int == 0)
+            #expect((stats["opened"].int ?? 0) + (stats["cancelled"].int ?? 0) == (stats["requests"].int ?? -1), "every request ended: \(stats)")
+            #expect(Self.pdf(try await app.state()).findState == "idle", "the new PDF starts without the old search")
+
+            // another kind of file: no PDF renderer is left at all
+            try await app.key("down")
+            try await app.waitUntil("the PDF renderer is released") {
+                Self.preview($0)["title"].string == "zz-notes.txt" && $0.feature("preview-pdf")["liveRenderers"].int == 0
             }
         }
     }

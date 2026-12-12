@@ -61,6 +61,32 @@ public enum PDFPreview {
         return clampPage(best ?? current, count: count)
     }
 
+    // MARK: links
+
+    /// The one kind of link a click in the preview may open: a web address. `nil` = the link does nothing.
+    /// A PDF is shown in the pane, never followed, so everything a document can hang on a link is refused — `file:` (opens or runs what
+    /// is on this Mac), `javascript:`, `mailto:`, `tel:`, an app's own scheme (`x-apple.systempreferences:`, `ms-word:`…), a relative
+    /// address (it would resolve against the file) — and so is a web address that is not what it reads as: one with a name or password
+    /// before the host (`https://apple.com@evil.example/` goes to evil.example) or with no host at all. What is left is handed to the
+    /// default browser, which is the place built for untrusted addresses.
+    public static func webLink(_ url: URL?) -> URL? {
+        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = components.host, !host.isEmpty else { return nil }
+        guard components.user == nil, components.password == nil else { return nil }
+        guard url.absoluteString.utf8.count <= maxLinkLength else { return nil }
+        return url
+    }
+
+    /// A web address longer than this is not opened (a browser's own limit is in this region; a megabyte of "address" is not a link).
+    public static let maxLinkLength = 8192
+
+    /// A press and a release this close together (points) are a click; further apart the pointer was dragged, and a drag opens nothing.
+    public static let clickSlop: Double = 4
+
+    public static func isClick(downX: Double, downY: Double, upX: Double, upY: Double) -> Bool {
+        abs(upX - downX) <= clickSlop && abs(upY - downY) <= clickSlop
+    }
+
     // MARK: the strip of thumbnails
 
     /// What the user chose for the strip of page thumbnails (View ▸ Show / Hide Page Thumbnails, settings namespace `preview-pdf`);

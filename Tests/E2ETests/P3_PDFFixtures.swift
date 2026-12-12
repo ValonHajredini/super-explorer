@@ -100,15 +100,31 @@ enum PDFFixtures {
         return file
     }
 
-    /// A PDF that tries everything: JavaScript in its OpenAction and in a link's action, an address link, a link to another page, and a
-    /// named Print action. None of it may do anything. The links cover the whole page, so a click anywhere lands on one.
-    static func hostile() -> Data {
+    /// A two-page PDF whose pages are each ONE big link (a click anywhere lands on it). `link` is the entry of the link annotation that
+    /// says what it does — an action (`/A << … >>`) or a destination (`/Dest …`) — and `openAction` what the document asks for the moment
+    /// it is opened. (Core Graphics writes only plain address links, so these are written by hand.) Page 2 is object 6.
+    static func linked(_ link: String, openAction: String? = nil, title: String = "Linked") -> Data {
         raw(
-            pages: [["Hostile"], ["Second"]],
-            catalog: "/OpenAction << /S /JavaScript /JS (app.alert\\('SCRIPT RAN'\\)) >>",
+            pages: [[title], ["Second"]],
+            catalog: openAction.map { "/OpenAction \($0)" } ?? "",
             pageExtra: "/Annots [ 8 0 R ]",
-            extra: [
-                "<< /Type /Annot /Subtype /Link /Rect [0 0 612 792] /Border [0 0 0] /A << /S /URI /URI (https://se-test.invalid/click) >> >>"
-            ])
+            extra: ["<< /Type /Annot /Subtype /Link /Rect [0 0 612 792] /Border [0 0 0] \(link) >>"])
     }
+
+    /// Everything a PDF can hang on a link that is NOT a plain web address. None of it may do anything when clicked. Every target is
+    /// one that does not exist (no such file, scheme, app or host), so even a preview that failed this test would start nothing here.
+    static let hostileLinks: [(name: String, link: String)] = [
+        ("javascript", "/A << /S /JavaScript /JS (app.launchURL\\('https://se-test.invalid/from-script', true\\)) >>"),
+        ("file", "/A << /S /URI /URI (file:///private/tmp/se-p3-no-such-target) >>"),
+        ("scheme", "/A << /S /URI /URI (se-p3-no-such-scheme:run) >>"),
+        ("disguised", "/A << /S /URI /URI (https://example.com@se-test.invalid/) >>"),
+        ("relative", "/A << /S /URI /URI (other.html) >>"),
+        ("launch", "/A << /S /Launch /F (/private/tmp/se-p3-no-such-app.app) >>"),
+        ("jump", "/Dest [6 0 R /Fit]"),
+        ("named", "/A << /S /Named /N /NextPage >>"),
+        ("remote", "/A << /S /GoToR /F (se-p3-no-such-other.pdf) /D [0 /Fit] >>"),
+    ]
+
+    /// JavaScript the document asks to run when it opens.
+    static let scriptOnOpen = "<< /S /JavaScript /JS (app.alert\\('SCRIPT RAN'\\)) >>"
 }

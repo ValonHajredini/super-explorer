@@ -1728,18 +1728,30 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   - **Zoom**: Fit (the default, `autoScales`), ⌘+ ⌘− ⌘9 ⌘0 through `PreviewZoomable` with the image preview's steps (`ImageZoom.stepZoom`), pinch (PDFView's own), range 5 – 800 %.
   - **Locked PDF**: a lock, "This PDF is locked", a secure field and Unlock; a wrong one says "That password isn't right."; the field is emptied at once and the password is passed to
     `PDFDocument.unlock(withPassword:)` and nowhere else (never stored, logged or put in test state). Selecting another file and coming back asks again.
-  - **Security: a PDF is shown, never followed.** PDFKit has no JavaScript. Links, jumps and named actions do nothing: `PreviewPDFView` answers a press over an action annotation
-    itself (`hitTest` / `mouseDown`, counted in `blockedActions`), `perform(_ action:)` is a no-op, and the `PDFViewDelegate` refuses link, print, find, go-to and remote-go-to requests.
-    The driver cannot see PDFKit's own `NSWorkspace` calls, so the e2e proves the refusal through `blockedActions` (removing every layer makes it fail).
-  - **Loading** (`PDFLoading.open`, `@concurrent`): a file up to 48 MB (`PDFPreview.inMemoryLimit`) is read into `Data` first, so a PDF rewritten in place can never pull the
-    pages from under the viewer (a mapped file that shrinks is a bus error); a bigger one is opened by URL and read lazily by PDFKit. Empty / unreadable / not a PDF →
-    "This PDF can't be shown. It may be damaged or in a format the preview doesn't support." `update(entry:)` reloads when the file changed, keeping page, zoom and search.
-    The "Pages" row of the info card comes from `PDFPageCounts` (filled when a document opens; no row until then).
+  - **Security: a PDF is shown, never run and never followed — one kind of link opens, and only on a click.** PDFKit has no JavaScript. `PreviewPDFView` takes every press over
+    an action annotation itself (`hitTest`, for press events only, so a scroll or a pinch over a page that is one big link still reaches PDFKit). On the release:
+    a **click** (press and release within 4 pt, on the same annotation, primary button — `PDFPreview.isClick`) on a link whose address passes **`PDFPreview.webLink`** (Core, pure:
+    `http` / `https`, a host, no `user:password@` before it — `https://apple.com@evil.example/` is refused — at most 8,192 bytes) goes to `services.opener.openLink(url)` =
+    `NSWorkspace.shared.open` (the default browser; **recorded, never opened, under e2e**: `rendererState.openedLinks`). Everything else does nothing and is counted in
+    `blockedActions`: `file:`, `javascript:`, `mailto:`, an app's own scheme, a relative address, a Launch action (PDFKit hands it over as a `PDFActionURL` with a file URL),
+    a jump to a page, a named action (Print, Next Page), another PDF (`GoToR`). `perform(_ action:)` refuses every action (that is also where an accessibility press on a
+    link ends) and the `PDFViewDelegate` refuses link, print, find, go-to and remote-go-to requests — so a press PDFKit handled itself can only ever do nothing. Nothing opens when
+    a document is opened or scrolled (`/OpenAction` is never run), on hover, on a drag across a link or with the secondary button (no "Open Link" menu). A new way to open
+    something from a PDF goes through `PDFPreview.webLink` and `openLink` (which checks the scheme again) — never `NSWorkspace` directly. `P3_PreviewPDFTests.webLink` /
+    `.hostile` (nine kinds of link, each with JavaScript in its `/OpenAction`) prove both sides; add a kind to `PDFFixtures.hostileLinks` before touching the rule.
+  - **Loading** (`PDFLoading.openForPreview`, `@concurrent`, through a `LIFOGate` of 2 like the image decoder: holding ↓ through a folder of PDFs opens the newest first and a
+    request whose renderer was let go leaves the queue unread; `features.preview-pdf` = `requests` / `opened` / `failed` / `cancelled` / `inFlight` / `peakInFlight` /
+    `liveRenderers`): a file up to 48 MB (`PDFPreview.inMemoryLimit`) is read into `Data` first, so a PDF rewritten in place can never pull the
+    pages from under the viewer (a mapped file that shrinks is a bus error); a bigger one is opened by URL and read lazily by PDFKit (never whole — and so NOT safe against
+    being truncated in place while shown; known limit). Empty / unreadable / not a PDF → `PreviewMessage`: "This PDF can't be shown. It may be damaged or unsupported."
+    `update(entry:)` reloads when the file changed (rewritten in place, or replaced by a new file of the same name), keeping page, zoom and search.
+    The "Pages" row of the info card comes from `PDFPageCounts` (filled when a document opens; no row until then). A 2,000-page PDF opens in ~0.1 s (PDFKit reads the
+    cross-reference table, pages and thumbnails on demand). Numbers in "Page 1,877 of 2,000" are written the way the Mac's region writes them (tests compare the digits).
   - **Test state** `rendererState`: `state` (`loading/loaded/locked/failed`), `pageCount`, `page`, `pageLabel`, `thumbnails` (frame, `hidden`, `choice`), `pages`, `fit`, `zoomPercent`,
-    `zoomLabel`, `find` (`query`, `state` idle/searching/done, `count`, `current`, `currentPage`, `label`, `capped`, `highlighted`), `blockedActions`, `locked`, `lockError`, `message`,
+    `zoomLabel`, `find` (`query`, `state` idle/searching/done, `count`, `current`, `currentPage`, `label`, `capped`, `highlighted`), `blockedActions`, `openedLinks`, `locked`, `lockError`, `message`,
     `keyboardInPDF`, `openMilliseconds`, `pane`. The AppKit controls' accessibility identifiers (`preview.pdf.*`) do not reach the driver (an `NSButton`'s proxy answers none): find
     them by label (`Next Page`, `Previous Page`, `Zoom Out`, `Zoom In`, `Zoom to Fit`, `Next Match`, `Previous Match`, `Unlock`) and by role (`AXTextField` below the toolbar).
-    **The driver walks at most 4,000 elements**, depth-first, and PDFKit exposes every page's text: in a PDF of a few hundred pages the footer (find field, buttons) is past the limit —
+    **The driver walks at most 4,000 elements**, depth-first, and PDFKit exposes every page's text: in a PDF of a few hundred pages (the 2,000-page fixture) the footer (find field, buttons) is past the limit —
     drive Find through the menu (`Edit ▸ Find in PDF`) there.
 - **Open Full Size** (the corner icon) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing
   is selected) goes to the system's Quick Look panel and a second press closes it. **Open With** is the right-click menu's list (C1's `OpenWithService` /
