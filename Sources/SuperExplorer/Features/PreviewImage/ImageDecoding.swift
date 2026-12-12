@@ -33,8 +33,9 @@ nonisolated enum ImageDecoding {
     }()
 
     /// `decode(_:)` for the preview pane: bounded and cancellable. `nil` = the calling task was cancelled (the selection moved on).
+    /// `maxSide` = the long side to decode at (`ImageDecodePlan`: a big picture is asked for twice, small first).
     @concurrent
-    static func decodeForPreview(_ url: URL) async -> Decoded? {
+    static func decodeForPreview(_ url: URL, maxSide: Int = maxPixelSize) async -> Decoded? {
         statistics.withLock { $0.requests += 1 }
         do { try await gate.acquire() } catch {
             statistics.withLock { $0.cancelled += 1 }
@@ -45,7 +46,7 @@ nonisolated enum ImageDecoding {
             $0.peakInFlight = max($0.peakInFlight, $0.inFlight)
         }
         if e2eDelayMilliseconds > 0 { try? await Task.sleep(for: .milliseconds(e2eDelayMilliseconds)) }
-        let result: Decoded? = Task.isCancelled ? nil : await decode(url)
+        let result: Decoded? = Task.isCancelled ? nil : await decode(url, maxSide: maxSide)
         await gate.release()
         let cancelled = result == nil || Task.isCancelled
         statistics.withLock {
@@ -58,12 +59,12 @@ nonisolated enum ImageDecoding {
     /// Pictures larger than this (pixels on the long side) are decoded smaller: a 20,000-pixel scan does not need 1.6 GB of bitmap
     /// to fill a 300-point pane (4,096 pixels are 64 MB at most, and still hold 400 % of a 1,000-pixel screenshot at full detail;
     /// "Open Full Size" shows every pixel through Quick Look).
-    static let maxPixelSize = 4096
+    static let maxPixelSize = ImageDecodePlan.fullSide
 
     /// A picture of more than this many pixels is not decoded here at all: ImageIO reads some formats (a PNG) whole whatever size is
     /// asked for — a 20,000 × 20,000 scan cost 400 MB of this app's memory — so Quick Look draws it, in its own process, as the
     /// gallery view does. The pane then shows that picture (at the real size's proportions) and "Open Full Size" every pixel.
-    static let quickLookPixels = 64_000_000
+    static let quickLookPixels = ImageDecodePlan.quickLookPixels
     /// The long side of the picture Quick Look makes for such a file.
     static let quickLookSide: CGFloat = 2048
 
@@ -99,7 +100,7 @@ nonisolated enum ImageDecoding {
     }
 
     @concurrent
-    static func decode(_ url: URL) async -> Decoded {
+    static func decode(_ url: URL, maxSide: Int = maxPixelSize) async -> Decoded {
         let type = UTType(filenameExtension: url.pathExtension.lowercased())
         // SVG and animated GIFs go through AppKit, which draws one and animates the other
         if type?.conforms(to: .svg) == true { return (try? Data(contentsOf: url)).map(Decoded.data) ?? .failed }
@@ -115,7 +116,7 @@ nonisolated enum ImageDecoding {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,  // EXIF orientation
             kCGImageSourceShouldCacheImmediately: true,  // decode here, not on the main thread at first draw
-            kCGImageSourceThumbnailMaxPixelSize: min(maxPixelSize, max(width, height, 1)),
+            kCGImageSourceThumbnailMaxPixelSize: min(maxPixelSize, max(maxSide, 1), max(width, height, 1)),
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return .failed }
         return .bitmap(image)

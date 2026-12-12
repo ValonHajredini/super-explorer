@@ -41,6 +41,8 @@ final class PreviewPaneState {
     /// The size line of a selection of several (`PreviewSelectionSize`): summed off the main thread for a big one, `nil` until then
     /// (the line shows just the count meanwhile, like the status bar).
     var multipleSize: PreviewSelectionSize?
+    /// The window has no room for the pane right now (it stepped aside; not the user's act).
+    var noRoom = false
     /// The renderer's controller while a renderer claims the target; `nil` = the pane's own info card (large icon).
     var content: NSViewController?
     /// Changes when `content` is a different controller (SwiftUI re-creates its host then).

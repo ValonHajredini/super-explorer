@@ -636,6 +636,131 @@ struct P1_PreviewPaneTests {
         }
     }
 
+    @Test("a big photo is drawn small first, then in full detail — and the zoom you chose meanwhile stays")
+    func twoPasses() async throws {
+        let fx = try Fixture.make(["photo.png": .data(Self.png(3000, 2000)), "shot.png": .data(Self.png(1600, 900))])
+        defer { fx.delete() }
+        // every decode waits 1.5 s once it has its slot, so the first pass can be seen before the second one lands
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_PREVIEW_DELAY_MS": "1500"]) { app in
+            try await app.click(identifier: Self.entry(fx, "photo.png"))
+            try await app.waitUntil(timeout: 10, "the quick pass is on screen") {
+                Self.preview($0).image["state"].string == "loaded" && Self.preview($0).image["bitmapSide"].int == 1280
+            }
+            var image = Self.preview(try await app.state()).image
+            #expect(image["natural"]["width"].double == 3000 && image["status"].string == "3000 × 2000 · Fit", "the file's own size from the start: \(image)")
+            try await app.key("cmd++")
+            try await app.waitUntil("zoomed in") { Self.preview($0).image["fit"].bool == false }
+            let zoomed = Self.preview(try await app.state()).image["zoomPercent"].double
+            try await app.waitUntil(timeout: 10, "the detailed pass replaced it") { Self.preview($0).image["bitmapSide"].int == 3000 }
+            image = Self.preview(try await app.state()).image
+            #expect(image["fit"].bool == false && image["zoomPercent"].double == zoomed, "the zoom stayed: \(String(describing: zoomed)) → \(image)")
+            #expect(image["natural"]["width"].double == 3000)
+
+            // a screenshot is drawn once, as it is
+            let before = try await app.state().feature("preview-image")["requests"].int ?? -1
+            try await app.click(identifier: Self.entry(fx, "shot.png"))
+            try await Self.waitForTitle(app, "shot.png")
+            try await app.waitUntil(timeout: 10, "drawn") { Self.preview($0).image["state"].string == "loaded" }
+            let stats = try await app.state()
+            #expect(Self.preview(stats).image["bitmapSide"].int == 1600)
+            #expect(stats.feature("preview-image")["requests"].int == before + 1, "one request for a small picture")
+        }
+    }
+
+    @Test("a damaged picture says so in plain words where the picture would be; the card under it stays")
+    func damagedPicture() async throws {
+        let fx = try Fixture.make(["broken.png": "this is not a picture", "photo.png": .data(Self.png(80, 60))])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.click(identifier: Self.entry(fx, "broken.png"))
+            try await app.waitUntil("the image renderer gave up on it") {
+                Self.preview($0).renderer == "preview.image" && Self.preview($0).image["state"].string == "failed"
+            }
+            try await app.waitForText(identifier: "preview.message", equals: "This image can’t be shown. It may be damaged or unsupported.")
+            let p = Self.preview(try await app.state())
+            #expect(p.title == "broken.png" && p.rowLabels.contains("Where"), "the info card is still there: \(p.title) \(p.rowLabels)")
+            // the next picture is drawn as usual
+            try await app.key("down")
+            try await Self.waitForTitle(app, "photo.png")
+            try await Self.waitForImage(app)
+        }
+    }
+
+    // MARK: what every renderer can rely on (and cannot do)
+
+    @Test("a renderer is a guest: left alone while its file is unchanged, replaced when the file changes, let go of when the pane is away, and never able to widen the pane")
+    func aRendererIsAGuest() async throws {
+        let fx = try Fixture.make(["a.seprobe": "one", "b.seprobe": "two", "other.txt": "x", "Folder": .folder, "Folder/in.txt": "y"])
+        defer { fx.delete() }
+        // the probe renderer: a plain NSViewController (it cannot refresh in place) that wants to be 2,000 points wide
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_PREVIEW_PROBE": "1"]) { app in
+            @Sendable func probe(_ state: AppState) -> (made: Int, loaded: Int, live: Int) {
+                let p = state.feature("preview-probe")
+                return (p["made"].int ?? -1, p["loaded"].int ?? -1, p["live"].int ?? -1)
+            }
+            try await app.click(identifier: Self.entry(fx, "a.seprobe"))
+            try await app.waitUntil("the probe renders a.seprobe") { Self.preview($0).renderer == "preview.probe" && probe($0).loaded == 1 }
+            try await app.waitForText(identifier: "preview.probe", equals: "probe 1")
+
+            // it asked for 2,000 points: the pane keeps its one width, and the title under it is still inside the window
+            var state = try await app.state()
+            #expect(abs(Self.preview(state).width - Self.standardWidth) < 0.5, "the pane is \(Self.preview(state).width) wide")
+            let windowWidth = Double(try #require(state.focusedWindow).width)
+            let title = try #require(try await app.element(identifier: "preview.title"))
+            #expect(Double(title.frame.minX) > windowWidth - Self.standardWidth && Double(title.frame.maxX) <= windowWidth, "the title: \(title.frame)")
+            // and the renderer's own view starts at the pane's left edge: it was given the pane's room, not the room it asked for
+            let label = try #require(try await app.element(identifier: "preview.probe"))
+            #expect(Double(label.frame.minX) >= windowWidth - Self.standardWidth && Double(label.frame.maxX) <= windowWidth, "the renderer's view: \(label.frame)")
+
+            // another file of the folder changes, a file appears: none of the renderer's business — the same controller stays
+            try fx.write("other.txt", "changed, and longer")
+            try fx.write("new.txt", "new")
+            try await app.waitUntil("the list shows the new file") { $0.pane.visibleNames.contains("new.txt") }
+            state = try await app.state()
+            #expect(probe(state).made == 1 && probe(state).live == 1, "left alone: \(probe(state))")
+
+            // its own file changes: a renderer that cannot refresh in place is replaced, and the NEW one is on screen
+            try fx.write("a.seprobe", "one, saved again with more in it")
+            try await app.waitUntil("a fresh controller for the changed file") { probe($0).made == 2 && probe($0).loaded == 2 }
+            try await app.waitForText(identifier: "preview.probe", equals: "probe 2")
+            try await app.waitUntil("the old one is gone") { probe($0).live == 1 }
+
+            // the selection moves on: the renderer goes with it (a folder has the info card)
+            try await app.click(identifier: Self.entry(fx, "Folder"))
+            try await Self.waitForTitle(app, "Folder")
+            try await app.waitUntil("no probe is left") { probe($0).live == 0 && Self.preview($0).renderer == nil }
+            try await app.waitUntil("the folder is counted, and watched for it") { Self.preview($0).json["countedFolder"].string == fx.path("Folder") }
+
+            // the pane is away (⇧⌘P): nothing is rendered, counted or watched for a pane nobody sees
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("hidden, and at rest") {
+                !Self.preview($0).shown && Self.preview($0).target == "none" && Self.preview($0).json["countedFolder"].string == nil
+            }
+            try await app.click(identifier: Self.entry(fx, "b.seprobe"))
+            try await app.waitUntil("b.seprobe is selected") { $0.pane.selectedNames == ["b.seprobe"] }
+            try await app.click(identifier: Self.entry(fx, "Folder"))
+            try await app.waitUntil("Folder is selected") { $0.pane.selectedNames == ["Folder"] }
+            try await app.click(identifier: Self.entry(fx, "b.seprobe"))
+            try await app.waitUntil("b.seprobe is selected again") { $0.pane.selectedNames == ["b.seprobe"] }
+            state = try await app.state()
+            #expect(probe(state).made == 2 && probe(state).live == 0, "no renderer was made for the hidden pane: \(probe(state))")
+            #expect(Self.preview(state).renderer == nil && state.watchedFolders == 1, "only the pane's own folder is watched: \(state.watchedFolders)")
+
+            // back: it picks up what is selected now
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("shown, with a renderer for b.seprobe") {
+                Self.preview($0).shown && Self.preview($0).title == "b.seprobe" && probe($0).made == 3 && probe($0).live == 1
+            }
+            try await app.waitForText(identifier: "preview.probe", equals: "probe 3")
+
+            // the column view takes the pane away: the same rest
+            try await app.key("cmd+3")
+            try await app.waitUntil("the column view: no renderer of the pane's is alive") { $0.pane.viewMode == "column" && probe($0).live == 0 }
+            try await app.key("cmd+2")
+            try await app.waitUntil("the list again: rendered again") { Self.preview($0).shown && probe($0).live == 1 && probe($0).made == 4 }
+        }
+    }
+
     // MARK: the column view previews the selection itself
 
     @Test("the column view hides the pane (it previews the selection itself) without forgetting the user's choice; other views bring it back")

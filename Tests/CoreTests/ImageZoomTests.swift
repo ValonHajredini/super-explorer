@@ -70,4 +70,21 @@ struct ImageZoomTests {
         #expect(ImageZoom.label(percent: 62.4) == "62%")
         #expect(ImageZoom.dimensions(width: 800, height: 600) == "800 × 600")
     }
+
+    @Test func aBigPictureIsDecodedSmallFirstThenInDetailAndAHugeOneNotAtAll() {
+        // a screenshot, an icon: once, as it is
+        #expect(ImageDecodePlan.sides(width: 800, height: 600) == [800])
+        #expect(ImageDecodePlan.sides(width: 1920, height: 1080) == [1920])
+        #expect(ImageDecodePlan.sides(width: 1080, height: 2559) == [2559])
+        // a camera photo (either way up): the pane's size first, then every pixel
+        #expect(ImageDecodePlan.sides(width: 4032, height: 3024) == [1280, 4032])
+        #expect(ImageDecodePlan.sides(width: 3024, height: 4032) == [1280, 4032])
+        // bigger than the detailed pass holds: the detail is capped (the picture keeps its real size for the zoom)
+        #expect(ImageDecodePlan.sides(width: 8064, height: 6048) == [1280, 4096])
+        // more than 64 megapixels: Quick Look draws it
+        #expect(ImageDecodePlan.sides(width: 9000, height: 9000).isEmpty)
+        #expect(ImageDecodePlan.sides(width: 8000, height: 8000) == [1280, 4096])
+        // a header that says nothing: one pass
+        #expect(ImageDecodePlan.sides(width: 0, height: 0) == [4096])
+    }
 }

@@ -143,14 +143,38 @@ final class ImagePreviewViewController: NSViewController, PreviewRendering, Prev
         loadState = "loading"
         let url = entry.url
         decodeTask = Task { [weak self] in
-            async let size = ImageDecoding.displaySize(of: url)
-            let decoded = await ImageDecoding.decodeForPreview(url)
-            let headerSize = await size
-            guard !Task.isCancelled, let decoded, let self else { return }
-            dimensions = headerSize.map { ImageZoom.dimensions(width: Int($0.width), height: Int($0.height)) }
-            show(decoded, fileSize: headerSize)
+            // the header first (no decoding): it says how big the picture is, and so in which passes to draw it
+            let headerSize = await ImageDecoding.displaySize(of: url)
+            let planned = headerSize.map { ImageDecodePlan.sides(width: Int($0.width), height: Int($0.height)) } ?? []
+            // no plan = Quick Look's picture, or a file whose header says nothing: one request, `decode` knows what to do
+            let sides = planned.isEmpty ? [ImageDecoding.maxPixelSize] : planned
+            for (pass, side) in sides.enumerated() {
+                // the detail waits until the picture has rested on screen a moment (a selection that moves on cancels the wait)
+                if pass > 0, (try? await Task.sleep(for: .milliseconds(ImageDecodePlan.detailDelayMilliseconds))) == nil { return }
+                // `self` is held only while a result is shown, never across a decode: the pane lets go of this controller the
+                // moment the selection moves on, and its `deinit` cancels this task
+                guard let decoded = await ImageDecoding.decodeForPreview(url, maxSide: side), !Task.isCancelled, let self else { return }
+                if pass == 0 {
+                    dimensions = headerSize.map { ImageZoom.dimensions(width: Int($0.width), height: Int($0.height)) }
+                    show(decoded, fileSize: headerSize)
+                } else {
+                    sharpen(decoded)
+                }
+            }
         }
     }
+
+    /// The detailed pass of a big picture arrived: the same picture with more pixels. Zoom, scroll and rotation stay as they are
+    /// (the picture's size in points is the file's, whatever the bitmap holds); a pass that failed leaves the first one on screen.
+    private func sharpen(_ decoded: ImageDecoding.Decoded) {
+        guard case .bitmap(let cg) = decoded, let current = original, loadState == "loaded" else { return }
+        original = NSImage(cgImage: cg, size: current.size)
+        bitmapSide = max(cg.width, cg.height)
+        draw()
+    }
+
+    /// The long side, in pixels, of the bitmap on screen (0 = not a bitmap: an SVG, an animated GIF).
+    private var bitmapSide = 0
 
     /// - Parameter fileSize: the picture's real size in pixels (from its header). A bitmap decoded smaller than that (a very big
     ///   picture) is still the real size to the user: its zoom steps and "100 %" are the file's pixels, not the decoded ones.
@@ -161,7 +185,10 @@ final class ImagePreviewViewController: NSViewController, PreviewRendering, Prev
             // 1 pixel = 1 point = 100 %
             let size = fileSize.flatMap { $0.width >= 1 && $0.height >= 1 ? $0 : nil } ?? NSSize(width: cg.width, height: cg.height)
             image = NSImage(cgImage: cg, size: size)
-        case .data(let data): image = NSImage(data: data)
+            bitmapSide = max(cg.width, cg.height)
+        case .data(let data):
+            image = NSImage(data: data)
+            bitmapSide = 0
         case .failed: image = nil
         }
         guard let image, image.size.width > 0, image.size.height > 0 else {
@@ -303,6 +330,7 @@ final class ImagePreviewViewController: NSViewController, PreviewRendering, Prev
             "zoomLabel": ImageZoom.label(percent: isFit ? nil : percent),
             "status": statusLabel.stringValue,
             "rotation": rotation,
+            "bitmapSide": bitmapSide,
             "fitButtonVisible": !fitButton.isHidden,
             "pane": ["width": Double(box.width), "height": Double(box.height)],
         ]

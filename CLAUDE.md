@@ -149,6 +149,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_ICON_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the icon view's scripted benchmark scroll (`icon-view.bench-scroll`, default 4000) |
 | `SE_GALLERY_DELAY_MS` | **only with `SE_E2E=1`**: every big-preview request of the gallery view waits this long (cancellably) before it decodes, so a test can step on while requests are still queued and watch them be cancelled (V3) |
 | `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1) |
+| `SE_PREVIEW_PROBE=1` | **only with `SE_E2E=1`**: registers a probe `previewRenderers` contribution for `*.seprobe` files — a plain `NSViewController` that asks for 2,000 points of width and counts itself (`features.preview-probe`: `made` / `loaded` / `live`), so a test can pin what every renderer relies on (`P1_PreviewPaneTests.aRendererIsAGuest`) |
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 | `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
 | `SE_DRAG_IMAGE_DIR` | **only with `SE_E2E=1`**: every drag the app starts writes its drag image (all dragging items, laid out as they are) as a PNG into this folder, and the log says what pieces it is made of — D1 |
@@ -1520,18 +1521,28 @@ Show in Finder: three buttons is what a 300-point pane holds), and the icon in t
   The window's native tab bar ends where the pane begins, so the tab bar's "+" (AX label `add`) is not at the window's right edge while the pane is open — find it by label, never by position.
 - **A renderer** is a `previewRenderers` contribution: `match(entry) -> Int` scores the entry (image 20; 0 = not mine; text / PDF / media / HTML / sheets pick theirs, the
   info card is the fallback), `make(entry) -> NSViewController` builds the controller that fills the area above the title. The rules every renderer (P2–P6) follows:
-  - **Lifetime = the selection.** The pane keeps the controller while the same file stays selected (`PreviewRendering.update(entry:)` refreshes it in place when the
-    file changes on disk, keeping zoom and scroll; return `false` to get a fresh one) and **lets go of it the moment the selection moves on** — a new file gets a new
-    controller, so its state starts fresh. Start the work in `loadView` / `viewDidLoad` (a controller the user arrowed past before it was drawn never loads its view)
-    and cancel it in `isolated deinit` (`task?.cancel()`): nothing may keep running for a file nobody looks at (`features.preview-image.liveRenderers` proves the
-    image renderer is released).
+  - **`match` is asked on the main thread at every selection change** (and by the driver's `state`): decide from the `FileEntry` alone — extension,
+    `contentTypeIdentifier`, size — never open or stat the file there.
+  - **Lifetime = the selection, and the pane decides it** (`PreviewRendererLifetime`, Core): the controller is **kept and left alone** while the same file stays
+    selected and unchanged (another file of the folder changing, a re-listing, a layout pass never reach it); when the file's **size or modification date**
+    changes the pane calls `PreviewRendering.update(entry:)` — refresh in place, keep zoom and scroll, return `true`; a renderer that returns `false`, or is a
+    plain `NSViewController`, is replaced by a fresh `make(entry)` — and the pane **lets go of it the moment the selection moves on**: a new file gets a new
+    controller, so its state starts fresh. `update(entry:)` is therefore only ever called with a changed file; it need not compare dates itself. Start the work
+    in `loadView` / `viewDidLoad` (a controller the user arrowed past before it was drawn never loads its view) and cancel it in `isolated deinit`
+    (`task?.cancel()`; a task must hold `self` weakly, or the `deinit` never comes): nothing may keep running for a file nobody looks at
+    (`features.preview-image.liveRenderers` proves the image renderer is released).
+  - **A pane nobody sees holds no renderer.** While the pane is away (⇧⌘P, the column view, a window too narrow) it makes no controller, counts and watches
+    no folder and sums nothing; the controller it had is released (so its work is cancelled), and showing the pane again makes a fresh one for what is
+    selected then. A renderer needs no "am I visible?" check of its own.
   - **Never read the disk on the main thread**, and bound the work: read / decode / parse in a `@concurrent` function that checks `Task.isCancelled` before the expensive
     part and goes through a `LIFOGate` (Core: newest first, a cancelled waiter leaves the queue) — `ImageDecoding.decodeForPreview` is the pattern (2 at a time; holding ↓
-    through 1,000 photos decodes the first and the last, `P1_PreviewPaneTests.fastArrowing`). A Quick Look request is cancelled in Quick Look (`withTaskCancellationHandler`).
+    through 1,000 photos decodes the first and the last, `P1_PreviewPaneTests.fastArrowing`; measured with 1,000 pictures of 3000 × 2000: a step costs the
+    main thread about 2 ms more with the pane open than with it hidden). Something expensive that only matters once the user stays (full detail, a second
+    page) waits for the selection to rest — the image renderer's detailed pass starts 150 ms after the quick one is on screen. A Quick Look request is cancelled in Quick Look (`withTaskCancellationHandler`).
   - **The pane's size is not the renderer's.** `PreviewContentHost` gives the controller's view exactly the room it is offered (its own wishes — a long line, a wide
     table — are ignored, and what it draws is clipped): it can never widen the pane or push the title off it. Read well from 240 pt up: wrap, or scroll inside.
   - **Errors are plain words, never a throw or a blank area:** put `PreviewMessage.label("This PDF can’t be shown. It may be damaged.")` in the middle of the view
-    (`PreviewMessage.center(_:in:)`; secondary colour, centred, `preview.message`) — the image renderer does it for a damaged picture.
+    (`PreviewMessage.center(_:in:)`; secondary colour, centred, identifier `preview.message` — `P1_PreviewPaneTests.damagedPicture` reads it) — the image renderer does it for a damaged picture.
   - Adopt `PreviewZoomable` and View ▸ Zoom In / Zoom Out / Zoom to Fit / Actual Size (⌘+ ⌘− ⌘9 ⌘0) act on it; adopt `PreviewRendering`'s `testState` for
     `features.preview.rendererState` in the driver. A renderer adds its own information as `previewInfoRows` (Tags; a text renderer's "Lines") and its own buttons as
     `previewActions` (`.more` lines are the cheapest: the bar holds three buttons).
@@ -1574,8 +1585,9 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
             if let text { show(text) } else { message.stringValue = String(localized: "This file can’t be shown."); message.isHidden = false }
         }
     }
-    func update(entry new: FileEntry) -> Bool {                 // the same file changed on disk: read it again, keep the scroll
-        if new.modified != entry.modified, isViewLoaded { entry = new; load() } else { entry = new }
+    func update(entry new: FileEntry) -> Bool {                 // only called when the same file changed on disk: read it again, keep the scroll
+        entry = new
+        if isViewLoaded { load() }
         return true
     }
     var testState: [String: Any] { ["lines": …] }              // features.preview.rendererState
@@ -1584,7 +1596,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
 
 - **Test state** (`state.feature("preview")`): `target` (`none/folder/single/multiple`), `shown`, `userWants`, `width`, `savedWidth`, `title`, `subtitle`, `rows`,
   `itemCount`, `countedFolder` (the folder the card counts live — one more watch), `renderer` (the contribution id), `actions`, `rendererState`, `openWithApps`, `revealed`; `features.preview-image` = the image decoder's `requests` /
-  `decoded` / `cancelled` / `inFlight` / `peakInFlight` and `liveRenderers`. On screen: `preview.pane` (the group), `preview.title`, `preview.subtitle`,
+  `decoded` / `cancelled` / `inFlight` / `peakInFlight` and `liveRenderers`. While the pane is away `target` is `none`, `renderer` and `countedFolder` are null. On screen: `preview.pane` (the group), `preview.title`, `preview.subtitle`,
   `preview.row:<label>` (the text; "Where" is clickable text), buttons `Open` / `Open With` / `More…` / `Open Full Size` (found by label), `toolbar.preview.toggle`;
   the image renderer adds `preview.image.scroll` (double-click it) and the toolbar's buttons `Zoom to Fit` / `Zoom Out` / `Zoom In` / `Rotate` (by label; its line is
   the static text "800 × 600 · Fit"). SwiftUI `Button`s have no frame the in-process driver can click,
@@ -1592,8 +1604,10 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
 - **A thumbnail for the info card**: `PreviewArtwork.thumbnail` (a closure V1's Quick Look service sets once from its `Feature.register`) replaces the
   large icon with a real thumbnail when it has one; the icon stays until it arrives.
 - **Images** (`Features/PreviewImage`): fitted to the pane with `NSScrollView` magnification (pinch, ⌘+ / ⌘−, double-click = Fit, or Fit ↔ actual size),
-  never enlarged past 100 % by Fit, pixels crisp from 200 %, EXIF orientation applied, pictures over 4096 px decoded smaller (they keep their real size for zoom; a 20,000 px scan costs 64 MB, not 1.6 GB), SVG and animated GIF through
-  AppKit, a "can't be shown" message for a damaged file. Under the picture the **image toolbar**: "800 × 600 · Fit" (the dimensions from the file's header,
+  never enlarged past 100 % by Fit, pixels crisp from 200 %, EXIF orientation applied, pictures over 4096 px decoded smaller (they keep their real size for zoom; a 20,000 px scan costs 64 MB, not 1.6 GB), a picture of more than 64 megapixels drawn by Quick Look in its own process, SVG and animated GIF through
+  AppKit. **A big picture is decoded in two passes** (`ImageDecodePlan`, Core): 1280 px first — all the pane needs at Fit, and two to three times as quick (measured: 12 MP 31 ms instead of 63, 48 MP 76 ms instead of 255) —
+  then, once it has rested 150 ms, at full detail for zooming; the second pass swaps the bitmap under the same zoom, scroll and rotation (`rendererState.bitmapSide` says which one is up; `P1_PreviewPaneTests.twoPasses`). A picture under 2560 px is decoded once.
+  Also: a "can't be shown" message for a damaged file. Under the picture the **image toolbar**: "800 × 600 · Fit" (the dimensions from the file's header,
   then the zoom) and the icon buttons Zoom to Fit (only while zoomed), Zoom Out, Zoom In, Rotate (a quarter turn of the VIEW, never the file; a new
   selection starts unrotated).
 - **Open Full Size** (the corner icon) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing

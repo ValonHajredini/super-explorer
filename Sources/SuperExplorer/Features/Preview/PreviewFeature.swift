@@ -111,6 +111,8 @@ final class PreviewFeature: Feature {
                 when: { $0.registry.command("quicklook.toggle") != nil },
                 run: { ctx in CommandDispatcher.shared.run(commandID: "quicklook.toggle", in: ctx) }))
 
+        PreviewProbeViewController.register(in: app)  // e2e only, and only when a test asks for it
+
         app.testState.add(
             TestStateContribution(id: "preview") {
                 var windows: [[String: Any]] = []

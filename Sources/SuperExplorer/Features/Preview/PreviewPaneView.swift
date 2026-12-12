@@ -188,8 +188,11 @@ struct PreviewInfoSection: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .contentShape(Rectangle())
                 .onTapGesture { showInPane(url) }
-                .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+                // the system's link pointer (a pushed cursor would stay when the row goes away under the pointer — its own click does that)
+                .pointerStyle(.link)
                 .help("Show in the active pane")
+                .accessibilityAddTraits(.isLink)
+                .accessibilityAction { showInPane(url) }
                 .accessibilityIdentifier("preview.row:\(row.label)")
         }
     }

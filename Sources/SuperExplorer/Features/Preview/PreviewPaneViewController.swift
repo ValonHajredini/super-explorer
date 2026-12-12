@@ -93,6 +93,17 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     private func follow() {
         let model = context.model
         let pane = model.activePane
+
+        // the user's wish, unless the active pane's view previews the selection itself or the window has no room
+        let shown = currentShown()
+        applyVisibility(shown)
+        // A pane nobody sees does nothing: it reads no selection, stats and watches no folder, sums nothing and holds no renderer
+        // (so nothing is decoded or parsed for it). `currentShown` read everything that can bring it back, so this runs again then.
+        guard shown else {
+            rest()
+            return
+        }
+
         let entries = model.paneEntries(pane.id)
         _ = entries.entries  // a listing change (a file added, a size changed) re-runs this
         let selection = model.selectedEntries(pane.id)
@@ -111,9 +122,16 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         counter.watch(target.entry.flatMap { $0.isDirectory ? $0.url : nil }, showHidden: pane.showHidden)
         updateContent(for: target)
 
-        // the user's wish, unless the active pane's view previews the selection itself or the window has no room
-        applyVisibility(currentShown())
         windowResized()  // reads the number of panes: a tab that grows to four panes gets the compact default
+    }
+
+    /// The pane is away (⇧⌘P, the column view, a window too narrow): let go of everything it was doing.
+    private func rest() {
+        statGeneration += 1  // a stat on its way is dropped
+        counter.watch(nil, showHidden: false)
+        sizeSelection(.none)
+        if rendererKey != nil || state.content != nil { setContent(nil, key: nil, entry: nil) }
+        if case .none = state.target {} else { state.target = .none }
     }
 
     /// The pane's own folder as an entry (created / modified / kind), read off the main thread; re-read on every listing change.
@@ -124,6 +142,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
             let entry = await Self.stat(url)
             guard let self, generation == statGeneration, let entry else { return }
             folderEntry = entry
+            guard currentShown() else { return }
             if context.model.activePane.path == url, context.model.activePane.selection.isEmpty, state.target != .folder(entry) {
                 state.target = .folder(entry)
                 updateContent(for: state.target)
@@ -167,21 +186,40 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
 
     @concurrent private static func sum(_ entries: [FileEntry]) async -> PreviewSelectionSize { PreviewSelectionSize(of: entries) }
 
-    /// Pick the renderer for a single entry and keep its controller while the file stays the same.
+    /// The entry the controller on screen was last told about (`PreviewRendererLifetime`).
+    private var renderedEntry: FileEntry?
+    private var contentGeneration = 0
+
+    /// Pick the renderer for a single entry. Its controller is kept — and left alone — while the file stays as it is, asked to
+    /// refresh in place when the file changed on disk, and replaced when it cannot or when the selection is another file.
     private func updateContent(for target: PreviewTarget) {
-        guard let entry = target.entry, case .single = target, let renderer = context.registry.bestPreviewRenderer(for: entry) else {
-            if rendererKey != nil { setContent(nil, key: nil) }
+        guard case .single(let entry) = target, let renderer = context.registry.bestPreviewRenderer(for: entry) else {
+            if rendererKey != nil { setContent(nil, key: nil, entry: nil) }
             return
         }
         let key = "\(renderer.id):\(entry.url.path)"
-        if key == rendererKey, let current = state.renderer, current.update(entry: entry) { return }
-        setContent(renderer.make(entry), key: key)
+        switch PreviewRendererLifetime.step(sameRendererAndFile: key == rendererKey && state.content != nil, shown: renderedEntry, now: entry) {
+        case .keep:
+            return
+        case .refresh:
+            if let current = state.renderer, current.update(entry: entry) {
+                renderedEntry = entry
+                return
+            }
+            setContent(renderer.make(entry), key: key, entry: entry)
+        case .replace:
+            setContent(renderer.make(entry), key: key, entry: entry)
+        }
     }
 
-    private func setContent(_ controller: NSViewController?, key: String?) {
+    private func setContent(_ controller: NSViewController?, key: String?, entry: FileEntry?) {
         rendererKey = key
+        renderedEntry = entry
+        contentGeneration += 1
         state.content = controller
-        state.contentKey = key ?? ""
+        // a new controller is a new SwiftUI identity, also for the same file (a renderer that could not refresh in place): the
+        // host shows the controller it was made with, so the same id would leave the old one on screen
+        state.contentKey = key.map { "\($0)#\(contentGeneration)" } ?? ""
     }
 
     // MARK: shown / hidden
@@ -213,7 +251,11 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     // MARK: a window too narrow for the pane
 
     /// The window is too narrow for sidebar + one list column + the pane: the pane is out until there is room (not the user's act).
-    private var noRoom = false
+    /// Kept in the observable state, so `follow()` runs again when it flips and the pane rests / wakes with it.
+    private var noRoom: Bool {
+        get { state.noRoom }
+        set { if state.noRoom != newValue { state.noRoom = newValue } }
+    }
 
     private var roomNeeded: Double {
         let sidebarCollapsed = split?.splitViewItems.first?.isCollapsed ?? false

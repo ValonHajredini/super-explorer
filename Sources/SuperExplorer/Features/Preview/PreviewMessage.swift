@@ -10,7 +10,9 @@ enum PreviewMessage {
         label.alignment = .center
         label.textColor = .secondaryLabelColor
         label.font = .preferredFont(forTextStyle: .callout)
+        // on the control and on its cell: the accessibility tree (VoiceOver, the test driver) shows an AppKit control through its cell
         label.setAccessibilityIdentifier("preview.message")
+        label.cell?.setAccessibilityIdentifier("preview.message")
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }

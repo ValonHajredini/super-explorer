@@ -188,4 +188,25 @@ struct PreviewPaneTests {
         #expect(PreviewSelectionSize(of: [file("a", 1000), file("b", 24)]) == PreviewSelectionSize(filesSize: 1024, hasFolders: false))
         #expect(PreviewSelectionSize(of: [file("a", 1000), folder]) == PreviewSelectionSize(filesSize: 1000, hasFolders: true))
     }
+
+    // MARK: how long a renderer lives
+
+    @Test func aRendererIsKeptWhileItsFileIsUnchangedRefreshedWhenItChangesAndReplacedForAnotherFile() {
+        let url = URL(fileURLWithPath: "/tmp/x/notes.txt")
+        let then = Date(timeIntervalSince1970: 1_000), later = Date(timeIntervalSince1970: 2_000)
+        func entry(size: Int64, modified: Date, lastOpened: Date? = nil) -> FileEntry {
+            FileEntry(url: url, isDirectory: false, size: size, modified: modified, lastOpened: lastOpened)
+        }
+        let shown = entry(size: 10, modified: then)
+        // the listing was read again, another file changed: the controller is left alone
+        #expect(PreviewRendererLifetime.step(sameRendererAndFile: true, shown: shown, now: shown) == .keep)
+        // reading the file for its preview may move its access time: that must never restart the renderer
+        #expect(PreviewRendererLifetime.step(sameRendererAndFile: true, shown: shown, now: entry(size: 10, modified: then, lastOpened: later)) == .keep)
+        // saved again: a new date, or a new size
+        #expect(PreviewRendererLifetime.step(sameRendererAndFile: true, shown: shown, now: entry(size: 10, modified: later)) == .refresh)
+        #expect(PreviewRendererLifetime.step(sameRendererAndFile: true, shown: shown, now: entry(size: 11, modified: then)) == .refresh)
+        // another file or another renderer, or nothing on screen yet
+        #expect(PreviewRendererLifetime.step(sameRendererAndFile: false, shown: shown, now: shown) == .replace)
+        #expect(PreviewRendererLifetime.step(sameRendererAndFile: true, shown: nil, now: shown) == .replace)
+    }
 }

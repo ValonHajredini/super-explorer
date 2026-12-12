@@ -98,6 +98,34 @@ public enum PreviewMatch {
     }
 }
 
+/// How long the pane keeps a renderer's controller (the rule every `previewRenderers` contribution lives by).
+public enum PreviewRendererLifetime {
+    public enum Step: Equatable, Sendable {
+        /// Nothing about the file changed: the controller stays as it is and is not asked anything (another file of the folder
+        /// changing, the listing being read again, the pane being laid out are none of its business).
+        case keep
+        /// The same file, changed on disk: ask the controller to refresh in place (`PreviewRendering.update(entry:)`); one that
+        /// cannot (or is a plain view controller) is replaced by a fresh one.
+        case refresh
+        /// Another file, or another renderer wins now: a fresh controller.
+        case replace
+    }
+
+    /// - Parameters:
+    ///   - sameRendererAndFile: the controller on screen was made by this contribution for this path.
+    ///   - shown: the entry that controller was last told about; `nil` = there is none.
+    public static func step(sameRendererAndFile: Bool, shown: FileEntry?, now: FileEntry) -> Step {
+        guard sameRendererAndFile, let shown else { return .replace }
+        return changedOnDisk(shown, now) ? .refresh : .keep
+    }
+
+    /// "Changed on disk" is a new size or modification date — not the access time, which reading the file for its preview may
+    /// move (a renderer must never be restarted by its own read).
+    public static func changedOnDisk(_ a: FileEntry, _ b: FileEntry) -> Bool {
+        a.size != b.size || a.modified != b.modified
+    }
+}
+
 /// Which files the image renderer draws.
 public enum PreviewKinds {
     /// Used when the system gave no type (an entry made by hand); a listing always carries one.
