@@ -34,8 +34,8 @@ struct FolderErrorContent: View {
                     .accessibilityIdentifier("access.open-privacy-settings")
             }
         }
-        // the folder's own area, drawn like the list's: the empty state replaces the view, so it brings the view's background
+        // no background here: the controller's AppKit view draws the list's (a SwiftUI `Color(nsColor:)` is not tinted by the wallpaper
+        // in dark mode the way AppKit's own content background is — the pane would look different from the list it replaced)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor).ignoresSafeArea())
     }
 }

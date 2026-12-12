@@ -452,6 +452,8 @@ struct R1_AtHomeTests {
         try await SuperExplorerApp.withApp(startPath: fx.path("Projects"), home: home.path, env: ["SE_VANISHED_SETTLE_MS": "1500"]) { app in
             try await app.doubleClick(identifier: Self.entry(fx, "Projects/app"))
             try await app.waitUntil("app is open") { $0.pane.path == fx.path("Projects/app") && $0.pane.visibleNames == ["main.swift"] }
+            try await app.waitUntil("app is known") { $0.feature("vanished")["identified"].strings.contains(fx.path("Projects/app")) }
+            let reads = try await app.state().feature("vanished")["identityReads"].int ?? 0
             try fx.remove("Projects/app")
             _ = try await Self.waitForEmptyState(app, kind: "gone")
             try fx.write("Projects/app/again.txt", "back")  // an editor's atomic save, `git checkout`: delete + recreate
@@ -460,6 +462,17 @@ struct R1_AtHomeTests {
                 $0.pane.path == fx.path("Projects/app") && $0.pane.visibleNames == ["again.txt"] && Self.screens($0).isEmpty
             }
             #expect(try await app.state().feature("vanished")["steps"].int == 0)
+
+            // the folder at the path is ANOTHER folder now (a new inode): it is asked about again, so a rename of it is still followed
+            try await app.waitUntil(timeout: 8, "the new folder is known") {
+                ($0.feature("vanished")["identityReads"].int ?? 0) > reads
+                    && $0.feature("vanished")["identified"].strings.contains(fx.path("Projects/app"))
+            }
+            try fx.rename("Projects/app", to: "Projects/app-renamed")
+            try await app.waitUntil(timeout: 12, "the pane follows the new folder") {
+                $0.pane.path == fx.path("Projects/app-renamed") && $0.pane.visibleNames == ["again.txt"]
+            }
+            #expect(try await app.state().feature("vanished")["notices"].strings == ["Followed “app” to “app-renamed”"])
         }
     }
 

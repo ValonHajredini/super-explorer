@@ -29,6 +29,8 @@ final class VanishedHostController: NSViewController {
     private var identityAsked: [PaneID: URL] = [:]
     /// How many times a pane was stepped away (the test driver).
     private(set) var steps = 0
+    /// How many times a folder's identity was read (the test driver: a folder that came back is asked about again).
+    private(set) var identityReads = 0
 
     init(context: WindowContext) {
         self.context = context
@@ -59,6 +61,8 @@ final class VanishedHostController: NSViewController {
                 let posix = AppServices.shared.directories.cached(pane.path)?.failurePosix
                 if FolderErrors.isGone(posix) { arm(pane) } else { disarm(pane.id) }
             case .loaded:
+                // it listed as gone and is back before the settle ended: the folder at this path may be another one now
+                if settling[pane.id]?.path == pane.path { forgetIdentity(of: pane.id) }
                 disarm(pane.id)
                 rememberIdentity(of: pane)
             case .loading:
@@ -99,9 +103,17 @@ final class VanishedHostController: NSViewController {
         let path = pane.path
         let id = pane.id
         Task { [weak self] in
-            guard let identity = await Self.identity(of: path) else { return }
-            self?.identities[id] = (path, identity)
+            guard let identity = await Self.identity(of: path), let self else { return }
+            // the pane went on, or the folder was forgotten and asked about again meanwhile: this answer is nobody's
+            guard self.identityAsked[id] == path else { return }
+            self.identities[id] = (path, identity)
+            self.identityReads += 1
         }
+    }
+
+    private func forgetIdentity(of id: PaneID) {
+        identities[id] = nil
+        identityAsked[id] = nil
     }
 
     // MARK: stepping away
@@ -118,6 +130,9 @@ final class VanishedHostController: NSViewController {
             let last = Self.revived[path.path] ?? .distantPast
             guard Date().timeIntervalSince(last) * 1000 >= Double(VanishedFolder.reviveAgainMilliseconds) else { return }
             Self.revived[path.path] = Date()
+            // a folder REPLACED at the path is not the one remembered: ask again who it is once it lists, or a later rename of the
+            // new folder could not be followed
+            forgetIdentity(of: paneID)
             AppServices.shared.directories.refresh(path)
             return
         case .unreadable:
@@ -168,6 +183,7 @@ final class VanishedHostController: NSViewController {
             "settling": hosts.flatMap { $0.settling.values.map(\.path.path) },
             // the folders whose identity is known: a rename of one of them can be followed
             "identified": hosts.flatMap { $0.identities.values.map(\.path.path) },
+            "identityReads": hosts.map(\.identityReads).reduce(0, +),
             "notices": hosts.flatMap(\.notice.shownMessages),
             "noticeOnScreen": hosts.compactMap(\.notice.current),
         ]

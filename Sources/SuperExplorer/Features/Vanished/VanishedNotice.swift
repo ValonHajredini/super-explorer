@@ -21,10 +21,12 @@ final class VanishedNoticeController: NSViewController {
         host.isHidden = true
         root.addSubview(host)
         NSLayoutConstraint.activate([
-            host.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            // the safe area is what the sidebar, the toolbar and the status bar leave: the notice sits in the middle of the file
+            // area (where the empty state is centred too), not of the whole window
+            host.centerXAnchor.constraint(equalTo: root.safeAreaLayoutGuide.centerXAnchor),
             host.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-            host.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 16),
-            host.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -16),
+            host.leadingAnchor.constraint(greaterThanOrEqualTo: root.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            host.trailingAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.trailingAnchor, constant: -16),
         ])
         view = root
     }

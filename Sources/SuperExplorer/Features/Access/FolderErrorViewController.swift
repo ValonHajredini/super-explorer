@@ -26,7 +26,13 @@ final class FolderErrorViewController: NSViewController {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
     override func loadView() {
-        let root = NSView()
+        // the background a file list has, as the system draws it: the empty state replaces the pane's view, so it brings the view's
+        // background — the content-background MATERIAL, which the wallpaper tints in dark mode exactly like the list's own (a plain
+        // `controlBackgroundColor` fill, AppKit's or SwiftUI's, is not tinted: the pane would change colour as the list gave way)
+        let root = NSVisualEffectView()
+        root.material = .contentBackground
+        root.blendingMode = .behindWindow
+        root.state = .followsWindowActiveState
         root.setAccessibilityIdentifier("folder-error")
         // like a scroll view: the pane gives this view whatever its strips (launcher bar, groups) leave, and what the SwiftUI content would
         // like to be (its ideal size) must not take part — or the strips above would be stretched instead
@@ -85,3 +91,4 @@ final class FolderErrorViewController: NSViewController {
         }
     }
 }
+

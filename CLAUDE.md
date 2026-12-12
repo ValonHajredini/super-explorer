@@ -1552,7 +1552,9 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
   alongside — the column view's in-column note for a middle column). It is a SwiftUI `ContentUnavailableView` (symbol, title, message, hint, and **Open
   Privacy Settings** `.borderedProminent` when macOS is what says no) in an `NSHostingView` with `sizingOptions = []` and the lowest hugging /
   compression priorities — **the pane's strips (launcher bar, groups) sit above it in a stack view, and a content view with an intrinsic size
-  stretches them instead**. The words are Core `describeFolderError(path:code:rawMessage:home:volumes:)` (the errno decides): `EPERM` → "Super Explorer can’t open
+  stretches them instead**. Its background is the system's content-background material (`NSVisualEffectView`, `.contentBackground`) on the
+  controller's root view, not a `controlBackgroundColor` fill: in dark mode the wallpaper tints a list's background and a plain fill (AppKit's
+  or SwiftUI's) stays neutral grey — measured in the compositor pictures, the pane changed colour as the list gave way. The words are Core `describeFolderError(path:code:rawMessage:home:volumes:)` (the errno decides): `EPERM` → "Super Explorer can’t open
   “X” because macOS hasn’t given it access." (+ the pane: Files & Folders for Desktop / Documents / Downloads under home and anything under `/Volumes/*`,
   else Full Disk Access), `EACCES` → "You don’t have permission to see the contents of “X”.", `ENOENT` → "“X” no longer exists.", `ENOTDIR` → "“X” is a
   file, not a folder.", anything else → "Super Explorer can’t open “X”." + the system's text small. **The errno is not in the Foundation error's own code**:
@@ -1575,10 +1577,10 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
   place is found by file identity** (`FileIdentity` = device + inode, captured while the folder was `.loaded`, looked up by `opendir` + `lstat` in the
   surviving ancestor — never `stat`, a link to the folder is not the folder; ≤ 50,000 names). Every pane of the window on the dead path then `navigate(…,
   replace: true)` (the history entry is replaced, Back never returns into the dead folder) and a glass-capsule notice says "“X” was moved or deleted" /
-  "Followed “X” to “Y”" (5 s, VoiceOver announcement; `glassEffect`); a delete names the folder that went (`VanishedFolder.goneFolder`: the first one below the
+  "Followed “X” to “Y”" (5 s, VoiceOver announcement; `glassEffect`; centred in the overlay's SAFE AREA — the file area the sidebar leaves — not in the window); a delete names the folder that went (`VanishedFolder.goneFolder`: the first one below the
   survivor — a pane deep inside a deleted tree says the tree's name), a rename the pane's own folder. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
   undo) stays: its listing is read afresh, at most once per 10 s per folder. Not-gone errors (EPERM…) never move the pane. The column view's own
-  `leaveVanishedFolder` for the columns of a path is separate (V2). Test state `features.vanished` = `{steps, settling, identified, notices, noticeOnScreen}`.
+  `leaveVanishedFolder` for the columns of a path is separate (V2). Test state `features.vanished` = `{steps, settling, identified, identityReads, notices, noticeOnScreen}` (a folder that came back is another folder: its identity is read again, so a later rename of it is still followed).
 - e2e: `Tests/E2ETests/R1_AtHomeTests.swift` (every case above, plus pictures `docs/screenshots/R1-*.png`, light and dark). `chmod 000` is the real EACCES
   (restore the mode in a `defer`), `SE_FAKE_EPERM` the EPERM.
 
