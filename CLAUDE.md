@@ -1561,7 +1561,8 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   count that is running** (a folder that changes all the time would never be counted to the end): once it is over, at the earliest 400 ms after the change and at least as long after the last
   count as that count took. **Closing the window cancels the walk** (`Task` cancellation; `walkStats.cancelled` in the test state), and so does a rename / move of the item mid-count — which
   starts it again at the new path. **A drive being ejected** (`NSWorkspace.willUnmountNotification`) stops a count that walks it at once (its open folders would make the eject fail "in use";
-  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection).
+  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection). The
+  eject tests mount real disk images through E2EKit's `DriveFixture` (see "Writing an e2e test"): a drive a killed test process left mounted is detached by the next run instead of failing it.
 - **Live**: the parent folder is watched (`directories.watcher`), `FileJournal.didRecord` is folded in (`GetInfoFollow.apply`: a rename or move of the item or an ancestor re-targets the
   window — the SAME window, new title; the trash closes it), and an item changed behind the app's back is found again by a **file-ID bookmark** (`GetInfoLocator`: resolved path first
   would answer a stranger that took the name, so the file ID is compared; a path in a `.Trash` / `.Trashes` or nothing = gone → the window closes).
@@ -1887,6 +1888,16 @@ shared by several stories — extend it only by adding defaulted parameters. Hel
 `fx.write / mkdir / remove / rename` act on the disk while the app runs (live-update tests); `fx.delete()` removes the fixture —
 call it in a `defer`. The app's own home / user-data folders, socket and log are removed by `quit()`; anything stale (> 30 min) under
 the `se-*` names is swept at the next launch.
+- **A drive for a test is a `DriveFixture`** (`E2EKit/DriveFixture.swift`, FLK): `let drive = try DriveFixture.attach(); defer { drive.delete() }` makes a 4 MB HFS+ disk image and mounts it, hidden from Finder
+  (`-nobrowse`), at `/private/tmp/se-fixture-drive-<id>/Drive` (`drive.mountPoint`, `drive.path("report.txt")`); `drive.eject()` is the plain `hdiutil detach` a test asserts on (refused while something keeps the
+  drive busy); the volume name is unique (`SEDrive-<id>`) unless the test passes one (`attach(volumeName:)` twice with the same name and the same files = two look-alike drives, `I1_GetInfoTests.aWindowNeverFollowsItsItemOntoALookAlikeVolume`).
+  **A mounted image outlives its process**: a test process that is killed mid-test (an agent stopped, a timeout) runs no `defer`, and its drive used to stay mounted for every later run in every worktree. So each
+  fixture holds `<folder>/owner.lock` with `flock` for as long as it lives — the kernel drops the lock when the process dies, however it dies, so no process id is compared — and `attach` (and the once-per-process
+  `Cleanup.sweepOnce`) first runs `DriveFixture.sweepStale()`: a `se-fixture-drive-*` folder that is older than 2 minutes and whose lock is free has its image detached with a **plain `hdiutil detach`, never
+  forced**, and is removed; a folder with no lock file (made by a test from before FLK) counts as nobody's only after an hour, because a test may wait 45 minutes for a slot with its drive already mounted; a drive
+  that is busy stays for the next sweep. The sweep detaches nothing but `/private/tmp/se-fixture-drive-<id>/<folder>` (`isOurs(mountPoint:)`), and never removes a folder that still has a volume inside (that would
+  empty the volume) — which is also why the generic 30-minute sweep of `se-fixture-*` now skips these folders. A new test that mounts an image uses `DriveFixture`, never its own `hdiutil` calls
+  (`FLK_DriveFixtureTests` pins all of this on real images, with no app; D1's `TestVolume` — `/private/tmp/se-D1-mnt-*` — predates it and still leaks when its process is killed).
 - **Test through the UI, assert on state and pixels.** Drive with clicks and keys, wait with `waitUntil` (never
   `sleep`), assert on `state` (`pane.path`, `selectedNames`, `visibleNames`) and on elements (`cells(ofRow:)`). **No
   fixed sleeps** — poll.
