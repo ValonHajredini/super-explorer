@@ -176,9 +176,10 @@ extension PaneState {
         let lower = max(0, historyIndex - Self.sessionHistoryReach)
         let upper = min(history.count, historyIndex + Self.sessionHistoryReach + 1)
         let kept = Array(history[lower..<upper])
-        // a searching pane selects hits from all over its folder's tree (S1): only those directly in the folder are the folder's
-        let selection = isSearching ? self.selection.filter { $0.parentFolder == path } : self.selection
-        let anchor = isSearching ? self.anchor.flatMap { selection.contains($0) ? $0 : nil } : self.anchor
+        // a searching pane selects hits from all over its folder's tree (S1), a tag's list (T1) files from anywhere: only those
+        // directly in the folder are the folder's (the overlay itself is never saved)
+        let selection = hasOverlay ? self.selection.filter { $0.parentFolder == path } : self.selection
+        let anchor = hasOverlay ? self.anchor.flatMap { selection.contains($0) ? $0 : nil } : self.anchor
         let storeSelection = selection.count <= Self.sessionSelectionLimit
         return SessionPane(
             path: path.path, history: kept.map(\.path), historyIndex: historyIndex - lower,

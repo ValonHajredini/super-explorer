@@ -46,8 +46,9 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .accessibilityIdentifier("sidebar")
         .background(SidebarKeysStayInTheList())
-        // a bar, not a bare inset (DS1's review): the system gives a bar its own scroll edge, so the rows of a sidebar that is longer
-        // than the window end above the pinned card — under a plain `safeAreaInset` they showed through it, text over text
+        // a bar, not a plain inset: the system gives a bar its own scroll edge, so the rows that scroll under the pinned card (a
+        // sidebar longer than the window: a long Tags section, a Drop Stack with its list open) fade under the scroll-edge effect
+        // instead of showing through it, text over text
         .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 ForEach(bottomSections) { section in
@@ -154,6 +155,8 @@ struct SidebarView: View {
                 Image(nsImage: icon)
             }
         }
+        // a coloured symbol (a tag's dot): the system's own per-row tint, which it also keeps while the row is selected
+        .listItemTint(item.tint.map { ListItemTint.fixed(Color(nsColor: $0)) })
         .opacity(item.isDimmed ? 0.45 : 1)  // a folder that is gone
         .help(item.help ?? "")
         .contextMenu {

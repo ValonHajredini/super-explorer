@@ -77,7 +77,18 @@ Look the names up in the SDK, don't guess: `SDK=$(xcrun --show-sdk-path)`, then
 the **compositor capture** (`screencapture -l <window number>`, the window as the system draws it, glass included; an app may always
 capture its own windows). The driver falls back to the in-process render (flat, no glass) if that fails, says so in the answer,
 and the e2e screenshot tests fail on a fallback unless `SE_ALLOW_FLAT_SCREENSHOTS=1`. A story's screenshot must therefore come from
-a machine with a display. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
+a machine with a display. **A capture never hangs** (FLK): `screencapture` can hang for good while the display sleeps or the session is
+locked (a full gate once stood still 3.5 h on it), so every place that runs it — the driver's screenshot and the sheet picture
+(`E2EDriver+Screenshot` / `+SheetCapture`), the Quick Look panel capture, the context-menu probe — goes through
+`WindowCapture.run(windowNumber:to:)` (`Sources/SuperExplorer/E2E/WindowCapture.swift`). It waits at most 15 s on the main thread (run
+loop pumped, like `waitUntilExit`), ends a helper that is still running **by its own pid** (`BoundedProcess`, Core: SIGTERM, SIGKILL after
+2 s — never by name or pattern) and returns a `CaptureFailure` that says "did not finish within 15 s and was ended" plus the display
+state ("the display is asleep", "the screen is locked", "awake and unlocked"). The screenshot does not ask a hanging capture
+again, stops its tries after 25 s and falls back to the in-process picture with that note, so a driver request ends far inside the
+client's 60 s answer timeout; on a sleeping or locked display the screenshot tests accept the flat picture through
+`Display.flatScreenshotsAllowed` and `.needsAwakeDisplay` skips the rest, as before. New code that runs a helper which could wait on
+the screen or the network uses `BoundedProcess.run`, never a bare `waitUntilExit()`. Test seams (only with `SE_E2E=1`, below):
+`SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS`; `FLK_ScreenshotHangTests` stands in a capture that sleeps for ever. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
 ours look the same: a full-height glass column) — compare with a first-party app before "fixing" a native control.
 
 ### Native first — checklist (tick every line for your story)
@@ -141,7 +152,8 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
-| `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1) |
+| `SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS` | **only with `SE_E2E=1`**: the program the app runs where it would run `/usr/sbin/screencapture`, and how long (ms, default 15000) it waits for one capture before ending it by its pid (`WindowCapture`, FLK). A test stands in a program that records its pid and sleeps for ever to prove the app does not wait for it; `AppEnvironment.screencaptureExecutable` / `.screencaptureTimeoutSeconds` |
+| `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1). The Finder tags (T1) use it the same way: the sidebar's tags in use and "files tagged X" walk this folder (`TagWalk`) instead of asking Spotlight. |
 | `SE_SUGGEST_DELAY_MS` | **only with `SE_E2E=1`**: Go to Folder and the path bar's field hold every folder-suggestion answer back this long (a busy machine, a slow disk), so a test can prove Enter never takes a late, older answer (Q2.12) |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
 | `SE_E2E_PARENT_PID` | e2e only: the test process; the app exits by itself when that process is gone, so a crashed suite leaks no app |
@@ -351,7 +363,7 @@ lists a folder reached through a symlink with resolved paths (`/tmp/x` → `/pri
 then a pane's rows, selection and `entry:` identifiers named another path than the pane — `DirectoryLister` puts the
 asked-for folder back, and listings are cached by that path (two panes at `/tmp/x` and `/private/tmp/x` have a listing
 each and share ONE FSEvents stream, which goes by real path).
-A pane subscribes (`listing.subscribe { … }` → cancel on unbind); the **ref-counted FSEvents watcher**
+A pane subscribes (`listing.subscribe { … }` → cancel on unbind; **`subscribe` lists the folder again — a listener that only follows a folder a pane already shows passes `refreshing: false`**, or every such listener reloads the pane's tiles and asks Quick Look for every thumbnail twice: T1's tags did, `followingTagsDoesNotRelist` and V1's thumbnail request count caught it. A listener of a folder that MAY be on screen — the preview pane's folder card counts the folder you are in, or a selected subfolder nobody shows — passes `refreshing: !listing.isKeptCurrent`: `isKeptCurrent` = the folder is watched and a listing started under that watch, so the pane's listing and watch are shared and only a folder nobody keeps current is listed for the listener; `P1_PreviewPaneTests.theFolderCardSharesThePanesListing`); the **ref-counted FSEvents watcher**
 (`DirectoryWatcher`, per-folder stream, 150 ms latency, file-level events, events filtered to the folder's direct
 children, `WatchRoot`) runs while someone is subscribed, so an external create / rename / delete shows within ~0.5 s
 (measured 0.06 s). Two things bit us — both have tests: FSEvents reports **`realpath`** (`/private/tmp/x`), so the
@@ -426,7 +438,7 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   size); the same header again reverses; the first click is Finder's direction (`SortSpec.firstClick`: A→Z for Name / Kind, newest / biggest first
   for dates / Size). Commands `list.sort.<key>` do the same from the menu. Order is `FinderOrder` (`localizedStandardCompare`); above 2000 entries
   `FastOrder` sorts by an ASCII comparator and then the exact pass fixes any difference, so the result is **always exactly Finder order**.
-- **Columns.** Ids in `ListColumnID`: `name date created opened added kind size tags` (Tags is a placeholder until T1). Right-click a header for
+- **Columns.** Ids in `ListColumnID`: `name date created opened added kind size tags` (Tags: T1's `TagsListStyle` fills it). Right-click a header for
   Finder's column menu — its lines in Finder's order (`ListColumnID.headerMenu`: Date Modified, Date Created, Date Last Opened, Date Added,
   Size, Kind, Tags; no line for Name, which cannot hide) — whose lines run the commands `list.column.<id>`; a divider drag resizes, a double-click on it fits the widest
   name (`ColumnFit`), a header drag reorders (`ListColumnLayout.allowsMove`: Name stays first). A name that is cut off has its full text as a tooltip.
@@ -675,6 +687,11 @@ there**, because the transfers waiting for this one start only after it returns.
 - **Test seams:** `SE_COPY_THROTTLE_MS` (above); `features.transfers` in `state` (every transfer: title, kind, visible, waiting, cancelling, line, current, bytes / files, fraction, `published`; `visible`, `ring`,
   `popoverShown`, `buttons` = each window's ring: hidden, spinning, value); commands `transfers.test.cancel-1…3` (only under `SE_E2E=1`: Cancel of the n-th transfer — the popover is not a browser window); and the driver's **`target`
   parameter** (below), which lets `click` / `elements` / `screenshot` address the popover (`target: "transfers"`) — register such a window with `E2EAuxiliaryWindows.register(name) { window }`.
+- **Unit tests stop a copy from inside the copy, never from a second thread on a clock (FLK).** `TransferTracker(throttleMilliseconds:onProgress:)` (internal, `@testable`) calls `onProgress` **on the
+  copying thread**, right after it counted bytes, finished a file or named the next one, and the copy waits for it to return: a test cancels there, at a known point ("inside `big.bin`, past 300,000 bytes" —
+  `TransferEngineTests.trackerThatCancels(inside:after:)`), or holds the copy there until another thread has cancelled. A watcher task that polls `snapshot()` and cancels "once the big file has started" lost
+  that race whenever the whole unit suite ran on a busy Mac (Swift Testing's own parallel tests fill the cooperative pool, the watcher was not scheduled for the 0.3 s the copy took: 3 failed runs in 10, 0 in 50
+  since). A throttle of 1 ms stays in those tests only so that the file is written in 256 KiB chunks instead of cloned in one step. No wall-clock assertion either: "promptly" is "not one more chunk after the cancel".
 - Not covered by e2e (hand check): a real ⌘Q (the driver's quit is a timer), the ring next to other toolbar items in a very narrow window, a copy to another volume.
 
 ### Undo, redo and follow moved folders (U1)
@@ -712,7 +729,7 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
   anchor — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent and a search it had open there ends; a
   searched folder that is renamed keeps its search), the **per-folder view memory** (V1, `FolderViewStore.followMoves`) and the **per-folder sort and columns** (L1,
   `ListSettingsStore.followMoves` → `ListViewSettings.followMoves`, Core), **folder groups** (G1, `GroupsStore.followMoves` / `forget(trashed:)`) and the **launcher sets** (LB1,
-  `LauncherStore.followMoves`) and the **Drop Stack** (DS1, registered in `DropStackFeature`: `DropStackStore.followJournalMoves` / `followTrashed`). Favorites find their folder by bookmark (SB1) and need nothing.
+  `LauncherStore.followMoves`), the **Drop Stack** (DS1, registered in `DropStackFeature`: `DropStackStore.followJournalMoves` / `followTrashed`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing.
 - **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `recorded` / `captured` = operations registered / with their identities and stamps taken — the capture runs off the main thread right after the operation, so a test that changes an item behind the app's back waits for `captured`, never sleeps —, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
   `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
 - Not covered yet: compress / extract (no journal op exists — the story that adds them (I2, …) adds `case compress` / `case extract` to `JournalOp`; the compiler then points at
@@ -810,6 +827,108 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
   `NSDraggingInfo` — on the sidebar's real outline-view data source, so SwiftUI's own `onInsert` / `onMove` wiring is what is tested
   (`SB1_SidebarDragTests`). D1 can reuse it to prove drops on rows. It is not a second pointer-drag helper: moving the mouse with the
   button down (a marquee, a column divider) is the driver's `drag` command; this seam only stands in for the DROP of a native drag session.
+
+### Tags — Finder colour tags (T1: `Features/Tags`, `SuperExplorerCore/FinderTags|TagEditing|TagStorage|TagWalk`)
+
+The tags are **the real Finder tags**: the extended attribute `com.apple.metadata:_kMDItemUserTags` (a binary plist array of `"Name\nN"`
+strings, N = 0 none, 1 gray, 2 green, 3 purple, 4 blue, 5 yellow, 6 red, 7 orange) — the same data Finder, Spotlight and every other app read,
+and the data a copy keeps (F1 proved it). What was measured on macOS 27 and decides the design:
+- **`URLResourceValues.tagNames` reads names only and its setter is lossy**: it writes the seven standard names with their digit, and **every
+  other name with `\n0`, wiping the colour a custom tag had** (`Urgent\n6` → `Urgent\n0`). It also sets the legacy label (FinderInfo
+  `labelNumber`), which a raw `setxattr` does not. So `TagStorage.write` calls the setter (FinderInfo + the system's own bookkeeping) and then, when the
+  attribute differs from the strings we meant, puts those exact strings back with `setxattr`. Reads use the attribute directly (names and digits);
+  a file whose attribute cannot be parsed is **never rewritten** (`Raw.unreadable`).
+- **There is no readable list of tag colours.** `~/Library/SyncedPreferences/com.apple.finder.plist` does not exist; `defaults read
+  com.apple.finder FavoriteTagNames` has names and order only; `NSWorkspace.fileLabelColors` are the legacy pastel colours (not used: the dots use
+  the adaptive `NSColor.systemRed` … so they follow Increase Contrast and dark mode). The colour of a tag: the standard name's colour (names come
+  from `NSWorkspace.fileLabels`, so a German Mac's "Rot" is red; English names still count), else the digit the tag carries on a file
+  (`TagColorBook`, learned as files are read and by one probe per sidebar tag, persisted in settings ns `tags` = `{colors: {name: digit}}`), else
+  **no colour** (a hollow ring in the sidebar / menus / popover, no dot beside a file name — Finder draws none either).
+- **Spotlight** indexes tags (`kMDItemUserTags`, names only, no colour) a second or two after a change and **does not index `/private/tmp`**.
+  `NSMetadataQuery` with `valueListAttributes = ["kMDItemUserTags"]` answers "which tags are in use, how many files each" in ~40 ms without
+  reading a single result; `kMDItemUserTags == "name"` lists the files. Hence `TagIndex` (`SpotlightTagIndex`; under e2e `WalkTagIndex` for
+  `SE_SPOTLIGHT_ROOT`, else `NoTagIndex`).
+
+**The seam every view uses — `TagStore.shared` + `TagDotsView`.**
+- `TagStore.shared.tags(for: url)` → the file's tags with colours resolved, from a cache, `nil` while the first read is on its way (reads are
+  batched, ≤ 400 paths, off the main thread). It follows changes made behind our back: a folder whose files are cached keeps a `DirectoryListing`
+  subscription (≤ 8 folders, LRU) and re-reads what it holds when FSEvents says something in the folder changed (xattr writes included). That subscription is `refreshing: false` (see "Directory service" above).
+  `TagStore.didChange` (userInfo `paths`) is posted after every change; `generation` is `@Observable`.
+- **Writes** go through `TagStore.shared.apply(.add(tag) | .remove(name) | .set(names), to: urls)` — one write at a time for the whole app
+  (`TagWriter` actor: a read-modify-write per file, so two quick toggles never lose one), never a "set all tags" of a stale list, so a tag the
+  popover does not show survives. A file that cannot be changed gives a sheet in plain words (`TagAlerts` + Core `TagWriteFailure`: "“a.txt” is
+  on “Backup”, a disk that can’t be written to." / "“a.txt” is locked. Unlock it in Get Info to change its tags." / a general sentence — the
+  reason is asked only after a write failed), the others are still done. **Removing the last tag removes the attribute** (the system setter given
+  `[]` leaves an empty list behind; `TagStorage.write` then `removexattr`s it). Measured: the setter keeps every other xattr and the rest of
+  FinderInfo (only the label bits change), follows a symbolic link (the item it points to is tagged — as every read here follows it too), and fails
+  on a locked file (`.failed`, nothing written).
+- **⌘Z undoes a tag edit** (`TagUndo`): a tag change is not a file operation (nothing moves, `FileJournal` has no op for it), so it registers its
+  own step on U1's ONE history, `FileUndo.shared.manager` — Edit ▸ Undo says Finder's words ("Undo Add Tag “Red”", "Undo Remove Tag “Red”",
+  "Undo Edit Tags", "Undo Remove All Tags") and the order is shared with the file operations. Each step keeps every file's strings before and
+  after (`TagStorage.changeKeepingBefore`); undo / redo write them back exactly (custom colours too) through the same `TagWriter`, but only on a
+  file that still holds what the edit left (`TagStorage.restore` → `.changedSince` leaves it alone, as U1 leaves an item that changed since).
+  Steps follow folders moved in the app (`FollowMoves` "tags-undo"). Each change the popover makes is its own step (Finder groups a popover's).
+  A tag step plays by U1's rules through two small seams on `FileUndo`: `didRegisterForeignStep()` (a new step of another feature counts
+  like a new operation, so a refused file step that is being put back never pops it) and `runForeignStep { … }` (Undo / Redo are dimmed
+  while the tags are written, so a second ⌘Z cannot overtake the first). A step none of whose files still holds what the edit left is
+  **stale** and leaves both stacks (`Outcome.leftAlone`); a file that cannot be written says so in the usual sheet.
+- **`tagsNow(for:)`** (menus, the popover: they need the answer this instant) reads uncached files on the spot, **at most `readNowBudget` (1,000)**;
+  past that an item is `nil` (not known) and `TagCoverage.of(_:inPartlyKnown:)` never says `.all` — so a ⌘A of 100,000 files does not stall the
+  menu, and its lines add a tag rather than take one off things nobody read. The popover shows no tokens while some items are not known.
+- **`TagDotsView`** (a plain `NSView`, hidden and zero-sized when the file has no coloured tag): `dots.url = entry.url`; it reads the store, repaints
+  itself when the tags change and draws ≤ 3 distinct colours overlapping like Finder's (`ringColor` = the row's background, the selection colour on a
+  selected row; `onChange` for the owner's layout). **The icon view** puts one in the info row in front of the size / item count (`IconItemView.tagDots`,
+  the tile's VoiceOver value gets "Tags: Red, Urgent"). **The list** needs no view: `TagsListStyle` is a `ListViewHooks.shared.rowStyles` contribution (L1's seam) that gives a tagged row
+  `nameAccessory` = `TagImages.dots(colors)` (one image of the dots, parted by a transparent ring instead of a background colour, so it reads on a
+  selected row; L1 draws it at the trailing edge of the Name cell), `nameAccessoryLabel` "Tags: Red, Urgent" and `columnText[.tags]` = "Red, Urgent"
+  (every name, with or without a colour). `TagStore.didChange` → `invalidateRowStyles()` restyles the rows in place (no reload). **Not done: sorting
+  by the Tags column** (`ListColumnID.tags.sortKey` is still `nil`; it needs a `SortKey` in Core). The gallery and column views ask the same two
+  things (`TagDotsView` or `TagsListStyle.style(for:)`) — nothing else to write.
+- Colours of a tag: `TagColor.nsColor`, `TagImages.chip(for:)` (menus, popover, banner).
+
+**Sidebar ▸ Tags** (`TagSidebarModel`, `SidebarSectionContribution` order 40): the seven colours in Finder's order, Finder's other favourite tags,
+then the named tags in use (Spotlight's value list, most files first, ≤ 12), each with a **coloured dot** — `SidebarItem.tint: NSColor?` (new,
+additive: the symbol's colour through SwiftUI's `.listItemTint(.fixed)`, kept by the system when the row is selected). `SidebarItem.isCurrent`
+(new) highlights a row that has no `url` to compare with the pane (the tag whose list the pane shows). Refreshed when the app comes forward and
+2.5 s after one of our writes adds a name. Rows: `sidebar.tag:<name>`.
+
+**"Files tagged X" — a pane state, not a view.** `PaneState.taggedFiles: String?` (Core) is the tag the pane lists instead of its folder.
+It is one of two **overlays** a pane can have (the other is S1's `search`): at most one is open — `setTaggedFiles(name)` ends a search and
+`setSearch(…)` ends a tag's list — and **Back closes whichever is open before it touches the history** (`PaneState.hasOverlay`, `canGoBack`,
+`goBack`; the folder and history are left as they were: Hap's Q2.9). **One rule ends both** (`closeOverlay`, used by `goBack`, `navigate`,
+`goForward`): the selected items that are in the pane's folder stay selected (Hap's `closeTagView`), the rest are dropped — so a file picked
+in "Files tagged Red" that lives in the folder is still selected there, and a file from elsewhere never is. The session never saves an
+overlay's selection as the folder's (`sessionSnapshot` filters by `hasOverlay`).
+Escape (`tags.close`) and the banner's ✕ close the list too, by that same rule (`setTaggedFiles(nil)` → `closeOverlay`). The entries are not a custom view: `PaneEntrySources` (new, `Model/`) is
+a tiny seam where a feature says "while this pane is in my state, **`PaneEntries.entries` are mine**" — so the list, the icon view, selection,
+the status bar's count, Quick Look, the preview, Open, drag and the right-click menu all work on the listed files with no code of their own, and
+the folder's listing stays subscribed underneath (it is back, fresh, the moment the list closes). It is asked synchronously on every
+`PaneEntries.bind`, i.e. whenever the pane's state changes, and the entries get the pane's own sort, hidden-files rule and `entryFilters`
+(`PaneEntries.display`). **S1's search results do not use it**: they are pushed with `PaneEntries.setOverride(entries)` in the order they
+are ranked. While a source is answering, `setOverride` / the selection pruning of the folder's listing stand aside (a search that is ending
+in the same breath as a tag's list opens must not put the folder back).
+`TagPanes` answers it: the files come from the `TagIndex` (Spotlight `== tag`, ≤ 2,000, Trash dropped), **every file is re-checked against its own
+tags** (Spotlight can be a second behind) and a write of ours patches the list at once (a file that gains / loses the tag joins / leaves).
+`TagListBanner` (`paneTops`) is the strip above ("Files tagged “Urgent” · 2 items", `tags.banner.*`).
+
+**File ▸ Tags… (`tags.edit`, no shortcut — Finder has none)** opens `TagsPopover` on the selection: an `NSTokenField` whose tokens are the tags EVERY
+selected file has (what is typed stays a `String` until Return / a comma / leaving the field turns it into a `TagToken` — `tokenField(shouldAdd:)`),
+completion from the known tags, and under it the list of tags to click (check = all have it, dash = some do). Changes are applied as they are made
+(a `TagStore.apply` per added / removed name) and when the popover closes. Laid out by hand: Auto Layout in a popover that sizes itself from its
+content loops for ever with a token field's height. The table refuses the keyboard, so typing and Delete keep working after a click in the list.
+
+**Right-click ▸ Tags ▸** (C1's `ContextMenuContribution.lines`, id `tags.menu`, group `ContextMenuGroup.tags` = 60 — the menu's last block, Q2.11):
+one **Tags** line whose submenu holds the seven colours (+ the named tags the selection wears) as lines with their `TagImages.chip`, `.on` when
+every selected item has the tag, `.mixed` when some do; then a divider and "Tags…" (`TagsPopover.show`). Choosing a line adds the tag to every
+item, or takes it off every one when all have it (`TagCoverage.choosing`). Only when something is selected (not the background menu).
+
+**Tests.** `Tests/E2ETests/T1_TagsTests.swift` tags fixtures with the system's own setter (`Tagging.set`, restoring a custom colour by hand) and
+starts the app with `SE_SPOTLIGHT_ROOT` = the fixture. State `features.tags`: `dots` (every dots view on screen: path, colours, names), `store` (cache
+size, read batches, writes, re-reads, tracked folders, `listings` = how many listings each followed folder finished), `sidebar` (rows: name, colour), `index` (`spotlight` / `walk` / `none`), `pane` (`tag`,
+`count`, `loading`, `canGoBack`), `popover` (open, title, tokens, suggestions, keyboard, `windowNumber`), `menu` (the last right-click menu's Tags ▸
+lines: title, state on / mixed / off, hasImage; reach them with `app.menu(["Context Menu", "Tags", "Red"])`), `store.failures` (items whose write failed),
+`store.undoRestores` (undos / redos run; the Edit menu's wording is U1's `features.undo.undoTitle`). The list's side: `features.list.accessories` (rows wearing dots). Popover: `app.popoverClick(identifier: "tags.popover.row:<name>")`,
+`popoverType`, `popoverKey` (identifiers `tags.popover.field`, `.list`, `.row:<name>` with value on / off / mixed).
 
 ### Thumbnails — `ThumbnailService` (V1, `Features/Thumbnails`)
 
@@ -1140,8 +1259,9 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
   table is built from `fold` and checked against it for every letter U+00C0–U+024F, `NameFoldingTypeSelectTests`).
 - **Back / navigate around a search (merge notes):** `navigate` keeps only the selected hits that sit directly in the folder before it ends a search (so a history
   that remembers the selection — N1's `rememberLeaving` — never stores hits from deeper down), and `sessionSnapshot` saves a searching pane's folder, never the
-  search, with the same folder-only selection. **N1** (`go(to:)` replaces `goBack` / `goForward`): `goBack` must still close an open search first and stay put,
-  and `go(to:)` must end it (`search = nil`, folder-only selection) before it moves. **U1** (`PaneState.followMoves`): a renamed / moved searched folder keeps
+  search, with the same folder-only selection. Since T1 this is **one rule for both overlays** (a search and a tag's list): `PaneState.closeOverlay()`
+  (both nil, folder-only selection, anchor kept if still selected), called by `goBack` (then it stays put — the next Back goes on in the history), `navigate`
+  and N1's `go(to:)` (Forward, the history menus) before it moves. **U1** (`PaneState.followMoves`): a renamed / moved searched folder keeps
   the search (`SearchStore` follows `pane.path`); a pane that lands on the parent of its trashed folder ends it (`search = nil`, `PaneState.followTrashed`).
 - **The walk** (`SearchEngine.run(SearchRequest) -> AsyncStream<SearchEvent>`, Core, `nonisolated`): `readdir` + `d_type` (no `stat` per file), level by level with
   6 workers, batches of ≤ 64 hits / 50 ms, cap `defaultMaxResults` = 5,000 (`summary.truncated`), packages are files (never entered), symlinks never followed,
@@ -1556,10 +1676,16 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   count that is running** (a folder that changes all the time would never be counted to the end): once it is over, at the earliest 400 ms after the change and at least as long after the last
   count as that count took. **Closing the window cancels the walk** (`Task` cancellation; `walkStats.cancelled` in the test state), and so does a rename / move of the item mid-count — which
   starts it again at the new path. **A drive being ejected** (`NSWorkspace.willUnmountNotification`) stops a count that walks it at once (its open folders would make the eject fail "in use";
-  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection).
+  it resumes 5 s later if the drive stays), and once it is gone (`didUnmountNotification`) the item is read again, found gone, and the window closes (the Inspector goes back to the selection). The
+  eject tests mount real disk images through E2EKit's `DriveFixture` (see "Writing an e2e test"): a drive a killed test process left mounted is detached by the next run instead of failing it.
 - **Live**: the parent folder is watched (`directories.watcher`), `FileJournal.didRecord` is folded in (`GetInfoFollow.apply`: a rename or move of the item or an ancestor re-targets the
   window — the SAME window, new title; the trash closes it), and an item changed behind the app's back is found again by a **file-ID bookmark** (`GetInfoLocator`: resolved path first
   would answer a stranger that took the name, so the file ID is compared; a path in a `.Trash` / `.Trashes` or nothing = gone → the window closes).
+  **A window never follows its item onto another volume (FLK):** the model keeps the `GetInfoVolume` (`st_dev` + the volume's UUID) the item was on when it was first read, `GetInfoLocator.locate(_:bookmark:volume:)`
+  answers `.gone` for anything found on another one, and a reload that finds something at the path on another volume treats the item as missing. It has to: with its volume ejected, a bookmark resolves to the
+  same place on a volume that **looks like it** (measured on macOS 27 with two disk images made the same way — same volume name, same file IDs, different UUIDs: the bookmark of `A/report.txt` answers
+  `B/report.txt`, flagged stale), so the windows of an ejected drive stayed open, re-targeted at the twin. An item is never on two volumes (a move across disks is a copy), so only this app's own move
+  (`journalDidRecord` → `.movedTo`) takes the window to another volume — it forgets bookmark and volume and reads both anew. Favorites' and Groups' bookmarks do not check the volume yet.
 - **Edits**: *Name* goes through the app's `fileOperations.rename` + `journal.record(.rename)` (journaled, undoable once U1 is in, every pane follows) with Finder's rules replicated from F1
   (`FileNaming.problem` — empty puts the old name back, `hidingName` "Use Dot", `extensionChange` "Keep .txt" default, taken name — through `FileOpAlerts`); *Hide extension* is the file's own
   `hasHiddenExtension`; *Comments* are Finder's own comment, the `com.apple.metadata:kMDItemFinderComment` extended attribute (a binary plist holding one string; empty removes it), saved when
@@ -1569,8 +1695,9 @@ Right-click ▸ Get Info is **C1's** (`forCommand("file.get-info")`): it appears
   items (`GetInfoPermissions.canChange`; the lock shows which; **no privileged changes**, no ACLs — Finder's "custom" is not modelled). Edits that fail say why in plain words
   (`GetInfoWriteFailure.sentence`) under the section the edit belongs to (`editErrorSection`). Comment, lock and permission writes are not journaled (they are not file moves). A rename
   is asked about and done once per Return: the field losing focus to the question's sheet does not start a second one (`isResolvingName`).
-- **Tags**: T1 was not on main. Get Info shows the tag names the file carries (`URLResourceValues.tagNames`) as a read-only "Tags" line; **T1 replaces it** by setting
-  `GetInfoSeams.shared.tagsRow = { urls in AnyView(…) }` (its coloured dots and the editable field), which then takes the line over.
+- **Tags**: without T1, Get Info shows the tag names the file carries (`URLResourceValues.tagNames`) as a read-only "Tags" line. **T1 sets**
+  `GetInfoSeams.shared.tagsRow` (`Features/Tags/TagsInfoRow`): the tags with their colour chips, live through `TagStore.generation`, read only
+  (`get-info.row.tags`, VoiceOver "Tags: Urgent, Clients"). Editing them in Get Info (Finder's token field) is not built: File ▸ Tags… and right-click ▸ Tags ▸ do it.
 - **Sections** are stock `DisclosureGroup`s (found in the accessibility tree by their label = the title; the group has no identifier, SwiftUI would stamp it on every row inside); General,
   More Info, Name & Extension, Preview and Sharing & Permissions start open, Comments and Open with closed; what the person opened or closed is remembered in settings namespace `get-info`
   (`GetInfoSectionState`: only the sections changed from their default are stored). More Info and Preview only exist when the file has something to put there. Pop-ups are SwiftUI `Picker(.menu)`
@@ -1693,7 +1820,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
 ```
 
 - **Test state** (`state.feature("preview")`): `target` (`none/folder/single/multiple`), `shown`, `userWants`, `width`, `savedWidth`, `title`, `subtitle`, `rows`,
-  `itemCount`, `countedFolder` (the folder the card counts live — one more watch), `renderer` (the contribution id), `actions`, `rendererState`, `openWithApps`, `revealed`; `features.preview-image` = the image decoder's `requests` /
+  `itemCount`, `countedFolder` (the folder the card counts live — the folder you are in rides the pane's own listing and watch, `PreviewFolderCounter`; only a selected subfolder is one more watch, let go when the selection moves on or the pane is put away), `countedListings` (how often that folder has been listed: the folder on screen once, by its pane), `renderer` (the contribution id), `actions`, `rendererState`, `openWithApps`, `revealed`; `features.preview-image` = the image decoder's `requests` /
   `decoded` / `cancelled` / `inFlight` / `peakInFlight` and `liveRenderers`. While the pane is away `target` is `none`, `renderer` and `countedFolder` are null. On screen: `preview.pane` (the group), `preview.title`, `preview.subtitle`,
   `preview.row:<label>` (the text; "Where" is clickable text), buttons `Open` / `Open With` / `More…` / `Open Full Size` (found by label), `toolbar.preview.toggle`;
   the image renderer adds `preview.image.scroll` (double-click it) and the toolbar's buttons `Zoom to Fit` / `Zoom Out` / `Zoom In` / `Rotate` (by label; its line is
@@ -1844,6 +1971,7 @@ permission** and cannot touch any other app:
 | `tokens` | – | every Hap colour token as `{light, dark, current}` under the window's appearance (the window's `appearance` name is also in `state`) |
 | `setFrame` | `x`,`y`,`width`,`height` (screen coordinates, origin bottom-left), `window?`, `tab?` | moves / resizes a window as a drag would (the delegate callbacks run, so the session notices) |
 | `moveTab` | `to`, `window?`, `tab?` | the tab goes to this position of its window's tab bar (what dragging it within the bar does) |
+| (the Tags… popover) | – | a popover is a window of its own: the tags state reports its `windowNumber` and E2EKit aims at it as an overlay window (G1's `app.overlay(number)`) — `tagsPopover()`, `popoverElement`, `popoverClick`, `popoverKey`, `popoverType`, `popoverScreenshot` (`SuperExplorerApp+Popover.swift`). Its screenshot is the compositor capture of the popover's window, which comes out as the browser window with the popover over it (the in-process render draws the popover's glass as noise) |
 | `quit` | – | terminates the app (through `applicationShouldTerminate`, so the session is saved — from a run-loop timer, so a delegate that answers `.terminateLater`, a transfer being cancelled, can finish; see "Transfers (TR1)") |
 
 Every command that acts on a window takes `window` (an index into `state.windows` — a visible window, i.e. a tab group) and `tab` (an index
@@ -1934,7 +2062,8 @@ that reuses the folder only for a *setting* and wants a fresh window removes `<u
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
 it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
 answer within 60 s (its main thread is stuck — usually a modal menu or alert the test opened) fails with that reason
-instead of hanging the suite. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
+instead of hanging the suite (`FLK_ScreenshotHangTests` proves it with a driver request held by a capture that never ends); `quit()` gives
+the app 5 s, then SIGKILLs its own pid and waits at most 10 s more before it releases the machine slot. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
 `click(x:y:)` and an element's `frame`), `app.drag(fromIdentifier:toX:toY:…)` or `app.drag(fromIdentifier:toIdentifier:…)`; the call shape is
 shared by several stories — extend it only by adding defaulted parameters. Helpers on the `[UIElement]` list:
 `with(identifier:)`, `text(identifier:)`, `subtree(of:)`, `cells(ofRow:)`, `identifiers(withPrefix:)`.
@@ -1942,6 +2071,16 @@ shared by several stories — extend it only by adding defaulted parameters. Hel
 `fx.write / mkdir / remove / rename` act on the disk while the app runs (live-update tests); `fx.delete()` removes the fixture —
 call it in a `defer`. The app's own home / user-data folders, socket and log are removed by `quit()`; anything stale (> 30 min) under
 the `se-*` names is swept at the next launch.
+- **A drive for a test is a `DriveFixture`** (`E2EKit/DriveFixture.swift`, FLK): `let drive = try DriveFixture.attach(); defer { drive.delete() }` makes a 4 MB HFS+ disk image and mounts it, hidden from Finder
+  (`-nobrowse`), at `/private/tmp/se-fixture-drive-<id>/Drive` (`drive.mountPoint`, `drive.path("report.txt")`); `drive.eject()` is the plain `hdiutil detach` a test asserts on (refused while something keeps the
+  drive busy); the volume name is unique (`SEDrive-<id>`) unless the test passes one (`attach(volumeName:)` twice with the same name and the same files = two look-alike drives, `I1_GetInfoTests.aWindowNeverFollowsItsItemOntoALookAlikeVolume`).
+  **A mounted image outlives its process**: a test process that is killed mid-test (an agent stopped, a timeout) runs no `defer`, and its drive used to stay mounted for every later run in every worktree. So each
+  fixture holds `<folder>/owner.lock` with `flock` for as long as it lives — the kernel drops the lock when the process dies, however it dies, so no process id is compared — and `attach` (and the once-per-process
+  `Cleanup.sweepOnce`) first runs `DriveFixture.sweepStale()`: a `se-fixture-drive-*` folder that is older than 2 minutes and whose lock is free has its image detached with a **plain `hdiutil detach`, never
+  forced**, and is removed; a folder with no lock file (made by a test from before FLK) counts as nobody's only after an hour, because a test may wait 45 minutes for a slot with its drive already mounted; a drive
+  that is busy stays for the next sweep. The sweep detaches nothing but `/private/tmp/se-fixture-drive-<id>/<folder>` (`isOurs(mountPoint:)`), and never removes a folder that still has a volume inside (that would
+  empty the volume) — which is also why the generic 30-minute sweep of `se-fixture-*` now skips these folders. A new test that mounts an image uses `DriveFixture`, never its own `hdiutil` calls
+  (`FLK_DriveFixtureTests` pins all of this on real images, with no app; D1's `TestVolume` — `/private/tmp/se-D1-mnt-*` — predates it and still leaks when its process is killed).
 - **Test through the UI, assert on state and pixels.** Drive with clicks and keys, wait with `waitUntil` (never
   `sleep`), assert on `state` (`pane.path`, `selectedNames`, `visibleNames`) and on elements (`cells(ofRow:)`). **No
   fixed sleeps** — poll.
