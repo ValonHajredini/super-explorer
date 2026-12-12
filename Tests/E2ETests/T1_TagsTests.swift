@@ -197,9 +197,13 @@ struct TagsTests {
             // a colour: Red lists what wears red, and Escape closes the list as well
             try await app.click(identifier: "sidebar.tag:Red")
             try await app.waitUntil("the list of Red") { $0.pane.visibleNames == ["Many.txt", "Red one.txt"] }
+            try await app.click(identifier: Self.entry(fx, "Red one.txt"))
+            try await app.waitUntil("picked in the list") { $0.pane.selectedNames == ["Red one.txt"] }
             try await app.key("escape")
             try await app.waitUntil("closed by Escape") { $0.feature("tags")["pane"]["tag"] == .null }
             #expect(try await app.state().pane.path == fx.path)
+            // Escape leaves the list by Back's rule: the file picked in it lives in this folder, so it is still selected here
+            #expect(try await app.state().pane.selectedNames == ["Red one.txt"])
 
             // going somewhere else (a folder, the sidebar) ends the list; Back then goes where history says
             try await app.doubleClick(identifier: Self.entry(fx, "Sub"))
@@ -319,8 +323,10 @@ struct TagsTests {
             #expect(try await app.menu(["Context Menu", "Tags", "Red"], perform: false).checked)
             // the same line again takes it off — and the attribute goes with the last tag, not an empty list
             #expect(try await app.menu(["Context Menu", "Tags", "Red"]).performed)
-            try await app.waitUntil("Plain.txt is untagged") { _ in Tagging.names(fx.path("Plain.txt")).isEmpty }
-            #expect(Self.hasNoTagAttribute(fx.path("Plain.txt")), "the tag attribute is removed: \(Tagging.raw(fx.path("Plain.txt")))")
+            // (waited for, not read once: the write is the system's setter — which leaves an empty list — and then the removal)
+            try await app.waitUntil("Plain.txt is untagged and the tag attribute is removed") { _ in
+                Tagging.names(fx.path("Plain.txt")).isEmpty && Self.hasNoTagAttribute(fx.path("Plain.txt"))
+            }
 
             // two files, only one of them red: a dash; choosing the line gives the other one the tag too
             try await app.click(identifier: Self.entry(fx, "Red one.txt"))
@@ -346,6 +352,53 @@ struct TagsTests {
             try await app.waitUntil("the popover is open") { $0.feature("tags")["popover"]["open"].bool == true }
             #expect(try await app.tagsState()["popover"]["title"].string == "Tags for “Both.txt”")
             #expect(try await app.tagsState()["popover"]["tokens"].strings == ["Clients"])
+        }
+    }
+
+    @Test("⌘Z undoes a tag edit in Finder's words (\"Undo Add Tag “Blue”\"), puts back exactly what the files held, and ⇧⌘Z does it again")
+    func undoAndRedo() async throws {
+        let fx = try Self.makeTagged()
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_SPOTLIGHT_ROOT": fx.path]) { app in
+            // two files, one with a custom red tag: add Blue to both
+            try await app.click(identifier: Self.entry(fx, "Work.txt"))
+            try await app.click(identifier: Self.entry(fx, "Plain.txt"), modifiers: [.cmd])
+            try await app.waitUntil("two selected") { Set($0.pane.selectedNames) == ["Work.txt", "Plain.txt"] }
+            try await Self.rightClick(app, fx, "Plain.txt")
+            #expect(try await app.menu(["Context Menu", "Tags", "Blue"]).performed)
+            try await app.waitUntil("both are blue") { _ in Tagging.names(fx.path("Plain.txt")) == ["Blue"] && Tagging.names(fx.path("Work.txt")).contains("Blue") }
+            try await app.waitUntil("Edit ▸ Undo names it") { $0.feature("undo")["undoTitle"].string == "Undo Add Tag “Blue”" }
+
+            #expect(try await app.command("edit.undo"))
+            // an undo that takes the last tag off leaves no attribute (waited for: the setter's empty list, then the removal)
+            try await app.waitUntil("Blue is off both again") { _ in Self.hasNoTagAttribute(fx.path("Plain.txt")) && !Tagging.names(fx.path("Work.txt")).contains("Blue") }
+            try await app.waitUntil("the step is finished") { $0.feature("undo")["busy"].bool == false }
+            #expect(Tagging.raw(fx.path("Work.txt")) == ["Urgent\n6", "Clients\n0"], "exactly what it held, custom colour and all: \(Tagging.raw(fx.path("Work.txt")))")
+            // the list follows: Plain.txt has no dot any more (rows wearing dots, L1's seam)
+            try await app.waitUntil("the dots follow") { !$0.feature("list")["accessories"].strings.contains("Plain.txt") }
+            // (Undo and Redo are dimmed while a step is being written, like U1's: `canRedo` is "offered and not busy")
+            try await app.waitUntil("Redo is offered") { $0.feature("undo")["redoTitle"].string == "Redo Add Tag “Blue”" && $0.feature("undo")["canRedo"].bool == true }
+
+            #expect(try await app.command("edit.redo"))
+            try await app.waitUntil("Blue is back on both") { _ in Tagging.names(fx.path("Plain.txt")) == ["Blue"] && Tagging.names(fx.path("Work.txt")).contains("Blue") }
+            try await app.waitUntil("Undo is offered again") { $0.feature("undo")["canUndo"].bool == true }
+
+            // a file whose tags changed since is left alone by the undo
+            try Tagging.set(["Green"], on: fx.path("Plain.txt"))
+            #expect(try await app.command("edit.undo"))
+            try await app.waitUntil("the undo ran") { ($0.feature("tags")["store"]["undoRestores"].int ?? 0) >= 3 }
+            try await app.waitUntil("Work.txt lost Blue") { _ in !Tagging.names(fx.path("Work.txt")).contains("Blue") }
+            #expect(Tagging.names(fx.path("Plain.txt")) == ["Green"], "changed since: not touched")
+
+            // and a step none of whose files still holds what the edit left can never apply: it leaves the history (U1's "stale")
+            try await app.waitUntil("Redo is offered") { $0.feature("undo")["canRedo"].bool == true }
+            try Tagging.set(["Yellow"], on: fx.path("Work.txt"))
+            #expect(try await app.command("edit.redo"))
+            try await app.waitUntil("the step is gone from both sides") {
+                ($0.feature("tags")["store"]["undoRestores"].int ?? 0) >= 4 && $0.feature("undo")["canRedo"].bool == false
+                    && $0.feature("undo")["canUndo"].bool == false && $0.feature("undo")["busy"].bool == false
+            }
+            #expect(Tagging.names(fx.path("Work.txt")) == ["Yellow"] && Tagging.names(fx.path("Plain.txt")) == ["Green"], "nothing was written")
         }
     }
 

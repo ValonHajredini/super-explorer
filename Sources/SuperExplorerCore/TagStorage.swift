@@ -50,11 +50,34 @@ public enum TagStorage {
     }
 
     /// Read the file's tag strings, let `edit` change them, write the result. `edit` gets the strings as they are on disk.
-    public static func change(_ url: URL, _ edit: ([String]) -> [String]) -> Change {
-        guard case .tags(let before) = readRaw(url) else { return .failed }
+    public static func change(_ url: URL, _ edit: ([String]) -> [String]) -> Change { changeKeepingBefore(url, edit).change }
+
+    /// `change`, also answering the strings the file held before (`nil` when they could not be read) — what an undo puts back.
+    public static func changeKeepingBefore(_ url: URL, _ edit: ([String]) -> [String]) -> (before: [String]?, change: Change) {
+        guard case .tags(let before) = readRaw(url) else { return (nil, .failed) }
         let after = edit(before)
-        if after == before { return .done(before) }
-        return write(after, to: url) ? .done(after) : .failed
+        if after == before { return (before, .done(before)) }
+        return (before, write(after, to: url) ? .done(after) : .failed)
+    }
+
+    public enum Restore: Sendable, Equatable {
+        /// The file holds the wanted strings now (it may have held them already).
+        case done
+        /// The file's tags were changed since (by the user, Finder, another app), or the file is not there any more: left alone.
+        case changedSince
+        /// The tags could not be read for sure, or the write was refused.
+        case failed
+    }
+
+    /// Undo / redo of a tag edit: make `wanted` the file's tags, but only while it still holds `expected` (what the edit left) —
+    /// a file whose tags changed since is left alone, as U1 leaves an item that changed since its operation.
+    public static func restore(_ url: URL, expected: [String], wanted: [String]) -> Restore {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return .changedSince }  // gone (moved away behind our back, deleted)
+        guard case .tags(let current) = readRaw(url) else { return .failed }
+        if current == wanted { return .done }
+        guard current == expected else { return .changedSince }
+        return write(wanted, to: url) ? .done : .failed
     }
 
     /// Make `raws` the file's tags. The system's setter does it first (it also keeps the file's legacy colour label in step, which

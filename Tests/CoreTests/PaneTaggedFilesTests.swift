@@ -117,6 +117,11 @@ struct PaneTaggedFilesTests {
         s.setSelection(id, [here, elsewhere], anchor: elsewhere)
         s.goBack(id)
         #expect(s.pane(id)?.selection == [here] && s.pane(id)?.anchor == here)
+        // Escape / the banner's ✕ (`setTaggedFiles(nil)`): the same rule, not "nothing selected"
+        s.setTaggedFiles(id, "Red")
+        s.setSelection(id, [elsewhere, here], anchor: here)
+        s.setTaggedFiles(id, nil)
+        #expect(s.pane(id)?.hasOverlay == false && s.pane(id)?.selection == [here] && s.pane(id)?.anchor == here)
         // Forward out of a list too
         s.navigate(id, to: URL(fileURLWithPath: "/tmp"))
         s.goBack(id)

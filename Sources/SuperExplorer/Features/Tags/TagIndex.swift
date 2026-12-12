@@ -80,7 +80,7 @@ final class SpotlightTagIndex: TagIndex {
             guard let item = run.query.result(at: i) as? NSMetadataItem, let path = item.value(forAttribute: NSMetadataItemPathKey) as? String
             else { continue }
             // a file in the Trash is not where anyone looks for a tag
-            guard !path.contains("/.Trash/") else { continue }
+            guard !path.contains("/.Trash/"), !path.contains("/.Trashes/") else { continue }  // the home's Trash, another disk's
             urls.append(URL(fileURLWithPath: path).fileNormalized)
             if urls.count >= limit { break }
         }

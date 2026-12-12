@@ -194,6 +194,30 @@ struct TagStorageTests {
         #expect(TagStorage.read(files[0]) == [FinderTag(name: "Red", color: .red)])
     }
 
+    @Test func anUndoPutsBackWhatTheEditFoundAndLeavesAFileChangedSinceAlone() throws {
+        let (dir, files) = try fixture(["a.txt", "b.txt"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(TagStorage.write(["Urgent\n6"], to: files[0]))
+        let (before, change) = TagStorage.changeKeepingBefore(files[0]) { TagEdit.adding(FinderTag(name: "Red", color: .red), to: $0) }
+        #expect(before == ["Urgent\n6"] && change == .done(["Urgent\n6", "Red\n6"]))
+        // undo: back to exactly what it held (the custom colour too) ...
+        #expect(TagStorage.restore(files[0], expected: ["Urgent\n6", "Red\n6"], wanted: ["Urgent\n6"]) == .done)
+        #expect(TagStorage.readRaw(files[0]) == .tags(["Urgent\n6"]))
+        // ... redo, and an undo that takes the last tag off leaves no attribute
+        #expect(TagStorage.restore(files[0], expected: ["Urgent\n6"], wanted: ["Urgent\n6", "Red\n6"]) == .done)
+        let (_, added) = TagStorage.changeKeepingBefore(files[1]) { TagEdit.adding(FinderTag(name: "Blue", color: .blue), to: $0) }
+        #expect(added == .done(["Blue\n4"]))
+        #expect(TagStorage.restore(files[1], expected: ["Blue\n4"], wanted: []) == .done)
+        #expect(getxattr(files[1].path, TagStorage.attribute, nil, 0, 0, 0) < 0 && errno == ENOATTR)
+        // the user tagged it again in the meantime: the undo leaves it alone
+        #expect(TagStorage.write(["Green\n2"], to: files[1]))
+        #expect(TagStorage.restore(files[1], expected: [], wanted: ["Blue\n4"]) == .changedSince)
+        #expect(TagStorage.readRaw(files[1]) == .tags(["Green\n2"]))
+        // already as wanted: nothing to do, counts as done; a file that is gone is left alone too
+        #expect(TagStorage.restore(files[1], expected: ["X\n0"], wanted: ["Green\n2"]) == .done)
+        #expect(TagStorage.restore(dir.appendingPathComponent("gone.txt"), expected: [], wanted: ["Red\n6"]) == .changedSince)
+    }
+
     @Test func aCustomTagKeepsItsColourWhenAnotherTagIsToggled() throws {
         let (dir, files) = try fixture()
         defer { try? FileManager.default.removeItem(at: dir) }

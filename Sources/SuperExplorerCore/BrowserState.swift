@@ -152,10 +152,12 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     /// Where this entry was scrolled when it was left; `nil` for a fresh folder.
     public var rememberedScroll: ScrollState? { historyMemory[historyIndex].scroll }
 
-    /// List the files tagged `name` in this pane (`nil` = back to the folder). What was selected is not on screen any more.
+    /// List the files tagged `name` in this pane: what was selected is not on screen any more. `nil` = back to the folder (Escape,
+    /// the banner's ✕) — by the same rule as Back (`closeOverlay`): the selected files that are in the folder stay selected.
     public mutating func setTaggedFiles(_ name: String?) {
         guard taggedFiles != name else { return }
-        if name != nil { search = nil }  // one overlay at a time
+        guard let name else { return closeOverlay() }
+        search = nil  // one overlay at a time
         taggedFiles = name
         selection = []
         anchor = nil

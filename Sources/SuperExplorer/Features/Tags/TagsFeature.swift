@@ -80,7 +80,7 @@ final class TagsFeature: Feature {
                     "store": [
                         "cached": store.cachedCount, "readBatches": store.readBatches, "filesRead": store.filesRead,
                         "writes": store.writes, "rereads": store.rereads, "folders": store.trackedFolders, "listings": store.trackedListingRefreshes,
-                        "failures": store.failures,
+                        "failures": store.failures, "undoRestores": store.undoRestores,
                     ] as [String: Any],
                     "sidebar": TagSidebarModel.shared.rows.map { ["name": $0.name, "color": $0.color == .none ? "none" : $0.color.englishName] },
                     "sidebarRefreshes": TagSidebarModel.shared.refreshes,

@@ -712,7 +712,7 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
   anchor — `BrowserState.followMoves` / `followTrashed`; a pane whose folder is trashed goes to the nearest surviving parent and a search it had open there ends; a
   searched folder that is renamed keeps its search), the **per-folder view memory** (V1, `FolderViewStore.followMoves`) and the **per-folder sort and columns** (L1,
   `ListSettingsStore.followMoves` → `ListViewSettings.followMoves`, Core), **folder groups** (G1, `GroupsStore.followMoves` / `forget(trashed:)`) and the **launcher sets** (LB1,
-  `LauncherStore.followMoves`). Favorites find their folder by bookmark (SB1) and need nothing. **Still to subscribe when it lands:** the Drop Stack.
+  `LauncherStore.followMoves`) and **tag edits in the undo history** (T1, `TagUndo` — tags register their own steps on `FileUndo.shared.manager`, see "Tags"). Favorites find their folder by bookmark (SB1) and need nothing. **Still to subscribe when it lands:** the Drop Stack.
 - **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `recorded` / `captured` = operations registered / with their identities and stamps taken — the capture runs off the main thread right after the operation, so a test that changes an item behind the app's back waits for `captured`, never sleeps —, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
   `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
 - Not covered yet: compress / extract (no journal op exists — the story that adds them (I2, …) adds `case compress` / `case extract` to `JournalOp`; the compiler then points at
@@ -844,8 +844,17 @@ and the data a copy keeps (F1 proved it). What was measured on macOS 27 and deci
   reason is asked only after a write failed), the others are still done. **Removing the last tag removes the attribute** (the system setter given
   `[]` leaves an empty list behind; `TagStorage.write` then `removexattr`s it). Measured: the setter keeps every other xattr and the rest of
   FinderInfo (only the label bits change), follows a symbolic link (the item it points to is tagged — as every read here follows it too), and fails
-  on a locked file (`.failed`, nothing written). **Not journaled**: U1 (undo) was not on main; a tag change is not a file move, so `FileJournal`
-  has no op for it — U1's to add if tags should be undoable (Finder's ⌘Z does undo a tag).
+  on a locked file (`.failed`, nothing written).
+- **⌘Z undoes a tag edit** (`TagUndo`): a tag change is not a file operation (nothing moves, `FileJournal` has no op for it), so it registers its
+  own step on U1's ONE history, `FileUndo.shared.manager` — Edit ▸ Undo says Finder's words ("Undo Add Tag “Red”", "Undo Remove Tag “Red”",
+  "Undo Edit Tags", "Undo Remove All Tags") and the order is shared with the file operations. Each step keeps every file's strings before and
+  after (`TagStorage.changeKeepingBefore`); undo / redo write them back exactly (custom colours too) through the same `TagWriter`, but only on a
+  file that still holds what the edit left (`TagStorage.restore` → `.changedSince` leaves it alone, as U1 leaves an item that changed since).
+  Steps follow folders moved in the app (`FollowMoves` "tags-undo"). Each change the popover makes is its own step (Finder groups a popover's).
+  A tag step plays by U1's rules through two small seams on `FileUndo`: `didRegisterForeignStep()` (a new step of another feature counts
+  like a new operation, so a refused file step that is being put back never pops it) and `runForeignStep { … }` (Undo / Redo are dimmed
+  while the tags are written, so a second ⌘Z cannot overtake the first). A step none of whose files still holds what the edit left is
+  **stale** and leaves both stacks (`Outcome.leftAlone`); a file that cannot be written says so in the usual sheet.
 - **`tagsNow(for:)`** (menus, the popover: they need the answer this instant) reads uncached files on the spot, **at most `readNowBudget` (1,000)**;
   past that an item is `nil` (not known) and `TagCoverage.of(_:inPartlyKnown:)` never says `.all` — so a ⌘A of 100,000 files does not stall the
   menu, and its lines add a tag rather than take one off things nobody read. The popover shows no tokens while some items are not known.
@@ -873,7 +882,7 @@ It is one of two **overlays** a pane can have (the other is S1's `search`): at m
 `goForward`): the selected items that are in the pane's folder stay selected (Hap's `closeTagView`), the rest are dropped — so a file picked
 in "Files tagged Red" that lives in the folder is still selected there, and a file from elsewhere never is. The session never saves an
 overlay's selection as the folder's (`sessionSnapshot` filters by `hasOverlay`).
-Escape (`tags.close`) and the banner's ✕ close the list too. The entries are not a custom view: `PaneEntrySources` (new, `Model/`) is
+Escape (`tags.close`) and the banner's ✕ close the list too, by that same rule (`setTaggedFiles(nil)` → `closeOverlay`). The entries are not a custom view: `PaneEntrySources` (new, `Model/`) is
 a tiny seam where a feature says "while this pane is in my state, **`PaneEntries.entries` are mine**" — so the list, the icon view, selection,
 the status bar's count, Quick Look, the preview, Open, drag and the right-click menu all work on the listed files with no code of their own, and
 the folder's listing stays subscribed underneath (it is back, fresh, the moment the list closes). It is asked synchronously on every
@@ -900,7 +909,8 @@ item, or takes it off every one when all have it (`TagCoverage.choosing`). Only 
 starts the app with `SE_SPOTLIGHT_ROOT` = the fixture. State `features.tags`: `dots` (every dots view on screen: path, colours, names), `store` (cache
 size, read batches, writes, re-reads, tracked folders, `listings` = how many listings each followed folder finished), `sidebar` (rows: name, colour), `index` (`spotlight` / `walk` / `none`), `pane` (`tag`,
 `count`, `loading`, `canGoBack`), `popover` (open, title, tokens, suggestions, keyboard, `windowNumber`), `menu` (the last right-click menu's Tags ▸
-lines: title, state on / mixed / off, hasImage; reach them with `app.menu(["Context Menu", "Tags", "Red"])`), `store.failures` (items whose write failed). The list's side: `features.list.accessories` (rows wearing dots). Popover: `app.popoverClick(identifier: "tags.popover.row:<name>")`,
+lines: title, state on / mixed / off, hasImage; reach them with `app.menu(["Context Menu", "Tags", "Red"])`), `store.failures` (items whose write failed),
+`store.undoRestores` (undos / redos run; the Edit menu's wording is U1's `features.undo.undoTitle`). The list's side: `features.list.accessories` (rows wearing dots). Popover: `app.popoverClick(identifier: "tags.popover.row:<name>")`,
 `popoverType`, `popoverKey` (identifiers `tags.popover.field`, `.list`, `.row:<name>` with value on / off / mixed).
 
 ### Thumbnails — `ThumbnailService` (V1, `Features/Thumbnails`)

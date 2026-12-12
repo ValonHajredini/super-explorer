@@ -84,6 +84,7 @@ final class TagPanes {
 
     /// The app came forward: another app may have changed tags meanwhile.
     private func reloadAll() {
+        forgetClosedPanes()
         for (paneID, listing) in listings where !listing.isLoading {
             let name = listing.tag
             listings[paneID]?.task?.cancel()
@@ -91,29 +92,38 @@ final class TagPanes {
         }
     }
 
+    /// A window that closed while its pane listed a tag never asks again (`result(for:)` is where a listing is let go): drop what
+    /// no pane of any window shows any more.
+    private func forgetClosedPanes() {
+        var open = Set<PaneID>()
+        for controller in AppServices.shared.windows.controllers {
+            for tab in controller.context.model.state.tabs { for pane in tab.panes { open.insert(pane.id) } }
+        }
+        for paneID in listings.keys where !open.contains(paneID) { listings.removeValue(forKey: paneID)?.task?.cancel() }
+    }
+
     /// Tags of these paths changed (a write of ours, a re-read that found a difference): a file that now has the tag joins the list at
     /// once, one that lost it leaves — Spotlight needs a moment to notice, the person does not.
     func tagsChanged(_ paths: Set<String>) {
         guard !paths.isEmpty, !listings.isEmpty else { return }
         for (paneID, listing) in listings where !listing.isLoading {
-            var entries = listing.entries
-            var changed = false
+            // one pass over the list and one over the changed paths (a ⌘A of thousands may have been tagged), never one per pair
+            let listed = Set(listing.entries.map(\.url.path))
+            var leaving = Set<String>()
+            var joining: [URL] = []
             for path in paths {
                 let url = URL(fileURLWithPath: path)
                 let has = TagStore.shared.known(url)?.contains { TagNames.same($0.name, listing.tag) } ?? false
-                let at = entries.firstIndex { $0.url.path == path }
-                if has, at == nil, let entry = DirectoryLister.entry(for: url) {
-                    entries.append(entry)
-                    changed = true
-                } else if !has, let at {
-                    entries.remove(at: at)
-                    changed = true
-                }
+                if has, !listed.contains(path) { joining.append(url) } else if !has, listed.contains(path) { leaving.insert(path) }
             }
-            if changed {
-                listings[paneID]?.entries = entries
-                PaneEntrySources.shared.changed(paneID)
+            guard !leaving.isEmpty || !joining.isEmpty else { continue }
+            var entries = leaving.isEmpty ? listing.entries : listing.entries.filter { !leaving.contains($0.url.path) }
+            // the list never grows past what it shows at most (`TagIndexes.maxFiles`)
+            for url in joining.sorted(by: { $0.path < $1.path }).prefix(max(0, TagIndexes.maxFiles - entries.count)) {
+                if let entry = DirectoryLister.entry(for: url) { entries.append(entry) }
             }
+            listings[paneID]?.entries = entries
+            PaneEntrySources.shared.changed(paneID)
         }
     }
 }

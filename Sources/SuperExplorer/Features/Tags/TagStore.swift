@@ -42,6 +42,8 @@ final class TagStore {
     @ObservationIgnored private(set) var rereads = 0
     /// Items whose tags could not be written (each one also said so in a sheet).
     @ObservationIgnored private(set) var failures = 0
+    /// Undos / redos of tag edits that ran (the test driver).
+    @ObservationIgnored private(set) var undoRestores = 0
 
     /// Bumped after every change a SwiftUI body might show (the sidebar's rows).
     private(set) var generation = 0
@@ -289,6 +291,8 @@ final class TagStore {
     struct Outcome {
         var changed: [URL] = []
         var failed: [URL] = []
+        /// An undo / redo only: the items left alone because their tags were changed since (or they are gone).
+        var leftAlone: [URL] = []
     }
 
     /// Applies `operation` to `urls` off the main thread, one write at a time for the whole app, then updates the cache and tells
@@ -310,6 +314,29 @@ final class TagStore {
             edit = { TagEdit.making($0, hold: names) { book.color(named: $0, standard: standard) } }
         }
         let results = await writer.perform(targets, edit)
+        // what each file held before and holds now: one step of the app's undo history (U1's `UndoManager`), Finder's wording
+        let steps = results.compactMap { url, before, change -> TagUndoStep.File? in
+            guard let before, case .done(let after) = change, after != before else { return nil }
+            return TagUndoStep.File(url: url, before: before, after: after)
+        }
+        if !steps.isEmpty { TagUndo.record(TagUndoStep(files: steps, actionName: TagUndo.actionName(operation, files: steps))) }
+        return absorb(results.map { ($0.0, $0.2) }, names: operation, alertOn: window)
+    }
+
+    /// Undo or redo of a tag edit (`TagUndo`): each file gets `wanted` back while it still holds `expected`; a file whose tags were
+    /// changed since is left alone. One write at a time with every other tag write, then the cache and everybody learn of it.
+    @discardableResult
+    func restore(_ files: [(url: URL, expected: [String], wanted: [String])], alertOn window: NSWindow?) async -> Outcome {
+        let (results, leftAlone) = await writer.restore(files)
+        undoRestores += 1
+        let names = Set(files.flatMap { ($0.expected + $0.wanted).map(TagCodec.name(ofRaw:)) })
+        var outcome = absorb(results, names: .set(Array(names)), alertOn: window)
+        outcome.leftAlone = leftAlone
+        return outcome
+    }
+
+    /// The cache, the colour book, the lists and the sidebar take in what a write left on each file.
+    private func absorb(_ results: [(URL, TagStorage.Change)], names operation: Operation, alertOn window: NSWindow?) -> Outcome {
         writes += 1
         clock += 1
         var outcome = Outcome()
@@ -356,8 +383,25 @@ final class TagStore {
 /// The only place tags are written: one write at a time for the whole app (two quick toggles would each read, change and write, and
 /// one change would be lost), off the main thread.
 actor TagWriter {
-    func perform(_ urls: [URL], _ edit: @Sendable ([String]) -> [String]) -> [(URL, TagStorage.Change)] {
-        urls.map { ($0, TagStorage.change($0, edit)) }
+    func perform(_ urls: [URL], _ edit: @Sendable ([String]) -> [String]) -> [(URL, [String]?, TagStorage.Change)] {
+        urls.map { url in
+            let (before, change) = TagStorage.changeKeepingBefore(url, edit)
+            return (url, before, change)
+        }
+    }
+
+    /// An undo / redo: a file whose tags changed since is left alone (neither done nor failed: it comes back in `leftAlone`).
+    func restore(_ files: [(url: URL, expected: [String], wanted: [String])]) -> (results: [(URL, TagStorage.Change)], leftAlone: [URL]) {
+        var results: [(URL, TagStorage.Change)] = []
+        var leftAlone: [URL] = []
+        for file in files {
+            switch TagStorage.restore(file.url, expected: file.expected, wanted: file.wanted) {
+            case .done: results.append((file.url, .done(file.wanted)))
+            case .failed: results.append((file.url, .failed))
+            case .changedSince: leftAlone.append(file.url)
+            }
+        }
+        return (results, leftAlone)
     }
 }
 
