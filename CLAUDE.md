@@ -1865,6 +1865,9 @@ active pane with the item selected — a "Size  --" row for a folder, the seam f
 tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack — DS1's line, `dropstack.preview.add` — · Copy Path ·
 Show in Finder: three buttons is what a 300-point pane holds), and the icon at the right of the title is **Open Full Size** (in the title's row, so it never covers a renderer's page, picture or scroll bar).
 
+- **The keyboard is never left with nobody.** When what has the keyboard in the pane goes away (a PDF being read or its find field; the
+  pane hidden by ⇧⌘P, the column view or a narrow window; another file shown), the active pane's view gets it (`handBackKeyboard`).
+  Ask before collapsing the item: AppKit takes the first responder from a collapsing item and gives it to the window.
 - **One width.** `PreviewWidth` (Core): 300 pt, 260 pt in a window narrower than 1100 or with four panes, dragged between 240 and 640 by the pane's edge
   and never wider than leaves the panes 320 pt (`Metrics.contentMinWidth`). What is selected never changes it (Hap's Q2.2). Dragging the edge past the
   minimum closes the pane, which is the same as ⇧⌘P. Settings namespace `preview` = `{visible, width}` (a width is saved after the drag has rested; a drag
@@ -1988,7 +1991,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   - **Find** runs on PDFKit's own thread (`PDFDocument.beginFindString`, `PDFFinder`), case-insensitive, matches arrive one at a time ("1 of 3+" while it runs), capped at
     2,000 ("1 of 2000+", the search is cancelled). Highlights are handed over in 60 ms batches, the current match is orange and scrolled to (`go(to: rect, on: page)` with a little
     of what is above it). The field is debounced 200 ms; Return / ⇧Return = next / previous; Esc clears; a new file or a rewritten one cancels and re-runs the search.
-    Commands: `preview.pdf.find` (⌥⌘F, Edit ▸ Find in PDF), `preview.pdf.find-next` (⌘G) / `find-previous` (no key — ⇧⌘G is Go to Folder; ⇧Return in the field and ▲ do it; both only with matches), `preview.pdf.next-page` / `previous-page` (View).
+    Commands: `preview.pdf.find` (⌥⌘F, Edit ▸ Find in PDF), `preview.pdf.find-next` (⌘G) / `find-previous` (no key — ⇧⌘G is Go to Folder; ⇧Return in the field and ▲ do it; both only with matches), `preview.pdf.next-page` / `previous-page` (View). They have their own menu blocks (`.edit(62, …)`, `.view(38, …)`): 61 is the search's, 35–37 the split's.
   - **Zoom**: Fit (the default, `autoScales`), ⌘+ ⌘− ⌘9 ⌘0 through `PreviewZoomable` with the image preview's steps (`ImageZoom.stepZoom`), pinch (PDFView's own), range 5 – 800 %.
   - **Locked PDF**: a lock, "This PDF is locked", a secure field and Unlock; a wrong one says "That password isn't right."; the field is emptied at once and the password is passed to
     `PDFDocument.unlock(withPassword:)` and nowhere else (never stored, logged or put in test state). Selecting another file and coming back asks again.

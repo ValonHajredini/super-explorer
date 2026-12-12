@@ -41,20 +41,20 @@ final class PreviewPDFFeature: Feature {
         // decision in N1 / G1; ⇧Return in the field and the ▲ button do the same)
         app.commands.add(
             Command(
-                id: "preview.pdf.find", order: 60, title: String(localized: "Find in PDF"), keys: KeyChord("cmd+opt+f"), menu: .edit(61, order: 1),
+                id: "preview.pdf.find", order: 60, title: String(localized: "Find in PDF"), keys: KeyChord("cmd+opt+f"), menu: .edit(62, order: 1),
                 symbol: "text.magnifyingglass", when: { pdf($0) != nil }, run: { pdf($0)?.focusFind() }))
         app.commands.add(
             Command(
-                id: "preview.pdf.find-next", order: 61, title: String(localized: "Find Next in PDF"), keys: KeyChord("cmd+g"), menu: .edit(61, order: 2),
+                id: "preview.pdf.find-next", order: 61, title: String(localized: "Find Next in PDF"), keys: KeyChord("cmd+g"), menu: .edit(62, order: 2),
                 when: { pdf($0)?.hasMatches == true }, run: { pdf($0)?.findNext() }))
         app.commands.add(
             Command(
-                id: "preview.pdf.find-previous", order: 62, title: String(localized: "Find Previous in PDF"), menu: .edit(61, order: 3),
+                id: "preview.pdf.find-previous", order: 62, title: String(localized: "Find Previous in PDF"), menu: .edit(62, order: 3),
                 when: { pdf($0)?.hasMatches == true }, run: { pdf($0)?.findPrevious() }))
         // View ▸ Hide / Show Page Thumbnails
         app.commands.add(
             Command(
-                id: "preview.pdf.toggle-thumbnails", order: 65, title: String(localized: "Show Page Thumbnails"), menu: .view(35, order: 3),
+                id: "preview.pdf.toggle-thumbnails", order: 65, title: String(localized: "Show Page Thumbnails"), menu: .view(38, order: 3),
                 when: { pdf($0) != nil },
                 menuTitle: { ctx in
                     pdf(ctx)?.thumbnailsAreShown == true ? String(localized: "Hide Page Thumbnails") : String(localized: "Show Page Thumbnails")
@@ -63,11 +63,11 @@ final class PreviewPDFFeature: Feature {
         // View ▸ Next Page / Previous Page
         app.commands.add(
             Command(
-                id: "preview.pdf.next-page", order: 63, title: String(localized: "Next Page"), menu: .view(35, order: 1),
+                id: "preview.pdf.next-page", order: 63, title: String(localized: "Next Page"), menu: .view(38, order: 1),
                 when: { ctx in pdf(ctx).map { $0.currentPageNumber < $0.pageTotal } ?? false }, run: { pdf($0)?.stepPage(1) }))
         app.commands.add(
             Command(
-                id: "preview.pdf.previous-page", order: 64, title: String(localized: "Previous Page"), menu: .view(35, order: 2),
+                id: "preview.pdf.previous-page", order: 64, title: String(localized: "Previous Page"), menu: .view(38, order: 2),
                 when: { ctx in pdf(ctx).map { $0.currentPageNumber > 1 } ?? false }, run: { pdf($0)?.stepPage(-1) }))
     }
 }

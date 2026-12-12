@@ -729,6 +729,45 @@ struct P3_PreviewPDFTests {
         }
     }
 
+    // MARK: split view and the keyboard
+
+    @Test("split view: the pane previews the active pane's PDF; reading it leaves that pane active; ⌥⌘← and ⇧⌘P give the keyboard back to a list")
+    func splitView() async throws {
+        let fx = try Fixture.make(["a.pdf": .data(PDFFixtures.threePages()), "b.pdf": .data(PDFFixtures.threePages()), "c.txt": "c"])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.key("ctrl+cmd+2")
+            try await SplitViewTests.waitForLayout(app, "right", panes: 2)
+            func shows(_ name: String) async throws {
+                try await app.waitUntil("the pane shows \(name)") {
+                    Self.preview($0)["title"].string == name && Self.pdf($0).state == "loaded" && $0.feature("preview-pdf")["liveRenderers"].int == 1
+                }
+            }
+            try await SplitViewTests.click(app, fx.path("a.pdf"), inPane: 1)
+            try await shows("a.pdf")
+            try await SplitViewTests.click(app, fx.path("b.pdf"), inPane: 2)
+            try await shows("b.pdf")
+
+            // a click into the preview belongs to no pane: the active one stays the active one
+            try await Self.focusPDF(app)
+            #expect(try await SplitViewTests.activeNumber(app) == 2)
+
+            try await app.key("cmd+opt+left")
+            try await SplitViewTests.waitForActive(app, 1)
+            try await shows("a.pdf")
+            try await Self.waitForPDF(app, "the keyboard left the PDF") { !$0.keyboardInPDF }
+
+            // hiding the pane while the PDF has the keyboard: the active pane's list gets it, not nobody
+            try await Self.focusPDF(app)
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("the pane is hidden") { Self.preview($0)["shown"].bool == false }
+            try await app.key("down")
+            try await app.waitUntil("↓ moves the selection of pane 1") {
+                $0.focusedWindow?.activeTab?.panes.first?.selection.map { URL(fileURLWithPath: $0).lastPathComponent } == ["b.pdf"]
+            }
+        }
+    }
+
     // MARK: the strip of thumbnails in a narrow and a wide pane
 
     @Test("in the narrowest pane the strip steps aside, View ▸ Show Page Thumbnails brings it back and is remembered; the pane never changes width")
