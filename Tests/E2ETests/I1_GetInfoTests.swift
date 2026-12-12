@@ -606,35 +606,23 @@ struct I1_GetInfoTests {
         }
     }
 
-    /// Runs `hdiutil` (a disk image of the test's own stands in for a USB drive) and says whether it worked.
-    @discardableResult
-    static func hdiutil(_ arguments: [String]) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-        process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return false }
-        process.waitUntilExit()
-        return process.terminationStatus == 0
+    /// What every drive of these tests holds: a file, and a folder with something to count.
+    static func fill(_ drive: DriveFixture) throws {
+        try "on the drive".write(toFile: drive.path("report.txt"), atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: drive.path("Folder/inner"), withIntermediateDirectories: true)
+        try Data(count: 50_000).write(to: URL(fileURLWithPath: drive.path("Folder/inner/a.bin")))
     }
 
     @Test("A drive ejected while Get Info windows of its items are open: a count walking it stops (the eject is not refused as “in use”) and the windows close")
     func ejectedDriveClosesItsWindows() async throws {
         let env = try Self.makeEnv()
         defer { env.cleanup() }
-        let work = try Fixture.make([:], prefix: "se-fixture-drive")
-        defer { work.delete() }
-        let image = work.path("drive.dmg"), mount = work.path("Drive")
-        try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: true)
-        // -nobrowse: the image never shows in Finder; a 4 MB HFS+ image of our own, attached at a folder of the fixture
-        try #require(Self.hdiutil(["create", "-size", "4m", "-fs", "HFS+", "-volname", "SEI1Drive", "-layout", "NONE", image]))
-        try #require(Self.hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]))
-        var attached = true
-        defer { if attached { Self.hdiutil(["detach", "-force", mount]) } }
-        try "on the drive".write(toFile: mount + "/report.txt", atomically: true, encoding: .utf8)
-        try FileManager.default.createDirectory(atPath: mount + "/Folder/inner", withIntermediateDirectories: true)
-        try Data(count: 50_000).write(to: URL(fileURLWithPath: mount + "/Folder/inner/a.bin"))
+        // a 4 MB disk image of our own stands in for a USB drive (`DriveFixture`: hidden from Finder, and a drive a killed test
+        // process left mounted is detached before this one is made)
+        let drive = try DriveFixture.attach()
+        defer { drive.delete() }
+        try Self.fill(drive)
+        let mount = drive.mountPoint
 
         try await Self.launch(env, startPath: mount) { app in
             let file = mount + "/report.txt", folder = mount + "/Folder"
@@ -647,13 +635,47 @@ struct I1_GetInfoTests {
             try await Self.waitWindow(app, file)
             try await Self.waitWindow(app, folder)
 
-            let ejected = Self.hdiutil(["detach", mount])
-            #expect(ejected, "the drive ejects: nothing of Get Info keeps it busy")
-            if !ejected { Self.hdiutil(["detach", "-force", mount]) }
-            attached = false
+            #expect(drive.eject(), "the drive ejects: nothing of Get Info keeps it busy")
             try await Self.waitCount(app, 0, "windows once the drive is gone")
             try await app.waitUntil("the held count was stopped") { ($0.feature("get-info")["walkStats"]["cancelled"].int ?? 0) >= 1 }
             _ = try await app.command("get-info.test.release-walks")
+        }
+    }
+
+    /// Two drives that look the same — same volume name, same files made in the same order, so the same file IDs: what a second
+    /// copy of a backup stick is, and what a killed test's leftover image was to the next run. A file-ID bookmark of an item on the
+    /// ejected one resolves to its twin (measured), so the window used to stay open, re-targeted at the other drive's file.
+    @Test("A drive ejected while a look-alike drive is mounted: its Get Info windows close — none follows its item onto the other volume")
+    func aWindowNeverFollowsItsItemOntoALookAlikeVolume() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        let drive = try DriveFixture.attach(volumeName: "SEI1Twin")
+        defer { drive.delete() }
+        let twin = try DriveFixture.attach(volumeName: "SEI1Twin")
+        defer { twin.delete() }
+        try Self.fill(drive)
+        try Self.fill(twin)
+
+        try await Self.launch(env, startPath: drive.mountPoint) { app in
+            let file = drive.path("report.txt"), folder = drive.path("Folder")
+            try await app.waitUntil("the drive is listed") { $0.pane.visibleNames.contains("report.txt") }
+            try await Self.select(app, paths: [file, folder])
+            try await app.key("cmd+i")
+            try await Self.waitCount(app, 2)
+            try await Self.waitWindow(app, file)
+            try await Self.waitWindow(app, folder)
+
+            #expect(drive.eject(), "the drive ejects")
+            #expect(Self.exists(twin.path("report.txt")) && Self.exists(twin.path("Folder")), "the look-alike is still there, with the same items")
+            do {
+                try await Self.waitCount(app, 0, "windows once the drive is gone")
+            } catch {
+                let targets = try await Self.windows(app).map { $0["targets"].strings }
+                Issue.record("the windows did not close; they show \(targets) — the twin drive is \(twin.mountPoint)")
+                throw error
+            }
+            let journal = try await app.state().feature("fileops")["journal"].array
+            #expect(journal.isEmpty, "nothing was moved or renamed: \(journal)")
         }
     }
 
