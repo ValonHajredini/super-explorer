@@ -25,7 +25,7 @@ final class MediaPreferences {
 
 /// Every media preview that is alive, and the events that must end their playback: a window closing or going away, the app
 /// hiding, the Mac's displays going to sleep, Quick Look opening (it plays the same file with its own sound). The selection
-/// changing, the pane being put away and the view leaving its window are told by the player's own view
+/// changing, the pane being put away, another tab being chosen and the view leaving its window are told by the player's own view
 /// (`MediaPreviewViewController`), because that is where they are known.
 @MainActor
 enum MediaPlayback {
@@ -73,11 +73,10 @@ enum MediaPlayback {
     final class Listener: NSObject {
         @objc func windowEnding(_ note: Notification) { MediaPlayback.pause(in: note.object as? NSWindow) }
         @objc func occlusionChanged(_ note: Notification) {
-            // a tab that is not the showing one, or a window ordered out, is not in front of anyone (a window merely covered by
-            // another is: the user did not put it away)
+            // a window ordered out is not in front of anyone (a window merely covered by another is: the user did not put it
+            // away). A tab that stops being the showing one is told by the player's own view (`MediaRootView`), display or not.
             guard let window = note.object as? NSWindow else { return }
-            let behindATab = window.tabGroup.map { $0.windows.count > 1 && $0.selectedWindow !== window } ?? false
-            if !window.isVisible || behindATab { MediaPlayback.pause(in: window) }
+            if !window.isVisible { MediaPlayback.pause(in: window) }
         }
         @objc func everythingEnding(_ note: Notification) { MediaPlayback.pause() }
         @objc func windowBecameKey(_ note: Notification) { if note.object is QLPreviewPanel { MediaPlayback.pause() } }

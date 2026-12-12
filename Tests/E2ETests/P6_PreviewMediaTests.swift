@@ -292,6 +292,40 @@ struct P6_PreviewMediaTests {
         }
     }
 
+    // MARK: stepping through a folder of movies
+
+    @Test("arrowing through videos faster than they are read: the ones stepped past are cancelled, only the last one is drawn, no player is left behind")
+    func fastArrowing() async throws {
+        let fx = try Fixture.make(["clip-00.mp4": "to be replaced"])
+        defer { fx.delete() }
+        try await P6MediaFixtures.video(at: URL(fileURLWithPath: fx.path("clip-00.mp4")), seconds: 1)
+        for index in 1..<30 {
+            try FileManager.default.copyItem(atPath: fx.path("clip-00.mp4"), toPath: fx.path(String(format: "clip-%02d.mp4", index)))
+        }
+        // every probe waits 400 ms once it has its slot: far slower than the arrow key
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_PREVIEW_DELAY_MS": "400"]) { app in
+            try await app.waitUntil("the folder is listed") { $0.pane.visibleNames.count == 30 }
+            try await Self.select(app, fx, "clip-00.mp4")
+            let started = Date()
+            for _ in 1..<30 { try await app.key("down") }
+            let elapsed = Date().timeIntervalSince(started)
+            try await app.waitUntil(timeout: 15, "the last video is drawn") {
+                let p = Self.preview($0)
+                return p.title == "clip-29.mp4" && p.phase == "ready" && p.media["posterVisible"].bool == true
+            }
+            try await app.waitUntil("the players stepped past are gone") { $0.feature("preview-media")["live"].int == 1 }
+            let media = try await app.state().feature("preview-media")
+            let stats = media["probe"]
+            let probed = stats["probed"].int ?? -1, peak = stats["peakInFlight"].int ?? -1
+            #expect(probed >= 2 && probed <= 4, "the first and the last file, not the 28 in between: \(stats)")
+            #expect(peak >= 1 && peak <= 2, "never more than two files read at once: \(stats)")
+            #expect((stats["cancelled"].int ?? 0) + probed == (stats["requests"].int ?? -1), "every other request was cancelled: \(stats)")
+            #expect(stats["inFlight"].int == 0 && media["probing"].int == 0 && media["playing"].int == 0)
+            // the main thread answered every arrow key at once, it never waited for a file to be read
+            #expect(elapsed < 29 * 0.4, "29 arrow keys took \(elapsed) s")
+        }
+    }
+
     // MARK: nothing keeps playing in the background
 
     /// Start `name` playing in the focused window and wait for it to run.
@@ -341,7 +375,8 @@ struct P6_PreviewMediaTests {
             try await app.key("cmd+shift+p")
             try await app.waitUntil("the pane is back") { Self.preview($0).json["shown"].bool == true && Self.preview($0).phase == "ready" }
             p = Self.preview(try await app.state())
-            #expect(!p.playing && p.time > 0, "back, paused where it was: \(p.time)")
+            #expect(!p.playing && p.time == 0, "back with a fresh player: paused, at 0:00 (\(p.time))")
+            #expect(try await app.state().feature("preview-media")["live"].int == 1, "and the one that played is gone")
 
             // ---- the app hides ----
             try await app.menu(["View", "Play"])

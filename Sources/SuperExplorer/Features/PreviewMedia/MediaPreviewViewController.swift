@@ -40,11 +40,13 @@ final class MediaPreviewViewController: NSViewController, PreviewRendering {
     private var hovering = false
     private var mutedByHover = false
     private var ended = false
+    /// This renderer asked the store for its file's probe and has not given the request back yet.
+    private var probeRequested = false
 
     // views
     private let stage = StageView()
     private let spinner = NSProgressIndicator()
-    private let message = NSTextField(wrappingLabelWithString: "")
+    private let message = PreviewMessage.label()
     private let footer = NSTextField(labelWithString: "")
     private let artworkView = NSImageView()
     private let artworkBackground = NSView()
@@ -69,7 +71,7 @@ final class MediaPreviewViewController: NSViewController, PreviewRendering {
         posterTask?.cancel()
         loop?.cancel()
         preferenceLoop?.cancel()
-        store.cancel(entry)
+        if probeRequested { store.cancel(entry) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -156,23 +158,15 @@ final class MediaPreviewViewController: NSViewController, PreviewRendering {
         spinner.setAccessibilityLabel(String(localized: "Loading"))
         stage.addSubview(spinner)
 
-        message.alignment = .center
-        message.textColor = .secondaryLabelColor
-        message.font = .preferredFont(forTextStyle: .callout)
-        message.translatesAutoresizingMaskIntoConstraints = false
+        // the pane's own "can't be shown" look (`PreviewMessage`): the same words in the same place in every renderer
         message.isHidden = true
-        message.setAccessibilityIdentifier("preview.media.message")
-        stage.addSubview(message)
+        PreviewMessage.center(message, in: stage)
 
         buildAudioCard()
 
         NSLayoutConstraint.activate([
             spinner.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
-            message.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
-            message.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
-            message.leadingAnchor.constraint(greaterThanOrEqualTo: stage.leadingAnchor, constant: 8),
-            message.trailingAnchor.constraint(lessThanOrEqualTo: stage.trailingAnchor, constant: -8),
         ])
 
         player.actionAtItemEnd = .pause
@@ -188,6 +182,7 @@ final class MediaPreviewViewController: NSViewController, PreviewRendering {
         updateFooter()
         showLoading()
         store.load(entry)
+        probeRequested = true
         loop = ObservationLoop { [weak self] in self?.refresh() }
         preferenceLoop = ObservationLoop { [weak self] in
             guard let self else { return }
@@ -483,7 +478,7 @@ final class MediaPreviewViewController: NSViewController, PreviewRendering {
         // the file changed on disk: read it again from the start
         pause()
         posterTask?.cancel()
-        store.cancel(entry)
+        if probeRequested { store.cancel(entry) }
         entry = new
         appliedKey = nil
         facts = nil
@@ -491,6 +486,7 @@ final class MediaPreviewViewController: NSViewController, PreviewRendering {
         show(.none)
         showLoading()
         store.load(entry)
+        probeRequested = true
         refresh()
         return true
     }
@@ -542,11 +538,13 @@ final class MediaPreviewViewController: NSViewController, PreviewRendering {
 
 // MARK: pieces
 
-/// The renderer's root: it tells its owner when it is put away (the preview pane collapsed hides it, or an ancestor) and when it
-/// leaves its window, so playback never goes on behind a pane nobody can see.
+/// The renderer's root: it tells its owner when it is put away (the preview pane collapsed hides it, or an ancestor), when its
+/// window stops being the showing tab of its tab group, and when it leaves its window, so playback never goes on behind a pane
+/// nobody can see.
 final class MediaRootView: NSView {
     var onHide: (() -> Void)?
     var onLeaveWindow: (() -> Void)?
+    private var tabObservation: NSKeyValueObservation?
 
     override func viewDidHide() {
         super.viewDidHide()
@@ -555,7 +553,20 @@ final class MediaRootView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { onLeaveWindow?() }
+        tabObservation = nil
+        guard let window else {
+            onLeaveWindow?()
+            return
+        }
+        // Another tab of the window was chosen (or a new one opened in front): this one shows to nobody. Followed by KVO, as the
+        // window controller follows it for the session — the window's occlusion state says the same only while the display is
+        // awake, and a Mac whose screen is locked must not be the one place a hidden tab plays on.
+        tabObservation = window.observe(\.tabGroup?.selectedWindow) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let window = self.window, let group = window.tabGroup else { return }
+                if group.windows.count > 1, group.selectedWindow !== window { self.onHide?() }
+            }
+        }
     }
 }
 

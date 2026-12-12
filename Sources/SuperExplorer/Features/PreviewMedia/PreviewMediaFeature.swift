@@ -68,6 +68,13 @@ final class PreviewMediaFeature: Feature {
                     "live": MediaPlayback.live.count,
                     "playing": MediaPlayback.playingCount,
                     "probing": MediaFactsStore.shared.loading,
+                    "probe": {
+                        let stats = MediaProbe.stats
+                        return [
+                            "requests": stats.requests, "probed": stats.probed, "cancelled": stats.cancelled, "inFlight": stats.inFlight,
+                            "peakInFlight": stats.peakInFlight,
+                        ]
+                    }(),
                     "players": MediaPlayback.live.map { c in
                         [
                             "playing": c.isPlaying, "windowVisible": c.view.window?.isVisible ?? false,

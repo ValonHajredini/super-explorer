@@ -2,6 +2,16 @@ import AVFoundation
 import AppKit
 import ImageIO
 import SuperExplorerCore
+import Synchronization
+
+/// How the probes went (for the driver): every request ends as `probed` or `cancelled`.
+struct MediaProbeStats: Sendable {
+    var requests = 0
+    var probed = 0
+    var cancelled = 0
+    var inFlight = 0
+    var peakInFlight = 0
+}
 
 /// What a file's header says, read through AVFoundation off the main thread. `AVURLAsset` reads a file by ranges — the movie's
 /// index (`moov`) and the few bytes it points at — so a 2 GB movie costs what a 2 MB one does; nothing here ever reads the
@@ -21,9 +31,47 @@ nonisolated enum MediaProbe {
         AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidLocalReferenceToRemote.rawValue])
     }
 
-    /// Never fails: a file AVFoundation cannot open is `MediaFacts.unplayable`.
+    /// At most this many files are read at once, the newest request first (`LIFOGate`, like the image renderer's decodes): holding ↓
+    /// through a folder of movies leaves the ones stepped past in the queue — their renderer is released, its task cancelled, and
+    /// a cancelled request leaves the queue without opening its file. The poster frame waits for a slot of the same gate.
+    static let maxConcurrent = 2
+    private static let gate = LIFOGate(limit: maxConcurrent)
+    private static let statistics = Mutex(MediaProbeStats())
+    static var stats: MediaProbeStats { statistics.withLock { $0 } }
+
+    /// e2e only (`SE_E2E=1` + `SE_PREVIEW_DELAY_MS`, the image renderer's variable): every probe waits this long (cancellably) once
+    /// it has its slot, so a test can step on faster than files are read and watch the stepped-past ones be cancelled.
+    private static let e2eDelayMilliseconds: Int = {
+        let env = ProcessInfo.processInfo.environment
+        guard env["SE_E2E"] == "1" else { return 0 }
+        return env["SE_PREVIEW_DELAY_MS"].flatMap { Int($0) }.map { max(0, $0) } ?? 0
+    }()
+
+    /// What the file holds, bounded and cancellable. `nil` = the calling task was cancelled (the selection moved on); a file
+    /// AVFoundation cannot open is `MediaFacts.unplayable`, never an error.
     @concurrent
-    static func probe(_ url: URL) async -> Probed {
+    static func probe(_ url: URL) async -> Probed? {
+        statistics.withLock { $0.requests += 1 }
+        do { try await gate.acquire() } catch {
+            statistics.withLock { $0.cancelled += 1 }
+            return nil
+        }
+        statistics.withLock {
+            $0.inFlight += 1
+            $0.peakInFlight = max($0.peakInFlight, $0.inFlight)
+        }
+        if e2eDelayMilliseconds > 0 { try? await Task.sleep(for: .milliseconds(e2eDelayMilliseconds)) }
+        let result: Probed? = Task.isCancelled ? nil : await read(url)
+        await gate.release()
+        let cancelled = result == nil || Task.isCancelled
+        statistics.withLock {
+            $0.inFlight -= 1
+            if cancelled { $0.cancelled += 1 } else { $0.probed += 1 }
+        }
+        return cancelled ? nil : result
+    }
+
+    private static func read(_ url: URL) async -> Probed {
         let asset = asset(url)
         do {
             let (playable, protected, duration) = try await asset.load(.isPlayable, .hasProtectedContent, .duration)
@@ -100,6 +148,13 @@ nonisolated enum MediaProbe {
     /// from the previous keyframe). `nil` when there is no picture to make.
     @concurrent
     static func poster(of url: URL, at seconds: Double, maxPoints: Double) async -> PosterFrame? {
+        do { try await gate.acquire() } catch { return nil }
+        let frame = await posterFrame(of: url, at: seconds, maxPoints: maxPoints)
+        await gate.release()
+        return frame
+    }
+
+    private static func posterFrame(of url: URL, at seconds: Double, maxPoints: Double) async -> PosterFrame? {
         let generator = AVAssetImageGenerator(asset: asset(url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maxPoints * 2, height: maxPoints * 2)

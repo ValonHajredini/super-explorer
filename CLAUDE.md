@@ -148,7 +148,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_THUMBNAIL_DELAY_MS` | **only with `SE_E2E=1`**: every Quick Look thumbnail request waits this long first, so a test can scroll away while requests are still queued and watch them leave the queue (V1) |
 | `SE_ICON_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the icon view's scripted benchmark scroll (`icon-view.bench-scroll`, default 4000) |
 | `SE_GALLERY_DELAY_MS` | **only with `SE_E2E=1`**: every big-preview request of the gallery view waits this long (cancellably) before it decodes, so a test can step on while requests are still queued and watch them be cancelled (V3) |
-| `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1) |
+| `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1). The media renderer's probe of a video / audio file waits the same way (P6) |
 | `SE_PREVIEW_PROBE=1` | **only with `SE_E2E=1`**: registers a probe `previewRenderers` contribution for `*.seprobe` files — a plain `NSViewController` that asks for 2,000 points of width and counts itself (`features.preview-probe`: `made` / `loaded` / `live`), so a test can pin what every renderer relies on (`P1_PreviewPaneTests.aRendererIsAGuest`) |
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 | `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
@@ -1733,7 +1733,9 @@ Pure rules live in `SuperExplorerCore/PreviewMedia.swift` (`PreviewMediaKinds.ki
 
 - **The file is probed off the main thread** (`MediaProbe`, `@concurrent`: `AVURLAsset` `load(…)` for playable / protected / duration / tracks / metadata, an
   `AVAssetImageGenerator` poster at `min(duration × 0.1, 1 s)` ≤ 640 pt, the cover from the tags through ImageIO ≤ 400 px). Nothing reads the whole file: a 3 GB
-  movie is probed and drawn like a small one (the e2e watches `features.preview-media.residentMB`). Results sit in `MediaFactsStore.shared` (`@Observable`, LRU 40,
+  movie is probed and drawn like a small one (the e2e watches `features.preview-media.residentMB`). Probes and posters go through one `LIFOGate` (2 at a time,
+  newest first): holding ↓ through 30 movies reads the first and the last (`P6_PreviewMediaTests.fastArrowing`, `features.preview-media.probe` =
+  `requests` / `probed` / `cancelled` / `inFlight` / `peakInFlight`). Results sit in `MediaFactsStore.shared` (`@Observable`, LRU 40,
   keyed on url + mtime + size) and reach the SwiftUI info rows the way `TagReader` does. An unreadable / truncated / empty file, or one with no playable track, is
   `.unplayable` ("This video can’t be played. It may be damaged or in a format macOS does not support."; "This audio …"); a file with protected content is
   `.protected` ("copy-protected (DRM)"). The DRM branch is only unit-tested (no local fixture can be made). Every asset comes from `MediaProbe.asset(_:)`, which
@@ -1749,18 +1751,19 @@ Pure rules live in `SuperExplorerCore/PreviewMedia.swift` (`PreviewMediaKinds.ki
 - **Sound on hover** (Hap E4.5, opt-in): View ▸ Sound on Hover (`preview.media.sound-on-hover`, checkable, OFF by default, settings namespace `preview-media` =
   `{ "soundOnHover": Bool }`). With it on a video is silent until the pointer is over it (`PreviewMediaRules.isMuted(soundOnHover:hovering:silenced:)`, a
   tracking area on the player) and the pane says "Sound on hover" under it; with it off sound follows the user's own volume. Audio files are never silenced by it.
-- **Playback stops when the audience goes** (`MediaPlayback` keeps a weak registry of live controllers): another selection (the pane replaces the renderer; its
-  `isolated deinit` pauses and releases the item), the pane put away (`MediaRootView.viewDidHide`), the view leaving its window, the window closing /
-  miniaturising / being ordered out or hidden behind another tab / occluded, the app hiding or terminating, the screens or the Mac going to sleep, and
-  Quick Look's panel becoming key. There is no background audio. A new file always starts paused at 0:00.
+- **Playback stops when the audience goes** (`MediaPlayback` keeps a weak registry of live controllers): another selection and the pane put away (⇧⌘P, the
+  column view, a narrow window) — the pane lets go of the renderer in both cases and its `isolated deinit` pauses and releases the item, so the pane comes back
+  with a fresh player at 0:00 —, another tab chosen (`MediaRootView` follows `window.tabGroup?.selectedWindow` by KVO: the window's occlusion state says it only
+  while the display is awake), the view hidden or leaving its window, the window closing / miniaturising / being ordered out, the app hiding or terminating,
+  the screens or the Mac going to sleep, and Quick Look's panel becoming key. There is no background audio. A new file always starts paused at 0:00.
 - **Info rows** (`previewInfoRows`, orders 22 / 24 / 26 / 28): Duration (rounded to the whole second, `m:ss` / `h:mm:ss`), Dimensions (video, rotation applied),
   Frame Rate (video), Codecs (H.264, HEVC, AAC, PCM …). A broken file gets none of them.
 - **Test seams.** `features.preview.rendererState` carries `phase` (`loading` / `ready` / `failed`), `presentation` (`video` / `audio` / `message`), `playing`,
   `currentTime`, `muted`, `volume`, `wantsSound`, `soundOnHover`, `hovering`, `posterVisible`, `ended`, `message`, `hint`, `player` / `stage` sizes, `hasArtwork`,
   `title` / `artist` / `album`, `duration`, `durationText`, `dimensions`, `codecs`. `features.preview-media` carries `playing` (players running across all windows),
-  `live` (controllers alive), `probing`, `residentMB`, `players`. With `SE_E2E`: commands `preview.media.test.hover-in` / `hover-out` (the pointer, which a
+  `live` (controllers alive), `probing`, `probe` (the gate's counters), `residentMB`, `players`. With `SE_E2E`: commands `preview.media.test.hover-in` / `hover-out` (the pointer, which a
   test cannot move over a window it is not in front of) and `preview.media.test.app-hide` (posts `NSApplication.willHideNotification`). On screen: the player's
-  controls are AVKit's (`AXCheckBox` "play"), the cover is an `AXImage` "Cover art", the tags and the message are plain static text.
+  controls are AVKit's (`AXCheckBox` "play"), the cover is an `AXImage` "Cover art", the tags are plain static text and the message is the pane's own `PreviewMessage` label (`preview.message`).
 - **Fixtures** are generated in the test (`Tests/E2ETests/P6_MediaFixtures.swift`): an H.264 clip by `AVAssetWriter`, tones by `AVAudioFile` (AIFF / WAV / FLAC / a bare
   AAC stream), a tagged M4A with a cover by `AVAssetExportSession`, an MP3 written byte by byte (silent MPEG frames + an ID3v2.4 tag with a cover — macOS has no MP3
   encoder), a truncated copy, an MPEG-4 file with no track, a Matroska stub, and a 3 GB movie made by appending a `free` box and sparse-truncating the file. Run with
