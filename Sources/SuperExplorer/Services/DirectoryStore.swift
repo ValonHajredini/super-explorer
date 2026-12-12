@@ -12,6 +12,9 @@ final class DirectoryListing {
     /// `true` once a listing finished (successfully or not).
     private(set) var hasLoaded = false
     private(set) var failure: Failure?
+    /// The `errno` behind `failure` (`EPERM` macOS says no, `EACCES` the folder says no, `ENOENT` it is gone…), when one can be named —
+    /// `FolderErrors.posixCode(of:)`; `failure`'s own `code` is a Cocoa code and cannot tell the first two apart (R1).
+    private(set) var failurePosix: Int32?
     /// Increments after every finished listing.
     private(set) var completedRefreshes = 0
     /// How long the last listing took to read the folder, in ms (reported by the test driver).
@@ -30,10 +33,13 @@ final class DirectoryListing {
     /// A listing started while the folder was watched, and that watch has not ended since.
     private var listedUnderWatch = false
     private let watcher: DirectoryWatcher
+    /// A test seam (`DirectoryStore.listFault`): an error to fail with instead of listing the folder.
+    private let fault: (@Sendable (URL) -> Error?)?
 
-    init(url: URL, watcher: DirectoryWatcher) {
+    init(url: URL, watcher: DirectoryWatcher, fault: (@Sendable (URL) -> Error?)? = nil) {
         self.url = url
         self.watcher = watcher
+        self.fault = fault
     }
 
     /// Be told when `entries` / `failure` changed. Cancel the subscription to stop (and to let the watch go).
@@ -94,7 +100,11 @@ final class DirectoryListing {
         let started = ContinuousClock.now
         Task { [weak self] in
             let result: Result<DirectoryLister.Stamped, Error>
-            do { result = .success(try await DirectoryLister.listStamped(target)) } catch { result = .failure(error) }
+            if let injected = self?.fault?(target) {
+                result = .failure(injected)
+            } else {
+                do { result = .success(try await DirectoryLister.listStamped(target)) } catch { result = .failure(error) }
+            }
             self?.lastListMilliseconds = started.duration(to: .now).milliseconds
             self?.finish(result)
         }
@@ -119,6 +129,7 @@ final class DirectoryListing {
             entries = listing.entries
             listedStamp = listing.stamp
             failure = nil
+            failurePosix = nil
             if verifyPending {
                 verifyPending = false
                 scheduleVerify()
@@ -128,6 +139,7 @@ final class DirectoryListing {
             let f = Failure.message(ns.localizedDescription, code: ns.code)
             entries = []
             failure = f
+            failurePosix = FolderErrors.posixCode(of: error)
         }
         // subscribers hear about EVERY finished listing (selection pruning waits for a fresh one); they compare themselves
         notify()
@@ -156,6 +168,9 @@ final class DirectoryStore {
 
     private var listings: [String: DirectoryListing] = [:]
     private let capacity = 40
+    /// **Only under `SE_E2E=1`** (R1's `SE_FAKE_EPERM`): decides, for a folder about to be listed, an error to fail with instead — a
+    /// test cannot make the real privacy prompt say no. Set once at launch, before any listing exists; listings made later copy it.
+    var listFault: (@Sendable (URL) -> Error?)?
 
     func listing(for url: URL) -> DirectoryListing {
         let folder = url.fileNormalized
@@ -170,7 +185,7 @@ final class DirectoryStore {
                 listings[victim.key] = nil
             }
         }
-        let l = DirectoryListing(url: folder, watcher: watcher)
+        let l = DirectoryListing(url: folder, watcher: watcher, fault: listFault)
         listings[key] = l
         return l
     }

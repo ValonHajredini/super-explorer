@@ -40,7 +40,7 @@ final class PaneViewController: NSViewController {
         let registry = context.window.registry
         let key: String
         let make: () -> NSViewController?
-        if let override = registry.paneOverrides.items.first(where: { $0.when(pane) }) {
+        if let override = registry.paneOverrides.items.first(where: { $0.when(pane) || ($0.matches?(context) ?? false) }) {
             key = "override:\(override.id)"
             make = { override.make(self.context) }
         } else if let view = registry.view(for: pane.viewMode) ?? registry.view(for: "list"), let factory = view.factory {

@@ -165,6 +165,9 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 | `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
 | `SE_DRAG_IMAGE_DIR` | **only with `SE_E2E=1`**: every drag the app starts writes its drag image (all dragging items, laid out as they are) as a PNG into this folder, and the log says what pieces it is made of — D1 |
+| `SE_FAKE_EPERM` | **only with `SE_E2E=1`**: these folders (`:`-separated, and everything inside them) fail to list with the `EPERM` macOS gives an app the user has not allowed into Documents / Desktop… — a test cannot make the real privacy prompt say no (R1) |
+| `SE_VANISHED_SETTLE_MS` | **only with `SE_E2E=1`**: how long a folder that lists as gone is left alone before its pane steps away (default 600; a long value freezes the "no longer exists" state for a screenshot) — R1 |
+| `SE_E2E_OPEN_ON_LAUNCH` | **only with `SE_E2E=1`**: a JSON array of paths handed to `application(_:open:)` while the app is still launching, before the session is back — what an `open-file` that starts the app does (R1) |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
 holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
@@ -251,7 +254,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `statusItems` | `StatusItemContribution { id, order, region: .left/.center/.right, view: (ctx) -> AnyView }` | the status bar's three regions — a bottom accessory of the content split item, so the system draws its edge |
 | `bottomBars` | `BottomBarContribution { id, order, make: (WindowContext) -> NSSplitViewItemAccessoryViewController }` | a bottom accessory of the content area, added **before** the status bar so it sits just **above** it (the path bar, where Finder has it: path bar, then the status bar at the window's bottom edge). The controller shows / hides itself with `isHidden` and then takes no room |
 | `views` | `ViewContribution { id = PaneState.viewMode ("list","icon","column"), order, label, symbol, factory: (PaneContext) -> NSViewController, hidesPreviewPane, isHidden }` — register with **`app.addView(…)`** | a pane shows the view whose id is its `viewMode`; the toolbar's view switch lists them. A contribution with `factory: nil` is a dimmed *placeholder* (ViewSwitch registers icon/column that way); `addView` lets a real view with the same id replace it **whichever registers first** (features register in class-name order, so `ColumnViewFeature` runs before `ViewSwitchFeature`'s placeholder). `hidesPreviewPane: true` (set by the column view, which previews the selection in its own last column) means the preview pane must not show while that view is the active pane's view — the preview-pane story reads it; the ⇧⌘P state is kept for the other views |
-| `paneOverrides` | `{ id, order, when: (PaneState) -> Bool, make: (PaneContext) -> NSViewController }` | replaces a pane's view (search results). First match wins |
+| `paneOverrides` | `{ id, order, when: (PaneState) -> Bool, make: (PaneContext) -> NSViewController, matches?: (PaneContext) -> Bool }` | replaces a pane's view (search results, the unreadable-folder empty state). First match wins; `when` is a pure function of the pane state, `matches` may read anything observable through the context (the pane's `paneEntries.loadState`) — the pane re-evaluates both inside its `ObservationLoop` |
 | `paneTops` | `{ id, order, make: (PaneContext) -> NSView }` | a strip above the view inside a pane (groups strip) |
 | `entryFilters` | `{ id, order, filter: (PaneState) -> (([FileEntry]) -> [FileEntry])? }` | narrows what list views show (groups hide the folders they hold); `nil` = no filter. Applied in `PaneEntries`, before the sort |
 | `previewRenderers` | `{ id, order, match: (FileEntry) -> Int, make: (FileEntry) -> NSViewController }` | the preview pane for a single selection; highest score wins (the earlier `order` on a tie), 0 = no; nobody claims it → the pane's own info card. See "The preview pane" below |
@@ -1126,9 +1129,11 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   arrives and for what Quick Look cannot draw); name and details are leading-aligned, as in Finder.
 - **A folder that goes away under the columns** (deleted or renamed outside the app while it is a middle column — or Back into one that
   is gone): `leaveVanishedFolder` walks the folders from the first column down to the pane's; when a column's listing no longer holds the
-  next one (asked of the raw listing, so a hidden folder counts as there) and a `stat` agrees, the pane goes to the folder that held it
-  (`navigate(replace: true)` — the dead history entry is replaced) and the columns to the right go. Only the first column's own folder
-  vanishing is left to the pane's load state.
+  next one (asked of the raw listing, so a hidden folder counts as there) and a `stat` agrees, the pane's own listing is asked to look
+  again (`relistAsked`, once per folder) — it never navigates itself. Where the pane goes is R1's `Features/Vanished` (below), the same
+  in every view: settle, a rename in place followed, the dead places out of the history, the notice. (Each folder has its own watch, so
+  the column that shows the change can be a moment ahead of the pane's listing; a navigation of the column view's own used to win that
+  race and land in the parent of a folder that was only renamed.)
 - **A folder that cannot be listed** (no permission) is an empty last column that says why in plain words: the note is a label inside
   that column's table (`placeMessage`; `features.column-view.message`), never a banner across the dividers.
 - **Links**: a linked folder is a branch and lists what it points to under its own path (`DirectoryLister.listSync` lists the real folder
@@ -1784,6 +1789,74 @@ a caller says another), a view takes its own `PaneContext`.
   `app.overlay(number).elements()` and takes its picture with `app.screenshot(name, overlay: number)` (E2EKit `SuperExplorerApp+OverlayScreenshot.swift`).
 - **e2e and tracked screenshots.** An e2e run on a locked / asleep display overwrites the committed `docs/screenshots/*.png` with flat
   in-process pictures (no glass): after one, `git status docs/screenshots` and `git checkout --` everything that is not yours.
+
+### Feels at home: open from outside, unreadable folders, folders that vanish (R1: `Features/OpenFromOutside`, `Features/Access`, `Features/Vanished`, Core `OpenPaths` / `FolderError` / `VanishedFolder` / `AtHomeEnvironment`)
+
+Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are pure Core and unit-tested; the features only decide when.
+
+- **Open from outside.** A folder dropped on the Dock icon, `open -a "Super Explorer" <path>`, Finder ▸ Open With ▸ Super Explorer: AppKit calls
+  `application(_:open:)`, which is the ONE hook in `AppDelegate` (plus `OpenFromOutside.shared.sessionRestored()` after the saved windows are
+  back). `OpenPaths.classify` (Core) turns the URLs into `OpenTarget`s: non-file URLs skipped, `realpath` (the disk's spelling), a folder opens itself,
+  a file **or a package** opens its parent with the file selected, missing paths skipped, repeats dropped, at most **30** tabs (`maxOpen`; at most 200
+  paths are looked at, `maxProbed`). It runs off the main thread (`classifyOffMain`, deliveries chained so they stay in order). They open as NEW TABS of
+  the front window — each tab chained after the one before (`WindowManager.openTab(at:from:select:activate:)`), only the last one `activate: true` — and
+  with no window open the first target opens a window and the rest are its tabs. The app is never brought forward (`NSApp.activate` is Launch Services'
+  job). **During launch** `OpenQueue` (Core) holds what arrives until `sessionRestored()` (plus one run-loop turn, so the restore's own "put the key
+  window back" has happened); the queue keeps the first 30. Test state `features.openFromOutside` = `{ready, pending, batches: [{urls, targets, queued}]}`
+  (`batches` is kept under `SE_E2E` only: an app that runs for weeks does not remember every path it was handed).
+  e2e seam (only `SE_E2E=1`): command `open-from-outside.e2e-deliver` (also with no window) reads `<SE_USER_DATA>/e2e-open-urls.json` (array of paths) and
+  calls `NSApp.delegate.application(_:open:)` exactly like AppKit; `SE_E2E_OPEN_ON_LAUNCH` does so from the feature's `register`, before the first window.
+  Never test with `open -a` (Launch Services could reach the owner's running copy): the real Dock drop / Open With is a hand check.
+- **An unreadable folder says so (`Features/Access`).** One `paneOverrides` contribution whose `matches` is "this pane's `paneEntries.loadState` is
+  `.failed`": the SAME `FolderErrorViewController` replaces list, icons, columns and gallery (their own message labels stay for what they show
+  alongside — the column view's in-column note for a middle column). It is a SwiftUI `ContentUnavailableView` (symbol, title, message, hint, and **Open
+  Privacy Settings** `.borderedProminent` when macOS is what says no) in an `NSHostingView` with `sizingOptions = []` and the lowest hugging /
+  compression priorities — **the pane's strips (launcher bar, groups) sit above it in a stack view, and a content view with an intrinsic size
+  stretches them instead**. Its background is the system's content-background material (`NSVisualEffectView`, `.contentBackground`) on the
+  controller's root view, not a `controlBackgroundColor` fill: in dark mode the wallpaper tints a list's background and a plain fill (AppKit's
+  or SwiftUI's) stays neutral grey — measured in the compositor pictures, the pane changed colour as the list gave way. The words are Core `describeFolderError(path:code:rawMessage:home:volumes:)` (the errno decides): `EPERM` → "Super Explorer can’t open
+  “X” because macOS hasn’t given it access." (+ the pane: Files & Folders for Desktop / Documents / Downloads under home and anything under `/Volumes/*`,
+  else Full Disk Access), `EACCES` → "You don’t have permission to see the contents of “X”.", `ENOENT` → "“X” no longer exists.", `ENOTDIR` → "“X” is a
+  file, not a folder.", anything else → "Super Explorer can’t open “X”." + the system's text small. **The errno is not in the Foundation error's own code**:
+  a failing `contentsOfDirectory` is `NSCocoaErrorDomain` 257 with the POSIX error underneath (`FolderErrors.posixCode(of:)` walks the chain;
+  missing is Cocoa 260 / OSStatus -43), so `DirectoryListing.failurePosix` carries it next to `failure`. The button runs the command
+  `access.open-privacy-settings`, which opens one of two FIXED `x-apple.systempreferences:` URLs (`PrivacyPane`) — never built from a path; under
+  `SE_E2E` it records the URL in `features.access.privacyOpened` instead of opening System Settings. Test state `features.access` = `{screens: [{paneID,
+  path, kind, symbol, title, message, hint, technical, privacy}], privacyOpened}`; accessibility ids `access.title` / `access.message` / `access.hint` /
+  `access.open-privacy-settings`. **A split tab's pane can be far smaller than the empty state** (four panes: about 240 × 110 pt under the strips):
+  `FolderErrorContent` is a `ViewThatFits` — the whole state, else the sentence and the button, else that in a scroll view — so the button is never
+  cut off. The controller is `FocusableContent` (its background view takes the keyboard when nobody has it, only for the active pane, and is no
+  key-view stop): without it Tab into such a pane left the keyboard in the pane just left, and Tab stopped working. **Access given in System Settings changes nothing on disk, so no watcher reports it**: when the app comes
+  forward again (`NSApplication.didBecomeActiveNotification`) every empty state on screen that is about access (`protected` / `denied`) lists its
+  folder again (`FolderErrorViewController.recheckAccess`, counted in `features.access.rechecks`) and the pane puts its view back by itself. e2e: the
+  command `access.e2e-app-activated` says "the app came forward" (an e2e app never does), and `SE_FAKE_EPERM` stops failing once
+  `<SE_USER_DATA>/e2e-fake-eperm-lifted` exists. `SE_FAKE_EPERM` makes `DirectoryStore.listFault` fail a folder with the `EPERM` the prompt leaves behind. A test must not
+  START inside a failing folder (launch waits for a list view): navigate into it afterwards. **The override REPLACES the pane's view, so a column
+  view is torn down and a new one built when the folder reads again**: `ColumnRoots` (`ColumnViewController.swift`) parks the old view's root in its `deinit`
+  when the listing was failed, and the next view for that pane (≤ 30 s) takes it up again while the path is inside it — else the columns to the left of
+  where the pane lands would be lost. The same goes for anything else a view keeps that is not in the pane model.
+- **A folder that vanishes (`Features/Vanished`).** `VanishedHostController` (an `overlays` contribution, one per window, no view of its own but the
+  notice) watches every pane's `paneEntries.loadState` through an `ObservationLoop`. A pane whose listing fails with `ENOENT` / `ENOTDIR`
+  (`FolderErrors.isGone`) shows the "no longer exists" state and waits the **settle** (600 ms, `SE_VANISHED_SETTLE_MS`). **That settle is what keeps it off
+  U1's follow-moves**: a rename / move / trash done in the app moves its panes through the file journal in the same breath, so at the end of the settle the
+  pane is no longer on the dead path and nothing happens (a pane already moved is also filtered out before navigating). The one operation of the
+  app that takes longer than a breath is a **move to another disk** (copy, delete the originals one by one, THEN the journal): while
+  `TransferCenter` holds a `.move` transfer nothing steps away — the settle starts over (`heldForMoves`) until the move and its journal entry
+  are done, so a pane inside a folder on its way to another disk is followed there instead of being stepped out of it. Then, off the main thread,
+  `VanishedFolder.resolve`: the nearest existing ancestor (`SessionSanitizer.nearestExistingFolder`; a vanished mount point goes home), and a **rename in
+  place is found by file identity** (`FileIdentity` = device + inode, captured while the folder was `.loaded`, looked up by `opendir` + `lstat` in the
+  surviving ancestor — never `stat`, a link to the folder is not the folder; ≤ 50,000 names). The panes of the window then move by U1's rules,
+  never a plain navigation: a rename is `model.followMoves` (path, history and selection point at the new name — Back still leads into it), a
+  delete is `model.followTrashed([goneFolder])` (every pane inside the dead tree goes to the folder above it, and the dead places leave the
+  histories, so Back never returns into one), a lost disk is `navigate(…, replace: true)` home. A glass-capsule notice says "“X” was moved or deleted" /
+  "Followed “X” to “Y”" (5 s, VoiceOver announcement; `glassEffect`; ONE line, a long name loses its middle; centred in the overlay's SAFE AREA — the file area the sidebar and the preview pane leave — not in the window); a delete names the folder that went (`VanishedFolder.goneFolder`: the first one below the
+  survivor — a pane deep inside a deleted tree says the tree's name), a rename the pane's own folder. In a split tab a pane deep inside a folder
+  that another pane shows follows THAT folder's rename too (the identities of all the window's panes are asked about the folder that went),
+  whichever pane's settle ends first. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
+  undo) stays: its listing is read afresh, at most once per 10 s per folder (a second time inside those 10 s is looked at again when they are over, never dropped). Not-gone errors (EPERM…) never move the pane. The column view
+  never moves a pane away from a vanished folder itself: its `leaveVanishedFolder` (V2) only makes the pane's listing look again. Test state `features.vanished` = `{steps, settling, identified, identityReads, heldForMoves, notices, noticeOnScreen}` (a folder that came back is another folder: its identity is read again, so a later rename of it is still followed).
+- e2e: `Tests/E2ETests/R1_AtHomeTests.swift` (every case above, plus pictures `docs/screenshots/R1-*.png`, light and dark). `chmod 000` is the real EACCES
+  (restore the mode in a `defer`), `SE_FAKE_EPERM` the EPERM.
 
 ### Get Info (I1: `Features/GetInfo`, Core `GetInfo*.swift`)
 
