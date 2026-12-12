@@ -106,7 +106,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        view.window?.makeFirstResponder(browser)
+        if context.isActivePane { view.window?.makeFirstResponder(browser) }  // only the active pane's view: another pane of a split tab never takes the keyboard (SP1)
     }
 
     isolated deinit {

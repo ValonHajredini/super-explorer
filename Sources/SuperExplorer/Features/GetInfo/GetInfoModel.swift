@@ -98,6 +98,9 @@ final class GetInfoModel {
     // MARK: private work
 
     @ObservationIgnored var bookmark: Data?
+    /// The volume the item was on when it was first read. The window never leaves it by itself: what a bookmark or the path
+    /// answers on another volume is not our item (`GetInfoLocator.locate`). Only this app's own move takes the window along.
+    @ObservationIgnored var volume: GetInfoVolume?
     @ObservationIgnored var reloadTask: Task<Void, Never>?
     @ObservationIgnored var reloadPending = false
     @ObservationIgnored var walkTask: Task<Void, Never>?
@@ -161,6 +164,7 @@ final class GetInfoModel {
         isGone = false
         hasLoaded = false
         bookmark = nil
+        volume = nil
         loadedModified = nil
         generation += 1
         switch normalized.count {

@@ -79,7 +79,10 @@ enum Cleanup {
         let cutoff = Date().addingTimeInterval(-30 * 60)
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: "/private/tmp") else { return }
-        for name in names where isOurs(name) {
+        // a drive fixture may still have its disk image mounted inside: removing the folder would empty the volume (and take a
+        // live test's files with it). Those have their own, owner-aware sweep.
+        DriveFixture.sweepStale()
+        for name in names where isOurs(name) && !name.hasPrefix(DriveFixture.folderPrefix) {
             let path = "/private/tmp/\(name)"
             if let modified = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date, modified < cutoff {
                 try? fm.removeItem(atPath: path)

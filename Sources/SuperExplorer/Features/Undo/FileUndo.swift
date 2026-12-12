@@ -28,6 +28,8 @@ final class FileUndo {
     private(set) var isBusy = false
     /// Counts registrations of NEW operations: a new operation clears the redo stack, which a pending "flip" must not count on.
     private var newRegistrations = 0
+    /// The same for the steps another feature keeps on `manager` (`didRegisterForeignStep`).
+    private var foreignRegistrations = 0
     /// What the user was told (sheets) — kept for the test driver, which cannot see a sheet's text after it closed.
     private(set) var told: [(title: String, detail: String)] = []
     /// How many steps ran and what they did, for the test driver.
@@ -95,6 +97,23 @@ final class FileUndo {
         }
     }
 
+    // MARK: steps of other features (T1's tag edits)
+
+    /// Another feature registered a NEW step of its own on `manager` (a tag edit is no file operation, so it has no journal entry).
+    /// Like a new operation it cleared whatever was waiting to be redone, so a refused step that is about to be put back where it
+    /// was (the "flip" in `finish`) must not be — it would pop the newcomer instead.
+    func didRegisterForeignStep() { foreignRegistrations += 1 }
+
+    /// Runs an undo / redo of such a step: Undo and Redo are dimmed until `work` ends, as for a file step, so a second ⌘Z cannot
+    /// overtake it. Only ever called from the step's own handler, i.e. while nothing else is running.
+    func runForeignStep(_ work: @escaping @MainActor () async -> Void) {
+        isBusy = true
+        Task {
+            await work()
+            isBusy = false
+        }
+    }
+
     // MARK: running
 
     /// The manager popped `step`'s action: undo (while `isUndoing`) or redo.
@@ -109,7 +128,7 @@ final class FileUndo {
         }
         guard !isBusy else { return }
         isBusy = true
-        step.registrationMark = newRegistrations
+        step.registrationMark = newRegistrations + foreignRegistrations
         Task { await perform(step, direction) }
     }
 
@@ -134,7 +153,7 @@ final class FileUndo {
         if outcome.isStale {
             // it can never apply again: forget it on both sides, so it never blocks the operations before it
             manager.removeAllActions(withTarget: step)
-        } else if !outcome.changedAnything, newRegistrations == step.registrationMark {
+        } else if !outcome.changedAnything, newRegistrations + foreignRegistrations == step.registrationMark {
             // refused, but it may pass once the user has cleared what was in the way: put it back where it was
             step.isFlipping = true
             if direction == .undo, manager.canRedo { manager.redo() } else if direction == .redo, manager.canUndo { manager.undo() } else { step.isFlipping = false }
@@ -173,7 +192,9 @@ final class FileUndo {
         guard let first = arrivals.first, let context = AppServices.shared.windows.focused?.context else { return }
         let folder = first.parentFolder
         guard arrivals.allSatisfy({ $0.parentFolder == folder }) else { return }
-        let paneID = context.model.activePane.id
+        // the active pane when it shows that folder, else another pane of a split tab that does (SP1)
+        let tab = context.model.activeTab
+        let paneID = ([tab.activePane] + tab.panes).first { $0.path == folder }?.id ?? tab.activePaneID
         Task {
             await ListingWaiter.wait(for: arrivals, in: folder)
             guard let pane = context.model.pane(paneID), pane.path == folder else { return }

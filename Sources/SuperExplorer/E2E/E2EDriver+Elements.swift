@@ -68,7 +68,12 @@ extension E2EDriver {
                 elements.append(element)
             }
         }
-        return elements
+        // a node that has no place yet (SwiftUI lists a row's texts before it lays them out: `CGRect.null`, an infinite origin)
+        // is left out, so a test that waits for it waits until it can be clicked
+        return elements.filter { element in
+            let f = element.frame
+            return [f.origin.x, f.origin.y, f.size.width, f.size.height].allSatisfy(\.isFinite)
+        }
     }
 }
 
