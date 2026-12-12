@@ -27,6 +27,8 @@ final class GalleryPreviewView: NSView {
     /// The area changed size enough to ask for another picture (after a layout).
     var onBoxChanged: (() -> Void)?
     private var lastReportedBox: CGSize = .zero
+    /// Dragging the picture out (D2, `Features/DragDrop`): the item on show goes where a tile of the strip would.
+    var dragOut: PreviewDragOut?
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -122,8 +124,14 @@ final class GalleryPreviewView: NSView {
     // MARK: mouse
 
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2, content != .none { onOpen?() } else { super.mouseDown(with: event) }
+        if event.clickCount == 2, content != .none { onOpen?() } else {
+            dragOut?.pressed(event)
+            super.mouseDown(with: event)
+        }
     }
+
+    override func mouseDragged(with event: NSEvent) { dragOut?.dragged(event, in: self) }
+    override func mouseUp(with event: NSEvent) { dragOut?.released() }
 
     override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
 }

@@ -136,6 +136,13 @@ final class GalleryTileView: NSView {
 
     func setImage(_ image: NSImage?) { imageView.image = image }
 
+    /// The look of a folder tile a drag is over (D2): the selection's backdrop and ring in the accent colour — the icon grid's drop look.
+    func applyDropTarget() {
+        isSelectedLook = false
+        backdrop.fill = NSColor.selectedContentBackgroundColor.withAlphaComponent(0.35)
+        ring.color = .selectedContentBackgroundColor
+    }
+
     func setCut(_ cut: Bool) {
         let alpha: CGFloat = cut ? ClipboardState.cutAlpha : 1
         guard imageView.alphaValue != alpha else { return }
@@ -265,7 +272,24 @@ final class GalleryItem: NSCollectionViewItem {
     private var isEmphasized: Bool { (view.window?.isKeyWindow ?? false) || AppServices.shared.environment.isE2E }
 
     func refreshSelection() {
+        if highlightState == .asDropTarget, (collectionView as? IconCollectionView)?.dragDrop?.isDropTarget(entry) == true {  // a drag is over this folder (D2)
+            tile.applyDropTarget()
+            return
+        }
         let selected = (isSelected && highlightState != .forDeselection) || highlightState == .forSelection
         tile.applySelection(selected: selected, emphasized: isEmphasized)
+    }
+
+    /// What a tile drags (D2): its thumbnail, as the icon grid drags the icon — not the whole tile with its ring and backdrop.
+    override var draggingImageComponents: [NSDraggingImageComponent] {
+        guard let image = tile.imageView.image, image.size.width > 0, image.size.height > 0 else { return super.draggingImageComponents }
+        let box = tile.imageView.frame
+        let scale = min(box.width / image.size.width, box.height / image.size.height)
+        let size = NSSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
+        let part = NSDraggingImageComponent(key: .icon)
+        part.contents = image
+        // the tile is flipped (y grows downwards); dragging components are not
+        part.frame = NSRect(x: box.midX - size.width / 2, y: tile.bounds.height - box.midY - size.height / 2, width: size.width, height: size.height)
+        return [part]
     }
 }

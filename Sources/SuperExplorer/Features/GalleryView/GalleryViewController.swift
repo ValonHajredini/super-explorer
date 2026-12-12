@@ -108,6 +108,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         collectionView.onRangeClick = { [weak self] hit in self?.selectRange(to: hit.item) }
         collectionView.onPressed = { [weak self] hit, _ in self?.pressed(hit) }
         collectionView.onExtend = { [weak self] direction in self?.extendSelection(direction) }
+        collectionView.dragDrop = GalleryDragDrop(collectionView: collectionView, context: context) { [weak self] in self?.entries ?? [] }  // D2
 
         scrollView.documentView = collectionView
         scrollView.drawsBackground = false
@@ -122,6 +123,8 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         preview.menuProvider = { [weak self] in self?.contextMenu() }
         preview.onOpen = { [weak self] in self?.openSelection() }
         preview.onBoxChanged = { [weak self] in self?.previewAreaChanged() }
+        preview.dragOut = PreviewDragOut(view: preview) { [weak self] in self?.previewDragEntries() ?? [] }  // D2
+        root.dropZone = GalleryDropZone(host: root, context: context)  // D2
         caption.menuProvider = { [weak self] in self?.contextMenu() }
         separator.boxType = .separator
 
@@ -539,6 +542,13 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         ContextMenuBuilder.menu(for: context.window.commandContext(paneID: context.paneID))
     }
 
+    /// What a drag out of the big preview carries (D2): the selection when the item on show is part of it, else just that item.
+    private func previewDragEntries() -> [FileEntry] {
+        guard let url = previewURL, let index = indexByURL[url] else { return [] }
+        let selected = (context.model.pane(context.paneID)?.selection ?? []).compactMap { indexByURL[$0] }.sorted().map { entries[$0] }
+        return selected.count > 1 && selected.contains { $0.url == url } ? selected : [entries[index]]
+    }
+
     // MARK: data source
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { entries.count }
@@ -709,6 +719,13 @@ extension GalleryViewController: RenameableContent {
 
 /// The gallery's background: the same grey-white as the icon grid's.
 final class GalleryBackgroundView: NSView {
+    /// Drops on the preview and the caption (D2, `Features/DragDrop`): they go into the pane's folder, like the strip's empty space.
+    var dropZone: GalleryDropZone?
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropZone?.entered(sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropZone?.updated(sender) ?? [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropZone?.exited() }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { dropZone?.perform(sender) ?? false }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.controlBackgroundColor.setFill()
         dirtyRect.fill()

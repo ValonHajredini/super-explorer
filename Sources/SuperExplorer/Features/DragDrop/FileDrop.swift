@@ -28,7 +28,12 @@ final class FileDrop {
 
     /// What a source offers while the drag is inside this app, and outside it (Finder, Mail, the Desktop, the Dock). Outside, `delete` is
     /// there so the Dock's Trash takes the files.
-    static let localMask: NSDragOperation = [.move, .copy, .generic]
+    ///
+    /// Inside, `link` is offered too although no drop here makes an alias (D2's review): the system narrows the mask to `link` while ⌃ or
+    /// ⌥⌘ is held, and without `link` in it that narrowing comes to nothing — the keys would then be ignored (a ⌥⌘ drop of files MOVED
+    /// them) or the mask would be empty (the ⌥⌘ group gesture never got an operation to answer). With it, ⌃ / ⌥⌘ leave `link`: D1 refuses
+    /// it as it refuses a Finder alias drag, and the group gesture answers it (the alias cursor: "a reference, nothing moves").
+    static let localMask: NSDragOperation = [.move, .copy, .generic, .link]
     ///
     /// Under e2e nothing outside takes a drag of ours (`[]`): a test's mouse drag starts a REAL session, which the window server then
     /// follows with the real pointer until a real button is let go — on a Mac someone is using, that release could otherwise drop the
@@ -102,7 +107,7 @@ final class FileDrop {
     /// The drag in flight (its file URLs and who they are), for the SwiftUI drop sites, which are not handed an `NSDraggingInfo` while the
     /// pointer moves. Read once per drag (the pasteboard's `changeCount` moves with every new drag): a SwiftUI row is asked on every
     /// pointer move, and a drag of 1,000 files must not read the pasteboard and `lstat` every item each time.
-    private func currentDrag() -> (urls: [URL], facts: DropSourceFacts) {
+    func currentDrag() -> (urls: [URL], facts: DropSourceFacts) {  // (internal: G1's drop sites read the drag in flight too)
         let board = dragPasteboard
         let count = board.changeCount
         if let cached = currentDragCache, cached.board == board.name, cached.changeCount == count { return (cached.urls, cached.facts) }
@@ -161,9 +166,14 @@ final class FileDrop {
 
     /// What the source offers, as the destination sees it: the source's own mask, narrowed the way the system narrows it while a key is
     /// held — only for places that cannot read it from `NSDraggingInfo` (the SwiftUI sidebar).
+    ///
+    /// **⌥⌘ is always `link`** (Finder's alias chord; the system narrows to it too), whatever the mask says: no drop of this app makes an
+    /// alias, so every move / copy refuses it — a ⌥⌘ drop never moves or copies a file, wherever it lands. (The one thing ⌥⌘ does is
+    /// D2's group gesture on a folder, which is a reference and is asked before this.)
     func offeredOperations(from info: NSDraggingInfo?) -> DragOperations {
-        if let info { return DragOperations(rawValue: UInt(info.draggingSourceOperationMask.rawValue)) }
         let flags = modifiers
+        if flags.contains(.option) && flags.contains(.command) { return .link }
+        if let info { return DragOperations(rawValue: UInt(info.draggingSourceOperationMask.rawValue)) }
         if flags.contains(.option) { return .copy }
         if flags.contains(.command) { return .generic }
         if flags.contains(.control) { return .link }

@@ -17,7 +17,9 @@ import SuperExplorerCore
 ///   "modifiers": ["opt"],                // ⌥ ⌘ ⌃ narrow the mask the way the system does; also what the sidebar reads
 ///   "phase": "drop" | "hover" | "exit",  // hover keeps the highlight so a screenshot can show it; exit lets it go
 ///   "spring": "blink" | "open",          // with hover: the spring-loading blink / the activation after the countdown
-///   "pane": "<pane id>" }
+///   "pane": "<pane id>",
+///   "window": 1234,                      // a window number: `point` is in THAT window (the group popover is one), default the pane's window
+///   "narrow": false }                    // the keys do NOT narrow the mask (a system that ignored them): what the app must still refuse
 /// ```
 ///
 /// `point` (window coordinates, top-left, like the driver's) drops through whatever view is there — the sidebar's rows, a crumb, a tab —
@@ -39,6 +41,11 @@ enum DragDropE2E {
         var phase: String?
         var spring: String?
         var pane: String?
+        /// The window `point` is in (D2: the group popover is a window of its own); the pane's window when absent.
+        var window: Int?
+        /// `false`: the modifier keys are held but the mask is the source's whole mask, as if the system had not narrowed it (D2's review:
+        /// ⌥⌘ must refuse every move / copy however AppKit narrows it). Default true.
+        var narrow: Bool?
     }
 
     private(set) static var lastOutcome: [String: Any] = [:]
@@ -111,7 +118,7 @@ enum DragDropE2E {
                 info.location = point
             }
         } else {
-            guard let window = context.window else { return ["error": "no window"] }
+            guard let window = job.window.flatMap({ NSApp.window(withWindowNumber: $0) }) ?? context.window else { return ["error": "no window"] }
             let point: NSPoint?
             if let xy = job.target.point, xy.count == 2 {
                 let at = NSPoint(x: xy[0], y: window.frame.height - xy[1])
@@ -139,7 +146,7 @@ enum DragDropE2E {
             sequence += 1
             info = E2EDraggingInfo(
                 pasteboard: board, window: window, source: own ? view : nil, location: point, sequence: sequence,
-                mask: mask(own: own, modifiers: job.modifiers ?? []))
+                mask: mask(own: own, modifiers: job.narrow == false ? [] : job.modifiers ?? []))
         }
 
         var outcome: [String: Any] = [
@@ -230,11 +237,14 @@ enum DragDropE2E {
         var dropState: [String: Any] { ["kind": "point", "view": String(describing: type(of: dropView))] }
     }
 
-    /// The mask a destination sees: what the source offers, narrowed as the system narrows it while a key is down.
+    /// The mask a destination sees: what the source offers, narrowed as the system narrows it while a key is down (⌥ copy, ⌘ generic,
+    /// ⌃ link, and ⌥⌘ — Finder's alias chord — link).
     private static func mask(own: Bool, modifiers: [String]) -> NSDragOperation {
         let base = own ? FileDrop.localMask : [.copy, .move, .link, .generic]
         var narrowed: NSDragOperation = base
-        if modifiers.contains("opt") { narrowed = .copy } else if modifiers.contains("cmd") { narrowed = .generic } else if modifiers.contains("ctrl") { narrowed = .link }
+        if modifiers.contains("opt") && modifiers.contains("cmd") {
+            narrowed = .link
+        } else if modifiers.contains("opt") { narrowed = .copy } else if modifiers.contains("cmd") { narrowed = .generic } else if modifiers.contains("ctrl") { narrowed = .link }
         return narrowed.isDisjoint(with: base) ? base : narrowed
     }
 

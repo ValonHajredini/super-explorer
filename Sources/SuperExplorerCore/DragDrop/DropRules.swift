@@ -8,7 +8,8 @@ import Foundation
 
 /// What a drag source offers to do with the dragged items. The raw values are `NSDragOperation`'s, so the app converts the
 /// destination's `draggingSourceOperationMask` with `DragOperations(rawValue: UInt(mask.rawValue))`. The mask a destination sees is
-/// already narrowed by the modifier keys: ⌥ leaves `copy`, ⌘ leaves `generic`, ⌃ leaves `link`.
+/// already narrowed by the modifier keys: ⌥ leaves `copy`, ⌘ leaves `generic`, ⌃ leaves `link`, and so does ⌥⌘ (Finder's alias
+/// chord) — an alias-only offer, which every move / copy refuses.
 public struct DragOperations: OptionSet, Sendable, Hashable {
     public let rawValue: UInt
     public init(rawValue: UInt) { self.rawValue = rawValue }
@@ -143,7 +144,7 @@ public struct DropSourceFacts: Sendable {
         let isDirectory: Bool
     }
 
-    private let items: [Item]
+    let items: [Item]  // (internal: `GroupDropRules` splits a drag into its folders and the rest)
     /// The identities of the dragged folders (a folder that holds the target, or is it, cannot take the drop).
     private let folders: Set<FileIdentity>
 

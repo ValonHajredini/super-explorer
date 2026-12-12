@@ -12,10 +12,10 @@ import SuperExplorerCore
 ///   tiles" never shows: a drop here never reorders, it moves or copies (see "Why ON, never BEFORE" below).
 /// - *spring-loading* — held over a folder tile the system's countdown opens it in this pane.
 @MainActor
-final class GridDragDrop: DropSurface {
+class GridDragDrop: DropSurface {  // not final: the gallery's strip (V3) is a grid of one row with tiles of its own (`GalleryDragDrop`)
     private weak var collectionView: NSCollectionView?
-    private let context: PaneContext
-    private let entries: () -> [FileEntry]
+    let context: PaneContext
+    let entries: () -> [FileEntry]
     private var frameView: DropFrameView?
 
     /// The folder tile the drag would drop into (the only tile that looks like a drop target; `IconItem.refreshSelection` asks).
@@ -85,6 +85,16 @@ final class GridDragDrop: DropSurface {
         // a folder tile under the pointer decides (as in the list): it takes the items, or nothing happens
         if let hit, let folder = folderEntry(at: hit) {
             showFrame(false)
+            // a key combination a feature gave a meaning to (G1: ⌥⌘ makes a group) decides first; a plain drop is D1's
+            if let offer = FolderGestures.offer(info, onto: folder, in: context) {
+                proposedIndexPath.pointee = hit as NSIndexPath
+                dropOperation.pointee = .on
+                setHighlighted(folder.url)
+                info.numberOfValidItemsForDrop = offer.items.count
+                lastTarget = "gesture:\(offer.name):\(folder.url.path)"
+                lastOperation = offer.operation
+                return offer.operation
+            }
             let decision = FileDrop.shared.decide(info, into: folder.url)
             guard case .accept(let items, _) = decision else {
                 setHighlighted(nil)
@@ -128,6 +138,11 @@ final class GridDragDrop: DropSurface {
     private func setHighlighted(_ url: URL?) {
         guard highlighted != url else { return }
         highlighted = url
+        refreshHighlightedTiles()
+    }
+
+    /// The tiles on screen draw their look again (a subclass with tiles of its own overrides this).
+    func refreshHighlightedTiles() {
         for case let item as IconItem in collectionView?.visibleItems() ?? [] { item.refreshSelection() }
     }
 
@@ -136,11 +151,13 @@ final class GridDragDrop: DropSurface {
 
     func acceptDrop(_ info: NSDraggingInfo, indexPath: IndexPath, operation: NSCollectionView.DropOperation) -> Bool {
         // the same question validation asked, of the same pointer: a folder tile under it, else the pane's folder
-        let folder = folderEntry(at: index(under: info))?.url ?? context.pane.path
-        let decision = FileDrop.shared.decide(info, into: folder)
+        let tile = folderEntry(at: index(under: info))
         clearSpring()
         showFrame(false)
         setHighlighted(nil)
+        if let tile, let offer = FolderGestures.offer(info, onto: tile, in: context) { return FolderGestures.perform(offer, onto: tile) }
+        let folder = tile?.url ?? context.pane.path
+        let decision = FileDrop.shared.decide(info, into: folder)
         return FileDrop.shared.perform(decision, into: folder, in: context.window)
     }
 
@@ -152,14 +169,17 @@ final class GridDragDrop: DropSurface {
             host.addSubview(frame, positioned: .above, relativeTo: scroll)
             frameView = frame
         }
-        if on, let frameView {
-            // the scroll view runs under the toolbar and the status bar (content insets): the frame hugs what is visible between them
-            var rect = scroll.frame
-            rect.origin.y += scroll.contentInsets.bottom
-            rect.size.height -= scroll.contentInsets.top + scroll.contentInsets.bottom
-            frameView.frame = rect.insetBy(dx: 3, dy: 3)
-        }
+        if on, let frameView { frameView.frame = dropFrameRect(host: host, scroll: scroll).insetBy(dx: 3, dy: 3) }
         frameView?.isHidden = !on
+    }
+
+    /// Where the accent frame goes, in the coordinates of `host` (the scroll view's superview). The scroll view runs under the toolbar and
+    /// the status bar (content insets): the frame hugs what is visible between them. The gallery frames its whole area instead.
+    func dropFrameRect(host: NSView, scroll: NSScrollView) -> NSRect {
+        var rect = scroll.frame
+        rect.origin.y += scroll.contentInsets.bottom
+        rect.size.height -= scroll.contentInsets.top + scroll.contentInsets.bottom
+        return rect
     }
 
     /// The drag left the grid (or ended): the frame and the spring blink go.
@@ -175,6 +195,8 @@ final class GridDragDrop: DropSurface {
 
     private func springTarget(_ info: NSDraggingInfo) -> (index: IndexPath, entry: FileEntry)? {
         guard let hit = index(under: info), let folder = folderEntry(at: hit), FileDrop.shared.canSpring(info, into: folder.url) else { return nil }
+        // a folder that is offered a gesture (⌥⌘: make a group) is the destination, not a way into it
+        guard FolderGestures.offer(info, onto: folder, in: context) == nil else { return nil }
         return (hit, folder)
     }
 
@@ -226,10 +248,13 @@ final class GridDragDrop: DropSurface {
 
     // MARK: DropSurface
 
+    /// How a tile is brought on screen for the test seam (the gallery's strip scrolls sideways).
+    var scrollPosition: NSCollectionView.ScrollPosition { .nearestVerticalEdge }
+
     func dragLocation(forEntry url: URL) -> NSPoint? {
         guard let collectionView, let position = entries().firstIndex(where: { $0.url == url.fileNormalized }) else { return nil }
         let path = IndexPath(item: position, section: 0)
-        collectionView.scrollToItems(at: [path], scrollPosition: .nearestVerticalEdge)
+        collectionView.scrollToItems(at: [path], scrollPosition: scrollPosition)
         collectionView.layoutSubtreeIfNeeded()
         guard let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return nil }
         return collectionView.convert(NSPoint(x: frame.midX, y: frame.minY + frame.height * 0.35), to: nil)
