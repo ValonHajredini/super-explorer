@@ -13,7 +13,6 @@ struct PreviewPaneView: View {
             content
             PreviewInfoSection(state: state, context: context)
         }
-        .overlay(alignment: .topTrailing) { PreviewHeaderActions(context: context) }
     }
 
     @ViewBuilder private var content: some View {
@@ -115,21 +114,27 @@ struct PreviewInfoSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let heading = state.heading {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(heading.title)
-                        .font(.headline)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("preview.title")
-                    Text(heading.subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .accessibilityIdentifier("preview.subtitle")
+            // the name and, at its right, the header actions (Open Full Size). They sit in the title's own row — never over the content
+            // above, where they would cover a renderer's page, picture or scroll bar.
+            HStack(alignment: .top, spacing: 8) {
+                if let heading = state.heading {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(heading.title)
+                            .font(.headline)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("preview.title")
+                        Text(heading.subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .accessibilityIdentifier("preview.subtitle")
+                    }
+                    .accessibilityElement(children: .contain)
                 }
-                .accessibilityElement(children: .contain)
+                Spacer(minLength: 0)
+                PreviewHeaderActions(context: context)
             }
             let rows = state.rows(in: context.registry)
             if !rows.isEmpty {
@@ -353,7 +358,9 @@ struct PreviewActionButtons: NSViewRepresentable {
 extension PreviewActionContribution: Identifiable {}
 extension PreviewSectionContribution: Identifiable {}
 
-/// Small icon buttons in the pane's top-right corner (`previewActions` with the `.header` placement: "Open Full Size").
+/// Small icon buttons at the right of the pane's title (`previewActions` with the `.header` placement: "Open Full Size").
+/// A button is 28 pt to press and its symbol about 16 pt, so the row is pulled up and out by the difference: the symbol lines up
+/// with the first line of the title and with the pane's right margin.
 struct PreviewHeaderActions: View {
     let context: WindowContext
 
@@ -363,7 +370,8 @@ struct PreviewHeaderActions: View {
         if !actions.isEmpty {
             PreviewHeaderButtons(items: actions.map { action in (action.id, action.title, action.symbol ?? "ellipsis", { action.run(ctx) } as @MainActor () -> Void) })
                 .frame(width: CGFloat(actions.count) * 28, height: 28)
-                .padding(8)
+                .padding(.top, -5)
+                .padding(.trailing, -6)
         }
     }
 }

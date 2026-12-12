@@ -52,9 +52,22 @@ public final class TransferTracker: Sendable {
 
     private let state = Mutex(State())
     private let cancelledFlag = Atomic<Bool>(false)
+    /// See `init(throttleMilliseconds:onProgress:)`.
+    private let progressHook: (@Sendable (TransferTracker) -> Void)?
 
     public init(throttleMilliseconds: Int = 0) {
         self.throttleMilliseconds = max(0, throttleMilliseconds)
+        self.progressHook = nil
+    }
+
+    /// A tracker that tells `onProgress` about every step of the copy — **the tests' seam** (internal: the app never passes one).
+    /// It is called **on the thread that copies**, synchronously, right after that thread counted bytes, finished a file or named the
+    /// next one, and outside the lock: the copy does not go on until it returns. So a test that wants to stop a transfer "after the
+    /// first item" or "inside the big file" calls `cancel()` from it, at exactly that point — never from a second thread that polls
+    /// `snapshot()` and hopes to be scheduled before the copy is over (it was not, on a busy machine).
+    init(throttleMilliseconds: Int, onProgress: @escaping @Sendable (TransferTracker) -> Void) {
+        self.throttleMilliseconds = max(0, throttleMilliseconds)
+        self.progressHook = onProgress
     }
 
     // MARK: reading
@@ -67,12 +80,19 @@ public final class TransferTracker: Sendable {
     public func add(bytes: Int64) {
         guard bytes != 0 else { return }
         state.withLock { $0.snapshot.bytesDone = max(0, $0.snapshot.bytesDone + bytes) }
+        progressHook?(self)
     }
 
     /// A file or link is complete.
-    public func fileFinished() { state.withLock { $0.snapshot.filesDone += 1 } }
+    public func fileFinished() {
+        state.withLock { $0.snapshot.filesDone += 1 }
+        progressHook?(self)
+    }
 
-    public func setCurrent(_ name: String) { state.withLock { $0.snapshot.currentName = name } }
+    public func setCurrent(_ name: String) {
+        state.withLock { $0.snapshot.currentName = name }
+        progressHook?(self)
+    }
 
     /// What the pre-walk found (`nil`s = it gave up: the bar is indeterminate).
     public func setTotals(bytes: Int64?, files: Int?) {

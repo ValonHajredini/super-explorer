@@ -141,7 +141,26 @@ enum MenuBuilder {
             }
         var lastGroup: Int?
         if placement == .edit, !commands.isEmpty { menu.addItem(.separator()) }
+        // a command with a `submenu` name goes into that submenu (View ▸ Split ▸ …), which sits where its first command would
+        var submenus: [String: (menu: NSMenu, lastGroup: Int)] = [:]
         for command in commands {
+            if let name = command.menu!.submenu {
+                var entry = submenus[name]
+                if entry == nil {
+                    if let last = lastGroup, last != command.menu!.group { menu.addItem(.separator()) }
+                    lastGroup = command.menu!.group
+                    let line = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+                    let sub = NSMenu(title: name)
+                    sub.autoenablesItems = true
+                    line.submenu = sub
+                    menu.addItem(line)
+                    entry = (sub, command.menu!.group)
+                }
+                if entry!.lastGroup != command.menu!.group { entry!.menu.addItem(.separator()) }
+                entry!.menu.addItem(commandItem(command, dispatcher: dispatcher))
+                submenus[name] = (entry!.menu, command.menu!.group)
+                continue
+            }
             if let last = lastGroup, last != command.menu!.group { menu.addItem(.separator()) }
             lastGroup = command.menu!.group
             menu.addItem(commandItem(command, dispatcher: dispatcher))

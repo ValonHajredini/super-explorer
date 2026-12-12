@@ -35,6 +35,9 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     /// and anything that takes the folder's place while a search runs (the launcher bar, LB1) reads `isSearching`.
     /// Navigating anywhere ends it; Back closes it first (Hap's Q2.9).
     public var search: SearchSpec?
+    /// The pane lists every file tagged with this Finder tag instead of its folder (T1, Hap's "Files tagged Red"); `nil` = its folder.
+    /// Navigating anywhere ends it, Back closes it first and stays in the folder (Hap's Q2.9), and it is never restored with a session.
+    public internal(set) var taggedFiles: String?
 
     public init(
         id: PaneID = PaneID(), path: URL, viewMode: String = "list", sort: SortSpec = .default,
@@ -52,13 +55,17 @@ public struct PaneState: Sendable, Equatable, Identifiable {
         self.sort = sort
         self.showHidden = showHidden
         self.search = nil
+        self.taggedFiles = nil
     }
 
     /// A search is open in this pane (S1).
     public var isSearching: Bool { search != nil }
 
-    /// Back is available while a search is open even at the start of the history: it closes the search (Q2.9).
-    public var canGoBack: Bool { historyIndex > 0 || isSearching }
+    /// An overlay takes the folder's place: a search's results (S1) or the files of a Finder tag (T1). At most one is open — opening
+    /// one ends the other. **Back closes it first**, and the pane stays in its folder; only then does Back go on in the history (Q2.9).
+    public var hasOverlay: Bool { search != nil || taggedFiles != nil }
+
+    public var canGoBack: Bool { historyIndex > 0 || hasOverlay }
     public var canGoForward: Bool { historyIndex < history.count - 1 }
     public var canGoUp: Bool { !path.isFilesystemRoot }
 
@@ -66,7 +73,7 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     /// `replace` rewrites the current history entry instead of adding one (a folder that moved, a redirect). A new entry
     /// drops what lay ahead of it, and the oldest ones past `historyLimit`.
     public mutating func navigate(to url: URL, select: [URL] = [], replace: Bool = false) {
-        endSearch()  // going anywhere (even to the folder we are in) ends a search
+        closeOverlay()  // going anywhere (even to the folder we are in) ends a search or a tag's list
         let target = url.fileNormalized
         if target != path {
             if replace {
@@ -91,12 +98,25 @@ public struct PaneState: Sendable, Equatable, Identifiable {
         anchor = selection.last
     }
 
-    /// Back. While a search is open it closes the search and stays in the folder (Q2.9); the next Back goes on in the history.
+    /// End whatever overlay is open (a search, a tag's list) — the ONE rule for leaving one, used by Back, `navigate` and Forward.
+    /// What was selected in it all over the disk is not the folder's selection: only the items directly in the folder stay
+    /// selected (Hap's Q2.9 — the folder you were looking at comes back as you left it; anything that remembers the selection from
+    /// here on, the history (N1), keeps only those). Nothing open = nothing changes.
+    private mutating func closeOverlay() {
+        guard hasOverlay else { return }
+        search = nil
+        taggedFiles = nil
+        selection = selection.filter { $0.parentFolder == path }
+        if let a = anchor, !selection.contains(a) { anchor = selection.last }
+    }
+
+    /// Back. While a search or a tag's list is open it closes that and stays in the folder (Q2.9); the next Back goes on in the
+    /// history.
     @discardableResult
     public mutating func goBack() -> Bool {
         guard canGoBack else { return false }
-        if search != nil {
-            search = nil
+        if hasOverlay {
+            closeOverlay()
             return true
         }
         return go(to: historyIndex - 1)
@@ -106,27 +126,18 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     public mutating func goForward() -> Bool { go(to: historyIndex + 1) }
 
     /// Jump to another entry of the history (Forward, and the Back / Forward buttons' menus). The selection comes back as it was
-    /// left. An open search ends first, as any navigation ends it (S1): what the entry being left remembers is only the selected
-    /// items directly in its folder, never hits from all over the tree.
+    /// left. An open search or tag's list ends first, as any navigation ends it (`closeOverlay`): what the entry being left remembers
+    /// is only the selected items directly in its folder, never hits from all over the tree.
     @discardableResult
     public mutating func go(to index: Int) -> Bool {
         guard history.indices.contains(index), index != historyIndex else { return false }
-        endSearch()
+        closeOverlay()
         rememberLeaving()
         historyIndex = index
         path = history[index]
         selection = historyMemory[index].selection
         anchor = historyMemory[index].anchor
         return true
-    }
-
-    /// Close an open search (S1). The hits selected all over the tree are not the folder's selection: anything that remembers it
-    /// from here on (the history, N1) keeps only the ones directly in the folder.
-    private mutating func endSearch() {
-        guard search != nil else { return }
-        search = nil
-        selection = selection.filter { $0.parentFolder == path }
-        if let a = anchor, !selection.contains(a) { anchor = selection.last }
     }
 
     /// Save the selection of the entry we are about to leave (its scroll position is saved by the view: `recordScroll`).
@@ -141,6 +152,17 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     /// Where this entry was scrolled when it was left; `nil` for a fresh folder.
     public var rememberedScroll: ScrollState? { historyMemory[historyIndex].scroll }
 
+    /// List the files tagged `name` in this pane: what was selected is not on screen any more. `nil` = back to the folder (Escape,
+    /// the banner's ✕) — by the same rule as Back (`closeOverlay`): the selected files that are in the folder stay selected.
+    public mutating func setTaggedFiles(_ name: String?) {
+        guard taggedFiles != name else { return }
+        guard let name else { return closeOverlay() }
+        search = nil  // one overlay at a time
+        taggedFiles = name
+        selection = []
+        anchor = nil
+    }
+
     /// Up one folder, leaving the folder we came from selected.
     @discardableResult
     public mutating func goUp() -> Bool {
@@ -151,9 +173,10 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     }
 }
 
-public enum TabLayout: String, Sendable, Codable {
-    case single
-    // E9 adds right / down / quad
+/// How a tab arranges its panes (SP1; the rules are in `SplitLayout.swift`): one pane, two side by side, two stacked, or four
+/// in a grid (a grid with three panes lays them out as two on top and one spanning the bottom).
+public enum TabLayout: String, Sendable, Codable, CaseIterable {
+    case single, right, down, quad
 }
 
 public struct TabState: Sendable, Equatable, Identifiable {
@@ -161,13 +184,18 @@ public struct TabState: Sendable, Equatable, Identifiable {
     public var panes: [PaneState]
     public var activePaneID: PaneID
     public var layout: TabLayout
+    /// Where the dividers of a split tab sit (SP1): the shares of the first column and the first row. Kept per tab and saved with the session.
+    public var split: SplitSizes
 
-    public init(id: TabID = TabID(), panes: [PaneState], activePaneID: PaneID? = nil, layout: TabLayout = .single) {
+    public init(
+        id: TabID = TabID(), panes: [PaneState], activePaneID: PaneID? = nil, layout: TabLayout = .single, split: SplitSizes = .equal
+    ) {
         precondition(!panes.isEmpty, "a tab has at least one pane")
         self.id = id
         self.panes = panes
         self.activePaneID = activePaneID ?? panes[0].id
         self.layout = layout
+        self.split = split
     }
 
     public var activePane: PaneState {
@@ -239,6 +267,14 @@ public struct BrowserState: Sendable, Equatable {
 
     // MARK: pane actions
 
+    /// Run `body` on the tab with this id (the split rules of `SplitLayout.swift` change a tab as a whole). Returns whether it exists.
+    @discardableResult
+    public mutating func mutateTab(_ id: TabID, _ body: (inout TabState) -> Void) -> Bool {
+        guard let ti = tabs.firstIndex(where: { $0.id == id }) else { return false }
+        body(&tabs[ti])
+        return true
+    }
+
     /// Run `body` on the pane with this id. Returns whether it exists.
     @discardableResult
     public mutating func mutatePane(_ id: PaneID, _ body: (inout PaneState) -> Void) -> Bool {
@@ -288,6 +324,11 @@ public struct BrowserState: Sendable, Equatable {
 
     /// Open, change or (`nil`) close the pane's search. A blank text closes it.
     public mutating func setSearch(_ id: PaneID, _ spec: SearchSpec?) {
-        mutatePane(id) { $0.search = (spec?.isBlank ?? true) ? nil : spec }
+        mutatePane(id) {
+            $0.search = (spec?.isBlank ?? true) ? nil : spec
+            if $0.search != nil { $0.taggedFiles = nil }  // one overlay at a time: a search takes a tag's list's place
+        }
     }
+
+    public mutating func setTaggedFiles(_ id: PaneID, _ name: String?) { mutatePane(id) { $0.setTaggedFiles(name) } }
 }
