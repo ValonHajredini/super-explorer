@@ -27,6 +27,8 @@ final class DirectoryListing {
     private var listedStamp: Date?
     /// A new watch was started and has not been verified yet.
     private var verifyPending = false
+    /// A listing started while the folder was watched, and that watch has not ended since.
+    private var listedUnderWatch = false
     private let watcher: DirectoryWatcher
 
     init(url: URL, watcher: DirectoryWatcher) {
@@ -49,7 +51,15 @@ final class DirectoryListing {
         deinit { MainActor.assumeIsolated { cancel() } }
     }
 
-    func subscribe(_ onChange: @escaping @MainActor () -> Void) -> Subscription {
+    /// Somebody already keeps this listing current: the folder is watched, and a listing started under that watch (it may still be
+    /// on its way — its subscribers hear when it lands). What it read plus the watch make `entries` as fresh as a new listing would.
+    /// A listener that joins a folder which MAY be on screen subscribes with `refreshing: !listing.isKeptCurrent` (the preview pane's
+    /// folder card): it shares the pane's listing and watch when the folder is on screen, and lists for itself only when nobody does.
+    var isKeptCurrent: Bool { watchToken != nil && listedUnderWatch }
+
+    /// `refreshing: false` = "tell me about listings that happen anyway": no list of its own is started, so a listener that only
+    /// follows a folder some pane already shows (T1's tags) does not make every tile of it load again.
+    func subscribe(refreshing: Bool = true, _ onChange: @escaping @MainActor () -> Void) -> Subscription {
         let id = UUID()
         subscribers[id] = onChange
         lastUsed = Date()
@@ -57,7 +67,7 @@ final class DirectoryListing {
             watchToken = watcher.watch(url) { [weak self] in self?.refresh() }
             verifyPending = true
         }
-        refresh()
+        if refreshing { refresh() }
         return Subscription(id: id, listing: self)
     }
 
@@ -66,6 +76,7 @@ final class DirectoryListing {
         if subscribers.isEmpty {
             watchToken?.cancel()
             watchToken = nil
+            listedUnderWatch = false  // nobody watches: what is cached may be stale from now on
         }
     }
 
@@ -78,6 +89,7 @@ final class DirectoryListing {
             return
         }
         inFlight = true
+        if watchToken != nil { listedUnderWatch = true }
         let target = url
         let started = ContinuousClock.now
         Task { [weak self] in
