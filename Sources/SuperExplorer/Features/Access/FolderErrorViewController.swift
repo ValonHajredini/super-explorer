@@ -6,7 +6,7 @@ import SwiftUI
 /// the columns and the gallery): plain words about why, and an **Open Privacy Settings** button when macOS is what says no.
 /// It follows the pane — the folder comes back (access granted, a drive plugged in), another folder is opened, a different error
 /// — and the pane puts its real view back by itself when the listing works again.
-final class FolderErrorViewController: NSViewController {
+final class FolderErrorViewController: NSViewController, FocusableContent {
     /// The empty states on screen, for the test driver (`features.access.screens`).
     private static let live = NSHashTable<FolderErrorViewController>.weakObjects()
 
@@ -29,7 +29,7 @@ final class FolderErrorViewController: NSViewController {
         // the background a file list has, as the system draws it: the empty state replaces the pane's view, so it brings the view's
         // background — the content-background MATERIAL, which the wallpaper tints in dark mode exactly like the list's own (a plain
         // `controlBackgroundColor` fill, AppKit's or SwiftUI's, is not tinted: the pane would change colour as the list gave way)
-        let root = NSVisualEffectView()
+        let root = FolderErrorBackground()
         root.material = .contentBackground
         root.blendingMode = .behindWindow
         root.state = .followsWindowActiveState
@@ -54,6 +54,16 @@ final class FolderErrorViewController: NSViewController {
     }
 
     isolated deinit { loop?.cancel() }
+
+    /// The keyboard can be here as in any view of a pane: Tab / ⌥⌘→ to a split tab's pane that shows this takes it along (left
+    /// behind, the arrows would move the selection of the pane just left, and Tab would stop working).
+    var focusTarget: NSView { view }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        // only when nobody has the keyboard (the view that had it was just replaced): a field being typed in keeps it
+        if context.isActivePane, let window = view.window, window.firstResponder === window { window.makeFirstResponder(view) }
+    }
 
     private func update() {
         guard let pane = context.model.pane(context.paneID) else { return }
@@ -108,3 +118,8 @@ final class FolderErrorViewController: NSViewController {
     }
 }
 
+/// The empty state's background: it can hold the keyboard for its pane, and is no stop of the window's key-view loop.
+private final class FolderErrorBackground: NSVisualEffectView {
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { false }
+}

@@ -9,13 +9,26 @@ struct FolderErrorContent: View {
     let openPrivacySettings: () -> Void
 
     var body: some View {
+        // a pane of a split tab can be far smaller than the whole empty state (SP1: down to 240 × 160 with its toolbar and strip):
+        // what says why and what to do stays on screen — the symbol and the small print go first, and only then does it scroll
+        ViewThatFits(in: .vertical) {
+            full
+            compact
+            ScrollView { compact }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+        // no background here: the controller's AppKit view draws the list's (a SwiftUI `Color(nsColor:)` is not tinted by the wallpaper
+        // in dark mode the way AppKit's own content background is — the pane would look different from the list it replaced)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var full: some View {
         ContentUnavailableView {
             Label(error.title, systemImage: error.symbol)
                 .accessibilityIdentifier("access.title")
         } description: {
             VStack(spacing: 6) {
-                Text(error.message)
-                    .accessibilityIdentifier("access.message")
+                message
                 if let hint = error.hint {
                     Text(hint)
                         .accessibilityIdentifier("access.hint")
@@ -28,14 +41,34 @@ struct FolderErrorContent: View {
                 }
             }
         } actions: {
-            if error.privacy != nil {
-                Button(String(localized: "Open Privacy Settings"), action: openPrivacySettings)
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("access.open-privacy-settings")
-            }
+            button
         }
-        // no background here: the controller's AppKit view draws the list's (a SwiftUI `Color(nsColor:)` is not tinted by the wallpaper
-        // in dark mode the way AppKit's own content background is — the pane would look different from the list it replaced)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The sentence and the button, nothing else.
+    private var compact: some View {
+        VStack(spacing: 8) {
+            message
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            button
+        }
+        .multilineTextAlignment(.center)
+        .padding(8)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var message: some View {
+        Text(error.message)
+            .accessibilityIdentifier("access.message")
+    }
+
+    @ViewBuilder private var button: some View {
+        if error.privacy != nil {
+            Button(String(localized: "Open Privacy Settings"), action: openPrivacySettings)
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("access.open-privacy-settings")
+        }
     }
 }

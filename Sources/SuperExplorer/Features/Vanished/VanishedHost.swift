@@ -169,9 +169,19 @@ final class VanishedHostController: NSViewController {
         }
 
         let environment = AppServices.shared.environment
-        let identity = identities[paneID].flatMap { $0.path == path ? $0.identity : nil }
+        let identity = identity(known: path)
         let mountRoots = SessionSanitizer.mountRoots + [environment.volumesDir].compactMap { $0 }
         let resolution = await Self.resolve(path, identity: identity, home: environment.home, mountRoots: mountRoots)
+        // what a rename took where. A pane deep inside the folder that went may find that folder shown by another pane (a split
+        // tab: a folder beside one of its own sub-folders): if IT was renamed, this pane's folder went along — whichever pane's
+        // turn comes first, or the deeper one would take the other out of the folder it is about to follow
+        var rename = resolution.moved.map { PathMove(from: path, to: $0) }
+        let above = VanishedFolder.goneFolder(path, above: resolution.ancestor)
+        if rename == nil, above.path != path.path, let known = self.identity(known: above),
+            let moved = await Self.renamed(known, in: resolution.ancestor)
+        {
+            rename = PathMove(from: above, to: moved)
+        }
 
         // the world moved on while the disk was asked: only if a pane of this window still shows the dead folder
         let model = context.model
@@ -179,10 +189,10 @@ final class VanishedHostController: NSViewController {
         guard before.contains(where: { $0.path == path }) else { return }
         // a delete names the folder that went (the pane may have been deep inside it)
         let gone = VanishedFolder.goneFolder(path, above: resolution.ancestor)
-        if let moved = resolution.moved {
+        if let rename {
             // renamed: the same folder under another name. The panes follow it the way they follow the app's own renames (U1): what
             // they show, their history (Back still leads into it) and their selection point at the new name — never a navigation
-            model.followMoves([PathMove(from: path, to: moved)])
+            model.followMoves([rename])
         } else if PathUtil.isInside(path, of: resolution.ancestor) {
             // deleted, with everything in it: every pane of this window inside the dead tree goes to the folder above it, and the
             // dead places leave their histories — Back never leads into one, and two entries that became one folder are one
@@ -195,7 +205,12 @@ final class VanishedHostController: NSViewController {
         let after = model.state.tabs.flatMap(\.panes)
         steps += after.filter { pane in before.first { $0.id == pane.id }?.path != pane.path }.count
         // a rename is "Followed “A” to “B”"
-        notice.show(VanishedFolder.message(for: resolution.moved == nil ? gone : path, moved: resolution.moved))
+        notice.show(VanishedFolder.message(for: rename?.from ?? gone, moved: rename?.to))
+    }
+
+    /// Who the folder at `url` was, when any pane of this window saw it there.
+    private func identity(known url: URL) -> FileIdentity? {
+        identities.values.first { $0.path.path == url.path }?.identity
     }
 
     /// Is the app itself in the middle of an operation that takes originals away before its journal entry says where they went?
@@ -217,6 +232,11 @@ final class VanishedHostController: NSViewController {
     @concurrent
     private static func resolve(_ path: URL, identity: FileIdentity?, home: URL, mountRoots: [URL]) async -> VanishedFolder.Resolution {
         VanishedFolder.resolve(path, identity: identity, home: home, mountRoots: mountRoots)
+    }
+
+    @concurrent
+    private static func renamed(_ identity: FileIdentity, in ancestor: URL) async -> URL? {
+        VanishedFolder.renamedFolder(identity, in: ancestor)
     }
 
     @concurrent

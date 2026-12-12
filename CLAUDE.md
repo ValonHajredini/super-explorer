@@ -1821,7 +1821,10 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
   `access.open-privacy-settings`, which opens one of two FIXED `x-apple.systempreferences:` URLs (`PrivacyPane`) — never built from a path; under
   `SE_E2E` it records the URL in `features.access.privacyOpened` instead of opening System Settings. Test state `features.access` = `{screens: [{paneID,
   path, kind, symbol, title, message, hint, technical, privacy}], privacyOpened}`; accessibility ids `access.title` / `access.message` / `access.hint` /
-  `access.open-privacy-settings`. **Access given in System Settings changes nothing on disk, so no watcher reports it**: when the app comes
+  `access.open-privacy-settings`. **A split tab's pane can be far smaller than the empty state** (four panes: about 240 × 110 pt under the strips):
+  `FolderErrorContent` is a `ViewThatFits` — the whole state, else the sentence and the button, else that in a scroll view — so the button is never
+  cut off. The controller is `FocusableContent` (its background view takes the keyboard when nobody has it, only for the active pane, and is no
+  key-view stop): without it Tab into such a pane left the keyboard in the pane just left, and Tab stopped working. **Access given in System Settings changes nothing on disk, so no watcher reports it**: when the app comes
   forward again (`NSApplication.didBecomeActiveNotification`) every empty state on screen that is about access (`protected` / `denied`) lists its
   folder again (`FolderErrorViewController.recheckAccess`, counted in `features.access.rechecks`) and the pane puts its view back by itself. e2e: the
   command `access.e2e-app-activated` says "the app came forward" (an e2e app never does), and `SE_FAKE_EPERM` stops failing once
@@ -1845,7 +1848,9 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
   delete is `model.followTrashed([goneFolder])` (every pane inside the dead tree goes to the folder above it, and the dead places leave the
   histories, so Back never returns into one), a lost disk is `navigate(…, replace: true)` home. A glass-capsule notice says "“X” was moved or deleted" /
   "Followed “X” to “Y”" (5 s, VoiceOver announcement; `glassEffect`; ONE line, a long name loses its middle; centred in the overlay's SAFE AREA — the file area the sidebar and the preview pane leave — not in the window); a delete names the folder that went (`VanishedFolder.goneFolder`: the first one below the
-  survivor — a pane deep inside a deleted tree says the tree's name), a rename the pane's own folder. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
+  survivor — a pane deep inside a deleted tree says the tree's name), a rename the pane's own folder. In a split tab a pane deep inside a folder
+  that another pane shows follows THAT folder's rename too (the identities of all the window's panes are asked about the folder that went),
+  whichever pane's settle ends first. A folder that is back by the end of the settle (an atomic save, `git checkout`, an
   undo) stays: its listing is read afresh, at most once per 10 s per folder (a second time inside those 10 s is looked at again when they are over, never dropped). Not-gone errors (EPERM…) never move the pane. The column view
   never moves a pane away from a vanished folder itself: its `leaveVanishedFolder` (V2) only makes the pane's listing look again. Test state `features.vanished` = `{steps, settling, identified, identityReads, heldForMoves, notices, noticeOnScreen}` (a folder that came back is another folder: its identity is read again, so a later rename of it is still followed).
 - e2e: `Tests/E2ETests/R1_AtHomeTests.swift` (every case above, plus pictures `docs/screenshots/R1-*.png`, light and dark). `chmod 000` is the real EACCES

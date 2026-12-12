@@ -690,4 +690,96 @@ struct R1_AtHomeTests {
             try await shot(app, "R1-notice\(suffix)")
         }
     }
+
+    // MARK: split panes (SP1)
+
+    @Test("a split tab: a rename of the folder one pane shows takes the pane deeper inside it along")
+    func aSplitTabFollowsARenameTogether() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.key("ctrl+cmd+2")
+            try await SplitViewTests.waitForLayout(app, "right", panes: 2)
+            // pane 1 goes deeper (its turn comes first), pane 2 stops at the folder that will be renamed
+            try await SplitViewTests.click(app, fx.path("Projects"), inPane: 1, count: 2)
+            try await app.waitUntil("pane 1 is in Projects") { $0.focusedWindow!.activeTab!.panes[0].path == fx.path("Projects") }
+            try await SplitViewTests.click(app, fx.path("Projects/app"), inPane: 1, count: 2)
+            try await SplitViewTests.click(app, fx.path("Projects"), inPane: 2, count: 2)
+            try await app.waitUntil("both folders are open and known") { s in
+                s.focusedWindow!.activeTab!.panes.map(\.path) == [fx.path("Projects/app"), fx.path("Projects")]
+                    && s.feature("vanished")["identified"].strings.contains(fx.path("Projects/app"))
+                    && s.feature("vanished")["identified"].strings.contains(fx.path("Projects"))
+            }
+
+            // pane 2 shows a search's results, so its listing never says "gone": only the deeper pane steps, and it has to learn
+            // from its neighbour that the folder above it was renamed (without this the two race, and the deeper one can win)
+            try await app.searchFor("lib")
+            #expect(try await SplitViewTests.activeNumber(app) == 2)
+
+            try FileManager.default.moveItem(atPath: fx.path("Projects"), toPath: fx.path("Work"))
+            try await app.waitUntil("both panes followed") {
+                $0.focusedWindow!.activeTab!.panes.map(\.path) == [fx.path("Work/app"), fx.path("Work")]
+            }
+            let vanished = try await app.state().feature("vanished")
+            #expect(vanished["notices"].strings == ["Followed “Projects” to “Work”"], "said once")
+            #expect(vanished["steps"].int == 2)
+        }
+    }
+
+    @Test("a split tab: Tab takes the keyboard into a pane that cannot be read and out of it again")
+    func tabWalksThroughAPaneThatCannotBeRead() async throws {
+        let home = try Fixture.makeHome(["Documents/Taxes.pdf": "x", "notes.txt": "n"])
+        let userData = try Self.makeUserData()
+        defer { home.delete(); try? FileManager.default.removeItem(at: userData) }
+        let documents = home.path("Documents")
+
+        try await SuperExplorerApp.withApp(
+            startPath: home.path, home: home.path, userData: userData.path, env: ["SE_FAKE_EPERM": documents]
+        ) { app in
+            try await app.key("ctrl+cmd+2")
+            try await SplitViewTests.waitForLayout(app, "right", panes: 2)
+            try await SplitViewTests.click(app, documents, inPane: 2, count: 2)
+            try await Self.waitForEmptyState(app, kind: "protected")
+            // the list that had the keyboard is gone: the empty state holds it for its pane
+            try await app.waitUntil("pane 2 keeps the keyboard") { $0.feature("split")["keyboardPane"].int == 2 }
+
+            for expected in [1, 2, 1, 2] {
+                #expect(try await app.key("tab") == "router")
+                try await app.waitUntil("Tab went to pane \(expected), with the keyboard") {
+                    $0.feature("split")["active"].int == expected && $0.feature("split")["keyboardPane"].int == expected
+                }
+            }
+
+            // a folder handed over now opens in a tab of its own: the split tab stays as it is
+            try await Self.deliver(app, userData, [home.path])
+            try await app.waitUntil("a new tab with one pane") {
+                Self.tabs($0).count == 2 && $0.focusedWindow?.activeTab?.panes.count == 1 && $0.pane.path == home.path
+            }
+            #expect(try await Self.tabs(app.state())[0].panes.map(\.path) == [home.path, documents])
+        }
+    }
+
+    @Test("four panes in a small window: the button that gives access is inside the pane")
+    func theEmptyStateFitsASmallPane() async throws {
+        let home = try Fixture.makeHome(["Documents/Taxes.pdf": "x"])
+        defer { home.delete() }
+        let documents = home.path("Documents")
+
+        try await SuperExplorerApp.withApp(startPath: home.path, home: home.path, env: ["SE_FAKE_EPERM": documents]) { app in
+            let screen = try #require(try await app.state().screens.first)
+            try await app.key("ctrl+cmd+4")
+            try await SplitViewTests.waitForLayout(app, "quad", panes: 4)
+            // smaller than the panes' minimum: the window settles at what four panes need
+            _ = try await app.setFrame(CGRect(x: screen.minX + 60, y: screen.minY + 60, width: 660, height: 440))
+            try await SplitViewTests.click(app, documents, inPane: 1, count: 2)
+            try await Self.waitForEmptyState(app, kind: "protected")
+
+            try await app.waitUntil("the window has settled") { ($0.focusedWindow?.width ?? 0) >= 690 }
+            let pane = try await SplitViewTests.paneFrame(app, 1)
+            let button = try await app.waitForElement("the button") { $0.identifier == "access.open-privacy-settings" }
+            #expect(pane.insetBy(dx: -1, dy: -1).contains(button.frame), "button \(button.frame) in pane \(pane)")
+            let message = try await app.waitForElement("the sentence") { $0.identifier == "access.message" }
+            #expect(pane.insetBy(dx: -1, dy: -1).contains(message.frame), "message \(message.frame) in pane \(pane)")
+        }
+    }
 }
