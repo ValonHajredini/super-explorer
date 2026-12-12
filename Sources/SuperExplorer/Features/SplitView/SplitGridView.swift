@@ -133,6 +133,9 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         split.onDragBegan = { [weak self, weak split] in self?.dragged = split }
         split.onDragEnded = { [weak self] in self?.endDrag() }
         split.onDoubleClick = { [weak self] in self?.equalize(vertical: vertical) }
+        split.onPositionSet = { [weak self, weak split] in
+            if let self, let split { self.adopt(split) }
+        }
         // a split has laid its two panes out: this is the moment to put its divider at the tab's share
         split.afterLayout = { [weak self, weak split] in
             guard let self, let split, self.dragged == nil else { return false }
@@ -292,6 +295,15 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         onUserResize?(next)
     }
 
+    /// A divider was put somewhere by neither a drag nor this class: VoiceOver sets the splitter's value. The tab takes it, as it
+    /// takes a drag — or the next layout would put the divider back where it was.
+    private func adopt(_ split: DividerSplitView) {
+        guard !applying, dragged == nil else { return }
+        var next = sizes
+        if split.isVertical { next.col = round4(share(of: split)) } else { next.row = round4(share(of: split)) }
+        change(to: next)
+    }
+
     private func round4(_ x: Double) -> Double { (x * 10_000).rounded() / 10_000 }
 
     // MARK: NSSplitViewDelegate
@@ -384,6 +396,14 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
 
     // MARK: for the test driver
 
+    /// Moves the column divider the way VoiceOver does: by setting the value of the system's splitter element.
+    func e2eMoveDividerByAccessibility(by delta: Double) {
+        let splitter = columnSplits.first?.accessibilityChildren()?.compactMap { $0 as? NSObject }
+            .first { $0.value(forKey: "accessibilityRole") as? String == NSAccessibility.Role.splitter.rawValue }
+        guard let splitter, let value = splitter.value(forKey: "accessibilityValue") as? NSNumber else { return }
+        splitter.setValue(NSNumber(value: value.doubleValue + delta), forKey: "accessibilityValue")
+    }
+
     var activeMarkVisible: Bool { containers.values.contains { $0.isMarked } }
 
     func dividerReport() -> [[String: Any]] {
@@ -425,6 +445,8 @@ final class DividerSplitView: NSSplitView {
     var onDragBegan: (() -> Void)?
     var onDragEnded: (() -> Void)?
     var onDoubleClick: (() -> Void)?
+    /// `setPosition` was called: by the grid itself, or by accessibility.
+    var onPositionSet: (() -> Void)?
     /// Called when the split has laid its panes out; answers whether it moved the divider.
     var afterLayout: (() -> Bool)?
 
@@ -434,6 +456,11 @@ final class DividerSplitView: NSSplitView {
         // window resize, the proportional place. Moved from here, the panes go to the tab's share but that line would stay behind,
         // straight through a pane (the panes are see-through): lay out once more, so the line follows the panes.
         if afterLayout?() == true { super.layout() }
+    }
+
+    override func setPosition(_ position: CGFloat, ofDividerAt dividerIndex: Int) {
+        super.setPosition(position, ofDividerAt: dividerIndex)
+        onPositionSet?()
     }
 
     override func mouseDown(with event: NSEvent) {

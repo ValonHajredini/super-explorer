@@ -1632,7 +1632,9 @@ a caller says another), a view takes its own `PaneContext`.
   dividers** — one pane is just its container; right = a vertical-divider split; down = a horizontal one; four / three = an outer split of
   rows whose rows are inner splits. So the dividers are the system's (the resize cursor, AX `AXSplitter` elements, the delegate's
   minimums). **The tab owns the positions, not the split views**: every layout puts each divider back at its share (`place`), a drag writes
-  the share back when the mouse goes up (`DividerSplitView.onDragEnded` → `BrowserModel.setSplitSizes` → the session), and in a grid the
+  the share back when the mouse goes up (`DividerSplitView.onDragEnded` → `BrowserModel.setSplitSizes` → the session; so does a
+  `setPosition` that is not the grid's own — VoiceOver sets the splitter's value, and without this the next layout undid it;
+  e2e command `split.e2e-accessibility-divider`), and in a grid the
   vertical divider is **one line through both rows** (the inner splits follow each other while one is dragged). A split view draws its
   divider's line as a layer of its own, placed by ITS layout: when `place` moves a divider from inside a layout pass (every window resize — the
   split view resizes in proportion first) `DividerSplitView.layout()` lays out once more, or the old line stays behind, straight across a pane
@@ -1711,13 +1713,22 @@ a caller says another), a view takes its own `PaneContext`.
   its middle), or give each pane its own folder. A new pane is a copy of the active one, so after Split Right both panes show the same
   folder. The toolbar buttons are `AXRadioButton`s labelled "Single Pane" / "Split Right" / "Split Down" / "Four Panes" (the selected one has
   `value == "1"`).
+- **Two AppKit timings a test must wait out** (measured on main too, one pane, nothing of SP1's): a `toggleSidebar:` that arrives as the
+  collapse animation ends (200–250 ms after Hide Sidebar) is dropped about one time in ten — show the sidebar again with
+  `SplitViewTests.showSidebar` (it chooses the line again while it still reads "Show Sidebar"); and a click on a row within the
+  double-click interval after the double-click that opened the folder is selected half a second late (the table's own click recognizers
+  hold the press) — wait for the selection before a screenshot or an assertion that needs it.
+- **The Drop Stack (DS1) in a split window**: File ▸ Add to Drop Stack takes the ACTIVE pane's selection, "Move all to…" starts its
+  picker in the active pane's folder, and what arrives is selected in every pane that shows the folder (`SplitViewTests.dropStackInASplitWindow`).
+- **Four Panes on a grid of three** (one of four was closed) brings the fourth pane back; any other layout the tab already has is a no-op
+  (`SplitActions.setLayout`).
 - **Undo in a split window** (U1): a rename / move follows in every pane (`BrowserModel.followMoves`), and what ⌘Z puts back is selected in
   the pane that shows its folder — the active one when it does, else another pane of the tab (`FileUndo.select(arrivalsOf:)`).
 - **Known limits (hand check)**: the "Open here" launcher bar (LB1) lives in every pane (the artboard has one for the window) — it gives
   way in a narrow pane, see its section; a real Tab walk with Full Keyboard Access on and the look under Increase Contrast are checked by
-  hand (the e2e goes through the seams above); Quick Look and Get Info act on the active pane as it is when they
-  open (`ctx.paneID`), so changing pane with the panel open is a P1 / Q1 question; a click on the toolbar or the sidebar never changes
-  the active pane (they are not in a pane).
+  hand (the e2e goes through the seams above); an open Quick Look panel follows the active pane's selection, a Get
+  Info window stays with the items it was opened for; a click on the toolbar or the sidebar never changes the active pane (they are not
+  in a pane).
 
 ### Release builds, the DMG and About (R2: `scripts/`, `Makefile`, `VERSION`, `Features/About`, Core `DistributionBuild` / `AboutInfo`)
 

@@ -16,6 +16,8 @@ final class PaneHeaderView: NSView {
     private let closeButton = PaneCloseButton()
     private let tint = NSView()
     private var loop: ObservationLoop?
+    /// The folder `crumbs` was last written for.
+    private var crumbsPath: URL?
 
     static let height: CGFloat = 28
 
@@ -148,9 +150,13 @@ final class PaneHeaderView: NSView {
         badge.contentTintColor = active ? .controlAccentColor : .secondaryLabelColor
         badge.setAccessibilityLabel(String(localized: "Pane \(number)"))
 
-        crumbs.stringValue = SplitPaneNumbering.crumbs(of: pane.path)
-        crumbs.toolTip = pane.path.path
-        crumbs.setAccessibilityLabel(pane.path.path)
+        // the names are asked of the file system: once per folder, not with every selection change of any pane
+        if crumbsPath != pane.path {
+            crumbsPath = pane.path
+            crumbs.stringValue = SplitPaneNumbering.crumbs(of: pane.path)
+            crumbs.toolTip = pane.path.path
+            crumbs.setAccessibilityLabel(pane.path.path)
+        }
         crumbs.textColor = active ? .labelColor : .secondaryLabelColor
 
         let entries = model.paneEntries(context.paneID).entries.count

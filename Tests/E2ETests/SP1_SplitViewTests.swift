@@ -92,6 +92,20 @@ struct SplitViewTests {
         Issue.record("\(name): the compositor could not capture the window (\(await app.lastScreenshotNote ?? "no reason given"))")
     }
 
+    /// View ▸ Show Sidebar, until the sidebar is back. AppKit drops a `toggleSidebar:` that reaches it as the collapse animation ends
+    /// (some 200–250 ms after Hide Sidebar; measured on main as well, with one pane — about one toggle in ten sent in that window is
+    /// lost and the line goes on reading "Show Sidebar"), and a test gets there exactly then. So the line is chosen again while it
+    /// still reads so.
+    static func showSidebar(_ app: SuperExplorerApp) async throws {
+        for _ in 0..<8 {
+            guard try await app.state().focusedWindow?.sidebarCollapsed == true else { return }
+            try await app.menu(["View", "Show Sidebar"])
+            let back = try? await app.waitUntil(timeout: 0.6, "the sidebar is back") { $0.focusedWindow?.sidebarCollapsed == false }
+            if back != nil { return }
+        }
+        try await app.waitUntil("the sidebar is back") { $0.focusedWindow?.sidebarCollapsed == false }
+    }
+
     static func text(_ app: SuperExplorerApp, _ identifier: String) async throws -> String? {
         try await app.element(identifier: identifier)?.text
     }
@@ -182,6 +196,15 @@ struct SplitViewTests {
             let three = try await Self.split(app)["panes"].array.map(Self.frame)
             let windowWidth = try #require(try await app.state().focusedWindow?.width)
             #expect(three[2].minX == 0 && abs(three[2].width - windowWidth) < 2, "the third pane spans the whole bottom: \(three)")
+            // Four Panes again brings the fourth pane back (a copy of the active one), from the toolbar too, whose switch already
+            // shows it as the chosen one; its ✕ makes it a grid of three again
+            try await app.click(label: "Four Panes", role: "AXRadioButton")
+            try await Self.waitForLayout(app, "quad", panes: 4)
+            #expect(try await Self.panes(app).last?.path == fx.path("Alpha/Deep"), "the new pane copies the active one")
+            #expect(try await Self.split(app)["active"].int == 2)
+            try await app.click(identifier: "split.close:4")
+            try await Self.waitForLayout(app, "quad", panes: 3)
+            #expect(try await Self.split(app)["active"].int == 2)
 
             // ✕ of the active pane: the pane before it takes over
             try await app.click(identifier: "split.close:2")
@@ -429,6 +452,12 @@ struct SplitViewTests {
             try await app.key("ctrl+opt+cmd+right")
             try await app.menu(["View", "Split", "Equalize Panes"])
             try await app.waitUntil("equalized") { abs(($0.feature("split")["sizes"]["col"].double ?? 0) - 0.5) < 0.001 }
+
+            // VoiceOver moves a divider by setting the splitter's value: the tab keeps that, as it keeps a drag
+            #expect(try await app.command("split.e2e-accessibility-divider"))
+            try await app.waitUntil("the share follows the splitter") { abs(($0.feature("split")["sizes"]["col"].double ?? 0) - 0.6125) < 0.005 }
+            d = try await divider()
+            #expect(abs(d.x - 755.5) < 3, "…and the divider stays where VoiceOver put it: \(d)")
         }
     }
 
@@ -586,8 +615,7 @@ struct SplitViewTests {
             let after = try await Self.paneFrame(app, 2)
             #expect(after.width > before.width + 100, "pane 2 grew: \(before) → \(after)")
             #expect(try await Self.split(app)["sizes"]["col"].double == 0.5, "the share is the tab's and did not change")
-            try await app.menu(["View", "Show Sidebar"])
-            try await app.waitUntil("the sidebar is back") { $0.focusedWindow?.sidebarCollapsed == false }
+            try await Self.showSidebar(app)
             try await app.waitUntil("the divider is back") { abs(($0.feature("split")["dividers"].array.first?["x"].double ?? 0) - 655.5) < 4 }
         }
     }
@@ -842,6 +870,52 @@ struct SplitViewTests {
         }
     }
 
+    @Test("the Drop Stack (DS1) in a split window: it collects the active pane's selection, and what Move all to… brings is listed and selected in the pane that shows the folder; ⌘Z takes it back to the other pane")
+    func dropStackInASplitWindow() async throws {
+        let world = try DS1_DropStackTests.World()
+        defer { world.delete() }
+        try await world.run { app in
+            try await app.key("ctrl+cmd+2")
+            try await Self.waitForLayout(app, "right", panes: 2)
+            try await Self.click(app, world.path("A"), inPane: 1, count: 2)
+            try await Self.click(app, world.path("Dest"), inPane: 2, count: 2)
+            try await app.waitUntil("pane 1 in A, pane 2 in Dest") { ($0.focusedWindow?.activeTab?.panes.map(\.path)) == [world.path("A"), world.path("Dest")] }
+
+            // pane 1 selects two files and is the active pane: File ▸ Add to Drop Stack takes ITS selection
+            try await Self.click(app, world.path("A/one.txt"), inPane: 1)
+            try await Self.click(app, world.path("A/two.txt"), inPane: 1, modifiers: [.cmd])
+            try await app.waitUntil("two selected in pane 1") { $0.feature("split")["active"].int == 1 && $0.pane.selectionCount == 2 }
+            #expect(try await app.command("dropstack.add"))
+            try await DS1_DropStackTests.waitForStack(app, [world.path("A/one.txt"), world.path("A/two.txt")])
+            // the other pane, with nothing selected: there is nothing to add from it
+            try await app.key("cmd+opt+2")
+            try await Self.waitForActive(app, 2)
+            #expect(try await app.menu(["File", "Add to Drop Stack"], perform: false).enabled == false, "pane 2 has no selection")
+
+            // Move all to… the folder pane 2 shows: the files leave pane 1's list, arrive in pane 2's and are selected there
+            try world.answerPicker(with: world.path("Dest"))
+            try await DS1_DropStackTests.pressButton(app, "dropstack.move-all")
+            try await DS1_DropStackTests.waitForStack(app, [])
+            #expect(world.exists("Dest/one.txt") && world.exists("Dest/two.txt") && !world.exists("A/one.txt") && !world.exists("A/two.txt"))
+            try await app.waitUntil("pane 2 lists and selects what arrived; pane 1 no longer lists it") {
+                let panes = $0.focusedWindow?.activeTab?.panes ?? []
+                return panes.count == 2 && panes[1].selectedNames.sorted() == ["one.txt", "two.txt"]
+                    && !panes[0].visibleNames.contains("one.txt") && !panes[0].visibleNames.contains("two.txt")
+            }
+            #expect(try await Self.activeNumber(app) == 2, "the move does not change the pane the user is in")
+            #expect(try await app.state().feature("split")["paneCount"].int == 2)
+
+            // ⌘Z: back in A — listed and selected in pane 1, which shows that folder
+            try await Self.click(app, world.path("Dest/one.txt"), inPane: 2)
+            try await app.key("cmd+z")
+            try await app.waitUntil("⌘Z: the files are back in A, selected in pane 1") {
+                world.exists("A/one.txt") && world.exists("A/two.txt")
+                    && ($0.focusedWindow?.activeTab?.panes.first?.selectedNames.sorted()) == ["one.txt", "two.txt"]
+            }
+            #expect(!world.exists("Dest/one.txt") && !world.exists("Dest/two.txt"))
+        }
+    }
+
     @Test("⌘F searches the active pane only; the other pane keeps its list; Esc brings the folder back")
     func searchActsOnTheActivePane() async throws {
         let fx = try Fixture.make([
@@ -979,6 +1053,10 @@ struct SplitViewTests {
                 try await Self.click(app, fx.path("Documents"), inPane: 2, count: 2)
                 try await app.waitUntil("pane 2 is in Documents") { ($0.focusedWindow?.activeTab?.panes[1].path) == fx.path("Documents") }
                 try await Self.click(app, fx.path("Documents/Invoice.pdf"), inPane: 2)
+                // a click this soon after the double-click that opened the folder is selected half a second late (the table's own
+                // click recognizers; on main as well): the picture waits for it
+                try await app.waitUntil("Invoice.pdf is selected in pane 2") { ($0.focusedWindow?.activeTab?.panes[1].selectedNames) == ["Invoice.pdf"] }
+                try await app.waitUntil("the preview shows it") { $0.feature("preview")["title"].string == "Invoice.pdf" }
                 try await Self.shot(app, "SP1-split-right-\(suffix)")
 
                 try await app.key("ctrl+cmd+4")
@@ -995,6 +1073,8 @@ struct SplitViewTests {
                     return p?.viewMode == "icon" && p?.path == fx.path
                 }
                 try await Self.click(app, fx.path("Pictures"), inPane: 4)
+                try await app.waitUntil("Pictures is selected in pane 4") { ($0.focusedWindow?.activeTab?.panes[3].selectedNames) == ["Pictures"] }
+                try await app.waitUntil("the preview shows it") { $0.feature("preview")["title"].string == "Pictures" }
                 try await Self.shot(app, "SP1-split-four-\(suffix)")
             }
         }

@@ -141,6 +141,11 @@ final class SplitViewFeature: Feature {
                     guard let next = tab.shape.next(after: tab.activePaneID) else { return }
                     ctx.window.window?.contentViewController?.paneController(next)?.focusContent()
                 })
+            // …and moves the column divider 100 pt the way VoiceOver does, through the splitter's accessibility value
+            app.commands.add(
+                Command(id: "split.e2e-accessibility-divider", order: 913, title: "E2E Accessibility Divider") { ctx in
+                    ctx.window.splitGrid?.e2eMoveDividerByAccessibility(by: 100)
+                })
         }
         PaneActivation.install()
     }

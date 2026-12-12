@@ -38,8 +38,10 @@ enum SplitActions {
     }
 
     /// Show the tab as one / two / four panes. The window grows when it is too small for them; the keyboard stays with the active pane.
+    /// The layout the tab already has changes nothing — unless it is a grid that lost a pane: Four Panes brings the fourth back.
     static func setLayout(_ layout: TabLayout, in window: WindowContext) {
-        guard window.model.activeTab.layout != layout else { return }
+        let tab = window.model.activeTab
+        guard tab.layout != layout || tab.panes.count != layout.paneCount else { return }
         finishEditing(in: window)
         window.model.setLayout(layout)  // the grid follows: it makes room for more panes and gives the keyboard back (`SplitGridView.apply`)
     }
