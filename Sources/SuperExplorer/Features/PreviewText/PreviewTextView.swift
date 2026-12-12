@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 import SuperExplorerCore
 
 /// The text of the preview: a selectable, read-only `NSTextView` on a TextKit 1 stack (the line-number ruler and Markdown's tables
@@ -43,16 +44,102 @@ final class PreviewTextView: NSTextView {
         return view
     }
 
-    /// ⌘F finds in the text while the text has the keyboard (the text view's own find bar). The menu's ⌘F is "find files in this
-    /// folder"; AppKit offers a key to the views before the menu bar, so the one that has the keyboard answers first.
+    /// ⌘F finds in the text while the text (or its find bar) has the keyboard, and ⌘G goes to the next match. The menu's ⌘F is "find
+    /// files in this folder"; AppKit offers a key to the views before the menu bar, so the one that has the keyboard answers first.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
-        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "f", window?.firstResponder === self {
-            showFindBar()
-            return true
+        if flags == .command, holdsKeyboard {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "f":
+                showFindBar()
+                return true
+            case "g" where isFindBarShown:
+                let item = NSMenuItem()
+                item.tag = NSTextFinder.Action.nextMatch.rawValue
+                performTextFinderAction(item)
+                return true
+            default: break
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
+
+    /// The text itself, or the find bar's field (which edits through a field editor inside the scroll view).
+    private var holdsKeyboard: Bool {
+        guard let responder = window?.firstResponder as? NSView else { return false }
+        return responder === self || (enclosingScrollView.map { responder.isDescendant(of: $0) } ?? false)
+    }
+
+    // MARK: a link is only ever opened through the question
+
+    /// The lines of the text view's own context menu that a preview keeps. Everything else is cut: "Open With" hands a link to an
+    /// app without asking, Quick Look of a link loads the page inside this app, and Cut / Paste / Font / Spelling / Substitutions
+    /// mean nothing in a read-only text. "Open Link" stays — it goes through `clicked(onLink:)`, so it asks like a click.
+    private static let keptMenuActions: Set<String> = [
+        "_openLinkFromMenu:", "copyLink:", "copy:", "_searchWithGoogleFromMenu:", "_rvMenuItemAction", "_performStandardShareMenuItem:",
+        "showWritingTools:",
+    ]
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        if let menu { trim(menu) }
+        return menu
+    }
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        trim(menu)
+    }
+
+    private func trim(_ menu: NSMenu) {
+        let speak = NSSelectorFromString("startSpeaking:")
+        for item in menu.items where !item.isSeparatorItem {
+            if let submenu = item.submenu {
+                if !submenu.items.contains(where: { $0.action == speak }) { menu.removeItem(item) }
+            } else if !(item.action.map { Self.keptMenuActions.contains(NSStringFromSelector($0)) } ?? false) {
+                menu.removeItem(item)
+            }
+        }
+        // no separator at an end, none twice in a row
+        for item in menu.items.reversed() where item.isSeparatorItem {
+            let index = menu.index(of: item)
+            if index == 0 || index == menu.numberOfItems - 1 || menu.item(at: index + 1)?.isSeparatorItem == true { menu.removeItem(item) }
+        }
+    }
+
+    // MARK: no preview of a link's page ("no remote content")
+
+    private func isLink(at point: NSPoint) -> Bool {
+        guard let storage = textStorage, let layoutManager, let textContainer else { return false }
+        let inContainer = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: inContainer, in: textContainer)
+        guard glyph < layoutManager.numberOfGlyphs,
+            layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(inContainer)
+        else { return false }
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        return index < storage.length && storage.attribute(.link, at: index, effectiveRange: nil) != nil
+    }
+
+    /// A force click looks a word up; on a link it would load the page in a popover.
+    override func quickLook(with event: NSEvent) {
+        guard !isLink(at: convert(event.locationInWindow, from: nil)) else { return }
+        super.quickLook(with: event)
+    }
+
+    /// The same for the force click's own gesture recognizer (an undeclared delegate method of the system's; see `PreviewPDFView`).
+    @objc(immediateActionRecognizerWillPrepare:) func immediateActionWillPrepare(_ recognizer: NSGestureRecognizer) {
+        guard !isLink(at: recognizer.location(in: self)) else { return }
+        let selector = NSSelectorFromString("immediateActionRecognizerWillPrepare:")
+        guard let method = class_getInstanceMethod(NSTextView.self, selector) else { return }
+        typealias Prepare = @convention(c) (AnyObject, Selector, NSGestureRecognizer) -> Void
+        unsafeBitCast(method_getImplementation(method), to: Prepare.self)(self, selector, recognizer)
+    }
+
+    /// The text view would offer the system's Quick Look panel the pages its links point at; the panel is the window's (Q1): it
+    /// shows the selected file, also while the text has the keyboard.
+    override func quickLookPreviewableItems(inRanges ranges: [NSValue]) -> [any QLPreviewItem] { [] }
+
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { false }
 
     func showFindBar() {
         let item = NSMenuItem()

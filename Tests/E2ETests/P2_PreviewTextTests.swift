@@ -425,6 +425,15 @@ struct P2_PreviewTextTests {
             try await app.click(label: "Open in Browser", role: "AXButton")
             try await app.waitForNoSheet()
             try await app.waitUntil("opened") { Self.text($0)["openedLinks"].strings == ["https://example.com/docs"] }
+
+            // the right-click menu of a link offers nothing that would open it without the question ("Open With", Quick Look of the
+            // page) and nothing that edits. (Its "Open Link" is sent to the key window's text view, which asks like a click; an e2e
+            // app has no key window, so choosing it here would do nothing.)
+            let lines = try #require(try await app.contextMenu(x: x + w / 2, y: y + h / 2), "the link has a menu")
+            #expect(lines.contains("Open Link") && lines.contains("Copy Link"), "\(lines)")
+            for gone in ["Open With", "Quick Look", "Cut", "Paste", "Font", "Spelling", "Substitutions"] {
+                #expect(!lines.contains { $0.hasPrefix(gone) }, "\(gone) is in the menu: \(lines)")
+            }
         }
     }
 
@@ -604,7 +613,7 @@ struct P2_PreviewTextTests {
 
             // the file shrinks to one line under the open find bar: the preview follows and the bar still works
             try fx.write("a.log", "short needle\n")
-            try await app.waitUntil("the new text is shown") { Self.text($0)["string"].string == "short needle" }
+            try await app.waitUntil(timeout: 60, "the new text is shown") { Self.text($0)["string"].string == "short needle" }
             try await app.type("s")
             _ = try await app.waitForElement("typing goes on") { $0.role == "AXTextField" && $0.value == "needles" }
             t = Self.text(try await app.state())
@@ -660,6 +669,77 @@ struct P2_PreviewTextTests {
         }
     }
 
+    // MARK: the keyboard, the menus and split view
+
+    /// A click near the top of the text: it takes the keyboard. (The element's frame is the whole text, taller than the pane.)
+    static func focusText(_ app: SuperExplorerApp) async throws {
+        let whole = try #require(try await app.element(identifier: "preview.text.view")).frame
+        try await app.click(x: whole.minX + 60, y: whole.minY + 16)
+        try await app.waitUntil("the text has the keyboard") { text($0)["firstResponder"].bool == true }
+    }
+
+    static func selected(_ state: AppState, pane: Int = 0) -> [String] {
+        let panes = state.focusedWindow?.activeTab?.panes ?? []
+        guard panes.indices.contains(pane) else { return [] }
+        return panes[pane].selection.map { URL(fileURLWithPath: $0).lastPathComponent }
+    }
+
+    @Test("a file that stops being text while it is being read gives the keyboard back to the list; Find in Preview is in the Edit menu")
+    func keyboardAndMenus() async throws {
+        let fx = try Fixture.make(["a.md": .file("# one\n"), "b.txt": "two"])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.show(app, fx, "a.md")
+            let find = try await app.menu(["Edit", "Find in Preview"], perform: false)
+            #expect(find.found && find.enabled)
+            let source = try await app.menu(["View", "Show Markdown Source"], perform: false)
+            #expect(source.found && source.enabled)
+
+            try await Self.focusText(app)
+            try fx.write("a.md", "")
+            try await app.waitUntil(timeout: 60, "the message") { Self.text($0)["state"].string == "empty" }  // FSEvents lags on a busy Mac
+            #expect(try await app.menu(["Edit", "Find in Preview"], perform: false).enabled == false)
+            #expect(try await app.menu(["View", "Show Markdown Source"], perform: false).enabled == false)
+            try await app.key("down")
+            try await app.waitUntil("↓ moves the list's selection") { Self.selected($0) == ["b.txt"] }
+        }
+    }
+
+    @Test("split view: the pane previews the active pane's file; reading it leaves that pane active; ⌥⌘← and ⇧⌘P give the keyboard back to a list")
+    func splitView() async throws {
+        let fx = try Fixture.make(["a.txt": "alpha", "b.txt": "beta", "c.txt": "gamma"])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.key("ctrl+cmd+2")
+            try await SplitViewTests.waitForLayout(app, "right", panes: 2)
+            func shows(_ string: String) async throws {
+                try await app.waitUntil("the pane shows \(string)") {
+                    Self.text($0)["string"].string == string && $0.feature("preview-text")["liveRenderers"].int == 1
+                }
+            }
+            try await SplitViewTests.click(app, fx.path("a.txt"), inPane: 1)
+            try await shows("alpha")
+            try await SplitViewTests.click(app, fx.path("b.txt"), inPane: 2)
+            try await shows("beta")
+
+            // a click into the preview belongs to no pane: the active one stays the active one
+            try await Self.focusText(app)
+            #expect(try await SplitViewTests.activeNumber(app) == 2)
+
+            try await app.key("cmd+opt+left")
+            try await SplitViewTests.waitForActive(app, 1)
+            try await shows("alpha")
+            #expect(Self.text(try await app.state())["firstResponder"].bool == false, "the keyboard left the text with its file")
+
+            // hiding the pane while the text has the keyboard: the active pane's list gets it, not nobody
+            try await Self.focusText(app)
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("the pane is hidden") { Self.preview($0)["shown"].bool == false }
+            try await app.key("down")
+            try await app.waitUntil("↓ moves the selection of pane 1") { Self.selected($0, pane: 0) == ["b.txt"] }
+        }
+    }
+
     // MARK: following the file
 
     @Test("the text follows the file: an edit on disk updates the preview; a folder or a picture is not the text renderer's")
@@ -670,10 +750,10 @@ struct P2_PreviewTextTests {
             var t = try await Self.show(app, fx, "a.txt")
             #expect(t["string"].string == "one")
             try fx.write("a.txt", "one\ntwo\nthree\n")
-            try await app.waitUntil("the new text is shown") { Self.text($0)["string"].string == "one\ntwo\nthree" }
+            try await app.waitUntil(timeout: 60, "the new text is shown") { Self.text($0)["string"].string == "one\ntwo\nthree" }
             t = Self.text(try await app.state())
             #expect(t["lines"].int == 3)
-            try await app.waitUntil("the Lines row follows") { Self.rows($0)["Lines"] == "3" }
+            try await app.waitUntil(timeout: 60, "the Lines row follows") { Self.rows($0)["Lines"] == "3" }
 
             try await app.click(identifier: Self.entry(fx, "Folder"))
             try await app.waitUntil("a folder card") { Self.preview($0)["title"].string == "Folder" && Self.preview($0)["renderer"].string == nil }

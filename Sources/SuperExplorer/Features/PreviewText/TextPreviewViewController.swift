@@ -220,6 +220,10 @@ final class TextPreviewViewController: NSViewController, PreviewRendering, NSTex
 
     private func showMessage(_ phase: Phase, symbol: String, text: String) {
         self.phase = phase
+        // what is about to be hidden may have the keyboard (a file that became empty or binary while it was being read)
+        if let context = (view.window?.windowController as? BrowserWindowController)?.context {
+            PreviewPanes.pane(for: context)?.giveUpKeyboard(of: box)
+        }
         messageIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         messageLabel.stringValue = text
         message.setAccessibilityLabel(text)

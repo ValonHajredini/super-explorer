@@ -2148,6 +2148,14 @@ says source code / plain text, else the info card stays. A folder, a package and
 - **Links are shown, never followed.** Only `http`, `https` and `mailto` (with a host, no control characters, ≤ 2,000 chars: `MarkdownLinks.offered`) are links; `javascript:`,
   `file:`, relative paths and anything else are plain text with a tooltip. A click asks through `PlainAlert` ("Open in Browser / Copy Link / Cancel", the address as the
   detail): `LinkConfirmation`. Under e2e **nothing is launched** (state `lastLink {url, outcome}`, `openedLinks`), and Copy Link writes to `ClipboardState.shared.pasteboard`.
+- **The text view's own context menu is cut down** (`PreviewTextView.menu(for:)` / `willOpenMenu`): "Open With" on a link hands it to an app without asking and Quick
+  Look of a link loads its page, so only Open Link (it goes through `clicked(onLink:)`: the question), Copy Link, Copy, Look Up, Translate, Search With Google, Share,
+  Writing Tools and Speech stay. A force click on a link prepares no preview, and `acceptsPreviewPanelControl` is false so the system's Quick Look panel stays the
+  window's (it shows the selected file) while the text has the keyboard — a force click and that panel case are hand checks.
+- **Reading is not editing**: `CommandContext.isEditingText` is true only for an EDITABLE text (rename, path bar, search, a find field), so with the keyboard in
+  the preview's text ⌘⌫, ⌥⌘← (focus the pane to the left) and the other file and pane commands still work, as they do from a PDF. Plain keys (arrows, Space,
+  Return) stay with the text (`KeyRouter` skips every `NSText`), and Edit ▸ Copy / Select All reach it through the responder chain.
+- **A renderer that hides what has the keyboard** (a file that became empty or binary while its text was being read) calls `PreviewPaneViewController.giveUpKeyboard(of:)`.
 - **Caps** (`TextDecoding`): read 1,000,000 bytes (macOS's "1 MB"; the half last line is dropped, a partial UTF-8 character trimmed), show 20,000 lines, cut a line at
   4,000 characters with "…", colour the first 200,000 UTF-16 units (`SyntaxHighlighter.limit`), render Markdown from the first 300,000 characters (cut at a line). The note under
   the text says which cap applied ("Showing the first 1 MB" beats "Showing the first 20,000 lines"; the Lines row is "18 421+" only when the READ was cut, exact otherwise).
@@ -2166,11 +2174,12 @@ says source code / plain text, else the info card stays. A folder, a package and
   font is `monospacedSystemFont` 12 pt.
 - **Line numbers** are an `NSRulerView` (`LineNumberRulerView`) that draws only the visible lines from Core's `TextDecoding.lineStartOffsets`; a wrapped line is numbered once. Code and
   Markdown Source have it, plain text and rendered Markdown do not. Text wraps (character wrap) — the pane is 240–640 pt wide.
-- **Rendered / Source** is an `NSSegmentedControl` under the text for `.md` files only (also View ▸ Show Markdown Source / Show Rendered Markdown, command `preview.text.toggle-markdown`).
+- **Rendered / Source** is an `NSSegmentedControl` under the text for `.md` files only (also View ▸ Show Markdown Source / Show Rendered Markdown, command `preview.text.toggle-markdown`, `.view(39, …)`).
   The choice is remembered for every Markdown file in settings namespace `previewtext` = `{markdownMode: rendered|source}` (`PreviewTextSettings`).
-- **⌘F** finds in the pane: `PreviewTextView.performKeyEquivalent` takes ⌘F while the text view has the keyboard and shows the text view's own find bar; otherwise ⌘F is S1's "Find"
-  (search this folder). AppKit offers a key equivalent to the window's views before the menu bar, which is why this works — but the driver's `key` goes menu-first, so **the key ⌘F in the
-  pane is a hand check**. What the key does is the command `preview.text.find` (no menu line, no key of its own: Edit ▸ Find is S1's): e2e runs it, types into the bar, lets the file
+- **⌘F** finds in the pane: `PreviewTextView.performKeyEquivalent` takes ⌘F (and ⌘G = next match while the find bar is up) while the text view or its find bar has
+  the keyboard; otherwise ⌘F is S1's "Find" (search this folder). AppKit offers a key equivalent to the window's views before the menu bar, which is why this works —
+  but the driver's `key` goes menu-first, so **the key ⌘F in the
+  pane is a hand check**. What the key does is the command `preview.text.find` (Edit ▸ Find in Preview, `.edit(62, order: 4)`, no key of its own: ⌘F is S1's, ⌥⌘F is Find in PDF's): e2e runs it, types into the bar, lets the file
   shrink under it and switches Rendered / Source with it up (`findAndSwitch`). ⌘A / ⌘C are tested through Edit ▸ Select All / Copy; ⌘C under e2e copies to the private pasteboard (`copy(_:)` override).
 - **Test state** (`rendererState`): `state` (`loading/ready/binary/empty/unreadable`), `kind`, `language`, `label`, `mode` (`code/plain/rendered/source`), `encoding`, `lines`, `shownLines`, `truncated`,
   `byteLimited`, `lineLimited`, `linesCut`, `note`, `length`, `string` (first 6,000 characters), `selectedLength`, `gutter {visible, digits, lines, width}`, `tokens` (runs per kind), `colors {text, tokens: kind → #RRGGBB,

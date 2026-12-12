@@ -42,8 +42,9 @@ final class PreviewTextFeature: Feature {
             let controller = pane.state.renderer as? TextPreviewViewController
             return controller?.isMarkdown == true ? controller : nil
         }
-        // Find in the text of the preview: what ⌘F does while the text has the keyboard (`PreviewTextView.performKeyEquivalent`).
-        // It has no menu line and no key of its own: Edit ▸ Find and ⌘F belong to "find files in this folder".
+        // Edit ▸ Find in Preview: what ⌘F does while the text has the keyboard (`PreviewTextView.performKeyEquivalent`). The menu
+        // line has no key of its own: ⌘F belongs to "find files in this folder" and ⌥⌘F to Find in PDF (a second line with the same
+        // key would never get it — the first, dimmed one swallows it).
         func text(_ ctx: CommandContext) -> TextPreviewViewController? {
             guard let pane = PreviewPanes.pane(for: ctx.window), pane.isShowing else { return nil }
             let controller = pane.state.renderer as? TextPreviewViewController
@@ -51,12 +52,13 @@ final class PreviewTextFeature: Feature {
         }
         app.commands.add(
             Command(
-                id: "preview.text.find", order: 51, title: String(localized: "Find in Preview"),
+                id: "preview.text.find", order: 66, title: String(localized: "Find in Preview"), menu: .edit(62, order: 4),
+                symbol: "text.magnifyingglass",
                 when: { text($0) != nil }, run: { text($0)?.showFind() }))
         app.commands.add(
             Command(
-                id: "preview.text.toggle-markdown", order: 50, title: String(localized: "Show Markdown Source"), menu: .view(30, order: 10),
-                when: { markdown($0) != nil },
+                id: "preview.text.toggle-markdown", order: 50, title: String(localized: "Show Markdown Source"), menu: .view(39, order: 1),
+                when: { markdown($0)?.phase == .ready },
                 menuTitle: { ctx in
                     markdown(ctx)?.mode == .source ? String(localized: "Show Rendered Markdown") : String(localized: "Show Markdown Source")
                 },

@@ -230,6 +230,11 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         (view.window?.firstResponder as? NSView)?.isDescendant(of: view) ?? false
     }
 
+    /// A renderer is about to hide `view`: if the keyboard is in it, the active pane gets it.
+    func giveUpKeyboard(of view: NSView) {
+        if holdsKeyboard(view) { handBackKeyboard() }
+    }
+
     /// What had the keyboard here (a PDF being read, its find field) is going away — the pane is hidden, another file is shown:
     /// the active pane's view gets it, or the arrows would move nothing until a click.
     private func handBackKeyboard() {
