@@ -491,7 +491,7 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
 ///
 /// S2: the name cell may carry a second, smaller line under the name — the snippet of text a contents search found, with the match
 /// marked the same way (Mail's and Notes' two-line rows).
-final class MarkedTextCellView: NSTableCellView {
+final class MarkedTextCellView: NSTableCellView, FileNameCell {
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let snippetLabel = NSTextField(labelWithString: "")

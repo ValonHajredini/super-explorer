@@ -314,11 +314,12 @@ struct V2_ColumnViewTests {
             #expect(s.pane.path == fx.path && s.columns.folders == [fx.path] && s.columns.preview == nil)
             #expect(try await app.elements().text(identifier: "status.selection") == "2 selected")
 
-            // dragging a row starts a real file drag: the files themselves are on the drag pasteboard
+            // dragging a row by its name starts a real file drag: the files themselves are on the drag pasteboard (MS1: from the
+            // empty rest of a row a drag selects rows and carries nothing)
             try await app.click(identifier: Self.entry(p("notes.md")))
             try await app.waitUntil("notes.md selected") { $0.pane.selectedNames == ["notes.md"] }
             let row = try #require(try await app.element(identifier: Self.entry(p("notes.md"))))
-            try await app.drag(fromX: row.frame.midX, fromY: row.frame.midY, toX: row.frame.midX + 30, toY: row.frame.midY + 120)
+            try await app.drag(fromX: row.frame.minX + 40, fromY: row.frame.midY, toX: row.frame.midX + 30, toY: row.frame.midY + 120)
             try await app.waitUntil("the drag put the file on the pasteboard") { $0.columns.dragged == [p("notes.md")] }
         }
     }

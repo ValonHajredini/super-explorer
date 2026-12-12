@@ -10,6 +10,16 @@ final class ColumnBrowser: NSBrowser {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// Where the last left press landed, in window coordinates (MS1): a drag from a row's blank rest must not carry the file,
+    /// and the browser asks that with the DRAGGED event, by which time the pointer has moved. Noted while the window looks for
+    /// the view under the press — the columns' own tables take the press itself, and they are not ours to subclass.
+    private(set) var pressLocation: NSPoint?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let event = NSApp.currentEvent, event.type == .leftMouseDown, event.window === window { pressLocation = event.locationInWindow }
+        return super.hitTest(point)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         var row = -1
         var column = -1
@@ -40,6 +50,10 @@ final class ColumnBrowser: NSBrowser {
 /// row has and flips it on the selection highlight.
 enum ColumnRowText {
     static let iconSize: CGFloat = 16
+    /// Where the row's icon starts and where its text's measure starts, from the row frame's left edge (`frame(ofRow:)` of an
+    /// inset-style column: the highlight is 10 pt in, the icon 20 pt), measured on macOS 27 (MS1).
+    static let iconStart: CGFloat = 16
+    static let textInset: CGFloat = 20
 
     static func make(name: String, icon: NSImage) -> NSAttributedString {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)

@@ -60,8 +60,8 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
 
     override func loadView() {
         flow.scrollDirection = .vertical
-        flow.minimumInteritemSpacing = 4
-        flow.minimumLineSpacing = 6
+        flow.minimumInteritemSpacing = IconGridMetrics.itemSpacing
+        flow.minimumLineSpacing = IconGridMetrics.lineSpacing
         flow.sectionInset = NSEdgeInsets(top: 8, left: 12, bottom: 12, right: 12)
         flow.itemSize = metrics.cellSize(textHeight: IconItemView.textBlockHeight)
 
@@ -86,6 +86,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         collectionView.onRangeClick = { [weak self] hit in self?.selectRange(to: hit.item) }
         collectionView.onPressed = { [weak self] hit, flags in self?.pressed(hit, flags) }
         collectionView.onExtend = { [weak self] direction in self?.extendSelection(direction) }
+        collectionView.touchesFile = { [weak self] path, band in self?.band(band, touches: path.item) ?? true }  // MS1
         collectionView.dragDrop = GridDragDrop(collectionView: collectionView, context: context) { [weak self] in self?.entries ?? [] }  // D1
 
         scrollView.documentView = collectionView
@@ -343,6 +344,18 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         if !applyingModel { pushSelection() }
     }
 
+    // A rubber band's own answer is every cell it touches; only the files whose icon or name it touches are selected (or, with
+    // ⌘, toggled off) — the collection view asks here once, when the button comes up (MS1).
+    func collectionView(_ collectionView: NSCollectionView, shouldSelectItemsAt indexPaths: Set<IndexPath>) -> Set<IndexPath> {
+        guard self.collectionView.bandRect != nil else { return indexPaths }  // ⌘A over 100,000 items costs nothing here
+        return indexPaths.filter { self.collectionView.bandTouches($0) }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, shouldDeselectItemsAt indexPaths: Set<IndexPath>) -> Set<IndexPath> {
+        guard self.collectionView.bandRect != nil else { return indexPaths }  // ⌘A over 100,000 items costs nothing here
+        return indexPaths.filter { self.collectionView.bandTouches($0) }
+    }
+
     private func pushSelection() {
         let urls = collectionView.selectionIndexPaths.sorted().compactMap { $0.item < entries.count ? entries[$0.item].url : nil }
         lastPushedSelection = urls
@@ -352,6 +365,14 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         }
         context.model.setSelection(context.paneID, urls)
         context.model.activatePane(context.paneID)
+    }
+
+    /// Does a rubber band touch the icon or the name of the tile at `index`? Asked of the layout, not of a tile: a tile the
+    /// band has scrolled away from has no view (MS1).
+    private func band(_ band: NSRect, touches index: Int) -> Bool {
+        guard index < entries.count, let frame = flow.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return true }
+        return metrics.band(
+            band, touchesCell: frame, textWidth: IconItemView.singleLineWidth(entries[index].name), lineHeight: IconItemView.nameLineHeight)
     }
 
     /// A press handled by the collection view: a ⌘-click that added an item makes it the anchor of the next ⇧ range.

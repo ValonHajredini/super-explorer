@@ -85,6 +85,7 @@ final class E2EDriver {
         case "elements": return try elementsJSON(window: try window(p), verbose: (p["verbose"] as? Bool) ?? false)
         case "click": return try await click(p)
         case "drag": return try await drag(p)
+        case "swipe": return try await swipe(p)
         case "key": return try await key(p)
         case "type": return try await type(p)
         case "menu": return try menu(p)

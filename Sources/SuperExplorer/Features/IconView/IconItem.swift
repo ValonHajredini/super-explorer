@@ -123,8 +123,12 @@ final class IconItemView: NSView {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
         if nameLabel.currentEditor() != nil, nameLabel.frame.contains(local) { return super.hitTest(point) }
-        return self
+        // the margins and the room around a short name are background (MS1): the collection view then starts its rubber band
+        return isOnFile(local) ? self : nil
     }
+
+    /// Is `local` (this view's coordinates) on the icon or the name — the parts of a tile that ARE the file (Finder)?
+    func isOnFile(_ local: NSPoint) -> Bool { iconRect.contains(local) || pill.frame.contains(local) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override init(frame: NSRect) {
@@ -210,11 +214,7 @@ final class IconItemView: NSView {
     // MARK: layout
 
     /// Where the icon is drawn (the thumbnail's box), in this view's coordinates.
-    var iconRect: NSRect {
-        NSRect(
-            x: ((bounds.width - metrics.iconSize) / 2).rounded(), y: IconGridMetrics.verticalPadding, width: metrics.iconSize,
-            height: metrics.iconSize)
-    }
+    var iconRect: NSRect { metrics.iconRect(inCell: bounds) }
 
     override func layout() {
         super.layout()
@@ -414,7 +414,13 @@ final class IconItem: NSCollectionViewItem {
             tile.applyDropTarget()
             return
         }
-        let selected = (isSelected && highlightState != .forDeselection) || highlightState == .forSelection
+        var selected = (isSelected && highlightState != .forDeselection) || highlightState == .forSelection
+        // a rubber band highlights every cell it touches; only the files whose icon or name it touches are taken (MS1)
+        if highlightState != .none, let grid = collectionView as? IconCollectionView, grid.bandRect != nil, let path = grid.indexPath(for: self),
+            !grid.bandTouches(path)
+        {
+            selected = isSelected
+        }
         tile.applySelection(selected: selected, emphasized: isEmphasized)
     }
 

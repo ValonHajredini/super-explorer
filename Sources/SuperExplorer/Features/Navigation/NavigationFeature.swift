@@ -38,7 +38,7 @@ final class NavigationFeature: Feature {
                 make: { NavigationToolbar.makeGroup(context: $0) }, refresh: nil))
 
         app.paneGestures.add(PaneSwipe.contribution)
-        MouseButtonNavigation.install()
+        MouseNavigation.install()
         HistoryRightClick.install()
 
         // what the e2e asserts on: the history menus' lines and the proxy icon
@@ -63,6 +63,7 @@ final class NavigationFeature: Feature {
                     "wantsHorizontalScroll": gesture?.wantsScrollEvents(.horizontal) ?? false,
                     "wantsVerticalScroll": gesture?.wantsScrollEvents(.vertical) ?? false,
                 ]
+                state["mouse"] = MouseNavigation.testState  // MS1: which buttons, and every extra-button event / swipe that arrived
                 return state
             })
     }

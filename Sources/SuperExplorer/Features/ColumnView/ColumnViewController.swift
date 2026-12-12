@@ -408,7 +408,18 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         (browser.item(atRow: row, inColumn: column) as? ColumnNode)?.name
     }
 
-    func browser(_ browser: NSBrowser, canDragRowsWith rowIndexes: IndexSet, inColumn column: Int, with event: NSEvent) -> Bool { true }
+    /// A row drags its file only from its icon or name, as everywhere (MS1). From the empty rest of the row the column's own
+    /// table then selects the rows the pointer passes, and no file leaves by mistake.
+    func browser(_ browser: NSBrowser, canDragRowsWith rowIndexes: IndexSet, inColumn column: Int, with event: NSEvent) -> Bool {
+        let point = browser.convert(self.browser.pressLocation ?? event.locationInWindow, from: nil)
+        var row = -1
+        var found = -1
+        let onRow = browser.getRow(&row, column: &found, for: point)
+        guard onRow, found == column, row >= 0, let node = browser.item(atRow: row, inColumn: column) as? ColumnNode else { return true }
+        let frame = browser.frame(ofRow: row, inColumn: column)
+        let width = ColumnRowText.make(name: node.name, icon: NSImage()).size().width
+        return point.x >= frame.minX + ColumnRowText.iconStart && point.x <= frame.minX + ColumnRowText.textInset + width
+    }
 
     /// macOS 27's way to drag out of a browser: one pasteboard writer per row. The file itself, so a drag lands in Finder, Mail
     /// or a Terminal as a real file.

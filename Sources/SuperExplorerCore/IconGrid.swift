@@ -17,6 +17,10 @@ public struct IconGridMetrics: Sendable, Equatable {
     public static let minimumCellWidth: CGFloat = 88
     /// Cell width = icon + this on each side (Finder's "small" grid spacing).
     public static let sideMargin: CGFloat = 16
+    /// The least room between two cells side by side, and between two lines of cells (MS1): with the margins inside a cell it is
+    /// the room a selection rectangle can start in without touching a neighbour.
+    public static let itemSpacing: CGFloat = 12
+    public static let lineSpacing: CGFloat = 12
 
     public let iconSize: CGFloat
 
@@ -32,6 +36,33 @@ public struct IconGridMetrics: Sendable, Equatable {
 
     /// The width the name label wraps at.
     public var labelWidth: CGFloat { cellWidth - 8 }
+
+    // MARK: what is "the file" in a cell (MS1)
+
+    // Only the icon and the name are the file, as in Finder: a press there selects and drags it, a press anywhere else in the
+    // cell is a press on the background, which starts a selection rectangle. Cell coordinates are top-left (a flipped view).
+
+    /// The icon's (the thumbnail's) box, centred at the top of the cell.
+    public func iconRect(inCell cell: CGRect) -> CGRect {
+        CGRect(x: cell.minX + ((cell.width - iconSize) / 2).rounded(), y: cell.minY + Self.verticalPadding, width: iconSize, height: iconSize)
+    }
+
+    /// The pill under the icon that holds the name: as wide as the name (`textWidth` = its width on ONE line) with a little
+    /// room left and right, and two lines high when one line does not hold it.
+    public func nameRect(inCell cell: CGRect, textWidth: CGFloat, lineHeight: CGFloat) -> CGRect {
+        let oneLine = textWidth <= labelWidth - 8
+        let width = oneLine ? ceil(textWidth) : labelWidth
+        let height = (oneLine ? lineHeight : 2 * lineHeight) + 2
+        let top = iconRect(inCell: cell).maxY + Self.iconToTextGap - 1
+        return CGRect(x: cell.minX + ((cell.width - width) / 2).rounded() - 4, y: top, width: width + 8, height: height)
+    }
+
+    /// Does a selection rectangle touch the file in this cell (its icon or its name, not merely the cell's margins)?
+    public func band(_ band: CGRect, touchesCell cell: CGRect, textWidth: CGFloat, lineHeight: CGFloat) -> Bool {
+        // a rectangle dragged straight along a row has no height: it is still a line that crosses things
+        let line = CGRect(x: band.minX, y: band.minY, width: max(band.width, 1), height: max(band.height, 1))
+        return line.intersects(iconRect(inCell: cell)) || line.intersects(nameRect(inCell: cell, textWidth: textWidth, lineHeight: lineHeight))
+    }
 
     /// One cell: padding, the icon, a gap and the text block (`textHeight` = two name lines + the info line, which the view
     /// measures from its font), padding.

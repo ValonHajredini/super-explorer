@@ -12,6 +12,9 @@ enum PaneSwipe {
             id: "navigation.swipe",
             wantsScrollEvents: { $0 == .horizontal },
             scrollWheel: { context, event in track(event, in: context) },
+            // a swipe EVENT — the three-finger swipe, and what a mouse driver posts for its Back / Forward buttons. `MouseNavigation`
+            // takes those before any view sees them (wherever the pointer is: sidebar, toolbar, path bar); this is the same answer
+            // for one that reaches a pane through the responder chain after all
             swipe: { context, event in
                 guard let direction = SwipeNavigation.direction(swipeDeltaX: Double(event.deltaX)) else { return false }
                 return go(direction, in: context)
@@ -38,32 +41,16 @@ enum PaneSwipe {
         return true
     }
 
-    /// Go Back / Forward in the pane (the pane becomes the active one, like a click in it would make it).
+    /// Go Back / Forward in the pane. Another pane of a split tab becomes the active one, and takes the keyboard with it, like a
+    /// click in it would (SP1: the two never part).
     @MainActor
     @discardableResult
     static func go(_ direction: SwipeNavigation.Direction, in context: PaneContext) -> Bool {
-        let model = context.model
-        model.activatePane(context.paneID)
+        if context.model.activeTab.activePaneID != context.paneID {
+            SplitActions.finishEditing(in: context.window)  // a name being typed in the other pane is kept
+            SplitActions.activate(context.paneID, in: context.window)
+        }
         let ctx = context.window.commandContext(paneID: context.paneID)
         return CommandDispatcher.shared.run(commandID: direction == .back ? "go.back" : "go.forward", in: ctx)
-    }
-}
-
-/// The mouse's extra buttons: button 3 (thumb, "back") and 4 ("forward") act on the window they were pressed in.
-enum MouseButtonNavigation {
-    @MainActor private static var monitor: Any?
-
-    @MainActor
-    static func install() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseUp]) { event in
-            guard let direction = SwipeNavigation.direction(mouseButton: event.buttonNumber) else { return event }
-            // the window the button was pressed in; a press in another kind of window (Settings, a sheet, a panel) is not ours
-            let controller =
-                event.window.map { $0.windowController as? BrowserWindowController } ?? AppServices.shared.windows.focused
-            guard let context = controller?.context else { return event }
-            CommandDispatcher.shared.run(commandID: direction == .back ? "go.back" : "go.forward", in: context.commandContext())
-            return nil
-        }
     }
 }
