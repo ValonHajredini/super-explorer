@@ -922,7 +922,7 @@ struct P1_PreviewPaneTests {
             try await app.waitUntil("the tags are read") { Self.preview($0).rows["Tags"] != nil }
             let p = Self.preview(try await app.state())
             #expect(p.rows["Tags"] == "Red, Work")
-            #expect(p.rowLabels == ["Created", "Modified", "Where", "Tags"], "Tags comes last")
+            #expect(p.rowLabels.filter { $0 != "Lines" } == ["Created", "Modified", "Where", "Tags"], "Tags comes last (a text file also has the text renderer's Lines row, P2)")
             #expect(try await app.element(identifier: "preview.row:Tags")?.text == "Red, Work", "the tags are on screen (their dots are in the screenshot)")
         }
     }

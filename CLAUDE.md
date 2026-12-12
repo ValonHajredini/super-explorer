@@ -160,7 +160,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_THUMBNAIL_DELAY_MS` | **only with `SE_E2E=1`**: every Quick Look thumbnail request waits this long first, so a test can scroll away while requests are still queued and watch them leave the queue (V1) |
 | `SE_ICON_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the icon view's scripted benchmark scroll (`icon-view.bench-scroll`, default 4000) |
 | `SE_GALLERY_DELAY_MS` | **only with `SE_E2E=1`**: every big-preview request of the gallery view waits this long (cancellably) before it decodes, so a test can step on while requests are still queued and watch them be cancelled (V3) |
-| `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1) |
+| `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes — and every file its text renderer loads (P2) — waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1) |
 | `SE_PREVIEW_PROBE=1` | **only with `SE_E2E=1`**: registers a probe `previewRenderers` contribution for `*.seprobe` files — a plain `NSViewController` that asks for 2,000 points of width and counts itself (`features.preview-probe`: `made` / `loaded` / `live`), so a test can pin what every renderer relies on (`P1_PreviewPaneTests.aRendererIsAGuest`) |
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 | `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
@@ -294,7 +294,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). P1 added `preview.toggle` ⇧⌘P (View ▸ Show / Hide Preview, titled with `menuTitle`), `preview.zoom-in` ⌘+, `preview.zoom-out` ⌘−, `preview.zoom-fit` ⌘9 and `preview.zoom-actual` ⌘0 (they act on the preview pane's image). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy).
+(File ▸ Eject). P1 added `preview.toggle` ⇧⌘P (View ▸ Show / Hide Preview, titled with `menuTitle`), `preview.zoom-in` ⌘+, `preview.zoom-out` ⌘−, `preview.zoom-fit` ⌘9 and `preview.zoom-actual` ⌘0 (they act on the preview pane's image). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy). P2 added `preview.text.toggle-markdown` (View ▸ Show Markdown Source / Show Rendered Markdown) and `preview.text.find` (find in the previewed text; no menu line and no key).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -2121,6 +2121,73 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   command); T1 adds a `previewInfoRows` "Tags" row of a higher `priority` (the baseline reads `URLResourceValues.tagNames`, keyed by path + modification date — a tag
   change does not move the date, so T1's row must follow its own tag store; colours from `NSWorkspace.fileLabelColors`); FS1 adds a "Size" row of a higher `priority`
   (it replaces the folder's "Size  --"; an `@Observable` size store keeps it live) and the subtitle's size.
+
+### Text, code and Markdown in the preview (P2: `Features/PreviewText`, Core `TextKinds` / `TextDecoding` / `SyntaxHighlighter` / `SyntaxScanners` / `SyntaxLanguages` / `MarkdownDocument`)
+
+One renderer, `preview.text` (order 30), for every file the tables of `TextKinds` call text. **Scores** (`TextKinds.score`): code 15, Markdown 15, plain text 5, **HTML 8** —
+P4's web renderer must score above 8 to win for `.html`; until then HTML shows as coloured source. `.csv/.tsv/.svg/.rtf/.rtfd/.webarchive` are never claimed (the sheet,
+image and RTF renderers own them). A file with **no extension** (LICENSE, README) is "guessed" text; an extension the tables do not know is believed only when its UTType
+says source code / plain text, else the info card stays. A folder, a package and an alias score 0.
+
+- **Why native TextKit and not a `WKWebView` for Markdown.** The rendered view is an ordinary `NSTextView` (TextKit 1, built from an explicit
+  `NSTextStorage` / `NSLayoutManager` / `NSTextContainer` stack — `NSTextTable` / `NSTextBlock` and the ruler need the old stack): system fonts and colours that follow
+  light / dark / Increase Contrast with no CSS, selection and ⌘A / ⌘C / the find bar / Look Up / VoiceOver for free, no web process or JavaScript engine to lock down, no
+  network stack, instant (a 1 MB log is on screen in 0.2 s), and the test state can read exactly what is drawn. Never move it to a web view: "no scripts, no remote content" is
+  true here by construction. `MarkdownParser` (Core) turns `AttributedString(markdown:)` into a `MarkdownBlock` tree (nesting capped at 24); `MarkdownRenderer` styles it
+  (headings, lists with real tab stops, ☐ / ☑ task items — Foundation does not parse `- [ ]`, `takeTaskMarker` does — `NSTextTable` tables, a rounded `NSTextBlock` for
+  code with the block's own syntax colours, a bar for quotes). Images are **never loaded** (the alt text, "[Image: alt]"); raw HTML is shown as text; a text block needs
+  `setContentWidth(100, .percentageValueType)` or it collapses to one character per line.
+- **A text table is laid out whole, on the main thread** — TextKit measures every cell before it places the first row, and no lazy layout helps. Measured in the pane: 3,000
+  cells 0.1 s, a 19,000 × 3 table 7 s, 1,000 × 60 sixteen seconds, 50 × 200 six. So the rendered view draws a bounded number of cells as real tables
+  (`MarkdownTableBudget`, Core): at most 24 columns, 2,000 cells a table (header included), 10,000 a document. A longer table shows its first rows and the line "Showing the
+  first 665 of 19,000 rows. Source has them all."; a wider one, or one after the document's budget is spent, is its rows as text (cells joined by " | ") in the box code gets,
+  with a line that says why. Source always shows everything. A new block type that TextKit lays out as one unit needs a budget of its own — measure it at 20,000 lines.
+- **Every change of the text is a new `NSTextStorage`** (`layoutManager.replaceTextStorage`, selection reset first): `setAttributedString` over 20,000 list paragraphs took the
+  text system a second, and a selection kept across the swap pointed into text that was gone. After it the view scrolls to its top, which is `-contentView.contentInsets.top`
+  (the find bar insets the **clip view**, 32 pt — `scrollView.contentInsets` stays 0), or to where the user was when the same file changed on disk.
+- **Links are shown, never followed.** Only `http`, `https` and `mailto` (with a host, no control characters, ≤ 2,000 chars: `MarkdownLinks.offered`) are links; `javascript:`,
+  `file:`, relative paths and anything else are plain text with a tooltip. A click asks through `PlainAlert` ("Open in Browser / Copy Link / Cancel", the address as the
+  detail): `LinkConfirmation`. Under e2e **nothing is launched** (state `lastLink {url, outcome}`, `openedLinks`), and Copy Link writes to `ClipboardState.shared.pasteboard`.
+- **The text view's own context menu is cut down** (`PreviewTextView.menu(for:)` / `willOpenMenu`): "Open With" on a link hands it to an app without asking and Quick
+  Look of a link loads its page, so only Open Link (it goes through `clicked(onLink:)`: the question), Copy Link, Copy, Look Up, Translate, Search With Google, Share,
+  Writing Tools and Speech stay. A force click on a link prepares no preview, and `acceptsPreviewPanelControl` is false so the system's Quick Look panel stays the
+  window's (it shows the selected file) while the text has the keyboard — a force click and that panel case are hand checks.
+- **Reading is not editing**: `CommandContext.isEditingText` is true only for an EDITABLE text (rename, path bar, search, a find field), so with the keyboard in
+  the preview's text ⌘⌫, ⌥⌘← (focus the pane to the left) and the other file and pane commands still work, as they do from a PDF. Plain keys (arrows, Space,
+  Return) stay with the text (`KeyRouter` skips every `NSText`), and Edit ▸ Copy / Select All reach it through the responder chain.
+- **A renderer that hides what has the keyboard** (a file that became empty or binary while its text was being read) calls `PreviewPaneViewController.giveUpKeyboard(of:)`.
+- **Caps** (`TextDecoding`): read 1,000,000 bytes (macOS's "1 MB"; the half last line is dropped, a partial UTF-8 character trimmed), show 20,000 lines, cut a line at
+  4,000 characters with "…", colour the first 200,000 UTF-16 units (`SyntaxHighlighter.limit`), render Markdown from the first 300,000 characters (cut at a line). The note under
+  the text says which cap applied ("Showing the first 1 MB" beats "Showing the first 20,000 lines"; the Lines row is "18 421+" only when the READ was cut, exact otherwise).
+  The text shown has **no trailing line break**. Encodings: BOM (UTF-8 / UTF-16 / UTF-32) first, strict UTF-8, then CP1252, then Latin-1 (the "Encoding" row appears when it is not UTF-8).
+  A file with a NUL in its first 8 KB (or > 10 % control bytes) and no BOM is "Binary file"; empty is "This file is empty."; unreadable (permissions, vanished, a pipe) is
+  "This file can’t be read." — all three are a message inside the renderer, never a crash. Reading is `TextFileReader` (`open` + `read`, regular files only) in `@concurrent TextLoader.load`,
+  which follows P1's rule for every renderer: a `LIFOGate` of 2 (newest first; a renderer the selection passed is released, its task cancelled, and a cancelled waiter leaves the
+  queue without reading its megabyte), `Task.isCancelled` between the read, the decoding, the colours and the Markdown parse, and `nil` for a cancelled load.
+- **The tokenizer** (`SyntaxHighlighter.spans(in:language:limit:)`, Foundation only): one forward pass over UTF-16, no regex, **linear time**. A scanner may look ahead for a closer
+  only if a failed search is never repeated: Markdown's inline scanner remembers where the next `]` / `)` is and which run lengths of backticks, `*` and `_` have no closer left in
+  the line (a line of `[a](` or `*a ` was quadratic: 5 s for 200 KB — in the app the 4,000-character line cut hid it). `SyntaxHighlighterTests.pathologicalInputIsLinear` scans 25
+  hostile patterns in every language at 100,000 units and, where that is slow, at a quarter of that: four times the text may take four times as long — add a pattern there with every new
+  look-ahead. 28 languages share a generic engine configured by `LanguageSpec` (`SyntaxLanguages`) plus hand-written scanners for HTML/XML (with embedded
+  `<script>` / `<style>`), CSS, Markdown source (fences coloured by their language) and diffs. To add a language: a `SyntaxLanguage` case, its extension in `TextKinds`, its spec.
+  Colours are **system colours** (`SyntaxPalette`: keyword pink, type purple, string red, number blue, comment secondary, function indigo…) so light, dark and the accent just work; the
+  font is `monospacedSystemFont` 12 pt.
+- **Line numbers** are an `NSRulerView` (`LineNumberRulerView`) that draws only the visible lines from Core's `TextDecoding.lineStartOffsets`; a wrapped line is numbered once. Code and
+  Markdown Source have it, plain text and rendered Markdown do not. Text wraps (character wrap) — the pane is 240–640 pt wide.
+- **Rendered / Source** is an `NSSegmentedControl` under the text for `.md` files only (also View ▸ Show Markdown Source / Show Rendered Markdown, command `preview.text.toggle-markdown`, `.view(39, …)`).
+  The choice is remembered for every Markdown file in settings namespace `previewtext` = `{markdownMode: rendered|source}` (`PreviewTextSettings`).
+- **⌘F** finds in the pane: `PreviewTextView.performKeyEquivalent` takes ⌘F (and ⌘G = next match while the find bar is up) while the text view or its find bar has
+  the keyboard; otherwise ⌘F is S1's "Find" (search this folder). AppKit offers a key equivalent to the window's views before the menu bar, which is why this works —
+  but the driver's `key` goes menu-first, so **the key ⌘F in the
+  pane is a hand check**. What the key does is the command `preview.text.find` (Edit ▸ Find in Preview, `.edit(62, order: 4)`, no key of its own: ⌘F is S1's, ⌥⌘F is Find in PDF's): e2e runs it, types into the bar, lets the file
+  shrink under it and switches Rendered / Source with it up (`findAndSwitch`). ⌘A / ⌘C are tested through Edit ▸ Select All / Copy; ⌘C under e2e copies to the private pasteboard (`copy(_:)` override).
+- **Test state** (`rendererState`): `state` (`loading/ready/binary/empty/unreadable`), `kind`, `language`, `label`, `mode` (`code/plain/rendered/source`), `encoding`, `lines`, `shownLines`, `truncated`,
+  `byteLimited`, `lineLimited`, `linesCut`, `note`, `length`, `string` (first 6,000 characters), `selectedLength`, `gutter {visible, digits, lines, width}`, `tokens` (runs per kind), `colors {text, tokens: kind → #RRGGBB,
+  runs[]}` (resolved under the window's appearance), `markdown {headings, tables, tablesCut, tableRowsHidden, tablesAsText, codeBlocks, tasksOpen, tasksDone, quotes, lists, rules, links, inertLinks, images, renderCut}`, `linkFrames` (window
+  coordinates, y down: click one with `app.click(x:y:)`), `lastLink`, `openedLinks`, `findBar`, `findBarShown`, `firstResponder`, `scrollOffset` (0 = the first line is at the top, under the find bar if that is up).
+  `features.preview-text` = the loader's `requests` / `loaded` / `cancelled` / `inFlight` / `peakInFlight` and `liveRenderers` (`fastArrowing`). On screen: `preview.text.view` (the text — its accessibility frame is the
+  WHOLE text, so in a long file click a point near its top, not the element), `preview.text.gutter`, the radio buttons
+  `Rendered` / `Source` (by label), the note as static text. The info rows "Lines" (order 25) and "Encoding" (26) come from `TextFacts.shared`, filled by the renderer when the read is done.
 
 ### Drop Stack (DS1: `Features/DropStack`, rules in `SuperExplorerCore/DropStack*.swift`)
 

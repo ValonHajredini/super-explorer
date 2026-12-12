@@ -21,8 +21,9 @@ extension NSViewController {
 }
 
 extension CommandContext {
-    /// A text field (the rename field, the path bar) is being edited: the keyboard belongs to it.
-    var isEditingText: Bool { window.window?.firstResponder is NSText }
+    /// A text field (the rename field, the path bar) is being edited: the keyboard belongs to it. A text that can only be read (the
+    /// preview of a text file, P2) is not being edited: the file commands and the panes' shortcuts keep working while it has the keyboard.
+    var isEditingText: Bool { (window.window?.firstResponder as? NSText)?.isEditable == true }
 }
 
 extension WindowContext {
