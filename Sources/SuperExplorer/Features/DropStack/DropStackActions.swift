@@ -10,6 +10,7 @@ enum DropStackActions {
     /// Would "Add to Drop Stack" add anything: is something selected that the stack does not hold yet? (Asked at every menu validation:
     /// it stops at the first such entry, so ⌘A in a folder of 100,000 files costs nothing.)
     static func canAdd(_ ctx: CommandContext) -> Bool {
+        guard !DropStackVisibility.shared.isHidden else { return false }
         let store = DropStackStore.shared
         return ctx.selection.contains { !store.contains($0.url) }
     }

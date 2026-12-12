@@ -587,6 +587,43 @@ struct DS1_DropStackTests {
         }
     }
 
+    // MARK: on and off (DS2)
+
+    @Test("View ▸ Hide Drop Stack takes the card and every “Add to Drop Stack” away, for good until shown again; what was collected comes back")
+    func hideAndShow() async throws {
+        let world = try World()
+        defer { world.delete() }
+        let one = world.path("A/one.txt")
+        try await world.run(startPath: world.path("A")) { app in
+            try await Self.dropOnCard(app, world, [one])
+            try await Self.waitForStack(app, [one])
+            #expect(try await app.menu(["View", "Hide Drop Stack"]).performed)
+            try await app.waitUntil("hidden") { $0.feature("dropstack")["hidden"].bool == true }
+            let deadline = Date().addingTimeInterval(5)
+            while try await app.element(identifier: "dropstack.card") != nil, Date() < deadline { try await Task.sleep(for: .milliseconds(100)) }
+            #expect(try await app.element(identifier: "dropstack.card") == nil, "the card is gone")
+            try await Task.sleep(for: .milliseconds(500))
+            try await Self.capture(app, "DS2-drop-stack-hidden")
+
+            try await Self.select(app, world, ["A/two.txt"])
+            #expect(try await !app.command("dropstack.add"), "nothing can be collected while the Drop Stack is off")
+            for title in ["Add to Drop Stack", "Move Drop Stack to…", "Clear Drop Stack"] {
+                #expect(try await app.menu(["File", title], perform: false).hidden, "\(title) is not in the menu while off")
+            }
+            #expect(try await !Self.chooseContextItem(app, world, nil).contains("Add to Drop Stack"))
+            #expect(try await Self.paths(app) == [one], "what was collected stays")
+        }
+        // the choice survives a relaunch
+        try await world.run(startPath: world.path("A")) { app in
+            _ = try await app.waitForElement("a favourite") { $0.identifier == "sidebar:\(world.home.path("Documents"))" }
+            #expect(try await app.element(identifier: "dropstack.card") == nil)
+            #expect(try await app.menu(["View", "Show Drop Stack"]).performed)
+            _ = try await app.waitForElement("the card is back") { $0.identifier == "dropstack.card" }
+            _ = try await app.waitForElement("with its item") { $0.identifier == "dropstack.row:\(one)" }
+            #expect(try await !app.menu(["File", "Clear Drop Stack"], perform: false).hidden)
+        }
+    }
+
     // MARK: persistence
 
     @Test("The stack, its order and “Keep the stack after moving” survive a relaunch")

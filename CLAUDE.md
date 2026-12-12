@@ -1997,6 +1997,10 @@ all to…" (prominent) and "Copy all to…" (side by side when the sidebar is wi
 kept short on purpose: it is the first thing in the sidebar and must not push Favorites out of a default-sized window. It is sidebar content: system fills / controls only, no glass on glass. A sidebar row
 truncates every `Text` to one line unless it has an explicit `lineLimit` — set one on anything that must wrap.
 
+- **On / off (DS2)**: View ▸ Hide / Show Drop Stack (command `view.toggle-drop-stack`, no key chord) and the card's right-click ▸ Hide Drop Stack.
+  `DropStackVisibility.shared` (settings namespace `dropstack-card` = `{hidden}`), shown by default. Off: no card (`SidebarSectionContribution.isOff`),
+  `canAdd` is false, and every Drop Stack line leaves the File menu; the collected items stay saved. **Anything new that shows or collects
+  into the stack must check it.** Test state `features.dropstack.hidden`.
 - **Collecting never touches a file** — references only. Ways in: a drop on the card (`DropStackDrop`, a SwiftUI `DropDelegate`; reads the drag pasteboard through
   `FileDrop`, so a Hap drag and Finder's both work; answers a `copy` cursor, never a move, so the source never believes its files left), right-click ▸ Add to Drop
   Stack (context group `extras` 40, order 40), File ▸ Add to Drop Stack, the preview pane's More… ▸ Add to Drop Stack (`previewActions` `dropstack.preview.add`,

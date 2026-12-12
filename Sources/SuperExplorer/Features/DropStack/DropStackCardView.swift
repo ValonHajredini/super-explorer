@@ -37,6 +37,9 @@ struct DropStackCardView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .onDrop(of: [UTType.fileURL], delegate: DropStackDrop(targeted: $targeted))
+        .contextMenu {
+            Button(String(localized: "Hide Drop Stack")) { DropStackVisibility.shared.toggle() }
+        }
         // a row of the sidebar list that is no row: no selection, no separator, no row fill, edge to edge
         .selectionDisabled()
         .listRowInsets(EdgeInsets())
