@@ -49,7 +49,9 @@ final class DirectoryListing {
         deinit { MainActor.assumeIsolated { cancel() } }
     }
 
-    func subscribe(_ onChange: @escaping @MainActor () -> Void) -> Subscription {
+    /// `refreshing: false` = "tell me about listings that happen anyway": no list of its own is started, so a listener that only
+    /// follows a folder some pane already shows (T1's tags) does not make every tile of it load again.
+    func subscribe(refreshing: Bool = true, _ onChange: @escaping @MainActor () -> Void) -> Subscription {
         let id = UUID()
         subscribers[id] = onChange
         lastUsed = Date()
@@ -57,7 +59,7 @@ final class DirectoryListing {
             watchToken = watcher.watch(url) { [weak self] in self?.refresh() }
             verifyPending = true
         }
-        refresh()
+        if refreshing { refresh() }
         return Subscription(id: id, listing: self)
     }
 

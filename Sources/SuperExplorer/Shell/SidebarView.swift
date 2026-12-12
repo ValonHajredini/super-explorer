@@ -46,7 +46,9 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .accessibilityIdentifier("sidebar")
         .background(SidebarKeysStayInTheList())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // a bar, not a plain inset: the rows that scroll under the pinned card (a long Tags section) fade under the system's
+        // scroll-edge effect instead of showing through it
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 ForEach(bottomSections) { section in
                     if case .view(let make) = section.content { make(context) }
@@ -152,6 +154,8 @@ struct SidebarView: View {
                 Image(nsImage: icon)
             }
         }
+        // a coloured symbol (a tag's dot): the system's own per-row tint, which it also keeps while the row is selected
+        .listItemTint(item.tint.map { ListItemTint.fixed(Color(nsColor: $0)) })
         .opacity(item.isDimmed ? 0.45 : 1)  // a folder that is gone
         .help(item.help ?? "")
         .contextMenu {

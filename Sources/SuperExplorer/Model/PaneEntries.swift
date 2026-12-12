@@ -40,6 +40,8 @@ final class PaneEntries {
     /// While a search is open (S1) the pane shows its results, not its folder: the results ARE the entries (so the selection,
     /// the status bar, Open, Copy and Quick Look work on them like on any row). `nil` = the folder's own listing.
     @ObservationIgnored private var override: [FileEntry]?
+    /// A `PaneEntrySources` provider answers for this pane (T1's tagged files): `entries` are its, not the folder's.
+    @ObservationIgnored private var showsSource = false
     /// Listings at least this long are filtered and sorted off the main thread (100,000 entries sort in ~0.2 s).
     static let backgroundThreshold = 3_000
     /// Which `recompute` is the newest; an answer from the background is used only if nothing newer has been applied since.
@@ -61,11 +63,19 @@ final class PaneEntries {
     init(paneID: PaneID, model: BrowserModel) {
         self.paneID = paneID
         self.model = model
+        PaneEntrySources.shared.add(self, for: paneID)
     }
 
     /// Point at the pane's folder (subscribing to its listing when it changed) and recompute `entries`.
     func bind(_ pane: PaneState) {
         lastPane = pane
+        // a provider (`PaneEntrySources`) fills the pane instead of its folder: the folder's listing is left alone underneath
+        if let source = PaneEntrySources.shared.result(for: pane) {
+            showsSource = true
+            showSource(source, pane)
+            return
+        }
+        showsSource = false
         if filtersObserver == nil {
             filtersObserver = NotificationCenter.default.addObserver(forName: Self.filtersDidChange, object: nil, queue: .main) {
                 [weak self] _ in
@@ -97,22 +107,53 @@ final class PaneEntries {
     /// folder comes back, only what it has but the pane hides leaves the selection.
     func setOverride(_ entries: [FileEntry]?) {
         override = entries
-        guard let pane = lastPane else { return }
+        // a tag's files (a `PaneEntrySources` provider) are on screen: a search that is ending in the same breath (the pane opened a
+        // tag's list over it) must not put the folder back — the entries are the provider's until the pane leaves its state
+        guard let pane = lastPane, !showsSource else { return }
         let settled = listing.map { $0.hasLoaded && $0.failure == nil } ?? false
         recompute(pane, prune: entries == nil && settled ? .hiddenOnly : .none)
     }
 
     var hasOverride: Bool { override != nil }
 
+    /// What a `PaneEntrySources` provider answers for the pane: shown like a listing (hidden entries, filters, the pane's sort); a
+    /// selected item that is no longer in it is let go.
+    private func showSource(_ source: PaneEntrySources.Result, _ pane: PaneState) {
+        // like a search's results: work on the folder's listing that is still in flight must not replace these entries
+        requested += 1
+        applied = requested
+        owedPrune = .none
+        entriesPath = nil
+        let shown = Self.display(source.entries, for: pane)
+        if shown != entries { entries = shown }
+        let state: LoadState = source.isLoading ? .loading : .loaded
+        if state != loadState { loadState = state }
+        if !source.isLoading, !pane.selection.isEmpty {
+            let urls = Set(shown.map(\.url))
+            model?.pruneSelection(paneID, keeping: urls, allListed: urls)
+        }
+    }
+
+    /// The provider's answer for this pane changed (`PaneEntrySources.changed`).
+    func sourceChanged() {
+        guard let pane = model?.pane(paneID) else { return }
+        bind(pane)
+    }
+
     /// What an `entryFilters` contribution answers changed on its own (`filtersDidChange`): the same as the pane changing what it shows
     /// of the same folder — what a filter now hides leaves the selection too.
     private func filtersChanged() {
-        guard let pane = lastPane, let listing else { return }
+        guard let pane = lastPane else { return }
+        if showsSource {  // a tag's list is filtered like a folder (`display`): show it again with the new filters
+            bind(pane)
+            return
+        }
+        guard let listing else { return }
         recompute(pane, prune: listing.hasLoaded && listing.failure == nil ? .hiddenOnly : .none)
     }
 
     private func listingChanged() {
-        guard let pane = lastPane else { return }
+        guard let pane = lastPane, !showsSource else { return }
         // a listing finished AFTER we subscribed is fresh: entries the selection names that are gone can be dropped
         var fresh = false
         if let listing, listing.hasLoaded, listing.completedRefreshes > refreshesAtSubscribe, listing.failure == nil { fresh = true }
@@ -229,6 +270,7 @@ final class PaneEntries {
 
     /// Release the listing (the pane went away).
     func unbind() {
+        PaneEntrySources.shared.remove(paneID)
         if let filtersObserver { NotificationCenter.default.removeObserver(filtersObserver) }
         filtersObserver = nil
         subscription?.cancel()

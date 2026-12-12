@@ -58,6 +58,8 @@ final class IconItemView: NSView {
     let pill = RoundedFillView()
     let nameLabel = TileNameField(wrappingLabelWithString: "")
     let infoLabel = NSTextField(labelWithString: "")
+    /// The Finder tags' coloured dots (T1), in the info row in front of the info text.
+    let tagDots = TagDotsView()
 
     static let nameFont = NSFont.systemFont(ofSize: 12)
     static let infoFont = NSFont.systemFont(ofSize: 11)
@@ -143,10 +145,11 @@ final class IconItemView: NSView {
         infoLabel.lineBreakMode = .byTruncatingTail
         infoLabel.drawsBackground = false
         badge.isHidden = true
-        for v in [backdrop, imageView, badge, pill, nameLabel, infoLabel] as [NSView] {
+        for v in [backdrop, imageView, badge, pill, nameLabel, infoLabel, tagDots] as [NSView] {
             addSubview(v)
             v.setAccessibilityElement(false)
         }
+        tagDots.onChange = { [weak self] in self?.needsLayout = true }
         applySelection(selected: false, emphasized: true)
     }
 
@@ -171,6 +174,9 @@ final class IconItemView: NSView {
 
     func setImage(_ image: NSImage?) { imageView.image = image }
 
+    /// Whose Finder tags the dots show (`nil` = none; the tile is being reused).
+    func setTagsOf(_ url: URL?) { tagDots.url = url }
+
     /// The kind badge ("PDF"); `nil` = none (a folder, a package, a photo).
     func setBadge(_ text: String?, tone: KindBadge.Tone = .gray) {
         badgeText = text
@@ -186,7 +192,7 @@ final class IconItemView: NSView {
     func setCut(_ cut: Bool) {
         let alpha: CGFloat = cut ? ClipboardState.cutAlpha : 1
         guard imageView.alphaValue != alpha else { return }
-        for v in [imageView, badge, nameLabel, infoLabel] as [NSView] { v.alphaValue = alpha }
+        for v in [imageView, badge, nameLabel, infoLabel, tagDots] as [NSView] { v.alphaValue = alpha }
     }
     var isCutLook: Bool { imageView.alphaValue < 1 }
 
@@ -231,7 +237,21 @@ final class IconItemView: NSView {
         let textTop = rect.maxY + IconGridMetrics.iconToTextGap
         nameLabel.frame = NSRect(x: ((bounds.width - labelWidth) / 2).rounded(), y: textTop, width: labelWidth, height: nameHeight)
         pill.frame = NSRect(x: ((bounds.width - nameWidth) / 2).rounded() - 4, y: textTop - 1, width: nameWidth + 8, height: nameHeight + 2)
-        infoLabel.frame = NSRect(x: 0, y: textTop + nameHeight + 1, width: bounds.width, height: Self.infoLineHeight)
+        let infoTop = textTop + nameHeight + 1
+        let dotsWidth = tagDots.isHidden ? 0 : tagDots.intrinsicContentSize.width
+        if dotsWidth == 0 {
+            infoLabel.frame = NSRect(x: 0, y: infoTop, width: bounds.width, height: Self.infoLineHeight)
+        } else {
+            // the dots and the info text sit side by side, centred as one unit (dots first, as in Finder's list)
+            let gap: CGFloat = infoLabel.isHidden ? 0 : 3
+            let room = bounds.width - dotsWidth - gap
+            let wanted = infoLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: Self.infoLineHeight)).width ?? 0
+            let textWidth = infoLabel.isHidden ? 0 : min(ceil(wanted), max(0, room))
+            let start = max(0, ((bounds.width - dotsWidth - gap - textWidth) / 2).rounded())
+            let dotsHeight = tagDots.intrinsicContentSize.height
+            tagDots.frame = NSRect(x: start, y: infoTop + ((Self.infoLineHeight - dotsHeight) / 2).rounded(), width: dotsWidth, height: dotsHeight)
+            infoLabel.frame = NSRect(x: start + dotsWidth + gap, y: infoTop, width: textWidth, height: Self.infoLineHeight)
+        }
     }
 
     // MARK: accessibility — one element per tile: its name, selected or not
@@ -242,7 +262,8 @@ final class IconItemView: NSView {
     override func accessibilityChildren() -> [Any]? { [] }
     /// "18 items" for a folder, "PDF, 184 KB" for a file.
     override func accessibilityValue() -> Any? {
-        let parts = [showsBadge ? badgeText : nil, infoLabel.isHidden ? nil : infoLabel.stringValue].compactMap { $0 }.filter { !$0.isEmpty }
+        var parts = [showsBadge ? badgeText : nil, infoLabel.isHidden ? nil : infoLabel.stringValue].compactMap { $0 }.filter { !$0.isEmpty }
+        if !tagDots.tags.isEmpty { parts.append(String(localized: "Tags: \(TagStore.shared.accessibilityText(for: tagDots.tags))")) }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 }
@@ -278,6 +299,7 @@ final class IconItem: NSCollectionViewItem {
         tile.setInfo(nil)
         tile.setBadge(nil)
         tile.setCut(false)
+        tile.setTagsOf(nil)
     }
 
     /// The tile left the screen (or is being reused): drop the background work for its file.
@@ -297,6 +319,7 @@ final class IconItem: NSCollectionViewItem {
         self.scale = scale
         tile.metrics = metrics
         tile.setName(entry.name, path: entry.url.path)
+        tile.setTagsOf(entry.url)
         // under the name: a folder's item count (counted in the background), a file's size, a package's kind (its size needs a walk)
         if entry.isDirectory {
             tile.setInfo(nil)

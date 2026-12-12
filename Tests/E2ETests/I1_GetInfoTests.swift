@@ -808,7 +808,9 @@ struct I1_GetInfoTests {
             try await app.key("cmd+i")
             let overlay = try await Self.waitWindow(app, file)
             var w = try #require(try await Self.window(app, file))
-            #expect(Set(try #require(Self.rows(w)["tags"]).components(separatedBy: ", ")) == ["Work", "Urgent"], "the tags are named: \(Self.rows(w))")
+            // the Tags line: I1's plain names, or T1's coloured chips once T1 sets `GetInfoSeams.tagsRow` — both read "Tags: …" to VoiceOver
+            let tagsLine = try await overlay.waitForElement(identifier: "get-info.row.tags").text
+            #expect(Set(tagsLine.replacingOccurrences(of: "Tags: ", with: "").components(separatedBy: ", ")) == ["Work", "Urgent"], "the tags are named: \(tagsLine)")
             #expect(w["hideExtension"].bool == false)
 
             try await overlay.click(identifier: "get-info.hide-extension")

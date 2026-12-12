@@ -103,6 +103,8 @@ final class BrowserModel {
     func setViewMode(_ id: PaneID, _ mode: String) { state.setViewMode(id, mode); sync(id) }
     func setSort(_ id: PaneID, _ sort: SortSpec) { state.setSort(id, sort); sync(id) }
     func setShowHidden(_ id: PaneID, _ on: Bool) { state.setShowHidden(id, on); sync(id) }
+    /// List the files tagged `name` in the pane (T1); `nil` = the folder again. The entries come from `PaneEntrySources`.
+    func setTaggedFiles(_ id: PaneID, _ name: String?) { state.setTaggedFiles(id, name); sync(id) }
 
     /// Open, change or (`nil`, or blank text) close the pane's search (S1). `Features/Search` follows it and shows the results.
     func setSearch(_ id: PaneID, _ spec: SearchSpec?) {

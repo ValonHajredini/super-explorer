@@ -49,6 +49,9 @@ struct SidebarItem: Identifiable {
     var accessory: SidebarAccessory?
     /// The row's right-click menu (empty = none).
     var menu: [SidebarMenuItem]
+    /// A colour for the row's symbol (Tags: the tag's colour) — a system colour; the system keeps it when the row is selected.
+    /// `nil` = the sidebar's usual tint (follows the accent colour).
+    var tint: NSColor?
     /// Highlighted as the current row although it names no folder the pane is in (S1: the "Results by folder" filter in use).
     /// Wins over the row whose `url` is the pane's folder.
     var isCurrent = false
@@ -56,7 +59,8 @@ struct SidebarItem: Identifiable {
     init(
         id: String, title: String, symbol: String? = nil, icon: NSImage? = nil, url: URL? = nil, trailingText: String? = nil,
         accessibilityID: String? = nil, activate: (@MainActor (WindowContext) -> Void)? = nil,
-        isDimmed: Bool = false, help: String? = nil, accessory: SidebarAccessory? = nil, menu: [SidebarMenuItem] = []
+        isDimmed: Bool = false, help: String? = nil, accessory: SidebarAccessory? = nil, menu: [SidebarMenuItem] = [],
+        tint: NSColor? = nil, isCurrent: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -70,6 +74,8 @@ struct SidebarItem: Identifiable {
         self.help = help
         self.accessory = accessory
         self.menu = menu
+        self.tint = tint
+        self.isCurrent = isCurrent
     }
 }
 
