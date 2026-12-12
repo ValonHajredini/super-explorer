@@ -1948,6 +1948,9 @@ truncates every `Text` to one line unless it has an explicit `lineLimit` — set
   `frame(ofRow:)` / `scrollRowToVisible` with a too-large row and `selectedRowIndexes` / `frame(ofColumn:)` / `width(ofColumn:)` /
   `reloadColumn` past the last column are harmless. Reading `NSEvent.clickCount` of a key event raises too (an action that arrow keys
   also send — `sendsActionOnArrowKeys` — must not ask it).
+  `JSONSerialization` raises too, on a NaN or infinite number (`try?` does not help): write JSON that holds geometry with Core
+  `FiniteJSON.data` (`CGRect.null` has an infinite origin; SwiftUI nodes not yet laid out report it). The driver's `elements`
+  leaves such nodes out. Under `SE_E2E=1` the exception and where it was thrown are in `app.log` (`SE-E2E swallowed exception`).
 
 ## Test driver and E2EKit (how a story proves itself)
 

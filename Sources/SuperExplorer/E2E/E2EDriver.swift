@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SuperExplorerCore
 
 /// The in-process test driver (started under `SE_E2E=1`). It answers JSON-line requests from `E2EKit` on a Unix socket:
 /// `state`, `elements`, `click`, `key`, `type`, `menu`, `command`, `screenshot`, `tokens`, `quit`. It needs no macOS
@@ -74,7 +75,7 @@ final class E2EDriver {
             response["ok"] = false
             response["error"] = "\(error)"
         }
-        return (try? JSONSerialization.data(withJSONObject: response)) ?? Data(#"{"ok":false,"error":"unserialisable response"}"#.utf8)
+        return FiniteJSON.data(response) ?? Data(#"{"ok":false,"error":"unserialisable response"}"#.utf8)
     }
 
     private func run(_ cmd: String, _ p: [String: Any]) async throws -> Any {
