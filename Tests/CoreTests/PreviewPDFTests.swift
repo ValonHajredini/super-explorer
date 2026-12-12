@@ -48,6 +48,52 @@ struct PreviewPDFTests {
         #expect(PDFPreview.webLink(URL(string: long)) == nil, "a megabyte of address is not a link")
     }
 
+    @Test func anAddressAParserCouldReadTwoWaysIsRefused() {
+        func link(_ s: String) -> String? { PDFPreview.webLink(URL(string: s))?.absoluteString }
+        // a browser reads "\\" as "/" (the host would be evil.example); Foundation reads a name before the host — either way, refused
+        #expect(link("https://evil.example\\@apple.com/") == nil)
+        #expect(link("https://apple.com\\@evil.example/") == nil)
+        #expect(link("https://apple.com%40evil.example@evil.example/") == nil)
+        #expect(link("https://@evil.example/") == nil, "an empty name is still a name")
+        #expect(link("https://:@evil.example/") == nil)
+        #expect(link("https:evil.example") == nil && link("https:/evil.example") == nil, "no host")
+        // an address that only LOOKS odd but goes where it says is a web address like any other
+        #expect(link("https://example.com/@user") != nil && link("https://example.com/?next=a@b") != nil && link("https://example.com/#a@b") != nil)
+        #expect(link("http://[::1]:8080/") != nil && link("http://127.0.0.1/") != nil)
+        let longest = "https://example.com/" + String(repeating: "a", count: PDFPreview.maxLinkLength - 20)
+        #expect(link(longest) == longest && link(longest + "a") == nil, "the limit is \(PDFPreview.maxLinkLength) bytes")
+    }
+
+    // MARK: PDFKit's context menu
+
+    @Test func theContextMenuKeepsOnlyItsHarmlessLines() {
+        typealias Line = PDFPreview.MenuLine
+        // what PDFKit offers on text that reads like a web address (macOS 27)
+        let onAnAddress: [Line] = [
+            .action("openRepresentedLink:"), .action(nil) /* Open With ▸ */, .separator, .action("_openPreview"), .action("runActionForDictionary:"), .separator,
+            .action("_rvMenuItemAction"), .action("_searchInGoogle:"), .separator, .action("copy:"), .action("copyLink:"), .separator,
+            .action("_setAutoSize:"), .action("zoomIn:"), .action("zoomOut:"), .action("_setActualSize:"), .separator,
+            .action("_setSinglePage:"), .action("_setSinglePageScrolling:"), .action("_setDoublePage:"), .action("_setDoublePageScrolling:"), .separator,
+            .action("goToNextPage:"), .action("goToPreviousPage:"),
+        ]
+        let kept = PDFPreview.keptMenuLines(onAnAddress).map { onAnAddress[$0] }
+        #expect(
+            kept == [
+                .action("_rvMenuItemAction"), .action("_searchInGoogle:"), .separator, .action("copy:"), .action("copyLink:"), .separator,
+                .action("_setAutoSize:"), .action("zoomIn:"), .action("zoomOut:"), .action("_setActualSize:"), .separator,
+                .action("goToNextPage:"), .action("goToPreviousPage:"),
+            ])
+        for opens in ["openRepresentedLink:", "_openPreview", "runActionForDictionary:", "submenuAction:", "print:", "aLineALaterMacOSAdds:"] {
+            #expect(!PDFPreview.allowedMenuActions.contains(opens), "\(opens) must not be in the menu")
+            #expect(PDFPreview.keptMenuLines([.action(opens)]).isEmpty)
+        }
+        // dividers: none first, none last, never two in a row; nothing left = no menu
+        #expect(PDFPreview.keptMenuLines([.separator, .action("copy:"), .separator, .separator, .action("zoomIn:"), .separator]) == [1, 3, 4])
+        #expect(PDFPreview.keptMenuLines([.action("openRepresentedLink:"), .separator, .action("copy:")]) == [2])
+        #expect(PDFPreview.keptMenuLines([.action("copy:"), .separator, .action("_openPreview")]) == [0])
+        #expect(PDFPreview.keptMenuLines([.action(nil), .separator, .action("_openPreview")]).isEmpty && PDFPreview.keptMenuLines([]).isEmpty)
+    }
+
     @Test func aClickIsAPressAndAReleaseInOnePlace() {
         #expect(PDFPreview.isClick(downX: 10, downY: 10, upX: 10, upY: 10))
         #expect(PDFPreview.isClick(downX: 10, downY: 10, upX: 13, upY: 7))

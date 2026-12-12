@@ -34,6 +34,9 @@ struct P3_PreviewPDFTests {
         var lockError: Bool { json["lockError"].bool ?? false }
         var message: String { json["message"].string ?? "" }
         var keyboardInPDF: Bool { json["keyboardInPDF"].bool ?? false }
+        var selection: String { json["selection"].string ?? "" }
+        /// The actions of the context menu on the selected text (PDFKit's menu, as the preview shows it).
+        var selectionMenu: [String] { json["selectionMenu"].strings }
     }
 
     static func digits(_ text: String) -> String { text.filter(\.isNumber) }
@@ -97,6 +100,15 @@ struct P3_PreviewPDFTests {
         let pane = try await paneElements(app)
         guard let strip = pane.first(where: { $0.role == "AXScrollArea" && $0.frame.width <= 70 }) else { return [] }
         return pane.filter { $0.role == "AXImage" && strip.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }.sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// PDFKit builds a page's accessibility elements a moment after the page is drawn: wait for the link's own element.
+    static func waitForLinkElement(_ app: SuperExplorerApp, _ name: String) async throws {
+        let deadline = Date().addingTimeInterval(8)
+        while try await !paneElements(app).contains(where: { $0.role == "AXLink" }) {
+            try #require(Date() < deadline, "\(name): the link never appeared in the accessibility tree")
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     static func userData() throws -> String {
@@ -462,7 +474,7 @@ struct P3_PreviewPDFTests {
         }
     }
 
-    @Test("a PDF over 48 MB is read by PDFKit page by page, never whole, and opens fast")
+    @Test("a PDF over 48 MB is read by PDFKit page by page, never whole, and opens fast; cut to nothing while it is shown, the app lives and says so")
     func hugeFile() async throws {
         let big = PDFFixtures.raw(pages: [["Big file"], ["Second"]], padding: 60 * 1024 * 1024)
         let fx = try Fixture.make(["big.pdf": .data(big)])
@@ -474,6 +486,20 @@ struct P3_PreviewPDFTests {
             #expect((p.openMilliseconds ?? .max) < 2500, "opened in \(p.openMilliseconds ?? -1) ms")
             #expect(try await Self.paneElements(app).contains { $0.role == "AXStaticText" && $0.text == "Big file" })
             #expect(Self.preview(try await app.state())["subtitle"].string?.contains("MB") == true)
+
+            // the file is cut to nothing under the document PDFKit reads on demand (a copy that was interrupted, a build that starts
+            // over): the page not read yet is asked for at once, and the app neither crashes nor hangs — it reads the file again and
+            // says what it found
+            let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: fx.path("big.pdf")))
+            try handle.truncate(atOffset: 0)
+            try handle.close()
+            if let next = try await Self.button(app, "Next Page") { try await app.click(x: next.frame.midX, y: next.frame.midY) }  // (gone already if the pane was quick)
+            try await Self.waitForPDF(app, "the emptied file is said to be unreadable", timeout: 15) { $0.state == "failed" }
+            #expect(Self.pdf(try await app.state()).message.contains("can’t be shown"))
+
+            // and a good file written in its place is shown again
+            try PDFFixtures.threePages().write(to: URL(fileURLWithPath: fx.path("big.pdf")))
+            try await Self.waitForPDF(app, "the rewritten file is shown", timeout: 15) { $0.state == "loaded" && $0.pageCount == 3 }
         }
     }
 
@@ -557,11 +583,11 @@ struct P3_PreviewPDFTests {
         }
     }
 
-    @Test("every other link does nothing: script, file, app scheme, disguised address, launch, jump, named action, another PDF")
+    @Test("every other link does nothing, clicked or asked for by the file as it opens: script, file, app scheme, disguised or 10,000-byte address, launch, jump, named action, another PDF")
     func hostile() async throws {
         var tree: [String: Fixture.Node] = [:]
         for (name, link) in PDFFixtures.hostileLinks {
-            tree["\(name).pdf"] = .data(PDFFixtures.linked(link, openAction: PDFFixtures.scriptOnOpen, title: "Hostile"))
+            tree["\(name).pdf"] = .data(PDFFixtures.linked(link, openAction: PDFFixtures.openAction(of: link), title: "Hostile"))
         }
         let fx = try Fixture.make(tree)
         defer { fx.delete() }
@@ -570,6 +596,7 @@ struct P3_PreviewPDFTests {
                 let name = "\(kind).pdf"
                 try await Self.select(app, fx, name)
                 let windowsBefore = try await app.state().windows.count
+                try await Task.sleep(for: .milliseconds(400))  // whatever the file asks for as it opens has been asked for by now
                 #expect(Self.pdf(try await app.state()).blockedActions == 0, "\(name): nothing was asked for before the click")
                 let area = try await Self.pageArea(app)
                 try await app.click(x: area.frame.midX, y: area.frame.midY)
@@ -580,6 +607,92 @@ struct P3_PreviewPDFTests {
                 #expect(state.opened.isEmpty, "\(name): nothing was opened: \(state.opened)")
                 #expect(state.windows.count == windowsBefore, "\(name): no window appeared")
                 #expect(Self.pdf(state).state == "loaded" && Self.pdf(state).page == 1, "\(name): the pane stayed where it was")
+            }
+        }
+    }
+
+    @Test("VoiceOver's press on a link follows the rule of the click: a web link goes to the browser, every other link does nothing")
+    func assistivePress() async throws {
+        var tree: [String: Fixture.Node] = [
+            "web.pdf": .data(
+                PDFFixtures.linked(
+                    "/A << /S /URI /URI (https://se-test.invalid/voiceover) >>", openAction: "<< /S /URI /URI (https://se-test.invalid/on-open) >>"))
+        ]
+        for (name, link) in PDFFixtures.hostileLinks {
+            tree["\(name).pdf"] = .data(PDFFixtures.linked(link, openAction: PDFFixtures.openAction(of: link), title: "Hostile"))
+        }
+        let fx = try Fixture.make(tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            // every other kind of link first: the press is refused, and nothing has gone to the browser by the end of them
+            for (kind, _) in PDFFixtures.hostileLinks {
+                let name = "\(kind).pdf"
+                try await Self.select(app, fx, name)
+                try await Self.waitForLinkElement(app, name)
+                let before = Self.pdf(try await app.state()).blockedActions
+                try await app.press(role: "AXLink")  // PDFKit's own element for the link: what VoiceOver activates
+                try await Task.sleep(for: .milliseconds(300))  // anything it would have started has started by now
+                let state = try await app.state()
+                #expect(Self.pdf(state).openedLinks.isEmpty, "\(name): nothing went to the browser: \(Self.pdf(state).openedLinks)")
+                #expect(state.opened.isEmpty, "\(name): nothing was opened: \(state.opened)")
+                #expect(Self.pdf(state).state == "loaded" && Self.pdf(state).page == 1, "\(name): the pane stayed where it was")
+                // a link with no action at all (the script one: PDFKit keeps no action for it) has nothing to press; the others are refused
+                #expect(Self.pdf(state).blockedActions >= before, "\(name)")
+                if kind != "javascript" { #expect(Self.pdf(state).blockedActions == before + 1, "\(name): the press was refused and counted") }
+            }
+
+            try await Self.select(app, fx, "web.pdf")
+            try await Self.waitForLinkElement(app, "web.pdf")
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(Self.pdf(try await app.state()).openedLinks.isEmpty, "opening the PDF opens nothing")
+            try await app.press(role: "AXLink")
+            try await Self.waitForPDF(app, "the pressed link was handed to the browser") { !$0.openedLinks.isEmpty }
+            try await Task.sleep(for: .milliseconds(300))
+            let state = try await app.state()
+            #expect(Self.pdf(state).openedLinks == ["https://se-test.invalid/voiceover"], "once, and only the link's own address")
+            #expect(state.opened.isEmpty && Self.pdf(state).blockedActions == 0)
+        }
+    }
+
+    @Test("text that only reads like an address is not a link: a click opens nothing, and its context menu offers no Open Link, Quick Look or Compose")
+    func textThatReadsLikeAnAddress() async throws {
+        let fx = try Fixture.make([
+            "text.pdf": .data(PDFFixtures.make(pages: [["Web", "www.se-test.invalid"], ["File", "file:///private/tmp/se-p3-no-such-target"], ["Mail", "me@se-test.invalid"]]))
+        ])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.select(app, fx, "text.pdf")
+            for (page, words) in ["www.se-test.invalid", "file:///private/tmp/se-p3-no-such-target", "me@se-test.invalid"].enumerated() {
+                if page > 0 {
+                    try await Self.pressButton(app, "Next Page")
+                    try await Self.waitForPDF(app, "page \(page + 1)") { $0.page == page + 1 }
+                }
+                // PDFKit finds addresses in a page's text a moment after the page is drawn
+                try await Task.sleep(for: .milliseconds(700))
+                let area = try await Self.pageArea(app)
+                let line = try #require(
+                    try await Self.paneElements(app).first {
+                        $0.role == "AXStaticText" && $0.text == words && area.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+                    }, "the line “\(words)” is on screen")
+                // a click on the words (PDFKit takes them for a link and asks to follow it: refused), then a drag along the line selects them
+                try await app.click(x: line.frame.midX, y: line.frame.midY)
+                try await Task.sleep(for: .milliseconds(300))
+                try await app.drag(fromX: line.frame.minX - 8, fromY: line.frame.midY, toX: line.frame.maxX + 8, toY: line.frame.midY)
+                do {
+                    try await Self.waitForPDF(app, "“\(words)” is selected") { $0.selection.contains(words) && !$0.selectionMenu.isEmpty }
+                } catch {
+                    let p = Self.pdf(try await app.state())
+                    Issue.record("\(words): selection “\(p.selection)”, menu \(p.selectionMenu), line \(line.frame), blocked \(p.blockedActions)")
+                    throw error
+                }
+                let state = try await app.state()
+                let p = Self.pdf(state)
+                #expect(p.openedLinks.isEmpty && state.opened.isEmpty, "\(words): a click on text opens nothing: \(p.openedLinks) \(state.opened)")
+                #expect(p.selectionMenu.contains("copy:"), "\(words): the menu still copies: \(p.selectionMenu)")
+                for opens in ["openRepresentedLink:", "_openPreview", "runActionForDictionary:", "submenuAction:", ""] {
+                    #expect(!p.selectionMenu.contains(opens), "\(words): the menu has no line that opens something (\(opens)): \(p.selectionMenu)")
+                }
+                #expect(p.selectionMenu.allSatisfy { ["copy:", "copyLink:", "_rvMenuItemAction", "_searchInGoogle:", "zoomIn:", "zoomOut:", "_setActualSize:", "_setAutoSize:", "goToNextPage:", "goToPreviousPage:"].contains($0) }, "\(p.selectionMenu)")
             }
         }
     }

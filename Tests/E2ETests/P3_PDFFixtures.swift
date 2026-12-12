@@ -123,7 +123,15 @@ enum PDFFixtures {
         ("jump", "/Dest [6 0 R /Fit]"),
         ("named", "/A << /S /Named /N /NextPage >>"),
         ("remote", "/A << /S /GoToR /F (se-p3-no-such-other.pdf) /D [0 /Fit] >>"),
+        // a web address, but 10,000 bytes long (`PDFPreview.maxLinkLength` is 8,192): not a link
+        ("long", "/A << /S /URI /URI (https://se-test.invalid/\(String(repeating: "a", count: 10_000))) >>"),
     ]
+
+    /// What a hostile file asks for the moment it is opened: the link's own action (a script, a file, a launch, a jump…) when the link
+    /// has one, else JavaScript.
+    static func openAction(of link: String) -> String {
+        link.hasPrefix("/A ") ? String(link.dropFirst(3)) : scriptOnOpen
+    }
 
     /// JavaScript the document asks to run when it opens.
     static let scriptOnOpen = "<< /S /JavaScript /JS (app.alert\\('SCRIPT RAN'\\)) >>"

@@ -245,7 +245,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `previewRenderers` | `{ id, order, match: (FileEntry) -> Int, make: (FileEntry) -> NSViewController }` | the preview pane for a single selection; highest score wins (the earlier `order` on a tie), 0 = no; nobody claims it → the pane's own info card. See "The preview pane" below |
 | `previewInfoRows` | `PreviewInfoRowContribution { id, order, label, priority, value: (FileEntry) -> .text / .folder(URL) / .tags([PreviewTagDot]) / nil }` | a row of the list under the preview's title ("Created", "Tags"…); the same `label` collapses to the highest `priority` that has a value (FS1 replaces the placeholder "Size  --" of a folder, T1 the baseline Tags row) |
 | `previewSections` | `PreviewSectionContribution { id, order, when?(FileEntry), view: (WindowContext, FileEntry) -> AnyView }` | a block under the rows and above the buttons for the entry the pane describes — the seam for LB1's "Apps for this folder · Set apps for a folder…" (`when: { $0.isDirectory }`) |
-| `previewActions` | `PreviewActionContribution { id, order, placement: .button/.more/.header, title, symbol?, when?, menu?, run }` | the action bar (`.button`; with `menu` it drops a menu: Open With), lines of its More… menu (`.more`), small icon buttons in the pane's top-right corner (`.header`: Open Full Size). Order: Open 10 · Open With 20 · Add to Drop Stack 30 (DS1) · Copy Path 40 · Show in Finder 50 |
+| `previewActions` | `PreviewActionContribution { id, order, placement: .button/.more/.header, title, symbol?, when?, menu?, run }` | the action bar (`.button`; with `menu` it drops a menu: Open With), lines of its More… menu (`.more`), small icon buttons at the right of the pane's title, never over the content (`.header`: Open Full Size). Order: Open 10 · Open With 20 · Add to Drop Stack 30 (DS1) · Copy Path 40 · Show in Finder 50 |
 | `inspectors` | `InspectorContribution { id, order, make: (WindowContext) -> NSViewController }` | a pane docked at the window's right edge as a native `NSSplitViewItem(inspectorWithViewController:)`; adopt `InspectorHosting` to get the item (`attached(to:in:)`). Only the preview pane uses it |
 | `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run }` | the native context menu (`ContextMenuBuilder`, delegated at the list). Same `group` = adjacent, groups separated by a divider. Group numbers (Finder-like, short): `open` 1–5 · `new` 10 (background menu only) · `file` 20–24 (Get Info, Rename, Duplicate, Compress, Share…) · `clipboard` 30–34 · `extras` 40–44 · `tags` 60 · `trash` 90 (always last). Put an item in the group it belongs to rather than inventing one |
 | `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, menuTitle?, menuHidden?, runWithoutWindow?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ means Open and, since F1, Return means Rename — the first enabled command in `order` wins, and `file.rename` has `order: 50`; neither is a menu line). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command. `menuTitle` / `menuHidden` change the menu line with the window it acts on (⌘W reads "Close Tab" while there are tabs, "Close Window" otherwise; ⇧⌘W shows only with tabs — a hidden line has no key equivalent, so such a command also lists its chord in `extraKeys`); `runWithoutWindow` keeps a command enabled with no window open (File ▸ New Window) |
@@ -801,6 +801,8 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
   rows, `collapsed`, the `alert` that is up). An `NSAlert` sheet is invisible to the driver, so `PlainAlert` (reusable) mirrors it in
   `features.sidebar.alert` and the commands `sidebar.alert-default` / `sidebar.alert-cancel` press its first / last button. Collapse a
   section with `app.press(label: "Hide" | "Show", role: "AXUnknown", index: <header #>)` (the button is hover-only — a click cannot find it).
+  `press` also takes a `role` alone (`app.press(role: "AXLink")`, P3) and uses the element's own name for its press when that is not "AXPress" (PDFKit's link elements list, and
+  only answer, "AXPressAction").
   **A click in the sidebar leaves the keys with the file list** (Finder: the row is highlighted grey, ↓ walks the files): the list's
   outline view refuses the keyboard focus (`SidebarKeysStayInTheList` in `Shell/SidebarView.swift`; VoiceOver is not affected). The disk card's 30 s tick and the Favorites' 2 s look-up
   exist only while they can be seen (`OnScreenProbe` — window on screen, sidebar not collapsed; app in front): a hidden or minimised app
@@ -1599,7 +1601,7 @@ stacked icons + the files' total size; nothing → the pane's own folder (like H
 (folders: "Folder · N items", live while the card is up), the rows (`previewInfoRows`: Created, Modified, Where — a link that shows the folder in the
 active pane with the item selected — a "Size  --" row for a folder, the seam for FS1 — and Tags as coloured dots + names when the item has Finder
 tags) and the buttons (`previewActions`): the bar reads **Open · Open With · More…** (More… = Add to Drop Stack once DS1 exists · Copy Path ·
-Show in Finder: three buttons is what a 300-point pane holds), and the icon in the top-right corner is **Open Full Size**.
+Show in Finder: three buttons is what a 300-point pane holds), and the icon at the right of the title is **Open Full Size** (in the title's row, so it never covers a renderer's page, picture or scroll bar).
 
 - **One width.** `PreviewWidth` (Core): 300 pt, 260 pt in a window narrower than 1100 or with four panes, dragged between 240 and 640 by the pane's edge
   and never wider than leaves the panes 320 pt (`Metrics.contentMinWidth`). What is selected never changes it (Hap's Q2.2). Dragging the edge past the
@@ -1734,16 +1736,28 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
     `http` / `https`, a host, no `user:password@` before it — `https://apple.com@evil.example/` is refused — at most 8,192 bytes) goes to `services.opener.openLink(url)` =
     `NSWorkspace.shared.open` (the default browser; **recorded, never opened, under e2e**: `rendererState.openedLinks`). Everything else does nothing and is counted in
     `blockedActions`: `file:`, `javascript:`, `mailto:`, an app's own scheme, a relative address, a Launch action (PDFKit hands it over as a `PDFActionURL` with a file URL),
-    a jump to a page, a named action (Print, Next Page), another PDF (`GoToR`). `perform(_ action:)` refuses every action (that is also where an accessibility press on a
-    link ends) and the `PDFViewDelegate` refuses link, print, find, go-to and remote-go-to requests — so a press PDFKit handled itself can only ever do nothing. Nothing opens when
+    a jump to a page, a named action (Print, Next Page), another PDF (`GoToR`). `perform(_ action:)` is where an **assistive
+    technology's press** on a link ends (VoiceOver activating it: PDFKit's `PDFAccessibilityNodeLink` performs the link's action, with no event at all): it follows the rule of the
+    click — a `PDFActionURL` whose address passes `PDFPreview.webLink` **and** is the address of a link on a page that is on screen goes to `openLink`; every other action, and
+    anything asked for while a document is being put into the view, is refused and counted. (Measured on macOS 27: PDFKit calls `perform` for nothing else on its own — not for an
+    `/OpenAction` of any kind, not for a page's or an annotation's `/AA` — and a mouse click on a link never reaches it.) The `PDFViewDelegate` refuses link, print, find, go-to and
+    remote-go-to requests — so a press PDFKit handled itself can only ever do nothing. **Text that merely reads like an address** (`www.…`, `file:///…`, a mail address, a phone
+    number — PDFKit's data detectors) is not a link: a click on it is refused in `perform`, and **PDFKit's own context menu is cut down to a whitelist**
+    (`PDFPreview.allowedMenuActions` / `keptMenuLines`, applied in `menu(for:)` and again in `menuWillOpen`: Copy, Copy Link, Look Up, Translate, Search with Google, the zoom lines,
+    Next / Previous Page) — without it the menu offers Open Link (any scheme), Open With, Quick Look Link / File, Compose Email, Add to Contacts, FaceTime. A line a later macOS
+    adds is dropped until its action is added to the whitelist. `acceptsFirstMouse` is false over a link (the click that brings a background window forward opens nothing; PDFKit's
+    own answer is true), and a force click on a link never reaches PDFKit's preview-of-the-target (`immediateActionRecognizerWillPrepare:`; a force click on plain text still looks
+    the word up — check by hand, a test cannot force-click). Nothing opens when
     a document is opened or scrolled (`/OpenAction` is never run), on hover, on a drag across a link or with the secondary button (no "Open Link" menu). A new way to open
     something from a PDF goes through `PDFPreview.webLink` and `openLink` (which checks the scheme again) — never `NSWorkspace` directly. `P3_PreviewPDFTests.webLink` /
-    `.hostile` (nine kinds of link, each with JavaScript in its `/OpenAction`) prove both sides; add a kind to `PDFFixtures.hostileLinks` before touching the rule.
+    `.hostile` (ten kinds of link — a 10,000-byte web address among them — each also asked for by the file's own `/OpenAction`) prove both sides, `.assistivePress` the same for the accessibility press (`app.press(role: "AXLink")`)
+    and `.textThatReadsLikeAnAddress` the menu (`rendererState.selection` / `selectionMenu` = the actions of the menu on the selected text); add a kind to `PDFFixtures.hostileLinks` before touching the rule.
   - **Loading** (`PDFLoading.openForPreview`, `@concurrent`, through a `LIFOGate` of 2 like the image decoder: holding ↓ through a folder of PDFs opens the newest first and a
     request whose renderer was let go leaves the queue unread; `features.preview-pdf` = `requests` / `opened` / `failed` / `cancelled` / `inFlight` / `peakInFlight` /
     `liveRenderers`): a file up to 48 MB (`PDFPreview.inMemoryLimit`) is read into `Data` first, so a PDF rewritten in place can never pull the
-    pages from under the viewer (a mapped file that shrinks is a bus error); a bigger one is opened by URL and read lazily by PDFKit (never whole — and so NOT safe against
-    being truncated in place while shown; known limit). Empty / unreadable / not a PDF → `PreviewMessage`: "This PDF can't be shown. It may be damaged or unsupported."
+    pages from under the viewer (a mapped file that shrinks is a bus error); a bigger one is opened by URL and read lazily by PDFKit (never whole). Core Graphics maps it privately, and on macOS 27 a private
+    mapping keeps the pages it had: a file cut short or rewritten while shown is no bus error, and the reload then says what is there now (`.hugeFile` proves it).
+    Known limit (any PDFKit app): a volume or share that goes away under a shown file. Empty / unreadable / not a PDF → `PreviewMessage`: "This PDF can't be shown. It may be damaged or unsupported."
     `update(entry:)` reloads when the file changed (rewritten in place, or replaced by a new file of the same name), keeping page, zoom and search.
     The "Pages" row of the info card comes from `PDFPageCounts` (filled when a document opens; no row until then). A 2,000-page PDF opens in ~0.1 s (PDFKit reads the
     cross-reference table, pages and thumbnails on demand). Numbers in "Page 1,877 of 2,000" are written the way the Mac's region writes them (tests compare the digits).
@@ -1753,7 +1767,7 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
     them by label (`Next Page`, `Previous Page`, `Zoom Out`, `Zoom In`, `Zoom to Fit`, `Next Match`, `Previous Match`, `Unlock`) and by role (`AXTextField` below the toolbar).
     **The driver walks at most 4,000 elements**, depth-first, and PDFKit exposes every page's text: in a PDF of a few hundred pages (the 2,000-page fixture) the footer (find field, buttons) is past the limit —
     drive Find through the menu (`Edit ▸ Find in PDF`) there.
-- **Open Full Size** (the corner icon) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing
+- **Open Full Size** (the icon beside the title) runs Q1's command `quicklook.toggle` — the same as ⌘Y and Space, so the selection (or the pane's folder when nothing
   is selected) goes to the system's Quick Look panel and a second press closes it. **Open With** is the right-click menu's list (C1's `OpenWithService` /
   `OpenWithApps`: the default first and marked, the others, "Other…" — `PreviewOpenWith`), opened through `services.opener` (recorded under e2e:
   `features.openwith.opened`). **Copy Path** runs C1's `edit.copy-pathname` (the app's pasteboard — `SE_PASTEBOARD` under e2e, never the developer's clipboard)

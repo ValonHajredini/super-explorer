@@ -87,6 +87,46 @@ public enum PDFPreview {
         abs(upX - downX) <= clickSlop && abs(upY - downY) <= clickSlop
     }
 
+    // MARK: PDFKit's own context menu
+
+    /// What a line of PDFKit's context menu does, by the name of its action. PDFKit offers far more than the preview may do: on text
+    /// that merely READS like an address, a path, a mail address or a phone number it adds Open Link, Open With, Quick Look Link / File,
+    /// Compose Email, Add to Contacts, FaceTime — and "Open Link" opens whatever the text says (`file:`, `smb:`, an app's own scheme).
+    /// So the menu keeps only the lines known to be harmless and drops everything else, including lines a later macOS adds:
+    /// Copy / Copy Link, Look Up and Translate, Search with Google (a web search for the selected words, in the browser), the zoom lines
+    /// and Next / Previous Page. (The display modes go too: the preview is always one continuous column.)
+    public static let allowedMenuActions: Set<String> = [
+        "copy:", "copyLink:",
+        "_rvMenuItemAction", "_searchInGoogle:",
+        "zoomIn:", "zoomOut:", "_setActualSize:", "_setAutoSize:",
+        "goToNextPage:", "goToPreviousPage:",
+    ]
+
+    /// One line of a menu, as far as the filter cares: a divider, or a line with the name of its action (`nil` = it has none, a submenu).
+    public enum MenuLine: Equatable, Sendable {
+        case separator
+        case action(String?)
+    }
+
+    /// The lines of PDFKit's menu the preview keeps (their positions in `lines`): the allowed actions, with the dividers tidied — none
+    /// first, none last, never two in a row. An empty answer = show no menu.
+    public static func keptMenuLines(_ lines: [MenuLine]) -> [Int] {
+        var kept: [Int] = []
+        var pendingSeparator: Int?
+        for (index, line) in lines.enumerated() {
+            switch line {
+            case .separator:
+                if !kept.isEmpty { pendingSeparator = index }
+            case .action(let name):
+                guard let name, allowedMenuActions.contains(name) else { continue }
+                if let separator = pendingSeparator { kept.append(separator) }
+                pendingSeparator = nil
+                kept.append(index)
+            }
+        }
+        return kept
+    }
+
     // MARK: the strip of thumbnails
 
     /// What the user chose for the strip of page thumbnails (View ▸ Show / Hide Page Thumbnails, settings namespace `preview-pdf`);

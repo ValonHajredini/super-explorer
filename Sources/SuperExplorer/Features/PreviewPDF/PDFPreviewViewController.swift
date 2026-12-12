@@ -640,8 +640,9 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
 
     // MARK: PDFViewDelegate — a document is shown, never followed: every request of its own is refused
 
-    // (a link opens in one place only: the user's own click on a web address, in `PreviewPDFView.mouseUp`. Whatever PDFKit comes to ask
-    // here it decided for itself — a link it handled some other way, the document's own Print / Find / Go to Page / other-PDF actions.)
+    // (a link opens in two places only, both the user's own press on a web address: a click, in `PreviewPDFView.mouseUp`, and an assistive
+    // technology's press, in `PreviewPDFView.perform`. Whatever PDFKit comes to ask here it decided for itself — a link it handled some
+    // other way, the document's own Print / Find / Go to Page / other-PDF actions.)
 
     func pdfViewWillClick(onLink sender: PDFView, with url: URL) { pdfView.refused() }
     func pdfViewPerformPrint(_ sender: PDFView) { pdfView.refused() }
@@ -690,6 +691,12 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
             "keyboardInPDF": view.window?.firstResponder === pdfView,
         ]
         if let openMilliseconds { result["openMilliseconds"] = openMilliseconds }
+        // what the context menu on the selected text would offer (PDFKit's menu, cut down by `PreviewPDFView.tame`)
+        if let selection = pdfView.currentSelection, let page = selection.pages.first, let text = selection.string, !text.isEmpty {
+            let rect = pdfView.convert(selection.bounds(for: page), from: page)
+            result["selection"] = text
+            result["selectionMenu"] = pdfView.menuActions(atViewPoint: NSPoint(x: rect.midX, y: rect.midY))
+        }
         if phase == .failed { result["message"] = message.stringValue }
         if let document = pdfView.document { result["encrypted"] = document.isEncrypted }
         return result
