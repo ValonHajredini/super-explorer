@@ -77,7 +77,18 @@ Look the names up in the SDK, don't guess: `SDK=$(xcrun --show-sdk-path)`, then
 the **compositor capture** (`screencapture -l <window number>`, the window as the system draws it, glass included; an app may always
 capture its own windows). The driver falls back to the in-process render (flat, no glass) if that fails, says so in the answer,
 and the e2e screenshot tests fail on a fallback unless `SE_ALLOW_FLAT_SCREENSHOTS=1`. A story's screenshot must therefore come from
-a machine with a display. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
+a machine with a display. **A capture never hangs** (FLK): `screencapture` can hang for good while the display sleeps or the session is
+locked (a full gate once stood still 3.5 h on it), so every place that runs it — the driver's screenshot and the sheet picture
+(`E2EDriver+Screenshot` / `+SheetCapture`), the Quick Look panel capture, the context-menu probe — goes through
+`WindowCapture.run(windowNumber:to:)` (`Sources/SuperExplorer/E2E/WindowCapture.swift`). It waits at most 15 s on the main thread (run
+loop pumped, like `waitUntilExit`), ends a helper that is still running **by its own pid** (`BoundedProcess`, Core: SIGTERM, SIGKILL after
+2 s — never by name or pattern) and returns a `CaptureFailure` that says "did not finish within 15 s and was ended" plus the display
+state ("the display is asleep", "the screen is locked", "awake and unlocked"). The screenshot does not ask a hanging capture
+again, stops its tries after 25 s and falls back to the in-process picture with that note, so a driver request ends far inside the
+client's 60 s answer timeout; on a sleeping or locked display the screenshot tests accept the flat picture through
+`Display.flatScreenshotsAllowed` and `.needsAwakeDisplay` skips the rest, as before. New code that runs a helper which could wait on
+the screen or the network uses `BoundedProcess.run`, never a bare `waitUntilExit()`. Test seams (only with `SE_E2E=1`, below):
+`SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS`; `FLK_ScreenshotHangTests` stands in a capture that sleeps for ever. What the system draws on its own sidebar can differ by macOS release (on 27.2 Font Book's sidebar and
 ours look the same: a full-height glass column) — compare with a first-party app before "fixing" a native control.
 
 ### Native first — checklist (tick every line for your story)
@@ -141,6 +152,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
+| `SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS` | **only with `SE_E2E=1`**: the program the app runs where it would run `/usr/sbin/screencapture`, and how long (ms, default 15000) it waits for one capture before ending it by its pid (`WindowCapture`, FLK). A test stands in a program that records its pid and sleeps for ever to prove the app does not wait for it; `AppEnvironment.screencaptureExecutable` / `.screencaptureTimeoutSeconds` |
 | `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1) |
 | `SE_SUGGEST_DELAY_MS` | **only with `SE_E2E=1`**: Go to Folder and the path bar's field hold every folder-suggestion answer back this long (a busy machine, a slow disk), so a test can prove Enter never takes a late, older answer (Q2.12) |
 | `SE_E2E_SOCKET` | path of the Unix socket the driver listens on. Its folder must belong to the user and be mode `0700` — the app refuses anything else and exits (E2EKit makes `/private/tmp/se-e2e-run-<id>/driver.sock`, the app's log is `app.log` beside it) |
@@ -1885,7 +1897,8 @@ that reuses the folder only for a *setting* and wants a fresh window removes `<u
 `quit`, `lastScreenshotMethod`, `logTail()` (the app's stdout/stderr — a crash reason lands there), `socketPath`. An app that dies under a test fails
 it with `E2EError.appDied` (how it ended + its last log lines) instead of "connection closed"; a request the app does not
 answer within 60 s (its main thread is stuck — usually a modal menu or alert the test opened) fails with that reason
-instead of hanging the suite. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
+instead of hanging the suite (`FLK_ScreenshotHangTests` proves it with a driver request held by a capture that never ends); `quit()` gives
+the app 5 s, then SIGKILLs its own pid and waits at most 10 s more before it releases the machine slot. **Dragging** is `app.drag(fromX:fromY:toX:toY:modifiers:steps:)` (points in window coordinates, the same space as
 `click(x:y:)` and an element's `frame`), `app.drag(fromIdentifier:toX:toY:…)` or `app.drag(fromIdentifier:toIdentifier:…)`; the call shape is
 shared by several stories — extend it only by adding defaulted parameters. Helpers on the `[UIElement]` list:
 `with(identifier:)`, `text(identifier:)`, `subtree(of:)`, `cells(ofRow:)`, `identifiers(withPrefix:)`.

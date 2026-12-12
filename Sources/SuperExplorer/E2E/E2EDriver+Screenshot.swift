@@ -18,8 +18,12 @@ extension E2EDriver {
         var failure = ""
         if wanted != "in-process" {
             // a loaded machine can be slow to put a fresh window on screen (WindowServer answers "could not create image from
-            // window" until it has): keep the window in front without activating the app, and try for ~12 s before giving up
-            for attempt in 1...8 {
+            // window" until it has): keep the window in front without activating the app, and try for ~12 s before giving up.
+            // Two limits keep the whole request far inside the test client's 60 s answer timeout (FLK): a capture that HANGS
+            // (`screencapture` on a sleeping display — it was ended at its own 15 s deadline) is not asked again, and the tries
+            // as a whole stop after `captureBudget` seconds.
+            let started = Date()
+            attempts: for attempt in 1...8 {
                 window.orderFrontRegardless()
                 window.displayIfNeeded()
                 await settle(attempt == 1 ? 200 : 1500)
@@ -28,7 +32,9 @@ extension E2EDriver {
                     // a sheet is a window of its own, which the capture of its parent leaves out: draw it in (`E2EDriver+SheetCapture`)
                     if await compositeSheet(of: window, into: path) { captured["sheet"] = true }
                     return captured
-                case .failure(let reason): failure = "attempt \(attempt): \(reason)"
+                case .failure(let reason):
+                    failure = "attempt \(attempt): \(reason)"
+                    if reason.timedOut || Date().timeIntervalSince(started) > Self.captureBudget { break attempts }
                 }
             }
         }
@@ -39,12 +45,10 @@ extension E2EDriver {
         return result
     }
 
-    private struct CaptureFailure: Error, CustomStringConvertible {
-        let description: String
-        init(_ description: String) { self.description = description }
-    }
+    /// How long the compositor tries may take together before the driver gives up and draws the window in-process.
+    private static let captureBudget: TimeInterval = 25
 
-    /// `screencapture -x -o -l<window number>`: one window, no shadow, no sound.
+    /// `screencapture -x -o -l<window number>`: one window, no shadow, no sound — with a deadline (`WindowCapture`).
     private func compositorCapture(of window: NSWindow, to path: String) -> Result<[String: Any], CaptureFailure> {
         guard window.windowNumber > 0 else { return .failure(CaptureFailure("the window has no window number")) }
         guard window.isVisible else { return .failure(CaptureFailure("the window is not on screen")) }
@@ -52,20 +56,12 @@ extension E2EDriver {
         let url = URL(fileURLWithPath: path)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: url)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-x", "-o", "-l\(window.windowNumber)", path]
-        process.standardOutput = FileHandle.nullDevice
-        let errors = Pipe()
-        process.standardError = errors
-        do { try process.run() } catch { return .failure(CaptureFailure("cannot start screencapture: \(error)")) }
-        process.waitUntilExit()
-        let stderr = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard process.terminationStatus == 0 else {
-            return .failure(CaptureFailure("screencapture exited \(process.terminationStatus) \(stderr); window is \(occlusion)"))
+        // ended at its deadline, never waited for for ever (`WindowCapture`)
+        if case .failure(let failure) = WindowCapture.run(windowNumber: window.windowNumber, to: path) {
+            return .failure(CaptureFailure("\(failure.description); window is \(occlusion)", timedOut: failure.timedOut))
         }
         guard let data = try? Data(contentsOf: url), data.count > 2_000, let rep = NSBitmapImageRep(data: data), rep.pixelsWide > 100, rep.pixelsHigh > 100
-        else { return .failure(CaptureFailure("screencapture wrote no usable picture \(stderr)")) }
+        else { return .failure(CaptureFailure("screencapture wrote no usable picture; \(DisplayState.description); window is \(occlusion)")) }
         return .success(["path": path, "width": rep.pixelsWide, "height": rep.pixelsHigh, "method": "compositor"])
     }
 
