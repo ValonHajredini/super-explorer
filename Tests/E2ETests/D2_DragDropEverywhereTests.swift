@@ -281,6 +281,16 @@ struct D2_DragDropEverywhereTests {
             try await D1.settle("report.pdf copied into Alpha", app) { D1.exists(env.fx.path("Alpha/report.pdf")) }
             #expect(D1.exists(env.fx.path("report.pdf")))
 
+            // a folder would JOIN (a reference, it stays where it is): the app's own drag is answered "move" (the plain cursor), another
+            // app's "copy" — no other app is ever told that its folder "moved" (D2's review)
+            outcome = try await Self.dropAt(app, env, paths: [env.fx.path("Gamma")], x: at.x, y: at.y, phase: "hover")
+            #expect(outcome["operation"].string == "move", "\(outcome)")
+            try await D1.drop(app, env, [], phase: "exit")
+            outcome = try await Self.dropAt(app, env, paths: [env.fx.path("Gamma")], x: at.x, y: at.y, source: "foreign", phase: "hover")
+            #expect(outcome["operation"].string == "copy", "\(outcome)")
+            try await D1.drop(app, env, [], phase: "exit")
+            #expect(try await Self.groups(app)["groups"][0]["folders"].array.count == 2, "a drag that only rested on the tile added nothing")
+
             // a folder joins the group: no move, no copy — the folder stays where it is, and leaves the list (it is in a group now)
             outcome = try await Self.dropAt(app, env, paths: [env.fx.path("Gamma")], x: at.x, y: at.y)
             #expect(outcome["operation"].string != "none" && outcome["performed"].bool == true, "\(outcome)")
@@ -340,6 +350,42 @@ struct D2_DragDropEverywhereTests {
             try await Task.sleep(for: .milliseconds(400))
             #expect(D1.exists(env.fx.path("notes.md")) && !D1.exists(env.fx.path("Alpha/notes.md")))
             #expect(try await Self.groups(app)["groups"].array.first?["folders"].strings == before, "the group is as it was")
+        }
+    }
+
+    // MARK: undo — a tile's and the gallery's drops are transfers (TR1), journaled, so ⌘Z takes them back (U1)
+
+    @Test("A drop on a group's tile and a drop on a gallery tile are undone by ⌘Z like any move; the folder that joined the group stays in it")
+    func tileAndGalleryDropsAreUndone() async throws {
+        let env = try Self.makeEnv()
+        defer { env.cleanup() }
+        try await env.launch { app in
+            let id = try await Self.groupWithStrip(app, env)
+            let at = try await Self.tileCentre(app, id)
+            // a mixed drop on the tile: Gamma joins (a reference), notes.md moves into Alpha, the group's first folder
+            var outcome = try await Self.dropAt(app, env, paths: [env.fx.path("Gamma"), env.fx.path("notes.md")], x: at.x, y: at.y)
+            #expect(outcome["performed"].bool == true, "\(outcome)")
+            try await D1.settle("notes.md moved into Alpha", app) { D1.exists(env.fx.path("Alpha/notes.md")) && !D1.exists(env.fx.path("notes.md")) }
+            try await app.waitUntil("Gamma joined") { $0.feature("groups")["groups"][0]["folders"].array.count == 3 }
+            try await app.waitUntil("Undo names the move") { $0.feature("undo")["undoTitle"].string?.hasPrefix("Undo Move") == true }
+
+            try await app.key("cmd+z")
+            try await D1.settle("notes.md is back where it was", app) { D1.exists(env.fx.path("notes.md")) && !D1.exists(env.fx.path("Alpha/notes.md")) }
+            #expect((try? String(contentsOfFile: env.fx.path("notes.md"), encoding: .utf8)) == "n", "the same file, whole")
+            #expect(D1.listing(env.fx.path("Alpha")) == ["Deep", "a1.txt"], "the first folder is as it was")
+            // the join is no file operation: undo takes back what moved on disk, the group keeps the folder (the popover removes it)
+            let group = try #require(try await Self.group(app, id))
+            #expect(Self.heldNames(group) == ["Alpha", "Beta", "Gamma"] && D1.exists(env.fx.path("Gamma")))
+
+            // the gallery: a drop on a folder tile, then ⌘Z
+            try await Self.gallery(app)
+            outcome = try await D1.drop(app, env, ["report.pdf"], onto: "Delta")
+            #expect(outcome["operation"].string == "move" && outcome["performed"].bool == true, "\(outcome)")
+            try await D1.settle("report.pdf moved into Delta", app) { D1.exists(env.fx.path("Delta/report.pdf")) && !D1.exists(env.fx.path("report.pdf")) }
+            try await app.waitUntil("Undo names the move") { $0.feature("undo")["undoTitle"].string?.hasPrefix("Undo Move") == true }
+            try await app.key("cmd+z")
+            try await D1.settle("report.pdf is back", app) { D1.exists(env.fx.path("report.pdf")) && !D1.exists(env.fx.path("Delta/report.pdf")) }
+            #expect((try? String(contentsOfFile: env.fx.path("report.pdf"), encoding: .utf8)) == "pdf" && D1.listing(env.fx.path("Delta")) == ["d.md"])
         }
     }
 

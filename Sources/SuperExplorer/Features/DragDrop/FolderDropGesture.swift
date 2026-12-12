@@ -50,8 +50,12 @@ enum FolderGestures {
 
     /// The operation to answer for a drop that moves or copies nothing — a reference — out of what the source offers: an alias cue if
     /// it offers one, else the neutral one, else a move, else a copy. `[]` = the source offers nothing we may answer.
-    static func referenceOperation(offered mask: NSDragOperation) -> NSDragOperation {
-        for candidate: NSDragOperation in [.link, .generic, .move, .copy] where mask.contains(candidate) { return candidate }
+    ///
+    /// **Another app's drag is never answered `move`** (D2's review): the source is told the answer, and "moved" says its item left —
+    /// a reference leaves it where it is. For a drag that is not our own the order is alias, neutral, copy.
+    static func referenceOperation(offered mask: NSDragOperation, isOwnDrag: Bool) -> NSDragOperation {
+        let candidates: [NSDragOperation] = isOwnDrag ? [.link, .generic, .move, .copy] : [.link, .generic, .copy]
+        for candidate in candidates where mask.contains(candidate) { return candidate }
         return []
     }
 }

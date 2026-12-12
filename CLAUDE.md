@@ -1403,7 +1403,10 @@ D2 puts D1's adapters on the views D1 did not reach and gives groups their drops
   `FileDrop.perform`). A mixed drop does both. **Deviation from the story text** ("a file or folder dropped on a tile moves into the first folder"): a folder moving
   into the group's first folder would make the group's folders nest, which is what a group exists to avoid, and G1's `GroupDrag.plan` already says folders join. Refused
   (cursor "no", tile not lit): everything already in the first folder, only folders the group holds, an alias-only drag. The lit look is
-  `GroupDropHighlight.shared` (`features.groups.drop`: `tile`, `addTile`, `operation`).
+  `GroupDropHighlight.shared` (`features.groups.drop`: `tile`, `addTile`, `operation`). **A join from another app is answered `copy`, never `move`**
+  (the tile, the popover's Add Folder, and `FolderGestures.referenceOperation(offered:isOwnDrag:)` for the ⌥⌘ gesture): the source is told the answer,
+  and no other app is told "moved" about a folder that stays where it is. The file part of a tile drop is a `DropPerformer` transfer, so ⌘Z takes
+  it back (`tileAndGalleryDropsAreUndone`); the join itself is no file operation and stays (the popover removes a folder).
 - **The popover's "Add Folder · or drop one here"** (`GroupAddFolderDrop`): folders the group does not hold join it (files and held folders refuse). Caveat: the popover is a
   transient window, so a real drag from the list may dismiss it before the drop; the seam proves the drop site (`dragdrop.e2e-drop` takes a `"window"` number now, so a
   `point` can be in the popover's window — `DragDropE2E.Job.window`).

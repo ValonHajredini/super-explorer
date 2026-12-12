@@ -33,7 +33,7 @@ final class GroupDropGesture: FolderDropGesture {
         }
         guard case .make(let target, let dropped) = GroupDropRules.make(facts: FileDrop.shared.facts(for: info), onto: folder.url) else { return nil }
         // the cursor says "a reference, nothing moves": an alias cue when the source offers one, else the neutral cursor
-        let operation = FolderGestures.referenceOperation(offered: info.draggingSourceOperationMask)
+        let operation = FolderGestures.referenceOperation(offered: info.draggingSourceOperationMask, isOwnDrag: FileDrop.shared.isOwn(info))
         guard !operation.isEmpty else { return nil }
         return FolderGestureOffer(operation: operation, items: dropped, name: "make-group") {
             let name = GroupDrag.name(target: target.lastPathComponent, dropped: dropped.map(\.lastPathComponent))
@@ -89,9 +89,13 @@ enum GroupDragFacts {
     }
 }
 
-/// The operation a drop that moves nothing answers (folders joining a group): a move when the source offers one, else a copy.
+/// The operation a drop that moves nothing answers (folders joining a group). A drag of this app's own: a move when the source offers
+/// one (the plain cursor), else a copy. **Another app's drag is always answered `copy`**: a source is told what the drop did, and
+/// "moved" would tell Finder its folder left — it did not, it is only shown in a group — so no other app is ever told that about an
+/// item that stays where it is (as everywhere in this app, what is not provably our own drag never moves).
 @MainActor
-private func referenceProposal() -> DropProposal {
+private func referenceProposal(isOwnDrag: Bool) -> DropProposal {
+    guard isOwnDrag else { return DropProposal(operation: .copy) }
     let offered = FileDrop.shared.offeredOperations(from: nil)
     return DropProposal(operation: offered.isDisjoint(with: [.move, .generic]) && offered.contains(.copy) ? .copy : .move)
 }
@@ -112,7 +116,7 @@ struct GroupTileDrop: DropDelegate {
 
     private func proposal(for plan: GroupDropRules.TilePlan) -> DropProposal {
         if case .accept(_, let choice)? = plan.move { return DropProposal(operation: choice.mode == .copy ? .copy : .move) }
-        return referenceProposal()
+        return referenceProposal(isOwnDrag: FileDrop.shared.isOwn(urls: GroupDragFacts.current().urls))
     }
 
     func validateDrop(info: DropInfo) -> Bool { decision.isAccepted }
@@ -185,7 +189,7 @@ struct GroupAddFolderDrop: DropDelegate {
             return DropProposal(operation: .forbidden)
         }
         GroupDropHighlight.shared.setAddTile(groupID)
-        let answer = referenceProposal()
+        let answer = referenceProposal(isOwnDrag: FileDrop.shared.isOwn(urls: GroupDragFacts.current().urls))
         GroupDropHighlight.shared.setOperation(answer.operation)
         return answer
     }
