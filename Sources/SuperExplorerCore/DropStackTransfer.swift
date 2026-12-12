@@ -191,9 +191,9 @@ extension DropStack {
 /// - the drag is still in flight (AppKit hands the drop to the destination before it tells the source the drag ended), or it ended a
 ///   moment ago (`graceSeconds`, or while a transfer is still at work) WITH a move — a cancelled drag, a copy (⌥, another disk, the card itself), a link or the Dock's Trash has
 ///   no move to match;
-/// - no other drag has begun since ours: the system-wide drag pasteboard still has the `changeCount` our session left (every drag that
-///   starts, in any app, rewrites it — D1's rule for its own drags), so a Finder drag of the same files, or a later drag of them in a pane,
-///   is never ours;
+/// - no other drag has begun since ours — while it is in flight too: the system-wide drag pasteboard still has the `changeCount` our
+///   session left (every drag that starts, in any app, rewrites it — D1's rule for its own drags, `FileDrop.isOwn(urls:)`), so a Finder
+///   drag of the same files, or a later drag of them in a pane, is never ours;
 /// - every file that moved is one the drag carried.
 /// Anything else (⌘X ⌘V of the same files a second later, an undo, a rename) is followed like any move: the items stay, at their new place.
 public struct DropStackDrag: Equatable, Sendable {
@@ -231,10 +231,10 @@ public struct DropStackDrag: Equatable, Sendable {
     /// `froms` = where the moved files were; `changeCount` = the drag pasteboard's now; `transferRunning` = a transfer (TR1) is still
     /// at work — a big drop journals its move only when its transfer is done, minutes later perhaps, so the moment lasts while one runs.
     public func judge(froms: [String], now: Date, changeCount current: Int, transferRunning: Bool = false) -> Verdict {
-        if let endedAt {
-            if current != changeCount { return .expired }
-            if !transferRunning, now.timeIntervalSince(endedAt) > Self.graceSeconds { return .expired }
-        }
+        // another drag began since ours — in flight or ended, ours is over (one pointer drags one thing at a time): this is also what
+        // ends a drag whose "ended" AppKit never delivered, so it can never stay "in flight" and claim some later move
+        if current != changeCount { return .expired }
+        if let endedAt, !transferRunning, now.timeIntervalSince(endedAt) > Self.graceSeconds { return .expired }
         let moved = Set(froms.map(DropStack.key))
         return !moved.isEmpty && moved.isSubset(of: keys) ? .ours : .notOurs
     }

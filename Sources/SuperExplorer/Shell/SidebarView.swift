@@ -46,7 +46,9 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .accessibilityIdentifier("sidebar")
         .background(SidebarKeysStayInTheList())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // a bar, not a bare inset (DS1's review): the system gives a bar its own scroll edge, so the rows of a sidebar that is longer
+        // than the window end above the pinned card — under a plain `safeAreaInset` they showed through it, text over text
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 ForEach(bottomSections) { section in
                     if case .view(let make) = section.content { make(context) }

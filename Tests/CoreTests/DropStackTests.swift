@@ -354,6 +354,16 @@ struct DropStackDragTests {
         #expect(nfd.judge(froms: ["/a/Re\u{0301}sume\u{0301}.pdf"], now: t0, changeCount: 1) == .ours)
     }
 
+    @Test func aDragStillCountedInFlightIsOverOnceAnotherDragBegan() {
+        // AppKit never said "ended" (the fan left the window mid-drag): the drag pasteboard was rewritten since, so some other drag is in
+        // flight — Finder's, or a pane's of the very same files — and its move is not the stack's drop, however long ago ours began
+        let drag = DropStackDrag(carrying: ["/a/one.txt", "/b/two.txt"], changeCount: 41)
+        #expect(drag.judge(froms: ["/a/one.txt", "/b/two.txt"], now: t0, changeCount: 42) == .expired)
+        #expect(drag.judge(froms: ["/a/one.txt"], now: t0.addingTimeInterval(3600), changeCount: 42, transferRunning: true) == .expired)
+        // while nothing else was dragged it is still ours, whatever the clock says (a long drag is a drag)
+        #expect(drag.judge(froms: ["/a/one.txt"], now: t0.addingTimeInterval(3600), changeCount: 41) == .ours)
+    }
+
     @Test func aDragThatEndedWithoutMovingHasNoDropToMatch() {
         // cancelled, copied (⌥, another disk, the card), a link, the Dock's Trash: a later move of the same files is never the drop
         var drag = DropStackDrag(carrying: ["/a/one.txt"], changeCount: 7)

@@ -226,8 +226,8 @@ final class DropStackStore {
         }
     }
 
-    /// Is a move of `moves` the drop of the stack drag? (`DropStackDrag.judge`: in flight, or ended a moment ago with a move while no
-    /// other drag has begun since — and only for files the drag carried.)
+    /// Is a move of `moves` the drop of the stack drag? (`DropStackDrag.judge`: in flight, or ended a moment ago with a move — in both
+    /// cases only while no other drag has begun since, in any app — and only for files the drag carried.)
     private func isStackDrop(_ moves: [(from: String, to: String)]) -> Bool {
         guard let drag = stackDrag else { return false }
         let verdict = drag.judge(
@@ -292,30 +292,34 @@ final class DropStackStore {
         let what = Formatting.itemCount(roots.count)
         let place = Self.name(of: target)
         post(mode == .move ? String(localized: "Moving \(what) to “\(place)”…") : String(localized: "Copying \(what) to “\(place)”…"), isProblem: false, sticky: true)
-        let result = await center.run(
+        var arrived: [String] = []
+        await center.run(
             transfer, sources: sources, mode: fileMode,
             work: { ops, tracker in ops.paste(sources, into: target, mode: fileMode, transfer: tracker) },
             finished: { result in
                 // before the next transfer in these folders starts: the journal keeps their order. The follow-up of these two entries is
-                // ours to apply, item by item, below (any other entry meanwhile — a rename, a trash of an item added since — is followed)
+                // ours to apply, item by item (any other entry meanwhile — a rename, a trash of an item added since — is followed)
                 recordingOwnOutcome = true
                 journal.record(.copy, items: result.copied)
                 journal.record(.move, items: result.moved)
                 recordingOwnOutcome = false
+                // …and the stack says what the disk says in the same turn, saved: a quit that cancelled this transfer goes on the moment
+                // it is over, and the next launch must not find moved items at their old place
+                let outcome = DropStackOutcome(stack: attempted, result: result)
+                var next = stack
+                _ = next.replace(with: outcome.updated(stack: stack.paths, mode: mode, keep: keepAfterMove))
+                for failure in outcome.failures { reasons[failure.path] = failure.sentence }
+                stack = next
+                busy = false
+                var text = outcome.message(mode: mode, destination: place)
+                if away > 0 {
+                    text += " " + (away == 1 ? String(localized: "1 item was left out: it is not available.") : String(localized: "\(away) items were left out: they are not available."))
+                }
+                post(text, isProblem: outcome.failedCount > 0 || away > 0)
+                changed()
+                arrived = outcome.arrivedPaths
             })
-        let outcome = DropStackOutcome(stack: attempted, result: result)
-        var next = stack
-        _ = next.replace(with: outcome.updated(stack: stack.paths, mode: mode, keep: keepAfterMove))
-        for failure in outcome.failures { reasons[failure.path] = failure.sentence }
-        stack = next
-        busy = false
-        var text = outcome.message(mode: mode, destination: Self.name(of: target))
-        if away > 0 {
-            text += " " + (away == 1 ? String(localized: "1 item was left out: it is not available.") : String(localized: "\(away) items were left out: they are not available."))
-        }
-        post(text, isProblem: outcome.failedCount > 0 || away > 0)
-        changed()
-        await Self.select(outcome.arrivedPaths.map { URL(fileURLWithPath: $0) }, in: target)
+        await Self.select(arrived.map { URL(fileURLWithPath: $0) }, in: target)
     }
 
     private static func name(of folder: URL) -> String {

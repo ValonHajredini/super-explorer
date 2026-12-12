@@ -94,8 +94,17 @@ struct DS1_DropStackTests {
         return outcome
     }
 
+    /// A click on one of the card's controls, once it stands still: the card is a row of the sidebar list, and the list glides a row whose
+    /// height changed (items came, a status line appeared) to its new size — a click aimed at a control that is still moving lands beside it.
     static func pressButton(_ app: SuperExplorerApp, _ identifier: String) async throws {
-        try await app.waitForElement("\(identifier) on screen") { $0.identifier == identifier }
+        var last = try await app.waitForElement("\(identifier) on screen") { $0.identifier == identifier }.frame
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            try await Task.sleep(for: .milliseconds(60))
+            guard let now = try await app.element(identifier: identifier)?.frame else { continue }
+            if now == last { break }
+            last = now
+        }
         try await app.click(identifier: identifier)
     }
 
