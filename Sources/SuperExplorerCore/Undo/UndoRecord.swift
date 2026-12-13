@@ -48,7 +48,7 @@ public struct UndoRecord: Sendable, Equatable {
     /// The operations that put a new item at `to`: undoing them sends that item to the Trash.
     public static func creates(_ op: JournalOp) -> Bool {
         switch op {
-        case .copy, .duplicate, .newFolder, .newFile: true
+        case .copy, .duplicate, .newFolder, .newFile, .extract: true
         case .move, .rename, .trash: false
         }
     }
@@ -63,7 +63,7 @@ public struct UndoRecord: Sendable, Equatable {
                 UndoItem(from: item.from, to: nil, node: item.to.flatMap(FileNode.of), stamp: nil, trashedURL: item.to)
             case .move, .rename:
                 UndoItem(from: item.from, to: item.to, node: item.to.flatMap(FileNode.of))
-            case .copy, .duplicate, .newFolder, .newFile:
+            case .copy, .duplicate, .newFolder, .newFile, .extract:
                 UndoItem(from: item.from, to: item.to, node: item.to.flatMap(FileNode.of), stamp: item.to.flatMap { FileStamp.of($0) })
             }
         }

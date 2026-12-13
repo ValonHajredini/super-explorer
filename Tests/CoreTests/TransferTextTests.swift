@@ -11,6 +11,7 @@ struct TransferTextTests {
         #expect(TransferText.title(kind: .copy, items: 3, destinationName: "Downloads") == "Copying 3 items to “Downloads”")
         #expect(TransferText.title(kind: .move, items: 1, destinationName: "Documents") == "Moving 1 item to “Documents”")
         #expect(TransferText.title(kind: .duplicate, items: 2, destinationName: "ignored") == "Duplicating 2 items")
+        #expect(TransferText.title(kind: .extract, items: 1, destinationName: "Downloads") == "Extracting 1 item to “Downloads”")
     }
 
     @Test func theFractionIsKnownOnlyWhenTheTotalIsAndHonest() {

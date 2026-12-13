@@ -128,7 +128,7 @@ public enum UndoEngine {
                         try toTrash(&item, at: original, env: env)
                         happened(.trash, JournalItem(from: original, to: item.trashedURL))
                     }
-                case .copy, .duplicate, .newFolder, .newFile:
+                case .copy, .duplicate, .newFolder, .newFile, .extract:
                     guard let created = item.to else { throw UndoFailure(.notRecorded) }
                     if direction == .undo {
                         try toTrash(&item, at: created, env: env)

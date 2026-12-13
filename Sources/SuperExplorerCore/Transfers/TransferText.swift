@@ -3,6 +3,8 @@ import Foundation
 /// What a transfer is, for its wording.
 public enum TransferKind: String, Sendable, Equatable {
     case copy, move, duplicate
+    /// Unpacking an archive (P4): the bar counts the bytes written, its total is the unpacked size the archive's table of contents gives.
+    case extract
 }
 
 /// The words and numbers of a transfer row, pure so they are unit-tested (Hap's `features/transfers/logic.ts`): the title, the bar's
@@ -21,6 +23,7 @@ public enum TransferText {
         case .copy: return String(localized: "Copying \(count) to “\(destinationName)”")
         case .move: return String(localized: "Moving \(count) to “\(destinationName)”")
         case .duplicate: return String(localized: "Duplicating \(count)")
+        case .extract: return String(localized: "Extracting \(count) to “\(destinationName)”")
         }
     }
 
@@ -61,7 +64,11 @@ public enum TransferText {
         if s.isWaiting { return waiting }
         guard let total = s.bytesTotal, s.bytesDone <= total else {
             if s.bytesDone == 0 { return String(localized: "Preparing…") }
-            return kind == .move ? String(localized: "\(size(s.bytesDone)) moved") : String(localized: "\(size(s.bytesDone)) copied")
+            switch kind {
+            case .move: return String(localized: "\(size(s.bytesDone)) moved")
+            case .extract: return String(localized: "\(size(s.bytesDone)) extracted")
+            case .copy, .duplicate: return String(localized: "\(size(s.bytesDone)) copied")
+            }
         }
         let base = String(localized: "\(size(s.bytesDone)) of \(size(total))")
         guard let timeLeft else { return base }

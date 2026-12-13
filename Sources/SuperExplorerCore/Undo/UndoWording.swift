@@ -16,6 +16,7 @@ public enum UndoWording {
         case .duplicate: ofItems(String(localized: "Duplicate"), op: op, items)
         case .newFolder: String(localized: "New Folder")
         case .newFile: String(localized: "New File")
+        case .extract: ofItems(String(localized: "Extract"), op: op, items)
         }
     }
 
@@ -37,6 +38,7 @@ public enum UndoWording {
         case .duplicate: String(localized: "duplicate")
         case .newFolder: String(localized: "new folder")
         case .newFile: String(localized: "new file")
+        case .extract: String(localized: "extract")
         case .trash: String(localized: "move to the Trash")
         }
     }

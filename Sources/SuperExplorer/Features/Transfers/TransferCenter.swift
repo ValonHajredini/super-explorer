@@ -69,7 +69,7 @@ final class TransferCenter {
     /// cancelled, which returns at once.
     @discardableResult
     func run<Result: Sendable>(
-        _ transfer: Transfer, sources: [URL], mode: PasteMode,
+        _ transfer: Transfer, sources: [URL], mode: PasteMode, measure: Bool = true,
         work: @escaping @Sendable (FileOperations, TransferTracker) -> Result, finished: (Result) -> Void
     ) async -> Result {
         let tracker = transfer.tracker
@@ -80,18 +80,19 @@ final class TransferCenter {
 
         // the pre-walk runs next to the copy: it only gives the bar its total, and gives up when it takes long
         let destination = transfer.destination
-        let walk = Task.detached(priority: .utility) {
+        // (an extraction sets its own totals from the archive's table of contents: there is nothing on disk to walk)
+        let walk = measure ? Task.detached(priority: .utility) {
             var info = stat()
             let device: dev_t? = stat(destination.path, &info) == 0 ? info.st_dev : nil
             let measured = TransferMeasure.measure(sources, mode: mode, destinationDevice: device, isCancelled: { Task.isCancelled || tracker.isCancelled })
             if let measured { tracker.setTotals(bytes: measured.bytes, files: measured.files) }
-        }
+        } : nil
 
         let operations = AppServices.shared.fileOperations
         let result = await withCheckedContinuation { (continuation: CheckedContinuation<Result, Never>) in
             Self.workQueue.async { continuation.resume(returning: work(operations, tracker)) }
         }
-        walk.cancel()
+        walk?.cancel()
 
         transfer.finish()
         finished(result)

@@ -80,8 +80,8 @@ public struct FileOperations: Sendable {
     }
 
     /// The id of a new copy operation that will make working folders in `folders` (written down in the ledger until `endStaging`).
-    private func beginStaging(in folders: [URL]) -> String { ledger?.begin(in: folders) ?? UUID().uuidString }
-    private func endStaging(_ operation: String) { ledger?.end(operation) }
+    func beginStaging(in folders: [URL]) -> String { ledger?.begin(in: folders) ?? UUID().uuidString }
+    func endStaging(_ operation: String) { ledger?.end(operation) }
 
     // MARK: paste
 
@@ -341,7 +341,7 @@ public struct FileOperations: Sendable {
     }
 
     /// Rename `item` onto the first free name `nameAt` gives in `destination`.
-    private func land(_ item: URL, in destination: URL, nameAt: (Int) -> String) throws -> URL {
+    func land(_ item: URL, in destination: URL, nameAt: (Int) -> String) throws -> URL {
         try FileSystem.claimName(in: destination, nameAt: nameAt, create: { try moveWithoutReplacing(item, $0) })
     }
 
