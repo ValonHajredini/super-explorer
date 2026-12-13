@@ -447,3 +447,30 @@ extension MS1_MouseAndSelectionTests {
         }
     }
 }
+
+// MARK: - review: the previews that have views of their own (P4)
+
+extension MS1_MouseAndSelectionTests {
+    @Test("Back and Forward work with the pointer over an HTML preview and over a ZIP's listing")
+    func backOverHTMLAndZipPreviews() async throws {
+        var zip = ZipWriter()
+        zip.folder("site")
+        zip.file("site/index.html", "<h1>Hello</h1>\n")
+        let fx = try Fixture.make(["Alpha/page.html": "<!doctype html><h1>Page</h1>", "Alpha/pack.zip": .data(zip.data())])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.command("view.as-list")
+            try await app.doubleClick(identifier: Self.entry(fx, "Alpha"))
+            try await app.waitUntil("in Alpha") { $0.pane.path == fx.path("Alpha") }
+            if try await app.element(identifier: "preview.pane") == nil { try await app.command("preview.toggle") }
+
+            for (file, view) in [("Alpha/page.html", "preview.html.page"), ("Alpha/pack.zip", "preview.archive.outline")] {
+                for how in [Gesture.swipe, .buttons] {
+                    try await app.click(identifier: Self.entry(fx, file))
+                    let frame = try await app.waitForElement(timeout: 20, "the preview of \(file)") { $0.identifier == view }.frame
+                    try await Self.backAndForward(app, fx, how, at: Self.centre(frame), view)
+                }
+            }
+        }
+    }
+}
