@@ -28,6 +28,13 @@ struct P4_HTMLStageTests {
             "scene.html": .file(Self.scene("One gateway", colour: "#14532d")),
             "index.html": .file(index),
             "compositions/open.html": .file(Self.scene("Opening", colour: "#1e3a8a")),
+            "captions.html": .file(
+                """
+                <template><style>.line{opacity:0;font:700 120px sans-serif;color:#fff;position:absolute;top:500px;left:100px}</style>
+                <div id="root" data-composition-id="captions" data-width="1920" data-height="1080"></div>
+                <script>for (const text of ['First line', 'Second line']) { const d = document.createElement('div'); d.className = 'line';
+                d.textContent = text; document.getElementById('root').appendChild(d) }; gsap.timeline()</script></template>
+                """),
             "empty.html": .file("<!doctype html><script src=\"https://cdn.example/x.js\"></script><div></div>"),
         ])
         defer { fx.delete() }
@@ -44,6 +51,14 @@ struct P4_HTMLStageTests {
                 #expect(P4.renderer(try await app.state())["blank"].bool == false)
                 _ = try await app.screenshot(shot)
             }
+
+            try await P4_PreviewHTMLTests.select(app, fx, "captions.html")
+                try await app.waitUntil(timeout: 20, "the captions are drawn") {
+                    P4.renderer($0)["staged"].bool == true && P4.renderer($0)["pageBackground"].string != nil
+                }
+                try await Task.sleep(for: .milliseconds(2200))
+                #expect(P4.renderer(try await app.state())["blank"].bool == false, "the first line is shown")
+                _ = try await app.screenshot("P4-preview-html-captions")
 
             try await P4_PreviewHTMLTests.select(app, fx, "empty.html")
             try await app.waitUntil(timeout: 20, "the empty page says why") { P4.renderer($0)["blank"].bool == true }

@@ -71,9 +71,15 @@ public enum HTMLStage {
         // read before the scripts go: the tags of the filled page, its scenes included
         let isComposition = contains(out, "data-composition-id")
         let info = isComposition ? canvas(out, mask(out)) : Info()
-        if isComposition { out = withoutScripts(out) }
+        // a captions layer may build its lines with its own script: that one stays
+        let isCaptions =
+            !isIndex && tags(out, mask(out), with: "data-composition-id").contains {
+                value("data-composition-id", in: $0.text)?.lowercased().contains("caption") == true
+            }
+        if isComposition && !isCaptions { out = withoutScripts(out) }
         if isIndex { out += Array("\n<style>[data-composition-src]{position:absolute;inset:0}</style>\n".utf8) }
         if let width = info.width, let height = info.height { out += Array(fit(width: width, height: height).utf8) }
+        if isComposition { out += Array(reveal.utf8) }
         if !String(decoding: out.prefix(256), as: UTF8.self).lowercased().contains("<!doctype") {
             out = Array("<!DOCTYPE html>\n".utf8) + out
         }
@@ -101,6 +107,18 @@ public enum HTMLStage {
             .replacingOccurrences(of: "#root(?![-\\w])", with: "#\(name)", options: .regularExpression)
         return Array(text.utf8)
     }
+
+    /// A still in which every text is hidden until the animation shows it (captions) would be empty: the first one is shown.
+    private static let reveal = """
+
+        <script>(function(){function off(e){for(;e&&e!==document.body;e=e.parentElement){var s=getComputedStyle(e);\
+        if(s.opacity==='0'||s.visibility==='hidden')return true}return false}\
+        var t=[].filter.call(document.body.querySelectorAll('*'),function(e){return !/^(SCRIPT|STYLE)$/.test(e.tagName)&&\
+        [].some.call(e.childNodes,function(n){return n.nodeType===3&&n.textContent.trim()})});\
+        if(!t.length||!t.every(off))return;for(var e=t[0];e&&e!==document.body;e=e.parentElement){var s=getComputedStyle(e);\
+        if(s.opacity==='0')e.style.opacity='1';if(s.visibility==='hidden')e.style.visibility='visible'}})()</script>
+
+        """
 
     /// Is this a relative path to a page below the document's folder, as a slot may name one?
     public static func isSlotPath(_ path: String) -> Bool {
