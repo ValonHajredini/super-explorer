@@ -30,7 +30,9 @@ else
     exit 1
   fi
   echo "signing with: $IDENTITY"
-  codesign --force --deep --sign "$IDENTITY" --timestamp=none "$APP"
+  # hardened runtime + Apple's timestamp: what notarization (scripts/notarize.sh) asks for
+  codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" \
+    --entitlements "$(dirname "$0")/../Resources/SuperExplorer.entitlements" "$APP"
 fi
 codesign --verify --deep --strict "$APP"
 echo "signature verified: $APP"
