@@ -1,9 +1,9 @@
 # Super Explorer — tasks
 
-Status as of Sunday 13 December 2026, 01:02. P6 is merged into local main (not pushed). Build and unit tests pass (1066). Four e2e
+Status as of Sunday 13 December 2026, 01:02. P6 is on GitLab main. Build and unit tests pass (1066). Four e2e
 tests that wait on a file change failed after the merge and are being rerun. The full e2e run is still owed.
 
-## Done: on GitLab main (32)
+## Done: on GitLab main (33)
 
 - [x] S0.1 — app window, file list
 - [x] SB1 — sidebar
@@ -37,10 +37,7 @@ tests that wait on a file change failed after the merge and are being rerun. The
 - [x] P3 — PDF preview
 - [x] R1 — open from Dock / Finder (Dock drop, `open -a`, Open With, privacy prompt: check by hand)
 - [x] P2 — code / text / Markdown preview
-
-## Merged locally, not pushed (1)
-
-- [~] P6 — video / audio preview
+- [x] P6 — video / audio preview
 
 ## Not done (9)
 
