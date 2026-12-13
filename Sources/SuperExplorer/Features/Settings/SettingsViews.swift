@@ -49,6 +49,8 @@ struct GeneralSettingsView: View {
                 .accessibilityIdentifier("settings.show-hidden")
 
             FileViewerSettingsRows()
+
+            FinderTakeoverSettings()  // X8: open folders from the Desktop and Finder here; open at login
         }
         .formStyle(.columns)
         .padding(20)

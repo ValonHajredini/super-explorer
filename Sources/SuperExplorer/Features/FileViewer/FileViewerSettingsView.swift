@@ -20,7 +20,7 @@ struct FileViewerSettingsRows: View {
             }
             note(
                 Text(
-                    "When another app shows a file in Finder, it opens in Super Explorer instead. Folders you open on the Desktop or in Finder still open in Finder."
+                    "When another app shows a file in Finder, it opens in Super Explorer instead. Folders you open on the Desktop or in Finder still open in Finder, unless you turn on the option below."
                 )
             )
             .accessibilityIdentifier("settings.file-viewer-note")

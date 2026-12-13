@@ -537,6 +537,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
             "actions": context.registry.applicablePreviewActions(context.commandContext()).map(\.id),
         ]
         result["revealed"] = context.services.opener.revealed
+        result["revealRoutes"] = context.services.opener.revealRoutes
         if case .single(let entry) = state.target {
             result["openWithApps"] = PreviewOpenWith.applicationNames(for: [entry.url])
             result["sections"] = context.registry.previewSections.items.filter { $0.when?(entry) ?? true }.map(\.id)

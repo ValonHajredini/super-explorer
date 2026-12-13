@@ -12,6 +12,10 @@ final class OpenService {
     init(recordOnly: Bool) { self.recordOnly = recordOnly }
 
     func open(_ url: URL) {
+        // a folder handed to the system opens in Finder: that window is one we asked for (X8), not one to take over
+        if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true, !isApplicationBundle(url) {
+            FinderTakeover.shared.expectFinderWindows(opening: [url])
+        }
         if recordOnly {
             recorded.append(url.path)
         } else {
@@ -28,21 +32,32 @@ final class OpenService {
         }
     }
 
-    func reveal(_ url: URL) {
-        if recordOnly { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
+    func reveal(_ url: URL) { reveal([url]) }
+
+    private func isApplicationBundle(_ url: URL) -> Bool { url.pathExtension.lowercased() == "app" }
 
     /// What was asked to be shown in Finder (several at once: one Finder window selects them all). Recorded, never done, under e2e.
     private(set) var revealed: [[String]] = []
 
-    /// Show `urls` in Finder, all selected in one window (the preview pane's "Show in Finder").
+    /// How each of those was delivered, in order (`FinderReveal.Route.rawValue`). Recorded under e2e.
+    private(set) var revealRoutes: [String] = []
+
+    /// Show `urls` in Finder, all selected in one window (the preview pane's "Show in Finder"). It reaches FINDER, whoever the Mac's
+    /// file viewer is: with X7's setting on, the system's own call would come straight back here (`FinderReveal`).
     func reveal(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        FinderTakeover.shared.expectFinderWindows(revealing: urls)   // X8: the window that comes is one we asked for
+        let store = FileViewerStore.shared
+        store.refresh()   // another app (or Terminal) may have changed the preference since the Settings box was drawn
+        let route = FinderReveal.route(for: store.setting.owner)
         if recordOnly {
             revealed.append(urls.map(\.path))
-        } else {
-            NSWorkspace.shared.activateFileViewerSelecting(urls)
+            revealRoutes.append(route.rawValue)
+            return
+        }
+        switch route {
+        case .system: NSWorkspace.shared.activateFileViewerSelecting(urls)
+        case .finder: FinderReveal.reveal(urls)
         }
     }
 
