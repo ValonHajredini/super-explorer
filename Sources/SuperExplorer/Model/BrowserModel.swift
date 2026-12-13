@@ -105,6 +105,15 @@ final class BrowserModel {
         return opened.id
     }
 
+    /// "Open Terminal in New Pane" (TM2): another terminal for `folder`, made active.
+    @discardableResult
+    func openNewTerminal(in folder: URL, from origin: PaneID) -> PaneID? {
+        guard let opened = state.openNewTerminal(in: folder, from: origin) else { return nil }
+        release(opened.change)
+        sync(opened.id)
+        return opened.id
+    }
+
     /// The file pane beside `id` (itself when it lists files), made active; made when the tab has only terminals.
     @discardableResult
     func revealFilePane(near id: PaneID) -> PaneID? { filePane(for: id) }
@@ -197,6 +206,7 @@ final class BrowserModel {
     func applyRestoredPane(_ id: PaneID, from original: SessionPane, sanitized: SessionPane) {
         guard let pane = state.pane(id), pane.path == PathUtil.url(original.path), sanitized != original else { return }
         var restored = PaneState(restoring: sanitized, id: id)
+        restored.partner = pane.partner
         if restored.path == pane.path {
             restored.selection = pane.selection
             restored.anchor = pane.anchor

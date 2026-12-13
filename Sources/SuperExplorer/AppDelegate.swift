@@ -74,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌘Q while files are being copied: every transfer is cancelled like its Cancel button would (the item in progress is removed again,
     /// nothing half-written stays behind) and the quit waits for that — at most 5 s, then it goes ahead.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // a terminal that is running something asks first (TM2); "Close" quits again
+        guard TerminalCloseGuard.shared.shouldTerminate() else { return .terminateCancel }
         SessionRecorder.shared.saveForTermination()
         guard TransferCenter.shared.hasTransfers else { return .terminateNow }
         Task {

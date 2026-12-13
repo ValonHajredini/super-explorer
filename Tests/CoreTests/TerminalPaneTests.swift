@@ -83,9 +83,12 @@ struct TerminalRevealTests {
 
     @Test func theNearestFilePaneBeforeElseAfter() {
         let s = state("tftf", layout: .quad)
-        #expect(s.activeTab.filePane(near: ids(s)[2]) == ids(s)[1])
+        // each terminal has a file pane of its own (TM2): the first has only the one after it, so the second gets the next
         #expect(s.activeTab.filePane(near: ids(s)[0]) == ids(s)[1])
+        #expect(s.activeTab.filePane(near: ids(s)[2]) == ids(s)[3])
         #expect(s.activeTab.filePane(near: ids(s)[3]) == ids(s)[3])
+        let one = state("fft", layout: .quad)
+        #expect(one.activeTab.filePane(near: ids(one)[2]) == ids(one)[1], "before wins over farther away")
     }
 
     @Test func aTabOfOnlyATerminalGetsAListOnItsLeft() throws {

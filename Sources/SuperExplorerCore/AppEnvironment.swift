@@ -31,6 +31,10 @@ public struct AppEnvironment: Sendable, Equatable {
     /// test can watch and cancel a copy of a few megabytes (TR1). 0 otherwise — a real run cannot be slowed by a stray variable.
     public var copyThrottleMilliseconds: Int
 
+    /// `SE_E2E_CONFIRM_QUIT=1` — **only with `SE_E2E=1`**: ⌘Q asks about a busy terminal, as it does for the user (TM2). Without it a
+    /// test's own quit is never held back.
+    public var confirmsQuit: Bool = true
+
     /// `SE_VOLUMES_DIR` — **only with `SE_E2E=1`**: the Locations section lists this folder's contents as the mounted volumes
     /// (a symlink to `/` names the boot volume, every other folder is a drive) instead of the real ones, so a test never
     /// shows the developer's drives. nil otherwise.
@@ -89,6 +93,7 @@ public struct AppEnvironment: Sendable, Equatable {
             nonEmpty("SE_USER_DATA").map { PathUtil.url(($0 as NSString).expandingTildeInPath) }
             ?? realHome.appendingPathComponent("Library/Application Support/Super Explorer", isDirectory: true).fileNormalized
         self.appearance = nonEmpty("SE_APPEARANCE").flatMap { Appearance(rawValue: $0.lowercased()) }
+        self.confirmsQuit = env["SE_E2E"] != "1" || env["SE_E2E_CONFIRM_QUIT"] == "1"
         self.isE2E = env["SE_E2E"] == "1"
         self.e2eSocketPath = nonEmpty("SE_E2E_SOCKET")
         self.copyThrottleMilliseconds = (env["SE_E2E"] == "1" ? nonEmpty("SE_COPY_THROTTLE_MS").flatMap { Int($0) } : nil).map { max(0, $0) } ?? 0

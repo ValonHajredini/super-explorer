@@ -83,6 +83,12 @@ enum WindowManager {
     /// Close the window and every tab in it (⇧⌘W). Closing the last window keeps the session as it was just before, so the next
     /// launch brings that window back (Hap's E14.4) — without this the tabs would leave the file one after the other.
     static func closeWindow(of context: WindowContext) {
+        guard let controller = context.controller else { return }
+        // a terminal in one of its tabs may be busy: one question for the whole window (TM2)
+        TerminalCloseGuard.shared.closeWindow(of: controller) { closeApprovedWindow(of: context) }
+    }
+
+    static func closeApprovedWindow(of context: WindowContext) {
         guard let controller = context.controller, let window = controller.window else { return }
         let tabs = AppServices.shared.windows.tabs(of: controller)
         SessionRecorder.shared.whilePaused {

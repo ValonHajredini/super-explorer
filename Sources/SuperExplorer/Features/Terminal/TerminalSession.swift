@@ -18,6 +18,21 @@ final class TerminalSession {
     private var startedAt = ContinuousClock.now
     private var folderCheck: Task<Void, Never>?
 
+    // MARK: following (TM2)
+
+    /// Which of our hooks this shell has; `nil` = none, and it is never typed into.
+    private var integration: ShellIntegration.Kind?
+    private let secret = UUID().uuidString
+    private var follow: TerminalFollow
+    /// A primary prompt is up (the hooks said so) and no Return has been pressed since.
+    private(set) var atPrompt = false
+    /// Nothing typed since the last Return / ⌃C — what bash, whose line we cannot ask about, needs before it is typed into.
+    private var lineClean = true
+    /// Somebody has typed, pasted or dropped something: what happened before is the shell's startup, which moves no pane.
+    private var userActed = false
+    /// The command line the shell said it is running.
+    private var runningLine: String?
+
     /// Every session, by pane.
     private(set) static var all: [PaneID: TerminalSession] = [:]
 
@@ -40,6 +55,11 @@ final class TerminalSession {
         self.model = model
         shell = ShellLaunch.shell(environment: Self.environment)
         shellName = ShellLaunch.name(of: shell)
+        let folder = model.pane(paneID)?.path
+        follow = TerminalFollow(shellFolder: folder?.realPath ?? "")
+        // where the pane beside it is now: only what it does from here on is a move
+        let target = model.activeTab.followTarget(of: paneID)
+        _ = follow.paneShows(target, folder: target.flatMap { model.pane($0)?.path.realPath }, follow: false)
         view.terminalDelegate = self
         view.setAccessibilityIdentifier("terminal.screen")
         view.onLayout = { [weak self] in self?.start() }
@@ -61,12 +81,22 @@ final class TerminalSession {
         }.path
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"
         let terminal = view.getTerminal()
+        var environment = ShellLaunch.environment(
+            base: Self.environment, shell: shell, folder: folder, home: services.home.path, version: version,
+            isolated: services.isE2E)
+        var argv = [ShellLaunch.loginName(of: shell)]
+        if let setup = hooks() {
+            argv = setup.argv
+            environment.merge(setup.environment) { _, ours in ours }
+        }
+        follow = TerminalFollow(shellFolder: URL(fileURLWithPath: folder, isDirectory: true).realPath)
+        let target = model?.activeTab.followTarget(of: paneID)
+        _ = follow.paneShows(target, folder: target.flatMap { model?.pane($0)?.path.realPath }, follow: false)
+        terminal.registerOscHandler(code: ShellIntegration.osc) { [weak self] data in
+            MainActor.assumeIsolated { self?.marked(String(decoding: data, as: UTF8.self)) }
+        }
         let process = ShellProcess(
-            executable: shell, argv: [ShellLaunch.loginName(of: shell)],
-            environment: ShellLaunch.environment(
-                base: Self.environment, shell: shell, folder: folder, home: services.home.path, version: version,
-                isolated: services.isE2E),
-            folder: folder, columns: terminal.cols, rows: terminal.rows)
+            executable: shell, argv: argv, environment: environment, folder: folder, columns: terminal.cols, rows: terminal.rows)
         guard let process else {
             view.feed(text: String(localized: "Super Explorer could not start \(shell).") + "\r\n")
             return
@@ -88,20 +118,120 @@ final class TerminalSession {
         }
     }
 
+    /// Write our hooks and say how the shell is started with them.
+    private func hooks() -> ShellIntegration.Setup? {
+        let services = AppServices.shared.environment
+        let root = services.userData.appendingPathComponent("shell-integration", isDirectory: true)
+        guard
+            let setup = ShellIntegration.setup(
+                shell: shell, root: root.path, userZDOTDIR: services.isE2E ? nil : Self.environment["ZDOTDIR"], secret: secret)
+        else { return nil }
+        do {
+            try ShellIntegration.write(to: root)
+        } catch {
+            FileHandle.standardError.write(Data("terminal: no shell integration: \(error)\n".utf8))
+            return nil
+        }
+        integration = ShellIntegration.kind(of: shell)
+        return setup
+    }
+
+    private func marked(_ payload: String) {
+        switch ShellIntegration.mark(payload, secret: secret) {
+        case .prompt:
+            atPrompt = true
+            runningLine = nil
+            // after the screen has taken the output in: a `cd` has happened by now
+            Task { [weak self] in self?.promptShown() }
+        case .command(let line):
+            atPrompt = false
+            runningLine = line
+        case .refused:
+            atPrompt = true
+            follow.refused()
+        case nil:
+            break
+        }
+    }
+
+    private func promptShown() {
+        followShellFolder()
+        // the pane moved again while a `cd` was on its way
+        guard follow.takePending() != nil, let target = model?.activeTab.followTarget(of: paneID),
+            let folder = model?.pane(target)?.path
+        else { return }
+        ask(folder, real: folder.realPath)
+    }
+
+    /// Where the shell is now: the pane's title says so, and — when the user's own `cd` moved it — the file pane goes too.
     private func followShellFolder() {
         guard let model, let pane = model.pane(paneID), !pane.listsFolder, let cwd = process?.workingDirectory else { return }
-        let actual = URL(fileURLWithPath: cwd, isDirectory: true)
-        guard actual.realPath != pane.path.realPath else { return }
-        // the system names the real path (/private/tmp/…): a folder under home is named from home as the app spells it
-        let home = AppServices.shared.environment.home
-        let realHome = home.realPath
-        var folder = actual
-        if cwd == realHome {
-            folder = home
-        } else if cwd.hasPrefix(realHome + "/") {
-            folder = home.appendingPathComponent(String(cwd.dropFirst(realHome.count + 1)), isDirectory: true)
+        let real = URL(fileURLWithPath: cwd, isDirectory: true).realPath
+        let target = model.activeTab.followTarget(of: paneID)
+        let beside = target.flatMap { model.pane($0)?.path }
+        // the system names the real path (/private/tmp/…): name it as the app already spells it
+        let folder = TerminalFolder.spelled(
+            cwd: cwd, known: [beside, pane.path, AppServices.shared.environment.home].compactMap { $0 }, realPath: \.realPath)
+        if real != pane.path.realPath { model.setTerminalFolder(paneID, folder) }
+        if follow.shellMoved(to: real, paneIsAt: beside?.realPath, follow: TerminalSettings.shared.follow, userActed: userActed),
+            let target
+        {
+            model.navigate(target, to: folder)
         }
-        model.setTerminalFolder(paneID, folder)
+    }
+
+    /// The pane this terminal follows is `target`, showing `folder` (the window's observation says so after every change).
+    func paneShows(_ target: PaneID?, folder: URL?) {
+        let real = folder?.realPath
+        guard let wanted = follow.paneShows(target, folder: real, follow: TerminalSettings.shared.follow), let folder else { return }
+        ask(folder, real: wanted)
+    }
+
+    /// Ask the shell to go to `folder` — only while it waits for a command; a move it cannot be told now is not made up for later.
+    private func ask(_ folder: URL, real: String, retries: Int = 4) {
+        guard let integration, let process, isRunning else { return }
+        if follow.requested != nil, !atPrompt {
+            follow.askLater(real)
+            return
+        }
+        guard atPrompt, process.foregroundJob == nil, integration == .zsh || lineClean,
+            let bytes = ShellIntegration.request(folder: folder.path, kind: integration)
+        else { return }
+        // sent only while a line editor has the terminal: never into a `read`, nor to a shell without an editor (`unsetopt zle`),
+        // where the folder's name would sit on the line for the next Return to run. The prompt's mark comes a moment before the
+        // editor does: look again shortly, if the pane still shows that folder
+        if process.readsWholeLines {
+            guard retries > 0 else { return }
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, let model, let target = model.activeTab.followTarget(of: paneID), model.pane(target)?.path == folder
+                else { return }
+                ask(folder, real: real, retries: retries - 1)
+            }
+            return
+        }
+        follow.asked(real)
+        atPrompt = false
+        process.write(bytes)
+    }
+
+    /// What the user sends to the shell: keys, pastes, drops (and the terminal's answers to a program's questions, left out).
+    private func typed(_ data: ArraySlice<UInt8>) {
+        // cursor position and device reports are the screen answering, not the user
+        if data.count > 3, data.starts(with: [0x1B, 0x5B]), let last = data.last, "Rcny".utf8.contains(last) { return }
+        userActed = true
+        if data.contains(13) || data.contains(10) { atPrompt = false }
+        lineClean = data.last == 13 || data.last == 10 || (data.count == 1 && data.first == 3)
+    }
+
+    /// What is running in the terminal, for the question before it is closed; `nil` = nothing.
+    var runningCommand: String? {
+        let line = runningLine.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        if let job = process?.foregroundJob { return line ?? ShellProcess.commandLine(ofGroup: job) ?? shellName }
+        // a builtin (`read`, a loop) runs in the shell itself: zsh said a line is running and its line editor has not taken the
+        // terminal back (a shell that replaced itself, `source … && exec zsh`, is at its editor again and is not busy)
+        if runningLine != nil, !atPrompt, process?.readsWholeLines == true { return line ?? shellName }
+        return nil
     }
 
     private func exited(_ status: Int32) {
@@ -148,7 +278,10 @@ final class TerminalSession {
 }
 
 extension TerminalSession: @preconcurrency TerminalViewDelegate {
-    func send(source: TerminalView, data: ArraySlice<UInt8>) { process?.write(Array(data)) }
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        typed(data)
+        process?.write(Array(data))
+    }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         guard newCols > 1, newRows > 0 else { return }

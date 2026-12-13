@@ -18,6 +18,16 @@ final class TerminalFeature: Feature {
                 id: "terminal.open-here", order: 460, title: String(localized: "Open Terminal Here"), keys: KeyChord("ctrl+`"),
                 menu: .view(40, order: 1), symbol: "terminal", run: { TerminalActions.toggle($0) }))
 
+        app.commands.add(
+            Command(
+                id: "terminal.open-new-pane", order: 461, title: String(localized: "Open Terminal in New Pane"),
+                menu: .view(40, order: 2), symbol: "terminal", run: { TerminalActions.openNewPane($0) }))
+        app.commands.add(
+            Command(
+                id: "terminal.follow", order: 462, title: String(localized: "Terminal Follows Folder"), menu: .view(40, order: 3),
+                when: { $0.model.activeTab.hasTerminal }, checked: { _ in TerminalSettings.shared.follow },
+                run: { _ in TerminalSettings.shared.setFollow(!TerminalSettings.shared.follow) }))
+
         app.contextMenuItems.add(
             ContextMenuContribution(
                 id: "terminal.context-open", order: 1, group: ContextMenuGroup.extras,
@@ -32,6 +42,7 @@ final class TerminalFeature: Feature {
 
         app.overlays.add(OverlayContribution(id: "terminal.host", order: 900) { TerminalHostController(context: $0) })
         app.testState.add(TestStateContribution(id: "terminal") { TerminalProbe.snapshot() })
+        _ = TerminalCloseGuard.shared  // it listens for a logout or shutdown from launch on, not from the first close
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { ShellProcess.hangUpAll() }
         }
@@ -46,17 +57,25 @@ enum TerminalActions {
         if let id = ctx.model.openTerminal(in: folder, from: ctx.paneID) { focus(id, in: ctx.window) }
     }
 
-    /// ⌃`: from a file pane to the tab's terminal (opened in this folder when there is none), from the terminal back to the files.
+    /// "Open Terminal in New Pane": one more terminal in this pane's folder.
+    static func openNewPane(_ ctx: CommandContext) {
+        SplitActions.finishEditing(in: ctx.window)
+        if let id = ctx.model.openNewTerminal(in: ctx.path, from: ctx.paneID) { focus(id, in: ctx.window) }
+    }
+
+    /// ⌃`: from a file pane to its terminal, else the nearest one (opened in this folder when the tab has none); from a terminal
+    /// back to the file pane it follows.
     static func toggle(_ ctx: CommandContext) {
         let tab = ctx.model.activeTab
         let pane = ctx.pane
         if !pane.listsFolder {
             if let session = TerminalSession.all[pane.id], ctx.window.window?.firstResponder === session.view {
+                // `filePane(near:)` is the one it follows, else the nearest
                 if let files = ctx.model.revealFilePane(near: pane.id) { focus(files, in: ctx.window) }
             } else {
                 focus(pane.id, in: ctx.window)
             }
-        } else if let terminal = tab.nearestTerminal(to: pane.id) {
+        } else if let terminal = tab.terminal(following: pane.id) ?? tab.nearestTerminal(to: pane.id) {
             focus(terminal, in: ctx.window)
         } else {
             open(pane.path, in: ctx)
@@ -70,8 +89,8 @@ enum TerminalActions {
     }
 }
 
-/// Invisible, one per window: ends the shells whose pane is gone (closed, a smaller split) or is no terminal any more, and all
-/// of the window's when it closes.
+/// Invisible, one per window: tells each terminal where the file pane it follows is, ends the shells whose pane is gone (closed,
+/// a smaller split) or is no terminal any more, and all of the window's when it closes.
 final class TerminalHostController: NSViewController {
     private let context: WindowContext
     private var loop: ObservationLoop?
@@ -93,8 +112,14 @@ final class TerminalHostController: NSViewController {
 
     private func look() {
         let terminals = Set(context.model.state.tabs.flatMap(\.terminalPanes).map(\.id))
-        for (id, session) in TerminalSession.all where session.model === context.model && !terminals.contains(id) {
-            session.end()
+        let tab = context.model.activeTab
+        for (id, session) in TerminalSession.all where session.model === context.model {
+            guard terminals.contains(id) else {
+                session.end()
+                continue
+            }
+            let target = tab.followTarget(of: id)
+            session.paneShows(target, folder: target.flatMap { context.model.pane($0)?.path })
         }
     }
 
@@ -129,9 +154,12 @@ enum TerminalProbe {
                 "text": session.text,
                 "screen": session.screen,
                 "insertion": session.view.lastInsertion,
+                "follows": session.model?.activeTab.followTarget(of: session.paneID)?.raw ?? "",
+                "atPrompt": session.atPrompt,
+                "busy": session.runningCommand ?? "",
                 "selection": session.view.getSelection() ?? "",
             ]
         }
-        return ["terminals": terminals]
+        return ["terminals": terminals, "follow": TerminalSettings.shared.follow, "question": TerminalCloseGuard.shared.state]
     }
 }
