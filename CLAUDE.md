@@ -1857,7 +1857,9 @@ a caller says another), a view takes its own `PaneContext`.
   `NSWorkspace.setIcon` — the icon goes into the file's extended attributes, `com.apple.ResourceFork` + the custom-icon flag in
   `com.apple.FinderInfo`), AFTER signing: the image's data and its signature are untouched (`codesign --verify` and `hdiutil verify` still pass).
   It travels with a Finder copy, AirDrop or a disk; a plain web download drops extended attributes and with them the icon (every app's .dmg is
-  so). `verify-dmg.sh` checks the flag and the icon (`file-icon check`).
+  so). `verify-dmg.sh` checks the flag and the icon (`file-icon check`). The image is finished in the work folder (converted, signed, icon) and
+  MOVED into `dist/` last: Finder draws a file's icon when the file appears and not again for a change of extended attributes alone — an icon
+  set on the .dmg in place kept showing the generic one in an open Finder window.
 - **`scripts/verify-dmg.sh [dmg]`** attaches the image read-only at `/private/tmp/se-verify-dmg.XXXXXX` (`SE_VERIFY_PREFIX` renames it),
   checks `hdiutil verify`, the contents (app, `Applications` link, layout), `codesign --verify --deep --strict`, the Info.plist (version = `VERSION`,
   numeric build, category, minimum macOS 26.0, copyright, the folder document type, `SEDistributionBuild`), arm64 and `LC_BUILD_VERSION` sdk ≥ 26,
