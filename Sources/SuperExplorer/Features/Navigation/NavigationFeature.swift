@@ -10,11 +10,19 @@ final class NavigationFeature: Feature {
         app.commands.add(
             Command(
                 id: "go.back", title: String(localized: "Back"), keys: KeyChord("cmd+["), menu: .go(10, order: 1), symbol: "chevron.left",
-                when: { $0.pane.canGoBack }, run: { $0.model.goBack($0.paneID) }))
+                when: { $0.pane.canGoBack },
+                run: {
+                    keepTypedName(in: $0)
+                    $0.model.goBack($0.paneID)
+                }))
         app.commands.add(
             Command(
                 id: "go.forward", title: String(localized: "Forward"), keys: KeyChord("cmd+]"), menu: .go(10, order: 2), symbol: "chevron.right",
-                when: { $0.pane.canGoForward }, run: { $0.model.goForward($0.paneID) }))
+                when: { $0.pane.canGoForward },
+                run: {
+                    keepTypedName(in: $0)
+                    $0.model.goForward($0.paneID)
+                }))
         app.commands.add(
             Command(
                 id: "go.enclosing", title: String(localized: "Enclosing Folder"), keys: KeyChord("cmd+up"), menu: .go(10, order: 3), symbol: "arrow.up",
@@ -38,7 +46,7 @@ final class NavigationFeature: Feature {
                 make: { NavigationToolbar.makeGroup(context: $0) }, refresh: nil))
 
         app.paneGestures.add(PaneSwipe.contribution)
-        MouseButtonNavigation.install()
+        MouseNavigation.install()
         HistoryRightClick.install()
 
         // what the e2e asserts on: the history menus' lines and the proxy icon
@@ -63,8 +71,15 @@ final class NavigationFeature: Feature {
                     "wantsHorizontalScroll": gesture?.wantsScrollEvents(.horizontal) ?? false,
                     "wantsVerticalScroll": gesture?.wantsScrollEvents(.vertical) ?? false,
                 ]
+                state["mouse"] = MouseNavigation.testState  // MS1: which buttons, and every extra-button event / swipe that arrived
                 return state
             })
+    }
+
+    /// Back / Forward while a name is being typed keeps the name (Finder), by ending the edit BEFORE the folder is left: left to
+    /// the reload that follows, the rename would be cancelled and what was typed thrown away (MS1: a mouse button pressed mid-rename).
+    private static func keepTypedName(in ctx: CommandContext) {
+        if SplitActions.finishEditing(in: ctx.window) { SplitActions.focusActivePane(in: ctx.window) }
     }
 }
 

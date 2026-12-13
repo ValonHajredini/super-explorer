@@ -1,9 +1,22 @@
 import AppKit
 import SuperExplorerCore
 
+/// A name column's cell (icon in `imageView`, name in `textField`), which knows which part of it IS the file.
+protocol FileNameCell: NSTableCellView {}
+
+extension FileNameCell {
+    /// Is `point` (this cell's coordinates) on the icon or on the name's text — the parts of a row that ARE the file, as in
+    /// Finder? The empty rest of the cell is background: a drag from there draws a selection rectangle (MS1).
+    func isOnFile(_ point: NSPoint) -> Bool {
+        guard let icon = imageView, let name = textField else { return true }
+        let textEnd = name.frame.minX + min(ceil(name.attributedStringValue.size().width) + 4, name.frame.width)
+        return point.x >= icon.frame.minX && point.x <= textEnd
+    }
+}
+
 /// Name column: the entry's real icon + its name. System label colour: the table flips it to the selection text colour
 /// itself (a view-based table sets `backgroundStyle` on its cell, which the `textField` follows).
-final class NameCellView: NSTableCellView {
+final class NameCellView: NSTableCellView, FileNameCell {
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
     /// The row style's `nameAccessory` (tag dots), at the trailing edge; no width while there is none.

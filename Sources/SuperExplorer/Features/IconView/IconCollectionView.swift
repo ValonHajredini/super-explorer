@@ -19,6 +19,35 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
     var onSelectionChanged: (() -> Void)?
     /// Drag and drop (D1, `Features/DragDrop`): the files dragged out of the tiles, the drops onto them, spring-loading.
     var dragDrop: GridDragDrop?
+    /// Does a rubber band (this view's coordinates) touch the icon or the name of the item at this place (MS1)?
+    var touchesFile: ((IndexPath, NSRect) -> Bool)?
+
+    /// The item whose icon or name is at `point` — nil in a tile's margins and around a short name: those are background, as
+    /// in Finder, so a press there selects nothing and drags nothing. (A collection view asks the item view's `hitTest` the
+    /// same question for its own selection, rubber band and drag; this is the answer for the code here that looks by frame.)
+    func fileIndexPath(at point: NSPoint) -> IndexPath? {
+        guard let hit = indexPathForItem(at: point) else { return nil }
+        if let tile = item(at: hit)?.view as? IconItemView, !tile.isOnFile(tile.convert(point, from: self)) { return nil }
+        return hit
+    }
+
+    /// Where the running press on the background began, and the rubber band it has grown into.
+    private var bandOrigin: NSPoint?
+    private(set) var bandRect: NSRect?
+
+    /// May the running rubber band take this item? (Yes when there is no rubber band.) The collection view's own band takes
+    /// every cell it touches; Finder's takes the files whose icon or name it touches.
+    func bandTouches(_ indexPath: IndexPath) -> Bool {
+        guard let bandRect else { return true }
+        return touchesFile?(indexPath, bandRect) ?? true
+    }
+
+    private func growBand(to event: NSEvent) {
+        guard let origin = bandOrigin else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if bandRect == nil, hypot(point.x - origin.x, point.y - origin.y) < 1 { return }
+        bandRect = NSRect(x: min(origin.x, point.x), y: min(origin.y, point.y), width: abs(point.x - origin.x), height: abs(point.y - origin.y))
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -42,7 +71,10 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
     var headerParts: (() -> [NSView])?
 
     override func mouseDown(with event: NSEvent) {
-        let hit = indexPathForItem(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        let hit = fileIndexPath(at: point)
+        bandOrigin = hit == nil ? point : nil
+        bandRect = nil
         let flags = event.modifierFlags.intersection([.shift, .command, .option, .control])
         if let hit, flags == [.shift] {
             onRangeClick?(hit)
@@ -58,7 +90,19 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
         if event.clickCount == 2, hit != nil { onOpen?() }
     }
 
+    override func mouseDragged(with event: NSEvent) {
+        growBand(to: event)
+        super.mouseDragged(with: event)
+        // the band grew over items it had already highlighted: their look follows what it touches now
+        if bandRect != nil { for case let item as IconItem in visibleItems() { item.refreshSelection() } }
+    }
+
     override func mouseUp(with event: NSEvent) {
+        growBand(to: event)
+        defer {
+            bandOrigin = nil
+            bandRect = nil
+        }
         if let pending = pendingCollapse {
             pendingCollapse = nil
             let moved = hypot(event.locationInWindow.x - pending.point.x, event.locationInWindow.y - pending.point.y)
@@ -79,7 +123,7 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
-        let hit = indexPathForItem(at: point)
+        let hit = fileIndexPath(at: point)
         // right-clicking an unselected item selects it first (Finder); on empty space the selection is dropped
         if let hit {
             if !selectionIndexPaths.contains(hit) {

@@ -119,7 +119,10 @@ extension D1_DragDropTests {
             func row(_ name: String) -> String { "entry:\(env.fx.path(name))" }
             try await app.click(identifier: row("notes.md"))
             try await app.click(identifier: row("report.pdf"), modifiers: [.cmd])
-            try await app.drag(fromIdentifier: row("report.pdf"), toIdentifier: row("Gamma"), steps: 12)
+            // from the NAME: a drag from the empty rest of a row selects rows and carries no file (MS1)
+            let source = try #require(try await app.element(identifier: row("report.pdf"))).frame
+            let target = try #require(try await app.element(identifier: row("Gamma"))).frame
+            try await app.drag(fromX: source.minX + 40, fromY: source.midY, toX: target.midX, toY: target.midY, steps: 12)
             let log = try await Self.dragdrop(app)["log"].array
             let began = log.first { $0["event"].string == "began" }
             #expect(began?["pasteboard"].strings.map { ($0 as NSString).lastPathComponent }.sorted() == ["notes.md", "report.pdf"], "\(log)")

@@ -19,7 +19,8 @@ extension E2EDriver {
         let count = max(1, (p["count"] as? Int) ?? 1)
         let right = (p["button"] as? String) == "right"
         // the mouse's extra buttons (back = 3, forward = 4): N1's navigation
-        if let extra = ["back": 3, "forward": 4][(p["button"] as? String) ?? ""] {
+        // … or any other extra button by its number (`buttonNumber`: what a mouse that numbers its side buttons 5 / 6 would send — MS1)
+        if let extra = ["back": 3, "forward": 4][(p["button"] as? String) ?? ""] ?? (p["buttonNumber"] as? Int) {
             postExtraMouseButton(extra, at: point, window: window)
             await settle(80)
             return ["x": point.x, "y": window.frame.height - point.y]
@@ -86,6 +87,44 @@ extension E2EDriver {
             cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
             if let event = NSEvent(cgEvent: cg) { NSApp.postEvent(event, atStart: false) }
         }
+    }
+
+    /// `swipe`: `{direction: left | right | up | down} + {identifier | label [, role] | x, y} [, window]` — the navigation-swipe
+    /// gesture as the system delivers it (`NSEvent.EventType.swipe`), over that element or point: what a three-finger trackpad
+    /// swipe makes, and what a mouse driver (Logi Options+, Mac Mouse Fix, LinearMouse) posts for a mouse's Back / Forward
+    /// buttons — "left" (`deltaX` +1) is Back, "right" Forward. Two events, exactly as Logi Options+ posts them (MS1): the
+    /// gesture beginning with no direction, then its end with the direction. Built from CGEvents, the only way to make one.
+    func swipe(_ p: [String: Any]) async throws -> Any {
+        let window = try window(p)
+        let point = try await resolvePointWaiting(p, window: window)
+        // IOHIDSwipeMask (IOHIDEventTypes.h)
+        guard let mask = ["up": 1, "down": 2, "left": 4, "right": 8][(p["direction"] as? String) ?? ""] else {
+            throw DriverError("swipe needs 'direction': left, right, up or down")
+        }
+        let screen = window.convertPoint(toScreen: point)
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let location = CGPoint(x: screen.x, y: primaryHeight - screen.y)
+        var posted: [[String: Any]] = []
+        // (kIOHIDEventPhaseBegan = 1, no direction) then (kIOHIDEventPhaseEnded = 4, the direction)
+        for (phase, swipeMask) in [(1, 0), (4, mask)] {
+            guard let cg = CGEvent(source: nil), let type = CGEventField(rawValue: 55), let subtype = CGEventField(rawValue: 110),
+                let direction = CGEventField(rawValue: 115), let phaseField = CGEventField(rawValue: 132)
+            else { continue }
+            cg.setIntegerValueField(type, value: 29)  // NSEventTypeGesture
+            cg.setIntegerValueField(subtype, value: 16)  // kIOHIDEventTypeNavigationSwipe
+            cg.setIntegerValueField(direction, value: Int64(swipeMask))
+            cg.setIntegerValueField(phaseField, value: Int64(phase))
+            cg.location = location
+            cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
+            guard let event = NSEvent(cgEvent: cg) else { continue }
+            posted.append([
+                "type": Int(event.type.rawValue), "isSwipe": event.type == .swipe, "deltaX": event.type == .swipe ? Double(event.deltaX) : 0,
+                "hasWindow": event.window != nil, "windowNumber": event.windowNumber, "x": event.locationInWindow.x, "y": event.locationInWindow.y,
+            ])
+            NSApp.postEvent(event, atStart: false)
+        }
+        await settle(80)
+        return ["x": point.x, "y": window.frame.height - point.y, "posted": posted]
     }
 
     // MARK: drag

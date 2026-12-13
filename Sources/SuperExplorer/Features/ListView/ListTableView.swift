@@ -2,8 +2,9 @@ import AppKit
 import SuperExplorerCore
 
 /// The list's table. What differs from a stock `NSTableView`: it takes the first click even in an inactive window (Finder does
-/// too), the right-click menu comes from the `contextMenuItems` contributions, and a press on empty space — or on a row's cells
-/// other than the name — draws a selection rectangle (Finder's list view does; Hap's E1.8).
+/// too), the right-click menu comes from the `contextMenuItems` contributions, and a drag that starts anywhere but a row's icon
+/// or name — empty space, the rest of the name cell, the other columns — draws a selection rectangle (Finder's list view does;
+/// Hap's E1.8, MS1).
 final class ListTableView: NSTableView {
     /// Builds the context menu for a right-click at `row` (−1 = empty space).
     var menuProvider: ((_ row: Int) -> NSMenu?)?
@@ -67,15 +68,19 @@ final class ListTableView: NSTableView {
 
     // MARK: selection rectangle
 
-    /// A press on the name cell is a click on the row (and, once drag and drop exists, the start of a file drag); anywhere
-    /// else — below the last row, right of the last column, on the date / kind / size cells — it starts a rectangle.
+    /// A press on a row's icon or name is a click on the row and the start of a file drag (D1); anywhere else — the empty
+    /// rest of the name cell, the date / kind / size cells, right of the last column, below the last row — it starts a
+    /// rectangle, so a drag there never drags a file by mistake (MS1).
     private func startsRectangle(_ event: NSEvent) -> Bool {
         if event.modifierFlags.contains(.control) { return false }  // ⌃-click is a right-click
         let point = convert(event.locationInWindow, from: nil)
-        guard row(at: point) >= 0 else { return true }
+        let row = row(at: point)
+        guard row >= 0 else { return true }
         let column = self.column(at: point)
         guard column >= 0 else { return true }
-        return tableColumns[column].identifier.rawValue != ListColumnID.name.rawValue
+        guard tableColumns[column].identifier.rawValue == ListColumnID.name.rawValue else { return true }
+        guard let cell = view(atColumn: column, row: row, makeIfNecessary: false) as? any FileNameCell else { return false }
+        return !cell.isOnFile(cell.convert(point, from: self))
     }
 
     /// **Never override `mouseDown(with:)` in this class.** An `NSTableView` subclass that does — even one that only calls `super` —

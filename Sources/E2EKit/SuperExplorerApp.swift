@@ -272,6 +272,30 @@ public actor SuperExplorerApp {
         _ = try await client.request("click", params)
     }
 
+    /// A press and release of one of the mouse's extra buttons by NUMBER, over an element or a point: 3 and 4 are Back and
+    /// Forward (`click(button: .back)`), 2 is the middle button, 5 / 6 what some mice number their side buttons (MS1).
+    public func mouseButton(_ number: Int, identifier: String? = nil, x: Double? = nil, y: Double? = nil, window: Int? = nil) async throws {
+        var params: [String: Any] = ["buttonNumber": number]
+        if let identifier { params["identifier"] = identifier }
+        if let x, let y { params["x"] = x; params["y"] = y }
+        if let window { params["window"] = window }
+        _ = try await client.request("click", params)
+    }
+
+    public enum SwipeDirection: String, Sendable { case left, right, up, down }
+
+    /// The navigation-swipe gesture (`NSEvent.EventType.swipe`) over an element or a point: what a three-finger trackpad swipe
+    /// makes and what a mouse driver (Logi Options+, Mac Mouse Fix…) posts for a mouse's Back (`.left`) / Forward (`.right`)
+    /// buttons. Answers what was posted (`posted[i].isSwipe`, `.deltaX`).
+    @discardableResult
+    public func swipe(_ direction: SwipeDirection, identifier: String? = nil, x: Double? = nil, y: Double? = nil, window: Int? = nil) async throws -> JSONValue {
+        var params: [String: Any] = ["direction": direction.rawValue]
+        if let identifier { params["identifier"] = identifier }
+        if let x, let y { params["x"] = x; params["y"] = y }
+        if let window { params["window"] = window }
+        return try await client.request("swipe", params)
+    }
+
     /// The element's own accessibility **press** (what VoiceOver's activate does) — for a control a mouse click cannot reach,
     /// like a sidebar section's hover-only Hide / Show button. `label` [+ `role`] or `identifier`, `index` among the matches.
     public func press(identifier: String? = nil, label: String? = nil, role: String? = nil, index: Int = 0, window: Int? = nil) async throws {

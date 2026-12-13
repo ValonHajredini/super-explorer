@@ -269,7 +269,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `commands` | `Command { id, order, title, keys: KeyChord?, extraKeys, menu: MenuPlacement?, symbol, when?, checked?, menuTitle?, menuHidden?, runWithoutWindow?, run }` | **the menu bar is built from the commands** (`MenuBuilder`): `menu: .go(group, order:)` etc. puts one in File / Edit / View / Go / Window with its `keys` as key equivalent, validated through `when`, checkmark through `checked`. A command without `menu` is run by the **KeyRouter** (`SuperExplorerApplication.sendEvent`) when its `keys` / `extraKeys` match (⌘↓ means Open and, since F1, Return means Rename — the first enabled command in `order` wins, and `file.rename` has `order: 50`; neither is a menu line). Toolbar buttons, the test driver (`command {id}`) and the future palette run the same command. `menuTitle` / `menuHidden` change the menu line with the window it acts on (⌘W reads "Close Tab" while there are tabs, "Close Window" otherwise; ⇧⌘W shows only with tabs — a hidden line has no key equivalent, so such a command also lists its chord in `extraKeys`); `runWithoutWindow` keeps a command enabled with no window open (File ▸ New Window) |
 | `contextMenuItems` | `ContextMenuContribution { id, order, group, title: (ctx) -> String, when?, checked?, accelerator?, run, symbol?, enabled?, alternateOf?, lines? }` | the native context menu (`ContextMenuBuilder`, one shared path for every view — see "The right-click menu (C1)"). Same `group` = adjacent, groups separated by a divider. Group numbers = Finder's blocks (`ContextMenuGroup` in Core): `open` 1 (Open 1, Open With ▸ 2, Open in New Tab 3 / Window 4 — the tabs feature's —, Show Package Contents 5) · **`trash` 6 (Move to Trash — Finder puts it right under the open block, NOT last)** · `new` 10 (background menu only) · `file` 20 (Get Info 1, Rename 2, Compress 3, Duplicate 4, Make Alias 5, Show Original 5 — registered after Make Alias —, Quick Look 6) · `clipboard` 30 (Copy, Cut, Paste, Share) · `extras` 40–44 · `view` 50 (background menu: as Icons / List / Columns, Sort By ▸, Show View Options) · `tags` 60 — and after the last block the Services, which AppKit appends itself (never a contribution). Put an item in the group it belongs to rather than inventing one. `lines` = a submenu / several lines / a native `NSMenuItem`; `alternateOf: "<id>"` = the ⌥ alternate of that item (shown in its place while Option is held) |
 | `settingsPanes` | `SettingsPaneContribution { id, order, title, symbol, view: () -> AnyView }` | one tab of the Settings window (App menu ▸ Settings…, ⌘,); with none registered the window says there is nothing to set up. A feature with preferences adds its own tab |
-| `paneGestures` | `PaneGestureContribution { id, order, wantsScrollEvents(axis), scrollWheel(PaneContext, NSEvent) -> Bool, swipe(PaneContext, NSEvent) -> Bool }` | a trackpad gesture the pane's view did not use itself reaches the pane (`PaneViewController`), which offers it to these in order. Navigation's swipe between pages is the one so far (two-finger via `trackSwipeEvent`, which respects the user's trackpad setting; three-finger via `swipe(with:)`) |
+| `paneGestures` | `PaneGestureContribution { id, order, wantsScrollEvents(axis), scrollWheel(PaneContext, NSEvent) -> Bool, swipe(PaneContext, NSEvent) -> Bool }` | a trackpad gesture the pane's view did not use itself reaches the pane (`PaneViewController`), which offers it to these in order. Navigation's swipe between pages is the one so far (two-finger via `trackSwipeEvent`, which respects the user's trackpad setting; a `swipe(with:)` event is normally taken before any view sees it — see "The mouse's Back / Forward buttons (MS1)") |
 | `folderActions` | `FolderActionContribution { id, order, title: (URL) -> String, when?(URL, WindowContext), run(URL, WindowContext) }` | a line of a **folder's** menu — what a path-bar crumb's right-click offers (`FolderMenuBuilder.menu(for:in:)`; a sidebar row or folder tile can reuse it). Open (10), Open in New Tab (20), Open in New Window (30) — N2's `WindowManager` —, a divider, Copy Path (90): orders below `FolderActionContribution.openBlockEnd` (50) are the open block |
 | `overlays` | `{ id, order, make: (WindowContext) -> NSViewController }` | sheets / modals / Quick Look over the window; each manages its own visibility |
 | `testState` | `{ id, order, provide: () -> Any }` | what the feature adds to the driver's `state` answer under `features.<id>` (JSON-compatible values only). Give every feature with visible state one, so its e2e asserts on state, not only on pixels |
@@ -457,10 +457,13 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   (S1's `NameFolding` — the one folding of the app, so type-to-select and search agree; the prefix part is `NameFolding+TypeSelect`:
   "resume" finds "Résumé", NFC or NFD), scanning from the top each time, and a name that matches *as typed* beats one that only matches
   without its accents. The model's `pane.anchor` is the ⇧ anchor (`RowSelection.anchor`); the list reads ⇧ from `ListTableView.handlingModifiers`
-  (the event the table is handling), not `NSApp.currentEvent` (stale for events the driver hands to the window). A press on empty space — or
-  on a non-name cell — and a drag of 4 pt draws a **selection rectangle** (`ListTableView.trackRectangle`; ⌘ toggles, ⇧ adds, Esc cancels, it autoscrolls;
-  drawn in the neutral grey of Finder's and the icon view's rubber band, never the accent colour — that vanishes on the rows it selects). A plain press on
-  an unselected row's non-name cell selects the row on the press, without waiting for the release to rule out a drag.
+  (the event the table is handling), not `NSApp.currentEvent` (stale for events the driver hands to the window). **Only a row's icon and
+  name ARE the file** (MS1, as Finder): a press anywhere else — empty space, the empty rest of the NAME cell, the other columns — and a
+  drag of 4 pt draws a **selection rectangle**, so a drag there never carries a file by mistake. The name cell says which part is which
+  (`FileNameCell.isOnFile`, `EntryCells.swift`: from the icon's left edge to the end of the name's text; a new name-column cell adopts it,
+  as S1's `MarkedTextCellView` does — a snippet under the name is background) (`ListTableView.trackRectangle`; ⌘ toggles, ⇧ adds, Esc cancels, it autoscrolls;
+  drawn in the neutral grey of Finder's and the icon view's rubber band, never the accent colour — that vanishes on the rows it selects). A plain press beside the name of
+  an unselected row selects the row on the press, without waiting for the release to rule out a drag.
   **`ListTableView` must never override `mouseDown(with:)`** — an `NSTableView` subclass that does (even one that only calls `super`) gets AppKit's older
   click handling for every press (measured on macOS 27: a ⌘-click selects on the press, and the second press of a ⌘-double-click toggles the row off
   again, so N2's ⌘-double-click on a file opened the rest of the selection). A press that may start a rectangle is routed by hit-testing instead: while a
@@ -1008,7 +1011,14 @@ grey while the window is inactive).
     click on a name), and a cut tile is drawn at `ClipboardState.cutAlpha` until it is pasted.
 - **Selection:** click, ⌘-click (toggle), ⇧-click (the range from the anchor — `IconCollectionView` does it itself, the collection view only adds the one
   tile), ⌘A, arrows in two dimensions (native; ⇧ + arrow extends in reading order, `GridSelection` in Core), the **rubber band** from empty
-  space (native; ⌘ adds), a plain click inside a multi-selection collapses it on mouse-up (also ours — the collection view does not).
+  space (native; ⌘ adds) — and **empty space includes a tile's margins and the room around a short name** (MS1, as Finder): only the icon
+  and the name pill are the file (`IconItemView.hitTest` / `isOnFile`, which the collection view asks for its selection, its rubber band
+  and its drag alike; code that looks by frame uses `IconCollectionView.fileIndexPath(at:)`, never `indexPathForItem(at:)` alone — clicks,
+  double-clicks and the right-click follow it). The native band takes every cell it touches, so the controller's
+  `shouldSelectItemsAt` / `shouldDeselectItemsAt` keep only the files whose icon or name it touches (`IconGridMetrics.band`, asked of the
+  layout so tiles scrolled out of sight count too; both return at once when no band is running — ⌘A over 100,000 items must cost nothing) and
+  the tiles' live highlight follows it (`bandRect`, grown in `mouseDragged` / `mouseUp`). Tiles are at least `IconGridMetrics.itemSpacing` /
+  `lineSpacing` (12 pt) apart, a plain click inside a multi-selection collapses it on mouse-up (also ours — the collection view does not).
   The controller pushes the selection into the model and follows the model back (Up, ⌘A…); the anchor/focus of ⇧ are view-local.
   ⌘O / ⌘↓ / double-click open through `file.open`, as in the list (Return renames since F1).
 - **Icon size:** the slider at the right of the status bar (a `statusItems` contribution, `status.icon-size`, only while the active pane shows icons;
@@ -1110,7 +1120,10 @@ last is the frontmost), each `{ frame, isFullScreen, selectedTab, tabs[] }` (fra
 
 View id `column`, ⌘3 (`view.as-columns`, View ▸ as Columns), `hidesPreviewPane: true`. It is Finder's own column control, a stock
 **`NSBrowser`** in item mode (`ColumnBrowser` = a thin subclass: right-click menu from `contextMenuItems`, → on a file does
-nothing). **← in the first column does nothing — Finder's, and `NSBrowser`'s own behaviour** (Hap's E3.2 went up one folder there;
+nothing). **A row drags its file only from its icon or name** (MS1): `canDragRowsWith` refuses a drag that began in the empty rest of the
+row, and the column's own table then selects the rows the pointer passes (no rectangle is drawn — `NSBrowser`'s tables are not ours to
+subclass). The press point is `ColumnBrowser.pressLocation` (noted in `hitTest`): the delegate is handed the DRAGGED event, whose
+location has already moved. **← in the first column does nothing — Finder's, and `NSBrowser`'s own behaviour** (Hap's E3.2 went up one folder there;
 native first wins: ⌘↑ goes up). The model stays the truth; the browser is driven by **plans**
 (`SuperExplorerCore/ColumnLayout.swift`, pure and unit-tested): `ColumnPlan.make(root:path:selection:)` says which folders the
 columns list and what each selects, `ColumnPlan.paneTarget` turns what the browser shows back into the pane state — *the pane is
@@ -1448,8 +1461,8 @@ spring-loading delay), so a drag works into Finder, Mail and the Desktop and a d
   turns with other transfers in the same folders, and is cancelled cleanly by ⌘Q. It never copies bytes itself. It journals through F1's `FileJournal` (copy / move), reports
   failures through `FileOpAlerts`, and — once the destination listing shows them — selects the items that landed in every pane showing that folder.
 - **Adapters (one per kind of view, each ~250 lines; a new view copies one):**
-  - `TableDragDrop` (list, `NSTableView`; a row drags by its NAME cell only — L1's selection rectangle owns the other cells, as in Finder; tests drag
-    from `frame.minX + 44`): `pasteboardWriterForRow` (file URL), `draggingSession(willBeginAt:)` → `FileDrop.dragBegan`, the Finder-style drag image
+  - `TableDragDrop` (list, `NSTableView`; a row drags by its icon or name only — L1's selection rectangle owns the rest of the row, as in Finder; tests drag
+    from `frame.minX + 44`, which is on the name's text for a name of a few letters): `pasteboardWriterForRow` (file URL), `draggingSession(willBeginAt:)` → `FileDrop.dragBegan`, the Finder-style drag image
     (`DragRowImage`: the icon, and the name on the selection pill — what Finder's list drags; the pieces are made only for the items AppKit draws; the
     system adds the badge — never the whole row), `validateDrop` / `acceptDrop`, spring-loading
     (`NSSpringLoadingDestination` on `ListTableView`, `SpringBlinkView`). **A folder row under the pointer DECIDES**: it takes the drop (row highlight) or the
@@ -1556,6 +1569,22 @@ D2 puts D1's adapters on the views D1 did not reach and gives groups their drops
   popover by `point` + `window`) and real mouse drags for the three SOURCES (gallery tile, big preview, search hit — only the `began` log, as D1). **A real drag session never ends
   on a locked screen** (no `draggingEnded`, the next click is lost, the drop never lands): a test that starts one makes it its LAST act and never asserts a real drop.
   `GroupDropRulesTests` (Core) holds the rules; `DropSourceFacts.items` is no longer `private` for them.
+
+### The mouse's Back / Forward buttons (MS1: `Features/Navigation/MouseNavigation.swift`, Core `SwipeNavigation`)
+
+A side button reaches the app in one of two forms, and **both** are Back / Forward:
+- no driver: `otherMouseDown` / `otherMouseUp` with button number **3 / 4** (acted on when it comes up, the press is taken too);
+- **Logi Options+**, Mac Mouse Fix, LinearMouse…: the driver keeps the button and posts a **navigation swipe** instead (`NSEvent`
+  type `.swipe`, the three-finger trackpad swipe's event): **`deltaX` +1 = left = Back, −1 = Forward**. The first event of the pair has
+  `deltaX` 0 and goes nowhere. (The owner's MX Master 3S works this way; before MS1 the sign was inverted and only a pane heard a swipe.)
+
+One local event monitor takes both **before any view**, so they work over the files, the sidebar, the toolbar, the bars and the preview
+pane: the split pane under the pointer (`SplitGridView.paneID(containing:)`), else the active pane; the pane becomes active and takes
+the keyboard (`PaneSwipe.go`, which does nothing at all while a sheet or a modal dialog is up). `go.back` / `go.forward` first END a
+name being typed in the files (it is kept, as in Finder) — whichever way they were asked for. Only browser windows (not Settings, Get Info, a sheet, a popover). Other button numbers are never guessed
+at: every extra-button event and swipe is written to the unified log (category `mouse`, debug) and, under e2e, to
+`features.navigation.mouse.log`. ⌘[ / ⌘] are the Go menu's, as before. In full screen the toolbar lives in a window of AppKit's own,
+so a press on it there is not ours.
 
 ### The "Open here" launcher bar (LB1: `Features/Launcher`, rules in `SuperExplorerCore/Launcher*.swift`)
 
@@ -2587,6 +2616,7 @@ permission** and cannot touch any other app:
 | `press` | `identifier` \| `label`[+`role`], `index`, `timeout`, `window?` | the element's own accessibility **press** (VoiceOver's activate) — for what a mouse click cannot reach: a hover-only button (a sidebar section's `Hide` / `Show`, role `AXUnknown`) |
 | `key` | `key` (`"cmd+down"`, `"return"`, `"cmd+shift+."`, `"a"`), `window?` | a real key event: menu key equivalents first, then the KeyRouter, then the first responder. Answers `{via: menu|router|responder}` |
 | `type` | `text` | one key event per character into the first responder |
+| `swipe` | `direction` (`left` · `right` · `up` · `down`), `identifier` \| `label`[+`role`] \| `x`,`y`, `window?` | the navigation-swipe gesture (`NSEvent.EventType.swipe`) as a trackpad or a mouse driver posts it: a "began" event with no direction, then one with it (left = `deltaX` +1 = Back). E2EKit `app.swipe(.left, …)`. `click` also takes `buttonNumber` (any extra mouse button: E2EKit `app.mouseButton(5, …)`) |
 | `drag` | `from {x,y}` \| `{identifier}` \| `fromIdentifier`, `to` likewise, `modifiers`, `steps` (default 8), `escape` (Esc just before the release), `capture` (a PNG path: a screenshot while the button is still down at `to` — E2EKit `drag(…, screenshotWhileDown: "<name>")`), `window?` | a real press at `from`, `steps` mouse-dragged events along the line, a real release at `to`, all queued through the app's event queue (`app.drag(fromX:fromY:toX:toY:…)`, `app.drag(from: .point(x:y:) \| .element(identifier:), to:, modifiers:, steps:, pressEscape:)`, `SuperExplorerApp+Drag.swift`): a collection view's rubber band, a slider knob, a column divider, a table's drag, a selection rectangle. A header drag-to-**reorder** does not work with synthetic events (AppKit reads the real mouse) |
 | `menu` | `path` (`["Go","Enclosing Folder"]`), `perform` (default true) | finds the **real menu bar item**, validates it, performs it; answers `{found, enabled, checked, performed, title, key}` |
 | `toolbarMenu` | `item`, `index?` | the menu behind a toolbar item (an `NSMenuToolbarItem`: Back / Forward's history), built as AppKit does when it opens (`menuNeedsUpdate`); answers `titles`, and with `index` chooses that line (a native menu cannot be clicked: tracking is modal) |
