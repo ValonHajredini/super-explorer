@@ -32,7 +32,8 @@ final class TagsFeature: Feature {
                             tint: tag.color.nsColor ?? .systemGray,
                             isCurrent: active.map { TagNames.same($0, tag.name) } ?? false)
                     }
-                }))
+                },
+                isOff: { !PreferencesStore.shared.preferences.showsSection("tags") }))
 
         // MARK: File ▸ Tags…
 

@@ -323,4 +323,6 @@ struct SettingsPaneContribution: Contribution {
     /// SF Symbol of the tab.
     var symbol: String
     var view: @MainActor () -> AnyView
+    /// Runs each time the window is shown (a pane that reads the disk looks again).
+    var willShow: (@MainActor () -> Void)?
 }

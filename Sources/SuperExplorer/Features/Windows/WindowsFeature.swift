@@ -10,8 +10,8 @@ final class WindowsFeature: Feature {
             Command(
                 id: "window.new", order: 1, title: String(localized: "New Window"), keys: KeyChord("cmd+n"), menu: .file(1, order: 1),
                 symbol: "macwindow.badge.plus",
-                runWithoutWindow: { WindowManager.openWindow(at: WindowManager.newWindowFolder(from: nil), from: nil) },
-                run: { ctx in ctx.window.openInNewWindow(WindowManager.newWindowFolder(from: ctx.window)) }))
+                runWithoutWindow: { WindowManager.newWindow(from: nil) },
+                run: { ctx in WindowManager.newWindow(from: ctx.window) }))
 
         // ⇧⌘W: the whole window, every tab in it. (⌘W — `tab.close` — closes the one tab you are looking at; with one tab ⌘W
         // already says "Close Window", so this line only shows while there are several.)

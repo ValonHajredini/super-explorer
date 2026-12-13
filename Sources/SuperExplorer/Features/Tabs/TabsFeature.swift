@@ -11,7 +11,7 @@ final class TabsFeature: Feature {
             Command(
                 id: "tab.new", order: 2, title: String(localized: "New Tab"), keys: KeyChord("cmd+t"), menu: .file(1, order: 9),
                 symbol: "plus.square.on.square",
-                run: { ctx in ctx.window.openInNewTab(ctx.path) }))
+                run: { ctx in WindowManager.newTab(from: ctx.window) }))
 
         // ⌘W: the tab you are looking at (the window, when it is the only tab — the title says which)
         app.commands.add(

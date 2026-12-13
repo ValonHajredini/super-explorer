@@ -13,12 +13,12 @@ enum WindowManager {
 
     /// A model for a new tab / window on `url` that looks like `pane` (view, sort, hidden files) and has `select` selected.
     static func model(at url: URL, like pane: PaneState?, select: [URL] = []) -> BrowserModel {
-        var state = BrowserState(startPath: url, viewMode: pane?.viewMode ?? "list")
+        // the view: the Settings' default (K2), else the one of the pane it is opened from
+        let preferences = PreferencesStore.shared
+        var state = BrowserState(startPath: url, viewMode: preferences.viewMode(inheriting: pane?.viewMode))
         let id = state.activePane.id
-        if let pane {
-            state.setSort(id, pane.sort)
-            state.setShowHidden(id, pane.showHidden)
-        }
+        if let pane { state.setSort(id, pane.sort) }
+        state.setShowHidden(id, pane?.showHidden ?? preferences.preferences.showHidden)
         if !select.isEmpty { state.navigate(id, to: url, select: select) }
         return BrowserModel(state: state)
     }
@@ -62,12 +62,6 @@ enum WindowManager {
         show(controller)
         SessionRecorder.shared.scheduleSave()
         return controller
-    }
-
-    /// Where ⌘N opens: the folder the active pane shows (like Finder's "New Finder windows show" with the folder you are
-    /// in; K2 puts a setting here). No window open: the start folder.
-    static func newWindowFolder(from context: WindowContext?) -> URL {
-        context?.model.activePane.path ?? AppServices.shared.environment.startPath
     }
 
     /// Bring `controller` to the front and make it the tab that shows. Under e2e the app is never active: the window is

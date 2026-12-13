@@ -1,0 +1,88 @@
+import Foundation
+
+/// The user's settings (Settings, ⌘, — K2; Hap's E14.3), stored as settings namespace `preferences`. The rules of what a new window or
+/// tab starts with live here. The Drop Stack's sidebar card is not here: View ▸ Hide Drop Stack owns that choice (`dropstack-card`).
+public struct AppPreferences: Codable, Equatable, Sendable {
+    public static let namespace = "preferences"
+
+    /// Where ⌘N and ⌘T open (Finder's "New Finder windows show").
+    public enum NewWindows: String, Codable, Sendable, CaseIterable {
+        /// The folder of the pane you are in — what the app does until the setting is changed.
+        case current
+        case home
+        /// The chosen `folder`.
+        case folder
+    }
+
+    public var newWindows: NewWindows = .current
+    /// The folder of `.folder`, an absolute path. Kept while another choice is selected.
+    public var folder: String?
+    /// The view (a `views` contribution id) new windows and tabs start in; `nil` = the view of the pane they are opened from.
+    public var defaultView: String?
+    public var showHidden = false
+    /// Ids of the sidebar sections that were switched off.
+    public var hiddenSections: Set<String> = []
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey { case newWindows, folder, defaultView, showHidden, hiddenSections }
+
+    /// A file that was edited by hand or comes from another version: every field that cannot be read is its default.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        newWindows = (try? c.decodeIfPresent(NewWindows.self, forKey: .newWindows)) ?? .current
+        folder = (try? c.decodeIfPresent(String.self, forKey: .folder)).flatMap { $0.hasPrefix("/") ? $0 : nil }
+        defaultView = (try? c.decodeIfPresent(String.self, forKey: .defaultView)) ?? nil
+        showHidden = (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false
+        hiddenSections = Set((try? c.decodeIfPresent([String].self, forKey: .hiddenSections)) ?? [])
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(newWindows, forKey: .newWindows)
+        try c.encodeIfPresent(folder, forKey: .folder)
+        try c.encodeIfPresent(defaultView, forKey: .defaultView)
+        try c.encode(showHidden, forKey: .showHidden)
+        try c.encode(hiddenSections.sorted(), forKey: .hiddenSections)
+    }
+
+    /// The choice in effect: "a folder" without a folder is the current one.
+    public var effectiveNewWindows: NewWindows { newWindows == .folder && folder == nil ? .current : newWindows }
+
+    /// The folder new windows and tabs open in when that is the choice; `nil` for the other choices.
+    public var chosenFolder: URL? { effectiveNewWindows == .folder ? folder.map(PathUtil.url) : nil }
+
+    /// Where a new window or tab opens. `current` is the folder of the pane it is opened from (with no window: the start folder).
+    /// A chosen folder that is gone gives way to `current`.
+    public func newWindowFolder(current: URL, home: URL, folderMissing: Bool) -> URL {
+        switch effectiveNewWindows {
+        case .current: current
+        case .home: home
+        case .folder: folderMissing ? current : chosenFolder ?? current
+        }
+    }
+
+    /// The view a new window or tab starts in. `inherited` is the view of the pane it is opened from (`nil` = none); `available`
+    /// are the views that exist — a stored view that does not is ignored.
+    public func viewMode(inheriting inherited: String?, available: [String]) -> String {
+        if let defaultView, available.contains(defaultView) { return defaultView }
+        return inherited ?? "list"
+    }
+
+    public mutating func choose(folder url: URL) {
+        folder = url.fileNormalized.path
+        newWindows = .folder
+    }
+
+    public func showsSection(_ id: String) -> Bool { !hiddenSections.contains(id) }
+
+    public mutating func setSection(_ id: String, shown: Bool) {
+        if shown { hiddenSections.remove(id) } else { hiddenSections.insert(id) }
+    }
+
+    /// The chosen folder was renamed or moved by the app: the setting follows it.
+    public mutating func follow(_ moves: [PathMove]) {
+        guard let folder else { return }
+        self.folder = PathRebase.rebase(PathUtil.url(folder), moves).path
+    }
+}

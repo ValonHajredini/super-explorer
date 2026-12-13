@@ -110,10 +110,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The full path as the tab's tooltip (the bar itself is the system's).
     func updateTabToolTip() { window?.tab.toolTip = context.model.activePane.path.path }
 
-    /// The "+" button of the tab bar (and anything else that sends `newWindowForTab:` down the responder chain): a new tab on
-    /// the folder this one shows.
+    /// The "+" button of the tab bar (and anything else that sends `newWindowForTab:` down the responder chain): the same as ⌘T.
     override func newWindowForTab(_ sender: Any?) {
-        context.openInNewTab(context.model.activePane.path)
+        WindowManager.newTab(from: context)
     }
 
     /// Show the window. Under e2e the app is never activated: the window is ordered front without taking focus.
