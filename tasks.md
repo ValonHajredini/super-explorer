@@ -1,11 +1,14 @@
 # Super Explorer — tasks
 
-Status as of Sunday 13 December 2026, 02:40. P5 and P4 are merged into local main (1292 unit tests pass); they are
-not on GitLab yet. MS1 is in review. After it: full e2e run, push, and install into /Applications.
+Status as of Sunday 13 December 2026, 03:32. P4, P5 and MS1 are done, on GitLab main and installed (build 234).
+1302 unit tests pass. The full e2e run: 595 of 611 passed; the failing suites were rerun one at a time.
 
-Open: a folder's change watcher sometimes never reports a change (seen on older code too). The full e2e run is still owed.
+Open:
+- Intermittent e2e tests: file-operations rename cancel, Quick Look from the preview corner icon, gallery preview
+  aspect and new-file-in-strip. A folder's change watcher sometimes never reports a change.
+- Old .xls files are not previewed. Column view draws no selection rectangle.
 
-## Done: on GitLab main (35)
+## Done: on GitLab main (38)
 
 - [x] S0.1 — app window, file list
 - [x] SB1 — sidebar
@@ -42,17 +45,11 @@ Open: a folder's change watcher sometimes never reports a change (seen on older 
 - [x] P6 — video / audio preview
 - [x] FIX — a PDF no longer crashes the app
 - [x] FS1 — folder sizes
-
-## Done: merged locally, not pushed yet (2)
-
 - [x] P5 — spreadsheet preview (old .xls files are not supported)
 - [x] P4 — HTML + ZIP preview (scripts run, no network)
+- [x] MS1 — mouse back/forward buttons + easier selection rectangle (try with the MX Master)
 
-## Not done (6)
-
-### In review
-
-- [ ] MS1 — mouse back/forward buttons + easier selection rectangle
+## Not done (5)
 
 ### Not started
 
