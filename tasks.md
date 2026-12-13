@@ -1,14 +1,22 @@
 # Super Explorer — tasks
 
-Status as of Sunday 13 December 2026, 03:32. P4, P5 and MS1 are done, on GitLab main and installed (build 234).
-1302 unit tests pass. The full e2e run: 595 of 611 passed; the failing suites were rerun one at a time.
+Status as of Sunday 13 December 2026, after the restart. All 37 planned stories are done, on GitLab main and installed
+(build 255), plus 6 extra items (D2, FLK, CR1, DS2, FIX, MS1).
+
+1417 unit tests pass (run on the merged tree). Full e2e on build 254: 638 of 642 passed; the three failing suites were
+rerun alone twice, the second time all 45 tests passed. The release build was signed and checked, not launched by a test.
+
+To decide: closing a terminal does not ask when a job is only in the background or paused (Mac Terminal would).
 
 Open:
 - Intermittent e2e tests: file-operations rename cancel, Quick Look from the preview corner icon, gallery preview
-  aspect and new-file-in-strip. A folder's change watcher sometimes never reports a change.
+  aspect and new-file-in-strip, list column resize and selection rectangle, the 100,000-item speed budgets. A folder's
+  change watcher sometimes never reports a change.
 - Old .xls files are not previewed. Column view draws no selection rectangle.
+- A batch rename is not waited for on Quit. A name over 251 bytes cannot be compressed.
+- Not tried by hand: typing in the terminal on a German keyboard, vim / top in it, logout with a busy terminal.
 
-## Done: on GitLab main (38)
+## Done: on GitLab main (43)
 
 - [x] S0.1 — app window, file list
 - [x] SB1 — sidebar
@@ -48,13 +56,10 @@ Open:
 - [x] P5 — spreadsheet preview (old .xls files are not supported)
 - [x] P4 — HTML + ZIP preview (scripts run, no network)
 - [x] MS1 — mouse back/forward buttons + easier selection rectangle (try with the MX Master)
+- [x] TM1 — terminal (⌃`, right-click ▸ Open Terminal Here)
+- [x] TM2 — terminal follows folder, several terminals, asks before closing a busy one
+- [x] K1 — command palette (⌘K)
+- [x] K2 — Settings (⌘,)
+- [x] I2 — share, compress, rename many
 
-## Not done (5)
-
-### Not started
-
-- [ ] TM1 — terminal (no longer blocked, SP1 is in)
-- [ ] TM2 — terminal follows folder
-- [ ] I2 — share, compress, rename many
-- [ ] K1 — command palette
-- [ ] K2 — Settings
+## Not done (0)
