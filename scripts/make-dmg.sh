@@ -76,4 +76,8 @@ hdiutil convert -quiet "$WORK/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$O
 if [ -n "$IDENTITY" ]; then
   codesign --force --sign "$IDENTITY" --timestamp "$OUT"
 fi
+# 5. the .dmg file shows the app's icon in Finder (X12), not the generic disk-image document. Last: it lives in the file's extended
+#    attributes, so neither the image's data nor its signature changes (a web download drops it; a Finder copy keeps it)
+swiftc -O "$ROOT/scripts/file-icon.swift" -o "$WORK/file-icon" 2>&1 | { grep -v '^$' || true; }
+"$WORK/file-icon" set "$APP/Contents/Resources/icon.icns" "$OUT" || echo "make-dmg: the .dmg keeps the generic icon" >&2
 echo "built $OUT ($(du -h "$OUT" | awk '{print $1}'))"
