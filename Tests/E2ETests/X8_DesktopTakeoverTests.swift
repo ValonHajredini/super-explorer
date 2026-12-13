@@ -1,0 +1,253 @@
+import E2EKit
+import Foundation
+import Testing
+
+/// X8 — Double-click a folder on the Desktop and it opens in Super Explorer. The real Finder is never touched: under `SE_E2E=1` the
+/// bridge to Finder is a fake the test drives with `<userData>/e2e-finder.json` (command `finder-takeover.e2e`), and the login item is
+/// a fake too. What only a hand check covers: the real Desktop double-click, the system's Automation question, ⌥ on a real keyboard and
+/// the real "Super Explorer in front" (measured by hand, see CLAUDE.md).
+@Suite("X8 · Open folders from the Desktop and Finder in Super Explorer", .serialized)
+struct X8_DesktopTakeoverTests {
+    static let tree: [String: Fixture.Node] = ["Alpha/a.txt": "a", "Beta/b.txt": "b", "notes.txt": "notes"]
+
+    static func makeUserData(enabled: Bool = false) throws -> URL {
+        let url = URL(fileURLWithPath: "/private/tmp/se-ud-x8-\(UUID().uuidString.lowercased().prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: url.appendingPathComponent("settings"), withIntermediateDirectories: true)
+        if enabled {
+            try Data(#"{"takesOverFinderFolders": true}"#.utf8).write(to: url.appendingPathComponent("settings/preferences.json"))
+        }
+        return url
+    }
+
+    /// Steps for the fake Finder (see `FinderTakeoverFeature`).
+    static func fake(_ app: SuperExplorerApp, _ userData: URL, _ steps: [[String: Any]]) async throws {
+        try JSONSerialization.data(withJSONObject: steps).write(to: userData.appendingPathComponent("e2e-finder.json"))
+        #expect(try await app.command("finder-takeover.e2e"))
+    }
+
+    static func takeover(_ state: AppState) -> JSONValue { state.feature("finderTakeover") }
+    static func closed(_ state: AppState) -> [Int] { takeover(state)["fake"]["closed"].array.compactMap(\.int) }
+    static func windowIDs(_ state: AppState) -> [Int] { takeover(state)["fake"]["windows"].array.compactMap { $0["id"].int } }
+    static func left(_ state: AppState) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: takeover(state)["left"].array.compactMap { l in l["id"].int.map { (String($0), l["reason"].string ?? "") } })
+    }
+    static func tabPaths(_ state: AppState) -> [String] { state.focusedWindow?.tabs.compactMap { $0.activePane?.path } ?? [] }
+
+    static func openSettings(_ app: SuperExplorerApp) async throws -> SuperExplorerApp.OverlayWindow {
+        try await app.key("cmd+,")
+        try await app.waitUntil("the Settings window is open") { $0.feature("settings")["isOpen"].bool == true }
+        let number = try #require(try await app.state().feature("settings")["windowNumber"].int)
+        let settings = app.overlay(number)
+        try await settings.waitForElement(identifier: "settings.finder-takeover")
+        return settings
+    }
+
+    static func isOn(_ settings: SuperExplorerApp.OverlayWindow, _ identifier: String) async throws -> Bool {
+        let element = try await settings.elements().first { $0.identifier == identifier && $0.role == "AXCheckBox" }
+        return try #require(element, "no checkbox \(identifier)").value == "1"
+    }
+
+    static func waitForCheckbox(_ settings: SuperExplorerApp.OverlayWindow, _ identifier: String, _ on: Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while try await isOn(settings, identifier) != on {
+            if Date() > deadline { throw E2EError.timeout("\(identifier) did not become \(on ? "ticked" : "unticked")") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// A moment in which nothing is meant to happen (a negative needs some waiting; the ticks are the clock when the watch runs).
+    static func quietMoment(_ milliseconds: Int = 700) async throws { try await Task.sleep(for: .milliseconds(milliseconds)) }
+
+    @Test("Off by default: Finder is left alone. Ticking the box takes over new windows only — the ones already open stay in Finder")
+    func offByDefaultThenOn() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData()
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            let state = try await app.state()
+            #expect(Self.takeover(state)["enabled"].bool == false)
+            // Finder is in front and opens a window on a folder: nothing happens, the setting is off
+            try await Self.fake(app, userData, [["op": "front", "value": true], ["op": "open", "id": 101, "path": fx.path("Alpha") + "/"]])
+            try await Self.quietMoment()
+            let idle = try await app.state()
+            #expect(Self.closed(idle).isEmpty && Self.windowIDs(idle) == [101] && Self.tabPaths(idle) == [fx.path])
+            #expect(Self.takeover(idle)["watching"].bool == false && Self.takeover(idle)["fake"]["accessAsks"].int == 0)
+
+            // tick the box: macOS is asked once for the permission to control Finder, and the window that was open stays in Finder
+            let settings = try await Self.openSettings(app)
+            #expect(try await Self.isOn(settings, "settings.finder-takeover") == false)
+            try await settings.click(identifier: "settings.finder-takeover")
+            try await app.waitUntil("the takeover watches") { Self.takeover($0)["watching"].bool == true }
+            #expect(try await app.state().feature("finderTakeover")["fake"]["accessAsks"].int == 1)
+            try await app.waitUntil("the choice is saved") {
+                $0.feature("finderTakeover")["enabled"].bool == true
+            }
+            let saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: userData.appendingPathComponent("settings/preferences.json")))) as? [String: Any]
+            #expect(saved?["takesOverFinderFolders"] as? Bool == true)
+            try await Self.quietMoment()
+            let afterTick = try await app.state()
+            #expect(Self.closed(afterTick).isEmpty, "the window that was already open is not touched")
+            #expect(Self.windowIDs(afterTick) == [101])
+
+            // a NEW window on a real folder: closed, and the folder opens here as a new tab, with Super Explorer brought forward
+            try await Self.fake(app, userData, [["op": "open", "id": 102, "path": fx.path("Beta") + "/"]])
+            try await app.waitUntil("Beta opened as a tab and Finder's window was closed") {
+                Self.tabPaths($0).contains(fx.path("Beta")) && Self.closed($0) == [102]
+            }
+            let done = try await app.state()
+            #expect(Self.tabPaths(done) == [fx.path, fx.path("Beta")] && done.focusedWindow?.tabs.count == 2)
+            #expect(Self.windowIDs(done) == [101], "the older window is still in Finder")
+            #expect(Self.takeover(done)["taken"].array.count == 1 && Self.takeover(done)["activations"].int == 1)
+            #expect(done.feature("openFromOutside")["batches"].array.count == 1, "it came in through the same door as a Dock drop")
+        }
+    }
+
+    @Test("What stays in Finder: no folder, the Trash, ⌥ held, windows Super Explorer asked for, and windows that were already there")
+    func leftInFinder() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            // a window is already open when Finder comes to the front
+            try await Self.fake(app, userData, [["op": "existing", "id": 50, "path": fx.path("Alpha") + "/"], ["op": "front", "value": true]])
+            try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
+
+            // Recents / AirDrop (no folder) and the Trash
+            try await Self.fake(app, userData, [["op": "open", "id": 201], ["op": "open", "id": 202, "path": "/Users/someone/.Trash/"]])
+            try await app.waitUntil("both were looked at") { Self.left($0).count == 2 }
+            #expect(Self.left(try await app.state()) == ["201": "noFolder", "202": "trash"])
+
+            // an old window that comes into view later (another Space, un-minimised): its number is below the watch's
+            try await Self.fake(app, userData, [["op": "existing", "id": 10, "path": fx.path("Beta") + "/"]])
+            try await Self.quietMoment(500)
+
+            // ⌥ held while the folder opens: the escape hatch (the ticks have to see it first)
+            let before = try await app.state().feature("finderTakeover")["ticks"].int ?? 0
+            try await Self.fake(app, userData, [["op": "option", "value": true]])
+            try await app.waitUntil("two ticks saw ⌥") { ($0.feature("finderTakeover")["ticks"].int ?? 0) >= before + 2 }
+            try await Self.fake(app, userData, [["op": "open", "id": 203, "path": fx.path("Beta") + "/"], ["op": "option", "value": false]])
+            try await app.waitUntil("the ⌥ window was looked at") { Self.left($0)["203"] != nil }
+            #expect(Self.left(try await app.state())["203"] == "optionHeld")
+
+            // Show in Finder from Super Explorer's own preview pane: the window that opens is the one we asked for
+            try await app.click(identifier: "entry:\(fx.path("notes.txt"))")
+            try await app.waitUntil("notes.txt is selected") { $0.pane.selectedNames == ["notes.txt"] }
+            let popups = try await app.state().feature("contextmenu")["popups"].int ?? 0
+            try await app.click(label: "More…", role: "AXButton")
+            try await app.waitUntil("the More… menu was built") { ($0.feature("contextmenu")["popups"].int ?? 0) > popups }
+            #expect(try await app.menu(["Context Menu", "Show in Finder"]).performed)
+            try await app.waitUntil("the app's own request is expected") { Self.takeover($0)["expected"].strings == [fx.path] }
+            try await Self.fake(app, userData, [["op": "open", "id": 204, "path": fx.path + "/"]])
+            try await app.waitUntil("the requested window was looked at") { Self.left($0)["204"] != nil }
+            #expect(Self.left(try await app.state())["204"] == "requestedByApp")
+            #expect(Self.takeover(try await app.state())["expected"].strings.isEmpty, "the request is used up")
+
+            // none of that was taken; then an ordinary new window is, once ⌥ has been up for a moment
+            let calm = try await app.state()
+            #expect(Self.closed(calm).isEmpty && Self.tabPaths(calm) == [fx.path] && Self.takeover(calm)["taken"].array.isEmpty)
+            #expect(Self.left(calm)["10"] == nil, "an old window is not even looked at")
+            let ticks = calm.feature("finderTakeover")["ticks"].int ?? 0
+            try await app.waitUntil("⌥ has been up for a moment") { ($0.feature("finderTakeover")["ticks"].int ?? 0) >= ticks + 15 }
+            try await Self.fake(app, userData, [["op": "open", "id": 205, "path": fx.path("Beta") + "/"]])
+            try await app.waitUntil("an ordinary window is taken") { Self.closed($0) == [205] && Self.tabPaths($0).contains(fx.path("Beta")) }
+            #expect(Set(Self.windowIDs(try await app.state())) == [50, 201, 202, 10, 203, 204])
+        }
+    }
+
+    @Test("Unticking stops the watch at once; Finder behaves as before")
+    func untickStopsAtOnce() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            try await Self.fake(app, userData, [["op": "front", "value": true]])
+            try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
+            let settings = try await Self.openSettings(app)
+            try await Self.waitForCheckbox(settings, "settings.finder-takeover", true)
+            try await settings.click(identifier: "settings.finder-takeover")
+            try await app.waitUntil("the watch stopped") { Self.takeover($0)["watching"].bool == false && Self.takeover($0)["enabled"].bool == false }
+            let stopped = try await app.state().feature("finderTakeover")["ticks"].int
+            try await Self.fake(app, userData, [["op": "open", "id": 301, "path": fx.path("Alpha") + "/"]])
+            try await Self.quietMoment()
+            let after = try await app.state()
+            #expect(Self.closed(after).isEmpty && Self.windowIDs(after) == [301] && Self.tabPaths(after) == [fx.path])
+            #expect(Self.takeover(after)["ticks"].int == stopped, "no tick runs any more")
+        }
+    }
+
+    @Test("macOS refuses Finder control: the box stays ticked, a line says so, and a button opens System Settings ▸ Automation")
+    func permissionRefused() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            let settings = try await Self.openSettings(app)
+            try await Self.waitForCheckbox(settings, "settings.finder-takeover", true)
+            #expect(try await settings.element(identifier: "settings.finder-takeover.denied") == nil)
+            try await Self.fake(app, userData, [["op": "access", "value": "denied"], ["op": "recheck"]])
+            try await settings.waitForElement(identifier: "settings.finder-takeover.denied")
+            #expect(try await Self.isOn(settings, "settings.finder-takeover"), "the choice is kept")
+            try await settings.click(identifier: "settings.finder-takeover.open-automation")
+            try await app.waitUntil("System Settings was asked for (recorded under e2e)") { Self.takeover($0)["automationOpened"].int == 1 }
+            // allowed in System Settings, back in the app: the line goes
+            try await Self.fake(app, userData, [["op": "access", "value": "allowed"]])
+            #expect(try await app.command("access.e2e-app-activated"))
+            let deadline = Date().addingTimeInterval(5)
+            while try await settings.element(identifier: "settings.finder-takeover.denied") != nil {
+                if Date() > deadline { throw E2EError.timeout("the refused line stayed") }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    @Test("Open Super Explorer at login follows the system: ticking registers, System Settings changes show, a refusal and an approval are said")
+    func loginItem() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData()
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            let settings = try await Self.openSettings(app)
+            let box = "settings.open-at-login"
+            #expect(try await Self.isOn(settings, box) == false)
+            try await settings.click(identifier: box)
+            try await app.waitUntil("registered") { Self.takeover($0)["loginItem"].string == "on" }
+            try await Self.waitForCheckbox(settings, box, true)
+
+            // switched off in System Settings ▸ General ▸ Login Items: the box reads it back when the app comes forward
+            try await Self.fake(app, userData, [["op": "login", "value": "off"]])
+            #expect(try await app.command("access.e2e-app-activated"))
+            try await Self.waitForCheckbox(settings, box, false)
+
+            // macOS wants the user's approval first
+            try await Self.fake(app, userData, [["op": "login-next", "value": "needsApproval"]])
+            try await settings.click(identifier: box)
+            try await settings.waitForElement(identifier: "settings.open-at-login.approval")
+            try await settings.click(identifier: "settings.open-at-login.open-settings")
+            try await app.waitUntil("Login Items settings opened (recorded)") { $0.feature("finderTakeover")["loginSettingsOpened"].int == 1 }
+
+            // a refusal: said in words, the box stays off
+            try await settings.click(identifier: box)   // off
+            try await Self.waitForCheckbox(settings, box, false)
+            try await Self.fake(app, userData, [["op": "login-fails"]])
+            try await settings.click(identifier: box)
+            try await settings.waitForElement(identifier: "settings.open-at-login.failure")
+            #expect(try await Self.isOn(settings, box) == false)
+        }
+    }
+
+    @Test("Settings pane with both boxes (screenshot)")
+    func screenshot() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            let settings = try await Self.openSettings(app)
+            try await settings.click(identifier: "settings.open-at-login")
+            try await Self.waitForCheckbox(settings, "settings.open-at-login", true)
+            try await Self.waitForCheckbox(settings, "settings.finder-takeover", true)
+            let note = try await settings.element(identifier: "settings.finder-takeover.note")
+            #expect(note?.value.contains("Hold ⌥ to keep a folder in Finder.") == true, "\(String(describing: note))")
+            try await settings.screenshot("X8-desktop-takeover")
+        }
+    }
+}

@@ -1,0 +1,185 @@
+import AppKit
+import ApplicationServices
+import SuperExplorerCore
+
+/// Whether Super Explorer may send Apple events to Finder (System Settings ▸ Privacy & Security ▸ Automation).
+enum FinderAccess: String, Equatable {
+    case allowed
+    /// The user said no (or switched it off later).
+    case denied
+    /// Not decided yet, and the question has not been asked.
+    case undetermined
+    case notRunning
+}
+
+/// Everything the takeover needs from Finder and the machine around it, behind one seam so the e2e suite can run the whole feature
+/// against a fake and never touch the real Finder. The real one (`SystemFinderBridge`) talks Apple events on its own serial queue,
+/// so a slow Finder (50–200 ms an event) never holds the main thread.
+protocol FinderBridge: AnyObject {
+    /// Ask whether we may control Finder; `ask: true` shows the system's question the first time.
+    func access(ask: Bool) async -> FinderAccess
+    /// Finder's windows with the folder each shows, in Finder's own order. `nil` = Finder did not answer (nothing is taken then).
+    func listWindows() async -> [FinderWindowInfo]?
+    /// Close one Finder window by id. `true` when Finder did.
+    func close(windowID: Int) async -> Bool
+    /// Numbers of Finder's windows on screen right now — cheap and synchronous (no Apple event): the "something may have appeared"
+    /// signal. Anything that is not a window of Finder (menu bar, desktop) is left out.
+    func onScreenWindowNumbers() -> Set<Int>
+    /// The highest window number of the whole system right now (all owners, on screen or not — one cheap window-server look): every
+    /// window that exists has a number up to it, every window made later a higher one.
+    func highestWindowNumber() -> Int
+    var isFinderFrontmost: Bool { get }
+    /// Is ⌥ down right now?
+    var isOptionDown: Bool { get }
+}
+
+// MARK: the real Finder
+
+/// Finder over Apple events (`NSAppleScript` on one serial queue — it is never touched from anywhere else) and the window list of the
+/// window server for the cheap signal. Needs only the Automation permission: no Accessibility, no Screen Recording (the window list
+/// is asked for numbers, owners and layers, never names or pixels).
+final class SystemFinderBridge: FinderBridge {
+    nonisolated static let finderBundleID = "com.apple.finder"
+    private let queue = DispatchQueue(label: "app.superexplorer.finder-takeover", qos: .userInitiated)
+    /// The permission question has a queue of its own: asking can take seconds (the system's question, tccd), and a list of Finder's
+    /// windows must never wait behind it.
+    private let accessQueue = DispatchQueue(label: "app.superexplorer.finder-takeover.access", qos: .userInitiated)
+
+    /// Iterating `Finder window i` works; `repeat with w in every Finder window` with `id of w` fails with -1700. A window with no
+    /// folder behind it (Recents, AirDrop, Network, a search) has no alias target: its path stays empty.
+    nonisolated private static let listScript = """
+        tell application "Finder"
+        	set out to ""
+        	repeat with i from 1 to (count of Finder windows)
+        		set w to Finder window i
+        		set wid to id of w
+        		set p to ""
+        		try
+        			set p to POSIX path of ((target of w) as alias)
+        		end try
+        		set out to out & (wid as text) & tab & p & linefeed
+        	end repeat
+        	return out
+        end tell
+        """
+
+    func access(ask: Bool) async -> FinderAccess {
+        await withCheckedContinuation { continuation in
+            accessQueue.async {
+                continuation.resume(returning: Self.determineAccess(ask: ask))
+            }
+        }
+    }
+
+    nonisolated private static func determineAccess(ask: Bool) -> FinderAccess {
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: finderBundleID).first != nil else { return .notRunning }
+        let target = NSAppleEventDescriptor(bundleIdentifier: finderBundleID)
+        guard let desc = target.aeDesc else { return .undetermined }
+        let status = AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, ask)
+        switch status {
+        case noErr: return .allowed
+        case OSStatus(errAEEventNotPermitted): return .denied
+        case OSStatus(procNotFound): return .notRunning
+        default: return .undetermined   // errAEEventWouldRequireUserConsent: not asked yet
+        }
+    }
+
+    func listWindows() async -> [FinderWindowInfo]? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: Self.runList())
+            }
+        }
+    }
+
+    nonisolated private static func runList() -> [FinderWindowInfo]? {
+        let started = Date()
+        var error: NSDictionary?
+        let text = NSAppleScript(source: listScript)?.executeAndReturnError(&error).stringValue
+        FinderTakeover.trace("list took \(Int(Date().timeIntervalSince(started) * 1000)) ms\(error.map { ", error \($0)" } ?? "")")
+        guard let text, error == nil else { return nil }
+        return parse(text)
+    }
+
+    /// `id<TAB>path` lines.
+    nonisolated static func parse(_ text: String) -> [FinderWindowInfo] {
+        text.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let id = parts.first.flatMap({ Int($0) }) else { return nil }
+            let path = parts.count > 1 ? String(parts[1]) : ""
+            return FinderWindowInfo(id: id, path: path.isEmpty ? nil : path)
+        }
+    }
+
+    func close(windowID: Int) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let started = Date()
+                var error: NSDictionary?
+                NSAppleScript(source: "tell application \"Finder\" to close Finder window id \(windowID)")?.executeAndReturnError(&error)
+                FinderTakeover.trace("close took \(Int(Date().timeIntervalSince(started) * 1000)) ms\(error.map { ", error \($0)" } ?? "")")
+                continuation.resume(returning: error == nil)
+            }
+        }
+    }
+
+    func onScreenWindowNumbers() -> Set<Int> {
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: Self.finderBundleID).first else { return [] }
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        let list = (CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]) ?? []
+        return Set(
+            list.filter {
+                ($0[kCGWindowOwnerPID as String] as? Int32) == finder.processIdentifier && ($0[kCGWindowLayer as String] as? Int) == 0
+            }.compactMap { $0[kCGWindowNumber as String] as? Int })
+    }
+
+    func highestWindowNumber() -> Int {
+        let list = (CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.compactMap { $0[kCGWindowNumber as String] as? Int }.max() ?? 0
+    }
+
+    var isFinderFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.finderBundleID }
+
+    var isOptionDown: Bool { NSEvent.modifierFlags.contains(.option) }
+}
+
+// MARK: the fake (SE_E2E=1 only)
+
+/// A Finder that lives in the test: windows, the front app and ⌥ are what the driver says, closing a window removes it and is
+/// remembered. Nothing here reaches the real Finder.
+final class FakeFinderBridge: FinderBridge {
+    var accessAnswer: FinderAccess = .allowed
+    private(set) var windows: [FinderWindowInfo] = []
+    private(set) var closed: [Int] = []
+    private(set) var listCalls = 0
+    private(set) var accessAsks = 0
+    var isFinderFrontmost = false
+    var isOptionDown = false
+    /// A Finder that is slow (every Apple event takes this long), as the real one is.
+    var delay: Duration = .milliseconds(60)
+
+    func access(ask: Bool) async -> FinderAccess {
+        if ask { accessAsks += 1 }
+        return accessAnswer
+    }
+
+    func listWindows() async -> [FinderWindowInfo]? {
+        try? await Task.sleep(for: delay)
+        listCalls += 1
+        return accessAnswer == .allowed ? windows : nil
+    }
+
+    func close(windowID: Int) async -> Bool {
+        try? await Task.sleep(for: delay)
+        guard let index = windows.firstIndex(where: { $0.id == windowID }) else { return false }
+        windows.remove(at: index)
+        closed.append(windowID)
+        return true
+    }
+
+    func onScreenWindowNumbers() -> Set<Int> { Set(windows.map(\.id)) }
+    func highestWindowNumber() -> Int { windows.map(\.id).max() ?? 0 }
+
+    func add(id: Int, path: String?) { windows.append(FinderWindowInfo(id: id, path: path)) }
+    func removeAll() { windows.removeAll() }
+}

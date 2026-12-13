@@ -1930,6 +1930,60 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
 - e2e: `Tests/E2ETests/R1_AtHomeTests.swift` (every case above, plus pictures `docs/screenshots/R1-*.png`, light and dark). `chmod 000` is the real EACCES
   (restore the mode in a `defer`), `SE_FAKE_EPERM` the EPERM.
 
+### Desktop and Finder folders → Super Explorer (X8: `Features/FinderTakeover`, Core `FinderTakeover.swift`)
+
+macOS lets no app be the default for folders (`LSSetDefaultRoleHandlerForContentType` / `NSWorkspace.setDefaultApplication` answer -50 for `public.folder`)
+and the Desktop belongs to Finder, so no setting can make a Desktop double-click open here. What works is a **window takeover**: Finder opens a NEW
+window on the folder, the app notices, asks Finder (Apple events) which folder it shows, closes that window and opens the folder as a new tab.
+
+- **The setting.** Settings ▸ General, below X7's row: "Open folders from the Desktop and Finder in Super Explorer" (`AppPreferences.takesOverFinderFolders`,
+  off by default; footnote "Works while Super Explorer is open. Finder’s window shows for a moment, then the folder opens here. Hold ⌥ to keep a folder
+  in Finder.") and "Open Super Explorer at login" (`SMAppService.mainApp`; the box reads `status` back on `didBecomeActive` and `onAppear`, so it matches
+  System Settings ▸ General ▸ Login Items; `requiresApproval` shows a line + "Open Login Items Settings…"; a refusal shows the system's words). The
+  rows are `FinderTakeoverSettings` (a view of its own, one line in `GeneralSettingsView`). Ticking switches `FinderTakeover.setEnabled`
+  (an `ObservationLoop` in `FinderTakeoverFeature`); unticking stops the timer, the observer and every list that is in flight at once (`generation`).
+- **Permission.** Ticking sends `AEDeterminePermissionToAutomateTarget(Finder, ask: true)` (own queue: it can take ~12 s the first time and must never
+  hold up a list). Denied → the box stays ticked, a line says Super Explorer may not control Finder and a button runs `finder-takeover.open-automation-settings`
+  (fixed URL `x-apple.systempreferences:com.apple.preference.security?Privacy_Automation`; recorded, not opened, under e2e). The answer is read again
+  (never asking) whenever the app comes forward. `NSAppleEventsUsageDescription` names the takeover.
+- **Watching costs nothing while you work elsewhere.** The watch begins when `NSWorkspace.didActivateApplicationNotification` says Finder is in front (a
+  Desktop double-click activates Finder first; so do `open <folder>`, a Dock folder, ⌘N) and ends `TakeoverWatchRules.graceAfterLosingFront` (3 s) after it
+  stops being frontmost. A tick (100 ms, main run loop) reads ⌥ and Finder's on-screen window numbers from the window server — no Apple event; only a
+  number that is new asks Finder for its list (`NSAppleScript` on one serial queue; `repeat with w in every Finder window` + `id of w` fails with -1700,
+  iterate `Finder window i`; a window with no alias target — Recents, AirDrop, Network — has an empty path). **CPU (debug build, `top`):** 0.1–0.3 % idle with
+  the feature on and any other app in front (same as off); 0.8–1.1 % of a core while Finder is frontmost and the watch ticks.
+- **What is "new" (the safety rule).** Finder's window `id` IS the window server's window number (checked: 24050 = 24050), and window numbers only grow
+  system-wide. At the start of a watch `TakeoverPlanner.begin(watermark:)` is given the highest number of the whole system (`CGWindowListCopyWindowInfo(.optionAll)`,
+  one look, ~6 ms); **a window is taken only if its id is above it**. A window that was open before — behind others, minimised, on another Space (the
+  window list does not show those, which is why an on-screen baseline would not do), brought into view later — is never touched; a list that fails takes
+  nothing (retry in 1 s). (First attempt: an Apple-event baseline list at the start. It RACED: with `open <folder>` from a shell Finder activates, and its window
+  shows ~0.2 s later; the list came back 0.5 s after the activation and already held the new window.) The numbers measured: activation notification → window on
+  screen 0.19–0.24 s, number = the highest at activation + 1 (once + 2).
+- **What stays in Finder** (Core `TakeoverVerdict.leave`): no folder path; the Trash (`.Trash` / `.Trashes`); **⌥ held** — `OptionHistory` notes `NSEvent.modifierFlags`
+  at every tick (readable by any app, no permission) and counts ⌥ as held when it was down within the last 1.2 s, because the window shows 0.25 s or more after the
+  click; windows Super Explorer itself asked for — `OpenService.reveal` / `open(folder)` call `FinderTakeover.expectFinderWindows` (the folder above a revealed item, the folder
+  itself for an open), kept `ExpectedFinderPaths.timeout` (10 s) and used up by the window that matches. Two windows on one folder within 1.5 s open one tab
+  (`shouldOpen`). A window opened by `Show in Finder` while X7's setting is on never reaches Finder at all.
+- **Focus — the heart of it.** The folder opens through the same door as a Dock drop (`OpenFromOutside.shared.receive` → new tab of the front window), but an app in
+  the background is not brought forward by that: macOS's cooperative activation refuses it. Measured on macOS 27.2 with Finder truly in front (`frontwatch`: `NSWorkspace.frontmostApplication`
+  every 25 ms in a process that pumps its run loop — without that the value is stale and every result looks like "nothing changed"):
+  `NSApp.activate()` 0 of 4 · `NSRunningApplication.current.activate(options: [.activateAllWindows])` 0 of 4 · **`NSRunningApplication.current.activate(from: Finder, options: [])` 9 of 9 and 6 of 6 in
+  the final build, Super Explorer in front 0.63–0.74 s after the open, right behind the takeover** · an Apple event `tell application id "<ours>" to activate` 4 of 4 (works, needs a round trip, not used).
+  (The first prototype's failure was most likely the owner's own running Super Explorer with the same bundle id, which received the Apple event / the `NSWorkspace.open`.) `FocusHandOver` activates
+  only while Finder is still the frontmost app, so a user who has moved on is not pulled back. **Order:** the folder opens and Super Explorer is activated AT ONCE, Finder's window is closed alongside
+  (an Apple event to Finder takes 40–250 ms and activation is granted only for a moment after the click; the first Apple event of a session costs ~190 ms, so the watch starts with a throwaway list).
+  The first seconds after the app's launch are slow (session restore holds the main thread), which no takeover can help.
+- **Seam (`SE_E2E=1`).** The bridge to Finder is `FinderBridge` (`access`, `listWindows`, `close`, `onScreenWindowNumbers`, `highestWindowNumber`, `isFinderFrontmost`, `isOptionDown`);
+  under e2e it is a `FakeFinderBridge` (the real Finder is never touched, `NSApp.activate` is never called) and the login item is a `FakeLoginItem` (never registered). The command
+  `finder-takeover.e2e` reads `<SE_USER_DATA>/e2e-finder.json` — an array of `{"op":"open","id":101,"path":"/folder"}` (a Finder window appears; no path = Recents), `existing` (same, a window
+  that is already there), `front` (Finder comes to / leaves the front, `value`), `option`, `access` (`allowed|denied|undetermined|notRunning`), `recheck`, `clear`, `delay` (`ms`), `login`
+  (what the system says: `on|off|needsApproval|unavailable`), `login-next` (what the next switch-on gives), `login-fails`. Test state `features.finderTakeover` = `{enabled, watching, access, taken, left: [{id,
+  reason}], ticks, watches, activations, expected, automationOpened, loginItem, loginFailure, loginSettingsOpened, fake: {windows, closed, listCalls, accessAsks}}`.
+  `SE_FINDER_TAKEOVER_TRACE=1` writes what the watch sees and decides (with timings of each Apple event) to stderr: the tool for a hand check of the real Finder.
+- **Hand checks** (a test cannot): the real Desktop double-click, the system's Automation question, ⌥ on a real keyboard, Super Explorer really in front. Run a test copy with another bundle id
+  (a `cp -R` of `dist/Super Explorer.app` with `CFBundleIdentifier` changed and re-signed), **never** the same id as an installed copy that is running, and a throwaway folder: close only
+  windows whose target is inside it. e2e: `Tests/E2ETests/X8_DesktopTakeoverTests.swift`; rules: `Tests/CoreTests/X8_FinderTakeoverTests.swift`; picture `docs/screenshots/X8-desktop-takeover.png`.
+
 ### Get Info (I1: `Features/GetInfo`, Core `GetInfo*.swift`)
 
 **⌘I** (File ▸ Get Info, command `file.get-info`) opens one Get Info window per selected item — nothing selected = the folder the pane shows —
@@ -2624,6 +2678,7 @@ A loaded page that is one flat colour says why under the card (`preview-html.bla
 - **Show hidden files** sets the flag of every open pane at once and of windows with no pane to copy; ⇧⌘. stays per pane.
 - **A sidebar section** that can be switched off has `isOff: { !PreferencesStore.shared.preferences.showsSection("<id>") }` and a
   checkbox in `SidebarSettingsView`. Favorites is always there.
+- X8 adds `takesOverFinderFolders` to `AppPreferences` and two rows at the end of General (see "Desktop and Finder folders → Super Explorer (X8)").
 - Test seam (`SE_E2E=1`): the folder panel is the file `<SE_USER_DATA>/e2e-settings-pick.json` (`{"path": …}`; none = Cancel).
   `features.settings` reports the values, `folderMissing`, `folderAsks`, `isOpen`, `windowNumber` (drive it with `app.overlay(n)`:
   pop-ups with `.popUp(identifier:pick:)`; close it with ⌘W sent to that window — the driver's `menu` acts for the browser window).

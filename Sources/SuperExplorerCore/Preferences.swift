@@ -22,10 +22,13 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var showHidden = false
     /// Ids of the sidebar sections that were switched off.
     public var hiddenSections: Set<String> = []
+    /// "Open folders from the Desktop and Finder in Super Explorer" (X8): a Finder window that opens on a folder is closed and the
+    /// folder opens here. Off until chosen.
+    public var takesOverFinderFolders = false
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case newWindows, folder, defaultView, showHidden, hiddenSections }
+    private enum CodingKeys: String, CodingKey { case newWindows, folder, defaultView, showHidden, hiddenSections, takesOverFinderFolders }
 
     /// A file that was edited by hand or comes from another version: every field that cannot be read is its default.
     public init(from decoder: any Decoder) throws {
@@ -35,6 +38,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         defaultView = (try? c.decodeIfPresent(String.self, forKey: .defaultView)) ?? nil
         showHidden = (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false
         hiddenSections = Set((try? c.decodeIfPresent([String].self, forKey: .hiddenSections)) ?? [])
+        takesOverFinderFolders = (try? c.decodeIfPresent(Bool.self, forKey: .takesOverFinderFolders)) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -44,6 +48,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         try c.encodeIfPresent(defaultView, forKey: .defaultView)
         try c.encode(showHidden, forKey: .showHidden)
         try c.encode(hiddenSections.sorted(), forKey: .hiddenSections)
+        try c.encode(takesOverFinderFolders, forKey: .takesOverFinderFolders)
     }
 
     /// The choice in effect: "a folder" without a folder is the current one.

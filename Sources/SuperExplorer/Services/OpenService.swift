@@ -12,6 +12,10 @@ final class OpenService {
     init(recordOnly: Bool) { self.recordOnly = recordOnly }
 
     func open(_ url: URL) {
+        // a folder handed to the system opens in Finder: that window is one we asked for (X8), not one to take over
+        if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true, !isApplicationBundle(url) {
+            FinderTakeover.shared.expectFinderWindows(opening: [url])
+        }
         if recordOnly {
             recorded.append(url.path)
         } else {
@@ -29,9 +33,12 @@ final class OpenService {
     }
 
     func reveal(_ url: URL) {
+        FinderTakeover.shared.expectFinderWindows(revealing: [url])
         if recordOnly { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
+
+    private func isApplicationBundle(_ url: URL) -> Bool { url.pathExtension.lowercased() == "app" }
 
     /// What was asked to be shown in Finder (several at once: one Finder window selects them all). Recorded, never done, under e2e.
     private(set) var revealed: [[String]] = []
@@ -39,6 +46,7 @@ final class OpenService {
     /// Show `urls` in Finder, all selected in one window (the preview pane's "Show in Finder").
     func reveal(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        FinderTakeover.shared.expectFinderWindows(revealing: urls)
         if recordOnly {
             revealed.append(urls.map(\.path))
         } else {
