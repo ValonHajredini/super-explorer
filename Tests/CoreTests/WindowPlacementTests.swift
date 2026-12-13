@@ -104,3 +104,32 @@ struct WindowPlacementTests {
         #expect(WindowPlacement.newWindowSize(preferred: (1400, 700), screen: nil).width == 1400)
     }
 }
+
+/// New Window from a window that fills the screen must not lie on top of it.
+struct NewWindowPlacementTests {
+    let screen = SessionFrame(x: 0, y: 101, width: 3200, height: 1669)
+    let preferred = (width: 1400.0, height: 700.0)
+
+    @Test func aWindowWithRoomAroundItIsCascaded() {
+        let source = SessionFrame(x: 200, y: 500, width: 1400, height: 700)
+        let new = WindowPlacement.newWindow(beside: source, in: screen, preferred: preferred)
+        #expect(new == WindowPlacement.cascaded(source, in: screen))
+    }
+
+    @Test func overAWindowThatFillsTheScreenTheNewOneIsSmallerAndCentred() {
+        let new = WindowPlacement.newWindow(beside: screen, in: screen, preferred: preferred)
+        #expect(new == SessionFrame(x: 900, y: 585.5, width: 1400, height: 700))
+    }
+
+    @Test func aWindowTiledToHalfTheScreenGetsASmallerOneInsideTheScreen() {
+        let left = SessionFrame(x: 0, y: 101, width: 1000, height: 1669)
+        let new = WindowPlacement.newWindow(beside: left, in: screen, preferred: preferred)
+        #expect(new.width == 1400 && new.height == 700 && new.minX == screen.minX && new.maxY <= screen.maxY)
+    }
+
+    @Test func onASmallScreenItIsStillSmallerThanTheOneItCameFrom() {
+        let small = SessionFrame(x: 0, y: 0, width: 1280, height: 700)
+        let new = WindowPlacement.newWindow(beside: small, in: small, preferred: preferred)
+        #expect(new.width < small.width && new.height < small.height && new.minX > 0 && new.minY > 0)
+    }
+}

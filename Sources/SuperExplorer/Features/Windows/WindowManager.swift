@@ -45,7 +45,8 @@ enum WindowManager {
         return controller
     }
 
-    /// A window of its own on `url`, the size of `source`'s window and cascaded down and to the right from it.
+    /// A window of its own on `url`: the size of `source`'s window and cascaded down and to the right from it — or, when that window
+    /// fills the screen, a new window's size centred over it (`WindowPlacement.newWindow`).
     @discardableResult
     static func openWindow(at url: URL, from source: BrowserWindowController?, select: [URL] = []) -> BrowserWindowController {
         let services = AppServices.shared
@@ -55,7 +56,10 @@ enum WindowManager {
             if let host = source?.window {
                 let hostFrame = host.styleMask.contains(.fullScreen) ? (source?.frameBeforeFullScreen ?? host.frame) : host.frame
                 let screen = host.screen?.visibleFrame ?? NSScreen.screens.first?.visibleFrame ?? hostFrame
-                let frame = WindowPlacement.cascaded(SessionFrame(hostFrame), in: SessionFrame(screen))
+                let frame = WindowPlacement.newWindow(
+                    beside: SessionFrame(hostFrame), in: SessionFrame(screen),
+                    preferred: (Double(Metrics.windowSize.width), Double(Metrics.windowSize.height)),
+                    minSize: (Double(Metrics.windowMinSize.width), Double(Metrics.windowMinSize.height)))
                 window.setFrame(NSRect(frame), display: false)
             } else {
                 window.center()
