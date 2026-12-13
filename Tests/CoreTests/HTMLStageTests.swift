@@ -30,6 +30,15 @@ struct HTMLStageTests {
         #expect(result.info == HTMLStage.Info(width: 1080, height: 1920))
     }
 
+    @Test("a captions layer keeps the script that builds its lines; every composition shows its first text when all start hidden")
+    func captions() throws {
+        let result = try #require(
+            stage(#"<template><div data-composition-id="captions" data-width="1080" data-height="1920"></div><script>build()</script></template>"#))
+        #expect(result.html.contains("build()"))
+        #expect(result.html.contains("t.every(off)"))
+        #expect(try #require(stage(scene)).html.contains("t.every(off)"))
+    }
+
     @Test("a template inside an otherwise empty document is unwrapped too")
     func wrappedInBody() throws {
         let result = try #require(
