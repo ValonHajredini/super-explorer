@@ -829,6 +829,10 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
 - **Disk card** (`.bottom` section, order 10): the volume of the active pane's folder — name, the system's capacity gauge (accent tint) and
   "120 GB available of 494 GB" from `volumeAvailableCapacityForImportantUsage` (what Finder calls available, purgeable space included). Re-read
   when the pane goes somewhere and every 30 s while the sidebar is on screen (`VolumesStore.refreshCapacity`).
+- **The path bar is the address bar in the toolbar** (`PathBarView`, a flexible toolbar item, placement `.address`; the artboards'
+  look: disk symbol, crumbs, the current folder bold, "⌘L to type a path"). ⌘L, a click beside the crumbs or on the current
+  folder types in place — never a sheet (⇧⌘G stays Finder's sheet). View ▸ Show Path Bar (⌥⌘P) off shows the window title instead.
+  Its setting is `address-bar`; the old `pathbar` (the bottom bar, gone) is not read.
 - **The title's menu** (right-click / ⌘-click the title) is filled by us (`Features/Navigation/TitlePathMenu.swift`): AppKit's own
   lines open the Finder. A choice navigates the active pane with the folder we came from selected.
 - **App memory** (`Features/AppMemory`, `.bottom` section, order 20): "Memory: 182 MB" (`ProcessMemory`, the app's `phys_footprint`,

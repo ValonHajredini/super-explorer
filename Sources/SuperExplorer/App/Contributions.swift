@@ -124,6 +124,8 @@ struct ToolbarItemContribution: Contribution {
     enum Placement {
         /// Leading, before the title (back / forward).
         case navigation
+        /// Right after the navigation items, taking the width left over (the address bar).
+        case address
         /// After the title, flexible space then trailing items (view switch, search).
         case trailing
         /// At the far right, over the inspector (the preview pane's toggle); a tracking separator keeps these above the pane.
@@ -134,6 +136,8 @@ struct ToolbarItemContribution: Contribution {
     var placement: Placement
     /// Text for the "customize toolbar" palette and accessibility.
     var label: String
+    /// Which items a window too narrow for all of them moves into the overflow menu first (the lowest).
+    var priority: NSToolbarItem.VisibilityPriority = .high
     /// Builds the item. Its `itemIdentifier` must be `id`. An item (or group sub-item) whose identifier is a command id
     /// is enabled / disabled from that command's `when`.
     var make: @MainActor (WindowContext) -> NSToolbarItem

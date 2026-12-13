@@ -534,7 +534,7 @@ struct SplitViewTests {
             try await Self.waitForLayout(app, "quad", panes: 4)
             let minimum = try await Self.split(app)["windowMinSize"]
             let (minWidth, minHeight) = (minimum["width"].double ?? 0, minimum["height"].double ?? 0)
-            #expect(minWidth >= 691 && minHeight >= 481, "four panes need \(minWidth) × \(minHeight)")
+            #expect(minWidth >= 691 && minHeight >= 437, "four panes need \(minWidth) × \(minHeight)")
 
             let fits: @Sendable (AppState) -> Bool = { state in
                 guard let window = state.focusedWindow else { return false }

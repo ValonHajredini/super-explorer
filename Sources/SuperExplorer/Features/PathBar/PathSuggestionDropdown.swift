@@ -1,6 +1,6 @@
 import AppKit
 
-/// The suggestions of the path bar's field: a small floating surface of glass just above the field, listing matching subfolders
+/// The suggestions of the path bar's field: a small floating surface of glass just below the field, listing matching subfolders
 /// (or one line saying why a path could not be opened). A child window of the browser window that can never take the keyboard — the
 /// field keeps it — so typing, ↓ and Tab stay with the field and a click on a row only picks it.
 final class PathSuggestionDropdown {
@@ -42,8 +42,8 @@ final class PathSuggestionDropdown {
         return panel
     }
 
-    /// Show the suggestions (and / or a message) just above `anchor` (the field), as wide as it is; hide when there is nothing to say.
-    func update(above anchor: NSView, message: String?, in window: NSWindow) {
+    /// Show the suggestions (and / or a message) just below `anchor` (the field), as wide as it is; hide when there is nothing to say.
+    func update(below anchor: NSView, message: String?, in window: NSWindow) {
         let listHeight = message == nil ? list.preferredHeight : 0
         let messageHeight = message == nil ? 0 : Self.errorHeight
         let height = listHeight + messageHeight
@@ -52,7 +52,7 @@ final class PathSuggestionDropdown {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         let field = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        panel.setFrame(NSRect(x: field.minX, y: field.maxY + 6, width: field.width, height: height), display: false)
+        panel.setFrame(NSRect(x: field.minX, y: field.minY - 6 - height, width: field.width, height: height), display: false)
         glass.frame = NSRect(origin: .zero, size: panel.frame.size)
         content.frame = glass.bounds
         errorLabel.stringValue = message ?? ""
