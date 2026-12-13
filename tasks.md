@@ -1,7 +1,7 @@
 # Super Explorer — tasks
 
 Status as of Sunday 13 December 2026, after the restart. All 37 planned stories are done, on GitLab main and installed
-plus 17 extra items (D2, FLK, CR1, DS2, FIX, MS1, X1, X2, X3, X4, X5, X6, X7, X8, X8b, X9, X10).
+plus 19 extra items (D2, FLK, CR1, DS2, FIX, MS1, X1, X2, X3, X4, X5, X6, X7, X8, X8b, X9, X10, X10b, X11). Version 0.9.0.
 X7 (13 December): Settings ▸ General ▸ "Use Super Explorer for “Show in Finder”" (global NSFileViewer). 1430 unit tests,
 e2e K2 (2), R1 (27), X7 (4) pass after review; the full e2e was not rerun. macOS 27 locks the default app for folders, so a
 Desktop double-click needs X8.
@@ -23,7 +23,13 @@ forward.
 X10 (13 December): "it opens a small window first, then it resizes to bigger" — Finder's 920 × 436 window faded and ours opened
 ~0.2 s later at 1,400 × 700 elsewhere, zooming in. Now the folder opens IN Finder's window's place: Finder's own bounds (read in
 the same Apple event; the window server's rectangle is mid-zoom), no open animation, ordered right above Finder's window, and
-Finder's window is closed only once ours is up (it fades underneath; an unopenable folder leaves it alone).
+Finder's window is closed only once ours is up (it fades underneath; an unopenable folder leaves it alone). Valon confirmed on
+build 301: "fixed — no resize".
+X10b (13 December): after a takeover macOS's activation + Space switch handed the focus back to an OLDER window of ours (live: 180 ms
+after the taken window became key). For 2 s the taken window wins it back from an older browser window — never from a click or key
+press of the user's, a sheet, an alert, Settings or Quick Look.
+X11 (13 December): the installer (DMG) window has a background picture drawn with Codex + a caption; Finder now also applies the
+layout's 128-point icons (its icvp needs the background colour keys — before, a real Finder showed 48). Version 0.9.0.
 X3 (13 December): the bar fills the toolbar (121 related e2e tests rerun after that change). 1421 unit tests pass; full e2e run in two halves (646 tests), 6 failures: 3 from X3, fixed and their
 suites rerun; 3 intermittent (two drops, one speed budget), passing alone.
 X2 (13 December): 1421 unit tests and the 46 related e2e tests pass; the full e2e was not rerun for it.
@@ -99,6 +105,8 @@ Open:
 - [x] X8b — the takeover works with the real Finder (macOS reports no launch date for it)
 - [x] X9 — Finder's window flashes ~0.17 s only; a Desktop double-click opens a new window (or brings the one showing it forward)
 - [x] X10 — a Desktop double-click no longer shows a small window that then grows: Super Explorer's window opens in Finder's window's place
+- [x] X10b — the taken window keeps the focus when macOS switches another display's Space
+- [x] X11 — the installer window has a background picture (Codex) and 128-point icons; version 0.9.0
 
 ## Not done (1)
 
