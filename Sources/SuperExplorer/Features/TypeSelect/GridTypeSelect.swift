@@ -26,7 +26,10 @@ final class GridTypeSelect {
     private var buffer = TypeSelectBuffer()
     /// Where the word so far first matched a name, for the list it matched in: the next letter's search starts there (a name
     /// above it does not start with the shorter word, so cannot start with the longer one). 100,000 names scanned per key add up.
-    private var narrowing: (word: String, count: Int, start: Int)?
+    ///
+    /// Only trusted while the list is the one it was found in: the same count, and the row still holds the same name (a refresh, a
+    /// re-sort or a rename between two keys moves rows, and a name that now sits above `start` could start with the word).
+    private var narrowing: (word: String, count: Int, start: Int, name: String)?
 
     /// Is a name being typed right now? (Then a Space belongs to it.)
     var isTyping: Bool { buffer.isTyping(at: ProcessInfo.processInfo.systemUptime) }
@@ -44,9 +47,13 @@ final class GridTypeSelect {
         if event.isARepeat { return .typed(nil) }
         let word = buffer.type(characters, at: event.timestamp)
         var start = 0
-        if let narrowing, narrowing.count == count, word.count > narrowing.word.count, word.hasPrefix(narrowing.word) { start = narrowing.start }
+        if let narrowing, narrowing.count == count, narrowing.start < count, word.count > narrowing.word.count,
+            word.hasPrefix(narrowing.word), name(narrowing.start) == narrowing.name
+        {
+            start = narrowing.start
+        }
         let found = NameFolding.nearestMatch(count: count, typed: word, from: start, name: name)
-        narrowing = found.firstStart.map { (word, count, $0) }
+        narrowing = found.firstStart.map { (word, count, $0, name($0)) }
         return .typed(found.index)
     }
 

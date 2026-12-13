@@ -419,10 +419,6 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         syncModel()
     }
 
-    func browser(_ browser: NSBrowser, typeSelectStringForRow row: Int, inColumn column: Int) -> String? {
-        (browser.item(atRow: row, inColumn: column) as? ColumnNode)?.name
-    }
-
     /// A row drags its file only from its icon or name, as everywhere (MS1). From the empty rest of the row the column's own
     /// table then selects the rows the pointer passes, and no file leaves by mistake.
     func browser(_ browser: NSBrowser, canDragRowsWith rowIndexes: IndexSet, inColumn column: Int, with event: NSEvent) -> Bool {

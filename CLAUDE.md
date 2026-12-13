@@ -618,17 +618,11 @@ share, "Open with …", the ‹ › buttons and the grid when several items are 
   while the panel is open and the browser window has the keyboard (the panel's own Esc only works while it is the key window). Right-click ▸
   Quick Look “name” is `quicklook.ctx` (group 20, order 6: the last line of Finder's Get Info · Rename · Compress · Duplicate · Make Alias · Quick Look block).
 - **Space and type-to-select — the seam `QuickLookTypeSelect`** (`QuickLookTypeSelect.swift`). "my f…" must jump to "my file.txt", not open the
-  panel, and only the view knows whether a name is being typed. (1) A list that uses **`NSTableView`'s own type-to-select**: AppKit asks the delegate
-  before every key — `tableView(_:shouldTypeSelectFor:withCurrentSearch:)`, the search string `nil` when nothing is being typed (measured: the
-  pause that ends a search is about 1 s). The delegate returns `QuickLookTypeSelect.shouldTypeSelect(for:searchString:in:)`: a plain Space with no
-  search under way toggles Quick Look and is not typed, every other key is the search's (`QuickLookRules.spaceIsQuickLook`, Core). For a table
-  whose delegate asks, the KeyRouter leaves Space alone (`viewDecidesSpace`), so `app.key("space")` answers `responder` in the list and `router`
-  in the icon grid. **`ListViewController` already answers** (an extension in the Quick Look lane — a table view type-selects by itself, and
-  L1's own matching changes nothing here); a list that wants its own `shouldTypeSelectFor` moves that one call into it. (2) A view with a
-  type-to-select **of its own** makes its first responder conform to `TypeSelectsWithSpaces` (`typeSelectInProgress`). A view with neither
-  needs nothing. **Since X14 every view is of the second kind** (list table, column browser, icon grid, gallery strip all conform to
-  `TypeSelectsWithSpaces`; `viewDecidesSpace` also looks up the superview chain, because the column browser's inner tables hold the keyboard);
-  the table / browser `shouldTypeSelectFor` hooks are gone. Proven by `Q1_QuickLookTests.spaceWhileTypingAName` ("my" Space "n" finds my notes.txt, no panel; after the pause Space previews it).
+  panel, and only the view knows whether a name is being typed. Since X14 every view has its own type-to-select (`GridTypeSelect`), and the view that
+  gets the key (list table, column browser, icon grid, gallery strip) conforms to `TypeSelectsWithSpaces` (`typeSelectInProgress`: a name was typed
+  less than a pause ago); `viewDecidesSpace` also looks up the superview chain (the column browser's inner tables hold the keyboard) and says no for a
+  field editor. While it is true the KeyRouter leaves Space alone, so `app.key("space")` answers `responder`, otherwise `router` (Quick Look). A view
+  with no type-to-select needs nothing. Proven by `Q1_QuickLookTests.spaceWhileTypingAName` ("my" Space "n" finds my notes.txt, no panel; after the pause Space previews it).
 - **The panel's control lives once, on the window controller** (`BrowserWindowController+QuickLook.swift`: `acceptsPreviewPanelControl` /
   `begin…` / `end…`), at the end of every pane's responder chain, so the list, the icon grid, the columns and search results need **no panel code**.
   `QuickLookCoordinator` (one per app, `QLPreviewPanelDataSource` + `Delegate`) takes the items from the model — **the active pane's selection, else
@@ -1020,7 +1014,8 @@ word began on, so "xome" with Home selected was "no match" and AppKit restarted 
 makes a capital), Return / Tab / Esc / Delete / arrows are not characters of a name and end the word, a pause (`TypeSelect.pause`, 1 s — the system's) starts a new word,
 and a Space is part of the name only while one is under way (`TypeSelectBuffer.isTyping`; otherwise Quick Look's — the `TypeSelectsWithSpaces` seam in Quick Look).
 A text field being edited or a sheet has the keyboard, so keys never get here. A word that grows by a letter is searched from where the shorter one first matched
-(`narrowing`), so 100,000 names are scanned once per word, not once per key.
+(`narrowing`, dropped when the list or that row's name changed), so 100,000 names are scanned once per word, not once per key; a key held down is typed once (its
+repeats are swallowed).
 **"Nearest" (`NameFolding.nearestMatch`, Core, unit-tested in `TypeSelectTests`; everything case-, accent- and Unicode-form-insensitive through `NameFolding.fold`):**
 (a) a name that starts with the typed text wins (`firstMatch`: exact accents first, top of the list first); (b) else the name sharing the **longest start** with it ("hoem"
 shares "ho" with Home and Hotel, nothing with Images — the first letter keeps its promise); (c) among those the **closest in spelling**: the Damerau (optimal string
