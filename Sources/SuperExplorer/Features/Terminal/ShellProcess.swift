@@ -83,7 +83,8 @@ final class ShellProcess {
     }
 
     func resize(columns: Int, rows: Int, width: Int, height: Int) {
-        guard !ended, master >= 0 else { return }
+        // a shell that is gone has closed its descriptor: the number may be another terminal's by now
+        guard !ended, exitStatus == nil, master >= 0 else { return }
         var size = winsize(ws_row: UInt16(clamping: rows), ws_col: UInt16(clamping: columns), ws_xpixel: UInt16(clamping: width), ws_ypixel: UInt16(clamping: height))
         _ = ioctl(master, TIOCSWINSZ, &size)
     }
@@ -134,8 +135,11 @@ final class ShellProcess {
     }
 
     private func reap() {
+        guard exitStatus == nil else { return }
         var status: Int32 = 0
-        guard waitpid(pid, &status, WNOHANG) == pid else { return }
+        // only the exit event calls this, so the wait returns at once. No WNOHANG: macOS can report the exit a moment before the
+        // process can be reaped, and the event does not come again
+        while waitpid(pid, &status, 0) == -1, errno == EINTR {}
         exitStatus = status
         monitor?.cancel()
         monitor = nil

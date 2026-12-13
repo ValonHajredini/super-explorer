@@ -342,6 +342,46 @@ struct TerminalPaneE2ETests {
         }
     }
 
+    @Test("A sidebar tag or group clicked from the terminal opens in the files beside it")
+    func tagsAndGroupsFromTheTerminal() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        let project = home.path("Projects/app")
+        try Tagging.set(["Red"], on: "\(project)/README.md")
+        let env = Self.env.merging(["SE_SPOTLIGHT_ROOT": home.path]) { a, _ in a }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects"), home: home.path, env: env) { app in
+            // a group in Projects/app, then away from it, with the terminal holding the keyboard
+            try await app.doubleClick(identifier: "entry:\(project)")
+            try await app.waitUntil("in app") { $0.pane.path == project }
+            try await app.click(identifier: "entry:\(project)/Sources")
+            try await app.waitUntil("Sources selected") { $0.pane.selectedNames == ["Sources"] }
+            try await app.key("ctrl+cmd+g")
+            try await app.waitUntil("the group and its popover") {
+                $0.feature("groups")["groups"].array.count == 1 && $0.feature("groups")["popover"]["windowNumber"].int != nil
+            }
+            let group = try #require(try await app.state().feature("groups")["groups"][0]["id"].string)
+            try await app.command("groups.test.close-popover")
+            try await app.waitUntil("the popover is gone") { $0.feature("groups")["popover"]["windowNumber"].int == nil }
+            try await app.key("ctrl+`")
+            try await Self.waitForPrompt(app, "app")
+
+            try await app.click(identifier: "sidebar.group:\(group)")
+            try await app.waitUntil("the group is open over the file pane") {
+                $0.feature("split")["active"].int == 1 && $0.feature("groups")["popover"]["windowNumber"].int != nil
+            }
+            try await app.command("groups.test.close-popover")
+            try await app.waitUntil("the popover is gone again") { $0.feature("groups")["popover"]["windowNumber"].int == nil }
+
+            try await app.key("ctrl+`")
+            try await Self.wait(app, "in the terminal") { $0["focused"].bool == true }
+            try await app.click(identifier: "sidebar.tag:Red")
+            try await app.waitUntil("the tagged file is listed in the file pane") {
+                $0.feature("split")["active"].int == 1 && $0.pane.visibleNames == ["README.md"]
+            }
+            #expect(try await Self.terminals(app).count == 1, "the terminal stays")
+        }
+    }
+
     // MARK: screenshots
 
     @Test("screenshots", arguments: [E2EKit.Appearance.light, .dark])

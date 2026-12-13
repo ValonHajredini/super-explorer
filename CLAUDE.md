@@ -2574,6 +2574,8 @@ folder its shell is in, so splits, the session file and the pane header work on 
   sort, hidden files, search and tags asked of a terminal pane go to the file pane beside it (`TabState.filePane(near:)`; a tab of only
   terminals gets a list on the left). `replace: true` (a vanished folder, an ejected disk) only relabels it. **Ask `listsFolder` before a
   new feature treats the active pane as a folder view** (New Folder, Paste, the launcher bar and the folder view / sort memories do).
+  A feature that keeps something under a pane id **before** it calls the model (the sidebar's tags and groups) asks
+  `BrowserModel.revealFilePane(near:)` for the pane first: the model's own redirect comes too late for what was filed under a terminal.
 - **Where it opens** (`TabState.placeTerminal`): one pane → Split Right; else the neighbouring file pane turns into it (never the last one);
   else the tab grows; else the nearest terminal. ⌃` goes between the files and the tab's terminal; "Open Terminal Here" on a folder
   (right-click, the path bar's crumb) uses a terminal already in that folder, else places one.

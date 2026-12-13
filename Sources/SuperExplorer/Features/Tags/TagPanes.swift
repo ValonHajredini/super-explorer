@@ -26,8 +26,10 @@ final class TagPanes {
 
     // MARK: opening and closing
 
-    /// List the files tagged `name` in `paneID`.
-    func open(_ name: String, in paneID: PaneID, model: BrowserModel) {
+    /// List the files tagged `name` in `paneID` — from a terminal (TM1), which lists none, in the file pane beside it: the listing is
+    /// kept under the id of the pane that shows it.
+    func open(_ name: String, in requested: PaneID, model: BrowserModel) {
+        guard let paneID = model.revealFilePane(near: requested) else { return }
         listings[paneID]?.task?.cancel()
         listings[paneID] = Listing(tag: name)
         opened += 1

@@ -22,6 +22,9 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
         setAccessibilityRole(.textArea)
         setAccessibilityLabel(String(localized: "Terminal"))
         applyColors()
+        // the accent colour or the highlight colour was changed in System Settings
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(applyColors), name: NSColor.systemColorsDidChangeNotification, object: nil)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
@@ -41,7 +44,7 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
         applyColors()
     }
 
-    func applyColors() {
+    @objc func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             func concrete(_ color: NSColor) -> NSColor { color.usingColorSpace(.sRGB) ?? color }

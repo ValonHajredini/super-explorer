@@ -113,6 +113,10 @@ final class TerminalSession {
         let model = model
         let id = paneID
         end()
+        // the panes are rearranged under the user: a name being typed in one of them is kept first, as SP1's ✕ keeps it
+        if let window = AppServices.shared.windows.controllers.first(where: { $0.context.model === model })?.context {
+            SplitActions.finishEditing(in: window)
+        }
         model?.closeTerminal(id)
     }
 
