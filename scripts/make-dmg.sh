@@ -70,14 +70,18 @@ sync
 hdiutil detach -quiet "$MNT" || { sleep 2; hdiutil detach -quiet "$MNT" -force; }
 ATTACHED=""
 
-# 4. compress it into the read-only image people download
-rm -f "$OUT"
-hdiutil convert -quiet "$WORK/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$OUT"
+# 4. compress it into the read-only image people download — finished in the work folder, moved into place last (step 6)
+FINAL="$WORK/final.dmg"
+hdiutil convert -quiet "$WORK/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$FINAL"
 if [ -n "$IDENTITY" ]; then
-  codesign --force --sign "$IDENTITY" --timestamp "$OUT"
+  codesign --force --sign "$IDENTITY" --timestamp "$FINAL"
 fi
 # 5. the .dmg file shows the app's icon in Finder (X12), not the generic disk-image document. Last: it lives in the file's extended
 #    attributes, so neither the image's data nor its signature changes (a web download drops it; a Finder copy keeps it)
 swiftc -O "$ROOT/scripts/file-icon.swift" -o "$WORK/file-icon" 2>&1 | { grep -v '^$' || true; }
-"$WORK/file-icon" set "$APP/Contents/Resources/icon.icns" "$OUT" || echo "make-dmg: the .dmg keeps the generic icon" >&2
+"$WORK/file-icon" set "$APP/Contents/Resources/icon.icns" "$FINAL" || echo "make-dmg: the .dmg keeps the generic icon" >&2
+# 6. into place in one step: Finder draws a file's icon when the file appears and does not draw it again for a change of extended
+#    attributes alone (an icon set on the file in place kept showing the generic one in an open window)
+rm -f "$OUT"
+mv "$FINAL" "$OUT"
 echo "built $OUT ($(du -h "$OUT" | awk '{print $1}'))"
