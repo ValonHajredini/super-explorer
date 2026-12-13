@@ -1,10 +1,16 @@
 # Super Explorer — tasks
 
 Status as of Sunday 13 December 2026, after the restart. All 37 planned stories are done, on GitLab main and installed
-plus 13 extra items (D2, FLK, CR1, DS2, FIX, MS1, X1, X2, X3, X4, X5, X6, X7).
+plus 14 extra items (D2, FLK, CR1, DS2, FIX, MS1, X1, X2, X3, X4, X5, X6, X7, X8).
 X7 (13 December): Settings ▸ General ▸ "Use Super Explorer for “Show in Finder”" (global NSFileViewer). 1430 unit tests,
 e2e K2 (2), R1 (27), X7 (4) pass after review; the full e2e was not rerun. macOS 27 locks the default app for folders, so a
-Desktop double-click needs X8 (in progress: a watcher hands Finder's new window over to Super Explorer).
+Desktop double-click needs X8.
+X8 (13 December): Settings ▸ General ▸ "Open folders from the Desktop and Finder in Super Explorer" + "Open Super Explorer at
+login": a watcher (only while Finder is in front) hands Finder's new folder window over to Super Explorer, which comes to the
+front via activate(from: Finder) (15/15, ~0.7 s). Review fixed two highs (an old minimised / other-Space window could be taken;
+our own Show in Finder bounced back with X7 on) and made every error path take nothing. 1482 unit tests; e2e X8 (11), K2 (2),
+R1 (27), R2 (2), X7 (4), P1 (20) pass; the full e2e was not rerun. Hand checks left: a real Desktop double-click, ⌥, the
+Automation prompt.
 X3 (13 December): the bar fills the toolbar (121 related e2e tests rerun after that change). 1421 unit tests pass; full e2e run in two halves (646 tests), 6 failures: 3 from X3, fixed and their
 suites rerun; 3 intermittent (two drops, one speed budget), passing alone.
 X2 (13 December): 1421 unit tests and the 46 related e2e tests pass; the full e2e was not rerun for it.
@@ -24,7 +30,7 @@ Open:
 - A batch rename is not waited for on Quit. A name over 251 bytes cannot be compressed.
 - Not tried by hand: typing in the terminal on a German keyboard, vim / top in it, logout with a busy terminal.
 
-## Done: on GitLab main (50)
+## Done: on GitLab main (51)
 
 - [x] S0.1 — app window, file list
 - [x] SB1 — sidebar
@@ -76,6 +82,7 @@ Open:
 - [x] X5 — new app icon
 - [x] X6 — version 0.8.0
 - [x] X7 — "Show in Finder" in other apps opens in Super Explorer (Settings checkbox)
+- [x] X8 — double-click a folder on the Desktop and it opens in Super Explorer (Settings checkbox, open at login)
 
 ## Not done (1)
 
