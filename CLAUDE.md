@@ -2568,7 +2568,11 @@ A loaded page that is one flat colour says why under the card (`preview-html.bla
 ### Settings (K2: `Features/Settings`, `Shell/SettingsWindowController`, Core `Preferences.swift`)
 
 - The window is the system's: `NSTabViewController` in `.toolbar` style, one tab per `settingsPanes`, each a stock SwiftUI `Form`
-  in the column style; its title stays "Settings" (Finder keeps its own name too). ⌘W closes it.
+  in the column style; its title stays "Settings" (Finder keeps its own name too). Minimise and zoom are dimmed. The window handles
+  ⌘W itself (Close Window belongs to a browser window and is dimmed while none is open).
+- **A choice out of several is a pop-up, as in Finder's settings**: `SettingsPopUp`, the AppKit `NSPopUpButton` (a SwiftUI menu
+  `Picker` draws its own, which the driver cannot read or choose from). "New windows and tabs open" lists Current folder, Home folder,
+  the chosen folder (with its icon), a separator and "Other…", which asks for a folder; Cancel leaves the choice as it was.
 - `AppPreferences` (Core, namespace `preferences`) = `{newWindows: current|home|folder, folder, defaultView, showHidden,
   hiddenSections}`; a field that cannot be read is its default, and the defaults are what the app did before. `PreferencesStore.shared`
   is the one `@Observable` copy. The Drop Stack's card is NOT in it: its checkbox drives `DropStackVisibility` (DS2).
@@ -2582,8 +2586,8 @@ A loaded page that is one flat colour says why under the card (`preview-html.bla
 - **A sidebar section** that can be switched off has `isOff: { !PreferencesStore.shared.preferences.showsSection("<id>") }` and a
   checkbox in `SidebarSettingsView`. Favorites is always there.
 - Test seam (`SE_E2E=1`): the folder panel is the file `<SE_USER_DATA>/e2e-settings-pick.json` (`{"path": …}`; none = Cancel).
-  `features.settings` reports the values, `folderMissing`, `folderAsks`, `isOpen`, `windowNumber` (drive it with `app.overlay(n)`;
-  close it with ⌘W sent to that window — the driver's `menu` acts for the browser window).
+  `features.settings` reports the values, `folderMissing`, `folderAsks`, `isOpen`, `windowNumber` (drive it with `app.overlay(n)`:
+  pop-ups with `.popUp(identifier:pick:)`; close it with ⌘W sent to that window — the driver's `menu` acts for the browser window).
 
 ## Rules of the road (every feature)
 
@@ -2642,6 +2646,7 @@ permission** and cannot touch any other app:
 | `drag` | `from {x,y}` \| `{identifier}` \| `fromIdentifier`, `to` likewise, `modifiers`, `steps` (default 8), `escape` (Esc just before the release), `capture` (a PNG path: a screenshot while the button is still down at `to` — E2EKit `drag(…, screenshotWhileDown: "<name>")`), `window?` | a real press at `from`, `steps` mouse-dragged events along the line, a real release at `to`, all queued through the app's event queue (`app.drag(fromX:fromY:toX:toY:…)`, `app.drag(from: .point(x:y:) \| .element(identifier:), to:, modifiers:, steps:, pressEscape:)`, `SuperExplorerApp+Drag.swift`): a collection view's rubber band, a slider knob, a column divider, a table's drag, a selection rectangle. A header drag-to-**reorder** does not work with synthetic events (AppKit reads the real mouse) |
 | `menu` | `path` (`["Go","Enclosing Folder"]`), `perform` (default true) | finds the **real menu bar item**, validates it, performs it; answers `{found, enabled, checked, performed, title, key}` |
 | `toolbarMenu` | `item`, `index?` | the menu behind a toolbar item (an `NSMenuToolbarItem`: Back / Forward's history), built as AppKit does when it opens (`menuNeedsUpdate`); answers `titles`, and with `index` chooses that line (a native menu cannot be clicked: tracking is modal) |
+| `popUp` | `identifier` \| `label` \| `x`,`y`; `pick?` (a line's title), `window?` \| `windowNumber?` | the `NSPopUpButton` there (a SwiftUI menu `Picker` is not one). Never popped up: answers `titles` (separator = `"-"`) and `selected`; with `pick` chooses that line as the menu would. E2EKit `app.overlay(n).popUp(identifier:pick:)` |
 | `contextMenu` | `identifier` \| `label` \| `x`,`y`, `pick?` | the context menu a right-click there would open, **never popped up**: the view under the point is asked for `menu(for:)` with a real right-mouse-down event. Answers `titles` (separator = `"-"`) and `hasMenu`; with `pick` chooses that line |
 | `command` | `id` | runs a registered command (skipped if its `when` is false); `{performed}` |
 | `screenshot` | `path`, `method` (`compositor` default \| `in-process`), `scale` (in-process only), `target?` | the whole window — title bar, toolbar, sidebar, list, status bar — as a PNG. `compositor` = `screencapture -l <window>`: the real picture, **with Liquid Glass**; `in-process` = AppKit renders a bitmap, flat. The answer's `method` says which one you got (the driver falls back to in-process if the capture fails) |

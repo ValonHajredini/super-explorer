@@ -22,9 +22,10 @@ final class SettingsWindowController: NSWindowController {
             item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: pane.title)
             tabs.addTabViewItem(item)
         }
-        let window = NSWindow(contentViewController: tabs)
+        let window = SettingsWindow(contentViewController: tabs)
         window.title = String(localized: "Settings")
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        // as the system's settings windows: minimise and zoom stay dimmed
+        window.styleMask = [.titled, .closable]
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.setAccessibilityIdentifier("settings-window")
@@ -46,5 +47,18 @@ final class SettingsWindowController: NSWindowController {
         if !hasBeenShown { window?.center() }
         hasBeenShown = true
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// The window handles ⌘W itself: the menu's Close Window belongs to a browser window and is dimmed while none is open.
+private final class SettingsWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.intersection(KeyChord.relevantModifiers) == .command,
+            event.charactersIgnoringModifiers?.lowercased() == "w"
+        {
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }

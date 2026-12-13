@@ -97,6 +97,7 @@ final class E2EDriver {
         case "moveTab": return try moveTab(p)
         case "tokens": return try tokens(p)
         case "press": return try await press(p)
+        case "popUp": return try await popUp(p)
         case "quit":
             // from a run-loop timer, not from a Swift task or a main-queue block: `terminate` waits inside AppKit (a nested run loop)
             // when the delegate answered "later", and a main-queue block that is still running there would keep the main queue — and with

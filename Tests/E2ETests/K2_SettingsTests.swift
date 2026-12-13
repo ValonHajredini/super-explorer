@@ -44,16 +44,24 @@ struct K2_SettingsTests {
         try await app.waitUntil("the Settings window is closed") { $0.feature("settings")["isOpen"].bool == false }
     }
 
-    static func radio(_ settings: SuperExplorerApp.OverlayWindow, _ label: String) async throws {
-        try await settings.click(label: label, role: "AXRadioButton")
+    static let places = "settings.new-windows"
+    static let views = "settings.default-view"
+
+    /// What a pop-up shows.
+    static func waitForChoice(_ settings: SuperExplorerApp.OverlayWindow, _ identifier: String, _ item: String) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while true {
+            let value = try await settings.element(identifier: identifier)?.value
+            if value == item { return }
+            if Date() > deadline { throw E2EError.timeout("\(identifier) shows \(value ?? "nothing"), not \(item)") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
     }
 
-    /// The value ("0" / "1") of the radio button or checkbox with this label or identifier.
-    static func isOn(_ settings: SuperExplorerApp.OverlayWindow, _ name: String) async throws -> Bool {
-        let element = try await settings.elements().first {
-            ($0.label == name || $0.identifier == name) && ($0.role == "AXRadioButton" || $0.role == "AXCheckBox")
-        }
-        return try #require(element, "no control \(name)").value == "1"
+    /// The value ("0" / "1") of the checkbox with this identifier.
+    static func isOn(_ settings: SuperExplorerApp.OverlayWindow, _ identifier: String) async throws -> Bool {
+        let element = try await settings.elements().first { $0.identifier == identifier && $0.role == "AXCheckBox" }
+        return try #require(element, "no checkbox \(identifier)").value == "1"
     }
 
     static func sidebarIDs(_ app: SuperExplorerApp) async throws -> Set<String> {
@@ -110,18 +118,22 @@ struct K2_SettingsTests {
             #expect(try await first.state().otherWindows.contains("Settings"))
             try await settings.waitForElement(identifier: "toolbar.general")
             try await settings.waitForElement(identifier: "toolbar.sidebar")
-            #expect(try await Self.isOn(settings, "Current folder"))
-            #expect(try await Self.isOn(settings, "Same as current"))
+            try await Self.waitForChoice(settings, Self.places, "Current folder")
+            try await Self.waitForChoice(settings, Self.views, "Same as current")
+            // pop-ups as Finder's: the places, then "Other…"; the views after "Same as current"
+            #expect(try await settings.popUp(identifier: Self.places) == ["Current folder", "Home folder", "-", "Other…"])
+            #expect(try await settings.popUp(identifier: Self.views) == ["Same as current", "-", "Icons", "List", "Columns", "Gallery"])
             #expect(try await Self.isOn(settings, "settings.show-hidden") == false)
 
-            // a chosen folder: asked for once
+            // a chosen folder, "Other…" as in Finder
             try Self.pick(userData, target)
-            try await Self.radio(settings, "Chosen folder")
+            try await settings.popUp(identifier: Self.places, pick: "Other…")
             try await first.waitUntil("Target is the folder") {
                 $0.feature("settings")["folder"].string == target && $0.feature("settings")["newWindows"].string == "folder"
             }
-            #expect(try await settings.waitForElement(identifier: "settings.folder-name").value == "Target")
+            try await Self.waitForChoice(settings, Self.places, "Target")
             #expect(try await first.state().feature("settings")["folderAsks"].int == 1)
+            #expect(try await settings.popUp(identifier: Self.places) == ["Current folder", "Home folder", "Target", "-", "Other…"])
             try await Self.closeSettings(first)
 
             try await first.key("cmd+t")
@@ -135,7 +147,7 @@ struct K2_SettingsTests {
 
             // Home
             settings = try await Self.openSettings(first)
-            try await Self.radio(settings, "Home folder")
+            try await settings.popUp(identifier: Self.places, pick: "Home folder")
             try await first.waitUntil("Home") { $0.feature("settings")["newWindows"].string == "home" }
             try await Self.closeSettings(first)
             try await first.key("cmd+t")
@@ -145,12 +157,12 @@ struct K2_SettingsTests {
 
             // …and back to the folder picked before: no second question
             settings = try await Self.openSettings(first)
-            try await Self.radio(settings, "Chosen folder")
+            try await settings.popUp(identifier: Self.places, pick: "Target")  // the folder chosen before has its own line
             try await first.waitUntil("the folder again") { $0.feature("settings")["newWindows"].string == "folder" }
             #expect(try await first.state().feature("settings")["folderAsks"].int == 1)
 
             // default view: Icons — the tab that is open stays a list
-            try await Self.radio(settings, "Icons")
+            try await settings.popUp(identifier: Self.views, pick: "Icons")
             try await first.waitUntil("Icons is the default") { $0.feature("settings")["defaultView"].string == "icon" }
             #expect(try await first.state().pane.viewMode == "list")
             try await Self.closeSettings(first)
@@ -210,10 +222,9 @@ struct K2_SettingsTests {
                     && !$0.contains("sidebar.header:tags") && !$0.contains("dropstack.card")
             }
             let settings = try await Self.openSettings(second)
-            #expect(try await Self.isOn(settings, "Chosen folder"))
-            #expect(try await Self.isOn(settings, "Icons"))
+            try await Self.waitForChoice(settings, Self.places, "Target")
+            try await Self.waitForChoice(settings, Self.views, "Icons")
             #expect(try await Self.isOn(settings, "settings.show-hidden"))
-            #expect(try await settings.waitForElement(identifier: "settings.folder-name").value == "Target")
             try await Self.closeSettings(second)
 
             // the first ⌘T already follows the settings
@@ -227,6 +238,10 @@ struct K2_SettingsTests {
             for left in [2, 1] { try await Self.closeTab(second, leaving: left) }
             try await second.key("cmd+w")
             try await second.waitUntil("no window") { $0.windows.isEmpty }
+            // ⌘W still closes Settings with no browser window behind it
+            try await second.menu(["Super Explorer", "Settings…"])
+            try await second.waitUntil("Settings is open") { $0.feature("settings")["isOpen"].bool == true }
+            try await Self.closeSettings(second)
             try await second.menu(["File", "New Window"])
             try await second.waitUntil("a new window on Target, as icons, hidden files shown") {
                 $0.windows.count == 1 && $0.pane.path == target && $0.pane.viewMode == "icon" && $0.pane.showHidden
@@ -248,14 +263,14 @@ struct K2_SettingsTests {
 
         try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path, appearance: .dark) { app in
             var settings = try await Self.openSettings(app)
-            // no pick file = Cancel
-            try await Self.radio(settings, "Chosen folder")
+            // no pick file = Cancel: the pop-up goes back to the choice in effect
+            try await settings.popUp(identifier: Self.places, pick: "Other…")
             try await app.waitUntil("the panel was asked for") { $0.feature("settings")["folderAsks"].int == 1 }
             #expect(try await app.state().feature("settings")["newWindows"].string == "current")
-            #expect(try await Self.isOn(settings, "Current folder"))
+            try await Self.waitForChoice(settings, Self.places, "Current folder")
 
             try Self.pick(userData, gone)
-            try await settings.click(identifier: "settings.choose-folder")
+            try await settings.popUp(identifier: Self.places, pick: "Other…")
             try await app.waitUntil("Gone is chosen") { $0.feature("settings")["folder"].string == gone }
             #expect(try await settings.element(identifier: "settings.folder-gone") == nil)
             try await Self.closeSettings(app)
@@ -276,6 +291,12 @@ struct K2_SettingsTests {
             try await settings.screenshot("K2-settings-folder-gone-dark")
             try await Self.closeSettings(app)
             try await Self.closeTab(app, leaving: 1)
+            // a new window says it as well
+            try await app.key("cmd+n")
+            try await app.waitUntil("a window on the current folder") { $0.windows.count == 2 && $0.pane.path == fx.path }
+            try await app.waitForText(identifier: "vanished.notice", equals: "“Gone” is gone. Opened the current folder instead.")
+            try await app.key("cmd+shift+w")
+            try await app.waitUntil("one window again") { $0.windows.count == 1 }
 
             // it is back: so is the setting
             try elsewhere.mkdir("Gone")
@@ -287,7 +308,7 @@ struct K2_SettingsTests {
             // renamed in the app: the setting follows
             try Self.pick(userData, fx.path("Target"))
             settings = try await Self.openSettings(app)
-            try await settings.click(identifier: "settings.choose-folder")
+            try await settings.popUp(identifier: Self.places, pick: "Other…")
             try await app.waitUntil("Target is chosen") { $0.feature("settings")["folder"].string == fx.path("Target") }
             try await Self.closeSettings(app)
             try await app.click(identifier: Self.entry(fx.path("Target")))

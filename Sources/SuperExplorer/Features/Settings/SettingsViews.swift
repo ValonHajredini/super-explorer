@@ -3,75 +3,46 @@ import SuperExplorerCore
 import SwiftUI
 
 /// Settings ▸ General: where new windows and tabs open, the view they start in, hidden files. Every change applies at once.
+/// The choices are pop-up menus, as Finder's "New Finder windows show" is: the places, the chosen folder with its icon, "Other…".
 struct GeneralSettingsView: View {
     /// The explanations wrap at this width (a column form does not wrap them by itself).
     private static let noteWidth: CGFloat = 390
+    /// The value of the "Other…" line, which asks for a folder and is never the choice.
+    private static let other = "other"
 
     private let store = PreferencesStore.shared
 
     var body: some View {
         let preferences = store.preferences
         Form {
-            Picker(selection: newWindows) {
-                Text("Current folder").tag(AppPreferences.NewWindows.current)
-                Text("Home folder").tag(AppPreferences.NewWindows.home)
-                Text("Chosen folder").tag(AppPreferences.NewWindows.folder)
+            LabeledContent {
+                SettingsPopUp(
+                    lines: places, selection: preferences.effectiveNewWindows.rawValue, identifier: "settings.new-windows",
+                    label: String(localized: "New windows and tabs open"), pick: choose(place:)
+                )
+                .fixedSize()
+                .help(preferences.chosenFolder?.path ?? "")
             } label: {
                 Text("New windows and tabs open:")
             }
-            .pickerStyle(.radioGroup)
-            .accessibilityIdentifier("settings.new-windows")
+
+            if preferences.effectiveNewWindows == .folder && store.folderMissing {
+                note("That folder is gone. New windows and tabs open in the current folder until you choose another.")
+                    .accessibilityIdentifier("settings.folder-gone")
+            }
 
             LabeledContent {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        if let folder = preferences.folder {
-                            Image(nsImage: AppServices.shared.icons.pathIcon(folder, size: 16))
-                                .accessibilityHidden(true)
-                            Text(PathUtil.folderTitle(PathUtil.url(folder), rootName: String(localized: "Macintosh HD")))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(folder)
-                                .accessibilityIdentifier("settings.folder-name")
-                        }
-                        Button("Choose Folder…") { store.chooseFolder(in: SettingsWindowController.shared.window) }
-                            .accessibilityIdentifier("settings.choose-folder")
-                    }
-                    if preferences.effectiveNewWindows == .folder && store.folderMissing {
-                        Text("That folder is gone. New windows and tabs open in the current folder until you choose another.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(width: Self.noteWidth, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("settings.folder-gone")
-                    }
-                }
-            } label: {
-                EmptyView()
-            }
-            .padding(.bottom, 12)
-
-            Picker(selection: defaultView) {
-                Text("Same as current").tag("")
-                ForEach(PreferencesStore.views, id: \.id) { view in
-                    Text(view.label).tag(view.id)
-                }
+                SettingsPopUp(
+                    lines: viewLines, selection: preferences.defaultView ?? "", identifier: "settings.default-view",
+                    label: String(localized: "Default view"), pick: { id in store.update { $0.defaultView = id.isEmpty ? nil : id } }
+                )
+                .fixedSize()
             } label: {
                 Text("Default view:")
             }
-            .pickerStyle(.radioGroup)
-            .horizontalRadioGroupLayout()
-            .accessibilityIdentifier("settings.default-view")
+            .padding(.top, 12)
 
-            LabeledContent {
-                Text("Used by new windows and tabs. A folder you chose a view for keeps it.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(width: Self.noteWidth, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            } label: {
-                EmptyView()
-            }
+            note("Used by new windows and tabs. A folder you chose a view for keeps it.")
 
             Toggle(isOn: showHidden) { Text("Show hidden files") }
                 .padding(.top, 12)
@@ -83,24 +54,45 @@ struct GeneralSettingsView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var newWindows: Binding<AppPreferences.NewWindows> {
-        Binding(
-            get: { store.preferences.effectiveNewWindows },
-            set: { choice in
-                // no folder chosen yet: ask for one — the choice moves only when there is one
-                if choice == .folder && store.preferences.folder == nil {
-                    store.chooseFolder(in: SettingsWindowController.shared.window)
-                } else {
-                    store.update { $0.newWindows = choice }
-                    Task { await store.verifyFolder() }
-                }
-            })
+    private var places: [SettingsPopUp.Line] {
+        let home = AppServices.shared.environment.home.path
+        var lines = [
+            SettingsPopUp.Line(title: String(localized: "Current folder"), value: AppPreferences.NewWindows.current.rawValue),
+            SettingsPopUp.Line(title: String(localized: "Home folder"), value: AppPreferences.NewWindows.home.rawValue, iconPath: home),
+        ]
+        if let folder = store.preferences.folder {
+            let title = PathUtil.folderTitle(PathUtil.url(folder), rootName: String(localized: "Macintosh HD"))
+            lines.append(.init(title: title, value: AppPreferences.NewWindows.folder.rawValue, iconPath: folder))
+        }
+        lines += [.separator, .init(title: String(localized: "Other…"), value: Self.other)]
+        return lines
     }
 
-    private var defaultView: Binding<String> {
-        Binding(
-            get: { store.preferences.defaultView ?? "" },
-            set: { id in store.update { $0.defaultView = id.isEmpty ? nil : id } })
+    private var viewLines: [SettingsPopUp.Line] {
+        [.init(title: String(localized: "Same as current"), value: ""), .separator]
+            + PreferencesStore.views.map { .init(title: $0.label, value: $0.id) }
+    }
+
+    private func choose(place: String) {
+        if place == Self.other {
+            store.chooseFolder(in: SettingsWindowController.shared.window)
+        } else if let choice = AppPreferences.NewWindows(rawValue: place) {
+            store.update { $0.newWindows = choice }
+            Task { await store.verifyFolder() }
+        }
+    }
+
+    /// A small grey line under the control above it.
+    private func note(_ text: LocalizedStringKey) -> some View {
+        LabeledContent {
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(width: Self.noteWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        } label: {
+            EmptyView()
+        }
     }
 
     private var showHidden: Binding<Bool> {
