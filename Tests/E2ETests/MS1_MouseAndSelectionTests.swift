@@ -369,3 +369,81 @@ struct MS1_MouseAndSelectionTests {
         }
     }
 }
+
+// MARK: - review: what is up over the files
+
+extension MS1_MouseAndSelectionTests {
+    @Test("A button pressed while a name is being typed keeps the name, then goes back")
+    func backDuringRename() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.command("view.as-list")
+            try await app.doubleClick(identifier: Self.entry(fx, "Alpha"))
+            try await app.waitUntil("in Alpha") { $0.pane.path == fx.path("Alpha") }
+            try await app.click(identifier: Self.entry(fx, "Alpha/inner.txt"))
+            try await app.key("return")
+            try await app.waitForElement("the rename field") { $0.identifier == "rename.field" }
+            try await app.type("typed")
+
+            try await app.click(x: 900, y: 500, button: .back)
+            try await app.waitUntil("back in the root") { $0.pane.path == fx.path }
+            try await app.waitUntil("the typed name was kept") { _ in
+                FileManager.default.fileExists(atPath: fx.path("Alpha/typed.txt"))
+            }
+            // the keyboard is the pane's again: an arrow key selects
+            try await app.key("down")
+            try await app.waitUntil("the list has the keyboard") { !$0.pane.selectedNames.isEmpty }
+        }
+    }
+
+    @Test("Behind a sheet a button moves nothing: not the folder, not which split pane is active")
+    func nothingBehindASheet() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.key("ctrl+cmd+2")
+            try await SplitViewTests.waitForLayout(app, "right", panes: 2)
+            try await SplitViewTests.click(app, fx.path("Alpha"), inPane: 1, count: 2)
+            try await app.waitUntil("pane 1 is in Alpha") { $0.focusedWindow?.activeTab?.panes[0].path == fx.path("Alpha") }
+            try await app.key("tab")
+            try await SplitViewTests.waitForActive(app, 2)
+            let first = try await SplitViewTests.paneFrame(app, 1)
+            try await app.command("go.to-folder")
+            try await app.waitUntil("the sheet is up") { $0.feature("navigation")["goToFolderOpen"].bool == true }
+
+            // the sheet sits in the middle at the top; the bottom left of pane 1 is beside it
+            let point = CGPoint(x: first.minX + 30, y: first.maxY - 40)
+            try await app.swipe(.left, x: point.x, y: point.y)
+            try await app.click(x: point.x, y: point.y, button: .back)
+            let state = try await app.state()
+            #expect(state.feature("split")["active"].int == 2, "pane 2 stayed the active one")
+            #expect(state.focusedWindow?.activeTab?.panes[0].path == fx.path("Alpha"), "pane 1 stayed where it was")
+            let log = try await Self.mouseLog(app)
+            #expect(log.contains { $0["action"].string == "back" }, "the buttons did arrive at the app: \(log)")
+            #expect(!log.contains { $0["performed"].bool == true }, "\(log)")
+        }
+    }
+
+    @Test("Icon view: a tile a rectangle only grazes is not left looking selected")
+    func grazedTilesDoNotLookSelected() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.showIcons(app, fx)
+            let tiles = try await Self.tiles(app, fx)
+            let first = tiles[0].frame, second = tiles[1].frame
+            // over the whole of the first tile and into the second one's left margin only
+            try await app.drag(fromX: first.minX + 3, fromY: first.minY + 3, toX: second.minX + 8, toY: first.maxY - 3, steps: 12)
+            try await app.waitUntil("only the first") { $0.pane.selectedNames == [tiles[0].name] }
+            let looks = try await app.elements()
+            #expect(looks.with(identifier: Self.entry(fx, tiles[0].name))?.selected == true)
+            #expect(looks.with(identifier: Self.entry(fx, tiles[1].name))?.selected == false, "grazed, not selected")
+            // a click elsewhere on the background clears it all
+            try await app.click(x: second.minX + 3, y: second.midY)
+            try await app.waitUntil("nothing") { $0.pane.selectedNames.isEmpty }
+            let after = try await app.elements()
+            #expect(tiles.allSatisfy { after.with(identifier: Self.entry(fx, $0.name))?.selected == false })
+        }
+    }
+}

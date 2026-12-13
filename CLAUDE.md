@@ -1580,7 +1580,8 @@ A side button reaches the app in one of two forms, and **both** are Back / Forwa
 
 One local event monitor takes both **before any view**, so they work over the files, the sidebar, the toolbar, the bars and the preview
 pane: the split pane under the pointer (`SplitGridView.paneID(containing:)`), else the active pane; the pane becomes active and takes
-the keyboard (`PaneSwipe.go`). Only browser windows (not Settings, Get Info, a sheet, a popover). Other button numbers are never guessed
+the keyboard (`PaneSwipe.go`, which does nothing at all while a sheet or a modal dialog is up). `go.back` / `go.forward` first END a
+name being typed in the files (it is kept, as in Finder) — whichever way they were asked for. Only browser windows (not Settings, Get Info, a sheet, a popover). Other button numbers are never guessed
 at: every extra-button event and swipe is written to the unified log (category `mouse`, debug) and, under e2e, to
 `features.navigation.mouse.log`. ⌘[ / ⌘] are the Go menu's, as before. In full screen the toolbar lives in a window of AppKit's own,
 so a press on it there is not ours.

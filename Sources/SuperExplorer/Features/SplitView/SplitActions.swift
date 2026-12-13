@@ -26,11 +26,13 @@ enum SplitActions {
 
     /// A name being typed in a pane (a rename) is kept before the panes are rearranged or one is closed, as a click elsewhere keeps
     /// it: taking the field's view out of the window would drop what was typed.
-    static func finishEditing(in window: WindowContext) {
+    @discardableResult
+    static func finishEditing(in window: WindowContext) -> Bool {
         guard let nswindow = window.window, let editor = nswindow.firstResponder as? NSText, let grid = window.splitGrid,
             editor.isDescendant(of: grid)
-        else { return }
+        else { return false }
         nswindow.makeFirstResponder(nil)
+        return true
     }
 
     static func focusActivePane(in window: WindowContext) {

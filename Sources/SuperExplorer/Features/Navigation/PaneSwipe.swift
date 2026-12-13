@@ -46,6 +46,8 @@ enum PaneSwipe {
     @MainActor
     @discardableResult
     static func go(_ direction: SwipeNavigation.Direction, in context: PaneContext) -> Bool {
+        // a sheet or a modal dialog owns the window: nothing behind it moves, not even which pane is the active one
+        guard context.window.window?.attachedSheet == nil, NSApp.modalWindow == nil else { return false }
         if context.model.activeTab.activePaneID != context.paneID {
             SplitActions.finishEditing(in: context.window)  // a name being typed in the other pane is kept
             SplitActions.activate(context.paneID, in: context.window)
