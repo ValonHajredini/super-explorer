@@ -102,8 +102,13 @@ enum FileOpsRunner {
 
     // MARK: rename
 
-    /// Return / File ▸ Rename / a slow click: edit the name of the first selected item in place.
+    /// Return / File ▸ Rename / a slow click: edit the name of the selected item in place. With several items selected, "Rename N
+    /// Items" (I2) instead, as in Finder.
     static func beginRename(_ ctx: CommandContext) {
+        if ctx.selection.count > 1 {
+            BatchRenamePresenter.present(ctx)
+            return
+        }
         guard let entry = ctx.selection.first else { return }
         ctx.window.beginRename(entry.url, in: ctx.paneID)
     }

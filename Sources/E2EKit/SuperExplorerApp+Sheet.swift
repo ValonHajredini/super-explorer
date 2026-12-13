@@ -57,6 +57,16 @@ extension SuperExplorerApp {
         _ = try await driverRequest("click", params)
     }
 
+    /// Press an element of the sheet the way VoiceOver does (a line of one of its pop-ups, which no click can reach).
+    public func sheetPress(identifier: String? = nil, label: String? = nil, role: String? = nil, window: Int? = nil) async throws {
+        var params: [String: Any] = ["sheet": true]
+        if let identifier { params["identifier"] = identifier }
+        if let label { params["label"] = label }
+        if let role { params["role"] = role }
+        if let window { params["window"] = window }
+        _ = try await driverRequest("press", params)
+    }
+
     /// A keystroke to the sheet (`"opt+down"`, `"return"`, `"escape"`).
     @discardableResult
     public func sheetKey(_ spec: String, window: Int? = nil) async throws -> String {

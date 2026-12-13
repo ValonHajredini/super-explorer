@@ -48,10 +48,10 @@ struct P1_PreviewPaneTests {
 
     static func entry(_ fx: Fixture, _ name: String) -> String { "entry:\(fx.path(name))" }
 
-    /// What the pane offers for a selection, in order: the header icon, the buttons (Open · Open With), then More… (Add to Drop Stack — DS1's
-    /// line — · Copy Path · Show in Finder).
+    /// What the pane offers for a selection, in order: the header icons (Share — I2's — and Open Full Size), the buttons (Open · Open
+    /// With), then More… (Add to Drop Stack — DS1's line — · Copy Path · Show in Finder).
     static let selectionActions = [
-        "preview.open", "preview.fullsize", "preview.open-with", "dropstack.preview.add", "preview.more.copy-path", "preview.more.reveal",
+        "share.preview", "preview.open", "preview.fullsize", "preview.open-with", "dropstack.preview.add", "preview.more.copy-path", "preview.more.reveal",
     ]
 
     // MARK: reading the pane

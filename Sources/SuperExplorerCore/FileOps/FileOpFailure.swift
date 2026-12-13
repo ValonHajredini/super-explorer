@@ -2,7 +2,7 @@ import Foundation
 
 /// What an operation was doing when it failed (the wording of the alert follows it).
 public enum FileOpAction: Sendable, Equatable {
-    case paste, move, copy, duplicate, rename, trash, create, extract
+    case paste, move, copy, duplicate, rename, trash, create, extract, compress
 }
 
 /// One item an operation could not handle, and why — in a form that turns into plain words for an alert. Never a raw
@@ -159,6 +159,7 @@ public enum FileOpMessages {
         case .trash: return "couldn’t be moved to the Trash"
         case .create: return "couldn’t be created"
         case .extract: return "couldn’t be extracted"
+        case .compress: return "couldn’t be compressed"
         }
     }
 }

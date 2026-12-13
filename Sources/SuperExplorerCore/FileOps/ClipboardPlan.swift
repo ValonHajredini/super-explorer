@@ -37,6 +37,8 @@ public enum FileMenuTitles {
     public static func moveHere(count: Int) -> String { count <= 1 ? "Move Item Here" : "Move \(count) Items Here" }
     public static let duplicate = "Duplicate"
     public static let rename = "Rename"
+    /// With several items selected: it opens "Rename N Items".
+    public static let renameMany = "Rename…"
     public static let moveToTrash = "Move to Trash"
     public static let newFolder = "New Folder"
     public static let newTextFile = "New Text File"
