@@ -241,7 +241,8 @@ public struct BrowserState: Sendable, Equatable {
     @discardableResult
     public mutating func openTab(at url: URL, activate: Bool = true) -> TabID {
         let src = activePane
-        let pane = PaneState(path: url, viewMode: src.viewMode, sort: src.sort, showHidden: src.showHidden)
+        let mode = src.listsFolder ? src.viewMode : activeTab.filePanes.first?.viewMode ?? "list"
+        let pane = PaneState(path: url, viewMode: mode, sort: src.sort, showHidden: src.showHidden)
         let tab = TabState(panes: [pane])
         tabs.append(tab)
         if activate { activeTabID = tab.id }

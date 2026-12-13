@@ -81,16 +81,55 @@ final class BrowserModel {
     // MARK: actions
 
     func navigate(_ id: PaneID, to url: URL, select: [URL] = [], replace: Bool = false) {
+        // `replace` moves what the pane already shows (a vanished folder, an ejected drive): a terminal only takes the new name
+        guard let id = replace ? id : filePane(for: id, at: url) else { return }
         if !replace { rememberScroll(id) }
         state.navigate(id, to: url, select: select, replace: replace)
         sync(id)
     }
 
-    func goBack(_ id: PaneID) { rememberScroll(id); if state.goBack(id) { sync(id) } }
-    func goForward(_ id: PaneID) { rememberScroll(id); if state.goForward(id) { sync(id) } }
-    func goUp(_ id: PaneID) { rememberScroll(id); if state.goUp(id) { sync(id) } }
+    func goBack(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goBack(id) { sync(id) } }
+    func goForward(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goForward(id) { sync(id) } }
+    func goUp(_ id: PaneID) { guard let id = filePane(for: id) else { return }; rememberScroll(id); if state.goUp(id) { sync(id) } }
     /// Walk to an entry of the pane's history (a Back / Forward button's menu).
     func go(_ id: PaneID, toHistory index: Int) { rememberScroll(id); if state.go(id, toHistory: index) { sync(id) } }
+
+    // MARK: terminals (TM1: `Features/Terminal`; the rules are Core's `TerminalPane`)
+
+    /// "Open Terminal Here": the terminal pane for `folder`, made active (`BrowserState.openTerminal`).
+    @discardableResult
+    func openTerminal(in folder: URL, from origin: PaneID) -> PaneID? {
+        guard let opened = state.openTerminal(in: folder, from: origin) else { return nil }
+        release(opened.change)
+        sync(opened.id)
+        return opened.id
+    }
+
+    /// The file pane beside `id` (itself when it lists files), made active; made when the tab has only terminals.
+    @discardableResult
+    func revealFilePane(near id: PaneID) -> PaneID? { filePane(for: id) }
+
+    /// A terminal pane goes away (or, alone in its tab, turns back into a list).
+    func closeTerminal(_ id: PaneID) {
+        guard let change = state.closeTerminal(id) else { return }
+        release(change)
+        sync(id)
+    }
+
+    /// The terminal's shell went to another folder.
+    func setTerminalFolder(_ id: PaneID, _ folder: URL) {
+        state.setTerminalFolder(id, folder)
+        sync(id)
+    }
+
+    /// The pane that answers when `id` is asked to show files: `id`, or — a terminal shows none — the file pane beside it.
+    private func filePane(for id: PaneID, at folder: URL? = nil) -> PaneID? {
+        guard let pane = state.pane(id) else { return nil }
+        guard !pane.listsFolder else { return id }
+        guard let found = state.revealFilePane(near: id, at: folder) else { return nil }
+        release(found.change)
+        return found.id
+    }
 
     /// `normalized: true` = the URLs come from a listing (already normal), so a 100,000-row ⌘A neither rebuilds nor re-compares them.
     func setSelection(_ id: PaneID, _ urls: [URL], anchor: URL? = nil, normalized: Bool = false) {
@@ -102,14 +141,19 @@ final class BrowserModel {
         state.setSelection(id, wanted, anchor: anchor, normalized: true)
     }
 
-    func setViewMode(_ id: PaneID, _ mode: String) { state.setViewMode(id, mode); sync(id) }
-    func setSort(_ id: PaneID, _ sort: SortSpec) { state.setSort(id, sort); sync(id) }
-    func setShowHidden(_ id: PaneID, _ on: Bool) { state.setShowHidden(id, on); sync(id) }
+    func setViewMode(_ id: PaneID, _ mode: String) { guard let id = filePane(for: id) else { return }; state.setViewMode(id, mode); sync(id) }
+    func setSort(_ id: PaneID, _ sort: SortSpec) { guard let id = filePane(for: id) else { return }; state.setSort(id, sort); sync(id) }
+    func setShowHidden(_ id: PaneID, _ on: Bool) { guard let id = filePane(for: id) else { return }; state.setShowHidden(id, on); sync(id) }
     /// List the files tagged `name` in the pane (T1); `nil` = the folder again. The entries come from `PaneEntrySources`.
-    func setTaggedFiles(_ id: PaneID, _ name: String?) { state.setTaggedFiles(id, name); sync(id) }
+    func setTaggedFiles(_ id: PaneID, _ name: String?) {
+        guard let id = name == nil ? id : filePane(for: id) else { return }
+        state.setTaggedFiles(id, name)
+        sync(id)
+    }
 
     /// Open, change or (`nil`, or blank text) close the pane's search (S1). `Features/Search` follows it and shows the results.
     func setSearch(_ id: PaneID, _ spec: SearchSpec?) {
+        guard let id = (spec?.isBlank ?? true) ? id : filePane(for: id) else { return }
         guard state.pane(id)?.search != ((spec?.isBlank ?? true) ? nil : spec) else { return }
         state.setSearch(id, spec)
     }

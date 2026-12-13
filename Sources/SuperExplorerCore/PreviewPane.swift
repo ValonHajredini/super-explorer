@@ -76,6 +76,12 @@ public enum PreviewWidth {
 
 /// Is the pane on screen? (Hap's `hidesPreviewPane`.)
 public enum PreviewPaneRules {
+    /// What ⇧⌘P says: the saved wish — but a terminal needs the width, so in a tab that has one the pane stays away unless it
+    /// was asked for there (and that is not saved).
+    public static func wanted(userWants: Bool, terminalInTab: Bool, besideTerminal: Bool) -> Bool {
+        terminalInTab ? besideTerminal : userWants
+    }
+
     /// The user's wish, unless the active pane shows a view that previews the selection itself (the column view) — and that
     /// is not covered by an override (search results), which is a list again. ⇧⌘P is remembered for the other views.
     /// `windowHasRoom` is false in a window too narrow for sidebar + a column + the pane: it steps aside until there is room.

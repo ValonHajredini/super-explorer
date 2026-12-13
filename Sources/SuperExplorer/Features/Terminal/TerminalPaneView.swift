@@ -1,0 +1,168 @@
+import AppKit
+import SuperExplorerCore
+import SwiftTerm
+
+/// The terminal's screen: SwiftTerm draws it; this adds what makes it part of the app — Terminal.app's ⌘ keys, the app's
+/// pasteboard, files dropped on it typed as quoted paths, the system's colours and a small right-click menu.
+final class TerminalPaneView: TerminalView, RawKeyResponder {
+    /// The view got its first real size: the shell can start with the right number of columns.
+    var onLayout: (() -> Void)?
+    /// What the last drop or paste typed (the test driver).
+    private(set) var lastInsertion = ""
+
+    static let textFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+
+    init() {
+        var options = TerminalOptions.default
+        options.scrollback = 10_000
+        super.init(frame: CGRect(x: 0, y: 0, width: 640, height: 400), font: Self.textFont, options: options)
+        optionAsMetaKey = false  // ⌥L is "@" on a German keyboard
+        registerForDraggedTypes([.fileURL])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.textArea)
+        setAccessibilityLabel(String(localized: "Terminal"))
+        applyColors()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// A click in a window that is not in front goes to the terminal at once, as it does to the file lists beside it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func layout() {
+        super.layout()
+        if bounds.width > 40, bounds.height > 40 { onLayout?() }
+    }
+
+    // MARK: colours (the system's text and background; the 16 ANSI colours are Core's)
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    func applyColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            func concrete(_ color: NSColor) -> NSColor { color.usingColorSpace(.sRGB) ?? color }
+            nativeBackgroundColor = concrete(.textBackgroundColor)
+            nativeForegroundColor = concrete(.textColor)
+            caretColor = concrete(.controlAccentColor)
+            selectedTextBackgroundColor = concrete(.selectedTextBackgroundColor)
+            selectedTextForegroundColor = concrete(.selectedTextColor)
+            installColors(
+                (dark ? TerminalPalette.dark : TerminalPalette.light).map { hex in
+                    Color(red8: UInt16((hex >> 16) & 0xFF), green8: UInt16((hex >> 8) & 0xFF), blue8: UInt16(hex & 0xFF))
+                })
+        }
+    }
+
+    // MARK: keys
+
+    func takeKey(_ event: NSEvent) -> Bool {
+        let key: TerminalKeys.Key
+        switch event.charactersIgnoringModifiers?.unicodeScalars.first.map({ Int($0.value) }) {
+        case NSLeftArrowFunctionKey: key = .left
+        case NSRightArrowFunctionKey: key = .right
+        case NSDeleteFunctionKey: key = .forwardDelete
+        case 0x7F, 0x08: key = .delete
+        case .some(let value): key = .character(String(UnicodeScalar(value).map(Character.init) ?? " ").lowercased())
+        case nil: key = .other
+        }
+        let flags = event.modifierFlags
+        switch TerminalKeys.action(
+            key, command: flags.contains(.command), option: flags.contains(.option), control: flags.contains(.control),
+            shift: flags.contains(.shift))
+        {
+        case .send(let text):
+            send(txt: text)
+            return true
+        case .clear:
+            clearScreen()
+            return true
+        case nil:
+            return false
+        }
+    }
+
+    /// ⌘K: the history and the screen go, the line being typed stays at the top (Terminal.app). A full-screen program's screen
+    /// is its own.
+    @objc func clearScreen() {
+        let terminal = getTerminal()
+        guard !terminal.isCurrentBufferAlternate else { return }
+        let row = terminal.getCursorLocation().y
+        if row > 0 { feed(text: "\u{1B}[\(row)S\u{1B}[\(row)A") }
+        clearScrollback()
+        needsDisplay = true
+    }
+
+    // MARK: copy and paste (the app's pasteboard: a test never touches the developer's clipboard)
+
+    override func copy(_ sender: Any) {
+        guard let text = getSelection(), !text.isEmpty else { return }
+        let pasteboard = ClipboardState.shared.pasteboard
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    override func paste(_ sender: Any) {
+        let pasteboard = ClipboardState.shared.pasteboard
+        let files = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []).map(\.path)
+        guard let text = TerminalText.pasted(files: files, string: pasteboard.string(forType: .string)), !text.isEmpty else { return }
+        insert(text)
+    }
+
+    /// Put `text` on the command line, as a paste.
+    func insert(_ text: String) {
+        lastInsertion = text
+        send(txt: TerminalText.paste(text, bracketed: getTerminal().bracketedPasteMode))
+    }
+
+    /// ⌘Z typed into a terminal must not undo a file operation behind it.
+    @objc func undo(_ sender: Any?) {}
+    @objc func redo(_ sender: Any?) {}
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)), #selector(redo(_:)): return false
+        case #selector(clearScreen): return true
+        default: return super.validateUserInterfaceItem(item)
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle: String(localized: "Copy"), action: #selector(copy(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: String(localized: "Paste"), action: #selector(paste(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: String(localized: "Select All"), action: #selector(selectAll(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: String(localized: "Clear"), action: #selector(clearScreen), keyEquivalent: "")
+        for item in menu.items { item.target = self }
+        return menu
+    }
+
+    // MARK: files dropped on it
+
+    private func droppedPaths(_ info: any NSDraggingInfo) -> [String] {
+        (info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []).map(\.path)
+    }
+
+    /// Nothing is moved or copied: the paths are typed. "Copy" shows the plus badge and never makes a source delete anything.
+    private func operation(_ info: any NSDraggingInfo) -> NSDragOperation {
+        guard !droppedPaths(info).isEmpty else { return [] }
+        let allowed = info.draggingSourceOperationMask
+        return allowed.contains(.copy) ? .copy : allowed.contains(.generic) ? .generic : []
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { operation(sender) }
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { operation(sender) }
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { true }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let paths = droppedPaths(sender)
+        guard !paths.isEmpty else { return false }
+        window?.makeFirstResponder(self)  // the pane the files landed in is the one you are in
+        insert(TerminalText.paths(paths))
+        return true
+    }
+}

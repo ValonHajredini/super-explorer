@@ -13,7 +13,8 @@ enum WindowManager {
 
     /// A model for a new tab / window on `url` that looks like `pane` (view, sort, hidden files) and has `select` selected.
     static func model(at url: URL, like pane: PaneState?, select: [URL] = []) -> BrowserModel {
-        var state = BrowserState(startPath: url, viewMode: pane?.viewMode ?? "list")
+        // a new tab / window opened from a terminal pane shows files, not another terminal
+        var state = BrowserState(startPath: url, viewMode: pane.flatMap { $0.listsFolder ? $0.viewMode : nil } ?? "list")
         let id = state.activePane.id
         if let pane {
             state.setSort(id, pane.sort)

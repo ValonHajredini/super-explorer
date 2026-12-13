@@ -1,0 +1,52 @@
+import Foundation
+
+/// The keystrokes a terminal answers itself, before the menu bar (Terminal.app's habits): ⌘K clears, ⌘← / ⌘→ go to the start /
+/// end of the line, ⌘⌫ deletes to the start, ⌥← / ⌥→ jump a word, ⌥⌦ deletes the next one. Everything else with ⌘ belongs to the
+/// app (⌘C / ⌘V / ⌘A through the Edit menu); Option is not Meta, so ⌥L is still "@" on a German keyboard.
+public enum TerminalKeys {
+    public enum Key: Equatable, Sendable {
+        case character(String)
+        case left, right, delete, forwardDelete
+        case other
+    }
+
+    public enum Action: Equatable, Sendable {
+        case send(String)
+        case clear
+    }
+
+    public static func action(_ key: Key, command: Bool, option: Bool, control: Bool, shift: Bool) -> Action? {
+        guard !control, !shift else { return nil }
+        if command, !option {
+            switch key {
+            case .character("k"): return .clear
+            case .left: return .send("\u{01}")
+            case .right: return .send("\u{05}")
+            case .delete: return .send("\u{15}")
+            default: return nil
+            }
+        }
+        if option, !command {
+            switch key {
+            case .left: return .send("\u{1B}b")
+            case .right: return .send("\u{1B}f")
+            case .forwardDelete: return .send("\u{1B}d")
+            default: return nil
+            }
+        }
+        return nil
+    }
+}
+
+/// The 16 ANSI colours, light and dark (Hap's `--term-*`): macOS has no semantic colour for them. Text and background are the
+/// system's own.
+public enum TerminalPalette {
+    public static let light: [UInt32] = [
+        0x1D1D1F, 0xC4262B, 0x1C7A45, 0x8A6200, 0x0A64D8, 0x9A3BB3, 0x0A7A8A, 0x8E8E93,
+        0x6E6E73, 0xE5484D, 0x2E9E6A, 0xB07D00, 0x2F6FDB, 0xB04FD0, 0x1A98AA, 0xAEAEB2,
+    ]
+    public static let dark: [UInt32] = [
+        0x48484A, 0xFF6A61, 0x32D74B, 0xFFD60A, 0x5EADFF, 0xDA8FFF, 0x64D2FF, 0xD1D1D6,
+        0x8E8E93, 0xFF8A80, 0x66E07F, 0xFFE26A, 0x8CC4FF, 0xE8B0FF, 0x94E1FF, 0xFFFFFF,
+    ]
+}

@@ -124,7 +124,7 @@ final class LauncherBarView: NSView {
 
     private func update() {
         guard let pane = context.model.pane(context.paneID) else { return }
-        let hidden = pane.isSearching
+        let hidden = pane.isSearching || !pane.listsFolder
         if isHidden != hidden { isHidden = hidden }
         guard !hidden else { return }
 

@@ -97,7 +97,7 @@ struct C1_ContextMenuTests {
                 ours == [
                     "Open", "Open in New Tab", "Open in New Window", "-", "Move to Trash", "-", "Get Info", "Rename", "Duplicate", "Make Alias",
                     "Quick Look “Alpha”",
-                    "-", "Copy “Alpha”", "⌥ Copy “Alpha” as Pathname", "Cut “Alpha”", "Share…",
+                    "-", "Copy “Alpha”", "⌥ Copy “Alpha” as Pathname", "Cut “Alpha”", "Share…", "-", "Open Terminal Here",
                 ], "\(menu)")
             #expect(!menu.contains("Open With"), "a folder is opened, not opened with an app")
             // Open does what a double-click does

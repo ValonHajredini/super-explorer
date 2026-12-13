@@ -266,7 +266,7 @@ extension E2EDriver {
         // when nothing in the responder chain takes it, so a text field types it (⌥5 is "[" on a German keyboard) and no menu line —
         // enabled or not — ever sees it.
         let optionOnly = flags.contains(.option) && !flags.contains(.command) && !flags.contains(.control)
-        let menuFirst = flags.contains(.command) || flags.contains(.control) || (optionOnly && !(window.firstResponder is NSText))
+        let menuFirst = flags.contains(.command) || flags.contains(.control) || (optionOnly && !(window.firstResponder is NSText || window.firstResponder is RawKeyResponder))
         // the real app's order (`SuperExplorerApplication.sendEvent`): the key router sees a key down BEFORE AppKit offers it to the menu
         // bar — a chord a command lists in `extraKeys` (⌃Tab, ⇧⌘W, the ⌘R that Show Original and Show in Enclosing Folder share) is the
         // router's, whatever menu line also carries it

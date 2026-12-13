@@ -31,7 +31,7 @@ final class FolderMemoryController: NSViewController {
         let store = ListSettingsStore.shared
         var live = Set<PaneID>()
         for tab in context.model.state.tabs {
-            for pane in tab.panes {
+            for pane in tab.panes where pane.listsFolder {  // a terminal is in a folder, it does not show it
                 live.insert(pane.id)
                 if let before = seen[pane.id], before.path == pane.path {
                     if before.sort != pane.sort {  // the user changed it here

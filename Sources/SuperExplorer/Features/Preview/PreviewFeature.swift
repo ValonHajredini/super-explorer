@@ -15,14 +15,14 @@ final class PreviewFeature: Feature {
             Command(
                 id: "preview.toggle", title: String(localized: "Show Preview"), keys: KeyChord("cmd+shift+p"), menu: .view(20, order: 1),
                 symbol: "sidebar.trailing",
-                menuTitle: { ctx in PreviewPanes.pane(for: ctx.window)?.state.userWants == true ? String(localized: "Hide Preview") : String(localized: "Show Preview") },
+                menuTitle: { ctx in PreviewPanes.pane(for: ctx.window)?.wanted == true ? String(localized: "Hide Preview") : String(localized: "Show Preview") },
                 run: { ctx in PreviewPanes.pane(for: ctx.window)?.toggle() }))
         app.toolbarItems.add(
             ToolbarItemContribution(
                 id: "preview.toggle", order: 10, placement: .inspector, label: String(localized: "Preview"),
                 make: { _ in ToolbarItems.commandButton(commandID: "preview.toggle", symbol: "sidebar.trailing", label: String(localized: "Preview")) },
                 refresh: { item, ctx in
-                    let on = PreviewPanes.pane(for: ctx)?.state.userWants == true
+                    let on = PreviewPanes.pane(for: ctx)?.wanted == true
                     item.toolTip = on ? String(localized: "Hide Preview") : String(localized: "Show Preview")
                 }))
 

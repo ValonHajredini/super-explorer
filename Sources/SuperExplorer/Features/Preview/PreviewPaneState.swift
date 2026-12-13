@@ -38,6 +38,8 @@ final class PreviewPaneState {
     var itemCount: Int?
     /// The user's wish (⇧⌘P), remembered across launches. The pane can still be away (see `PreviewPaneRules`).
     var userWants: Bool
+    /// ⇧⌘P asked for the pane beside a terminal (TM1): for this tab, while it has one; never saved.
+    var besideTerminal = false
     /// The size line of a selection of several (`PreviewSelectionSize`): summed off the main thread for a big one, `nil` until then
     /// (the line shows just the count meanwhile, like the status bar).
     var multipleSize: PreviewSelectionSize?

@@ -41,6 +41,7 @@ app: build
 	cp Resources/Info.plist "$(APP)/Contents/Info.plist"; \
 	scripts/stamp-version.sh "$(APP)/Contents/Info.plist" $(STAMP_FLAGS); \
 	cp Resources/icon.icns "$(APP)/Contents/Resources/icon.icns"; \
+	cp Resources/ThirdPartyNotices.txt "$(APP)/Contents/Resources/"; \
 	for d in Resources/*.lproj; do [ -d "$$d" ] && cp -R "$$d" "$(APP)/Contents/Resources/"; done; true; \
 	printf 'APPL????' > "$(APP)/Contents/PkgInfo"; \
 	codesign --force --sign - --timestamp=none "$(APP)"; \
