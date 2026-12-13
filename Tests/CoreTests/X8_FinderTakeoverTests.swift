@@ -226,6 +226,7 @@ struct FinderTakeoverRulesTests {
         #expect(FinderWindowAnswer.parse("missing value") == nil)
         #expect(FinderWindowAnswer.parse("okay\t/a/") == nil)
         #expect(FinderWindowAnswer.parse("OK\t/a/") == nil)
+        #expect(FinderWindowAnswer.parse("error\t-1712") == nil, "Finder busy, gone or not allowed: no answer, never \"no folder\"")
     }
 
     @Test func aSingleWindowIsDecidedByTheSameRules() {

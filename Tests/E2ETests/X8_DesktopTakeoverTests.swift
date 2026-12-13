@@ -196,6 +196,24 @@ struct X8_DesktopTakeoverTests {
         }
     }
 
+    @Test("A folder that cannot be opened here after Finder's window was closed goes back to Finder: the user is never left with nothing")
+    func unopenableFolderGoesBackToFinder() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            try await Self.fake(app, userData, [["op": "front", "value": true]])
+            try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
+            try await Self.quietMoment(1500)
+            // the folder is gone by the time we try to open it (Finder's window is closed first)
+            try await Self.fake(app, userData, [["op": "open", "id": 811, "path": fx.path("Vanished") + "/"]])
+            try await app.waitUntil("Finder got the folder back") { Self.takeover($0)["restoredToFinder"].int == 1 }
+            let state = try await app.state()
+            #expect(state.windows.count == 1, "no window opened for a folder that is not there")
+            #expect(state.opened == [fx.path("Vanished")], "the folder was handed to Finder again")
+        }
+    }
+
     @Test("A Finder window that was hidden when the watch began (minimised, another Space) is never taken, even above the visible numbers and when it comes into view")
     func hiddenWindowIsNeverTaken() async throws {
         let fx = try Fixture.make(Self.tree)

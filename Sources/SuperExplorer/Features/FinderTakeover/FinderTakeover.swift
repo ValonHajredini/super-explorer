@@ -39,6 +39,8 @@ final class FinderTakeover {
     private(set) var ticks = 0
     private(set) var watches = 0
     private(set) var activations = 0
+    /// Folders that could not be opened here after Finder's window was closed and were handed back to Finder.
+    private(set) var restoredToFinder = 0
 
     /// `SE_FINDER_TAKEOVER_TRACE=1` writes what the watch sees and decides to stderr, with a clock (a hand check of the real Finder).
     nonisolated static let tracing = ProcessInfo.processInfo.environment["SE_FINDER_TAKEOVER_TRACE"] == "1"
@@ -119,7 +121,7 @@ final class FinderTakeover {
         let timer = Timer(timeInterval: TakeoverWatchRules.tick, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        timer.tolerance = 0.02
+        timer.tolerance = 0.002   // a tolerance as big as the tick would let the system coalesce ticks and undo the 60 Hz
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -265,7 +267,14 @@ final class FinderTakeover {
 
     private func open(_ url: URL) {
         Self.trace("opening \(url.path)")
-        OpenFromOutside.shared.receive([url], inNewWindow: true)
+        // The window is being closed already (close-first, X9). A folder that cannot be opened here — it went away, or it is not readable
+        // for this app — must not cost the user the window and give nothing back: Finder gets the folder again (when it exists, as an
+        // expected window, so it is not taken once more; one that is really gone just fails to show).
+        OpenFromOutside.shared.receive([url], inNewWindow: true) { [weak self] in
+            Self.trace("could not open \(url.path) here: Finder shows it again")
+            self?.restoredToFinder += 1
+            AppServices.shared.opener.open(url)
+        }
         let finder = NSRunningApplication.runningApplications(withBundleIdentifier: SystemFinderBridge.finderBundleID).first
         if FocusHandOver.bringForward(finder: finder) { activations += 1 }
     }

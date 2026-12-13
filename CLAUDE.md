@@ -1986,6 +1986,10 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   Finder's own rule — if a Super Explorer window whose SELECTED tab shows exactly that folder (`ExpectedFinderPaths.key`: realpath, NFC, lower-case) exists, that window comes to the front
   (`WindowManager.show`) and no duplicate opens; otherwise `WindowManager.openWindow(at:from:)` (cascaded from the front window, key and in front; with no window open, centred). The focus hand-over
   is unchanged. e2e `takenFolderOpensInAWindow`; the batch record carries `newWindow`.
+  Review (X9): a minimised window that already shows the folder is deminiaturised. **Close-first never costs the user the window for nothing:** when `OpenFromOutside.receive(…, onNothingToOpen:)` finds nothing to open (the folder
+  is gone or unreadable for us) the takeover hands the folder back to Finder (`opener.open`, `restoredToFinder` in the test state; e2e `unopenableFolderGoesBackToFinder`). The one-window script returns `ok<TAB>path`
+  for "no folder" (-1700 / -1728 / -1708 / -1719 / -10006: Recents, AirDrop, an id that is no Finder window, a window that has gone) but `error<TAB>number` for anything else (Finder busy or gone, Automation withdrawn),
+  which is no answer: nothing is taken and it is asked again in a second. The tick's timer tolerance is 2 ms (a tolerance as big as the tick lets the system coalesce ticks).
 - **What stays in Finder** (Core `TakeoverVerdict.leave`): no folder path; the Trash (`.Trash` / `.Trashes`); **⌥ held** — `OptionHistory` notes `NSEvent.modifierFlags`
   at every tick (readable by any app, no permission) and counts ⌥ as held when it was down within the last 1.2 s, because the window shows 0.25 s or more after the
   click; windows Super Explorer itself asked for — `OpenService.reveal` / `open(folder)` call `FinderTakeover.expectFinderWindows` (the folder above a revealed item, the folder

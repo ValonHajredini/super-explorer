@@ -23,13 +23,16 @@ final class OpenFromOutside {
 
     /// What AppKit hands to `application(_:open:)`. `inNewWindow`: a folder taken over from Finder (X9) opens in a window of its own —
     /// or, when a window already shows exactly that folder, that window comes forward — instead of as a tab.
-    func receive(_ urls: [URL], inNewWindow: Bool = false) {
+    /// `onNothingToOpen` runs when none of the paths could be opened (gone, not readable): the takeover has closed Finder's window
+    /// by then, and gives it back rather than leave the user with nothing.
+    func receive(_ urls: [URL], inNewWindow: Bool = false, onNothingToOpen: (@MainActor () -> Void)? = nil) {
         guard !urls.isEmpty else { return }
         let previous = chain
         chain = Task { [weak self] in
             await previous?.value
             var targets = await OpenPaths.classifyOffMain(urls)
             if inNewWindow { for index in targets.indices { targets[index].inNewWindow = true } }
+            if targets.isEmpty { onNothingToOpen?() }
             self?.submit(targets, from: urls)
         }
     }
@@ -86,6 +89,7 @@ final class OpenFromOutside {
             guard let first = group.first else { continue }
             let shown = windows.selectedTab(of: first)
             guard ExpectedFinderPaths.key(shown.context.model.activePane.path.path) == key else { continue }
+            if shown.window?.isMiniaturized == true { shown.window?.deminiaturize(nil) }   // Finder shows a minimised window again too
             WindowManager.show(shown)
             return shown
         }
