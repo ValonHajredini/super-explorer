@@ -1,7 +1,7 @@
 # Super Explorer — tasks
 
-Status as of Sunday 13 December 2026, 01:31. Everything merged is on GitLab main, including the PDF crash fix and FS1. 1110 unit tests
-and 61 related e2e tests passed after the last merge.
+Status as of Sunday 13 December 2026, 02:40. P5 and P4 are merged into local main (1292 unit tests pass); they are
+not on GitLab yet. MS1 is in review. After it: full e2e run, push, and install into /Applications.
 
 Open: a folder's change watcher sometimes never reports a change (seen on older code too). The full e2e run is still owed.
 
@@ -43,12 +43,15 @@ Open: a folder's change watcher sometimes never reports a change (seen on older 
 - [x] FIX — a PDF no longer crashes the app
 - [x] FS1 — folder sizes
 
-## Not done (8)
+## Done: merged locally, not pushed yet (2)
 
-### Unfinished (WIP commit)
+- [x] P5 — spreadsheet preview (old .xls files are not supported)
+- [x] P4 — HTML + ZIP preview (scripts run, no network)
 
-- [ ] P4 — HTML + ZIP preview
-- [ ] P5 — spreadsheet preview
+## Not done (6)
+
+### In review
+
 - [ ] MS1 — mouse back/forward buttons + easier selection rectangle
 
 ### Not started
