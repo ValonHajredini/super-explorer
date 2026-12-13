@@ -69,5 +69,14 @@ release: app
 dmg: release
 	@scripts/make-dmg.sh "$(RELEASE_APP)" "$(DMG)" "$(SIGN_ID)"
 
+# The disk image for other Macs: signed with a Developer ID, app and image notarized and stapled, so it opens without the
+# "unidentified developer" warning. Uploads both to Apple's notary service (scripts/notarize.sh says which variables it needs).
+#   make notarized-dmg SIGN_ID="Developer ID Application: …" NOTARY_KEY_ID=… NOTARY_ISSUER=…
+notarized-dmg: release
+	@test -n "$(SIGN_ID)" || { echo "notarized-dmg: SIGN_ID is not set" >&2; exit 1; }
+	@scripts/notarize.sh "$(RELEASE_APP)"
+	@scripts/make-dmg.sh "$(RELEASE_APP)" "$(DMG)" "$(SIGN_ID)"
+	@scripts/notarize.sh "$(DMG)"
+
 verify-dmg:
 	@scripts/verify-dmg.sh "$(DMG)"

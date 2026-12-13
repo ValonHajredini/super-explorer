@@ -55,14 +55,11 @@ Requires a Mac with **Apple silicon** running **macOS 26 (Tahoe) or newer**.
 2. Drag **Super Explorer** onto **Applications** in the window that opens, then eject the disk image.
 3. Open Super Explorer from Applications or Spotlight.
 
-The app is signed ad hoc and **not notarized** (a default build uses no Apple Developer ID). On the Mac that built it, it opens with a
-normal double-click. A copy that reached another Mac by download, AirDrop or chat is quarantined, so the first launch stops at
-"“Super Explorer” Not Opened" (Apple could not verify it is free of malware): click **Done**, open **System Settings ▸ Privacy &
-Security**, scroll down to the Security section, where it says "“Super Explorer” was blocked to protect your Mac", and click
-**Open Anyway**. Confirm with your password or Touch ID, then click **Open Anyway** once more. After that it starts normally.
-If macOS instead says the app "is damaged and can't be opened", or offers no **Open Anyway**, the app is fine — that is how macOS
-words it for an app without a Developer ID; clear the quarantine in Terminal and open it again:
-`xattr -dr com.apple.quarantine "/Applications/Super Explorer.app"`.
+A disk image built with `make notarized-dmg` is signed with a Developer ID and notarized by Apple: it opens without the
+"unidentified developer" warning. macOS still asks once whether to open an app downloaded from the Internet; click **Open**.
+
+A plain `make dmg` is signed ad hoc and **not notarized**. A copy of that one which reached another Mac by download, AirDrop or chat
+is stopped at "“Super Explorer” Not Opened": click **Done**, open **System Settings ▸ Privacy & Security** and click **Open Anyway**.
 
 The first time you open your Desktop, Documents or Downloads folder, an external drive, a network volume or a folder of a cloud
 storage app, macOS asks whether Super Explorer may access it; allow it to browse that place.
@@ -76,13 +73,14 @@ make app        # build + assemble dist/Super Explorer.app (debug, ad-hoc signed
 make run        # make app, then open it
 make release    # optimised dist/release/Super Explorer.app, ad-hoc signed, marked as an installed app
 make dmg        # make release + dist/Super Explorer-<version>.dmg (the app and an Applications link)
+make notarized-dmg SIGN_ID="…" NOTARY_KEY_ID=… NOTARY_ISSUER=…   # the same, notarized (uploads to Apple)
 make verify-dmg # attach the .dmg read-only, check its signature, Info.plist and layout, detach
 ```
 
 - **Version:** the `VERSION` file (e.g. `0.1.0`) is stamped into the app as its version; the build number is the number of commits
   (`git rev-list --count HEAD`, so build from a full clone, not a shallow one). Bump `VERSION`, nothing else.
-- **Signing:** ad hoc by default. If you have a Developer ID certificate, `make dmg SIGN_ID="Developer ID Application: …"` signs with it
-  (the build prints the identities it finds). Nothing is ever notarized or uploaded.
+- **Signing:** ad hoc by default. `SIGN_ID="Developer ID Application: …"` signs with that identity, with the hardened runtime
+  and `Resources/SuperExplorer.entitlements`. Only `make notarized-dmg` uploads anything (`scripts/notarize.sh`).
 - **The installed app ignores every `SE_*` environment variable** (below), so no test hook can switch on in it.
 - `dist/` is git-ignored.
 

@@ -62,6 +62,6 @@ ATTACHED=""
 rm -f "$OUT"
 hdiutil convert -quiet "$WORK/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$OUT"
 if [ -n "$IDENTITY" ]; then
-  codesign --force --sign "$IDENTITY" --timestamp=none "$OUT"
+  codesign --force --sign "$IDENTITY" --timestamp "$OUT"
 fi
 echo "built $OUT ($(du -h "$OUT" | awk '{print $1}'))"
