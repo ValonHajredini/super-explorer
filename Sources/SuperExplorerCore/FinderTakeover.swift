@@ -49,20 +49,40 @@ public enum FinderWindowList {
 
 /// What Finder answers when asked about ONE window by its id (X9): the folder the window shows, or none (`path == nil`: Recents,
 /// AirDrop, Network… — and also an id that is no Finder window at all, a Get Info panel or a window that has gone again: the script
-/// swallows that error, so both read the same and both stay in Finder). The script answers `ok<TAB>path`. STRICT as the list is:
-/// anything else is no answer (`nil`), and no answer takes nothing.
+/// swallows that error, so both read the same and both stay in Finder). The script answers `ok<TAB>l,t,r,b<TAB>path` (X10: the window's
+/// `bounds` — empty when Finder gave none — then the path; the older `ok<TAB>path` still reads). STRICT as the list is: anything else
+/// is no answer (`nil`), and no answer takes nothing.
 public struct FinderWindowAnswer: Equatable, Sendable {
     public var path: String?
+    /// Where Finder says the window is, in window-server coordinates (origin top-left of the primary display, y down) — its FINAL frame
+    /// (X10). The window server's own rectangle is not: Finder's window opens with the system's zoom (98 % → a spring past 100 %), and
+    /// the takeover looks at it ~40 ms into that animation (measured: 914 × 434 for a window that settles at 920 × 436).
+    public var bounds: SessionFrame?
 
-    public init(path: String?) { self.path = path }
+    public init(path: String?, bounds: SessionFrame? = nil) {
+        self.path = path
+        self.bounds = bounds
+    }
 
     public static func parse(_ text: String?) -> FinderWindowAnswer? {
         guard let text else { return nil }
         let line = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
-        let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
         guard parts.first == "ok" else { return nil }
-        let path = parts.count > 1 ? String(parts[1]) : ""
+        // `ok<TAB>bounds<TAB>path`: a POSIX path starts with "/", so a field of numbers (or an empty one) before another field is bounds
+        if parts.count == 3, parts[1].isEmpty || parseBounds(parts[1]) != nil {
+            return FinderWindowAnswer(path: parts[2].isEmpty ? nil : parts[2], bounds: parseBounds(parts[1]))
+        }
+        let path = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).dropFirst().first.map(String.init) ?? ""
         return FinderWindowAnswer(path: path.isEmpty ? nil : path)
+    }
+
+    /// AppleScript's `bounds` — `left,top,right,bottom` — as a frame; `nil` unless it is four finite numbers with a positive size.
+    static func parseBounds(_ text: String) -> SessionFrame? {
+        let numbers = text.split(separator: ",", omittingEmptySubsequences: false).map { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard numbers.count == 4, let l = numbers[0], let t = numbers[1], let r = numbers[2], let b = numbers[3] else { return nil }
+        let frame = SessionFrame(x: l, y: t, width: r - l, height: b - t)
+        return frame.isUsable ? frame : nil
     }
 }
 

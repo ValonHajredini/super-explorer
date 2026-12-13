@@ -97,6 +97,29 @@ public enum WindowPlacement {
             width: size.width, height: size.height)
     }
 
+    /// The frame of a window that takes the place of another app's window at `frame` (X10: a folder taken over from Finder opens
+    /// exactly where Finder's window was, at its size, so the window seems to turn into Super Explorer instead of a small window
+    /// giving way to a bigger one somewhere else). Only a window smaller than `minSize` grows, keeping its top-left corner (the title
+    /// bar stays under the pointer); then it is placed like any other frame (`place`: kept on a connected screen, shrunk to fit it).
+    public static func replacing(
+        _ frame: SessionFrame, screens: [SessionFrame], minSize: (width: Double, height: Double) = (640, 400)
+    ) -> SessionFrame {
+        guard frame.isUsable else { return place(frame, screens: screens, minSize: minSize) }
+        var f = frame
+        let top = f.maxY
+        f.width = max(f.width, minSize.width)
+        f.height = max(f.height, minSize.height)
+        f.y = top - f.height
+        return place(f, screens: screens, minSize: minSize)
+    }
+
+    /// A window-server rectangle (`CGWindowListCopyWindowInfo`'s `kCGWindowBounds`: origin at the top-left of the primary display,
+    /// y downwards) in AppKit screen coordinates (origin at the bottom-left of the primary display, y upwards). `primaryHeight` is the
+    /// height of the primary display's frame (`NSScreen.screens[0].frame.height`).
+    public static func appKitFrame(fromWindowServer rect: SessionFrame, primaryHeight: Double) -> SessionFrame {
+        SessionFrame(x: rect.x, y: primaryHeight - rect.y - rect.height, width: rect.width, height: rect.height)
+    }
+
     /// `frame` moved `steps` cascade steps down and to the right, wrapping back to the screen's top-left corner when the
     /// window would leave the screen.
     public static func cascaded(_ frame: SessionFrame, steps: Int = 1, in screen: SessionFrame) -> SessionFrame {

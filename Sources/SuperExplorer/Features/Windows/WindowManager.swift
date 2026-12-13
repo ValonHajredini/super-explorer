@@ -46,14 +46,23 @@ enum WindowManager {
     }
 
     /// A window of its own on `url`: the size of `source`'s window and cascaded down and to the right from it — or, when that window
-    /// fills the screen, a new window's size centred over it (`WindowPlacement.newWindow`).
+    /// fills the screen, a new window's size centred over it (`WindowPlacement.newWindow`). `replacing`: another app's window this one
+    /// takes the place of (X10, Finder's for a taken folder) — the new window gets its frame and goes right above it, see `takePlace`.
     @discardableResult
-    static func openWindow(at url: URL, from source: BrowserWindowController?, select: [URL] = []) -> BrowserWindowController {
+    static func openWindow(
+        at url: URL, from source: BrowserWindowController?, select: [URL] = [], replacing: ReplacedWindow? = nil
+    ) -> BrowserWindowController {
         let services = AppServices.shared
         let model = model(at: url, like: source?.context.model.activePane, select: select)
         let controller = BrowserWindowController(model: model, services: services)
         if let window = controller.window {
-            if let host = source?.window {
+            if let frame = replacing?.frame {
+                let placed = WindowPlacement.replacing(
+                    frame, screens: screens, minSize: (Double(Metrics.windowMinSize.width), Double(Metrics.windowMinSize.height)))
+                window.setFrame(NSRect(placed), display: false)
+                // it replaces a window already on screen: no "new window" zoom from 98 % with a spring past 100 % on top of it
+                window.animationBehavior = .none
+            } else if let host = source?.window {
                 let hostFrame = host.styleMask.contains(.fullScreen) ? (source?.frameBeforeFullScreen ?? host.frame) : host.frame
                 let screen = host.screen?.visibleFrame ?? NSScreen.screens.first?.visibleFrame ?? hostFrame
                 let frame = WindowPlacement.newWindow(
@@ -66,8 +75,20 @@ enum WindowManager {
             }
         }
         show(controller)
+        if let replacing { takePlace(of: replacing, with: controller) }
         SessionRecorder.shared.scheduleSave()
         return controller
+    }
+
+    /// X10: the window that takes the place of another app's window goes right above it. An app in the background orders a window in
+    /// BEHIND the front app's windows (measured: index 4 under the front app's 2), so without this it would wait under Finder's
+    /// window until the activation, ~0.5 s later; `order(.above, relativeTo:)` works across apps. With Super Explorer already in front
+    /// the window is on top anyway (and ordering it under a window of our own that is above Finder's would bury it). Under e2e the
+    /// numbers are a fake Finder's, not windows. The window gets its open animation back once it is on screen.
+    private static func takePlace(of replaced: ReplacedWindow, with controller: BrowserWindowController) {
+        guard let window = controller.window else { return }
+        if !NSApp.isActive, !AppServices.shared.environment.isE2E { window.order(.above, relativeTo: replaced.number) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak window] in window?.animationBehavior = .default }
     }
 
     /// Bring `controller` to the front and make it the tab that shows. Under e2e the app is never active: the window is

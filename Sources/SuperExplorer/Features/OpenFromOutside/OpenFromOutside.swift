@@ -20,20 +20,29 @@ final class OpenFromOutside {
     /// remember every path it was ever handed.
     private(set) var batches: [[String: Any]] = []
     private let recordsBatches = AppServices.shared.environment.isE2E
+    /// `onOpened` of deliveries that wait in the queue (the app is still launching): run once they have opened.
+    private var waitingOpened: [@MainActor () -> Void] = []
 
     /// What AppKit hands to `application(_:open:)`. `inNewWindow`: a folder taken over from Finder (X9) opens in a window of its own —
-    /// or, when a window already shows exactly that folder, that window comes forward — instead of as a tab.
-    /// `onNothingToOpen` runs when none of the paths could be opened (gone, not readable): the takeover has closed Finder's window
-    /// by then, and gives it back rather than leave the user with nothing.
-    func receive(_ urls: [URL], inNewWindow: Bool = false, onNothingToOpen: (@MainActor () -> Void)? = nil) {
+    /// or, when a window already shows exactly that folder, that window comes forward — instead of as a tab. `replacing`: the other
+    /// app's window the new one takes the place of (X10: Finder's), its frame and its place in the window stack.
+    /// `onOpened` runs once the paths have opened (the window is on screen): the takeover closes Finder's window then, underneath ours.
+    /// `onNothingToOpen` runs instead when none of the paths could be opened (gone, not readable): Finder keeps its window.
+    func receive(
+        _ urls: [URL], inNewWindow: Bool = false, replacing: ReplacedWindow? = nil, onOpened: (@MainActor () -> Void)? = nil,
+        onNothingToOpen: (@MainActor () -> Void)? = nil
+    ) {
         guard !urls.isEmpty else { return }
         let previous = chain
         chain = Task { [weak self] in
             await previous?.value
             var targets = await OpenPaths.classifyOffMain(urls)
-            if inNewWindow { for index in targets.indices { targets[index].inNewWindow = true } }
+            for index in targets.indices {
+                if inNewWindow { targets[index].inNewWindow = true }
+                targets[index].replacing = replacing
+            }
             if targets.isEmpty { onNothingToOpen?() }
-            self?.submit(targets, from: urls)
+            self?.submit(targets, from: urls, onOpened: onOpened)
         }
     }
 
@@ -49,20 +58,31 @@ final class OpenFromOutside {
     private func flush() {
         let waiting = queue.markReady()
         if !waiting.isEmpty { open(waiting) }
+        let opened = waitingOpened
+        waitingOpened = []
+        for callback in opened { callback() }
     }
 
-    private func submit(_ targets: [OpenTarget], from urls: [URL]) {
+    private func submit(_ targets: [OpenTarget], from urls: [URL], onOpened: (@MainActor () -> Void)? = nil) {
         if recordsBatches {
             batches.append([
                 "urls": urls.map(\.path),
                 "targets": targets.map {
-                    ["folder": $0.folder.path, "select": $0.select?.path ?? NSNull(), "newWindow": $0.inNewWindow] as [String: Any]
+                    [
+                        "folder": $0.folder.path, "select": $0.select?.path ?? NSNull(), "newWindow": $0.inNewWindow,
+                        "replacing": $0.replacing?.number ?? NSNull(),
+                    ] as [String: Any]
                 },
                 "queued": !queue.isReady,
             ])
         }
         let now = queue.submit(targets)
-        if !now.isEmpty { open(now) }
+        if !now.isEmpty {
+            open(now)
+            onOpened?()
+        } else if !targets.isEmpty, let onOpened {
+            waitingOpened.append(onOpened)   // the app is still launching: they open (and this runs) once the session is back
+        }
     }
 
     /// One tab per target, each right after the one before it (so they stand in the order given), the last one showing. With no window
@@ -93,7 +113,8 @@ final class OpenFromOutside {
             WindowManager.show(shown)
             return shown
         }
-        return WindowManager.openWindow(at: target.folder, from: anchor, select: target.select.map { [$0] } ?? [])
+        return WindowManager.openWindow(
+            at: target.folder, from: anchor, select: target.select.map { [$0] } ?? [], replacing: target.replacing)
     }
 
     // MARK: test driver

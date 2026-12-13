@@ -12,11 +12,27 @@ public struct OpenTarget: Equatable, Sendable {
     public var select: URL?
     /// Opens in a window of its own instead of a tab (X9: a folder taken over from Finder, as Finder opens a window for it).
     public var inNewWindow: Bool
+    /// The other app's window the new window takes the place of (X10: Finder's window of a taken folder): its frame and its
+    /// place in the window stack. `nil` = an ordinary new window.
+    public var replacing: ReplacedWindow?
 
-    public init(folder: URL, select: URL? = nil, inNewWindow: Bool = false) {
+    public init(folder: URL, select: URL? = nil, inNewWindow: Bool = false, replacing: ReplacedWindow? = nil) {
         self.folder = folder
         self.select = select
         self.inNewWindow = inNewWindow
+        self.replacing = replacing
+    }
+}
+
+/// A window of another app that a new window takes the place of (X10): the window server's number (the new window is ordered right
+/// above it) and its frame in AppKit screen coordinates (`nil` when the window server no longer knew it).
+public struct ReplacedWindow: Equatable, Sendable {
+    public var number: Int
+    public var frame: SessionFrame?
+
+    public init(number: Int, frame: SessionFrame?) {
+        self.number = number
+        self.frame = frame
     }
 }
 

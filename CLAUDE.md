@@ -1934,7 +1934,7 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
 
 macOS lets no app be the default for folders (`LSSetDefaultRoleHandlerForContentType` / `NSWorkspace.setDefaultApplication` answer -50 for `public.folder`)
 and the Desktop belongs to Finder, so no setting can make a Desktop double-click open here. What works is a **window takeover**: Finder opens a NEW
-window on the folder, the app notices, asks Finder (Apple events) which folder it shows, closes that window and opens the folder in a NEW WINDOW of its own, as Finder does (X9; before that a tab).
+window on the folder, the app notices, asks Finder (Apple events) which folder it shows, opens the folder in a NEW WINDOW of its own IN THE PLACE of Finder's window — its frame, right above it — and closes Finder's window underneath (X10; X9: a window of its own; before that a tab).
 
 - **The setting.** Settings ▸ General, below X7's row: "Open folders from the Desktop and Finder in Super Explorer" (`AppPreferences.takesOverFinderFolders`,
   off by default; footnote "Works while Super Explorer is open. Finder’s window shows for a moment, then the folder opens here. Hold ⌥ to keep a folder
@@ -1956,8 +1956,8 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
 - **How long Finder's window shows (X9) — where the time goes.** Measured with Finder in the background (a recorder polling the window server every 2 ms; windows made on the second display):
   Finder fades a closed window out for ~0.27 s AFTER the close event returns (alpha 1 → 0.5 at ~55 + 40 ms, < 0.1 at ~140 ms, < 0.03 at ~170 ms, gone from the window list at ~320 ms), whatever we do — that part is Finder's own
   animation and nothing here shortens it (moving the window off-screen first is slower, the move is animated too: visually gone at ~250 ms against ~220 ms; `set visible … to false` is refused; collapsing is a 0.5 s genie;
-  Finder's `DisableAllAnimations` would very likely remove the fade, but it is the user's own Finder preference and the app does not touch it). The close itself neither waits for the open nor for the
-  activation (own queue). What WAS ours, per step, before → after: detection by the tick 0–100 ms (avg 50) → 0–17 ms (avg 8); asking Finder 165 ms (whole list) → 14–30 ms (one window; an Apple event to Finder costs about
+  Finder's `DisableAllAnimations` would very likely remove the fade, but it is the user's own Finder preference and the app does not touch it). The close itself never waits for the
+  activation (own queue); since X10 it waits for OUR window (see "in Finder's place" below), so Finder's window now shows until ours covers it — and that is not a flash any more. What WAS ours, per step, before → after: detection by the tick 0–100 ms (avg 50) → 0–17 ms (avg 8); asking Finder 165 ms (whole list) → 14–30 ms (one window; an Apple event to Finder costs about
   one frame, 16.6 ms, so an `exists` check first doubled it and was dropped, a combined read-and-close event was SLOWER at 70–100 ms than the two events at ~20 + ~33); the close event 33–50 ms, now sent before the open.
   Total from the window showing to gone from the window list ~0.51 s → ~0.32 s (5 runs each: 488–525 ms → 308–332 ms); alpha < 0.5 after ~285 ms → ~95 ms, alpha < 0.1 after ~330 ms → ~145 ms.
   The owner's recorder on the real Desktop showed 0.74–0.81 s before (slower first Apple events, a busier Mac).
@@ -1985,9 +1985,25 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
 - **A taken folder opens in a window of its own (X9).** `OpenTarget.inNewWindow` (Core, false by default) is set only by the takeover; `OpenFromOutside.open` then calls its `openWindow(for:from:)`:
   Finder's own rule — if a Super Explorer window whose SELECTED tab shows exactly that folder (`ExpectedFinderPaths.key`: realpath, NFC, lower-case) exists, that window comes to the front
   (`WindowManager.show`) and no duplicate opens; otherwise `WindowManager.openWindow(at:from:)` (cascaded from the front window, key and in front; with no window open, centred). The focus hand-over
-  is unchanged. e2e `takenFolderOpensInAWindow`; the batch record carries `newWindow`.
-  Review (X9): a minimised window that already shows the folder is deminiaturised. **Close-first never costs the user the window for nothing:** when `OpenFromOutside.receive(…, onNothingToOpen:)` finds nothing to open (the folder
-  is gone or unreadable for us) the takeover hands the folder back to Finder (`opener.open`, `restoredToFinder` in the test state; e2e `unopenableFolderGoesBackToFinder`). The one-window script returns `ok<TAB>path`
+  is unchanged. e2e `takenFolderOpensInAWindow`; the batch record carries `newWindow` (and, X10, `replacing`: Finder's window number).
+- **…in Finder's window's place (X10).** Before, Finder's window (920 × 436 by default here) faded ~0.15 s after showing and ours opened ~0.2 s later at 1,400 × 700, cascaded somewhere else, zooming in
+  from 98 % with a spring past 100 %: the owner saw "it opens a small window, then it grows". Now the new window takes the place of Finder's: `OpenTarget.replacing` (Core `ReplacedWindow`:
+  Finder's window number + its frame) travels through `OpenFromOutside` (and its launch queue) to `WindowManager.openWindow(…, replacing:)`, which gives the window that frame
+  (`WindowPlacement.replacing`: as it is; a window under 640 × 400 grows down and right from its top-left corner; then `place` keeps it on a screen), turns its open animation off
+  (`animationBehavior = .none`, back to `.default` 0.5 s later) and, while Super Explorer is in the background, orders it right above Finder's window (`order(.above, relativeTo:)` works across apps; a
+  background app's `makeKeyAndOrderFront` lands BEHIND the front app's windows — measured: index 4 under the front app's 2 — so it would wait under Finder's until the activation). Finder's window is
+  closed only then (`receive(…, onOpened:)`, run after the window is open — for a delivery held in the launch queue, after the flush): its close and fade happen underneath ours, no gap.
+  **The frame is Finder's own word for it**: the target script reads `bounds of Finder window id N` in the same event (`FinderWindowAnswer.bounds`, window-server coordinates — origin top-left of the primary
+  display, y down — turned into AppKit's by `WindowPlacement.appKitFrame(fromWindowServer:primaryHeight:)`). The window server's rectangle (`FinderBridge.windowFrame(id:)`) is only the fallback: Finder's
+  window opens with the same system zoom, and the takeover looks at it ~40 ms in — measured 914 × 434 for a window that settles at 920 × 436, which left Finder's edges 3 pt outside ours. No frame at
+  all (neither answers): cascaded as in X9. A window that already shows the folder still just comes forward. Live (debug build, real Finder in the background, a test copy taking only a throwaway
+  folder): ours at exactly Finder's frame, z 1 over Finder's z 2, Finder's fade wholly underneath; Finder's window showed 0.31 s before ours covered it (0.25 s of it building the window in a debug build).
+  e2e `Tests/E2ETests/X10_WindowInFindersPlaceTests.swift` (frame, a small window growing, no frame = cascaded, Finder closed only after ours is open) + `X8 …unopenableFolderStaysInFinder`; rules
+  `Tests/CoreTests/X10_WindowInPlaceTests.swift`; picture `docs/screenshots/X10-window-in-finders-place.png`. **Hand check that needs no prompt:** launch the test copy's executable straight from the shell
+  (`nohup "<copy>/Contents/MacOS/SuperExplorer" &`, not `open`): it is then the terminal's responsibility and borrows the terminal's Automation permission for Finder — no question for a new bundle id.
+  Review (X9): a minimised window that already shows the folder is deminiaturised. **A folder that cannot be opened here leaves Finder's window as it is** (X10; X9 closed first and handed the folder back to
+  Finder with `opener.open`): when `OpenFromOutside.receive(…, onNothingToOpen:)` finds nothing to open (gone, unreadable for us) Finder's window is never closed (`leftInFinder` in the test state; e2e
+  `unopenableFolderStaysInFinder`). The one-window script returns `ok<TAB>l,t,r,b<TAB>path` (X10: the window's `bounds`, see below; the older `ok<TAB>path` still parses)
   for "no folder" (-1700 / -1728 / -1708 / -1719 / -10006: Recents, AirDrop, an id that is no Finder window, a window that has gone) but `error<TAB>number` for anything else (Finder busy or gone, Automation withdrawn),
   which is no answer: nothing is taken and it is asked again in a second. The tick's timer tolerance is 2 ms (a tolerance as big as the tick lets the system coalesce ticks).
 - **What stays in Finder** (Core `TakeoverVerdict.leave`): no folder path; the Trash (`.Trash` / `.Trashes`); **⌥ held** — `OptionHistory` notes `NSEvent.modifierFlags`
@@ -2005,14 +2021,14 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   the final build, Super Explorer in front 0.63–0.74 s after the open, right behind the takeover** · an Apple event `tell application id "<ours>" to activate` 4 of 4 (works, needs a round trip, not used).
   (The first prototype's failure was most likely the owner's own running Super Explorer with the same bundle id, which received the Apple event / the `NSWorkspace.open`.) `FocusHandOver` activates
   only while Finder is still the frontmost app, so a user who has moved on is not pulled back. **Order:** the folder opens and Super Explorer is activated AT ONCE, Finder's window is closed alongside
-  (an Apple event to Finder takes 40–250 ms and activation is granted only for a moment after the click; the first Apple event of a session costs ~190 ms, so the watch starts with a throwaway list). Since X9 the close is SENT first and the open follows in the same main-thread turn.
+  (an Apple event to Finder takes 40–250 ms and activation is granted only for a moment after the click; the first Apple event of a session costs ~190 ms, so the watch starts with a throwaway list). Since X10 the folder opens first and Finder's window is closed once ours is open (X9 SENT the close first, in the same main-thread turn).
   The first seconds after the app's launch are slow (session restore holds the main thread), which no takeover can help.
-- **Seam (`SE_E2E=1`).** The bridge to Finder is `FinderBridge` (`access`, `listWindows`, `windowTarget`, `close`, `onScreenWindowNumbers`, `highestWindowNumber`, `isFinderFrontmost`, `isOptionDown`);
+- **Seam (`SE_E2E=1`).** The bridge to Finder is `FinderBridge` (`access`, `listWindows`, `windowTarget`, `close`, `onScreenWindowNumbers`, `windowFrame`, `highestWindowNumber`, `isFinderFrontmost`, `isOptionDown`);
   under e2e it is a `FakeFinderBridge` (the real Finder is never touched, `NSApp.activate` is never called) and the login item is a `FakeLoginItem` (never registered). The command
-  `finder-takeover.e2e` reads `<SE_USER_DATA>/e2e-finder.json` — an array of `{"op":"open","id":101,"path":"/folder"}` (a Finder window appears; no path = Recents), `existing` (same, a window
+  `finder-takeover.e2e` reads `<SE_USER_DATA>/e2e-finder.json` — an array of `{"op":"open","id":101,"path":"/folder","frame":{"x":…,"y":…,"width":…,"height":…}}` (a Finder window appears; no path = Recents; `frame` in AppKit coordinates is where it is — Finder's `bounds` answer and the window server's rectangle, X10; none = neither knows), `existing` (same, a window
   that is already there), `front` (Finder comes to / leaves the front, `value`), `option`, `access` (`allowed|denied|undetermined|notRunning`), `recheck`, `clear`, `delay` (`ms`), `login`
   (what the system says: `on|off|needsApproval|unavailable`), `login-next` (what the next switch-on gives), `login-fails`, `hidden` (Finder lists it, the window server does not: minimised) / `show`, `relaunch` (`ago` seconds), `window-server` / `list` (`value: "fails"`). Test state `features.finderTakeover` = `{enabled, watching, access, taken, left: [{id,
-  reason}], ticks, watches, activations, expected, automationOpened, loginItem, loginFailure, loginSettingsOpened, fake: {windows, closed, listCalls, targetCalls, accessAsks}}`.
+  reason}], ticks, watches, activations, leftInFinder, expected, automationOpened, loginItem, loginFailure, loginSettingsOpened, fake: {windows, closed, listCalls, targetCalls, accessAsks}}`.
   `SE_FINDER_TAKEOVER_TRACE=1` writes what the watch sees and decides (with timings of each Apple event) to stderr: the tool for a hand check of the real Finder.
 - **Hand checks** (a test cannot): the real Desktop double-click, the system's Automation question, ⌥ on a real keyboard, Super Explorer really in front. Run a test copy with another bundle id
   (a `cp -R` of `dist/Super Explorer.app` with `CFBundleIdentifier` changed and re-signed), **never** the same id as an installed copy that is running, and a throwaway folder: close only
