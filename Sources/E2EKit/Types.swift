@@ -128,6 +128,8 @@ public struct WindowSnapshot: Sendable {
     /// Does the window lie (at least partly) on a connected display?
     public var onScreen: Bool { json["onScreen"].bool ?? true }
     public var tabBarVisible: Bool { json["tabBarVisible"].bool ?? false }
+    /// AppKit's own tab bar, which the app keeps hidden (TB1).
+    public var systemTabBarVisible: Bool { json["systemTabBarVisible"].bool ?? false }
     /// The titles of the tabs, left to right.
     public var tabTitles: [String] { tabs.map(\.title) }
 }

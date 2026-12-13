@@ -409,7 +409,7 @@ struct TerminalFollowE2ETests {
             try await app.waitUntil("two tabs") { $0.focusedWindow?.tabs.count == 2 }
 
             // the red button: one question before the first tab goes; Cancel keeps both
-            try await app.click(x: 26, y: 26)
+            try await app.click(x: 16, y: 16)
             try await Self.waitForQuestion(app, "“npm run dev” is still running in app.")
             try await app.key("escape")
             try await Self.waitForNoQuestion(app)
@@ -448,7 +448,7 @@ struct TerminalFollowE2ETests {
             shell = try await T.terminal(app)["pid"].int ?? 0
             try await app.key("cmd+t")
             try await app.waitUntil("two tabs again") { $0.focusedWindow?.tabs.count == 2 }
-            try await app.click(x: 26, y: 26)
+            try await app.click(x: 16, y: 16)
             try await Self.waitForQuestion(app, "npm run dev")
             try await app.click(identifier: "terminal.close.confirm")
             try await app.waitUntil("the whole window is gone") { $0.windows.isEmpty }

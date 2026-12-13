@@ -1,17 +1,19 @@
 import AppKit
 import SuperExplorerCore
 
-/// One Super Explorer window: a unified title bar + toolbar over a split view (sidebar | content), with its own
+/// One Super Explorer window: the tab strip in the title bar, the toolbar under it, then a split view (sidebar | content), with its own
 /// `BrowserModel`. Every window is a full browser — panes, selection and view state are per window.
 ///
 /// **A tab is a window controller.** Super Explorer uses the system's native window tabs (`NSWindow` tabbing): ⌘T makes
 /// another controller and `addTabbedWindow`s it, so every tab has its own `BrowserModel` (history, selection, view, sort,
-/// preview state) and the system draws the tab bar. See `Features/Windows/WindowManager` for opening tabs and windows.
+/// preview state). The tabs are drawn by `TabStripView` (TB1), not by the system's bar. See `Features/Windows/WindowManager` for opening tabs and windows.
 final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Windows with this identifier can join each other's tab bar (and nothing else's).
     static let tabbingIdentifier = "app.superexplorer.browser"
 
     let context: WindowContext
+    /// The tabs in the title bar (TB1); every window of a tab group has its own, listing the whole group.
+    private(set) var tabStrip: TabStripView?
     private let toolbarController: ToolbarController
     private var chromeLoop: ObservationLoop?
     private var sessionLoop: ObservationLoop?
@@ -41,8 +43,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // opening documents") says so
         window.tabbingMode = .automatic
         window.tabbingIdentifier = BrowserWindowController.tabbingIdentifier
-        window.titleVisibility = .visible
-        window.toolbarStyle = .unified
+        // TB1: `.expanded` gives the title bar a row of its own above the toolbar; the tab strip takes it, in place of the title
+        window.titleVisibility = .hidden
+        window.toolbarStyle = .expanded
         // Windows come back from our own session file (Features/Windows): frame, full screen, tabs, folders, selection… So AppKit's
         // state restoration and frame autosave are off for every window — nothing is restored twice, and it works whatever
         // "Close windows when quitting an application" says (AppKit skips restoring then; Finder always reopens its windows)
@@ -65,6 +68,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         context.controller = self
         window.delegate = self
+        tabStrip = window.installTabStrip(for: self)
         window.center()
         window.setAccessibilityIdentifier("window")
         services.windows.add(self)
@@ -83,6 +87,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             window.representedURL = path
             updateTabToolTip()
             toolbarController.refresh()
+            TabStrips.setNeedsReload()
         }
     }
 
@@ -100,10 +105,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             window.observe(\.tabGroup?.windows) { [weak self] _, _ in
                 MainActor.assumeIsolated {
                     self?.updateTabToolTip()  // this window just joined (or left) a tab bar
+                    TabStrips.setNeedsReload()
                     SessionRecorder.shared.scheduleSave()
                 }
             },
-            window.observe(\.tabGroup?.selectedWindow) { _, _ in MainActor.assumeIsolated { SessionRecorder.shared.scheduleSave() } },
+            window.observe(\.tabGroup?.selectedWindow) { _, _ in
+                MainActor.assumeIsolated {
+                    TabStrips.setNeedsReload()
+                    SessionRecorder.shared.scheduleSave()
+                }
+            },
         ]
     }
 
@@ -180,5 +191,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // the app's last window: the file keeps it, with every tab it had (a relaunch brings it back); any other: gone from the session
         SessionRecorder.shared.windowIsClosing(self)
         AppServices.shared.windows.remove(self)
+        TabStrips.setNeedsReload()
     }
 }

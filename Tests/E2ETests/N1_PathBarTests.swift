@@ -7,14 +7,14 @@ import Testing
 struct N1_PathBarTests {
     static let tree: [String: Fixture.Node] = ["Alpha/Inner/deep.txt": "d", "Alpha/x.txt": "x", "Beta": .folder, "notes.md": "n"]
 
-    /// The crumb with this name (the path bar is the bottom strip of the window, right of the sidebar — whose disk card also says
-    /// "Macintosh HD"); a crumb says its name as its value. A hidden path
+    /// The crumb with this name (the sidebar, whose disk card also says "Macintosh HD", starts below the toolbar); a crumb says its name as its value. A hidden path
     /// bar slides out below the window's bottom edge: such a crumb is not on screen (`windowHeight` tells where the edge is).
     /// The crumbs are in the toolbar (the address bar), the strip at the top of the window.
-    static let toolbarHeight: Double = 52
+    /// The title bar: the tab strip's row and the toolbar's under it (TB1).
+    static let toolbarHeight: Double = 68
 
     static func isCrumb(_ e: UIElement, _ name: String) -> Bool {
-        e.role == "AXStaticText" && e.text == name && e.frame.minX > 215 && e.frame.maxY <= toolbarHeight
+        e.role == "AXStaticText" && e.text == name && e.frame.maxY <= toolbarHeight
     }
 
     /// Wait until the crumb is on screen and answer it.

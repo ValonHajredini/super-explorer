@@ -2,7 +2,8 @@ import E2EKit
 import Foundation
 import Testing
 
-/// N2 — Tabs and windows that come back. Every test launches the real `dist/Super Explorer.app` and drives it through the
+/// N2 — Tabs and windows that come back. (The tabs are drawn in the title bar by TB1; these are the tabs underneath.)
+/// Every test launches the real `dist/Super Explorer.app` and drives it through the
 /// in-process test driver. A tab is a native window tab (`NSWindow` tabbing): `state.windows[i]` is a visible window (a tab
 /// group), `.tabs` its tabs in tab-bar order, `.activeTab` the one showing.
 @Suite("N2 · Tabs and windows that come back")
@@ -67,7 +68,7 @@ struct N2_TabsAndWindowsTests {
             try await app.waitUntil("a second tab") { $0.windows.count == 1 && $0.windows[0].tabs.count == 2 }
             var window = try #require(try await app.state().focusedWindow)
             #expect(window.tabs.map(\.isActive) == [false, true], "the new tab shows")
-            #expect(window.tabBarVisible, "two tabs: the system tab bar shows")
+            #expect(window.tabBarVisible && !window.systemTabBarVisible, "the title bar's strip shows the tabs, AppKit's bar never (TB1)")
             let fresh = try #require(window.tabs[1].activePane)
             #expect(fresh.path == fx.path && !fresh.canGoBack, "a new tab starts on the current folder with no history")
             #expect(fresh.selection.isEmpty, "…and no selection")
@@ -185,7 +186,7 @@ struct N2_TabsAndWindowsTests {
             try await app.waitUntil("one tab left") { $0.focusedWindow?.tabs.count == 1 }
             var window = try #require(try await app.state().focusedWindow)
             #expect(window.tabs[0].activePane?.path == fx.path, "the tab that was closed was the one in Beta")
-            #expect(!window.tabBarVisible, "one tab: the tab bar goes away by itself")
+            #expect(window.tabBarVisible && !window.systemTabBarVisible, "one tab keeps its tab in the title bar (TB1)")
             #expect(await Self.menuLineExists(app, ["File", "Close Tab"]) == false, "…and so does the Close Tab line")
 
             // the only tab: ⌘W closes the window; the app keeps running with no window (like Finder)
@@ -245,7 +246,7 @@ struct N2_TabsAndWindowsTests {
         }
     }
 
-    @Test("the tab bar's + button opens a tab on the folder of the tab you are in")
+    @Test("the tab strip's + button opens a tab on the folder of the tab you are in")
     func plusButtonOfTheTabBar() async throws {
         let fx = try Fixture.make(Self.tree)
         let home = try Fixture.makeHome()
@@ -254,13 +255,10 @@ struct N2_TabsAndWindowsTests {
         try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path) { app in
             try await app.doubleClick(identifier: Self.entry(fx, "Beta"))
             try await app.waitUntil("in Beta") { $0.pane.path == fx.path("Beta") }
-            try await app.key("cmd+t")  // two tabs: now the tab bar (and its + button) is there
-            try await app.waitUntil("two tabs") { $0.focusedWindow?.tabs.count == 2 }
-            // the system's "+" sits at the right end of the tab bar, which ends where the preview pane (P1's inspector) begins
-            try await app.click(label: "add", role: "AXButton")
-            try await app.waitUntil("a third tab, from the + button") { $0.focusedWindow?.tabs.count == 3 }
+            try await app.click(identifier: "tab.new-button")
+            try await app.waitUntil("a second tab, from the + button") { $0.focusedWindow?.tabs.count == 2 }
             let after = try #require(try await app.state().focusedWindow)
-            #expect(after.activeTab?.index == 2 && after.activeTab?.activePane?.path == fx.path("Beta"))
+            #expect(after.activeTab?.index == 1 && after.activeTab?.activePane?.path == fx.path("Beta"))
         }
     }
 
@@ -332,7 +330,7 @@ struct N2_TabsAndWindowsTests {
 
     // MARK: the system's own tab commands
 
-    @Test("Window ▸ Move Tab to New Window and Merge All Windows are the system's, a lone window has no tab bar, and the session follows")
+    @Test("Window ▸ Move Tab to New Window and Merge All Windows are the system's, and the session follows")
     func systemTabMenus() async throws {
         let fx = try Fixture.make(Self.tree)
         let home = try Fixture.makeHome()
@@ -340,14 +338,14 @@ struct N2_TabsAndWindowsTests {
         defer { fx.delete(); home.delete(); try? FileManager.default.removeItem(at: userData) }
 
         try await SuperExplorerApp.withApp(startPath: fx.path, home: home.path, userData: userData.path) { app in
-            // a window with one tab shows no tab bar (Finder neither): no tab of its own in the accessibility tree
+            // a window with one tab shows that tab in the title bar (TB1): one tab of its own in the accessibility tree
             func tabBarTabs() async throws -> [String] {
                 try await app.elements().filter { $0.role == "AXRadioButton" && $0.label == fx.name }.map(\.label)
             }
-            #expect(try await tabBarTabs().isEmpty, "no tab bar on a lone window")
-            // the system's tab lines are there; with one tab there is nothing to move or show. (A test never performs Show / Hide
-            // Tab Bar: AppKit keeps that choice in the developer's REAL defaults — a second tab shows the bar anyway.)
-            for line in [["View", "Show Tab Bar"], ["View", "Show All Tabs"], ["Window", "Move Tab to New Window"], ["Window", "Merge All Windows"]] {
+            #expect(try await tabBarTabs().count == 1, "a lone window has its one tab")
+            // the system's tab lines are there; with one tab there is nothing to move. No "Show Tab Bar": the strip always shows
+            #expect(await Self.menuLineExists(app, ["View", "Show Tab Bar"]) == false)
+            for line in [["View", "Show All Tabs"], ["Window", "Move Tab to New Window"], ["Window", "Merge All Windows"]] {
                 #expect(await Self.menuLineExists(app, line), "\(line.joined(separator: " ▸ ")) is in the menu bar")
             }
             // …in the system's order (Finder, Safari, TextEdit): Show Previous Tab, Show Next Tab, Move Tab to New Window, Merge All Windows
@@ -365,7 +363,7 @@ struct N2_TabsAndWindowsTests {
                 Self.sessionWindows($0).count == 1 && Self.sessionTabs(Self.sessionWindows($0)[0]).count == 3
             }
 
-            // with tabs the lines are live, and the tab bar shows by itself
+            // with tabs the lines are live
             #expect(try await app.menu(["Window", "Move Tab to New Window"], perform: false).enabled)
             _ = try await app.waitForElement("the tab bar") { $0.role == "AXRadioButton" && $0.label == fx.name }
 

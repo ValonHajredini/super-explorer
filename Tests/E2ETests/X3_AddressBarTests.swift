@@ -15,7 +15,7 @@ struct X3_AddressBarTests {
             let els = try await app.elements()
             let bar = try #require(els.with(identifier: "pathbar"))
             let up = try #require(els.with(identifier: "toolbar.go.enclosing"))
-            #expect(bar.frame.maxY <= 52 && bar.frame.minX >= up.frame.maxX, "in the toolbar, after the arrows: \(bar.frame)")
+            #expect(bar.frame.maxY <= N1_PathBarTests.toolbarHeight && bar.frame.minX >= up.frame.maxX, "in the toolbar, after the arrows: \(bar.frame)")
             #expect(bar.frame.width > 500, "it takes the room there is: \(bar.frame)")
             try await app.screenshot("X3-address-bar")
 
@@ -28,7 +28,7 @@ struct X3_AddressBarTests {
                 #expect(stretched.width > 1100, "\(stretched)")
             }
             try await app.setFrame(CGRect(x: 40, y: 200, width: 2000, height: 700))
-            try await app.waitForElement("the bar at 2000") { $0.identifier == "pathbar" && $0.frame.width < 900 }
+            try await app.waitForElement("the bar at 2000") { $0.identifier == "pathbar" && $0.frame.width < 1250 }
 
             // editing is in place: a click on the folder you are in, or on the empty part of the bar — no sheet
             let current = try await N1_PathBarTests.crumb(app, "app")

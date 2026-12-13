@@ -261,3 +261,11 @@ the test driver) — but it ends in something a user can exercise.*
 - A taken name is replaced only after the panel's "Replace?"; the old item goes to the Trash, and the same ⌘Z brings
   it back. Saving an item onto itself, a folder into itself, or over the folder that holds the item is refused.
 - Lane: `Features/SaveAs`, Core `FileOperations+SaveAs.swift`. No Hap story.
+
+### TB1 · Tabs in the title bar
+- The tabs sit in the title bar beside the traffic lights, above the toolbar, as in a browser: folder icon and name,
+  the showing tab joined to the toolbar, "+" after the last one. A window with one tab shows it too.
+- Click a tab to switch, × (on hover) or the middle button closes it, drag it to reorder, pull it away for a window of
+  its own. Files dragged onto a tab go into its folder; resting on a tab shows it.
+- Lane: `Features/Tabs`. Hap reference: E1.5; layout: `docs/design/Main.dc.html` (title bar + tabs). The owner asked
+  for it with a picture, so this one place is drawn by the app, not by AppKit.

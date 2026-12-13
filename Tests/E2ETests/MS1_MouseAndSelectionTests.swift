@@ -72,7 +72,7 @@ struct MS1_MouseAndSelectionTests {
             if try await app.element(identifier: "preview.pane") == nil { try await app.command("preview.toggle") }
             let preview = try await app.waitForElement("the preview pane") { $0.identifier == "preview.pane" }
             let places = [
-                ("the sidebar", Self.centre(home.frame)), ("the toolbar", CGPoint(x: 330, y: 26)), ("the status bar", Self.centre(status.frame)),
+                ("the sidebar", Self.centre(home.frame)), ("the toolbar", CGPoint(x: 330, y: 50)), ("the status bar", Self.centre(status.frame)),
                 ("the path bar", Self.centre(pathbar.frame)), ("the preview pane", Self.centre(preview.frame)),
             ]
             for (name, point) in places {
