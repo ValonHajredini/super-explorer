@@ -1,7 +1,7 @@
 # Super Explorer — tasks
 
 Status as of Sunday 13 December 2026, after the restart. All 37 planned stories are done, on GitLab main and installed
-plus 15 extra items (D2, FLK, CR1, DS2, FIX, MS1, X1, X2, X3, X4, X5, X6, X7, X8, X8b).
+plus 16 extra items (D2, FLK, CR1, DS2, FIX, MS1, X1, X2, X3, X4, X5, X6, X7, X8, X8b, X9).
 X7 (13 December): Settings ▸ General ▸ "Use Super Explorer for “Show in Finder”" (global NSFileViewer). 1430 unit tests,
 e2e K2 (2), R1 (27), X7 (4) pass after review; the full e2e was not rerun. macOS 27 locks the default app for folders, so a
 Desktop double-click needs X8.
@@ -15,6 +15,11 @@ X8b (13 December): the live check found X8 took nothing on the real Mac — macO
 "unknown Finder start → take nothing" rule fired every tick. Fallback to the kernel's process start time. Live, signed dev build:
 Finder window 0.20 s, Super Explorer in front 0.46 s, Finder window closed 0.79 s, existing windows untouched. 1486 unit tests;
 e2e X8 (12), K2 (2). Install with SIGN_ID="Developer ID Application: …" (an ad-hoc build loses the Automation permission).
+X9 (13 December): Finder's window shows ~0.17–0.18 s instead of ~0.45 s (60 Hz watch while Finder is in front, one-window
+query, close first; the rest is Finder's own fade). A taken folder opens in a NEW window; a window already showing it comes
+forward. Review fixed: a Finder error read as "no folder", an unopenable folder lost after close-first (now back to Finder).
+1491 unit tests; e2e X8 (14), K2, R1, X7 (47 in all). Live on installed build 297: new window at 0.47 s, same folder brings it
+forward.
 X3 (13 December): the bar fills the toolbar (121 related e2e tests rerun after that change). 1421 unit tests pass; full e2e run in two halves (646 tests), 6 failures: 3 from X3, fixed and their
 suites rerun; 3 intermittent (two drops, one speed budget), passing alone.
 X2 (13 December): 1421 unit tests and the 46 related e2e tests pass; the full e2e was not rerun for it.
@@ -34,7 +39,7 @@ Open:
 - A batch rename is not waited for on Quit. A name over 251 bytes cannot be compressed.
 - Not tried by hand: typing in the terminal on a German keyboard, vim / top in it, logout with a busy terminal.
 
-## Done: on GitLab main (52)
+## Done: on GitLab main (53)
 
 - [x] S0.1 — app window, file list
 - [x] SB1 — sidebar
@@ -88,6 +93,7 @@ Open:
 - [x] X7 — "Show in Finder" in other apps opens in Super Explorer (Settings checkbox)
 - [x] X8 — double-click a folder on the Desktop and it opens in Super Explorer (Settings checkbox, open at login)
 - [x] X8b — the takeover works with the real Finder (macOS reports no launch date for it)
+- [x] X9 — Finder's window flashes ~0.17 s only; a Desktop double-click opens a new window (or brings the one showing it forward)
 
 ## Not done (1)
 
