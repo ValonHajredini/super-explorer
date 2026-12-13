@@ -3,8 +3,11 @@
 // Finder keeps this in a small binary file (a "buddy allocator" holding a B-tree) which this script writes by hand.
 //
 //   swiftc -O scripts/dmg-layout.swift -o <tool>
-//   <tool> write <out .DS_Store> <app name> <applications link name>
+//   <tool> write <out .DS_Store> <app name> <applications link name> [<background picture>]
 //   <tool> check <.DS_Store>            re-reads a file and prints what it holds (exit 1 when it is not what `write` makes)
+//
+// The background picture (X11) is a file ON THE MOUNTED DISK IMAGE (`<volume>/.background/background.tiff`): Finder finds it through
+// a bookmark (`pBBk`, made here with `URL.bookmarkData`, so it names that volume and that file) and `icvp`'s `backgroundType` 2.
 //
 // The format (documented by Wim Lewis for Mac::Finder::DSStore, and by the Mozilla wiki "DS_Store File Format"):
 //   header   00 00 00 01 'Bud1', root block offset, root block size, root block offset again, 16 unknown bytes (offsets count from byte 4)
@@ -69,13 +72,15 @@ func plist(_ dict: [String: Any]) -> Data {
 /// Where things go (points, in the window's own coordinates; the window has no toolbar, sidebar or status bar).
 enum Layout {
     static let windowOrigin = (x: 200, y: 140)
-    static let windowSize = (w: 540, h: 360)
+    /// The frame, title bar included (32 pt): the content is 352 pt high, the picture 360 (X11) — the caption at 292 stays clear of a path
+    /// bar, which Finder shows on every window when the user has turned it on, whatever this file says.
+    static let windowSize = (w: 540, h: 384)
     static let iconSize = 128
     static let appCentre = (x: 150, y: 170)
     static let applicationsCentre = (x: 390, y: 170)
 }
 
-func records(app: String, applications: String) -> [Record] {
+func records(app: String, applications: String, background: Data? = nil) -> [Record] {
     func iloc(_ x: Int, _ y: Int) -> Data {
         var o = Out()
         o.u32(UInt32(x)); o.u32(UInt32(y)); o.u32(0xFFFF_FFFF); o.u32(0xFFFF_0000)
@@ -88,14 +93,20 @@ func records(app: String, applications: String) -> [Record] {
     ])
     let icons = plist([
         "viewOptionsVersion": 1, "arrangeBy": "none", "iconSize": Double(Layout.iconSize), "textSize": 13.0, "labelOnBottom": true,
-        "showIconPreview": true, "showItemInfo": false, "gridSpacing": 100.0, "gridOffsetX": 0.0, "gridOffsetY": 0.0, "backgroundType": 0,
+        "showIconPreview": true, "showItemInfo": false, "gridSpacing": 100.0, "gridOffsetX": 0.0, "gridOffsetY": 0.0,
+        // Finder's own icvp always has the colour, and without it Finder threw the whole record away (icon size 48 instead of 128,
+        // no picture: read back with AppleScript from a real Finder window on the disk)
+        "backgroundColorRed": 1.0, "backgroundColorGreen": 1.0, "backgroundColorBlue": 1.0,
+        "backgroundType": background == nil ? 0 : 2,   // 2 = a picture (the `pBBk` bookmark below)
         "scrollPositionX": 0.0, "scrollPositionY": 0.0,
     ])
-    return [
+    var list: [Record] = [
         .blob(".", "bwsp", window), .blob(".", "icvp", icons), .long(".", "vSrn", 1), .type(".", "vstl", "icnv"),
         .blob(app, "Iloc", iloc(Layout.appCentre.x, Layout.appCentre.y)),
         .blob(applications, "Iloc", iloc(Layout.applicationsCentre.x, Layout.applicationsCentre.y)),
     ]
+    if let background { list.append(.blob(".", "pBBk", background)) }
+    return list
 }
 
 /// Finder sorts a folder's records by name without regard to case, then by property id.
@@ -259,6 +270,13 @@ func check(_ data: Data) -> [String]? {
             let payload = n.take(size)
             if id == "bwsp", let p = try? PropertyListSerialization.propertyList(from: payload, format: nil) as? [String: Any] {
                 lines.append("\(display) \(id) \(type) WindowBounds=\(p["WindowBounds"] ?? "?")")
+            } else if id == "icvp", let p = try? PropertyListSerialization.propertyList(from: payload, format: nil) as? [String: Any] {
+                lines.append("\(display) \(id) \(type) backgroundType=\(p["backgroundType"] ?? "?") iconSize=\(p["iconSize"] ?? "?")")
+            } else if id == "pBBk" {
+                // a bookmark: what it points at, as the system resolves it (without mounting anything)
+                var stale = false
+                let target = (try? URL(resolvingBookmarkData: Data(payload), options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &stale))?.path
+                lines.append("\(display) \(id) \(type) background=\(target ?? "unresolved") (\(size) bytes)")
             } else if id == "Iloc" {
                 var l = In(Data(payload))  // a slice keeps its old indices; Data(…) starts again at 0
                 lines.append("\(display) \(id) \(type) at (\(l.u32()), \(l.u32()))")
@@ -278,8 +296,15 @@ func check(_ data: Data) -> [String]? {
 
 let args = CommandLine.arguments
 switch args.dropFirst().first {
-case "write" where args.count == 5:
-    let data = buildStore(records(app: args[3], applications: args[4]))
+case "write" where args.count == 5 || args.count == 6:
+    var background: Data?
+    if args.count == 6 {
+        // the picture must already be on the mounted volume: the bookmark names that volume and that file
+        do { background = try URL(fileURLWithPath: args[5]).bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) } catch {
+            FileHandle.standardError.write(Data("cannot make a bookmark to \(args[5]): \(error)\n".utf8)); exit(1)
+        }
+    }
+    let data = buildStore(records(app: args[3], applications: args[4], background: background))
     do { try data.write(to: URL(fileURLWithPath: args[2])) } catch { FileHandle.standardError.write(Data("cannot write \(args[2]): \(error)\n".utf8)); exit(1) }
     guard let lines = check(data), !lines.contains(where: { $0.hasPrefix("PROBLEM") }) else {
         FileHandle.standardError.write(Data("the file just written does not read back\n".utf8)); exit(1)
@@ -291,5 +316,5 @@ case "check" where args.count == 3:
     lines.forEach { print($0) }
     exit(lines.contains(where: { $0.hasPrefix("PROBLEM") }) ? 1 : 0)
 default:
-    FileHandle.standardError.write(Data("usage: dmg-layout write <out> <app name> <applications name> | check <.DS_Store>\n".utf8)); exit(2)
+    FileHandle.standardError.write(Data("usage: dmg-layout write <out> <app name> <applications name> [<background>] | check <.DS_Store>\n".utf8)); exit(2)
 }

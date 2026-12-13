@@ -1842,6 +1842,17 @@ a caller says another), a view takes its own `PaneContext`.
   that cover the whole address space — checked against the `ds_store` library dmgbuild uses), and `dmg-layout check` re-reads the records AND
   verifies those allocator invariants (the verify script runs it). Nothing but a real Finder can confirm it draws, so it is a
   **hand check** (a file Finder rejects just opens the disk with its default window; `DMG_LAYOUT=0` skips it). `SIGN_ID` also signs the .dmg.
+  **Background picture (X11).** `Resources/dmg/background.tiff` (540 × 360 pt, 1x + 2x in one TIFF: `tiffutil -cathidpicheck`) is the window's
+  background: Codex drew the art (`Resources/dmg/background-art.png`, prompt `background-prompt.txt`: no words in it, image models garble them)
+  and `scripts/dmg-background.swift` puts the caption "Drag Super Explorer to Applications to install it" on it in the system font. `make-dmg.sh`
+  copies it to `.background/` on the disk and writes the `.DS_Store` only AFTER the read-write image is mounted: `dmg-layout write … <picture>`
+  makes a `pBBk` bookmark (`URL.bookmarkData`) to the picture on THAT volume and sets `icvp`'s `backgroundType` 2 — the bookmark finds the
+  picture wherever the disk is mounted later (`verify-dmg.sh` resolves it at its own mount point). Finder threw away an `icvp` without
+  `backgroundColorRed/Green/Blue` (its own records always have them): before X11 the icon size 128 never applied (Finder said 48). The window is
+  540 × 384 (frame, title bar 32 pt included): the caption stays clear of a path bar, which Finder shows on every window when the user turned it
+  on. Hand check, done for X11 in a real Finder: mount the image, `open disk "<name>"` with Finder in the BACKGROUND (an installed Super Explorer
+  with the X8 takeover on takes Finder windows while Finder is in front), read `icon size of icon view options of container window` (128) and
+  `screencapture -l <window id>`; Finder's AppleScript `background picture` errors for a bookmarked picture even when it draws it.
 - **`scripts/verify-dmg.sh [dmg]`** attaches the image read-only at `/private/tmp/se-verify-dmg.XXXXXX` (`SE_VERIFY_PREFIX` renames it),
   checks `hdiutil verify`, the contents (app, `Applications` link, layout), `codesign --verify --deep --strict`, the Info.plist (version = `VERSION`,
   numeric build, category, minimum macOS 26.0, copyright, the folder document type, `SEDistributionBuild`), arm64 and `LC_BUILD_VERSION` sdk ≥ 26,
@@ -2001,6 +2012,16 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   e2e `Tests/E2ETests/X10_WindowInFindersPlaceTests.swift` (frame, a small window growing, no frame = cascaded, Finder closed only after ours is open) + `X8 …unopenableFolderStaysInFinder`; rules
   `Tests/CoreTests/X10_WindowInPlaceTests.swift`; picture `docs/screenshots/X10-window-in-finders-place.png`. **Hand check that needs no prompt:** launch the test copy's executable straight from the shell
   (`nohup "<copy>/Contents/MacOS/SuperExplorer" &`, not `open`): it is then the terminal's responsibility and borrows the terminal's Automation permission for Finder — no question for a new bundle id.
+- **The taken window keeps the focus (X10b, `Features/Windows/TakeoverFocus.swift`).** The activation is asked for at once and usually goes through
+  BEFORE our window exists (installed build: in front 30 ms after Finder's window showed, our window 270 ms later). macOS then switches a display to
+  the Space of the window that was key ("switch to a Space with open windows for the application"), and when that slide ends AppKit makes that
+  OLD window key again — measured 180 ms after the taken window had become key, with the taken window on the other display left inactive. For 2 s
+  after a takeover (`TakeoverFocus.keep`, from `WindowManager.takePlace` and for a window that already showed the folder) the taken window gets the
+  focus back whenever it resigns key while the event at hand is no click and no key press, or when the app becomes active / the Space changes
+  while it is not key. A window the user clicks (mouse-down, or the mouse-up of a menu pick) or picks with the keyboard — event no older than 0.5 s,
+  `NSApp.currentEvent` is stale when a Space switch posts the notification — is never taken back; a closed or minimised one is left alone, and so is a
+  focus that went to a sheet, an alert or modal loop, Settings or a Quick Look panel (only a key window that is another browser window is taken back
+  from). `keep` returns at once under e2e (review): a hand check (two displays, the old window on another Space of the other display).
   Review (X9): a minimised window that already shows the folder is deminiaturised. **A folder that cannot be opened here leaves Finder's window as it is** (X10; X9 closed first and handed the folder back to
   Finder with `opener.open`): when `OpenFromOutside.receive(…, onNothingToOpen:)` finds nothing to open (gone, unreadable for us) Finder's window is never closed (`leftInFinder` in the test state; e2e
   `unopenableFolderStaysInFinder`). The one-window script returns `ok<TAB>l,t,r,b<TAB>path` (X10: the window's `bounds`, see below; the older `ok<TAB>path` still parses)
