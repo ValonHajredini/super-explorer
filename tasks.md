@@ -1,7 +1,8 @@
 # Super Explorer — tasks
 
-Status as of Sunday 13 December 2026, 01:02. P6 is on GitLab main. Build and unit tests pass (1066). Four e2e
-tests that wait on a file change failed after the merge and are being rerun. The full e2e run is still owed.
+Status as of Sunday 13 December 2026, 01:05. P6 is on GitLab main. Build and unit tests pass (1066). Two e2e tests that wait on a file
+change still fail when run alone (folder card count, Quick Look redraw); they are being compared with the build
+from before today's merges. The full e2e run is still owed.
 
 ## Done: on GitLab main (33)
 
