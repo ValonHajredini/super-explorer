@@ -109,11 +109,15 @@ public enum UndoEngine {
             if let index = events.firstIndex(where: { $0.op == op }) { events[index].items.append(item) } else { events.append((op, [item])) }
         }
 
-        for var item in record.items {
+        // Save As is two steps that depend on each other: undo takes the copy away first (that frees the name) and then puts the
+        // replaced item back; redo the other way round
+        let steps = record.op == .saveAs && direction == .undo ? Array(record.items.reversed()) : record.items
+        for var item in steps {
             let label = item.to ?? item.from ?? item.trashedURL
             do {
                 var warning: UndoFailure?
-                switch record.op {
+                // the item a Save As replaced is undone and redone exactly like a trashed one
+                switch item.replaced ? .trash : record.op {
                 case .move, .rename:
                     let (source, destination) = direction == .undo ? (item.to, item.from) : (item.from, item.to)
                     guard let source, let destination else { throw UndoFailure(.notRecorded) }
@@ -130,7 +134,7 @@ public enum UndoEngine {
                         try toTrash(&item, at: original, env: env)
                         happened(.trash, JournalItem(from: original, to: item.trashedURL))
                     }
-                case .copy, .duplicate, .newFolder, .newFile, .extract, .compress:
+                case .copy, .duplicate, .newFolder, .newFile, .extract, .compress, .saveAs:
                     guard let created = item.to else { throw UndoFailure(.notRecorded) }
                     if direction == .undo {
                         try toTrash(&item, at: created, env: env)
@@ -153,9 +157,11 @@ public enum UndoEngine {
                     outcome.trashClosed = true
                     break  // every other item would hit the same wall
                 }
+                if record.op == .saveAs { break }  // the second step would find the name still taken
             }
         }
 
+        if record.op == .saveAs, direction == .undo { done.reverse() }  // back to the record's order: replaced, then copy
         if !done.isEmpty {
             outcome.record.items = done
             outcome.record.undone = direction == .undo
