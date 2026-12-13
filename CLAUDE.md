@@ -1959,11 +1959,22 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   nothing (retry in 1 s). (First attempt: an Apple-event baseline list at the start. It RACED: with `open <folder>` from a shell Finder activates, and its window
   shows ~0.2 s later; the list came back 0.5 s after the activation and already held the new window.) The numbers measured: activation notification → window on
   screen 0.19–0.24 s, number = the highest at activation + 1 (once + 2).
+  **Three more rules, all failing safe (review):** (1) the highest number of the *visible* world can be LOWER than a minimised / other-Space Finder window (the newest window of all, hidden
+  since), so a listed window is taken only if the window server shows a window with that very number on screen right now (`decide(_:onScreen:)`; if Finder's `id` and the
+  window number ever disagreed, nothing would match and nothing would be taken); (2) the first list of every watch is the baseline (`applyBaseline`): what it lists above the
+  watermark and that has not been on screen since the watch began was hidden, so it is known and never taken, whenever it shows later; nothing is decided before the baseline is in
+  (`requestList` waits for `ensureBaseline`; a failed baseline is asked for again); (3) a Finder launched less than `TakeoverWatchRules.finderSettle` (10 s) ago takes nothing — it restores its old
+  windows with new numbers (`killall Finder`, a crash, login). Checked live and read-only against the real Finder: its `id`s and the window server's layer-0 Finder numbers are the same
+  numbers (3 of 3 windows, one of them off screen). Window numbers are 32-bit and only grow until the window server restarts (which ends this app too: no wrap to handle); one list covers
+  every display and Space.
 - **What stays in Finder** (Core `TakeoverVerdict.leave`): no folder path; the Trash (`.Trash` / `.Trashes`); **⌥ held** — `OptionHistory` notes `NSEvent.modifierFlags`
   at every tick (readable by any app, no permission) and counts ⌥ as held when it was down within the last 1.2 s, because the window shows 0.25 s or more after the
   click; windows Super Explorer itself asked for — `OpenService.reveal` / `open(folder)` call `FinderTakeover.expectFinderWindows` (the folder above a revealed item, the folder
   itself for an open), kept `ExpectedFinderPaths.timeout` (10 s) and used up by the window that matches. Two windows on one folder within 1.5 s open one tab
-  (`shouldOpen`). A window opened by `Show in Finder` while X7's setting is on never reaches Finder at all.
+  (`shouldOpen`). **Show in Finder from the app's own menu** (`OpenService.reveal`, the preview pane's More… ▸ Show in Finder) must reach FINDER whoever the Mac's file viewer is: with X7's
+  setting on, `NSWorkspace.activateFileViewerSelecting` would come straight back here. `FinderReveal.route(for:)` reads `NSFileViewer` afresh: Finder holds it → the system call; anybody else (us, ForkLift) → an Apple
+  event to Finder (`reveal` + `activate`, paths as handler parameters, own serial queue), and when Finder refuses it the folder above the item opens with Finder as the app (`open(_:withApplicationAt:)`, no
+  selection). Every such window is on the 10 s expectation list. Recorded under e2e as `features.preview.revealRoutes` (`system` / `finder`). The put-back fallback (`FinderMover`) opens no window.
 - **Focus — the heart of it.** The folder opens through the same door as a Dock drop (`OpenFromOutside.shared.receive` → new tab of the front window), but an app in
   the background is not brought forward by that: macOS's cooperative activation refuses it. Measured on macOS 27.2 with Finder truly in front (`frontwatch`: `NSWorkspace.frontmostApplication`
   every 25 ms in a process that pumps its run loop — without that the value is stale and every result looks like "nothing changed"):
@@ -1977,7 +1988,7 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   under e2e it is a `FakeFinderBridge` (the real Finder is never touched, `NSApp.activate` is never called) and the login item is a `FakeLoginItem` (never registered). The command
   `finder-takeover.e2e` reads `<SE_USER_DATA>/e2e-finder.json` — an array of `{"op":"open","id":101,"path":"/folder"}` (a Finder window appears; no path = Recents), `existing` (same, a window
   that is already there), `front` (Finder comes to / leaves the front, `value`), `option`, `access` (`allowed|denied|undetermined|notRunning`), `recheck`, `clear`, `delay` (`ms`), `login`
-  (what the system says: `on|off|needsApproval|unavailable`), `login-next` (what the next switch-on gives), `login-fails`. Test state `features.finderTakeover` = `{enabled, watching, access, taken, left: [{id,
+  (what the system says: `on|off|needsApproval|unavailable`), `login-next` (what the next switch-on gives), `login-fails`, `hidden` (Finder lists it, the window server does not: minimised) / `show`, `relaunch` (`ago` seconds). Test state `features.finderTakeover` = `{enabled, watching, access, taken, left: [{id,
   reason}], ticks, watches, activations, expected, automationOpened, loginItem, loginFailure, loginSettingsOpened, fake: {windows, closed, listCalls, accessAsks}}`.
   `SE_FINDER_TAKEOVER_TRACE=1` writes what the watch sees and decides (with timings of each Apple event) to stderr: the tool for a hand check of the real Finder.
 - **Hand checks** (a test cannot): the real Desktop double-click, the system's Automation question, ⌥ on a real keyboard, Super Explorer really in front. Run a test copy with another bundle id
@@ -2704,6 +2715,7 @@ A loaded page that is one flat colour says why under the card (`preview-html.bla
     says "the app came forward" with the command `access.e2e-app-activated`. **Never deliver a reveal/open by bundle identifier in a test** (the installed app
     and every dev build share it; Launch Services would hand it to the developer's running copy): use R1's `open-from-outside.e2e-deliver`.
     Tests: `Tests/E2ETests/X7_ShowInFinderTests.swift`.
+    The app's OWN "Show in Finder" (preview More… ▸ Show in Finder) never takes this route: it goes to Finder directly (`FinderReveal`, see X8), or it would return here.
   - **Findings (measured on macOS 27.2.1 with a copy of the app under a unique bundle identifier and a helper that calls `NSWorkspace` — the helper's
     `-NSFileViewer <id>` argument-domain override, and for the live check the real key set for a second and deleted again):**
     (1) *Running apps pick the change up at once.* A helper process started BEFORE `defaults write -g NSFileViewer <id>` sent its reveal to the new app, and

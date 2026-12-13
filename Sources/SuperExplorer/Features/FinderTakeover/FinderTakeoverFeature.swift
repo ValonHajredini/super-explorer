@@ -9,7 +9,8 @@ import SuperExplorerCore
 /// `<SE_USER_DATA>/e2e-finder.json`, an array of steps: `{"op":"open","id":101,"path":"/folder"}` (a Finder window appears; no path =
 /// Recents), `{"op":"front","value":true}` (Finder comes to / leaves the front), `{"op":"option","value":true}` (⌥ down / up),
 /// `{"op":"access","value":"allowed|denied|undetermined|notRunning"}`, `{"op":"existing","id":7,"path":"/folder"}` (a window that is
-/// already there), `{"op":"clear"}`, `{"op":"delay","ms":300}` (Finder's speed), `{"op":"login","value":"on|off|needsApproval|unavailable"}`
+/// already there), `{"op":"hidden","id":900,"path":"/folder"}` (Finder lists it, the window server does not: minimised — `show` brings it into
+/// view), `{"op":"relaunch","ago":0}` (Finder was launched this many seconds ago), `{"op":"clear"}`, `{"op":"delay","ms":300}` (Finder's speed), `{"op":"login","value":"on|off|needsApproval|unavailable"}`
 /// (what the system says the login item is — changed in System Settings), `{"op":"login-fails"}`.
 final class FinderTakeoverFeature: Feature {
     static let openAutomationSettings = "finder-takeover.open-automation-settings"
@@ -39,7 +40,7 @@ final class FinderTakeoverFeature: Feature {
 
         app.commands.add(
             Command(
-                id: openAutomationSettings, order: 905, title: "Open Automation Settings",
+                id: openAutomationSettings, order: 905, title: String(localized: "Open Automation Settings"),
                 runWithoutWindow: { openAutomation() }, run: { _ in openAutomation() }))
 
         app.testState.add(TestStateContribution(id: "finderTakeover") { snapshot() })
@@ -68,6 +69,7 @@ final class FinderTakeoverFeature: Feature {
         if let fake = takeover.bridge as? FakeFinderBridge {
             state["fake"] = [
                 "windows": fake.windows.map { ["id": $0.id, "path": $0.path ?? ""] as [String: Any] }, "closed": fake.closed,
+                "hidden": fake.hidden.sorted(),
                 "listCalls": fake.listCalls, "accessAsks": fake.accessAsks,
             ] as [String: Any]
         }
@@ -86,6 +88,9 @@ final class FinderTakeoverFeature: Feature {
                 switch step["op"] as? String {
                 case "open", "existing":
                     fake.add(id: step["id"] as? Int ?? 0, path: step["path"] as? String)
+                case "hidden": fake.add(id: step["id"] as? Int ?? 0, path: step["path"] as? String, hidden: true)
+                case "relaunch": fake.finderLaunchDate = Date().addingTimeInterval(-(step["ago"] as? Double ?? 0))
+                case "show": fake.show(id: step["id"] as? Int ?? 0)
                 case "front":
                     fake.isFinderFrontmost = step["value"] as? Bool ?? false
                     if fake.isFinderFrontmost { FinderTakeover.shared.finderBecameFront() }

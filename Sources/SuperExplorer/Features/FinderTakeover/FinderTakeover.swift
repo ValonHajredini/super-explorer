@@ -21,6 +21,8 @@ final class FinderTakeover {
     private(set) var isWatching = false
 
     private var timer: Timer?
+    /// The first list of a watch (the planner's baseline) while it is on its way; every later list waits for it.
+    private var baselineTask: Task<Bool, Never>?
     private var activationObserver: NSObjectProtocol?
     private var lastFront = Date.distantPast
     private var listingInFlight = false
@@ -68,6 +70,10 @@ final class FinderTakeover {
             activationObserver = nil
             stopWatching()
             planner = TakeoverPlanner()
+            // a list that was in flight is ignored when it lands (`generation`), so it never clears this itself
+            listingInFlight = false
+            asking = []
+            retryAt = .distantPast
         }
     }
 
@@ -99,9 +105,11 @@ final class FinderTakeover {
         isWatching = true
         watches += 1
         planner.begin(watermark: bridge.highestWindowNumber())
+        baselineTask = nil
         Self.trace("watch begins, watermark \(planner.watermark ?? -1)")
-        // the first Apple event of a session is slow (the connection, the script): get it over with before a window shows up
-        Task { _ = await bridge.listWindows() }
+        // the first list of the watch: it is the planner's baseline (windows hidden right now are never taken later), and it gets the
+        // first Apple event of a session — slow, the connection and the script — over with before a window shows up
+        Task { _ = await ensureBaseline() }
         let timer = Timer(timeInterval: TakeoverWatchRules.tick, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -110,8 +118,28 @@ final class FinderTakeover {
         self.timer = timer
     }
 
+    /// Has the baseline list of this watch been taken? Asks for it if not (once at a time; a failed list is asked for again next time).
+    private func ensureBaseline() async -> Bool {
+        if planner.baselineApplied { return true }
+        if baselineTask == nil {
+            let generation = generation
+            let watch = watches
+            baselineTask = Task {
+                let windows = await bridge.listWindows()
+                guard generation == self.generation, watch == self.watches else { return false }
+                baselineTask = nil
+                guard let windows else { return false }
+                planner.applyBaseline(windows, onScreen: bridge.onScreenWindowNumbers())
+                Self.trace("baseline: Finder lists \(windows.map { "\($0.id)" }.joined(separator: ",")); known \(planner.decided.sorted())")
+                return true
+            }
+        }
+        return await baselineTask?.value ?? planner.baselineApplied
+    }
+
     private func stopWatching() {
         if isWatching { Self.trace("watch ends") }
+        baselineTask = nil
         timer?.invalidate()
         timer = nil
         isWatching = false
@@ -130,8 +158,15 @@ final class FinderTakeover {
             stopWatching()
             return
         }
+        let onScreen = bridge.onScreenWindowNumbers()
+        planner.observe(onScreen: onScreen)
+        // a Finder that has only just started puts its old windows back, with new numbers: none of them is new
+        if let launched = bridge.finderLaunchDate, now.timeIntervalSince(launched) < TakeoverWatchRules.finderSettle {
+            planner.markChecked(onScreen)
+            return
+        }
         // while a list is on its way, numbers it was asked about are covered
-        let numbers = bridge.onScreenWindowNumbers().subtracting(listingInFlight ? asking : [])
+        let numbers = onScreen.subtracting(listingInFlight ? asking : [])
         guard planner.hasNewWindow(among: numbers) else { return }
         Self.trace("a new window number is on screen")
         requestList()
@@ -149,11 +184,13 @@ final class FinderTakeover {
         let asked = bridge.onScreenWindowNumbers()
         asking = asked
         Task {
-            let windows = await bridge.listWindows()
+            // nothing is decided before the baseline list is in (it names the windows that were hidden when the watch began)
+            let ready = await ensureBaseline()
+            let windows = ready ? await bridge.listWindows() : nil
             guard generation == self.generation else { return }
             listingInFlight = false
             if let windows {
-                handle(windows)
+                handle(windows, onScreen: asked.union(bridge.onScreenWindowNumbers()))
                 planner.markChecked(asked)
             } else {
                 retryAt = Date().addingTimeInterval(1)   // Finder did not answer: take nothing, ask again in a second
@@ -162,10 +199,10 @@ final class FinderTakeover {
         }
     }
 
-    private func handle(_ windows: [FinderWindowInfo]) {
+    private func handle(_ windows: [FinderWindowInfo], onScreen: Set<Int>) {
         let now = Date()
-        Self.trace("Finder lists \(windows.map { "\($0.id)" }.joined(separator: ","))")
-        for decision in planner.decide(windows, now: now) {
+        Self.trace("Finder lists \(windows.map { "\($0.id)" }.joined(separator: ",")), on screen \(onScreen.sorted())")
+        for decision in planner.decide(windows, onScreen: onScreen, now: now) {
             Self.trace("window \(decision.id): \(decision.verdict)")
             switch decision.verdict {
             case .take(let path):

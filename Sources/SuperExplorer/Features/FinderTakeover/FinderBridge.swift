@@ -29,6 +29,9 @@ protocol FinderBridge: AnyObject {
     /// window that exists has a number up to it, every window made later a higher one.
     func highestWindowNumber() -> Int
     var isFinderFrontmost: Bool { get }
+    /// When the running Finder was launched (`nil` = not running). A Finder that has just started (a crash, `killall Finder`, login)
+    /// restores ITS OLD windows with brand-new numbers: those are not new windows.
+    var finderLaunchDate: Date? { get }
     /// Is ⌥ down right now?
     var isOptionDown: Bool { get }
 }
@@ -123,8 +126,18 @@ final class SystemFinderBridge: FinderBridge {
         }
     }
 
+    /// The running Finder (kept while it runs: a lookup by bundle identifier ten times a second is wasted work).
+    private var cachedFinder: NSRunningApplication?
+    private var finder: NSRunningApplication? {
+        if let cachedFinder, !cachedFinder.isTerminated { return cachedFinder }
+        cachedFinder = NSRunningApplication.runningApplications(withBundleIdentifier: Self.finderBundleID).first
+        return cachedFinder
+    }
+
+    var finderLaunchDate: Date? { finder?.launchDate }
+
     func onScreenWindowNumbers() -> Set<Int> {
-        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: Self.finderBundleID).first else { return [] }
+        guard let finder else { return [] }
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         let list = (CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]) ?? []
         return Set(
@@ -150,11 +163,15 @@ final class SystemFinderBridge: FinderBridge {
 final class FakeFinderBridge: FinderBridge {
     var accessAnswer: FinderAccess = .allowed
     private(set) var windows: [FinderWindowInfo] = []
+    /// Windows Finder lists that the window server does not show (minimised, on another Space).
+    private(set) var hidden: Set<Int> = []
     private(set) var closed: [Int] = []
     private(set) var listCalls = 0
     private(set) var accessAsks = 0
     var isFinderFrontmost = false
     var isOptionDown = false
+    /// A test makes Finder (re)start by setting this.
+    var finderLaunchDate: Date? = Date(timeIntervalSince1970: 1_000_000)
     /// A Finder that is slow (every Apple event takes this long), as the real one is.
     var delay: Duration = .milliseconds(60)
 
@@ -177,9 +194,18 @@ final class FakeFinderBridge: FinderBridge {
         return true
     }
 
-    func onScreenWindowNumbers() -> Set<Int> { Set(windows.map(\.id)) }
-    func highestWindowNumber() -> Int { windows.map(\.id).max() ?? 0 }
+    func onScreenWindowNumbers() -> Set<Int> { Set(windows.map(\.id)).subtracting(hidden) }
+    /// What the window server's list shows: a hidden window is not part of it (that is how a hidden one can be newer than the highest number).
+    func highestWindowNumber() -> Int { windows.map(\.id).filter { !hidden.contains($0) }.max() ?? 0 }
 
-    func add(id: Int, path: String?) { windows.append(FinderWindowInfo(id: id, path: path)) }
-    func removeAll() { windows.removeAll() }
+    func add(id: Int, path: String?, hidden isHidden: Bool = false) {
+        windows.append(FinderWindowInfo(id: id, path: path))
+        if isHidden { hidden.insert(id) }
+    }
+    /// A hidden window comes into view (un-minimised, its Space came forward).
+    func show(id: Int) { hidden.remove(id) }
+    func removeAll() {
+        windows.removeAll()
+        hidden = []
+    }
 }

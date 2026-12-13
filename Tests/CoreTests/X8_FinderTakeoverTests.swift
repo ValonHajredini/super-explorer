@@ -3,6 +3,13 @@ import Testing
 
 @testable import SuperExplorerCore
 
+extension TakeoverPlanner {
+    /// Every listed window is on screen (the usual case in these tests).
+    fileprivate mutating func decide(_ windows: [FinderWindowInfo], now: Date) -> [(id: Int, verdict: TakeoverVerdict)] {
+        decide(windows, onScreen: Set(windows.map(\.id)), now: now)
+    }
+}
+
 /// X8 — which Finder window is taken over (the pure rules; the feature only asks Finder and acts).
 @Suite("X8 · Finder takeover rules")
 struct FinderTakeoverRulesTests {
@@ -13,6 +20,7 @@ struct FinderTakeoverRulesTests {
     private func planner(watermark: Int = 100) -> TakeoverPlanner {
         var p = TakeoverPlanner()
         p.begin(watermark: watermark)
+        p.applyBaseline([], onScreen: [])
         return p
     }
 
@@ -46,10 +54,70 @@ struct FinderTakeoverRulesTests {
         #expect(!p.hasNewWindow(among: [101]))
     }
 
+    @Test func aWindowThatIsNotOnScreenUnderThatNumberIsNeverTaken() {
+        var p = planner(watermark: 100)
+        // listed by Finder above the watermark, but the window server shows no window with that number: minimised, another Space,
+        // or Finder's id and the window number disagree — either way it is left alone, and it is not "used up": it can still be taken
+        // once it shows (a number that proves new)
+        #expect(p.decide([window(101)], onScreen: [], now: t0).isEmpty)
+        #expect(p.decide([window(101)], onScreen: [999], now: t0).isEmpty)
+        #expect(p.decide([window(101)], onScreen: [101], now: t0).count == 1)
+    }
+
+    @Test func nothingIsDecidedBeforeTheBaselineIsIn() {
+        var p = TakeoverPlanner()
+        p.begin(watermark: 100)
+        #expect(!p.baselineApplied)
+        #expect(p.decide([window(101)], now: t0).isEmpty)
+        p.applyBaseline([], onScreen: [])
+        #expect(p.decide([window(101)], now: t0).count == 1)
+    }
+
+    @Test func aWindowHiddenWhenTheWatchBeganStaysKnownWhenItShowsLater() {
+        // the newest window of all, minimised before the watch: its number is above the highest VISIBLE number (the watermark)
+        var p = TakeoverPlanner()
+        p.begin(watermark: 100)
+        p.applyBaseline([window(150)], onScreen: [])
+        #expect(p.decided == [150])
+        // the user un-minimises it while Finder is in front
+        #expect(p.decide([window(150)], now: t0).isEmpty)
+        // a window that really is new, in the same list
+        #expect(p.decide([window(150), window(151)], now: t0).map(\.id) == [151])
+    }
+
+    @Test func aWindowThatShowedBeforeTheBaselineCameBackIsNew() {
+        // `open <folder>` from a shell: the window shows while the first Apple event of the watch is still on its way
+        var p = TakeoverPlanner()
+        p.begin(watermark: 100)
+        p.observe(onScreen: [101])
+        p.applyBaseline([window(101), window(150)], onScreen: [101])
+        #expect(p.decided == [150])
+        #expect(p.decide([window(101), window(150)], now: t0).map(\.id) == [101])
+    }
+
+    @Test func aWindowThatShowsInTheMomentTheBaselineLandsIsNew() {
+        var p = TakeoverPlanner()
+        p.begin(watermark: 100)
+        p.applyBaseline([window(101)], onScreen: [101])   // the window server's look at the moment the list came back
+        #expect(p.decide([window(101)], now: t0).map(\.id) == [101])
+    }
+
+    @Test func theBaselineIsTakenOncePerWatch() {
+        var p = TakeoverPlanner()
+        p.begin(watermark: 100)
+        p.applyBaseline([], onScreen: [])
+        p.applyBaseline([window(101)], onScreen: [])   // a second one would hide a window that is new
+        #expect(p.decide([window(101)], now: t0).map(\.id) == [101])
+        p.begin(watermark: 200)
+        #expect(!p.baselineApplied)
+        #expect(p.seen.isEmpty)
+    }
+
     @Test func aWatchStartsFromTheWindowsOfThatMoment() {
         var p = planner(watermark: 100)
         _ = p.decide([window(101)], now: t0)
         p.begin(watermark: 150)   // Finder came to the front again
+        p.applyBaseline([], onScreen: [])
         #expect(p.decide([window(101), window(150)], now: t0).isEmpty)
         #expect(p.decide([window(151)], now: t0).count == 1)
     }

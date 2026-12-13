@@ -154,6 +154,89 @@ struct X8_DesktopTakeoverTests {
         }
     }
 
+    @Test("A Finder window that was hidden when the watch began (minimised, another Space) is never taken, even above the visible numbers and when it comes into view")
+    func hiddenWindowIsNeverTaken() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            // the newest window of all, minimised: its number is above every number the window server shows
+            try await Self.fake(app, userData, [
+                ["op": "existing", "id": 50, "path": fx.path("Alpha") + "/"],
+                ["op": "hidden", "id": 900, "path": fx.path("Beta") + "/"],
+                ["op": "front", "value": true],
+            ])
+            try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
+            // a NEW window shows: Finder lists both, only the new one is taken
+            try await Self.fake(app, userData, [["op": "open", "id": 901, "path": fx.path("Beta") + "/"]])
+            try await app.waitUntil("the new window was taken") { Self.closed($0) == [901] }
+            // the minimised one is un-minimised: it is in view now and still not touched
+            try await Self.fake(app, userData, [["op": "show", "id": 900]])
+            try await Self.quietMoment(800)
+            let after = try await app.state()
+            #expect(Self.closed(after) == [901], "the hidden window is not closed: \(Self.closed(after))")
+            #expect(Set(Self.windowIDs(after)) == [50, 900])
+            #expect(Self.takeover(after)["taken"].array.count == 1)
+        }
+    }
+
+    @Test("Show in Finder from Super Explorer's own menu reaches Finder even when Super Explorer (X7) or another app is the Mac's file viewer")
+    func showInFinderReachesFinder() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            let ownID = try #require(try await app.state().feature("fileViewer")["ownID"].string)
+            try await app.click(identifier: "entry:\(fx.path("notes.txt"))")
+            try await app.waitUntil("notes.txt is selected") { $0.pane.selectedNames == ["notes.txt"] }
+
+            func showInFinder() async throws {
+                let popups = try await app.state().feature("contextmenu")["popups"].int ?? 0
+                try await app.click(label: "More…", role: "AXButton")
+                try await app.waitUntil("the More… menu was built") { ($0.feature("contextmenu")["popups"].int ?? 0) > popups }
+                #expect(try await app.menu(["Context Menu", "Show in Finder"]).performed)
+            }
+
+            // nobody set the file viewer: Finder is it, the system's own call reaches Finder
+            try await showInFinder()
+            try await app.waitUntil("one request, by the system's own call") { $0.feature("preview")["revealRoutes"].strings == ["system"] }
+
+            // X7 is on (Super Explorer is the file viewer): the system's call would come back here, so it goes to Finder directly
+            try X7_ShowInFinderTests.seed(userData, ownID)
+            #expect(try await app.command("access.e2e-app-activated"))
+            try await showInFinder()
+            try await app.waitUntil("the second request goes to Finder directly") { $0.feature("preview")["revealRoutes"].strings == ["system", "finder"] }
+
+            // ForkLift holds it: the same
+            try X7_ShowInFinderTests.seed(userData, X7_ShowInFinderTests.forklift)
+            try await showInFinder()
+            try await app.waitUntil("the third request goes to Finder directly") { $0.feature("preview")["revealRoutes"].strings == ["system", "finder", "finder"] }
+
+            // each one is a window the takeover expects (it must not close what the user asked to see)
+            #expect(Self.takeover(try await app.state())["expected"].strings == [fx.path, fx.path, fx.path])
+        }
+    }
+
+    @Test("A Finder that has just been (re)launched puts its old windows back with new numbers: none of them is taken")
+    func relaunchedFinderIsLeftAlone() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            try await Self.fake(app, userData, [["op": "front", "value": true]])
+            try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
+            // Finder restarts (`killall Finder`) and restores the window the user had open
+            try await Self.fake(app, userData, [["op": "relaunch", "ago": 1.0], ["op": "open", "id": 950, "path": fx.path("Alpha") + "/"]])
+            try await Self.quietMoment(900)
+            let restored = try await app.state()
+            #expect(Self.closed(restored).isEmpty && Self.tabPaths(restored) == [fx.path], "the restored window stays")
+            // the dust has settled (the launch was long ago): an ordinary new window is taken again
+            try await Self.fake(app, userData, [["op": "relaunch", "ago": 3600], ["op": "open", "id": 951, "path": fx.path("Beta") + "/"]])
+            try await app.waitUntil("an ordinary window is taken") { Self.closed($0) == [951] && Self.tabPaths($0).contains(fx.path("Beta")) }
+            #expect(Self.windowIDs(try await app.state()) == [950])
+        }
+    }
+
     @Test("Unticking stops the watch at once; Finder behaves as before")
     func untickStopsAtOnce() async throws {
         let fx = try Fixture.make(Self.tree)

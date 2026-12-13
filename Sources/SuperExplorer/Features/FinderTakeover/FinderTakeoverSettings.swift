@@ -16,12 +16,12 @@ struct FinderTakeoverSettings: View {
             .padding(.top, 12)
             .accessibilityIdentifier("settings.finder-takeover")
         note(
-            "Works while Super Explorer is open. Finder’s window shows for a moment, then the folder opens here. Hold ⌥ to keep a folder in Finder."
+            Text("Works while Super Explorer is open. Finder’s window shows for a moment, then the folder opens here. Hold ⌥ to keep a folder in Finder.")
         )
         .accessibilityIdentifier("settings.finder-takeover.note")
 
         if enabled && takeover.access == .denied {
-            note("Super Explorer may not control Finder, so it can’t take folders over. Allow it in System Settings ▸ Privacy & Security ▸ Automation.")
+            note(Text("Super Explorer may not control Finder, so it can’t take folders over. Allow it in System Settings ▸ Privacy & Security ▸ Automation."))
                 .accessibilityIdentifier("settings.finder-takeover.denied")
             LabeledContent {
                 Button("Open Automation Settings…") { _ = CommandDispatcher.shared.run(commandID: FinderTakeoverFeature.openAutomationSettings) }
@@ -36,7 +36,7 @@ struct FinderTakeoverSettings: View {
             .accessibilityIdentifier("settings.open-at-login")
             .onAppear { login.refresh() }
         if login.status == .needsApproval {
-            note("Allow Super Explorer in System Settings ▸ General ▸ Login Items.")
+            note(Text("Allow Super Explorer in System Settings ▸ General ▸ Login Items."))
                 .accessibilityIdentifier("settings.open-at-login.approval")
             LabeledContent {
                 Button("Open Login Items Settings…") { login.openSystemSettings() }
@@ -45,7 +45,7 @@ struct FinderTakeoverSettings: View {
                 EmptyView()
             }
         } else if let failure = login.failure {
-            note(LocalizedStringKey(failure))
+            note(Text(verbatim: failure))   // the system's own words: shown as they are, never read as markup
                 .accessibilityIdentifier("settings.open-at-login.failure")
         }
     }
@@ -60,9 +60,9 @@ struct FinderTakeoverSettings: View {
         Binding(get: { login.isOn }, set: { login.set($0) })
     }
 
-    private func note(_ text: LocalizedStringKey) -> some View {
+    private func note(_ text: Text) -> some View {
         LabeledContent {
-            Text(text)
+            text
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(width: Self.noteWidth, alignment: .leading)

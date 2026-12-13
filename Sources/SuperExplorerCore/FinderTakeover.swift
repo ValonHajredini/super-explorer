@@ -4,8 +4,10 @@ import Foundation
 /// Finder is in front: a Finder window that appears NEW on a real folder is closed and the folder opens in Super Explorer. Everything
 /// that decides is here and pure; the feature (`Features/FinderTakeover`) only knows when to ask Finder and how.
 ///
-/// The rule of safety: only a window made AFTER the watch began is ever taken (`TakeoverPlanner`: window numbers only grow). A window
-/// that was already open — behind others, minimised, on another Space — is never touched; a failed list takes nothing.
+/// The rules of safety (`TakeoverPlanner`): only a window made AFTER the watch began is ever taken (window numbers only grow), and only
+/// one that Finder lists AND the window server shows on screen right now with that same number (so a mismatch of the two numberings
+/// can only ever make the app leave a window alone). A window that was already open — behind others, minimised, on another Space — is
+/// never touched; a failed list, or a watch whose first list has not come back yet, takes nothing.
 
 /// One Finder window as Finder reports it: its id and the POSIX path of the folder it shows (`nil` for Recents, AirDrop, Network…).
 public struct FinderWindowInfo: Equatable, Sendable {
@@ -99,13 +101,25 @@ public struct OptionHistory: Sendable, Equatable {
 /// **What "new" means.** Window numbers (the window server's, which Finder reports as its window `id`) only ever grow: a window made
 /// after a moment has a higher number than every window that existed at that moment, wherever those are now — behind others, minimised
 /// or on another Space, where no on-screen list would show them. So when a watch begins the planner is told the highest number of
-/// the whole system (`begin(watermark:)`), and a window is new only if its id is above it. An old window that comes into view (a
-/// Space change, un-minimising) is never new; a list that fails takes nothing.
+/// the whole system (`begin(watermark:)`), and a window is new only if its id is above it.
+///
+/// That alone is not enough: the highest number of the *visible* world can be lower than that of a Finder window that is minimised
+/// or on another Space (the newest window of all, hidden since). Two more rules close that gap, both failing safe:
+/// - **on screen:** a listed window is taken only if the window server shows a window with that very number on screen right now
+///   (`decide(_:onScreen:now:)`) — a minimised window is not on screen, and if Finder's `id` and the window number ever disagreed,
+///   nothing would match and nothing would be taken;
+/// - **baseline:** the first list of a watch (`applyBaseline`) marks every listed window above the watermark that has not been on
+///   screen since the watch began as known — it was hidden when the watch began, so showing it later (un-minimising, a Space change)
+///   does not make it new. Nothing is decided before the baseline is in.
 public struct TakeoverPlanner: Sendable, Equatable {
     /// Windows with an id above this are new. `nil` until a watch begins: nothing is taken before that.
     public private(set) var watermark: Int?
     /// Ids already decided on during this watch (taken or left).
     public private(set) var decided: Set<Int> = []
+    /// On-screen numbers above the watermark seen since the watch began.
+    public private(set) var seen: Set<Int> = []
+    /// The first list of the watch is in: only now may a window be decided.
+    public private(set) var baselineApplied = false
     public var expected = ExpectedFinderPaths()
     public var option = OptionHistory()
     /// When each folder was last opened by a takeover (a double-click that makes Finder open two windows opens one tab).
@@ -120,6 +134,23 @@ public struct TakeoverPlanner: Sendable, Equatable {
     public mutating func begin(watermark: Int) {
         self.watermark = watermark
         decided = []
+        seen = []
+        baselineApplied = false
+    }
+
+    /// A tick saw these window numbers on screen.
+    public mutating func observe(onScreen numbers: Set<Int>) {
+        guard let watermark else { return }
+        seen.formUnion(numbers.filter { $0 > watermark })
+    }
+
+    /// The first list Finder gave in this watch. Whatever it lists above the watermark that has not been on screen since the watch began
+    /// (`onScreen` is the window server's view right now) was hidden: minimised, on another Space. It is known and never taken.
+    public mutating func applyBaseline(_ windows: [FinderWindowInfo], onScreen: Set<Int>) {
+        guard let watermark, !baselineApplied else { return }
+        observe(onScreen: onScreen)
+        decided.formUnion(windows.map(\.id).filter { $0 > watermark && !seen.contains($0) })
+        baselineApplied = true
     }
 
     /// Is any of these on-screen window numbers one a list is worth asking for? (Not decided yet and above the watermark.)
@@ -141,11 +172,13 @@ public struct TakeoverPlanner: Sendable, Equatable {
         return true
     }
 
-    /// A fresh list of Finder's windows: what to do with the ones that are new.
-    public mutating func decide(_ windows: [FinderWindowInfo], now: Date) -> [(id: Int, verdict: TakeoverVerdict)] {
-        guard let watermark else { return [] }
+    /// A fresh list of Finder's windows: what to do with the ones that are new — above the watermark, not known, and on screen now
+    /// under that same number (`onScreen`: the window server's numbers of Finder's windows).
+    public mutating func decide(_ windows: [FinderWindowInfo], onScreen: Set<Int>, now: Date) -> [(id: Int, verdict: TakeoverVerdict)] {
+        guard let watermark, baselineApplied else { return [] }
+        observe(onScreen: onScreen)
         var decisions: [(id: Int, verdict: TakeoverVerdict)] = []
-        for window in windows where window.id > watermark && !decided.contains(window.id) {
+        for window in windows where window.id > watermark && !decided.contains(window.id) && onScreen.contains(window.id) {
             decided.insert(window.id)
             decisions.append((window.id, verdict(for: window, now: now)))
         }
@@ -183,6 +216,9 @@ public struct TakeoverPlanner: Sendable, Equatable {
 public struct TakeoverWatchRules: Sendable {
     /// The watch goes on this long after Finder stops being the frontmost app.
     public static let graceAfterLosingFront: TimeInterval = 3
+    /// A Finder that started less than this long ago takes nothing: it restores its old windows, with new numbers, after it launches
+    /// (a crash, `killall Finder`, login).
+    public static let finderSettle: TimeInterval = 10
     /// One tick: look at Finder's on-screen windows (cheap, no Apple event) and note ⌥.
     public static let tick: TimeInterval = 0.1
 
