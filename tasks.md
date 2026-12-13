@@ -1,8 +1,9 @@
 # Super Explorer — tasks
 
-Status as of Sunday 13 December 2026, 01:05. P6 is on GitLab main. Build and unit tests pass (1066). Two e2e tests that wait on a file
-change still fail when run alone (folder card count, Quick Look redraw); they are being compared with the build
-from before today's merges. The full e2e run is still owed.
+Status as of Sunday 13 December 2026, 01:30. GitLab main `5e58e8b` still has the PDF crash. Local main has the crash fix and FS1 merged
+(not pushed); FS1 tests are running. Installed app: build 211 (crash fix, no folder sizes).
+
+Open: a folder's change watcher sometimes never reports a change (seen on main too). The full e2e run is still owed.
 
 ## Done: on GitLab main (33)
 
@@ -40,11 +41,12 @@ from before today's merges. The full e2e run is still owed.
 - [x] P2 — code / text / Markdown preview
 - [x] P6 — video / audio preview
 
-## Not done (9)
+## Merged locally, not pushed (2)
 
-### In review
+- [~] FIX — a PDF no longer crashes the app
+- [~] FS1 — folder sizes
 
-- [ ] FS1 — folder sizes
+## Not done (8)
 
 ### Unfinished (WIP commit)
 
