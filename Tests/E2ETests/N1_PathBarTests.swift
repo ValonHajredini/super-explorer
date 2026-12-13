@@ -10,8 +10,11 @@ struct N1_PathBarTests {
     /// The crumb with this name (the path bar is the bottom strip of the window, right of the sidebar — whose disk card also says
     /// "Macintosh HD"); a crumb says its name as its value. A hidden path
     /// bar slides out below the window's bottom edge: such a crumb is not on screen (`windowHeight` tells where the edge is).
-    static func isCrumb(_ e: UIElement, _ name: String, windowHeight: Double = 700) -> Bool {
-        e.role == "AXStaticText" && e.text == name && e.frame.minX > 215 && e.frame.minY > 600 && e.frame.maxY <= windowHeight
+    /// The crumbs are in the toolbar (the address bar), the strip at the top of the window.
+    static let toolbarHeight: Double = 52
+
+    static func isCrumb(_ e: UIElement, _ name: String) -> Bool {
+        e.role == "AXStaticText" && e.text == name && e.frame.minX > 215 && e.frame.maxY <= toolbarHeight
     }
 
     /// Wait until the crumb is on screen and answer it.
@@ -93,12 +96,12 @@ struct N1_PathBarTests {
             // the system slides the accessory out below the window's edge: give it a moment
             let height = try await app.state().focusedWindow?.height ?? 700
             var hidden = try await app.elements()
-            for _ in 0..<60 where hidden.contains(where: { Self.isCrumb($0, "Macintosh HD", windowHeight: height) }) {
+            for _ in 0..<60 where hidden.contains(where: { Self.isCrumb($0, "Macintosh HD") }) {
                 try await Task.sleep(for: .milliseconds(50))
                 hidden = try await app.elements()
             }
             #expect(
-                !hidden.contains { Self.isCrumb($0, "Macintosh HD", windowHeight: height) },
+                !hidden.contains { Self.isCrumb($0, "Macintosh HD") },
                 "no crumbs on screen: \(hidden.filter { $0.text == "Macintosh HD" }.map { "\($0.role) \($0.identifier) \($0.frame)" }) window \(height)")
             // the bar takes no room: the status bar moved down to the bottom edge of the window
             let status = try #require(hidden.with(identifier: "statusbar"))

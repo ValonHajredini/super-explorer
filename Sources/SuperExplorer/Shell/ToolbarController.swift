@@ -1,7 +1,8 @@
 import AppKit
 
 /// The window's `NSToolbar`, assembled from the `toolbarItems` contributions:
-/// `[sidebar toggle] [tracking separator] [navigation items] (title) [flexible space] [trailing items]`.
+/// `[sidebar toggle] [tracking separator] [navigation items] [address bar] [flexible space] [trailing items]` (the address bar
+/// and the flexible space take turns: with the path bar hidden the title shows and the space holds the trailing items to the right).
 final class ToolbarController: NSObject, NSToolbarDelegate {
     private let context: WindowContext
     private var created: [String: NSToolbarItem] = [:]
@@ -24,9 +25,10 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         let navigation = contributions.filter { $0.placement == .navigation }.map { NSToolbarItem.Identifier($0.id) }
+        let address = contributions.filter { $0.placement == .address }.map { NSToolbarItem.Identifier($0.id) }
         let trailing = contributions.filter { $0.placement == .trailing }.map { NSToolbarItem.Identifier($0.id) }
         let inspector = contributions.filter { $0.placement == .inspector }.map { NSToolbarItem.Identifier($0.id) }
-        return [.toggleSidebar, .sidebarTrackingSeparator] + navigation + [.flexibleSpace] + trailing
+        return [.toggleSidebar, .sidebarTrackingSeparator] + navigation + address + [.flexibleSpace] + trailing
             + (inspector.isEmpty ? [] : [.inspectorTrackingSeparator, .flexibleSpace] + inspector)
     }
 
@@ -43,7 +45,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         if flag, let existing = created[contribution.id] { return existing }
         let item = contribution.make(context)
         if contribution.placement == .navigation { item.isNavigational = true }
-        item.visibilityPriority = .high
+        item.visibilityPriority = contribution.priority
         if flag { created[contribution.id] = item }
         // the first state is applied now: the window's observation loop may have run before AppKit asked for this item
         applyEnabled(to: item, ctx: context.commandContext())

@@ -1,12 +1,16 @@
 import AppKit
 import SuperExplorerCore
 
-/// The path bar (View ▸ Show Path Bar, ⌥⌘P): an `NSPathControl` at the bottom of the window like Finder's, shown by default.
-/// Click a crumb to go there; right-click one for that folder's menu (the `folderActions` contributions: Open, Copy Path, and
+/// The path bar (View ▸ Show Path Bar, ⌥⌘P): the address bar in the toolbar, an `NSPathControl` between the navigation buttons
+/// and the view switch, shown by default (hidden, the window shows its title there instead). Click a crumb to go there; right-click one for that folder's menu (the `folderActions` contributions: Open, Copy Path, and
 /// Open in New Tab / Window once the tabs story adds them).
 final class PathBarFeature: Feature {
     override class func register(in app: AppRegistry) {
-        app.bottomBars.add(BottomBarContribution(id: "pathbar", order: 10) { PathBarAccessory(context: $0) })
+        app.toolbarItems.add(
+            ToolbarItemContribution(
+                id: PathBarView.itemID, order: 10, placement: .address, label: String(localized: "Path Bar"),
+                make: { PathBarView.makeToolbarItem(context: $0) },
+                refresh: { item, context in PathBarView.refresh(item, context: context) }))
 
         app.commands.add(
             Command(
@@ -14,18 +18,12 @@ final class PathBarFeature: Feature {
                 checked: { _ in PathBarSettings.shared.isVisible },
                 run: { _ in PathBarSettings.shared.toggle() }))
 
-        // ⌘L (Hap's, and the design's "⌘L to type a path"): the path bar becomes a text field in place. With the bar hidden there is
-        // no place to type, so it is Go to Folder's sheet instead.
+        // ⌘L (Hap's, and the design's "⌘L to type a path"): the address bar becomes a text field in place — never a sheet. A hidden
+        // bar is shown for it; only a toolbar that does not have the bar at all (customised away) leaves Go to Folder's sheet.
         app.commands.add(
             Command(
                 id: "go.edit-path", title: String(localized: "Edit Path"), keys: KeyChord("cmd+l"), menu: .go(30, order: 2),
-                run: { ctx in
-                    if PathBarSettings.shared.isVisible, let bar = ctx.window.window.flatMap(PathBarView.find(in:)) {
-                        bar.beginEditing()
-                    } else {
-                        GoToFolder.present(in: ctx)
-                    }
-                }))
+                run: { ctx in PathBarView.edit(in: ctx) }))
 
         // the folder menu: what a crumb's right-click offers (and what other features add to via the same point)
         app.folderActions.add(

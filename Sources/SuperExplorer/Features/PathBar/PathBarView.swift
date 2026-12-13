@@ -1,37 +1,20 @@
 import AppKit
 import SuperExplorerCore
 
-/// The path bar as a bottom accessory of the content area (just above the status bar, so the system draws its glass / scroll-edge effect
-/// and insets the list above it). It shows and hides with View ▸ Show Path Bar.
-final class PathBarAccessory: NSSplitViewItemAccessoryViewController {
-    private let bar: PathBarView
-    private var loop: ObservationLoop?
-
-    init(context: WindowContext) {
-        bar = PathBarView(context: context)
-        super.init(nibName: nil, bundle: nil)
-        view = bar
-        view.frame.size.height = PathBarView.height
-        automaticallyAppliesContentInsets = true
-        isHidden = !PathBarSettings.shared.isVisible
-        bar.setBarHidden(isHidden)
-        loop = ObservationLoop { [weak self] in
-            guard let self else { return }
-            let hidden = !PathBarSettings.shared.isVisible
-            if isHidden != hidden {
-                isHidden = hidden
-                bar.setBarHidden(hidden)
-            }
-        }
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
-}
-
-/// The bar itself: a stock `NSPathControl` in the standard style — the same control Finder's path bar is. It follows the active
-/// pane's folder.
+/// The address bar in the toolbar (the artboards' "Macintosh HD › Users › valon · ⌘L to type a path"): a stock `NSPathControl`
+/// in the standard style with the disk's symbol, the folder you are in set in bold, and a hint about ⌘L. It follows the active
+/// pane's folder; the system draws the capsule around it.
 final class PathBarView: NSView, NSTextFieldDelegate {
-    static let height: CGFloat = 26
+    static let height: CGFloat = 28
+    static let itemID = "pathbar"
+    /// The room the bar keeps for itself; in a tighter window the search field folds to its button, then the split buttons go.
+    private static let minimumWidth: CGFloat = 140
+    /// Below this width the "⌘L to type a path" hint makes way for the crumbs.
+    private static let hintMinimumWidth: CGFloat = 380
+    private let hint = NSTextField(labelWithString: String(localized: "⌘L to type a path"))
+    /// The crumbs end at the hint, or — where the hint does not show — at the bar's edge.
+    private var crumbsEndAtHint: NSLayoutConstraint?
+    private var crumbsEndAtEdge: NSLayoutConstraint?
 
     private let context: WindowContext
     private let control = PathBarControl()
@@ -55,14 +38,15 @@ final class PathBarView: NSView, NSTextFieldDelegate {
             home: services.environment.home, suggestDelayMilliseconds: services.environment.suggestDelayMilliseconds,
             currentFolder: { [weak context] in context?.model.activePane.path ?? services.environment.home })
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: Self.height))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         setAccessibilityIdentifier("pathbar")
         setAccessibilityLabel(String(localized: "Path bar"))
 
         control.pathStyle = .standard
         control.isEditable = false
         control.focusRingType = .none
-        control.controlSize = .small
-        control.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        control.font = .systemFont(ofSize: NSFont.systemFontSize)
         control.backgroundColor = .clear
         control.lineBreakMode = .byTruncatingMiddle
         control.target = self
@@ -78,8 +62,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
         field.isHidden = true
         field.bezelStyle = .roundedBezel
-        field.controlSize = .small
-        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        field.font = .systemFont(ofSize: NSFont.systemFontSize)
         field.lineBreakMode = .byTruncatingHead
         field.usesSingleLineMode = true
         field.delegate = self
@@ -88,16 +71,32 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
         control.translatesAutoresizingMaskIntoConstraints = false
         field.translatesAutoresizingMaskIntoConstraints = false
-        // the bar gives way: a long path must never make the window wider than the user wants (the control shortens its middle
-        // crumbs to "…" by itself, the field scrolls) — at the default priority it held the window's minimum width at the path's width
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // the bar gives way: a long path must never decide the bar's width. A toolbar measures an item by what its view cannot be
+        // squeezed below, and pushes OTHER items out when that does not fit — so the crumbs and the field resist below the fitting
+        // size's own priority (the control then shortens its middle crumbs to "…", the field scrolls)
+        let squeezable = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.fittingSizeCompression.rawValue - 1)
+        control.setContentCompressionResistancePriority(squeezable, for: .horizontal)
+        field.setContentCompressionResistancePriority(squeezable, for: .horizontal)
+        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        hint.textColor = .secondaryLabelColor
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        hint.setContentCompressionResistancePriority(squeezable, for: .horizontal)
+        GoToFolderViewController.identify(hint, "pathbar.hint", label: String(localized: "Path hint"))
         addSubview(control)
         addSubview(field)
+        addSubview(hint)
+        // a minimum and a generous maximum and no preferred width: the toolbar stretches such an item over what is left
+        setContentHuggingPriority(.init(1), for: .horizontal)
+        crumbsEndAtHint = control.trailingAnchor.constraint(equalTo: hint.leadingAnchor, constant: -8)
+        crumbsEndAtEdge = control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
+        crumbsEndAtEdge?.isActive = true
         NSLayoutConstraint.activate([
+            widthAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumWidth),
+            widthAnchor.constraint(lessThanOrEqualToConstant: 4000),
             heightAnchor.constraint(equalToConstant: Self.height),
             control.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            hint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            hint.centerYAnchor.constraint(equalTo: centerYAnchor),
             control.centerYAnchor.constraint(equalTo: centerYAnchor),
             field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -125,15 +124,80 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         if path != shownURL {
             shownURL = path
             control.url = path
+            styleCrumbs()
         }
     }
 
-    /// View ▸ Show Path Bar off. The system only slides a hidden accessory behind the status bar — the view stays in the window, so
-    /// VoiceOver would still read its crumbs. Its contents go too (and a path being typed is given up, as Esc would).
-    func setBarHidden(_ hidden: Bool) {
-        if hidden { endEditing(focusList: isEditing) }
-        control.isHidden = hidden
-        setAccessibilityElement(!hidden)
+    /// As the artboard draws them: the disk's symbol only, the folder you are in bold, the ones above it in the secondary colour.
+    private func styleCrumbs() {
+        let items = control.pathItems
+        for (index, item) in items.enumerated() {
+            let current = index == items.count - 1
+            item.image = index == 0 ? NSImage(systemSymbolName: "internaldrive", accessibilityDescription: nil) : nil
+            item.attributedTitle = NSAttributedString(
+                string: item.title,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: current ? .semibold : .regular),
+                    .foregroundColor: current ? NSColor.labelColor : NSColor.secondaryLabelColor,
+                ])
+        }
+        control.pathItems = items
+    }
+
+    /// The hint stands at the right of a bar that is wide enough for it and the crumbs.
+    override func layout() {
+        let shows = !isEditing && bounds.width >= Self.hintMinimumWidth
+        hint.isHidden = !shows
+        if crumbsEndAtHint?.isActive != shows {
+            // one off before the other on: both at once would ask the crumbs to end in two places
+            (shows ? crumbsEndAtEdge : crumbsEndAtHint)?.isActive = false
+            (shows ? crumbsEndAtHint : crumbsEndAtEdge)?.isActive = true
+        }
+        super.layout()
+    }
+
+    /// ⌘L. Shows the bar if it was hidden, and types in it. A bar that was just shown gets its place in the toolbar a turn or two
+    /// later (starting before that, the field loses the keyboard again as it is moved in), so then it waits for it.
+    static func edit(in command: CommandContext) {
+        let context = command.window
+        let wasVisible = PathBarSettings.shared.isVisible
+        PathBarSettings.shared.setVisible(true)
+        guard let item = context.window?.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == itemID }),
+            let bar = item.view as? PathBarView
+        else { return GoToFolder.present(in: command) }
+        refresh(item, context: context)
+        if wasVisible, bar.window != nil { return bar.beginEditing() }
+        Task { @MainActor in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(25))
+                if bar.window != nil, bar.bounds.width > 0, !bar.isHiddenOrHasHiddenAncestor { return bar.beginEditing() }
+            }
+            GoToFolder.present(in: command)  // no room in the toolbar for it (a very narrow window)
+        }
+    }
+
+    /// A click beside the crumbs — the bar's margins, the hint — types a path, like one on the crumbs' empty part.
+    override func mouseDown(with event: NSEvent) { beginEditing() }
+
+    // MARK: the toolbar item
+
+    static func makeToolbarItem(context: WindowContext) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier(itemID))
+        item.label = String(localized: "Path Bar")
+        item.paletteLabel = item.label
+        item.view = PathBarView(context: context)
+        return item
+    }
+
+    /// View ▸ Show Path Bar: the bar, or the window's title with a flexible space where the bar was.
+    static func refresh(_ item: NSToolbarItem, context: WindowContext) {
+        let visible = PathBarSettings.shared.isVisible
+        if item.isHidden == visible {
+            item.isHidden = !visible
+            if !visible { (item.view as? PathBarView)?.endEditing(focusList: true) }
+        }
+        item.toolbar?.items.first { $0.itemIdentifier == .flexibleSpace }?.isHidden = visible
+        context.window?.titleVisibility = visible ? .hidden : .visible
     }
 
     // MARK: typing a path in place
@@ -147,6 +211,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         if !isEditing {
             isEditing = true
             control.isHidden = true
+            hint.isHidden = true
             field.isHidden = false
             field.stringValue = PathInput.completion(for: context.model.activePane.path)
             model.reset()
@@ -164,6 +229,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         dropdown.hide()
         field.isHidden = true
         control.isHidden = false
+        needsLayout = true  // the hint comes back
         if focusList, let window {
             (window.contentViewController as? MainSplitViewController)?.focusActivePane()
         }
@@ -188,7 +254,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
     private func showSuggestions() {
         guard isEditing, let window else { return dropdown.hide() }
         dropdown.list.show(model.list, highlight: model.highlight)
-        dropdown.update(above: field, message: errorMessage, in: window)
+        dropdown.update(below: field, message: errorMessage, in: window)
     }
 
     func controlTextDidChange(_ obj: Notification) { model.textChanged() }
@@ -249,14 +315,9 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
     // MARK: finding it
 
-    /// The path bar of a window.
+    /// The path bar of a window: it lives in the toolbar.
     static func find(in window: NSWindow) -> PathBarView? {
-        func search(_ view: NSView) -> PathBarView? {
-            if let bar = view as? PathBarView { return bar }
-            for sub in view.subviews { if let found = search(sub) { return found } }
-            return nil
-        }
-        return window.contentView.flatMap(search)
+        window.toolbar?.items.lazy.compactMap { $0.view as? PathBarView }.first
     }
 }
 
@@ -264,7 +325,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 /// is found by hit-testing the control's own cell, the way a click is.
 final class PathBarControl: NSPathControl {
     var menuForCrumb: ((URL) -> NSMenu?)?
-    /// A click that lands between crumbs (the empty part of the bar): it starts typing a path.
+    /// A click on the empty part of the bar, or on the name of the folder you are already in: it starts typing a path.
     var onEmptyClick: (() -> Void)?
     /// The crumbs' drop adapter (owned by the bar): told when a drag leaves, so a spring-loading countdown ends at once.
     weak var dropAdapter: PathBarDrop?
@@ -275,7 +336,8 @@ final class PathBarControl: NSPathControl {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if crumb(at: convert(event.locationInWindow, from: nil)) == nil, let onEmptyClick {
+        let hit = crumb(at: convert(event.locationInWindow, from: nil))
+        if hit == nil || hit?.url == pathItems.last?.url, let onEmptyClick {
             onEmptyClick()
             return
         }

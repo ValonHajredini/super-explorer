@@ -78,13 +78,12 @@ struct N1_PathBarEditTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path("Beta")) { app in
             try await app.waitUntil("listed") { $0.pane.loadState == "loaded" }
+            try await app.setFrame(CGRect(x: 40, y: 200, width: 2000, height: 700))  // wide: room beside the crumbs
             let last = try await N1_PathBarTests.crumb(app, "Beta")
-            let state = try await app.state()
-            let width = try #require(state.focusedWindow?.width)
-            // the far right of the bar, past the last crumb — left of the preview pane (P1) when that is shown
-            let right = width - (state.feature("preview")["width"].double ?? 0)
-            #expect(right - 40 > last.frame.maxX, "room right of the last crumb")
-            try await app.click(x: right - 40, y: last.frame.midY)
+            // the far right of the bar, past the last crumb
+            let bar = try #require(try await app.element(identifier: "pathbar")).frame
+            #expect(bar.maxX - 20 > last.frame.maxX, "room right of the last crumb")
+            try await app.click(x: bar.maxX - 20, y: last.frame.midY)
             try await app.waitUntil("the bar became a field") { $0.feature("pathbar")["editing"].bool == true }
             #expect(try await Self.field(app) == fx.path("Beta") + "/")
             try await app.type("..")
@@ -173,11 +172,11 @@ struct N1_PathBarEditTests {
             try await app.waitForElement("Alpha is suggested") { $0.identifier == "pathbar.suggestion:\(fx.path("Alpha"))" }
             #expect(try await Self.suggestions(app) == [fx.path("Alpha"), fx.path("Alphabet")], "folders only, sorted")
 
-            // the dropdown floats above the field, not over the list's rows or below the window
+            // the dropdown floats below the field, which is up in the toolbar
             let els = try await app.elements()
             let field = try #require(els.with(identifier: "pathbar.field"))
             let row = try #require(els.with(identifier: "pathbar.suggestion:\(fx.path("Alpha"))"))
-            #expect(row.frame.maxY <= field.frame.minY + 1, "the suggestions sit above the field")
+            #expect(row.frame.minY >= field.frame.maxY - 1, "the suggestions sit below the field")
 
             try await app.key("tab")  // completes the first row and keeps drilling
             try await app.waitForElement("Inner is suggested") { $0.identifier == "pathbar.suggestion:\(fx.path("Alpha/Inner"))" }
@@ -202,8 +201,10 @@ struct N1_PathBarEditTests {
             try await app.waitForElement("suggestions") { $0.identifier == "pathbar.suggestion:\(fx.path("Beta"))" }
             #expect(try await Self.suggestions(app).contains(fx.path(".hidden")) == false)
             try await app.type("Be")
-            try await app.waitUntil("the list narrowed") { _ in true }
-            try await app.waitForElement("Beta") { $0.identifier == "pathbar.suggestion:\(fx.path("Beta"))" && $0.frame.height > 0 }
+            // wait for the narrowed list: the dropdown hangs from the bar, so its rows move up as it shrinks
+            let deadline = Date().addingTimeInterval(5)
+            while try await Self.suggestions(app) != [fx.path("Beta")], Date() < deadline { try await Task.sleep(for: .milliseconds(60)) }
+            #expect(try await Self.suggestions(app) == [fx.path("Beta")])
             try await app.click(identifier: "pathbar.suggestion:\(fx.path("Beta"))")
             try await app.waitUntil("a click on a row picks it") { $0.pane.path == fx.path("Beta") }
             try await Self.closed(app)
@@ -248,8 +249,8 @@ struct N1_PathBarEditTests {
 
     // MARK: ⌘L and the sheet
 
-    @Test("With the path bar hidden ⌘L has nowhere to type, so it opens Go to Folder's sheet; ⇧⌘G is always the sheet")
-    func hiddenBarFallsBackToTheSheet() async throws {
+    @Test("⌘L types in the bar, showing it first if it was hidden — never a sheet; ⇧⌘G is Finder's sheet")
+    func commandLAlwaysTypesInPlace() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
@@ -264,8 +265,10 @@ struct N1_PathBarEditTests {
             try await app.key("cmd+opt+p")  // hide the path bar
             try await app.waitUntil("hidden") { $0.feature("pathbar")["visible"].bool == false }
             try await app.key("cmd+l")
-            try await app.waitUntil("⌘L opens the sheet instead") { $0.feature("navigation")["goToFolderOpen"].bool == true }
-            #expect(try await Self.isEditing(app) == false)
+            try await app.waitUntil("⌘L shows the bar and types in it") {
+                $0.feature("pathbar")["visible"].bool == true && $0.feature("pathbar")["editing"].bool == true
+            }
+            #expect(try await app.state().feature("navigation")["goToFolderOpen"].bool == false, "no sheet")
         }
     }
 

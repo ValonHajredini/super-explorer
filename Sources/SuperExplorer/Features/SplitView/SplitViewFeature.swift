@@ -100,6 +100,8 @@ final class SplitViewFeature: Feature {
         app.toolbarItems.add(
             ToolbarItemContribution(
                 id: "split-switch", order: 15, placement: .trailing, label: String(localized: "Split"),
+                // the first to go when the address bar needs the room: View ▸ Split has the same
+                priority: .standard,
                 make: { _ in
                     let group = NSToolbarItemGroup(
                         itemIdentifier: NSToolbarItem.Identifier("split-switch"),
