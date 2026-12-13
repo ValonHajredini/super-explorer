@@ -30,3 +30,7 @@ if ! echo "$RESULT" | grep -q 'status: Accepted'; then
   exit 1
 fi
 xcrun stapler staple "$TARGET"
+# a stapled disk image was rewritten in place: give it back as a new file, so an open Finder window draws its custom icon again (X12/X13)
+if [ -f "$TARGET" ]; then
+  ditto "$TARGET" "$WORK/stapled" && mv -f "$WORK/stapled" "$TARGET"
+fi
