@@ -1586,6 +1586,19 @@ at: every extra-button event and swipe is written to the unified log (category `
 `features.navigation.mouse.log`. ⌘[ / ⌘] are the Go menu's, as before. In full screen the toolbar lives in a window of AppKit's own,
 so a press on it there is not ours.
 
+### The command palette (K1: `Features/Palette`, Core `Palette/`)
+
+⌘K (Go ▸ Command Palette…): every command that can run now, the Favorites, the recent folders and the open tabs, fuzzy matched.
+
+- **Your command is listed by itself if it has a `menu:` placement** — the palette reads the menu bar built from the registry
+  (`PaletteCatalog`), with `menuTitle`, `menuHidden`, `when`, `checked` and the first chord as its shortcut. A command without a
+  menu line is not listed unless `PaletteCatalog.place(ofMenuless:)` names it (sorting, Open in New Tab / Window, Show Package
+  Contents). The standard AppKit lines (Undo, Select All, Settings…) are an allow-list of selectors there, too.
+- It is a **sheet** (`PalettePanel`, a `CloseableAuxiliaryWindow`), so nothing acts on the window behind it. A sheet blocks ⌘Q
+  unless it sets `preventsApplicationTerminationWhenModal = false`, as this one does. What can run is read before it opens; the chosen command runs after it has closed, in the context of the pane it was opened from.
+- Scoring, sections and limits are Core (`FuzzyMatch`, `PaletteModel`); recents are `PaletteRecents` in the settings namespace
+  `palette` (they follow moves and drop trashed or deleted folders). Test state: `features.palette`.
+
 ### The "Open here" launcher bar (LB1: `Features/Launcher`, rules in `SuperExplorerCore/Launcher*.swift`)
 
 A bar of app buttons above every file list ("Open here  [Terminal ⌥1] [Xcode ⌥2] … [+ Add app]  Set on **Projects** · used by all subfolders"): a
