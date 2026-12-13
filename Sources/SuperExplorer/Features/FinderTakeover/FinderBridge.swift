@@ -26,8 +26,9 @@ protocol FinderBridge: AnyObject {
     /// signal. Anything that is not a window of Finder (menu bar, desktop) is left out.
     func onScreenWindowNumbers() -> Set<Int>
     /// The highest window number of the whole system right now (all owners, on screen or not — one cheap window-server look): every
-    /// window that exists has a number up to it, every window made later a higher one.
-    func highestWindowNumber() -> Int
+    /// window that exists has a number up to it, every window made later a higher one. `nil` when the window server did not give a usable
+    /// list (failed, empty, no numbers): the watch then takes nothing.
+    func highestWindowNumber() -> Int?
     var isFinderFrontmost: Bool { get }
     /// When the running Finder was launched (`nil` = not running). A Finder that has just started (a crash, `killall Finder`, login)
     /// restores ITS OLD windows with brand-new numbers: those are not new windows.
@@ -105,14 +106,7 @@ final class SystemFinderBridge: FinderBridge {
     }
 
     /// `id<TAB>path` lines.
-    nonisolated static func parse(_ text: String) -> [FinderWindowInfo] {
-        text.split(separator: "\n").compactMap { line in
-            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
-            guard let id = parts.first.flatMap({ Int($0) }) else { return nil }
-            let path = parts.count > 1 ? String(parts[1]) : ""
-            return FinderWindowInfo(id: id, path: path.isEmpty ? nil : path)
-        }
-    }
+    nonisolated static func parse(_ text: String) -> [FinderWindowInfo]? { FinderWindowList.parse(text) }
 
     func close(windowID: Int) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -146,9 +140,9 @@ final class SystemFinderBridge: FinderBridge {
             }.compactMap { $0[kCGWindowNumber as String] as? Int })
     }
 
-    func highestWindowNumber() -> Int {
-        let list = (CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]]) ?? []
-        return list.compactMap { $0[kCGWindowNumber as String] as? Int }.max() ?? 0
+    func highestWindowNumber() -> Int? {
+        guard let list = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return list.compactMap { $0[kCGWindowNumber as String] as? Int }.max()
     }
 
     var isFinderFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.finderBundleID }
@@ -180,10 +174,14 @@ final class FakeFinderBridge: FinderBridge {
         return accessAnswer
     }
 
+    /// A test makes the window server's list (`highestWindowNumber`) or Finder's list fail.
+    var windowServerFails = false
+    var listFails = false
+
     func listWindows() async -> [FinderWindowInfo]? {
         try? await Task.sleep(for: delay)
         listCalls += 1
-        return accessAnswer == .allowed ? windows : nil
+        return accessAnswer == .allowed && !listFails ? windows : nil
     }
 
     func close(windowID: Int) async -> Bool {
@@ -196,7 +194,7 @@ final class FakeFinderBridge: FinderBridge {
 
     func onScreenWindowNumbers() -> Set<Int> { Set(windows.map(\.id)).subtracting(hidden) }
     /// What the window server's list shows: a hidden window is not part of it (that is how a hidden one can be newer than the highest number).
-    func highestWindowNumber() -> Int { windows.map(\.id).filter { !hidden.contains($0) }.max() ?? 0 }
+    func highestWindowNumber() -> Int? { windowServerFails ? nil : max(1, windows.map(\.id).filter { !hidden.contains($0) }.max() ?? 1) }
 
     func add(id: Int, path: String?, hidden isHidden: Bool = false) {
         windows.append(FinderWindowInfo(id: id, path: path))

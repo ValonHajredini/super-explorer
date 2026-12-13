@@ -1964,7 +1964,13 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   window number ever disagreed, nothing would match and nothing would be taken); (2) the first list of every watch is the baseline (`applyBaseline`): what it lists above the
   watermark and that has not been on screen since the watch began was hidden, so it is known and never taken, whenever it shows later; nothing is decided before the baseline is in
   (`requestList` waits for `ensureBaseline`; a failed baseline is asked for again); (3) a Finder launched less than `TakeoverWatchRules.finderSettle` (10 s) ago takes nothing — it restores its old
-  windows with new numbers (`killall Finder`, a crash, login). Checked live and read-only against the real Finder: its `id`s and the window server's layer-0 Finder numbers are the same
+  windows with new numbers (`killall Finder`, a crash, login). **Every failure takes nothing — "everything is new" must never be reachable:** the watermark must come from a usable window-server list
+  (`TakeoverPlanner.validWatermark`: present, positive, not below a Finder window that is on screen); otherwise no watch starts. Finder's list is read strictly (`FinderWindowList.parse`: one bad line = no
+  answer, never a shorter list) and a failed list decides nothing and is asked for again (baseline included). Finder's launch date unknown = nothing taken. A **floor** (monotone) holds the highest Finder number
+  known to be old — every Finder number seen on screen in any watch, and the highest id of one idle list Finder gives when the setting is switched on while Finder is behind and each time a watch ends;
+  a watch's watermark is never below it, so a Finder window minimised after being seen (newer than everything else in the system) stays old. Remaining theoretical gap, accepted: a window that was
+  minimised, is the newest window of the whole system, was never seen by a watch nor listed in an idle list, and is un-minimised within ~0.3 s of Finder coming to the front (a Dock click) — it would
+  be taken. e2e `failuresTakeNothing`, `floorFromAnIdleList`, `hiddenWindowIsNeverTaken`, `relaunchedFinderIsLeftAlone`. Checked live and read-only against the real Finder: its `id`s and the window server's layer-0 Finder numbers are the same
   numbers (3 of 3 windows, one of them off screen). Window numbers are 32-bit and only grow until the window server restarts (which ends this app too: no wrap to handle); one list covers
   every display and Space.
 - **What stays in Finder** (Core `TakeoverVerdict.leave`): no folder path; the Trash (`.Trash` / `.Trashes`); **⌥ held** — `OptionHistory` notes `NSEvent.modifierFlags`
@@ -1988,7 +1994,7 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   under e2e it is a `FakeFinderBridge` (the real Finder is never touched, `NSApp.activate` is never called) and the login item is a `FakeLoginItem` (never registered). The command
   `finder-takeover.e2e` reads `<SE_USER_DATA>/e2e-finder.json` — an array of `{"op":"open","id":101,"path":"/folder"}` (a Finder window appears; no path = Recents), `existing` (same, a window
   that is already there), `front` (Finder comes to / leaves the front, `value`), `option`, `access` (`allowed|denied|undetermined|notRunning`), `recheck`, `clear`, `delay` (`ms`), `login`
-  (what the system says: `on|off|needsApproval|unavailable`), `login-next` (what the next switch-on gives), `login-fails`, `hidden` (Finder lists it, the window server does not: minimised) / `show`, `relaunch` (`ago` seconds). Test state `features.finderTakeover` = `{enabled, watching, access, taken, left: [{id,
+  (what the system says: `on|off|needsApproval|unavailable`), `login-next` (what the next switch-on gives), `login-fails`, `hidden` (Finder lists it, the window server does not: minimised) / `show`, `relaunch` (`ago` seconds), `window-server` / `list` (`value: "fails"`). Test state `features.finderTakeover` = `{enabled, watching, access, taken, left: [{id,
   reason}], ticks, watches, activations, expected, automationOpened, loginItem, loginFailure, loginSettingsOpened, fake: {windows, closed, listCalls, accessAsks}}`.
   `SE_FINDER_TAKEOVER_TRACE=1` writes what the watch sees and decides (with timings of each Apple event) to stderr: the tool for a hand check of the real Finder.
 - **Hand checks** (a test cannot): the real Desktop double-click, the system's Automation question, ⌥ on a real keyboard, Super Explorer really in front. Run a test copy with another bundle id

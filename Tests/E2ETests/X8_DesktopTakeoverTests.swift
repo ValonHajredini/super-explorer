@@ -217,6 +217,66 @@ struct X8_DesktopTakeoverTests {
         }
     }
 
+    @Test("Every failure takes nothing: the window server's list, Finder's list. A window that is really new is still taken once they work")
+    func failuresTakeNothing() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            // the window server gives no usable list: no watermark, so no watch — and an old window is certainly not "new"
+            try await Self.fake(app, userData, [
+                ["op": "existing", "id": 50, "path": fx.path("Alpha") + "/"], ["op": "window-server", "value": "fails"], ["op": "front", "value": true],
+            ])
+            try await Self.quietMoment()
+            try await Self.fake(app, userData, [["op": "open", "id": 60, "path": fx.path("Beta") + "/"]])
+            try await Self.quietMoment()
+            let failed = try await app.state()
+            #expect(Self.takeover(failed)["watching"].bool == false, "no watermark, no watch")
+            #expect(Self.closed(failed).isEmpty && Self.tabPaths(failed) == [fx.path] && Self.takeover(failed)["taken"].array.isEmpty)
+
+            // Finder's list fails while a watch runs: nothing is decided
+            try await Self.fake(app, userData, [["op": "window-server", "value": "works"], ["op": "list", "value": "fails"], ["op": "front", "value": false]])
+            try await Self.fake(app, userData, [["op": "front", "value": true]])
+            try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
+            try await Self.fake(app, userData, [["op": "open", "id": 70, "path": fx.path("Beta") + "/"]])
+            try await Self.quietMoment(1500)
+            let blind = try await app.state()
+            #expect(Self.closed(blind).isEmpty && Self.tabPaths(blind) == [fx.path] && Self.takeover(blind)["taken"].array.isEmpty && Self.left(blind).isEmpty)
+
+            // Finder answers again: the window that really appeared during the watch is taken, the old ones are not
+            try await Self.fake(app, userData, [["op": "list", "value": "works"]])
+            try await app.waitUntil("window 70 was taken") { Self.closed($0) == [70] && Self.tabPaths($0).contains(fx.path("Beta")) }
+            #expect(Set(Self.windowIDs(try await app.state())) == [50, 60])
+        }
+    }
+
+    @Test("A Finder window listed while no watch runs is old for every later watch (the floor), whatever the window server's highest number says")
+    func floorFromAnIdleList() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            // a minimised disk image window, the newest window of all, and a visible one
+            try await Self.fake(app, userData, [
+                ["op": "existing", "id": 50, "path": fx.path("Alpha") + "/"], ["op": "hidden", "id": 22331, "path": "/Volumes/Disk/"],
+                ["op": "front", "value": true],
+            ])
+            try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
+            // Finder goes to the back; the watch ends after its grace and Finder's windows are listed once
+            try await Self.fake(app, userData, [["op": "front", "value": false]])
+            try await app.waitUntil(timeout: 10, "the watch ended") { Self.takeover($0)["watching"].bool == false }
+            try await app.waitUntil("the floor is the minimised window's number") { Self.takeover($0)["floor"].int == 22331 }
+            // the next watch cannot start below it
+            try await Self.fake(app, userData, [["op": "front", "value": true]])
+            try await app.waitUntil("the second watch began") { Self.takeover($0)["watches"].int == 2 }
+            #expect(Self.takeover(try await app.state())["watermark"].int == 22331)
+            // un-minimised: old
+            try await Self.fake(app, userData, [["op": "show", "id": 22331]])
+            try await Self.quietMoment(800)
+            #expect(Self.closed(try await app.state()).isEmpty)
+        }
+    }
+
     @Test("A Finder that has just been (re)launched puts its old windows back with new numbers: none of them is taken")
     func relaunchedFinderIsLeftAlone() async throws {
         let fx = try Fixture.make(Self.tree)

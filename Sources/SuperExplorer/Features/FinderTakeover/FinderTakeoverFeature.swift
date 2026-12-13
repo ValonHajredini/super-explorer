@@ -10,7 +10,7 @@ import SuperExplorerCore
 /// Recents), `{"op":"front","value":true}` (Finder comes to / leaves the front), `{"op":"option","value":true}` (⌥ down / up),
 /// `{"op":"access","value":"allowed|denied|undetermined|notRunning"}`, `{"op":"existing","id":7,"path":"/folder"}` (a window that is
 /// already there), `{"op":"hidden","id":900,"path":"/folder"}` (Finder lists it, the window server does not: minimised — `show` brings it into
-/// view), `{"op":"relaunch","ago":0}` (Finder was launched this many seconds ago), `{"op":"clear"}`, `{"op":"delay","ms":300}` (Finder's speed), `{"op":"login","value":"on|off|needsApproval|unavailable"}`
+/// view), `{"op":"window-server","value":"fails"}` / `{"op":"list","value":"fails"}` (the window server's list / Finder's list fails; anything else = works), `{"op":"relaunch","ago":0}` (Finder was launched this many seconds ago), `{"op":"clear"}`, `{"op":"delay","ms":300}` (Finder's speed), `{"op":"login","value":"on|off|needsApproval|unavailable"}`
 /// (what the system says the login item is — changed in System Settings), `{"op":"login-fails"}`.
 final class FinderTakeoverFeature: Feature {
     static let openAutomationSettings = "finder-takeover.open-automation-settings"
@@ -62,7 +62,7 @@ final class FinderTakeoverFeature: Feature {
             "enabled": takeover.isEnabled, "watching": takeover.isWatching, "access": takeover.access.rawValue,
             "taken": takeover.taken.map { ["id": $0.id, "path": $0.path] as [String: Any] },
             "left": takeover.left.map { ["id": $0.id, "reason": $0.reason] as [String: Any] },
-            "ticks": takeover.ticks, "watches": takeover.watches, "activations": takeover.activations,
+            "ticks": takeover.ticks, "floor": takeover.planner.floor, "watermark": takeover.planner.watermark ?? NSNull(), "watches": takeover.watches, "activations": takeover.activations,
             "expected": takeover.planner.expected.paths, "automationOpened": automationOpened,
             "loginItem": login.status.rawValue, "loginFailure": login.failure ?? "",
         ]
@@ -89,6 +89,8 @@ final class FinderTakeoverFeature: Feature {
                 case "open", "existing":
                     fake.add(id: step["id"] as? Int ?? 0, path: step["path"] as? String)
                 case "hidden": fake.add(id: step["id"] as? Int ?? 0, path: step["path"] as? String, hidden: true)
+                case "window-server": fake.windowServerFails = step["value"] as? String == "fails"
+                case "list": fake.listFails = step["value"] as? String == "fails"
                 case "relaunch": fake.finderLaunchDate = Date().addingTimeInterval(-(step["ago"] as? Double ?? 0))
                 case "show": fake.show(id: step["id"] as? Int ?? 0)
                 case "front":

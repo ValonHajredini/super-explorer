@@ -32,6 +32,21 @@ public enum TakeoverLeave: String, Sendable, Equatable {
     case requestedByApp
 }
 
+/// What Finder's list looks like: `id<TAB>path` lines. STRICT: one line that does not parse makes the whole answer unusable (`nil`) —
+/// a list with holes in it would shrink what is known, and an unknown window must never look new.
+public enum FinderWindowList {
+    public static func parse(_ text: String) -> [FinderWindowInfo]? {
+        var windows: [FinderWindowInfo] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let id = parts.first.flatMap({ Int($0) }), id > 0 else { return nil }
+            let path = parts.count > 1 ? String(parts[1]) : ""
+            windows.append(FinderWindowInfo(id: id, path: path.isEmpty ? nil : path))
+        }
+        return windows
+    }
+}
+
 public enum TakeoverVerdict: Equatable, Sendable {
     case take(path: String)
     case leave(TakeoverLeave)
@@ -116,6 +131,10 @@ public struct TakeoverPlanner: Sendable, Equatable {
     public private(set) var watermark: Int?
     /// Ids already decided on during this watch (taken or left).
     public private(set) var decided: Set<Int> = []
+    /// The highest Finder window number that is KNOWN to be old: seen on screen in any watch so far, or listed by Finder while no watch was
+    /// running (`raiseFloor`). It only ever rises (until the setting is switched off). A watch's watermark is never below it, so a Finder
+    /// window that was minimised after being seen — newer than every other window of the system — is still not new.
+    public private(set) var floor = 0
     /// On-screen numbers above the watermark seen since the watch began.
     public private(set) var seen: Set<Int> = []
     /// The first list of the watch is in: only now may a window be decided.
@@ -130,9 +149,18 @@ public struct TakeoverPlanner: Sendable, Equatable {
 
     public init() {}
 
+    /// The window server's highest number, if it can be trusted as the watermark of a watch: it must exist, be positive and not be below
+    /// a Finder window that is on screen right now (a listing that came back empty, partial or failed is none of those). `nil` = take
+    /// NOTHING in this watch.
+    public static func validWatermark(_ highest: Int?, finderOnScreen: Set<Int>) -> Int? {
+        guard let highest, highest > 0 else { return nil }
+        if let top = finderOnScreen.max(), top > highest { return nil }
+        return highest
+    }
+
     /// A watch begins (Finder came to the front): every window that exists now stays in Finder.
     public mutating func begin(watermark: Int) {
-        self.watermark = watermark
+        self.watermark = max(watermark, floor)
         decided = []
         seen = []
         baselineApplied = false
@@ -140,8 +168,14 @@ public struct TakeoverPlanner: Sendable, Equatable {
 
     /// A tick saw these window numbers on screen.
     public mutating func observe(onScreen numbers: Set<Int>) {
+        if let top = numbers.max() { floor = max(floor, top) }
         guard let watermark else { return }
         seen.formUnion(numbers.filter { $0 > watermark })
+    }
+
+    /// Finder listed these windows while no watch was running: all of them are old for every later watch.
+    public mutating func raiseFloor(listed windows: [FinderWindowInfo]) {
+        if let top = windows.map(\.id).max() { floor = max(floor, top) }
     }
 
     /// The first list Finder gave in this watch. Whatever it lists above the watermark that has not been on screen since the watch began

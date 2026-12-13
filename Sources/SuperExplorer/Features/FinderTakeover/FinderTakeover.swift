@@ -64,7 +64,7 @@ final class FinderTakeover {
                 MainActor.assumeIsolated { if id == SystemFinderBridge.finderBundleID { self?.finderBecameFront() } }
             }
             askAccess()
-            if bridge.isFinderFrontmost { finderBecameFront() }
+            if bridge.isFinderFrontmost { finderBecameFront() } else { learnFinderWindows() }
         } else {
             if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
             activationObserver = nil
@@ -102,9 +102,15 @@ final class FinderTakeover {
         guard isEnabled else { return }
         lastFront = Date()
         guard !isWatching else { return }
+        // The watermark must be one the window server really gave: a failed, empty or partial list would make every window look new
+        // (watermark 0). Then nothing is watched at all, until Finder comes to the front again.
+        guard let watermark = TakeoverPlanner.validWatermark(bridge.highestWindowNumber(), finderOnScreen: bridge.onScreenWindowNumbers()) else {
+            Self.trace("no usable window number from the window server: nothing is taken in this watch")
+            return
+        }
         isWatching = true
         watches += 1
-        planner.begin(watermark: bridge.highestWindowNumber())
+        planner.begin(watermark: watermark)
         baselineTask = nil
         Self.trace("watch begins, watermark \(planner.watermark ?? -1)")
         // the first list of the watch: it is the planner's baseline (windows hidden right now are never taken later), and it gets the
@@ -116,6 +122,19 @@ final class FinderTakeover {
         timer.tolerance = 0.02
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// While no watch runs, Finder's windows — minimised ones and those on other Spaces too — are listed once, and all of them are old for
+    /// every watch that follows (`TakeoverPlanner.floor`): a Finder window that was minimised after the last watch is newer than every
+    /// other window of the system and would otherwise sit above the next watermark. A failed list changes nothing (the floor never falls).
+    private func learnFinderWindows() {
+        guard isEnabled else { return }
+        let generation = generation
+        Task {
+            guard let windows = await bridge.listWindows(), generation == self.generation else { return }
+            planner.raiseFloor(listed: windows)
+            Self.trace("floor \(planner.floor)")
+        }
     }
 
     /// Has the baseline list of this watch been taken? Asks for it if not (once at a time; a failed list is asked for again next time).
@@ -138,12 +157,14 @@ final class FinderTakeover {
     }
 
     private func stopWatching() {
-        if isWatching { Self.trace("watch ends") }
+        let wasWatching = isWatching
+        if wasWatching { Self.trace("watch ends") }
         baselineTask = nil
         timer?.invalidate()
         timer = nil
         isWatching = false
         relistRequested = false
+        if wasWatching && isEnabled && !bridge.isFinderFrontmost { learnFinderWindows() }
     }
 
     // MARK: the watch
@@ -161,7 +182,8 @@ final class FinderTakeover {
         let onScreen = bridge.onScreenWindowNumbers()
         planner.observe(onScreen: onScreen)
         // a Finder that has only just started puts its old windows back, with new numbers: none of them is new
-        if let launched = bridge.finderLaunchDate, now.timeIntervalSince(launched) < TakeoverWatchRules.finderSettle {
+        // (and one whose start is unknown is treated the same: nothing is taken)
+        guard let launched = bridge.finderLaunchDate, now.timeIntervalSince(launched) >= TakeoverWatchRules.finderSettle else {
             planner.markChecked(onScreen)
             return
         }

@@ -113,6 +113,80 @@ struct FinderTakeoverRulesTests {
         #expect(p.seen.isEmpty)
     }
 
+    // MARK: every failure takes nothing ("everything is new" must never happen)
+
+    @Test func aWatermarkTheWindowServerDidNotReallyGiveIsNone() {
+        #expect(TakeoverPlanner.validWatermark(nil, finderOnScreen: []) == nil, "the list failed")
+        #expect(TakeoverPlanner.validWatermark(0, finderOnScreen: []) == nil, "an empty list would make every window new")
+        #expect(TakeoverPlanner.validWatermark(-5, finderOnScreen: []) == nil)
+        #expect(TakeoverPlanner.validWatermark(100, finderOnScreen: [120]) == nil, "a Finder window on screen is above it: the list is partial")
+        #expect(TakeoverPlanner.validWatermark(100, finderOnScreen: [90, 100]) == 100)
+        #expect(TakeoverPlanner.validWatermark(100, finderOnScreen: []) == 100)
+    }
+
+    @Test func aWatchWithoutAWatermarkTakesNothing() {
+        // the feature does not even start a watch then; and a planner that never began decides nothing, whatever it is told
+        var p = TakeoverPlanner()
+        p.applyBaseline([], onScreen: [])
+        #expect(p.watermark == nil && p.decide([window(1), window(5_000)], now: t0).isEmpty)
+        #expect(!p.hasNewWindow(among: [1, 5_000]))
+    }
+
+    @Test func aWatermarkOfZeroIsNeverUsedByTheFeatureButEvenThenTheBaselineHoldsBack() {
+        // belt and braces: with a zero watermark the baseline still marks every window that is not on screen as known
+        var p = TakeoverPlanner()
+        p.begin(watermark: 0)
+        p.applyBaseline([window(10), window(22_331, "/Volumes/Super Explorer 0.1.0/")], onScreen: [])
+        #expect(p.decide([window(10), window(22_331, "/Volumes/Super Explorer 0.1.0/")], now: t0).isEmpty)
+    }
+
+    @Test func theFloorKeepsAMinimisedWindowOld() {
+        // a Finder window seen on screen in an earlier watch, minimised since: newer than everything else in the system
+        var p = TakeoverPlanner()
+        p.begin(watermark: 100)
+        p.observe(onScreen: [150])               // seen during the first watch
+        p.applyBaseline([], onScreen: [150])
+        #expect(p.floor == 150)
+        p.begin(watermark: 120)                  // the second watch: the window server's highest is lower than the minimised window
+        #expect(p.watermark == 150)
+        p.applyBaseline([window(150)], onScreen: [])
+        #expect(p.decide([window(150)], onScreen: [150], now: t0).isEmpty, "un-minimised during the second watch: still old")
+    }
+
+    @Test func theFloorRisesFromAListOfAnIdleMomentAndNeverFalls() {
+        var p = TakeoverPlanner()
+        p.raiseFloor(listed: [window(22_325), window(22_331), window(10_825)])
+        #expect(p.floor == 22_331)
+        p.raiseFloor(listed: [])               // a list that failed is not "no windows"
+        p.raiseFloor(listed: [window(5)])
+        #expect(p.floor == 22_331)
+        p.begin(watermark: 20_000)             // the visible world's highest is below the minimised disk image window
+        #expect(p.watermark == 22_331)
+        p.applyBaseline([], onScreen: [])
+        #expect(p.decide([window(22_331, "/Volumes/Super Explorer 0.1.0/")], now: t0).isEmpty)
+    }
+
+    @Test func aFailedBaselineDecidesNothing() {
+        // the feature does not call `applyBaseline` when Finder did not answer
+        var p = TakeoverPlanner()
+        p.begin(watermark: 100)
+        #expect(!p.baselineApplied)
+        #expect(p.decide([window(101), window(150)], now: t0).isEmpty)
+        #expect(p.decided.isEmpty, "nothing was used up either")
+    }
+
+    @Test func aListIsReadStrictly() {
+        #expect(FinderWindowList.parse("") == [])
+        #expect(FinderWindowList.parse("101\t/a/b/\n102\t\n") == [FinderWindowInfo(id: 101, path: "/a/b/"), FinderWindowInfo(id: 102, path: nil)])
+        #expect(FinderWindowList.parse("103\n") == [FinderWindowInfo(id: 103, path: nil)])
+        #expect(FinderWindowList.parse("101\t/a\tb/\n") == [FinderWindowInfo(id: 101, path: "/a\tb/")], "a tab inside a path stays in the path")
+        // a line that does not parse makes the whole list unusable: a list with a hole would shrink what is known
+        #expect(FinderWindowList.parse("101\t/a/\nnonsense\n102\t/b/\n") == nil)
+        #expect(FinderWindowList.parse("0\t/a/\n") == nil)
+        #expect(FinderWindowList.parse("-3\t/a/\n") == nil)
+        #expect(FinderWindowList.parse("missing value\n") == nil)
+    }
+
     @Test func aWatchStartsFromTheWindowsOfThatMoment() {
         var p = planner(watermark: 100)
         _ = p.decide([window(101)], now: t0)
