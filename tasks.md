@@ -1,11 +1,11 @@
 # Super Explorer — tasks
 
-Status as of Sunday 13 December 2026, 01:30. GitLab main `5e58e8b` still has the PDF crash. Local main has the crash fix and FS1 merged
-(not pushed); 1110 unit tests and 61 related e2e tests pass. Installed app: build 211 (crash fix, no folder sizes).
+Status as of Sunday 13 December 2026, 01:31. Everything merged is on GitLab main, including the PDF crash fix and FS1. 1110 unit tests
+and 61 related e2e tests passed after the last merge.
 
-Open: a folder's change watcher sometimes never reports a change (seen on main too). The full e2e run is still owed.
+Open: a folder's change watcher sometimes never reports a change (seen on older code too). The full e2e run is still owed.
 
-## Done: on GitLab main (33)
+## Done: on GitLab main (35)
 
 - [x] S0.1 — app window, file list
 - [x] SB1 — sidebar
@@ -40,11 +40,8 @@ Open: a folder's change watcher sometimes never reports a change (seen on main t
 - [x] R1 — open from Dock / Finder (Dock drop, `open -a`, Open With, privacy prompt: check by hand)
 - [x] P2 — code / text / Markdown preview
 - [x] P6 — video / audio preview
-
-## Merged locally, not pushed (2)
-
-- [~] FIX — a PDF no longer crashes the app
-- [~] FS1 — folder sizes
+- [x] FIX — a PDF no longer crashes the app
+- [x] FS1 — folder sizes
 
 ## Not done (8)
 
