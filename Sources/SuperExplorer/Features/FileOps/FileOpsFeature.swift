@@ -7,7 +7,7 @@ import SuperExplorerCore
 final class FileOpsFeature: Feature {
     override class func register(in app: AppRegistry) {
         // typing in a text field (the rename field, the path bar) owns the keys: a shortcut that would act on files is off then
-        let canNew: @MainActor (CommandContext) -> Bool = { !$0.isEditingText }
+        let canNew: @MainActor (CommandContext) -> Bool = { !$0.isEditingText && $0.pane.listsFolder }
         let hasSelection: @MainActor (CommandContext) -> Bool = { !$0.isEditingText && !$0.selection.isEmpty }
 
         app.commands.add(

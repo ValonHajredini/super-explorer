@@ -284,7 +284,13 @@ final class SearchFieldBinder: NSObject, NSSearchFieldDelegate, NSMenuDelegate {
 
     private func textChanged() {
         guard let field else { return }
-        let paneID = context.model.activePane.id
+        // a terminal cannot be searched: typing in the field means the file pane beside it (TM1)
+        var paneID = context.model.activePane.id
+        if !field.stringValue.isEmpty, context.model.activePane.listsFolder == false,
+            let files = context.model.revealFilePane(near: paneID)
+        {
+            paneID = files
+        }
         let wasSearching = context.model.pane(paneID)?.isSearching == true
         context.search.setQuery(field.stringValue, in: paneID)
         // Emptying the field (⌫ over the last letter) ends the search and the folder's list comes back — and a list takes the

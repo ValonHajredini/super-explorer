@@ -273,8 +273,15 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         let pane = context.model.activePane
         let overridden = context.registry.paneOverrides.items.contains { $0.when(pane) }
         let hides = context.registry.view(for: pane.viewMode)?.hidesPreviewPane ?? false
-        return PreviewPaneRules.isShown(
-            userWants: state.userWants, viewHidesPreview: hides, overridden: overridden, windowHasRoom: !noRoom)
+        return PreviewPaneRules.isShown(userWants: wanted, viewHidesPreview: hides, overridden: overridden, windowHasRoom: !noRoom)
+    }
+
+    /// What ⇧⌘P says right now (`PreviewPaneRules.wanted`).
+    var wanted: Bool {
+        let terminal = context.model.activeTab.hasTerminal
+        // the last terminal is gone: the next one starts without the pane again
+        if !terminal, state.besideTerminal { state.besideTerminal = false }
+        return PreviewPaneRules.wanted(userWants: state.userWants, terminalInTab: terminal, besideTerminal: state.besideTerminal)
     }
 
     // MARK: a window too narrow for the pane
@@ -417,12 +424,16 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     var isShowing: Bool { appliedShown == true }
 
     /// ⇧⌘P / View ▸ Show Preview / the toolbar button.
-    func toggle() { setUserWants(!state.userWants) }
+    func toggle() { setUserWants(!wanted) }
 
     func setUserWants(_ wants: Bool) {
-        guard wants != state.userWants else { return }
-        state.userWants = wants
-        persist()
+        guard wants != wanted else { return }
+        if context.model.activeTab.hasTerminal {
+            state.besideTerminal = wants
+        } else {
+            state.userWants = wants
+            persist()
+        }
         applyVisibility(currentShown())
     }
 

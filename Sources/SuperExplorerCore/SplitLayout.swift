@@ -125,9 +125,11 @@ extension TabState {
             change.removed = panes.map(\.id).filter { !keep.contains($0) }
             panes.removeAll { !keep.contains($0.id) }
         } else if panes.count < target {
-            let model = activePane
+            // beside a terminal the new panes copy a FILE pane (more terminals are asked for, never a side effect)
+            let model = activePane.listsFolder ? activePane : filePanes.first ?? activePane
+            let mode = model.listsFolder ? model.viewMode : "list"
             for _ in panes.count..<target {
-                let pane = PaneState(path: model.path, viewMode: model.viewMode, sort: model.sort, showHidden: model.showHidden)
+                let pane = PaneState(path: model.path, viewMode: mode, sort: model.sort, showHidden: model.showHidden)
                 panes.append(pane)
                 change.added.append(pane.id)
             }

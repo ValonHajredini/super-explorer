@@ -1,5 +1,12 @@
 import AppKit
 
+/// A first responder that is no text view but takes typed keys itself (the terminal, TM1). The keys are its own: only chords
+/// with ⌘, and ⌃Tab / ⌃⇧Tab (the tab switch, as in Terminal.app), are still routed to commands.
+protocol RawKeyResponder: NSResponder {
+    /// A chord the responder wants before the menu bar sees it (⌘K, ⌘←). Returns whether it took the event.
+    func takeKey(_ event: NSEvent) -> Bool
+}
+
 /// Shortcuts that are not menu key equivalents: a command's `extraKeys` and the `keys` of a command with no menu line
 /// (Hap's `commands` slot). Called from `SuperExplorerApplication.sendEvent` and from the test driver, so both take the
 /// same path. Skipped while a text field is being edited, so Return in the rename field never "opens" anything.
@@ -20,6 +27,11 @@ enum KeyRouter {
         else { return false }
         if window.firstResponder is NSText { return false }
         let mods = event.modifierFlags.intersection(KeyChord.relevantModifiers)
+        if let raw = window.firstResponder as? RawKeyResponder {
+            if raw.takeKey(event) { return true }
+            // by key code: with Shift the Tab key reports "backtab", not a tab
+            guard mods.contains(.command) || (mods.contains(.control) && event.keyCode == 48) else { return false }
+        }
         guard let chars = event.charactersIgnoringModifiers?.lowercased(), !chars.isEmpty else { return false }
         // with Shift held a real key event reports the SHIFTED character ("{" for ⇧⌘[): a chord is spelled with the key's own
         // character ("cmd+shift+["), so match that too

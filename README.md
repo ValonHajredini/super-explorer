@@ -2,7 +2,7 @@
 
 **A file explorer for macOS — Finder's calm, Explorer's power.**
 
-Super Explorer is a native Mac app (Swift 6, SwiftUI + AppKit, no third-party code) that looks like part of macOS 26: the
+Super Explorer is a native Mac app (Swift 6, SwiftUI + AppKit; its one third-party library draws the terminal) that looks like part of macOS 26: the
 system's Liquid Glass toolbar and floating sidebar, stock lists and controls, SF Symbols, your accent colour, light and dark.
 It keeps what Finder does well (Quick Look, tabs, the sidebar, Finder's shortcuts) and adds what Windows Explorer and a
 power user want: search scoped to the folder you are in, groups of folders, big folders that stay fast, and more on the way.
@@ -27,6 +27,7 @@ Everything in this list is on `main` and has an end-to-end test that drives the 
 | **Groups** | Put folders into a group (like an Android home-screen folder), see the strip above the list and the sidebar's Groups section, open, rename and colour a group. |
 | **Drag and drop** | Drag files out to Finder, Mail or the Desktop and back in; drop on a folder, the list background, a sidebar row or a column. Moves on the same disk, copies across disks or from other apps (⌥ copies, ⌘ moves); folders spring open while you hover. |
 | **"Open here" launcher bar** | A bar of apps above the list (Terminal, Xcode, VS Code…, ⌥1–⌥9) that open the folder you are in. Each folder can have its own set, and its subfolders use it too; apps show only where they fit (Xcode beside a project); your own commands run in the folder. |
+| **Terminal** (⌃`) | Your own shell in a pane beside the files, started in the folder you are in (or right-click a folder ▸ Open Terminal Here). Files dropped or pasted on it type their quoted paths; ⌘K clears, ⌘C / ⌘V copy and paste as in Terminal. |
 | **Quick Look** | Space opens the system Quick Look panel; ← → step through the files. |
 | **Status bar** | "7 items, 3 groups" · "1 selected (3.2 GB)" · the selection's path as crumbs · free space. |
 | **About** | Super Explorer ▸ About Super Explorer: the system About panel with the version and build number. |

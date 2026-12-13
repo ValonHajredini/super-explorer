@@ -8,7 +8,7 @@ final class ClipboardFeature: Feature {
     override class func register(in app: AppRegistry) {
         let clipboard = ClipboardState.shared
         let hasSelection: @MainActor (CommandContext) -> Bool = { !$0.isEditingText && !$0.selection.isEmpty }
-        let canPaste: @MainActor (CommandContext) -> Bool = { !$0.isEditingText && clipboard.hasFiles }
+        let canPaste: @MainActor (CommandContext) -> Bool = { !$0.isEditingText && $0.pane.listsFolder && clipboard.hasFiles }
 
         // no `menu` / `keys`: the standard Edit-menu items reach these through the responder chain
         app.commands.add(

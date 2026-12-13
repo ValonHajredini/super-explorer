@@ -53,10 +53,10 @@ struct N1_PathBarTests {
         try await SuperExplorerApp.withApp(startPath: fx.path("Alpha/Inner")) { app in
             let alpha = try await Self.crumb(app, "Alpha")
             let lines = try await app.contextMenu(x: alpha.frame.midX, y: alpha.frame.midY)
-            #expect(lines == ["Open", "Open in New Tab", "Open in New Window", "-", "Copy Path"], "\(String(describing: lines))")
+            #expect(lines == ["Open", "Open in New Tab", "Open in New Window", "-", "Open Terminal Here", "Copy Path"], "\(String(describing: lines))")
 
             // Copy Path puts the CRUMB's folder (not the current one) on the pasteboard — recorded under e2e, never the real one
-            try await app.contextMenu(x: alpha.frame.midX, y: alpha.frame.midY, pick: 4)
+            try await app.contextMenu(x: alpha.frame.midX, y: alpha.frame.midY, pick: 5)
             #expect(try await app.state().feature("pathbar")["copied"].strings == [fx.path("Alpha")])
 
             // Open in New Tab: a native tab right after this one, on the crumb's folder; this tab stays where it was

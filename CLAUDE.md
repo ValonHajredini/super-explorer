@@ -2602,6 +2602,34 @@ A loaded page that is one flat colour says why under the card (`preview-html.bla
   `features.settings` reports the values, `folderMissing`, `folderAsks`, `isOpen`, `windowNumber` (drive it with `app.overlay(n)`:
   pop-ups with `.popUp(identifier:pick:)`; close it with ⌘W sent to that window — the driver's `menu` acts for the browser window).
 
+### Terminal (TM1: `Features/Terminal`, Core `Terminal/`, `Vendor/SwiftTerm`)
+
+A terminal is **a pane whose `viewMode` is `"terminal"`** (`PaneViewMode.terminal`, a hidden `ViewContribution`); the pane's `path` is the
+folder its shell is in, so splits, the session file and the pane header work on it unchanged. SP1's layouts are the only layout there is.
+
+- **A terminal pane shows no files** (`PaneState.listsFolder`). `BrowserModel.navigate` (not `replace:`), back / forward / up, view mode,
+  sort, hidden files, search and tags asked of a terminal pane go to the file pane beside it (`TabState.filePane(near:)`; a tab of only
+  terminals gets a list on the left). `replace: true` (a vanished folder, an ejected disk) only relabels it. **Ask `listsFolder` before a
+  new feature treats the active pane as a folder view** (New Folder, Paste, the launcher bar and the folder view / sort memories do).
+  A feature that keeps something under a pane id **before** it calls the model (the sidebar's tags and groups) asks
+  `BrowserModel.revealFilePane(near:)` for the pane first: the model's own redirect comes too late for what was filed under a terminal.
+- **Where it opens** (`TabState.placeTerminal`): one pane → Split Right; else the neighbouring file pane turns into it (never the last one);
+  else the tab grows; else the nearest terminal. ⌃` goes between the files and the tab's terminal; "Open Terminal Here" on a folder
+  (right-click, the path bar's crumb) uses a terminal already in that folder, else places one.
+- **The shell** (`ShellProcess`: our own `forkpty`, not SwiftTerm's `LocalProcess`, which only sends SIGTERM — interactive zsh ignores it):
+  a login shell (`$SHELL`, else zsh), environment in Core `ShellLaunch`. Ending it sends SIGHUP to **its own process group** (never by
+  name), closes the pty, SIGKILL after 2 s; `exit` closes the pane. `TerminalSession` owns screen + shell **by pane id**, outside the view
+  controller; the `terminal.host` overlay ends those whose pane is gone or whose window closes. The pane follows the shell's `cd`
+  (`proc_pidinfo`, after output settles) — TM2 builds "Follow folder" on `BrowserModel.setTerminalFolder`.
+- **Keys**: the view is a `RawKeyResponder` — `KeyRouter` routes only ⌘ chords and ⌃Tab past it, so Space, Tab and ⌃C are the shell's.
+  ⌘K / ⌘← / ⌘→ / ⌘⌫ / ⌥← / ⌥→ / ⌥⌦ are Core `TerminalKeys`; ⌘C ⌘V ⌘A are the Edit menu's. A drop or a paste of files types Core
+  `TerminalText.paths` (quoted, no Return). Copy / paste use `ClipboardState`'s pasteboard. A program cannot read or set the clipboard.
+- **Preview** stays away while the tab has a terminal; ⇧⌘P brings it for that tab without changing the saved wish.
+- **SwiftTerm 1.21.0 is vendored** (`Vendor/SwiftTerm/Package.swift` says why: its Metal shader needs the separately downloaded Metal
+  toolchain). Its sources are upstream's: do not edit or format them. Licence in `Resources/ThirdPartyNotices.txt`, copied by `make app`.
+- **Tests**: `state.features.terminal.terminals[]` (pid, running, columns, rows, folder, title, focused, text, screen, insertion,
+  selection). Launch with a fixture `home:` holding a `.zshrc` whose `PROMPT` names no user or host, and `env: ["SHELL": "/bin/zsh"]`.
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and

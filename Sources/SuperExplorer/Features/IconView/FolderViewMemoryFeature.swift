@@ -62,7 +62,7 @@ final class FolderViewMemoryController: NSViewController {
     }
 
     private func look() {
-        let panes = context.model.state.tabs.flatMap(\.panes)
+        let panes = context.model.state.tabs.flatMap(\.filePanes)  // a terminal has no view of a folder
         let ids = Set(panes.map(\.id))
         seen = seen.filter { ids.contains($0.key) }
         for pane in panes {

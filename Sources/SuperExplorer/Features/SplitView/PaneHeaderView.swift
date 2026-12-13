@@ -16,8 +16,8 @@ final class PaneHeaderView: NSView {
     private let closeButton = PaneCloseButton()
     private let tint = NSView()
     private var loop: ObservationLoop?
-    /// The folder `crumbs` was last written for.
-    private var crumbsPath: URL?
+    /// What `crumbs` was last written for: the folder, and whether it is a terminal's title (TM1).
+    private var crumbsKey = ""
 
     static let height: CGFloat = 28
 
@@ -140,8 +140,14 @@ final class PaneHeaderView: NSView {
         let tab = model.activeTab
         guard let pane = model.pane(context.paneID) else { return }
         let split = tab.panes.count > 1
-        if isHidden == split { isHidden = !split }
-        guard split else { return }
+        // a terminal says which shell it is and where, and can be closed, also when it is the only pane
+        let terminal = !pane.listsFolder
+        let shown = split || terminal
+        if isHidden == shown { isHidden = !shown }
+        guard shown else { return }
+        badge.isHidden = !split
+        backButton.isHidden = terminal
+        count.isHidden = terminal
         let number = SplitPaneNumbering.number(of: context.paneID, in: tab)
         let active = tab.activePaneID == context.paneID
 
@@ -151,11 +157,17 @@ final class PaneHeaderView: NSView {
         badge.setAccessibilityLabel(String(localized: "Pane \(number)"))
 
         // the names are asked of the file system: once per folder, not with every selection change of any pane
-        if crumbsPath != pane.path {
-            crumbsPath = pane.path
-            crumbs.stringValue = SplitPaneNumbering.crumbs(of: pane.path)
+        let key = "\(terminal) \(pane.path.path)"
+        if crumbsKey != key {
+            crumbsKey = key
+            let title =
+                terminal
+                ? TerminalTitle.make(
+                    shell: TerminalSession.userShellName, folder: pane.path.path, home: AppServices.shared.environment.home.path)
+                : nil
+            crumbs.stringValue = title ?? SplitPaneNumbering.crumbs(of: pane.path)
             crumbs.toolTip = pane.path.path
-            crumbs.setAccessibilityLabel(pane.path.path)
+            crumbs.setAccessibilityLabel(title ?? pane.path.path)
         }
         crumbs.textColor = active ? .labelColor : .secondaryLabelColor
 
@@ -165,8 +177,9 @@ final class PaneHeaderView: NSView {
         count.stringValue = text
 
         backButton.isEnabled = pane.canGoBack
-        closeButton.setAccessibilityLabel(String(localized: "Close Pane \(number)"))
-        closeButton.toolTip = String(localized: "Close Pane \(number)")
+        let closeTitle = terminal ? String(localized: "Close Terminal") : String(localized: "Close Pane \(number)")
+        closeButton.setAccessibilityLabel(closeTitle)
+        closeButton.toolTip = closeTitle
         closeButton.setAccessibilityIdentifier("split.close:\(number)")
         backButton.setAccessibilityIdentifier("split.back:\(number)")
 
@@ -184,7 +197,12 @@ final class PaneHeaderView: NSView {
     }
 
     @objc private func close() {
-        SplitActions.close(context.paneID, in: context.window)
+        if context.model.pane(context.paneID)?.listsFolder == false {
+            SplitActions.finishEditing(in: context.window)
+            context.model.closeTerminal(context.paneID)  // alone in its tab it turns back into the folder's list
+        } else {
+            SplitActions.close(context.paneID, in: context.window)
+        }
     }
 }
 

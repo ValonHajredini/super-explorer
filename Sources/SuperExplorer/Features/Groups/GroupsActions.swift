@@ -45,7 +45,8 @@ enum GroupsActions {
 
     /// A sidebar row: go to the folder the group lives in, with the group open over it.
     static func open(_ group: FolderGroup, in context: WindowContext) {
-        let pane = context.model.activePane
+        // the strip the group opens over belongs to a file pane: from a terminal (TM1) that is the one beside it
+        guard let id = context.model.revealFilePane(near: context.model.activePane.id), let pane = context.model.pane(id) else { return }
         let parent = PathUtil.url(group.parent)
         if pane.path.fileNormalized != parent {
             context.model.navigate(pane.id, to: parent)

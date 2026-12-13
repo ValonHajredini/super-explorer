@@ -9,6 +9,11 @@ let package = Package(
         .library(name: "SuperExplorerCore", targets: ["SuperExplorerCore"]),
         .library(name: "E2EKit", targets: ["E2EKit"]),
     ],
+    dependencies: [
+        // The terminal pane's emulator (TM1): escape sequences, scrollback, drawing and input methods — a VT emulator is not
+        // worth writing. SwiftTerm 1.21.0 (MIT), vendored: see Vendor/SwiftTerm/Package.swift for why.
+        .package(path: "Vendor/SwiftTerm")
+    ],
     targets: [
         // Pure logic: Foundation only (no AppKit / SwiftUI). Models, sorting, formatting, paths, packages,
         // settings. Everything here is `Sendable` and unit-tested by `CoreTests`.
@@ -20,7 +25,7 @@ let package = Package(
         // or function says `nonisolated` / `@concurrent` (FSEvents callbacks, the socket server, directory IO).
         .executableTarget(
             name: "SuperExplorer",
-            dependencies: ["SuperExplorerCore"],
+            dependencies: ["SuperExplorerCore", .product(name: "SwiftTerm", package: "SwiftTerm")],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
 
