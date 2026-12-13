@@ -9,7 +9,13 @@ import WebKit
 /// is never answered.
 @MainActor
 final class HTMLSchemeHandler: NSObject, WKURLSchemeHandler {
-    struct Served: Equatable { var path: String; var status: Int; var reason: String? }
+    struct Served: Equatable {
+        var path: String
+        var status: Int
+        var reason: String?
+        /// Set for the page itself when `HTMLStage` rewrote it.
+        var staged: HTMLStage.Info? = nil
+    }
 
     let resolver: HTMLResourceResolver
     private var active: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -63,7 +69,7 @@ final class HTMLSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private enum Loaded: Sendable {
-        case file(Data, mimeType: String, contentType: String)
+        case file(Data, mimeType: String, contentType: String, staged: HTMLStage.Info?)
         case refused(HTMLResourceResolver.Refusal)
         case unreadable
     }
@@ -72,9 +78,14 @@ final class HTMLSchemeHandler: NSObject, WKURLSchemeHandler {
         switch resolver.resolve(requestPath: path) {
         case .refused(let why): return .refused(why)
         case .allowed(let real, let mimeType, let isDocument):
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: real), options: .uncached) else { return .unreadable }
+            guard var data = try? Data(contentsOf: URL(fileURLWithPath: real), options: .uncached) else { return .unreadable }
+            var staged: HTMLStage.Info?
+            if isDocument, let result = HTMLStage.stage(data, slot: resolver.slot) {
+                data = result.html
+                staged = result.info
+            }
             let contentType = isDocument ? HTMLPreview.documentContentType(for: data) : mimeType
-            return .file(data, mimeType: mimeType, contentType: contentType)
+            return .file(data, mimeType: mimeType, contentType: contentType, staged: staged)
         }
     }
 
@@ -91,13 +102,13 @@ final class HTMLSchemeHandler: NSObject, WKURLSchemeHandler {
         let status: Int
         let body: Data
         switch loaded {
-        case .file(let data, _, let contentType):
+        case .file(let data, _, let contentType, let staged):
             status = 200
             body = data
             servedBytes += Int64(data.count)
             headers["Content-Type"] = contentType
             headers["Content-Length"] = String(data.count)
-            record(Served(path: path, status: 200, reason: nil))
+            record(Served(path: path, status: 200, reason: nil, staged: staged))
         case .refused(let why):
             status = why == .missing ? 404 : 403
             body = Data()

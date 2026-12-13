@@ -2528,6 +2528,12 @@ from the listing.
 - I2 (compress) adds its line next to Extract in `ContextMenuGroup.file` and can reuse `TransferKind` / `measure:` the same way; a tar / 7z story adds
   a reader beside `ZipReader` and keeps `ZipTree` + the extractor's plan-then-write shape.
 
+**Pages a browser draws as nothing (`HTMLStage`, Core).** The scheme handler rewrites the document it serves (never the file): a
+`<template>`-only fragment is unwrapped; a video composition index (`data-composition-src`) gets the scenes that start at 0 s, each
+with its own container name (all are `#root`) and without caption layers. A composition (`data-composition-id`) is a still: its
+scripts are removed and a small fit script scales its canvas with a CSS transform (`pageZoom` stops at WebKit's minimum text size).
+A loaded page that is one flat colour says why under the card (`preview-html.blank`, `.staged` in the test state).
+
 ## Rules of the road (every feature)
 
 - **Accessibility identifiers are the test API.** Every interactive element and every row gets one, stable and

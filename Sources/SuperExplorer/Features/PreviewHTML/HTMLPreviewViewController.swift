@@ -79,6 +79,11 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
     private var pageState = "waiting"
     private var pageMessage: String?
     private var appliedScale: Double = 1
+    /// Set when the page was rewritten to be drawable at all (`HTMLStage`).
+    private var staged: HTMLStage.Info?
+    /// The loaded page is one flat colour.
+    private var drewNothing = false
+    private var blankTask: Task<Void, Never>?
     /// The colour of the page's top-left corner once it is drawn (e2e only: "is this page readable?" without running a script).
     private var pageBackground: String?
 
@@ -103,6 +108,7 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
     isolated deinit {
         pageTask?.cancel()
         probeTask?.cancel()
+        blankTask?.cancel()
         dropWebView()
         HTMLPreviewStats.shared.liveRenderers -= 1
     }
@@ -205,7 +211,10 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
     /// The page is laid out up to 1280 px wide and zoomed to the box it has (`HTMLPreview.layout`): the pane's width is never the page's.
     private func applyPageScale() {
         guard let webView, content.bounds.width > 1 else { return }
-        let layout = HTMLPreview.layout(boxWidth: Double(content.bounds.width))
+        // a page with a canvas scales itself (`HTMLStage`): it is laid out at the box's own size
+        let layout =
+            staged?.width != nil
+            ? HTMLPreview.Layout(width: Double(content.bounds.width), scale: 1) : HTMLPreview.layout(boxWidth: Double(content.bounds.width))
         guard abs(layout.scale - appliedScale) > 0.001 || abs(Double(webView.pageZoom) - layout.scale) > 0.001 else { return }
         appliedScale = layout.scale
         webView.pageZoom = CGFloat(layout.scale)
@@ -263,7 +272,8 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
         modeControl.selectedSegment = mode == .source ? 1 : 0
         card.isHidden = mode == .source
         webView?.isHidden = mode == .source || pageMessage != nil
-        noteLabel.stringValue = HTMLPreview.renderedNote
+        noteLabel.stringValue =
+            drewNothing ? HTMLPreview.blankNote : staged != nil ? HTMLPreview.stagedNote : HTMLPreview.renderedNote
         noteLabel.isHidden = mode == .source
         message.stringValue = pageMessage ?? ""
         message.isHidden = pageMessage == nil
@@ -274,7 +284,10 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
     private func loadPage() {
         pageTask?.cancel()
         probeTask?.cancel()
+        blankTask?.cancel()
         pageBackground = nil
+        staged = nil
+        drewNothing = false
         if let size = entry.size, size > HTMLPreview.documentLimit {
             // a page of many megabytes would stall the pane: say so; its source (the first megabyte) is one click away
             dropWebView()
@@ -403,7 +416,14 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
     /// counts — matched by the path that was asked for, which is not the real path for a link (or under `/tmp`) — never one of its
     /// pictures or style sheets: a refused one (`//host/logo.png` is such a request) leaves the page as it is.
     private func answered(_ served: HTMLSchemeHandler.Served) {
-        guard served.status != 200, pageState == "loading", served.path == requestedPath else { return }
+        guard pageState == "loading", served.path == requestedPath else { return }
+        if served.status == 200 {
+            guard let info = served.staged else { return }
+            staged = info
+            applyPageScale()
+            refreshChrome()
+            return
+        }
         if served.reason == HTMLResourceResolver.Refusal.tooBig.rawValue {
             var info = stat()
             _ = stat(entry.url.path, &info)  // the file behind a link: `entry.size` is the link's own
@@ -419,6 +439,36 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
         applyPageScale()
         refreshChrome()
         probeBackground()
+        lookForBlankPage()
+    }
+
+    /// A page that is filled from the internet or by another program loads fine and shows one flat colour: say why instead of
+    /// leaving an empty box. Looked at after its scripts had a moment to draw.
+    private func lookForBlankPage() {
+        blankTask?.cancel()
+        blankTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let webView = self?.webView else { return }
+            let configuration = WKSnapshotConfiguration()
+            configuration.snapshotWidth = 320
+            guard let image = try? await webView.takeSnapshot(configuration: configuration), !Task.isCancelled, let self else { return }
+            drewNothing = Self.isFlat(image)
+            refreshChrome()
+        }
+    }
+
+    private static func isFlat(_ image: NSImage) -> Bool {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil), cg.width > 0, cg.height > 0 else { return false }
+        var pixels = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        guard
+            let context = CGContext(
+                data: &pixels, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        return stride(from: 0, to: pixels.count, by: 4).allSatisfy { i in
+            (0..<3).allSatisfy { abs(Int(pixels[i + $0]) - Int(pixels[$0])) <= 8 }
+        }
     }
 
     private func fail(_ text: String) {
@@ -488,6 +538,8 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
             "sourceShown": sourceController.map { !$0.view.isHidden && textState == "ready" } ?? false,
             "pageShown": mode == .rendered && webView.map { !$0.isHidden } ?? false,
             "pageBackground": pageBackground as Any? ?? NSNull(),
+            "staged": staged != nil,
+            "blank": drewNothing,
         ]
         if mode == .source, let text { result["sourceView"] = text }
         result["firstResponder"] = view.window?.firstResponder.map { String(describing: type(of: $0)) } ?? ""

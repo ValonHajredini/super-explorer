@@ -72,6 +72,10 @@ public enum HTMLPreview {
         /// The width the page is laid out at, in CSS pixels, and the zoom (`WKWebView.pageZoom`) that brings it back to the pane.
         public var width: Double
         public var scale: Double
+        public init(width: Double, scale: Double) {
+            self.width = width
+            self.scale = scale
+        }
     }
 
     /// Lay a page out at up to `pageWidth` and scale it to fill a box `boxWidth` wide.
@@ -193,6 +197,16 @@ public enum HTMLPreview {
         return "text/html"
     }
 
+    /// The note under a page that `HTMLStage` made drawable.
+    public static var stagedNote: String {
+        String(localized: "A still frame of a video composition, without its animation. Source shows the file as it is.")
+    }
+
+    /// The note under a page that drew one flat colour.
+    public static var blankNote: String {
+        String(localized: "This page shows nothing by itself: it needs the internet or another program to fill it. Source shows its code.")
+    }
+
     /// The note under the rendered page.
     public static var renderedNote: String {
         String(localized: "Scripts run without a network here, and clicks are off. Open in a browser to use the page.")
@@ -240,6 +254,14 @@ public struct HTMLResourceResolver: Sendable, Equatable {
         let limit = isDocument ? HTMLPreview.documentLimit : HTMLPreview.resourceLimit
         guard Int64(info.st_size) <= limit else { return .refused(.tooBig) }
         return .allowed(path: path, mimeType: mimeType, isDocument: isDocument)
+    }
+
+    /// The scene a composition index names in a slot: a page below the document's folder, read from its real place. Blocking.
+    public func slot(_ relativePath: String) -> Data? {
+        guard HTMLStage.isSlotPath(relativePath), let real = Self.realPath(root + "/" + relativePath) else { return nil }
+        guard real.hasPrefix(root == "/" ? "/" : root + "/") else { return nil }
+        guard case .allowed = check(real, mimeType: "text/html", isDocument: true) else { return nil }
+        return try? Data(contentsOf: URL(fileURLWithPath: real), options: .uncached)
     }
 
     static func realPath(_ path: String) -> String? {
