@@ -7,6 +7,11 @@ import SuperExplorerCore
 final class PathBarView: NSView, NSTextFieldDelegate {
     static let height: CGFloat = 28
     static let itemID = "pathbar"
+    /// From this window width on, the search field keeps `searchWidth` beside the bar; below it the toolbar folds search to a button.
+    private static let wideWindow: CGFloat = 1900
+    private static let searchWidth: CGFloat = 300
+    private var searchRoom: NSLayoutConstraint?
+    private var resizeObserver: NSObjectProtocol?
     /// The room the bar keeps for itself; in a tighter window the search field folds to its button, then the split buttons go.
     private static let minimumWidth: CGFloat = 140
     /// Below this width the "⌘L to type a path" hint makes way for the crumbs.
@@ -179,6 +184,29 @@ final class PathBarView: NSView, NSTextFieldDelegate {
     /// A click beside the crumbs — the bar's margins, the hint — types a path, like one on the crumbs' empty part.
     override func mouseDown(with event: NSEvent) { beginEditing() }
 
+    // MARK: sharing the toolbar
+
+    /// The bar stretches over everything the toolbar has left, which would fold the search field even in a huge window.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        resizeObserver = nil
+        guard let window else { return }
+        resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.shareWithSearch() }
+        }
+        DispatchQueue.main.async { [weak self] in self?.shareWithSearch() }  // the other items are there a turn later
+    }
+
+    private func shareWithSearch() {
+        guard let window, let search = window.toolbar?.items.lazy.compactMap({ $0 as? NSSearchToolbarItem }).first else { return }
+        if searchRoom?.firstItem !== search.searchField {
+            searchRoom?.isActive = false
+            searchRoom = search.searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.searchWidth)
+        }
+        searchRoom?.isActive = window.frame.width >= Self.wideWindow
+    }
+
     // MARK: the toolbar item
 
     static func makeToolbarItem(context: WindowContext) -> NSToolbarItem {
@@ -186,6 +214,8 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         item.label = String(localized: "Path Bar")
         item.paletteLabel = item.label
         item.view = PathBarView(context: context)
+        item.minSize = NSSize(width: minimumWidth, height: height)
+        item.maxSize = NSSize(width: 4000, height: height)
         return item
     }
 
