@@ -47,6 +47,8 @@ struct GeneralSettingsView: View {
             Toggle(isOn: showHidden) { Text("Show hidden files") }
                 .padding(.top, 12)
                 .accessibilityIdentifier("settings.show-hidden")
+
+            FileViewerSettingsRows()
         }
         .formStyle(.columns)
         .padding(20)
