@@ -1853,6 +1853,11 @@ a caller says another), a view takes its own `PaneContext`.
   on. Hand check, done for X11 in a real Finder: mount the image, `open disk "<name>"` with Finder in the BACKGROUND (an installed Super Explorer
   with the X8 takeover on takes Finder windows while Finder is in front), read `icon size of icon view options of container window` (128) and
   `screencapture -l <window id>`; Finder's AppleScript `background picture` errors for a bookmarked picture even when it draws it.
+  **The .dmg file's own icon (X12).** The last step of `make-dmg.sh` gives the .dmg file the app's icon in Finder (`scripts/file-icon.swift set`:
+  `NSWorkspace.setIcon` — the icon goes into the file's extended attributes, `com.apple.ResourceFork` + the custom-icon flag in
+  `com.apple.FinderInfo`), AFTER signing: the image's data and its signature are untouched (`codesign --verify` and `hdiutil verify` still pass).
+  It travels with a Finder copy, AirDrop or a disk; a plain web download drops extended attributes and with them the icon (every app's .dmg is
+  so). `verify-dmg.sh` checks the flag and the icon (`file-icon check`).
 - **`scripts/verify-dmg.sh [dmg]`** attaches the image read-only at `/private/tmp/se-verify-dmg.XXXXXX` (`SE_VERIFY_PREFIX` renames it),
   checks `hdiutil verify`, the contents (app, `Applications` link, layout), `codesign --verify --deep --strict`, the Info.plist (version = `VERSION`,
   numeric build, category, minimum macOS 26.0, copyright, the folder document type, `SEDistributionBuild`), arm64 and `LC_BUILD_VERSION` sdk ≥ 26,

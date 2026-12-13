@@ -8,6 +8,7 @@
 #   * the image's own checksum (hdiutil verify)
 #   * the disk has the app, a link to /Applications and the window layout (.DS_Store, re-read by scripts/dmg-layout.swift), and the
 #     background picture's bookmark finds the picture on the disk as it is mounted here (X11)
+#   * the .dmg file itself shows the app's icon in Finder (X12)
 #   * codesign --verify --deep --strict on the app inside the image
 #   * the Info.plist: the version from VERSION, a numeric build, the category, the minimum macOS, the copyright, the folder document
 #     type (Viewer, rank Alternate), the folder privacy usage descriptions, and SEDistributionBuild (the installed app ignores
@@ -45,6 +46,9 @@ cleanup() {
 trap cleanup EXIT
 
 check "the disk image's checksum is valid (hdiutil verify)" hdiutil verify -quiet "$DMG"
+if swiftc -O "$ROOT/scripts/file-icon.swift" -o "$TOOLS/file-icon" >/dev/null 2>&1; then
+  check "the .dmg file shows the app's icon in Finder (custom icon)" "$TOOLS/file-icon" check "$DMG"
+fi
 
 if ! hdiutil attach -quiet "$DMG" -readonly -nobrowse -noverify -noautoopen -mountpoint "$MNT" >/dev/null 2>&1; then
   fail "the disk image attaches"
