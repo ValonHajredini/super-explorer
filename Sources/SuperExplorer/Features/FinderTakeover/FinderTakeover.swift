@@ -7,7 +7,7 @@ import SuperExplorerCore
 /// this watcher asks Finder which folder it shows, closes the window and opens the folder as a new tab here.
 ///
 /// It watches only while Finder is the frontmost app (plus `TakeoverWatchRules.graceAfterLosingFront`): a double-click on the Desktop
-/// activates Finder first. A tick (100 ms) is a window-server look at Finder's on-screen window numbers and ⌥ — no Apple event; only
+/// activates Finder first. A tick (1/60 s) is a window-server look at Finder's on-screen window numbers and ⌥ — no Apple event; only
 /// a number that was not there before asks Finder for its list. Every decision is `TakeoverPlanner`'s (Core).
 @MainActor
 @Observable
@@ -194,6 +194,10 @@ final class FinderTakeover {
         requestList()
     }
 
+    /// Finder is asked about each new window number by itself (`bridge.windowTarget`, ~5 ms) rather than for the whole list (~165 ms):
+    /// the same rules decide (`planner.decide` — above the watermark, on screen now, past the baseline, not decided before), only
+    /// the question is smaller. A window with no folder behind it stays in Finder; one Finder did not answer for is asked again in a
+    /// second (nothing is taken meanwhile).
     private func requestList() {
         guard !listingInFlight else {
             relistRequested = true
@@ -205,14 +209,25 @@ final class FinderTakeover {
         let generation = generation
         let asked = bridge.onScreenWindowNumbers()
         asking = asked
+        let candidates = planner.newNumbers(among: asked)
         Task {
             // nothing is decided before the baseline list is in (it names the windows that were hidden when the watch began)
             let ready = await ensureBaseline()
-            let windows = ready ? await bridge.listWindows() : nil
+            var answered = ready
+            for id in ready ? candidates : [] {
+                let answer = await bridge.windowTarget(id: id)
+                guard generation == self.generation else { return }
+                switch answer {
+                case let answer?:
+                    handle([FinderWindowInfo(id: id, path: answer.path)], onScreen: asked.union(bridge.onScreenWindowNumbers()))
+                    planner.markChecked([id])
+                case nil:
+                    answered = false   // Finder did not answer: this one is asked about again
+                }
+            }
             guard generation == self.generation else { return }
             listingInFlight = false
-            if let windows {
-                handle(windows, onScreen: asked.union(bridge.onScreenWindowNumbers()))
+            if answered {
                 planner.markChecked(asked)
             } else {
                 retryAt = Date().addingTimeInterval(1)   // Finder did not answer: take nothing, ask again in a second
@@ -223,7 +238,7 @@ final class FinderTakeover {
 
     private func handle(_ windows: [FinderWindowInfo], onScreen: Set<Int>) {
         let now = Date()
-        Self.trace("Finder lists \(windows.map { "\($0.id)" }.joined(separator: ",")), on screen \(onScreen.sorted())")
+        Self.trace("Finder shows \(windows.map { "\($0.id): \($0.path ?? "-")" }.joined(separator: ",")), on screen \(onScreen.sorted())")
         for decision in planner.decide(windows, onScreen: onScreen, now: now) {
             Self.trace("window \(decision.id): \(decision.verdict)")
             switch decision.verdict {
@@ -238,13 +253,14 @@ final class FinderTakeover {
 
     // MARK: the takeover
 
-    /// Open the folder here as a tab, bring Super Explorer forward and close Finder's window. The folder opens AT ONCE and Finder's
-    /// window is closed alongside, not before: an Apple event to Finder takes 40–250 ms, and activation is only granted for a moment
-    /// after the user's click.
+    /// Close Finder's window, open the folder here as a tab and bring Super Explorer forward. The close is sent FIRST (X9): it runs on
+    /// the bridge's own queue, so it never waits for the open, and Finder fades the window out for ~0.3 s after it, which is the
+    /// part of the flash nothing can shorten. The folder opens straight after, in the same main-thread turn: activation is only
+    /// granted for a moment after the user's click.
     private func take(windowID: Int, path: String, now: Date) {
+        Task { _ = await bridge.close(windowID: windowID) }
         let url = PathUtil.url(path)
         if planner.shouldOpen(path, now: now) { open(url) }
-        Task { _ = await bridge.close(windowID: windowID) }
     }
 
     private func open(_ url: URL) {

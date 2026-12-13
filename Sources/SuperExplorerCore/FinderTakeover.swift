@@ -47,6 +47,25 @@ public enum FinderWindowList {
     }
 }
 
+/// What Finder answers when asked about ONE window by its id (X9): the folder the window shows, or none (`path == nil`: Recents,
+/// AirDrop, Network… — and also an id that is no Finder window at all, a Get Info panel or a window that has gone again: the script
+/// swallows that error, so both read the same and both stay in Finder). The script answers `ok<TAB>path`. STRICT as the list is:
+/// anything else is no answer (`nil`), and no answer takes nothing.
+public struct FinderWindowAnswer: Equatable, Sendable {
+    public var path: String?
+
+    public init(path: String?) { self.path = path }
+
+    public static func parse(_ text: String?) -> FinderWindowAnswer? {
+        guard let text else { return nil }
+        let line = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.first == "ok" else { return nil }
+        let path = parts.count > 1 ? String(parts[1]) : ""
+        return FinderWindowAnswer(path: path.isEmpty ? nil : path)
+    }
+}
+
 public enum TakeoverVerdict: Equatable, Sendable {
     case take(path: String)
     case leave(TakeoverLeave)
@@ -188,9 +207,12 @@ public struct TakeoverPlanner: Sendable, Equatable {
     }
 
     /// Is any of these on-screen window numbers one a list is worth asking for? (Not decided yet and above the watermark.)
-    public func hasNewWindow(among numbers: Set<Int>) -> Bool {
-        guard let watermark else { return false }
-        return numbers.contains { $0 > watermark && !decided.contains($0) }
+    public func hasNewWindow(among numbers: Set<Int>) -> Bool { !newNumbers(among: numbers).isEmpty }
+
+    /// …and which ones, oldest first (X9: Finder is asked about each of them by its id, not for its whole list).
+    public func newNumbers(among numbers: Set<Int>) -> [Int] {
+        guard let watermark else { return [] }
+        return numbers.filter { $0 > watermark && !decided.contains($0) }.sorted()
     }
 
     /// These on-screen numbers have been looked at: whatever Finder did not list among them is no folder window (a Get Info panel, a
@@ -253,8 +275,9 @@ public struct TakeoverWatchRules: Sendable {
     /// A Finder that started less than this long ago takes nothing: it restores its old windows, with new numbers, after it launches
     /// (a crash, `killall Finder`, login).
     public static let finderSettle: TimeInterval = 10
-    /// One tick: look at Finder's on-screen windows (cheap, no Apple event) and note ⌥.
-    public static let tick: TimeInterval = 0.1
+    /// One tick: look at Finder's on-screen windows (cheap, no Apple event: ~0.3 ms) and note ⌥. A window is found on average half a
+    /// tick after it shows (X9: 1/60 s instead of 0.1 s).
+    public static let tick: TimeInterval = 1.0 / 60
 
     public init() {}
 }

@@ -1948,10 +1948,19 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   (never asking) whenever the app comes forward. `NSAppleEventsUsageDescription` names the takeover.
 - **Watching costs nothing while you work elsewhere.** The watch begins when `NSWorkspace.didActivateApplicationNotification` says Finder is in front (a
   Desktop double-click activates Finder first; so do `open <folder>`, a Dock folder, ⌘N) and ends `TakeoverWatchRules.graceAfterLosingFront` (3 s) after it
-  stops being frontmost. A tick (100 ms, main run loop) reads ⌥ and Finder's on-screen window numbers from the window server — no Apple event; only a
-  number that is new asks Finder for its list (`NSAppleScript` on one serial queue; `repeat with w in every Finder window` + `id of w` fails with -1700,
-  iterate `Finder window i`; a window with no alias target — Recents, AirDrop, Network — has an empty path). **CPU (debug build, `top`):** 0.1–0.3 % idle with
-  the feature on and any other app in front (same as off); 0.8–1.1 % of a core while Finder is frontmost and the watch ticks.
+  stops being frontmost. A tick (1/60 s since X9, main run loop; `CGWindowListCopyWindowInfo` costs 0.26 ms) reads ⌥ and Finder's on-screen window numbers from the window
+  server — no Apple event; only a number that is new asks Finder, about THAT window only (`bridge.windowTarget(id:)`, `Finder window id N`, `NSAppleScript` on one serial queue; a window with no alias
+  target — Recents, AirDrop, Network, or an id that is no Finder window at all — answers an empty path and stays in Finder). The whole list (`repeat with w in every Finder window` + `id of w` fails with -1700,
+  iterate `Finder window i`) is asked for once per watch, as the baseline. **CPU (debug build, whole-process `ps` cputime over 20 s; the test copy itself idles at ~36 % of a core, so read the differences):**
+  no difference from "off" while another app is in front (no timer runs); while Finder is frontmost and the watch ticks: +0.8 % of a core at 10 Hz (X8), +1.8 % at 60 Hz (X9).
+- **How long Finder's window shows (X9) — where the time goes.** Measured with Finder in the background (a recorder polling the window server every 2 ms; windows made on the second display):
+  Finder fades a closed window out for ~0.27 s AFTER the close event returns (alpha 1 → 0.5 at ~55 + 40 ms, < 0.1 at ~140 ms, < 0.03 at ~170 ms, gone from the window list at ~320 ms), whatever we do — that part is Finder's own
+  animation and nothing here shortens it (moving the window off-screen first is slower, the move is animated too: visually gone at ~250 ms against ~220 ms; `set visible … to false` is refused; collapsing is a 0.5 s genie;
+  Finder's `DisableAllAnimations` would very likely remove the fade, but it is the user's own Finder preference and the app does not touch it). The close itself neither waits for the open nor for the
+  activation (own queue). What WAS ours, per step, before → after: detection by the tick 0–100 ms (avg 50) → 0–17 ms (avg 8); asking Finder 165 ms (whole list) → 14–30 ms (one window; an Apple event to Finder costs about
+  one frame, 16.6 ms, so an `exists` check first doubled it and was dropped, a combined read-and-close event was SLOWER at 70–100 ms than the two events at ~20 + ~33); the close event 33–50 ms, now sent before the open.
+  Total from the window showing to gone from the window list ~0.51 s → ~0.32 s (5 runs each: 488–525 ms → 308–332 ms); alpha < 0.5 after ~285 ms → ~95 ms, alpha < 0.1 after ~330 ms → ~145 ms.
+  The owner's recorder on the real Desktop showed 0.74–0.81 s before (slower first Apple events, a busier Mac).
 - **What is "new" (the safety rule).** Finder's window `id` IS the window server's window number (checked: 24050 = 24050), and window numbers only grow
   system-wide. At the start of a watch `TakeoverPlanner.begin(watermark:)` is given the highest number of the whole system (`CGWindowListCopyWindowInfo(.optionAll)`,
   one look, ~6 ms); **a window is taken only if its id is above it**. A window that was open before — behind others, minimised, on another Space (the
@@ -1963,7 +1972,7 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   since), so a listed window is taken only if the window server shows a window with that very number on screen right now (`decide(_:onScreen:)`; if Finder's `id` and the
   window number ever disagreed, nothing would match and nothing would be taken); (2) the first list of every watch is the baseline (`applyBaseline`): what it lists above the
   watermark and that has not been on screen since the watch began was hidden, so it is known and never taken, whenever it shows later; nothing is decided before the baseline is in
-  (`requestList` waits for `ensureBaseline`; a failed baseline is asked for again); (3) a Finder launched less than `TakeoverWatchRules.finderSettle` (10 s) ago takes nothing — it restores its old
+  (`requestList` waits for `ensureBaseline`; a failed baseline is asked for again; since X9 each new number is then asked about alone — the same `decide` rules, one window at a time); (3) a Finder launched less than `TakeoverWatchRules.finderSettle` (10 s) ago takes nothing — it restores its old
   windows with new numbers (`killall Finder`, a crash, login). **Every failure takes nothing — "everything is new" must never be reachable:** the watermark must come from a usable window-server list
   (`TakeoverPlanner.validWatermark`: present, positive, not below a Finder window that is on screen); otherwise no watch starts. Finder's list is read strictly (`FinderWindowList.parse`: one bad line = no
   answer, never a shorter list) and a failed list decides nothing and is asked for again (baseline included). Finder's launch date unknown = nothing taken. A **floor** (monotone) holds the highest Finder number
@@ -1988,14 +1997,14 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   the final build, Super Explorer in front 0.63–0.74 s after the open, right behind the takeover** · an Apple event `tell application id "<ours>" to activate` 4 of 4 (works, needs a round trip, not used).
   (The first prototype's failure was most likely the owner's own running Super Explorer with the same bundle id, which received the Apple event / the `NSWorkspace.open`.) `FocusHandOver` activates
   only while Finder is still the frontmost app, so a user who has moved on is not pulled back. **Order:** the folder opens and Super Explorer is activated AT ONCE, Finder's window is closed alongside
-  (an Apple event to Finder takes 40–250 ms and activation is granted only for a moment after the click; the first Apple event of a session costs ~190 ms, so the watch starts with a throwaway list).
+  (an Apple event to Finder takes 40–250 ms and activation is granted only for a moment after the click; the first Apple event of a session costs ~190 ms, so the watch starts with a throwaway list). Since X9 the close is SENT first and the open follows in the same main-thread turn.
   The first seconds after the app's launch are slow (session restore holds the main thread), which no takeover can help.
-- **Seam (`SE_E2E=1`).** The bridge to Finder is `FinderBridge` (`access`, `listWindows`, `close`, `onScreenWindowNumbers`, `highestWindowNumber`, `isFinderFrontmost`, `isOptionDown`);
+- **Seam (`SE_E2E=1`).** The bridge to Finder is `FinderBridge` (`access`, `listWindows`, `windowTarget`, `close`, `onScreenWindowNumbers`, `highestWindowNumber`, `isFinderFrontmost`, `isOptionDown`);
   under e2e it is a `FakeFinderBridge` (the real Finder is never touched, `NSApp.activate` is never called) and the login item is a `FakeLoginItem` (never registered). The command
   `finder-takeover.e2e` reads `<SE_USER_DATA>/e2e-finder.json` — an array of `{"op":"open","id":101,"path":"/folder"}` (a Finder window appears; no path = Recents), `existing` (same, a window
   that is already there), `front` (Finder comes to / leaves the front, `value`), `option`, `access` (`allowed|denied|undetermined|notRunning`), `recheck`, `clear`, `delay` (`ms`), `login`
   (what the system says: `on|off|needsApproval|unavailable`), `login-next` (what the next switch-on gives), `login-fails`, `hidden` (Finder lists it, the window server does not: minimised) / `show`, `relaunch` (`ago` seconds), `window-server` / `list` (`value: "fails"`). Test state `features.finderTakeover` = `{enabled, watching, access, taken, left: [{id,
-  reason}], ticks, watches, activations, expected, automationOpened, loginItem, loginFailure, loginSettingsOpened, fake: {windows, closed, listCalls, accessAsks}}`.
+  reason}], ticks, watches, activations, expected, automationOpened, loginItem, loginFailure, loginSettingsOpened, fake: {windows, closed, listCalls, targetCalls, accessAsks}}`.
   `SE_FINDER_TAKEOVER_TRACE=1` writes what the watch sees and decides (with timings of each Apple event) to stderr: the tool for a hand check of the real Finder.
 - **Hand checks** (a test cannot): the real Desktop double-click, the system's Automation question, ⌥ on a real keyboard, Super Explorer really in front. Run a test copy with another bundle id
   (a `cp -R` of `dist/Super Explorer.app` with `CFBundleIdentifier` changed and re-signed), **never** the same id as an installed copy that is running, and a throwaway folder: close only

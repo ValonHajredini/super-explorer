@@ -99,6 +99,8 @@ struct X8_DesktopTakeoverTests {
             #expect(Self.windowIDs(done) == [101], "the older window is still in Finder")
             #expect(Self.takeover(done)["taken"].array.count == 1 && Self.takeover(done)["activations"].int == 1)
             #expect(done.feature("openFromOutside")["batches"].array.count == 1, "it came in through the same door as a Dock drop")
+            // X9: Finder is asked about the one new window, not for the whole list again (the one list of the watch is the baseline)
+            #expect(done.feature("finderTakeover")["fake"]["targetCalls"].int == 1 && done.feature("finderTakeover")["fake"]["listCalls"].int == 1)
         }
     }
 
@@ -147,7 +149,8 @@ struct X8_DesktopTakeoverTests {
             #expect(Self.closed(calm).isEmpty && Self.tabPaths(calm) == [fx.path] && Self.takeover(calm)["taken"].array.isEmpty)
             #expect(Self.left(calm)["10"] == nil, "an old window is not even looked at")
             let ticks = calm.feature("finderTakeover")["ticks"].int ?? 0
-            try await app.waitUntil("⌥ has been up for a moment") { ($0.feature("finderTakeover")["ticks"].int ?? 0) >= ticks + 15 }
+            // the grace after ⌥ is 1.2 s; a tick is 1/60 s (X9), so 90 ticks are 1.5 s
+            try await app.waitUntil("⌥ has been up for a moment") { ($0.feature("finderTakeover")["ticks"].int ?? 0) >= ticks + 90 }
             try await Self.fake(app, userData, [["op": "open", "id": 205, "path": fx.path("Beta") + "/"]])
             try await app.waitUntil("an ordinary window is taken") { Self.closed($0) == [205] && Self.tabPaths($0).contains(fx.path("Beta")) }
             #expect(Set(Self.windowIDs(try await app.state())) == [50, 201, 202, 10, 203, 204])

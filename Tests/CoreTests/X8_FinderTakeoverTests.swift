@@ -204,6 +204,51 @@ struct FinderTakeoverRulesTests {
         #expect(p.hasNewWindow(among: [90, 101, 102]))
     }
 
+    // MARK: one window at a time (X9)
+
+    @Test func theNumbersToAskAboutAreTheNewOnesOldestFirst() {
+        var p = planner(watermark: 100)
+        #expect(p.newNumbers(among: [90, 105, 101, 103, 100]) == [101, 103, 105], "above the watermark only, oldest first")
+        p.markChecked([103])
+        #expect(p.newNumbers(among: [90, 105, 101, 103]) == [101, 105], "one that was decided is not asked about again")
+        #expect(TakeoverPlanner().newNumbers(among: [5_000]).isEmpty, "before a watch begins nothing is new")
+    }
+
+    @Test func aSingleWindowAnswerIsReadStrictly() {
+        #expect(FinderWindowAnswer.parse("ok\t/Users/me/Desktop/a b/") == FinderWindowAnswer(path: "/Users/me/Desktop/a b/"))
+        #expect(FinderWindowAnswer.parse("ok\t") == FinderWindowAnswer(path: nil), "no folder behind the window (Recents, AirDrop) or no such window")
+        #expect(FinderWindowAnswer.parse("ok") == FinderWindowAnswer(path: nil))
+        #expect(FinderWindowAnswer.parse("ok\t/a\tb/") == FinderWindowAnswer(path: "/a\tb/"), "a tab inside a path stays in the path")
+        // anything else is no answer at all, and no answer takes nothing
+        #expect(FinderWindowAnswer.parse(nil) == nil)
+        #expect(FinderWindowAnswer.parse("") == nil)
+        #expect(FinderWindowAnswer.parse("none") == nil)
+        #expect(FinderWindowAnswer.parse("missing value") == nil)
+        #expect(FinderWindowAnswer.parse("okay\t/a/") == nil)
+        #expect(FinderWindowAnswer.parse("OK\t/a/") == nil)
+    }
+
+    @Test func aSingleWindowIsDecidedByTheSameRules() {
+        // what the feature does now: one `decide` per answered window, with the window server's on-screen numbers
+        var p = planner(watermark: 100)
+        let taken = p.decide([window(101, "/Users/me/Desktop/Beta")], onScreen: [101], now: t0)
+        #expect(taken.map(\.verdict) == [.take(path: "/Users/me/Desktop/Beta")])
+        #expect(p.decide([window(101, "/Users/me/Desktop/Beta")], onScreen: [101], now: t0).isEmpty, "decided once")
+        // below the watermark, not on screen, in the Trash, wanted by the app, ⌥ held: all stay in Finder
+        #expect(p.decide([window(99, "/a")], onScreen: [99], now: t0).isEmpty)
+        #expect(p.decide([window(102, "/a")], onScreen: [], now: t0).isEmpty)
+        #expect(p.decide([window(103, "/Users/me/.Trash")], onScreen: [103], now: t0).map(\.verdict) == [.leave(.trash)])
+        p.expected.expect(["/Users/me/Gamma"], now: t0)
+        #expect(p.decide([window(104, "/Users/me/Gamma")], onScreen: [104], now: t0).map(\.verdict) == [.leave(.requestedByApp)])
+        p.option.note(held: true, at: t0)
+        #expect(p.decide([window(105, "/Users/me/Delta")], onScreen: [105], now: t0).map(\.verdict) == [.leave(.optionHeld)])
+    }
+
+    @Test func theWatchLooksOften() {
+        // a window is found, on average, half a tick after it shows: a tick must be short, and it stays cheap (no Apple event)
+        #expect(TakeoverWatchRules.tick <= 0.02 && TakeoverWatchRules.tick > 0)
+    }
+
     // MARK: what stays in Finder
 
     @Test func windowsWithNoRealFolderStayInFinder() {

@@ -20,6 +20,9 @@ protocol FinderBridge: AnyObject {
     func access(ask: Bool) async -> FinderAccess
     /// Finder's windows with the folder each shows, in Finder's own order. `nil` = Finder did not answer (nothing is taken then).
     func listWindows() async -> [FinderWindowInfo]?
+    /// What ONE Finder window shows, asked for by its id (X9: a single-window question takes ~16 ms warm, the whole list ~165 ms).
+    /// `nil` = Finder did not answer; nothing is taken then.
+    func windowTarget(id: Int) async -> FinderWindowAnswer?
     /// Close one Finder window by id. `true` when Finder did.
     func close(windowID: Int) async -> Bool
     /// Numbers of Finder's windows on screen right now — cheap and synchronous (no Apple event): the "something may have appeared"
@@ -108,6 +111,33 @@ final class SystemFinderBridge: FinderBridge {
     /// `id<TAB>path` lines.
     nonisolated static func parse(_ text: String) -> [FinderWindowInfo]? { FinderWindowList.parse(text) }
 
+    /// One window. NO `exists` check first: every Apple event costs Finder about one frame (~16 ms), and the `try` already covers an id
+    /// that is no Finder window (a Get Info panel, a window that has gone): its path stays empty and it stays in Finder. An answer
+    /// is `ok<TAB>path`; only a failure of the event itself (Finder busy, gone) is an error, and that is no answer.
+    nonisolated private static func targetScript(id: Int) -> String {
+        """
+        tell application "Finder"
+        	set p to ""
+        	try
+        		set p to POSIX path of ((target of Finder window id \(id)) as alias)
+        	end try
+        	return "ok" & tab & p
+        end tell
+        """
+    }
+
+    func windowTarget(id: Int) async -> FinderWindowAnswer? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let started = Date()
+                var error: NSDictionary?
+                let text = NSAppleScript(source: Self.targetScript(id: id))?.executeAndReturnError(&error).stringValue
+                FinderTakeover.trace("target of \(id) took \(Int(Date().timeIntervalSince(started) * 1000)) ms\(error.map { ", error \($0)" } ?? "")")
+                continuation.resume(returning: error == nil ? FinderWindowAnswer.parse(text) : nil)
+            }
+        }
+    }
+
     func close(windowID: Int) async -> Bool {
         await withCheckedContinuation { continuation in
             queue.async {
@@ -190,6 +220,16 @@ final class FakeFinderBridge: FinderBridge {
         try? await Task.sleep(for: delay)
         listCalls += 1
         return accessAnswer == .allowed && !listFails ? windows : nil
+    }
+
+    private(set) var targetCalls = 0
+
+    /// One window, as the real Finder answers: its folder, or none when there is no such window. A test can make Finder fail (`listFails`).
+    func windowTarget(id: Int) async -> FinderWindowAnswer? {
+        try? await Task.sleep(for: delay)
+        targetCalls += 1
+        guard accessAnswer == .allowed, !listFails else { return nil }
+        return FinderWindowAnswer(path: windows.first(where: { $0.id == id })?.path)
     }
 
     func close(windowID: Int) async -> Bool {
