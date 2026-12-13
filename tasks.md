@@ -2,7 +2,7 @@
 
 Status as of Sunday 13 December 2026, after the restart. All 37 planned stories are done, on GitLab main and installed
 plus 9 extra items (D2, FLK, CR1, DS2, FIX, MS1, X1, X2, X3).
-X3 (13 December): 1421 unit tests pass; full e2e run in two halves (646 tests), 6 failures: 3 from X3, fixed and their
+X3 (13 December): the bar fills the toolbar (121 related e2e tests rerun after that change). 1421 unit tests pass; full e2e run in two halves (646 tests), 6 failures: 3 from X3, fixed and their
 suites rerun; 3 intermittent (two drops, one speed budget), passing alone.
 X2 (13 December): 1421 unit tests and the 46 related e2e tests pass; the full e2e was not rerun for it.
 X1 (13 December): a second window is visible over a full one, app memory and a terminal button in the sidebar.
