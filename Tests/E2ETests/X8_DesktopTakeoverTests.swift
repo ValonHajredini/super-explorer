@@ -196,8 +196,8 @@ struct X8_DesktopTakeoverTests {
         }
     }
 
-    @Test("A folder that cannot be opened here after Finder's window was closed goes back to Finder: the user is never left with nothing")
-    func unopenableFolderGoesBackToFinder() async throws {
+    @Test("A folder that cannot be opened here leaves Finder's window as it is: the user is never left with nothing (X10: Finder's window is closed only once ours is open)")
+    func unopenableFolderStaysInFinder() async throws {
         let fx = try Fixture.make(Self.tree)
         let userData = try Self.makeUserData(enabled: true)
         defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
@@ -205,12 +205,15 @@ struct X8_DesktopTakeoverTests {
             try await Self.fake(app, userData, [["op": "front", "value": true]])
             try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
             try await Self.quietMoment(1500)
-            // the folder is gone by the time we try to open it (Finder's window is closed first)
+            // the folder is gone by the time we try to open it
             try await Self.fake(app, userData, [["op": "open", "id": 811, "path": fx.path("Vanished") + "/"]])
-            try await app.waitUntil("Finder got the folder back") { Self.takeover($0)["restoredToFinder"].int == 1 }
+            try await app.waitUntil("Finder keeps the folder") { Self.takeover($0)["leftInFinder"].int == 1 }
+            try await Self.quietMoment(300)
             let state = try await app.state()
             #expect(state.windows.count == 1, "no window opened for a folder that is not there")
-            #expect(state.opened == [fx.path("Vanished")], "the folder was handed to Finder again")
+            #expect(Self.closed(state).isEmpty, "Finder's window was not closed")
+            #expect(Self.windowIDs(state) == [811], "Finder still shows it")
+            #expect(state.opened.isEmpty, "nothing had to be handed back to Finder")
         }
     }
 

@@ -62,7 +62,7 @@ final class FinderTakeoverFeature: Feature {
             "enabled": takeover.isEnabled, "watching": takeover.isWatching, "access": takeover.access.rawValue,
             "taken": takeover.taken.map { ["id": $0.id, "path": $0.path] as [String: Any] },
             "left": takeover.left.map { ["id": $0.id, "reason": $0.reason] as [String: Any] },
-            "ticks": takeover.ticks, "floor": takeover.planner.floor, "watermark": takeover.planner.watermark ?? NSNull(), "watches": takeover.watches, "activations": takeover.activations, "restoredToFinder": takeover.restoredToFinder,
+            "ticks": takeover.ticks, "floor": takeover.planner.floor, "watermark": takeover.planner.watermark ?? NSNull(), "watches": takeover.watches, "activations": takeover.activations, "leftInFinder": takeover.leftInFinder,
             "expected": takeover.planner.expected.paths, "automationOpened": automationOpened,
             "loginItem": login.status.rawValue, "loginFailure": login.failure ?? "",
         ]
@@ -86,8 +86,11 @@ final class FinderTakeoverFeature: Feature {
             let login = LoginItems.shared.service as? FakeLoginItem
             for step in steps {
                 switch step["op"] as? String {
-                case "open", "existing":
-                    fake.add(id: step["id"] as? Int ?? 0, path: step["path"] as? String)
+                case "open", "existing":   // "frame": {"x","y","width","height"} in AppKit coordinates — where the window is (X10)
+                    let frame = (step["frame"] as? [String: Double]).map {
+                        SessionFrame(x: $0["x"] ?? 0, y: $0["y"] ?? 0, width: $0["width"] ?? 0, height: $0["height"] ?? 0)
+                    }
+                    fake.add(id: step["id"] as? Int ?? 0, path: step["path"] as? String, frame: frame)
                 case "hidden": fake.add(id: step["id"] as? Int ?? 0, path: step["path"] as? String, hidden: true)
                 case "window-server": fake.windowServerFails = step["value"] as? String == "fails"
                 case "list": fake.listFails = step["value"] as? String == "fails"

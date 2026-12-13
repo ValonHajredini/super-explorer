@@ -28,6 +28,10 @@ protocol FinderBridge: AnyObject {
     /// Numbers of Finder's windows on screen right now — cheap and synchronous (no Apple event): the "something may have appeared"
     /// signal. Anything that is not a window of Finder (menu bar, desktop) is left out.
     func onScreenWindowNumbers() -> Set<Int>
+    /// Where Finder's window `id` is on screen, in AppKit screen coordinates — cheap and synchronous (one window-server look, no Apple
+    /// event). Only the stand-in for Finder's own `bounds` (`FinderWindowAnswer.bounds`), which the folder taken from the window opens at
+    /// (X10): while the window's opening zoom runs, this is the animated rectangle. `nil` = the window server does not know the window.
+    func windowFrame(id: Int) -> SessionFrame?
     /// The highest window number of the whole system right now (all owners, on screen or not — one cheap window-server look): every
     /// window that exists has a number up to it, every window made later a higher one. `nil` when the window server did not give a usable
     /// list (failed, empty, no numbers): the watch then takes nothing.
@@ -115,17 +119,25 @@ final class SystemFinderBridge: FinderBridge {
     /// is no Finder window (a Get Info panel, a window that has gone: -1700 / -1728) or to a window with no folder behind it
     /// (Recents, AirDrop: -1700) is a plain "no folder" and the window stays in Finder. ANY OTHER error (Finder busy or gone, the
     /// Automation permission withdrawn: -1712, -600, -609, -1743…) is no answer at all: nothing is taken and the window is asked about
-    /// again, as a failed list always was. An answer is `ok<TAB>path`, an error `error<TAB>number`.
+    /// again, as a failed list always was. An answer is `ok<TAB>l,t,r,b<TAB>path` (X10: the window's final `bounds`, the frame the folder
+    /// opens at; empty when Finder gives none — read in the same event, so it costs no round trip), an error `error<TAB>number`.
     nonisolated private static func targetScript(id: Int) -> String {
         """
         tell application "Finder"
         	set p to ""
+        	set b to ""
         	try
         		set p to POSIX path of ((target of Finder window id \(id)) as alias)
         	on error errMsg number n
         		if n is not in {-1700, -1728, -1708, -1719, -10006} then return "error" & tab & n
         	end try
-        	return "ok" & tab & p
+        	if p is not "" then
+        		try
+        			set {l, t, r, btm} to bounds of Finder window id \(id)
+        			set b to (l as text) & "," & (t as text) & "," & (r as text) & "," & (btm as text)
+        		end try
+        	end if
+        	return "ok" & tab & b & tab & p
         end tell
         """
     }
@@ -179,6 +191,17 @@ final class SystemFinderBridge: FinderBridge {
             }.compactMap { $0[kCGWindowNumber as String] as? Int })
     }
 
+    func windowFrame(id: Int) -> SessionFrame? {
+        guard id > 0, id <= Int(UInt32.max), let primary = NSScreen.screens.first,
+            let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(id)) as? [[String: Any]],
+            let info = list.first(where: { ($0[kCGWindowNumber as String] as? Int) == id }),
+            let bounds = info[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds)
+        else { return nil }
+        let frame = WindowPlacement.appKitFrame(
+            fromWindowServer: SessionFrame(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
+            primaryHeight: primary.frame.height)
+        return frame.isUsable ? frame : nil
+    }
     func highestWindowNumber() -> Int? {
         guard let list = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else { return nil }
         return list.compactMap { $0[kCGWindowNumber as String] as? Int }.max()
@@ -233,7 +256,11 @@ final class FakeFinderBridge: FinderBridge {
         try? await Task.sleep(for: delay)
         targetCalls += 1
         guard accessAnswer == .allowed, !listFails else { return nil }
-        return FinderWindowAnswer(path: windows.first(where: { $0.id == id })?.path)
+        // Finder's `bounds` (window-server coordinates) of a window the driver gave a frame: the conversion is its own inverse
+        let bounds = frames[id].flatMap { frame in
+            NSScreen.screens.first.map { WindowPlacement.appKitFrame(fromWindowServer: frame, primaryHeight: $0.frame.height) }
+        }
+        return FinderWindowAnswer(path: windows.first(where: { $0.id == id })?.path, bounds: bounds)
     }
 
     func close(windowID: Int) async -> Bool {
@@ -245,17 +272,22 @@ final class FakeFinderBridge: FinderBridge {
     }
 
     func onScreenWindowNumbers() -> Set<Int> { Set(windows.map(\.id)).subtracting(hidden) }
+    /// Where each window is, as the driver said (AppKit coordinates); a window given no frame has none, as one the window server lost.
+    private(set) var frames: [Int: SessionFrame] = [:]
+    func windowFrame(id: Int) -> SessionFrame? { windows.contains { $0.id == id } ? frames[id] : nil }
     /// What the window server's list shows: a hidden window is not part of it (that is how a hidden one can be newer than the highest number).
     func highestWindowNumber() -> Int? { windowServerFails ? nil : max(1, windows.map(\.id).filter { !hidden.contains($0) }.max() ?? 1) }
 
-    func add(id: Int, path: String?, hidden isHidden: Bool = false) {
+    func add(id: Int, path: String?, hidden isHidden: Bool = false, frame: SessionFrame? = nil) {
         windows.append(FinderWindowInfo(id: id, path: path))
         if isHidden { hidden.insert(id) }
+        frames[id] = frame
     }
     /// A hidden window comes into view (un-minimised, its Space came forward).
     func show(id: Int) { hidden.remove(id) }
     func removeAll() {
         windows.removeAll()
         hidden = []
+        frames = [:]
     }
 }
