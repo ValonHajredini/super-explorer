@@ -6,7 +6,8 @@
 # It attaches the image read-only at a temporary mount point (not in Finder's sidebar, no window), checks what is on it, then detaches
 # and deletes the mount point. It never copies the app anywhere and never opens it.
 #   * the image's own checksum (hdiutil verify)
-#   * the disk has the app, a link to /Applications and the window layout (.DS_Store, re-read by scripts/dmg-layout.swift)
+#   * the disk has the app, a link to /Applications and the window layout (.DS_Store, re-read by scripts/dmg-layout.swift), and the
+#     background picture's bookmark finds the picture on the disk as it is mounted here (X11)
 #   * codesign --verify --deep --strict on the app inside the image
 #   * the Info.plist: the version from VERSION, a numeric build, the category, the minimum macOS, the copyright, the folder document
 #     type (Viewer, rank Alternate), the folder privacy usage descriptions, and SEDistributionBuild (the installed app ignores
@@ -61,6 +62,10 @@ check "Applications is a link to /Applications" test "$(readlink "$MNT/Applicati
 if [ -f "$MNT/.DS_Store" ]; then
   if swiftc -O "$ROOT/scripts/dmg-layout.swift" -o "$TOOLS/dmg-layout" >/dev/null 2>&1 && "$TOOLS/dmg-layout" check "$MNT/.DS_Store" >"$TOOLS/layout.txt" 2>&1; then
     pass "the window layout reads back ($(grep -c . "$TOOLS/layout.txt") records: $(grep -o 'WindowBounds=.*' "$TOOLS/layout.txt"))"
+    if [ -f "$MNT/.background/background.tiff" ]; then   # X11: the background picture, and Finder's way to it
+      check "the window shows a picture (backgroundType 2)" grep -q "backgroundType=2" "$TOOLS/layout.txt"
+      check "the background bookmark finds the picture on this disk, wherever it is mounted" grep -qF "background=$(cd "$MNT" && pwd -P)/.background/background.tiff" "$TOOLS/layout.txt"
+    fi
   else
     fail "the window layout (.DS_Store) does not read back"
   fi

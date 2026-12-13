@@ -1,0 +1,8 @@
+Use your image generation tool to create ONE image and save it as /private/tmp/se-X11/bg-codex.png (copy the generated file there). It is the background of a macOS disk-image installer window for an app called Super Explorer (its icon is attached: an open folder, sunny yellow #FFC43D back and clear blue #1A7FE8 front, on a warm off-white #F2F0EA squircle).
+
+Exact requirements:
+- Landscape 3:2 (generate 1536x1024). The window it fills shows two 128-point icons in one row at the same height: the app on the LEFT and the Applications folder on the RIGHT. In image proportions their centres are at x = 28% and x = 72% of the width, both at y = 47% of the height. Each icon needs a calm, EMPTY round area of about 30% of the image height around its centre: no shapes, no lines, no texture there. Also keep a clear empty band from y = 62% to y = 72% (the icon names are drawn there by Finder) and keep the bottom 18% quiet and plain (a caption is added there later).
+- Between the two icon areas: one elegant, soft, hand-drawn-looking curved arrow pointing from left to right, in the blue #1A7FE8 at about 70% opacity, its body arching slightly upward, starting just right of the left empty area and ending just left of the right empty area, centred vertically at about y = 45%.
+- Background: very light, airy, native-macOS feeling — a smooth warm off-white to very pale cool-white gradient, with two or three large, very soft, blurred translucent 'liquid glass' blobs in pale blue and pale yellow at the far edges (corners), never near the icons or the arrow. Minimal, premium, Apple-like, lots of white space.
+- ABSOLUTELY NO TEXT, letters, numbers, logos, icons, folders, UI elements or watermarks anywhere in the image.
+When done, print the final file path.
