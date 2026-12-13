@@ -134,7 +134,7 @@ final class SystemFinderBridge: FinderBridge {
         	if p is not "" then
         		try
         			set {l, t, r, btm} to bounds of Finder window id \(id)
-        			set b to (l as text) & "," & (t as text) & "," & (r as text) & "," & (btm as text)
+        			set b to ((l as integer) as text) & "," & ((t as integer) as text) & "," & ((r as integer) as text) & "," & ((btm as integer) as text)
         		end try
         	end if
         	return "ok" & tab & b & tab & p
@@ -202,6 +202,7 @@ final class SystemFinderBridge: FinderBridge {
             primaryHeight: primary.frame.height)
         return frame.isUsable ? frame : nil
     }
+
     func highestWindowNumber() -> Int? {
         guard let list = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else { return nil }
         return list.compactMap { $0[kCGWindowNumber as String] as? Int }.max()
