@@ -70,6 +70,12 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
         browser.action = #selector(browserClicked(_:))
         browser.doubleAction = #selector(browserDoubleClicked(_:))
         browser.menuProvider = { [weak self] row, column in self?.contextMenu(row: row, column: column) }
+        browser.allowsTypeSelect = false  // X14: type-to-select is `GridTypeSelect`'s (`ColumnBrowser.keyDown`)
+        browser.typeSelectRows = { [weak self] column in
+            guard let children = self?.listedFolder(inColumn: column)?.children else { return nil }
+            return (children.count, { children[$0].name })
+        }
+        browser.onTypeSelect = { [weak self] column, row in self?.typeSelect(row: row, inColumn: column) }
         browser.setAccessibilityIdentifier("column-view")
         browser.setAccessibilityLabel(String(localized: "Columns"))
         browser.translatesAutoresizingMaskIntoConstraints = false
@@ -404,8 +410,13 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
 
     // MARK: NSBrowserDelegate — type-select and dragging
 
-    func browser(_ browser: NSBrowser, typeSelectStringForRow row: Int, inColumn column: Int) -> String? {
-        (browser.item(atRow: row, inColumn: column) as? ColumnNode)?.name
+    /// Typing a name (X14, `GridTypeSelect`): the focused column's rows searched like the list's — the first name that starts with
+    /// what is typed, else the NEAREST name — and the row picked becomes the column's only selection, like a click.
+    private func typeSelect(row: Int, inColumn column: Int) {
+        guard column >= 0, column <= browser.lastColumn, row >= 0 else { return }
+        select([row], inColumn: column)
+        browser.scrollRowToVisible(row, inColumn: column)
+        syncModel()
     }
 
     /// A row drags its file only from its icon or name, as everywhere (MS1). From the empty rest of the row the column's own

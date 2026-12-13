@@ -86,6 +86,8 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         collectionView.onRangeClick = { [weak self] hit in self?.selectRange(to: hit.item) }
         collectionView.onPressed = { [weak self] hit, flags in self?.pressed(hit, flags) }
         collectionView.onExtend = { [weak self] direction in self?.extendSelection(direction) }
+        collectionView.typeSelectEntries = { [weak self] in self?.entries ?? [] }  // X14
+        collectionView.onTypeSelect = { [weak self] index in self?.typeSelect(index) }
         collectionView.touchesFile = { [weak self] path, band in self?.band(band, touches: path.item) ?? true }  // MS1
         collectionView.dragDrop = GridDragDrop(collectionView: collectionView, context: context) { [weak self] in self?.entries ?? [] }  // D1
 
@@ -392,6 +394,16 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         anchorURL = anchor
         focusURL = entries[index].url
         collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
+    }
+
+    /// Typing a name (X14): the item it picks is the only one selected — through the model, like a click — becomes the ⇧ anchor
+    /// and is scrolled into view.
+    private func typeSelect(_ index: Int) {
+        guard index >= 0, index < entries.count else { return }
+        let path = IndexPath(item: index, section: 0)
+        collectionView.selectionIndexPaths = [path]
+        pushSelection()
+        collectionView.scrollToItems(at: [path], scrollPosition: .nearestVerticalEdge)
     }
 
     private func extendSelection(_ direction: GridSelection.Direction) {

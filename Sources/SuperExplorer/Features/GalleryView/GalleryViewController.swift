@@ -108,6 +108,8 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         collectionView.onRangeClick = { [weak self] hit in self?.selectRange(to: hit.item) }
         collectionView.onPressed = { [weak self] hit, _ in self?.pressed(hit) }
         collectionView.onExtend = { [weak self] direction in self?.extendSelection(direction) }
+        collectionView.typeSelectEntries = { [weak self] in self?.entries ?? [] }  // X14
+        collectionView.onTypeSelect = { [weak self] index in self?.typeSelect(index) }
         collectionView.dragDrop = GalleryDragDrop(collectionView: collectionView, context: context) { [weak self] in self?.entries ?? [] }  // D2
 
         scrollView.documentView = collectionView
@@ -522,6 +524,14 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
         anchorURL = anchor
         focusURL = entries[index].url
         syncPreview()
+    }
+
+    /// Typing a name (X14): the item it picks is the only one selected — through the model, like a click — and the preview goes to it
+    /// (it also becomes the ⇧ anchor); the strip centres on it as it does for ← / →.
+    private func typeSelect(_ index: Int) {
+        guard index >= 0, index < entries.count else { return }
+        collectionView.selectionIndexPaths = [IndexPath(item: index, section: 0)]
+        pushSelection()
     }
 
     private func extendSelection(_ direction: GridSelection.Direction) {

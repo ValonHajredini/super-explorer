@@ -8,8 +8,7 @@ import SuperExplorerCore
 ///   search to find, so the icon's frame is worked out from the row the item has in its column (`place(of:)`) — the file in the
 ///   column that lists it, the pane's folder (nothing selected) in its parent's column. A row scrolled out of sight gives `.zero`
 ///   and the panel fades instead of zooming.
-/// - **Space in the middle of a name being typed.** `NSBrowser`'s own type-to-select asks its delegate before every key; a plain Space
-///   with no search under way is Quick Look's, every other key the search's (`QuickLookTypeSelect`), exactly as in the list.
+/// - **Space in the middle of a name being typed** is the name's: `ColumnBrowser` is `TypeSelectsWithSpaces` (`QuickLookTypeSelect`).
 extension ColumnViewController: QuickLookSource {
     /// Where an item-based `NSBrowser` draws a row's icon inside the row's rectangle (measured on macOS 27): its cell starts drawing
     /// 18 pt in (the rounded selection takes 10 of them), and the icon sits on the name's baseline, a little above the row's middle.
@@ -33,11 +32,5 @@ extension ColumnViewController: QuickLookSource {
 
     func quickLookTransitionImage(for url: URL) -> NSImage? {
         self.place(of: url.fileNormalized).map { AppServices.shared.icons.icon(for: $0.entry) }
-    }
-}
-
-extension ColumnViewController {
-    func browser(_ browser: NSBrowser, shouldTypeSelectFor event: NSEvent, withCurrentSearch searchString: String?) -> Bool {
-        QuickLookTypeSelect.shouldTypeSelect(for: event, searchString: searchString, in: browser)
     }
 }
