@@ -13,7 +13,7 @@ public final class ZipFileSource: ZipByteSource {
     public let size: UInt64
 
     public init(url: URL) throws {
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC)
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)  // a pipe named "x.zip" must not hold a thread for ever
         guard fd >= 0 else { throw ZipError.unreadable(String(cString: strerror(errno))) }
         var info = stat()
         guard fstat(fd, &info) == 0 else {

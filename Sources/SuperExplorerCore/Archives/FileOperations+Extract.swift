@@ -33,7 +33,8 @@ extension FileOperations {
             let working = destination.appendingPathComponent(StagingLedger.holderName(operation: operation), isDirectory: true)
             try FileSystem.makeDirectoryExclusively(working)
             holder = working
-            let staged = try ZipExtractor.write(plan, from: source, into: working, tracker: transfer)
+            let staged = try ZipExtractor.write(
+                plan, from: source, into: working, tracker: transfer, quarantine: ZipExtractor.quarantine(of: archive))
             try transfer?.throwIfCancelled()
             let landed = try land(staged, in: destination, nameAt: { FileNaming.pasteName(plan.folderName, isDirectory: true, n: $0) })
             result.items.append(JournalItem(from: archive, to: landed))
@@ -59,7 +60,10 @@ extension FileOperations {
     static func requireRoom(_ bytes: UInt64, in folder: URL) throws {
         guard bytes > 0 else { return }
         let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        let free = values?.volumeAvailableCapacityForImportantUsage ?? values?.volumeAvailableCapacity.map(Int64.init)
+        // "for important usage" (what Finder shows as free) is 0 on a volume that is not APFS — a USB stick, a network share: the plain
+        // number then
+        let important = values?.volumeAvailableCapacityForImportantUsage ?? 0
+        let free = important > 0 ? important : values?.volumeAvailableCapacity.map(Int64.init)
         guard let free, free >= 0 else { return }
         if bytes > UInt64(free) { throw ZipError.notEnoughSpace(needed: Int64(clamping: bytes), available: free) }
     }

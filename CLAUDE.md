@@ -163,7 +163,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes — and every file its text renderer loads (P2) — waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1) |
 | `SE_PREVIEW_PROBE=1` | **only with `SE_E2E=1`**: registers a probe `previewRenderers` contribution for `*.seprobe` files — a plain `NSViewController` that asks for 2,000 points of width and counts itself (`features.preview-probe`: `made` / `loaded` / `live`), so a test can pin what every renderer relies on (`P1_PreviewPaneTests.aRendererIsAGuest`) |
 | `SE_SHEET_DELAY_MS` | **only with `SE_E2E=1`**: every spreadsheet the preview pane opens (and every sheet it reads) waits this long (cancellably) once it has its slot, so a test can arrow on faster than workbooks parse and watch the stepped-past ones be cancelled (P5) |
-| `SE_HTML_WALLS_OFF` | **only with `SE_E2E=1`**: comma-separated walls of the HTML preview to take away — `csp` (the Content-Security-Policy header), `rules` (the content rule list), `proxy` (the black-hole proxy), `input` (clicks and keys reach the page) — so a test can prove each remaining wall holds alone (P4). JavaScript, the scheme handler's folder rule and the navigation delegate have no switch |
+| `SE_HTML_WALLS_OFF` | **only with `SE_E2E=1`**: comma-separated walls of the HTML preview to take away — `csp` (the Content-Security-Policy header), `rules` (the content rule list), `proxy` (the black-hole proxy), `input` (clicks and keys reach the page), `lockdown` (the preference switches and the guard script: WebRTC, sound, permissions) — so a test can prove each remaining wall holds alone (P4). The scheme handler's folder rule and the navigation delegate have no switch |
 | `SE_HTML_PROXY_PORT` | **only with `SE_E2E=1`**: the loopback port the HTML preview's black-hole proxy points at, instead of the app's own never-listening one, so a test can listen there and hear the web view try it (P4) |
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 | `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
@@ -2234,7 +2234,7 @@ bigger), and a playlist is not media.
 ### Text, code and Markdown in the preview (P2: `Features/PreviewText`, Core `TextKinds` / `TextDecoding` / `SyntaxHighlighter` / `SyntaxScanners` / `SyntaxLanguages` / `MarkdownDocument`)
 
 One renderer, `preview.text` (order 30), for every file the tables of `TextKinds` call text. **Scores** (`TextKinds.score`): code 15, Markdown 15, plain text 5, **HTML 8** —
-P4's web renderer must score above 8 to win for `.html`; until then HTML shows as coloured source. `.csv/.tsv/.svg/.rtf/.rtfd/.webarchive` are never claimed (the sheet,
+P4's web renderer (`preview.html`, 20) wins for `.html`; its Source is this renderer as a child view. `.csv/.tsv/.svg/.rtf/.rtfd/.webarchive` are never claimed (the sheet,
 image and RTF renderers own them). A file with **no extension** (LICENSE, README) is "guessed" text; an extension the tables do not know is believed only when its UTType
 says source code / plain text, else the info card stays. A folder, a package and an alias score 0.
 
@@ -2434,39 +2434,59 @@ click below); reading it needs a BIFF reader nobody could prove here without rea
 
 Two `previewRenderers` (score 20, like the image renderer) and the first operation that is not a copy: Extract.
 
-**HTML (`preview.html`: `.html` / `.htm` / `.xhtml` or `UTType.html`)** — the page drawn in a `WKWebView`, with a Rendered / Source switch
-(`NSSegmentedControl` `preview.html.mode`; the commands `preview.html.rendered` / `preview.html.source`, no menu line, no key), the file's address for
-reading (`preview.html.address`) and the note "Scripts and network requests are off in the preview. Open in a browser to run it." A local HTML file
-is **untrusted content**: nothing in it may run, reach the network or read the disk. The walls are independent — each is proven alone by e2e — and
-the rules are in Core (`HTMLPreview`, pure and unit-tested):
-1. **No JavaScript**: `allowsContentJavaScript = false` on the configuration and again on every navigation (`HTMLWebGuard`).
-2. **An own scheme instead of `file://`**: the page is `se-preview://local/<abs path>?v=<mtime>`, answered by `HTMLSchemeHandler` through
-   `HTMLResourceResolver` — the document, and pictures / style sheets / fonts **under the page's own folder** (after `realpath`: a symlink that leads
-   out is refused, 403), nothing else, no script files, ≤ 16 MiB each. The web view is never given a file URL or read access to a folder.
-3. **A Content-Security-Policy header on the document** (`default-src 'none'`, pictures / styles / fonts only from `se-preview:` and `data:`,
-   `form-action 'none'`, `sandbox`): frames, objects, media, fetch, forms and scripts are refused by WebKit itself.
-4. **A content rule list** (`HTMLRuleList`, compiled once): blocks every `http(s)`, `ws(s)`, `ftp` and `file` load. It is the ONLY wall that stops
-   `<link rel="preconnect">` (measured: the CSP does not), so the page is **not drawn without it** (fail closed: "This page can’t be previewed
-   here…"). **WebKit's `url-filter` has no alternation**: `^(https?|wss?)://` silently fails to compile — one rule per scheme (a Core test guards it).
-5. **The navigation delegate** (`HTMLWebGuard`): exactly ONE navigation is allowed — the document it was asked to load; every other one (a link, a
-   frame, a meta refresh, a pop-up) is cancelled and counted (`allowed`, `blocked[{url, reason}]`, `popupsBlocked`).
-6. **A non-persistent data store with a black-hole proxy** (`HTMLBlackHole`: a SOCKS proxy on a loopback port the app holds bound and never listens
-   on, `allowFailover = false`): whatever would still leave goes nowhere. Loopback addresses bypass a proxy (measured), so it is the last wall, not the first.
-7. **The page takes no click and no key** (`PreviewWebView`): it is something to read and scroll, as in Quick Look. Measured: WebKit opens a
-   connection to a link's server the moment the link is clicked, BEFORE the policy delegate is asked — so a click never reaches WebKit at all;
-   "a click on a link does nothing" is literal. Scrolling works; keys go on to the file list. No menu, no drops, no link preview, no magnification.
+**HTML (`preview.html`: `.html` / `.htm` / `.xhtml` or `UTType.html`; not an alias)** — the page drawn in a `WKWebView`, with a Rendered / Source
+switch (`NSSegmentedControl` `preview.html.mode`; the commands `preview.html.rendered` / `preview.html.source`, no menu line, no key), the file's
+address for reading (`preview.html.address`) and the note "Scripts run without a network here, and clicks are off. Open in a browser to use the page."
+**Scripts run** (the owner's decision: a local page is drawn as it means to be) and the page is still **untrusted content**: nothing in it may reach
+the network, read outside its own folder, reach the app, make a noise, ask the user anything, take the keyboard or outlive the preview. The rules are
+in Core (`HTMLPreview`, `HTMLResourceResolver`, pure and unit-tested); the walls:
+1. **An own scheme instead of `file://`**: the page is `se-preview://local/<abs path>?v=<mtime>`, answered by `HTMLSchemeHandler` through
+   `HTMLResourceResolver` — the document, and pictures / style sheets / `.js` / `.mjs` / fonts **under the page's own folder** (after `realpath`: a
+   symlink that leads out is refused, 403), nothing else, ≤ 16 MiB each, four reads at a time and at most 2,000 files / 256 MiB per showing (a script
+   can ask for ever). No file URL, no read access to a folder, **no bridge**: no script message handler is ever added.
+2. **A Content-Security-Policy header on the document**: inline scripts, the folder's script files, `eval` and WebAssembly (they change what code runs,
+   not what it can reach; a `.wasm` file cannot be fetched); `connect-src 'none'` (no `fetch`, XHR, WebSocket, EventSource, beacon), no frame,
+   worker, object, media, form or `<base>`; and `sandbox allow-scripts` **without** `allow-same-origin` — an origin of its own with no storage, no
+   service worker, no way into a frame it makes, no pop-up, dialog, download or top navigation. Never add `allow-same-origin`: a `srcdoc` frame would
+   then hand out a `speechSynthesis` that the guard script has not touched (measured).
+3. **A content rule list** (`HTMLRuleList`, compiled once): blocks every `http(s)`, `ws(s)`, `ftp` and `file` load. The CSP does not stop
+   `<link rel="preconnect">` (measured), so the page is **not drawn without it** (fail closed: "This page can’t be previewed here…"). **WebKit's
+   `url-filter` has no alternation**: `^(https?|wss?)://` silently fails to compile — one rule per scheme (a Core test guards it).
+4. **A non-persistent data store with a black-hole proxy** (`HTMLBlackHole`: a SOCKS proxy on a loopback port the app holds bound and never listens
+   on, `allowFailover = false`). Loopback addresses bypass a proxy (measured), so it is the last wall, not the first.
+5. **The navigation delegate** (`HTMLWebGuard`): exactly ONE navigation is allowed — the document it was asked to load; every other one (a link,
+   `location =`, `form.submit()`, a meta refresh, `mailto:` or another app's scheme, a download) is cancelled and counted (`allowed`,
+   `blocked[{url, reason}]`, `popupsBlocked`). Dialog, open-panel and capture requests are answered "no" without showing anything.
+6. **What goes around all of those** (`HTMLLockdown` + `HTMLPreview.guardScript`, a user script in every frame before the page's own):
+   - **WebRTC sends UDP past CSP, rule list and proxy** (measured; e2e proves it with a UDP listener): switched off by preference, and its names
+     removed by the guard script; speculative connections, WebTransport, shared and service workers are switched off too.
+   - **Sound**: the page is muted and WebAudio is off; **speech has no setting** — the guard script makes `SpeechSynthesis.prototype.speak` do nothing.
+   - Location, camera and microphone, passkeys, notifications, clipboard, printing, `window.focus`: taken away.
+   - The guard script also stands in for `localStorage` / `sessionStorage` / `document.cookie` (in memory), which the sandbox answers with an
+     exception that would stop an ordinary page's script halfway.
+   The preference and feature switches are SPI reached by name, each asked for first: after a macOS update run the P4 e2e suite.
+7. **The page takes no click, no key and not the keyboard**: `PreviewWebView` ignores input (measured: WebKit opens a connection to a link's server
+   the moment the link is clicked, BEFORE the policy delegate is asked), and **`BrowserWindow.makeFirstResponder` refuses it** — `focus()` or an
+   `autofocus` field makes WebKit call that, whatever `acceptsFirstResponder` says. Scrolling works; keys go on to the file list. No menu, no drops,
+   no link preview, no magnification.
+8. **The process ends with the preview** (`HTMLLockdown.end`, `_killWebContentProcessAndResetState`): letting go of a `WKWebView` does **not** stop a
+   `while (true)` — its process keeps a core busy for as long as the app runs (measured). Every reload, new selection and closed pane ends it. A
+   looping page leaves the app responsive; anything added here must never wait for the web view.
 
 Also: the web view is made only after the selection has rested 120 ms (arrowing through a folder of pages makes one web view, not one per page —
-`features.preview-html.webViewsMade` / `liveWebViews`), a document over 8 MiB is not rendered ("too big", its Source still shows), Source is the first
-1 MiB read with `FileHandle` (a 3 GB `.html` costs a megabyte), an edit on disk redraws the page in the mode the user chose. **Dark mode**: the web
-view follows the app's appearance and never forces colours — a page that sets none is drawn on WebKit's white canvas (black on white, readable) inside
-the pane's dark card, and a page that declares `color-scheme: light dark` goes dark. A small page is laid out up to 1280 pt wide and scaled to the
-pane, never below 60 % (`HTMLPreview.layout`), so the renderer reads from the pane's minimum width and never resizes it. Under e2e
-`SE_HTML_WALLS_OFF` / `SE_HTML_PROXY_PORT` (table above) take walls away; the renderer's `testState` says what happened (`javaScript`,
-`persistentStore`, `ruleList`, `policy`, `proxied`, `allowed`, `blocked`, `served[{path, status, reason}]`, `title`, `url`, `pageBackground`, `scale`,
-`mode`, `state`, `sourceState`, `source`, `note`, `message`). **A test of "nothing leaves" needs something that listens**: `LoopbackListener`
-(`Tests/E2ETests/P4_Fixtures.swift`) is the "remote server" of the fixture pages, and `theDelegateAlone` proves it hears a load once the walls are off.
-Residual, by hand only: VoiceOver's "press" on a link to a *loopback* address may still cause that bare TCP connect (no request, no data).
+`features.preview-html.webViewsMade` / `liveWebViews`), a document over 8 MiB is not rendered ("too big", its Source still shows), an edit on disk
+draws the page again in a new web view, in the mode the user chose. **Source is the text preview's own view** (`TextPreviewViewController` as a child:
+colours, line numbers, P2's limits and Find — it reaches Find in Preview through `PreviewTextHosting`, the protocol for any renderer that shows text
+inside itself). A page wholly inside `<template>` is blank, as in a browser. **Dark mode**: the web view follows the app's appearance and never forces
+colours — a page that sets none is drawn on WebKit's white canvas (black on white, readable) inside the pane's dark card, and a page that declares
+`color-scheme: light dark` goes dark. A small page is laid out up to 1280 pt wide and scaled to the pane, never below 60 % (`HTMLPreview.layout`).
+Under e2e `SE_HTML_WALLS_OFF` / `SE_HTML_PROXY_PORT` (table above) take walls away; the renderer's `testState` says what happened (`javaScript`,
+`persistentStore`, `ruleList`, `policy`, `proxied`, `allowed`, `blocked`, `requests`, `served[{path, status, reason}]`, `processIdentifier`,
+`firstResponder`, `title`, `url`, `pageBackground`, `scale`, `mode`, `state`, `sourceState`, `source`, `sourceView`, `note`, `message`). A test reads
+what a page's scripts found from its `title`. **A test of "nothing leaves" needs something that listens**: `LoopbackListener` and `DatagramListener`
+(`Tests/E2ETests/P4_Fixtures.swift`), and `theDelegateAlone` / `peerConnection` prove they hear once the walls are off.
+Residual, by hand only: VoiceOver's "press" on a link to a *loopback* address may still cause that bare TCP connect (no request, no data); a script
+that loops burns one core for as long as its file stays selected.
 
 **ZIP (`preview.archive`: `ZipNames.extensions` — zip, jar, war, ear, apk, ipa, epub, xpi, crx, nupkg, whl)** — the contents as a tree
 (`ZipPreviewViewController`, an `NSOutlineView`: Name + Size, folders first, a lone top folder shown open), "Inside the archive (not extracted)",
@@ -2490,9 +2510,16 @@ from the listing.
 - **Zip-slip safe, twice**: `ZipExtractor.plan` judges the WHOLE archive before the first byte is written (`ZipPaths`: no absolute path, no `..`,
   no NUL, no entry written through a link the archive makes, no link whose target is absolute, climbs out or runs through another link) and refuses
   it whole — "“../evil.txt” would be written outside the folder it is extracted into, so nothing was extracted."; and the writer opens every path
-  component with `openat(O_NOFOLLOW)` and files with `O_EXCL`, so even a fooled plan cannot follow a link. Also refused in words: encrypted
-  entries, methods other than stored / deflate, a wrong CRC or size, not enough room (checked first). Modes (never setuid), dates and inward links
-  are kept; extended attributes are not (the `._` files are skipped).
+  component with `openat(O_NOFOLLOW)` and files with `O_EXCL`, so even a fooled plan cannot follow a link. The links are walked **again on disk**
+  once written (`verifyLinks`), because **APFS compares names by full case folding** (`ﬁ` = `fi`, `ß` = `ss`, `ſ` = `s`; `lowercased()` does not —
+  compare names with `folding(options: .caseInsensitive)`). With a lone top folder the extracted folder is THAT folder: a link may not leave it even
+  to come back (it may land as "name 2" beside the user's "name"). Also refused in words: encrypted entries, methods other than stored / deflate, a
+  wrong CRC or size, a path deeper than 128 folders or longer than 1,024 bytes, more than 100,000 links, not enough room (checked first; on a volume
+  where "available for important usage" is 0 — USB sticks, shares — the plain free number counts).
+- **A download stays a download**: the archive's `com.apple.quarantine` is put on every file and folder that comes out (Gatekeeper). Modes are never
+  setuid and never writable by group or others; dates and inward links are kept; other extended attributes are not (the `._` files are skipped).
+- **An archive's numbers are claims**: sizes are summed with `ZipSizes.add` (ZIP64 can say anything — a plain `+` traps), and the preview's tree is
+  at most `ZipTree.depthLimit` (32) levels, the rest of a deeper path being one row (it is built and walked by recursion). A cut list shows no totals.
 - **Seams**: `features.archives` (`listings`, `listingsCancelled`, `liveRenderers`, `extractionsStarted` / `Finished` / `Cancelled`, the picker), the
   renderer's `testState` (`state`, `items`, `total`, `shown`, `truncated`, `header`, `count`, `detail`, `more`, `message`, `buttons`, `rowCount`,
   `rows[{name, id, depth, folder, size, expanded}]` (first 300), `selected`), rows are `archive.row:<path in archive>`, sizes `archive.size:<path>`.

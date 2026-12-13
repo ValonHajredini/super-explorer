@@ -1,6 +1,13 @@
 import AppKit
 import SuperExplorerCore
 
+/// Another renderer that shows the text preview inside itself (the HTML preview's Source): Find in Preview looks in there too.
+@MainActor
+protocol PreviewTextHosting {
+    /// The text on screen; nil while something else is shown.
+    var shownText: TextPreviewViewController? { get }
+}
+
 /// Text, source code and Markdown in the preview pane (P2): a selectable text view with syntax colours and line numbers for code,
 /// plain text for logs and notes, Markdown rendered with a Rendered / Source switch. Registered like the image renderer, with a
 /// higher score than the info card and a lower one than the picture: the first renderer that scores for an entry wins.
@@ -47,7 +54,8 @@ final class PreviewTextFeature: Feature {
         // key would never get it — the first, dimmed one swallows it).
         func text(_ ctx: CommandContext) -> TextPreviewViewController? {
             guard let pane = PreviewPanes.pane(for: ctx.window), pane.isShowing else { return nil }
-            let controller = pane.state.renderer as? TextPreviewViewController
+            let renderer = pane.state.renderer
+            let controller = renderer as? TextPreviewViewController ?? (renderer as? PreviewTextHosting)?.shownText
             return controller?.phase == .ready ? controller : nil
         }
         app.commands.add(

@@ -1,7 +1,7 @@
 import AppKit
 import SuperExplorerCore
 
-/// HTML in the preview pane (P4): the page drawn with scripts and the network off, and its source one click away — see
+/// HTML in the preview pane (P4): the page drawn with its scripts running and the network off, and its source one click away — see
 /// `HTMLPreviewViewController` for the walls around the web view.
 final class PreviewHTMLFeature: Feature {
     override class func register(in app: AppRegistry) {
@@ -10,7 +10,7 @@ final class PreviewHTMLFeature: Feature {
             PreviewRendererContribution(
                 id: "preview.html", order: 30,
                 match: { entry in
-                    !entry.isDirectoryOnDisk && HTMLPreview.isHTML(ext: entry.ext, contentType: entry.contentTypeIdentifier) ? 20 : 0
+                    !entry.isDirectoryOnDisk && !entry.isAlias && HTMLPreview.isHTML(ext: entry.ext, contentType: entry.contentTypeIdentifier) ? 20 : 0
                 },
                 make: { entry in HTMLPreviewViewController(entry: entry) }))
 
@@ -34,6 +34,7 @@ final class PreviewHTMLFeature: Feature {
                 return [
                     "liveRenderers": stats.liveRenderers, "liveWebViews": stats.liveWebViews, "webViewsMade": stats.webViewsMade,
                     "sourceReads": stats.sourceReads, "ruleList": HTMLRuleList.shared.state.rawValue,
+                    "lastEndedProcess": Int(stats.lastEndedProcess),
                 ] as [String: Any]
             })
     }

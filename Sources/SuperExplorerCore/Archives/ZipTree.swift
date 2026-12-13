@@ -30,7 +30,15 @@ public struct ZipTree: Sendable, Equatable {
     /// What the line over the list counts: every row the tree has — files and folders, also a folder the archive only implies by a
     /// path (`docs/guide.md` without a `docs/` entry), so the same content counts the same however it was packed — plus the entries
     /// that were left out of a cut list.
-    public var itemCount: Int { roots.reduce(0) { $0 + 1 + $1.descendantCount } + max(0, total - shown) }
+    public var itemCount: Int {
+        let rows = roots.reduce(0) { $0 + 1 + $1.descendantCount }
+        let (sum, overflow) = rows.addingReportingOverflow(max(0, total - shown))  // `total` is partly the archive's own claim
+        return overflow ? .max : sum
+    }
+
+    /// The deepest the tree goes: what lies deeper is one row named by the rest of its path (the tree is built and walked by
+    /// recursion, and a name in a ZIP can have 30,000 folders in it).
+    public static let depthLimit = 32
 
     public init(_ directory: ZipDirectory) {
         total = directory.total
@@ -53,7 +61,10 @@ public struct ZipTree: Sendable, Equatable {
         }
         let root = Draft(name: "", path: "", isFolder: true)
         for entry in directory.entries {
-            let parts = entry.name.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            var parts = entry.name.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            if parts.count > Self.depthLimit {
+                parts = Array(parts[..<(Self.depthLimit - 1)]) + [parts[(Self.depthLimit - 1)...].joined(separator: "/")]
+            }
             guard !parts.isEmpty else { continue }
             var node = root
             var path = ""
@@ -91,8 +102,8 @@ public struct ZipTree: Sendable, Equatable {
             }
             var size = draft.size, packed = draft.packedSize, count = 0
             for kid in kids {
-                size += kid.size
-                packed += kid.packedSize
+                size = ZipSizes.add(size, kid.size)
+                packed = ZipSizes.add(packed, kid.packedSize)
                 count += 1 + kid.descendantCount
             }
             return ZipNode(

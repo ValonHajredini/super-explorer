@@ -385,8 +385,11 @@ final class ZipPreviewViewController: NSViewController, PreviewRendering, NSOutl
             let node = item.node
             detailLabel.stringValue = ArchiveText.details(
                 size: node.size, packed: node.packedSize, isFolder: node.isFolder, itemCount: node.descendantCount, modified: node.modified)
+        } else if tree.total > tree.shown {
+            detailLabel.stringValue = ""  // the sum of a cut list would be taken for the archive's
         } else {
-            let size = tree.roots.reduce(UInt64(0)) { $0 + $1.size }, packed = tree.roots.reduce(UInt64(0)) { $0 + $1.packedSize }
+            let size = tree.roots.reduce(UInt64(0)) { ZipSizes.add($0, $1.size) }
+            let packed = tree.roots.reduce(UInt64(0)) { ZipSizes.add($0, $1.packedSize) }
             detailLabel.stringValue = ArchiveText.totals(size: size, packed: packed)
         }
     }

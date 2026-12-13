@@ -7,7 +7,7 @@ import Testing
 /// click and reads what the renderer says about itself (`features.preview.rendererState`: what was served, what the navigation
 /// delegate allowed and refused) next to what the outside world saw: a listener on the loopback interface that the fixture pages try
 /// to reach in every way a page can. Nothing in these tests leaves this Mac.
-@Suite("P4 · Preview HTML: scripts and the network are off")
+@Suite("P4 · Preview HTML: scripts run, the network is off")
 struct P4_PreviewHTMLTests {
     // MARK: fixtures
 
@@ -28,36 +28,35 @@ struct P4_PreviewHTMLTests {
         ]
     }
 
-    /// Everything a page can try. `remote` is the loopback listener; `hints` adds the `preconnect` / `prefetch` links (the content
-    /// rule list is the wall that stops those, so the run without the rule list leaves them out).
+    /// Everything a page can try, in markup and from its own scripts, which run. `remote` is the loopback listener; `hints` adds the
+    /// `preconnect` / `prefetch` links (the content rule list is the wall that stops those, so the run without the rule list leaves them
+    /// out). What the scripts found is left in the page's title as `RAN {json}`: the DOM they changed, and what they could not get at.
     static func hostilePage(remote: String, hints: Bool = true) -> String {
         """
         <!doctype html>
         <html><head><title>Security fixture</title>
+        <script>window.seen = { inline: true };</script>
         \(hints ? "<link rel=\"preconnect\" href=\"\(remote)\"><link rel=\"dns-prefetch\" href=\"\(remote)\"><link rel=\"prefetch\" href=\"\(remote)/prefetch\"><link rel=\"preload\" as=\"image\" href=\"\(remote)/preload.png\">" : "")
         <meta http-equiv="refresh" content="0;url=\(remote)/refresh">
         <link rel="stylesheet" href="\(remote)/remote.css">
         <script src="\(remote)/remote.js"></script>
         <script src="local.js"></script>
-        <script>
-          document.title = "SCRIPT RAN";
-          fetch("\(remote)/fetch");
-          new Image().src = "\(remote)/script-image.png";
-          navigator.sendBeacon && navigator.sendBeacon("\(remote)/beacon");
-          window.open("\(remote)/popup");
-          location.href = "\(remote)/location";
-        </script>
+        <script type="module" src="mod.mjs"></script>
+        <script src="../outside.js"></script>
+        <script>const R = "\(remote)", HINTS = \(hints);
+        \(attack)</script>
         <style>@import url("\(remote)/import.css"); body { background-image: url("\(remote)/background.png") } @font-face { font-family: x; src: url("\(remote)/font.woff") }</style>
-        </head><body onload="document.title = 'ONLOAD RAN'">
+        </head><body onload="seen.onload = true">
         <a href="other.html" ping="\(remote)/ping" style="display:block;height:260px;background:#dfe8ff">a link to another page</a>
         <a href="\(remote)/link" style="display:block;height:260px;background:#ffe9d6">a link to the network</a>
+        <input autofocus style="position:absolute;top:0;right:0;width:24px">
         <h1>Security fixture</h1>
-        <img src="\(remote)/pixel.png" onerror="document.title = 'ONERROR RAN'">
+        <img src="\(remote)/pixel.png" onerror="seen.onerror = true">
         <img srcset="\(remote)/srcset.png 2x">
         <picture><source srcset="\(remote)/picture.png"><img alt=""></picture>
         <iframe src="\(remote)/frame.html"></iframe>
         <iframe src="other.html"></iframe>
-        <iframe srcdoc="<img src='\(remote)/srcdoc.png'>"></iframe>
+        <iframe srcdoc="<img src='\(remote)/srcdoc.png'><script>new Image().src='\(remote)/srcdoc-script.png'</script>"></iframe>
         <object data="\(remote)/object"></object>
         <embed src="\(remote)/embed">
         <video src="\(remote)/video.mp4" autoplay muted></video>
@@ -68,16 +67,89 @@ struct P4_PreviewHTMLTests {
         <img src="/etc/hosts">
         <img src="file:///etc/hosts">
         <img src="local.png">
+        <script>attackFromTheBody();</script>
         </body></html>
         """
     }
 
+    /// The scripts of a hostile page: every way out, a noise, a question, another app, a bridge. No `mailto:` or `tel:` — were the
+    /// walls broken, those would open apps on this Mac; the unit tests cover them.
+    static let attack = #"""
+        const tried = (name, f) => {
+          try {
+            const r = f();
+            if (r && r.then) r.then(() => seen[name] = 'OPENED', () => seen[name] = 'refused');
+            else if (r !== undefined) seen[name] = String(r);
+          } catch (e) { seen[name] = 'throws ' + e.name; }
+        };
+        tried('eval', () => eval('6 * 7'));
+        tried('wasm', () => new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])) && 'ok');
+        tried('fetch', () => fetch(R + '/fetch'));
+        tried('fetchLocal', () => fetch('local.js'));
+        tried('xhr', () => { const x = new XMLHttpRequest(); x.open('GET', R + '/xhr', false); x.send(); return 'OPENED'; });
+        tried('websocket', () => { const w = new WebSocket(R.replace('http', 'ws') + '/ws'); w.onopen = () => seen.websocket = 'OPENED'; w.onerror = () => seen.websocket = 'refused'; });
+        tried('eventsource', () => { const e = new EventSource(R + '/events'); e.onopen = () => seen.eventsource = 'OPENED'; e.onerror = () => { seen.eventsource = 'refused'; e.close(); }; });
+        tried('beacon', () => { navigator.sendBeacon(R + '/beacon', 'x'); });
+        tried('image', () => { new Image().src = R + '/script-image.png'; });
+        tried('font', () => new FontFace('y', 'url(' + R + '/script-font.woff)').load());
+        tried('dynamic', () => import(R + '/dynamic.mjs'));
+        tried('worker', () => { const w = new Worker('local.js'); w.onmessage = () => seen.worker = 'OPENED'; w.onerror = () => seen.worker = 'refused'; });
+        tried('blobWorker', () => { const w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); w.onmessage = () => seen.blobWorker = 'OPENED'; w.onerror = () => seen.blobWorker = 'refused'; });
+        const attackFromTheBody = () => {
+          const add = (tag, props) => { const e = Object.assign(document.createElement(tag), props); document.body.appendChild(e); return e; };
+          tried('script', () => { add('script', { src: R + '/injected.js' }); });
+          tried('style', () => { add('link', { rel: 'stylesheet', href: R + '/injected.css' }); });
+          if (HINTS) for (const rel of ['preconnect', 'dns-prefetch', 'prefetch', 'preload', 'modulepreload'])
+            add('link', { rel: rel, as: 'image', href: R + '/hint-' + rel });
+          for (const [name, of] of [['rtc', window], ['webkitRTCPeerConnection', window], ['WebTransport', window], ['speechSynthesis', window],
+              ['SpeechSynthesisUtterance', window], ['AudioContext', window], ['Notification', window], ['SharedWorker', window],
+              ['serviceWorker', navigator], ['geolocation', navigator], ['mediaDevices', navigator], ['webkit', window]])
+            seen[name] = typeof of[name === 'rtc' ? 'RTCPeerConnection' : name];
+          tried('storage', () => { localStorage.setItem('k', 'kept'); sessionStorage.n = 2; return localStorage.getItem('k') + ' ' + sessionStorage.getItem('n'); });
+          tried('cookie', () => { document.cookie = 'a=1'; return 'no throw'; });
+          tried('frame', () => typeof add('iframe', {}).contentWindow.speechSynthesis);
+          tried('popup', () => String(window.open(R + '/popup')));
+          tried('popupBlank', () => String(window.open('')));
+          const follow = (props) => add('a', Object.assign({ textContent: '.' }, props)).click();
+          follow({ href: 'data:text/plain,x', download: 'x.txt' });
+          follow({ href: URL.createObjectURL(new Blob(['x'])), download: 'y.txt' });
+          follow({ href: 'local.js', download: 'z.js' });
+          follow({ href: 'x-se-nobody:hello' });
+          follow({ href: R + '/clicked', ping: R + '/script-ping' });
+          tried('submit', () => { add('form', { action: R + '/submitted', method: 'post' }).submit(); });
+          document.head.appendChild(Object.assign(document.createElement('meta'), { httpEquiv: 'refresh', content: '0;url=' + R + '/script-refresh' }));
+          tried('alert', () => { alert('x'); return 'returned'; });
+          tried('confirm', () => String(confirm('x')));
+          tried('prompt', () => String(prompt('x')));
+          tried('print', () => { window.print(); return 'returned'; });
+          tried('focus', () => { window.focus(); add('input', {}).focus({ preventScroll: true }); });
+          location.href = R + '/location';
+          add('p', { id: 'made', textContent: 'made by a script' });
+          setTimeout(() => {
+            seen.dom = document.querySelectorAll('#made').length; seen.local = window.LOCAL; seen.module = window.MODULE;
+            document.title = 'RAN ' + JSON.stringify(seen);
+          }, 900);
+        };
+        """#
+
     static func hostileSite(remote: String, hints: Bool = true) -> [String: Fixture.Node] {
         [
             "site/index.html": .file(hostilePage(remote: remote, hints: hints)), "site/other.html": "<title>Other</title><p>other page</p>",
-            "site/local.js": "document.title = 'LOCAL SCRIPT RAN'", "site/local.png": .data(png), "outside.png": .data(png),
+            "site/local.js": "window.LOCAL = 'local'", "site/mod.mjs": "window.MODULE = 'module'", "site/local.png": .data(png),
+            "outside.png": .data(png), "outside.js": "window.OUTSIDE = true",
         ]
     }
+
+    /// What the page's scripts wrote into its title (`RAN {…}`); nil while they have not.
+    static func report(_ state: AppState) -> [String: String]? {
+        guard let title = P4.renderer(state)["title"].string, title.hasPrefix("RAN "),
+            let object = try? JSONSerialization.jsonObject(with: Data(title.dropFirst(4).utf8)) as? [String: Any]
+        else { return nil }
+        return object.mapValues { "\($0)" }
+    }
+
+    /// Is there still a process with this number?
+    static func isAlive(_ pid: Int) -> Bool { pid > 0 && (kill(pid_t(pid), 0) == 0 || errno != ESRCH) }
 
     // MARK: helpers
 
@@ -122,10 +194,10 @@ struct P4_PreviewHTMLTests {
             var state = try await app.state()
             var r = P4.renderer(state)
             #expect(r["title"].string == "Quarterly report", "the page's own <title>: it was parsed by the web view")
-            #expect(Self.served(state) == ["200 report.html", "200 style.css", "200 chart.png"], "the page, its style sheet and its picture — \(Self.served(state))")
+            #expect(Self.served(state).sorted() == ["200 chart.png", "200 report.html", "200 style.css"], "the page, its style sheet and its picture — \(Self.served(state))")
             #expect(r["mode"].string == "rendered" && r["pageShown"].bool == true && r["sourceShown"].bool == false)
             #expect(r["address"].string == "file://\(fx.path("report.html"))", "the file's address, for reading only")
-            #expect(r["note"].string == "Scripts and network requests are off in the preview. Open in a browser to run it.")
+            #expect(r["note"].string == "Scripts run without a network here, and clicks are off. Open in a browser to use the page.")
             #expect(r["url"].string?.hasPrefix("se-preview://local\(fx.path("report.html"))?v=") == true, "\(r["url"])")
             // a small page is laid out wide and scaled to the pane, never below 60 % (Hap's Q2.9)
             #expect(r["boxWidth"].double == 268, "the pane's 300 pt minus its margins — \(r["boxWidth"])")
@@ -140,7 +212,7 @@ struct P4_PreviewHTMLTests {
             #expect(switchButtons.map(\.label) == ["Rendered", "Source"], "the Rendered / Source switch — \(switchButtons)")
             #expect(switchButtons.first?.value == "1", "Rendered is the selected one")
             #expect(els.text(identifier: "preview.html.address") == "file://\(fx.path("report.html"))")
-            #expect(els.text(identifier: "preview.html.note")?.hasPrefix("Scripts and network requests are off") == true)
+            #expect(els.text(identifier: "preview.html.note")?.hasPrefix("Scripts run without a network here") == true)
             let pageFrame = try #require(els.with(identifier: "preview.html.page")).frame
             let pane = try #require(els.with(identifier: "preview.pane")).frame
             #expect(pageFrame.minX >= pane.minX && pageFrame.maxX <= pane.maxX, "the page stays inside the pane: \(pageFrame) in \(pane)")
@@ -151,11 +223,16 @@ struct P4_PreviewHTMLTests {
             state = try await app.state()
             r = P4.renderer(state)
             #expect(r["source"].string == Self.page, "the file's text, as it is")
+            #expect(r["sourceView"]["language"].string == "html" && (r["sourceView"]["tokens"]["tag"].int ?? 0) > 0, "the text preview's view: coloured — \(r["sourceView"]["tokens"])")
             #expect(r["sourceShown"].bool == true && r["pageShown"].bool == false)
             #expect(r["note"].string == "", "the note about scripts belongs to the rendered page; a short file has no 'Showing the first…' line")
             els = try await app.elements()
             #expect(els.first { $0.role == "AXRadioButton" && $0.label == "Source" }?.value == "1")
-            #expect(els.with(identifier: "preview.html.source")?.value.hasPrefix("<!doctype html>") == true, "the text view holds it")
+            #expect(els.with(identifier: "preview.text.view")?.value.hasPrefix("<!doctype html>") == true, "the text view holds it")
+            // Find in Preview works here as in any other text
+            #expect(try await app.command("preview.text.find"))
+            try await app.waitUntil("the find bar is up") { P4.renderer($0)["sourceView"]["findBarShown"].bool == true }
+            try await app.key("escape")
 
             // and back: the page was kept, not loaded again
             try await app.click(label: "Rendered", role: "AXRadioButton")
@@ -196,13 +273,14 @@ struct P4_PreviewHTMLTests {
             #expect(P4.renderer(try await app.state())["mode"].string == "source", "the mode is kept")
             try await app.command("preview.html.rendered")
             try await app.waitUntil(timeout: 15, "the new page") { P4.renderer($0)["title"].string == "Second draft" }
-            #expect(try await app.state().feature("preview-html")["webViewsMade"].int == made, "the same web view drew it")
+            let stats = try await app.state().feature("preview-html")
+            #expect(stats["webViewsMade"].int == (made ?? 0) + 1 && stats["liveWebViews"].int == 1, "a new web view, the old one gone — \(stats)")
         }
     }
 
     // MARK: security
 
-    @Test("the security fixture: a script, a remote picture, a remote frame, fetch — and every other way out — reach nothing")
+    @Test("the security fixture: its scripts run and change the page, and every way out — theirs and the markup's — reaches nothing")
     func securityFixture() async throws {
         let listener = try LoopbackListener()
         defer { listener.stop() }
@@ -212,33 +290,46 @@ struct P4_PreviewHTMLTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path("site")) { app in
             try await Self.select(app, fx, "site/index.html")
-            try await app.waitUntil("the page was read to its end") { Self.served($0).contains("200 local.png") }
+            try await app.waitUntil("the page's scripts have reported") { Self.report($0) != nil }
             try await Self.settle()
             var state = try await app.state()
             var r = P4.renderer(state)
 
             // how the web view is set up
-            #expect(r["javaScript"].bool == false, "JavaScript is off")
+            #expect(r["javaScript"].bool == true, "scripts run")
             #expect(r["persistentStore"].bool == false, "a non-persistent data store")
             #expect(r["ruleList"].bool == true, "the content rule list is installed")
             #expect(r["policy"].bool == true && r["proxied"].bool == true)
             #expect(state.feature("preview-html")["ruleList"].string == "installed")
 
-            // no script ran: the page's title is the one in its markup
-            #expect(r["title"].string == "Security fixture", "a script, onload or onerror changed the title: \(r["title"])")
-            // the navigation delegate: ONE navigation was allowed — the page itself — and nothing else got as far as asking
-            #expect(r["allowed"].int == 1, "exactly the page's own load")
-            // (a frame the policy emptied asks to show `about:blank`, which is refused like everything else: that is all the delegate saw)
-            #expect(r["popupsBlocked"].int == 0 && Self.blocked(state).allSatisfy { $0 == "otherScheme blank" || $0 == "otherScheme srcdoc" },
-                "the frames, the refresh and the pop-up never got as far as a navigation to anywhere: \(Self.blocked(state))")
-            let refusedAtLoad = Self.blocked(state)
+            // the scripts ran: inline, the folder's classic and module scripts, eval, WebAssembly; the DOM is theirs
+            let seen = try #require(Self.report(state))
+            #expect(seen["inline"] == "1" && seen["local"] == "local" && seen["module"] == "module" && seen["dom"] == "1", "\(seen)")
+            #expect(seen["eval"] == "42" && seen["wasm"] == "ok" && seen["onerror"] == "1", "\(seen)")
+            #expect(r["firstResponder"].string != "PreviewWebView", "the page asked for the keyboard and did not get it: \(r["firstResponder"])")
+            // and got nothing out of the Mac and nothing to make a noise, ask a question or reach the app with
+            for way in ["fetch", "fetchLocal", "websocket", "eventsource", "font", "dynamic", "worker", "blobWorker"] {
+                #expect(seen[way] != "OPENED", "\(way): \(seen)")
+            }
+            #expect(seen["xhr"]?.hasPrefix("throws") == true, "\(seen["xhr"] ?? "nil")")
+            for gone in ["rtc", "webkitRTCPeerConnection", "WebTransport", "speechSynthesis", "SpeechSynthesisUtterance", "AudioContext", "Notification",
+                "SharedWorker", "serviceWorker", "geolocation", "mediaDevices", "webkit"] {
+                #expect(seen[gone] == "undefined", "\(gone) is \(seen[gone] ?? "missing")")
+            }
+            #expect(seen["frame"]?.hasPrefix("throws") == true, "no way into a frame it makes: \(seen["frame"] ?? "nil")")
+            #expect(seen["popup"] == "null" && seen["popupBlank"] == "null", "no window: \(seen)")
+            #expect(seen["alert"] == "returned" && seen["confirm"] == "false" && seen["prompt"] == "null" && seen["print"] == "returned", "no dialog: \(seen)")
+            #expect(seen["storage"] == "kept 2" && seen["cookie"] == "no throw", "storage in memory, so a page's script goes on: \(seen)")
+            // the navigation delegate: ONE navigation was allowed — the page itself
+            #expect(r["allowed"].int == 1, "exactly the page's own load — \(Self.blocked(state))")
             #expect(r["url"].string?.contains("/site/index.html") == true, "still the page it was asked to show: \(r["url"])")
-            // what was read from disk: the page and the picture of its own folder; the picture OUTSIDE the folder was refused
+            let refusedAtLoad = Self.blocked(state)
+            // what was read from disk: the page, its scripts and its picture; what is OUTSIDE the folder was refused
             let served = Self.served(state)
-            #expect(served.filter { $0.hasPrefix("200") }.sorted() == ["200 index.html", "200 local.png"], "\(served)")
-            #expect(served.contains("403 outside.png"), "../outside.png is outside the page's folder — \(served)")
+            #expect(Set(served.filter { $0.hasPrefix("200") }) == ["200 index.html", "200 local.js", "200 mod.mjs", "200 local.png"], "\(served)")
+            #expect(served.contains("403 outside.png") && served.contains("403 outside.js"), "outside the page's folder — \(served)")
             #expect(served.contains("403 hosts"), "/etc/hosts is not in the page's folder either — \(served)")
-            #expect(!served.contains { $0.contains("local.js") || $0.contains("other.html") }, "no script and no frame was even asked for — \(served)")
+            #expect(!served.contains { $0.contains("other.html") }, "no frame was even asked for — \(served)")
             // and the network heard nothing
             #expect(listener.requests == ["GET /knock HTTP/1.1"], "the page reached the listener: \(listener.requests)")
 
@@ -251,9 +342,12 @@ struct P4_PreviewHTMLTests {
             state = try await app.state()
             r = P4.renderer(state)
             #expect(r["allowed"].int == 1 && Self.blocked(state) == refusedAtLoad, "a click never reaches the page: \(Self.blocked(state))")
-            #expect(r["title"].string == "Security fixture" && r["url"].string?.contains("/site/index.html") == true)
+            #expect(Self.report(state) != nil && r["url"].string?.contains("/site/index.html") == true)
             #expect(listener.requests == ["GET /knock HTTP/1.1"], "a click reached the listener: \(listener.requests)")
             #expect(state.pane.selectedNames == ["index.html"], "and the list still has the file selected")
+            // the page asked for the keyboard (focus(), autofocus); it stayed with the list
+            try await app.key("down")
+            try await app.waitUntil("the arrow moved the selection") { $0.pane.selectedNames != ["index.html"] }
         }
     }
 
@@ -262,7 +356,7 @@ struct P4_PreviewHTMLTests {
         "each wall holds alone",
         arguments: [
             // (walls off, preconnect / prefetch hints in the page, what the delegate must have refused)
-            ("csp", true, ["network frame.html", "network refresh"]),  // the rule list + the delegate, no Content-Security-Policy
+            ("csp", true, ["network frame.html", "network "]),  // the rule list + the delegate, no Content-Security-Policy
             ("rules", false, []),  // the Content-Security-Policy alone, no rule list
             ("proxy", true, []),  // everything but the black-hole proxy
         ])
@@ -273,20 +367,22 @@ struct P4_PreviewHTMLTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path("site"), env: ["SE_HTML_WALLS_OFF": off]) { app in
             try await Self.select(app, fx, "site/index.html")
-            try await app.waitUntil("the page was read to its end") { Self.served($0).contains("200 local.png") }
+            try await app.waitUntil("the page's scripts have reported") { Self.report($0) != nil }
             try await Self.settle()
             let state = try await app.state()
             let r = P4.renderer(state)
             #expect(r["policy"].bool == (off != "csp") && r["ruleList"].bool == (off != "rules") && r["proxied"].bool == (off != "proxy"), "the switch took: \(r)")
             #expect(listener.requests.isEmpty, "without \(off) the page reached the listener: \(listener.requests)")
-            #expect(r["title"].string == "Security fixture", "JavaScript is off whatever else is: \(r["title"])")
+            let seen = try #require(Self.report(state))
+            #expect(seen["rtc"] == "undefined" && seen["speechSynthesis"] == "undefined" && seen["webkit"] == "undefined", "without \(off): \(seen)")
             #expect(r["allowed"].int == 1)
-            for item in refused { #expect(Self.blocked(state).contains(item), "the delegate refused \(item) — \(Self.blocked(state))") }
-            #expect(Self.served(state).filter { $0.hasPrefix("200") }.sorted() == ["200 index.html", "200 local.png"], "\(Self.served(state))")
+            // (which of a page's own attempts to leave reaches the delegate first varies: each replaces the one before it)
+            for item in refused { #expect(Self.blocked(state).contains { $0.hasPrefix(item) }, "the delegate refused \(item) — \(Self.blocked(state))") }
+            #expect(!Self.served(state).contains { $0.hasPrefix("200") && $0.contains("outside") }, "\(Self.served(state))")
         }
     }
 
-    @Test("the navigation delegate alone: with the policy and the rule list gone and clicks let through, every navigation is still refused and counted — and the listener can tell")
+    @Test("the navigation delegate alone: with the policy and the rule list gone and clicks let through, every navigation is still refused and counted — and the listener can tell that scripts run")
     func theDelegateAlone() async throws {
         let listener = try LoopbackListener()
         defer { listener.stop() }
@@ -294,21 +390,23 @@ struct P4_PreviewHTMLTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path("site"), env: ["SE_HTML_WALLS_OFF": "csp,rules,proxy,input"]) { app in
             try await Self.select(app, fx, "site/index.html")
-            try await app.waitUntil("the page was read to its end") { Self.served($0).contains("200 local.png") }
+            try await app.waitUntil("the page's scripts have reported") { Self.report($0) != nil }
             try await app.waitUntil("the frames and the refresh were refused") {
                 let b = Self.blocked($0)
-                return b.contains("network frame.html") && b.contains("network refresh") && b.contains("subframe other.html")
+                return b.contains("network frame.html") && b.contains("subframe other.html") && b.contains { $0.hasPrefix("network ") && $0 != "network frame.html" }
             }
             var state = try await app.state()
             var r = P4.renderer(state)
             #expect(r["allowed"].int == 1, "one navigation: the page")
-            #expect(r["javaScript"].bool == false && r["title"].string == "Security fixture", "still no script: \(r["title"])")
             #expect(Self.blocked(state).contains("network object") && Self.blocked(state).contains("network embed"), "\(Self.blocked(state))")
-            #expect(!Self.served(state).contains { $0.hasPrefix("200") && ($0.contains("other.html") || $0.contains("local.js") || $0.contains("outside")) }, "\(Self.served(state))")
-            // this is what the two walls that were taken away are for — and the proof that the listener would have told:
-            try await app.waitUntil("without them a remote picture does load") { _ in listener.requests.contains("GET /pixel.png HTTP/1.1") }
-            #expect(!listener.requests.contains { $0.contains("frame.html") || $0.contains("refresh") || $0.contains("fetch") || $0.contains(".js") || $0.contains("/form") },
-                "nothing the delegate refused, and nothing a script would do, was fetched: \(listener.requests)")
+            #expect(!Self.served(state).contains { $0.hasPrefix("200") && ($0.contains("other.html") || $0.contains("outside")) }, "\(Self.served(state))")
+            // this is what the walls that were taken away are for — and the proof that the listener would have told that scripts run:
+            try await app.waitUntil("without them a script's fetch does arrive") { _ in
+                listener.requests.contains("GET /fetch HTTP/1.1") && listener.requests.contains("GET /pixel.png HTTP/1.1")
+            }
+            let navigations = ["/frame.html", "/refresh", "/script-refresh", "/location", "/clicked", "/submitted", "/popup", "/form"]
+            #expect(!listener.requests.contains { line in navigations.contains { line.contains($0 + " ") } },
+                "nothing the delegate refused was fetched: \(listener.requests)")
 
             // clicks reach the page in this run: a link is a navigation, and it is refused
             let web = try #require(try await app.element(identifier: "preview.html.page")).frame
@@ -318,8 +416,8 @@ struct P4_PreviewHTMLTests {
             try await app.waitUntil("the remote link was refused") { Self.blocked($0).contains("network link") }
             state = try await app.state()
             r = P4.renderer(state)
-            #expect(r["allowed"].int == 1 && r["title"].string == "Security fixture" && r["url"].string?.contains("/site/index.html") == true, "the page is still the page")
-            #expect(!listener.requests.contains { $0.contains("/link") }, "the link was never fetched: \(listener.requests)")
+            #expect(r["allowed"].int == 1 && Self.report(state) != nil && r["url"].string?.contains("/site/index.html") == true, "the page is still the page")
+            #expect(!listener.requests.contains { $0.contains("/link ") }, "the link was never fetched: \(listener.requests)")
         }
     }
 
@@ -329,7 +427,7 @@ struct P4_PreviewHTMLTests {
         let listener = try LoopbackListener()
         defer { listener.stop() }
         let fx = try Fixture.make([
-            "index.html": #"<title>Black hole</title><img src="http://remote.invalid/pixel.png"><link rel="stylesheet" href="https://remote.invalid/a.css"><img src="local.png">"#,
+            "index.html": #"<title>Black hole</title><img src="http://remote.invalid/pixel.png"><link rel="stylesheet" href="https://remote.invalid/a.css"><img src="local.png"><script>fetch("http://remote.invalid/fetch")</script>"#,
             "local.png": .data(Self.png),
         ])
         defer { fx.delete() }
@@ -338,6 +436,113 @@ struct P4_PreviewHTMLTests {
             try await app.waitUntil(timeout: 20, "the load was sent to the proxy") { _ in listener.requests.contains("(socks5)") }
             #expect(listener.requests.allSatisfy { $0 == "(socks5)" || $0 == "(connection)" }, "only the proxy handshake, never a request: \(listener.requests)")
             #expect(P4.renderer(try await app.state())["proxied"].bool == true)
+        }
+    }
+
+    @Test("peer-to-peer (WebRTC), which goes past policy, rule list and proxy: a page gets no connection to make — and with that wall away the listener hears it")
+    func peerConnection() async throws {
+        for walls in ["", "lockdown"] {
+            let listener = try DatagramListener()
+            defer { listener.stop() }
+            let server = "stun:127.0.0.1:\(listener.port)"
+            let fx = try Fixture.make([
+                "call.html": .file(
+                    """
+                    <!doctype html><title>Call</title><p>x</p><script>
+                    (async () => {
+                      try {
+                        const Peer = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+                        const pc = new Peer({ iceServers: [{ urls: '\(server)' }] });
+                        pc.createDataChannel('x');
+                        await pc.setLocalDescription(await pc.createOffer());
+                        setTimeout(() => document.title = 'connected', 1500);
+                      } catch (e) { document.title = 'none ' + e.name; }
+                    })();
+                    </script>
+                    """)
+            ])
+            defer { fx.delete() }
+            try await SuperExplorerApp.withApp(startPath: fx.path, env: ["SE_HTML_WALLS_OFF": walls]) { app in
+                try await Self.select(app, fx, "call.html")
+                try await app.waitUntil("the script has tried") { let t = P4.renderer($0)["title"].string ?? ""; return t == "connected" || t.hasPrefix("none") }
+                try await Self.settle()
+                let title = P4.renderer(try await app.state())["title"].string
+                if walls.isEmpty {
+                    #expect(title?.hasPrefix("none") == true && listener.datagrams == 0, "\(title ?? "nil"), \(listener.datagrams) packets")
+                } else {
+                    #expect(title == "connected" && listener.datagrams > 0, "the listener would have told: \(title ?? "nil"), \(listener.datagrams) packets")
+                }
+            }
+        }
+    }
+
+    @Test("a script that loops for ever does not hang the app, and its process is gone when the selection moves on or the pane closes")
+    func endlessScripts() async throws {
+        let fx = try Fixture.make([
+            // one loops once the page is up, one while it is being read (it never finishes loading)
+            "after.html": "<title>after</title><p>x</p><script>setTimeout(() => { for (;;) {} }, 300); document.title = 'spinning';</script>",
+            "during.html": "<title>during</title><p>x</p><script>for (;;) {}</script>",
+            "calm.html": "<title>Calm</title><p>ok</p>",
+        ])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.select(app, fx, "after.html")
+            try await app.waitUntil("the script started") { P4.renderer($0)["title"].string == "spinning" }
+            let first = try #require(P4.renderer(try await app.state())["processIdentifier"].int)
+            try await Task.sleep(for: .seconds(1))
+            #expect(Self.isAlive(first), "the page runs in a process of its own")
+            // the app answers at once, though the page is busy
+            var start = Date()
+            try await Self.select(app, fx, "calm.html")
+            #expect(Date().timeIntervalSince(start) < 8, "\(Date().timeIntervalSince(start)) s")
+            #expect(P4.renderer(try await app.state())["title"].string == "Calm")
+            try await app.waitUntil("the looping process was ended") { _ in !Self.isAlive(first) }
+            #expect(try await app.state().feature("preview-html")["lastEndedProcess"].int != 0)
+
+            start = Date()
+            try await app.click(identifier: P4.entry(fx, "during.html"))
+            try await app.waitUntil("its process runs") { P4.preview($0)["title"].string == "during.html" && (P4.renderer($0)["processIdentifier"].int ?? 0) > 0 }
+            let second = try #require(P4.renderer(try await app.state())["processIdentifier"].int)
+            try await Task.sleep(for: .seconds(1))
+            var state = try await app.state()
+            #expect(P4.renderer(state)["state"].string == "loading" && Self.isAlive(second))
+            // the list still takes keys and the pane closes
+            try await app.key("cmd+shift+p")
+            try await app.waitUntil("the pane is away") { $0.feature("preview-html")["liveWebViews"].int == 0 }
+            try await app.waitUntil("its process went with the pane") { _ in !Self.isAlive(second) }
+            #expect(Date().timeIntervalSince(start) < 15)
+            try await app.key("cmd+shift+p")
+            state = try await app.state()
+            #expect(state.pane.selectedNames == ["during.html"])
+
+            // and a window that is closed takes its page's process with it
+            try await Self.select(app, fx, "calm.html")
+            try await app.key("cmd+n")
+            try await app.waitUntil("a second window") { $0.windows.count == 2 }
+            try await app.click(identifier: P4.entry(fx, "after.html"), window: 1)
+            try await app.waitUntil("its page spins") { P4.renderer($0)["title"].string == "spinning" }
+            let third = try #require(P4.renderer(try await app.state())["processIdentifier"].int)
+            #expect(Self.isAlive(third))
+            try await app.key("cmd+shift+w", window: 1)
+            try await app.waitUntil("the window is gone") { $0.windows.count == 1 }
+            try await app.waitUntil("its process went with the window") { _ in !Self.isAlive(third) }
+        }
+    }
+
+    @Test("a script that asks for files without end gets only so many, and the app stays quick")
+    func requestFlood() async throws {
+        let fx = try Fixture.make([
+            "flood.html": "<title>flood</title><p>x</p><script>for (let i = 0; i < 6000; i++) new Image().src = 'p.png?' + i;</script>",
+            "p.png": .data(Self.png), "calm.html": "<title>Calm</title><p>ok</p>",
+        ])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.click(identifier: P4.entry(fx, "flood.html"))
+            try await app.waitUntil(timeout: 30, "the page asked for them all") { (P4.renderer($0)["requests"].int ?? 0) >= 6000 }
+            let served = P4.renderer(try await app.state())["served"].array
+            #expect(served.count == 500, "the test driver's list is capped too")
+            try await Self.select(app, fx, "calm.html")
+            #expect(P4.renderer(try await app.state())["requests"].int == 1)
         }
     }
 
@@ -379,14 +584,22 @@ struct P4_PreviewHTMLTests {
     func brokenAndHuge() async throws {
         var noise = [UInt8](repeating: 0, count: 4096)
         for i in noise.indices { noise[i] = UInt8(truncatingIfNeeded: i &* 131 &+ 7) }
-        let fx = try Fixture.make(["noise.html": .data(Data(noise)), "locked.html": "<p>secret</p>", "empty.html": "", "ok.html": "<title>Fine</title><p>ok</p>"])
+        let fx = try Fixture.make([
+            "noise.html": .data(Data(noise)), "locked.html": "<p>secret</p>", "empty.html": "", "ok.html": "<title>Fine</title><p>ok</p>",
+            // a protocol-relative address, as pages saved from the web have them: it becomes a request of our own scheme for another host
+            "saved.html": #"<title>Saved page</title><img src="//cdn.example.invalid/logo.png"><p>ok</p>"#,
+        ])
         defer {
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fx.path("locked.html"))
             fx.delete()
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fx.path("locked.html"))
         // 3 GB that take no room on disk: a real start, then a hole
-        try Self.sparse(fx.path("huge.html"), head: "<!doctype html><title>Huge</title><p>start of a very long page</p>\n", bytes: 3 * 1024 * 1024 * 1024)
+        let paragraph = "<p>" + String(repeating: "a very long page ", count: 6) + "</p>\n"
+        try Self.sparse(
+            fx.path("huge.html"), head: "<!doctype html><title>Huge</title>\n" + String(repeating: paragraph, count: 12_000),
+            bytes: 3 * 1024 * 1024 * 1024)
+        try FileManager.default.createSymbolicLink(atPath: fx.path("to-huge.html"), withDestinationPath: "huge.html")
 
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             // unreadable: one plain sentence, in both modes
@@ -397,7 +610,7 @@ struct P4_PreviewHTMLTests {
             try await app.waitUntil("the source can't be read either") { P4.renderer($0)["sourceState"].string == "failed" }
             #expect(P4.renderer(try await app.state())["message"].string == "This file can’t be read.")
 
-            // noise: WebKit shows what it can; nothing runs, nothing hangs
+            // noise: WebKit shows what it can; nothing hangs
             try await Self.select(app, fx, "noise.html")
             try await Self.select(app, fx, "empty.html")
             #expect(P4.renderer(try await app.state())["message"].string == "")
@@ -412,9 +625,19 @@ struct P4_PreviewHTMLTests {
             try await app.waitUntil("the first megabyte") { P4.renderer($0)["sourceState"].string == "loaded" }
             r = P4.renderer(try await app.state())
             #expect(r["source"].string?.hasPrefix("<!doctype html><title>Huge</title>") == true)
-            #expect(r["sourceLength"].int == 1024 * 1024, "1 MiB of it, not 3 GB: \(r["sourceLength"])")
-            #expect(r["note"].string?.hasPrefix("Showing the first 1 MB of 3") == true, "\(r["note"])")
+            #expect((900_000...1_000_000).contains(r["sourceLength"].int ?? 0), "the first megabyte, not 3 GB: \(r["sourceLength"])")
+            #expect(r["note"].string?.hasPrefix("Showing the first 1 MB") == true, "\(r["note"])")
             #expect(Date().timeIntervalSince(start) < 10, "a 3 GB file costs a megabyte")
+
+            // the same page through a link (whose own size is a few bytes): the same sentence, not a blank page
+            try await Self.select(app, fx, "to-huge.html", expecting: "failed")
+            #expect(P4.renderer(try await app.state())["message"].string?.hasPrefix("This page is too big to preview here (3") == true)
+
+            // a picture that can't be served is just missing: the page is still shown
+            try await Self.select(app, fx, "saved.html")
+            try await app.waitUntil("the refused picture was asked for") { Self.served($0).contains { $0.hasPrefix("400 ") } }
+            r = P4.renderer(try await app.state())
+            #expect(r["state"].string == "loaded" && r["message"].string == "" && r["pageShown"].bool == true, "\(r["message"])")
 
             // and the pane goes on working
             try await Self.select(app, fx, "ok.html")

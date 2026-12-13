@@ -2,17 +2,21 @@ import Foundation
 import SuperExplorerCore
 import WebKit
 
-/// Serves the page and the pictures, style sheets and fonts of its own folder under `se-preview://local/…`: the web view's only
-/// origin. Every request is resolved from the real path (`HTMLResourceResolver`), so nothing outside the HTML file's folder and
-/// nothing that is not a picture, a style sheet or a font is ever read. Reads happen off the main thread; a request the web view
-/// gave up on (`stop`) is never answered.
+/// Serves the page and the pictures, style sheets, scripts and fonts of its own folder under `se-preview://local/…`: the only place
+/// the web view can load from. Every request is resolved from the real path (`HTMLResourceResolver`), so nothing outside the HTML
+/// file's folder and nothing of another kind is ever read. Reads happen off the main thread, a few at a time, and one page gets only
+/// so much (`HTMLPreview.requestLimit`, `servedBytesLimit`): a script can ask for ever. A request the web view gave up on (`stop`)
+/// is never answered.
 @MainActor
 final class HTMLSchemeHandler: NSObject, WKURLSchemeHandler {
     struct Served: Equatable { var path: String; var status: Int; var reason: String? }
 
     let resolver: HTMLResourceResolver
     private var active: [ObjectIdentifier: Task<Void, Never>] = [:]
-    /// Every answer given, in order (the test driver reads them).
+    private let gate = LIFOGate(limit: 4)
+    private(set) var requests = 0
+    private var servedBytes: Int64 = 0
+    /// The first answers given, in order (the test driver reads them).
     private(set) var served: [Served] = []
     /// Notified after each answer.
     var onAnswer: (@MainActor (Served) -> Void)?
@@ -32,11 +36,19 @@ final class HTMLSchemeHandler: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFailWithError(URLError(.badURL))
             return
         }
+        requests += 1
+        guard requests <= HTMLPreview.requestLimit, servedBytes < HTMLPreview.servedBytesLimit else {
+            record(Served(path: path, status: 429, reason: "tooMany"))
+            urlSchemeTask.didFailWithError(URLError(.resourceUnavailable))
+            return
+        }
         let resolver = self.resolver
+        let gate = self.gate
         active[key] = Task { [weak self] in
-            let loaded = await Self.load(path, with: resolver)
-            guard !Task.isCancelled, let self, active.removeValue(forKey: key) != nil else { return }
-            answer(urlSchemeTask, url: url, path: path, loaded)
+            do { try await gate.acquire() } catch { return }
+            let loaded = Task.isCancelled ? Loaded.unreadable : await Self.load(path, with: resolver)
+            if !Task.isCancelled, let self, active.removeValue(forKey: key) != nil { answer(urlSchemeTask, url: url, path: path, loaded) }
+            await gate.release()
         }
     }
 
@@ -70,7 +82,10 @@ final class HTMLSchemeHandler: NSObject, WKURLSchemeHandler {
         var headers = [
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
-            "Access-Control-Allow-Origin": "*",  // a font is fetched with CORS; nothing here can run a script to read it
+            // the page has an origin of its own (the sandbox), so its module scripts and fonts are fetched with CORS; its scripts
+            // cannot read a file's bytes with `fetch`: the policy allows no connection at all
+            "Access-Control-Allow-Origin": "*",
+            "X-DNS-Prefetch-Control": "off",
         ]
         if sendsPolicy { headers["Content-Security-Policy"] = HTMLPreview.contentSecurityPolicy }
         let status: Int
@@ -79,6 +94,7 @@ final class HTMLSchemeHandler: NSObject, WKURLSchemeHandler {
         case .file(let data, _, let contentType):
             status = 200
             body = data
+            servedBytes += Int64(data.count)
             headers["Content-Type"] = contentType
             headers["Content-Length"] = String(data.count)
             record(Served(path: path, status: 200, reason: nil))
@@ -103,7 +119,7 @@ final class HTMLSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func record(_ served: Served) {
-        self.served.append(served)
+        if self.served.count < 500 { self.served.append(served) }
         onAnswer?(served)
     }
 }

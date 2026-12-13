@@ -79,6 +79,50 @@ final class LoopbackListener: @unchecked Sendable {
     }
 }
 
+/// A UDP port on the loopback interface that counts what arrives: where a page's WebRTC would ask its "STUN server".
+final class DatagramListener: @unchecked Sendable {
+    let port: Int
+    private let descriptor: Int32
+    private let lock = NSLock()
+    private var count = 0
+    private var closed = false
+
+    var datagrams: Int { lock.withLock { count } }
+
+    init() throws {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        var actual = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &actual) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) } }
+        var timeout = timeval(tv_sec: 0, tv_usec: 200_000)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        guard bound == 0 else {
+            close(fd)
+            throw POSIXError(.EADDRINUSE)
+        }
+        port = Int(UInt16(bigEndian: actual.sin_port))
+        descriptor = fd
+        Thread.detachNewThread { [self] in serve() }
+    }
+
+    private func serve() {
+        var buffer = [UInt8](repeating: 0, count: 2048)
+        while !lock.withLock({ closed }) {
+            if recv(descriptor, &buffer, buffer.count, 0) > 0 { lock.withLock { count += 1 } }
+        }
+        close(descriptor)
+    }
+
+    func stop() { lock.withLock { closed = true } }
+}
+
 /// Writes ZIP archives byte by byte for the e2e fixtures: an ordinary archive, one with a thousand entries, and the hostile ones no
 /// archiver will make (`../evil.txt`, an absolute path, a link that points out). Entries are stored or deflated; CRCs are real.
 struct ZipWriter {

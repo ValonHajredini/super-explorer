@@ -16,7 +16,7 @@ public enum ArchiveText {
 
     /// The second line of the alert when an extraction did not happen: what is wrong, in a sentence.
     public static func sentence(for error: ZipError) -> String {
-        switch error {
+        switch shortened(error) {
         case .notAZip: String(localized: "It isn’t a ZIP archive, or it is damaged.")
         case .damaged(let what): String(localized: "The archive is damaged: \(what).")
         case .encrypted(let name): String(localized: "“\(name)” is password-protected, which can’t be extracted here.")
@@ -36,6 +36,23 @@ public enum ArchiveText {
             String(localized: "It needs \(Formatting.formatSize(needed)) and the disk has \(Formatting.formatSize(max(0, available))) free.")
         case .unreadable(let why): String(localized: "The archive can’t be read (\(why)).")
         case .cannotWrite(let name, let why, _): String(localized: "“\(name)” couldn’t be written: \(why).")
+        }
+    }
+
+    /// Names and link targets come from the archive and can be 64 KB long: an alert shows the start and the end.
+    static func short(_ text: String) -> String {
+        text.count > 120 ? "\(text.prefix(60))…\(text.suffix(50))" : text
+    }
+
+    private static func shortened(_ error: ZipError) -> ZipError {
+        switch error {
+        case .damaged(let what): .damaged(short(what))
+        case .encrypted(let name): .encrypted(short(name))
+        case .unsupportedMethod(let method, let name): .unsupportedMethod(method: method, entry: short(name))
+        case .unsafe(let name, .linkPointsOut(let target)): .unsafe(entry: short(name), reason: .linkPointsOut(target: short(target)))
+        case .unsafe(let name, let reason): .unsafe(entry: short(name), reason: reason)
+        case .cannotWrite(let name, let why, let full): .cannotWrite(entry: short(name), message: why, diskFull: full)
+        default: error
         }
     }
 

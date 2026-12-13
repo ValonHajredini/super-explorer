@@ -2,8 +2,8 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// The pure parts of the HTML preview (P4): what counts as an HTML file, the address a page is shown at, which of its resources may
-/// be read, which navigations are allowed, the page's layout in a narrow pane, the Content-Security-Policy and how the source is
-/// decoded. The web view itself (`WKWebView`, the scheme handler) is the app's; every decision it makes comes from here, so each one is
+/// be read, which navigations are allowed, the page's layout in a narrow pane, the Content-Security-Policy and the script that runs
+/// before the page's own. The web view itself (`WKWebView`, the scheme handler) is the app's; every decision it makes comes from here, so each one is
 /// unit-tested.
 public enum HTMLPreview {
     /// HTML by extension (SVG stays with the image preview).
@@ -19,10 +19,11 @@ public enum HTMLPreview {
 
     /// The page itself is read up to this size; a bigger document shows the message instead of a web view that would stall the pane.
     public static let documentLimit: Int64 = 8 * 1024 * 1024
-    /// One local resource (a picture, a style sheet, a font) is served up to this size.
+    /// One local resource (a picture, a style sheet, a script, a font) is served up to this size.
     public static let resourceLimit: Int64 = 16 * 1024 * 1024
-    /// The Source view reads this much of the file (1 MiB).
-    public static let sourceLimit = 1024 * 1024
+    /// A page's scripts can ask for files for ever: one page is served this many files and this many bytes, then nothing more.
+    public static let requestLimit = 2_000
+    public static let servedBytesLimit: Int64 = 256 * 1024 * 1024
 
     // MARK: addresses
 
@@ -82,12 +83,64 @@ public enum HTMLPreview {
 
     // MARK: security
 
-    /// Sent with the page. Nothing runs (`script-src` falls back to `default-src 'none'`, and `sandbox` forbids scripts, forms,
-    /// popups, plugins, top navigation and same-origin access), nothing is fetched except from the page's own folder and inline
-    /// data, no frames, no forms, no `<base>`.
+    /// Sent with the page. **Scripts run** — the page's inline ones and the `.js` / `.mjs` files of its own folder, `eval` and
+    /// WebAssembly included (they change what code runs, not what it can reach) — and reach nothing: no `fetch`, XHR, WebSocket or
+    /// beacon (`connect-src`), nothing from outside the page's own folder, no frame, plug-in, worker, form or `<base>`. `sandbox
+    /// allow-scripts` without `allow-same-origin` gives the page an origin of its own that owns nothing: no storage, no service
+    /// worker, no access into a frame it makes; and forbids pop-ups, forms, dialogs, downloads and top navigation.
     public static let contentSecurityPolicy =
-        "default-src 'none'; img-src \(scheme): data:; style-src \(scheme): 'unsafe-inline'; font-src \(scheme): data:; "
-        + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox"
+        "default-src 'none'; script-src \(scheme): 'unsafe-inline' 'unsafe-eval'; img-src \(scheme): data: blob:; "
+        + "style-src \(scheme): 'unsafe-inline'; font-src \(scheme): data:; connect-src 'none'; worker-src 'none'; frame-src 'none'; "
+        + "object-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts"
+
+    /// Runs in every frame before the page's own scripts. It takes away what a policy cannot name and a page could make a noise, ask
+    /// a permission or reach the network with: speech (no setting switches it off, so `speak` itself does nothing), peer-to-peer
+    /// connections, audio, notifications, location, the camera and microphone, passkeys, the clipboard, printing, the focus. And it
+    /// stands in for what the sandbox refuses with an exception, so an ordinary page's script does not stop halfway: `localStorage`,
+    /// `sessionStorage` and `document.cookie` keep values in memory, for this one showing of the page.
+    public static let guardScript = #"""
+        (() => {
+          'use strict';
+          const fix = (owner, name, value) => {
+            if (!owner) return;
+            try { Object.defineProperty(owner, name, { value: value, writable: false, configurable: false }); } catch (_) {}
+          };
+          const nothing = function () {};
+          if (window.SpeechSynthesis) for (const name of ['speak', 'resume']) fix(window.SpeechSynthesis.prototype, name, nothing);
+          for (const name of ['speechSynthesis', 'SpeechSynthesis', 'SpeechSynthesisUtterance', 'SpeechRecognition', 'webkitSpeechRecognition',
+              'RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport', 'SharedWorker', 'AudioContext',
+              'webkitAudioContext', 'OfflineAudioContext', 'Notification', 'PaymentRequest', 'ApplePaySession'])
+            fix(window, name, undefined);
+          for (const name of ['geolocation', 'mediaDevices', 'credentials', 'wakeLock', 'clipboard', 'share', 'serviceWorker'])
+            fix(window.Navigator && window.Navigator.prototype, name, undefined);
+          fix(window, 'print', nothing);
+          fix(window, 'focus', nothing);
+          const memory = () => {
+            const values = new Map();
+            const api = {
+              getItem: key => values.has(String(key)) ? values.get(String(key)) : null,
+              setItem: (key, value) => { values.set(String(key), String(value)); },
+              removeItem: key => { values.delete(String(key)); },
+              clear: () => { values.clear(); },
+              key: index => Array.from(values.keys())[index] ?? null,
+              get length() { return values.size; }
+            };
+            return new Proxy(api, {
+              get: (target, name) => name in target ? target[name] : values.get(name),
+              set: (target, name, value) => { if (!(name in target)) values.set(String(name), String(value)); return true; },
+              deleteProperty: (target, name) => { values.delete(name); return true; }
+            });
+          };
+          for (const name of ['localStorage', 'sessionStorage']) {
+            try { void window[name].length; } catch (_) {
+              try { Object.defineProperty(window, name, { value: memory(), configurable: true }); } catch (_) {}
+            }
+          }
+          try { void document.cookie; } catch (_) {
+            try { Object.defineProperty(document, 'cookie', { get: () => '', set: nothing, configurable: true }); } catch (_) {}
+          }
+        })();
+        """#
 
     /// Content blocker rules: no `http`, `https`, `ws`, `wss`, `ftp` or `file` load, whatever asks for it. One rule per scheme: the
     /// content blocker's pattern language has no alternation (`a|b` does not compile — the list would silently be missing).
@@ -140,35 +193,13 @@ public enum HTMLPreview {
         return "text/html"
     }
 
-    // MARK: the source
-
-    /// The first `sourceLimit` bytes as text: UTF-8 (a character cut in half by the limit is dropped, not shown as `�`), else
-    /// Windows-1252 (what an old page with `é` as one byte is), else Latin-1. A byte-order mark is not shown.
-    public static func decodeSource(_ data: Data, wasCut: Bool) -> String {
-        var bytes = data
-        if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { bytes = bytes.dropFirst(3) }
-        if let text = String(data: bytes, encoding: .utf8) { return text }
-        if wasCut {
-            // at most 3 bytes of a 4-byte character are left over at the cut
-            for drop in 1...3 where bytes.count > drop {
-                if let text = String(data: bytes.dropLast(drop), encoding: .utf8) { return text }
-            }
-        }
-        if let text = String(data: bytes, encoding: .windowsCP1252) { return text }
-        return String(decoding: bytes, as: UTF8.self)
-    }
-
-    /// The note under the source when the file is longer than what is shown: "Showing the first 1 MB of 3.4 MB."
-    public static func cutNote(shown: Int, of total: Int64) -> String? {
-        guard total > Int64(shown) else { return nil }
-        return String(localized: "Showing the first \(Formatting.formatSize(Int64(shown))) of \(Formatting.formatSize(total)).")
-    }
-
     /// The note under the rendered page.
-    public static var renderedNote: String { String(localized: "Scripts and network requests are off in the preview. Open in a browser to run it.") }
+    public static var renderedNote: String {
+        String(localized: "Scripts run without a network here, and clicks are off. Open in a browser to use the page.")
+    }
 }
 
-/// Which files a page may pull in, and from where: its own folder and below, pictures, style sheets and fonts only. Everything is
+/// Which files a page may pull in, and from where: its own folder and below, pictures, style sheets, scripts and fonts only. Everything is
 /// decided from the real path (`realpath`), so a link inside the folder that points out, a `..` and a different spelling of the same
 /// path all end up in the same place.
 public struct HTMLResourceResolver: Sendable, Equatable {
@@ -217,10 +248,10 @@ public struct HTMLResourceResolver: Sendable, Equatable {
         return String(cString: resolved)
     }
 
-    /// What a page may load besides itself. No script, no HTML, no media, no data of unknown kind.
+    /// What a page may load besides itself. No HTML, no media, no data of unknown kind.
     static let mimeTypes: [String: String] = [
         "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "svg": "image/svg+xml",
-        "bmp": "image/bmp", "ico": "image/x-icon", "avif": "image/avif", "css": "text/css",
+        "bmp": "image/bmp", "ico": "image/x-icon", "avif": "image/avif", "css": "text/css", "js": "text/javascript", "mjs": "text/javascript",
         "woff": "font/woff", "woff2": "font/woff2", "ttf": "font/ttf", "otf": "font/otf",
     ]
 }

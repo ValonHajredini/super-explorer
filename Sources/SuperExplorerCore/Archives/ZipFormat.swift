@@ -44,6 +44,14 @@ public struct ZipEntry: Sendable, Equatable {
     public var isMacMetadata: Bool { ZipNames.isMacMetadata(name) }
 }
 
+/// Sizes in a ZIP are whatever the file says (ZIP64: any 64-bit number), so they are summed without ever trapping on overflow.
+public enum ZipSizes {
+    public static func add(_ a: UInt64, _ b: UInt64) -> UInt64 {
+        let (sum, overflow) = a.addingReportingOverflow(b)
+        return overflow ? .max : sum
+    }
+}
+
 /// The table of contents of an archive, possibly cut short.
 public struct ZipDirectory: Sendable, Equatable {
     /// What was read, in the archive's order (macOS metadata left out).
@@ -54,8 +62,8 @@ public struct ZipDirectory: Sendable, Equatable {
     /// `entries` holds only the first ones: the reader stopped at the limit.
     public var truncated: Bool
     /// The archive's comment is not read; what is here is the sum of what the entries claim to hold when unpacked.
-    public var totalSize: UInt64 { entries.reduce(0) { $0 + $1.size } }
-    public var totalPackedSize: UInt64 { entries.reduce(0) { $0 + $1.packedSize } }
+    public var totalSize: UInt64 { entries.reduce(0) { ZipSizes.add($0, $1.size) } }
+    public var totalPackedSize: UInt64 { entries.reduce(0) { ZipSizes.add($0, $1.packedSize) } }
 
     public init(entries: [ZipEntry], total: Int, truncated: Bool) {
         self.entries = entries

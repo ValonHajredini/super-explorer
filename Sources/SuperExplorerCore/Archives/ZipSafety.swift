@@ -19,23 +19,31 @@ public enum ZipPaths {
         return .success(parts)
     }
 
-    /// How the file system compares names (APFS: case-insensitive, canonically equivalent Unicode is one name): the key a set of paths
-    /// is kept under, so `Link` and `link/x` meet.
+    /// How the file system compares names (APFS: canonically equivalent Unicode is one name, and so are two names with the same **full
+    /// case folding** — `ﬁ` is `fi`, `ß` is `ss`, `ſ` is `s`, which `lowercased()` would keep apart): the key a set of paths is kept
+    /// under, so `Link` and `link/x` meet.
     static func key(_ components: some Sequence<String>) -> String {
-        components.joined(separator: "/").precomposedStringWithCanonicalMapping.lowercased()
+        components.joined(separator: "/").folding(options: .caseInsensitive, locale: nil).precomposedStringWithCanonicalMapping
     }
 
+    /// How deep and how long a path inside an archive may be to be extracted: deeper than any real project, and short enough that what
+    /// lands can still be opened by its path (`PATH_MAX` is 1,024 bytes).
+    public static let depthLimit = 128
+    public static let lengthLimit = 1024
+
     /// Why a symbolic link at `link` (its components below the destination) may not point at `target`, or `nil` when it may. A link
-    /// is accepted when its target is relative, never climbs above the destination, and goes through no other link of the archive
+    /// is accepted when its target is relative, never climbs above the extracted folder, and goes through no other link of the archive
     /// (so what it names is what the plain path says, wherever the other links lead). `links` = the keys of every link in the archive.
-    public static func linkProblem(target: String, link: [String], links: Set<String>) -> ZipUnsafeReason? {
+    /// `floor` = how many leading components of `link` ARE the extracted folder: 1 when the archive's lone top folder is the result —
+    /// a link must not leave it even to come back, because it may land as "name 2" next to the user's own "name".
+    public static func linkProblem(target: String, link: [String], links: Set<String>, floor: Int = 0) -> ZipUnsafeReason? {
         if target.contains("\0") { return .nulByte }
         if target.isEmpty || target.hasPrefix("/") { return .linkPointsOut(target: target) }
         var stack = Array(link.dropLast())
         let parts = target.split(separator: "/", omittingEmptySubsequences: true).filter { $0 != "." }
         for (index, part) in parts.enumerated() {
             if part == ".." {
-                if stack.isEmpty { return .linkPointsOut(target: target) }
+                if stack.count <= floor { return .linkPointsOut(target: target) }
                 stack.removeLast()
             } else {
                 stack.append(String(part))

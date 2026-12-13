@@ -2,7 +2,7 @@ import AppKit
 import SuperExplorerCore
 import WebKit
 
-/// The web view of the HTML preview, locked down: nothing in it runs, loads from the network, opens a window, shows a menu or takes a
+/// The web view of the HTML preview, locked down: nothing in it loads from the network, opens a window, shows a menu or takes a
 /// drop — and **it takes no click and no key**: the page is something to read and scroll, as in Quick Look. A press on a link never
 /// reaches WebKit, so nothing is even attempted (WebKit opens a connection to a link's server the moment it is clicked, before
 /// anybody is asked whether the navigation may happen — measured; the navigation delegate would still cancel the navigation itself).
@@ -39,8 +39,21 @@ final class PreviewWebView: WKWebView {
     }
 }
 
+/// A page gets the keyboard only by being clicked, and it takes no click. Saying no in the view is not enough: WebKit itself asks the
+/// window to make the web view first responder when the page calls `focus()` or has an `autofocus` field (measured; also with
+/// scripts off), and `makeFirstResponder` asks nobody's `acceptsFirstResponder`. So the window refuses, before the file list is made
+/// to let go.
+extension BrowserWindow {
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if let page = responder as? PreviewWebView, !page.takesInput { return false }
+        return super.makeFirstResponder(responder)
+    }
+}
+
 /// The navigation and UI delegate of the preview's web view. The one thing it allows is the main-frame load of the page it was asked to
-/// show (`HTMLPreview.navigation` decides); a link, a frame, a refresh, a redirect, a pop-up, a login prompt — all refused and counted.
+/// show (`HTMLPreview.navigation` decides); a link, a frame, a refresh, a redirect, a pop-up, a download, a login prompt — all
+/// refused and counted. A script that asks the user anything (an alert, a question, a file, the camera) is answered "no" at once,
+/// and nothing is put on screen.
 @MainActor
 final class HTMLWebGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
     struct Blocked: Equatable { var url: String; var reason: String }
@@ -51,6 +64,8 @@ final class HTMLWebGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var blocked: [Blocked] = []
     private(set) var popupsBlocked = 0
     private(set) var processTerminations = 0
+    /// A script can try to leave for ever: this many refusals are remembered, the rest only refused.
+    private static let remembered = 200
     var onFinish: (@MainActor () -> Void)?
     var onFail: (@MainActor () -> Void)?
 
@@ -60,8 +75,7 @@ final class HTMLWebGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
         _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
-        // belt and braces: whatever the configuration says, this navigation's page runs no script
-        preferences.allowsContentJavaScript = false
+        preferences.allowsContentJavaScript = true
         let url = navigationAction.request.url
         let decision = HTMLPreview.navigation(to: url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? false, expecting: expecting)
         switch decision {
@@ -70,7 +84,7 @@ final class HTMLWebGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
             expecting = nil
             decisionHandler(.allow, preferences)
         case .block(let reason):
-            blocked.append(Blocked(url: url?.absoluteString ?? "(none)", reason: reason.rawValue))
+            refuse(url, reason: reason.rawValue)
             decisionHandler(.cancel, preferences)
         }
     }
@@ -112,7 +126,38 @@ final class HTMLWebGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         popupsBlocked += 1
-        blocked.append(Blocked(url: navigationAction.request.url?.absoluteString ?? "(none)", reason: "popup"))
+        refuse(navigationAction.request.url, reason: "popup")
         return nil
     }
+
+    private func refuse(_ url: URL?, reason: String) {
+        guard blocked.count < Self.remembered else { return }
+        blocked.append(Blocked(url: String((url?.absoluteString ?? "(none)").prefix(400)), reason: reason))
+    }
+
+    // the sandbox refuses dialogs before these are asked; they are here so that no WebKit can put one up
+    func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor () -> Void
+    ) { completionHandler() }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor (Bool) -> Void
+    ) { completionHandler(false) }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor (String?) -> Void
+    ) { completionHandler(nil) }
+
+    func webView(
+        _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor ([URL]?) -> Void
+    ) { completionHandler(nil) }
+
+    func webView(
+        _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+        decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+    ) { decisionHandler(.deny) }
 }

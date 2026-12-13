@@ -88,21 +88,33 @@ struct PreviewHTMLTests {
 
     // MARK: the policy sent with the page
 
-    @Test func thePolicyAllowsNothingButLocalPicturesStylesAndFonts() {
-        let policy = HTMLPreview.contentSecurityPolicy
-        let directives = Dictionary(
-            uniqueKeysWithValues: policy.split(separator: ";").map { part -> (String, [String]) in
+    private var directives: [String: [String]] {
+        Dictionary(
+            uniqueKeysWithValues: HTMLPreview.contentSecurityPolicy.split(separator: ";").map { part -> (String, [String]) in
                 let words = part.split(separator: " ").map(String.init)
                 return (words[0], Array(words.dropFirst()))
             })
-        #expect(directives["default-src"] == ["'none'"], "scripts, frames, fetch, media, objects, workers: all fall back to this")
-        #expect(directives["script-src"] == nil && directives["frame-src"] == nil && directives["connect-src"] == nil && directives["media-src"] == nil)
-        #expect(directives["img-src"] == ["se-preview:", "data:"])
+    }
+
+    @Test func thePolicyRunsThePagesScriptsAndLetsThemReachNothing() {
+        #expect(directives["default-src"] == ["'none'"], "whatever is not named falls back to this")
+        #expect(directives["script-src"] == ["se-preview:", "'unsafe-inline'", "'unsafe-eval'"], "inline, the folder's own files, eval and wasm")
+        for closed in ["connect-src", "worker-src", "frame-src", "object-src", "media-src", "base-uri", "form-action", "frame-ancestors"] {
+            #expect(directives[closed] == ["'none'"], "\(closed)")
+        }
+        #expect(directives["img-src"] == ["se-preview:", "data:", "blob:"])
         #expect(directives["style-src"] == ["se-preview:", "'unsafe-inline'"])
         #expect(directives["font-src"] == ["se-preview:", "data:"])
-        #expect(directives["form-action"] == ["'none'"] && directives["base-uri"] == ["'none'"])
-        #expect(directives["sandbox"] == [], "an empty sandbox: no scripts, forms, popups, top navigation or same-origin access")
-        #expect(!policy.contains("http") && !policy.contains("*"), "no network source anywhere")
+        #expect(directives["sandbox"] == ["allow-scripts"], "an origin of its own: no forms, pop-ups, dialogs, downloads, top navigation or storage")
+        #expect(!HTMLPreview.contentSecurityPolicy.contains("http") && !HTMLPreview.contentSecurityPolicy.contains("*"), "no network source anywhere")
+    }
+
+    @Test func theGuardScriptSilencesSpeechAndTakesThePeerConnectionAway() {
+        let script = HTMLPreview.guardScript
+        for name in ["'speak'", "'speechSynthesis'", "'SpeechSynthesisUtterance'", "'RTCPeerConnection'", "'AudioContext'", "'geolocation'", "'mediaDevices'"] {
+            #expect(script.contains(name), "\(name)")
+        }
+        #expect(!script.contains("http"), "it asks nobody for anything")
     }
 
     @Test func theRuleListIsValidJSONThatBlocksEveryNetworkAndFileLoad() throws {
@@ -175,12 +187,18 @@ struct PreviewHTMLTests {
         #expect(resolver.resolve(requestPath: sibling.path + "/x.png") == .refused(.outsideTheFolder))
     }
 
-    @Test func scriptsOtherPagesFoldersAndMissingFilesAreNotServed() throws {
+    @Test func theFoldersScriptsAreServedAndOtherPagesFoldersAndMissingFilesAreNot() throws {
         let root = try site()
         defer { try? FileManager.default.removeItem(at: root) }
         let resolver = try #require(HTMLResourceResolver(document: root.appendingPathComponent("site/index.html")))
         let base = root.path + "/site"
-        #expect(resolver.resolve(requestPath: base + "/app.js") == .refused(.kindNotAllowed), "no script is ever handed to the page")
+        #expect(resolver.resolve(requestPath: base + "/app.js") == .allowed(path: base + "/app.js", mimeType: "text/javascript", isDocument: false))
+        try Data("x".utf8).write(to: root.appendingPathComponent("site/data.json"))
+        #expect(resolver.resolve(requestPath: base + "/data.json") == .refused(.kindNotAllowed), "nothing a script could not load as a script")
+        #expect(resolver.resolve(requestPath: root.path + "/outside.js") == .refused(.missing))
+        try Data("x".utf8).write(to: root.appendingPathComponent("outside/x.js"))
+        try FileManager.default.createSymbolicLink(atPath: base + "/leak.js", withDestinationPath: "../outside/x.js")
+        #expect(resolver.resolve(requestPath: base + "/leak.js") == .refused(.outsideTheFolder), "a script linked from outside is outside")
         #expect(resolver.resolve(requestPath: base + "/other.html") == .refused(.kindNotAllowed), "no second document: a frame has nothing to show")
         #expect(resolver.resolve(requestPath: base + "/img") == .refused(.kindNotAllowed))
         #expect(resolver.resolve(requestPath: base + "/nope.png") == .refused(.missing))
@@ -243,21 +261,7 @@ struct PreviewHTMLTests {
         #expect(HTMLPreview.documentContentType(for: Data()) == "text/html; charset=utf-8")
     }
 
-    @Test func theSourceIsDecodedAsUTF8ThenWindows1252AndACutCharacterIsDropped() {
-        #expect(HTMLPreview.decodeSource(Data("<p>café ✓</p>".utf8), wasCut: false) == "<p>café ✓</p>")
-        #expect(HTMLPreview.decodeSource(Data([0xEF, 0xBB, 0xBF] + Array("<p>x</p>".utf8)), wasCut: false) == "<p>x</p>", "no byte-order mark in the text")
-        #expect(HTMLPreview.decodeSource(Data([0x63, 0x61, 0x66, 0xE9]), wasCut: false) == "café", "one byte for é: Windows-1252")
-        // "é✓" cut in the middle of ✓ (E2 9C 93): the half character goes, nothing turns into �
-        let cut = Data(Array("é".utf8) + [0xE2, 0x9C])
-        #expect(HTMLPreview.decodeSource(cut, wasCut: true) == "é")
-        #expect(HTMLPreview.decodeSource(Data(), wasCut: false) == "")
-    }
-
-    @Test func theNotesSayWhatHapSaid() {
-        #expect(HTMLPreview.renderedNote == "Scripts and network requests are off in the preview. Open in a browser to run it.")
-        #expect(HTMLPreview.cutNote(shown: HTMLPreview.sourceLimit, of: 1024) == nil)
-        #expect(HTMLPreview.cutNote(shown: HTMLPreview.sourceLimit, of: Int64(HTMLPreview.sourceLimit)) == nil)
-        let note = HTMLPreview.cutNote(shown: HTMLPreview.sourceLimit, of: 3_400_000)
-        #expect(note?.hasPrefix("Showing the first ") == true && note?.hasSuffix(".") == true, "\(note ?? "nil")")
+    @Test func theNoteSaysScriptsRunOffline() {
+        #expect(HTMLPreview.renderedNote == "Scripts run without a network here, and clicks are off. Open in a browser to use the page.")
     }
 }

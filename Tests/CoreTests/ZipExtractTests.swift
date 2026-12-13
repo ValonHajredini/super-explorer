@@ -196,12 +196,12 @@ struct ZipExtractTests {
             $0.file("p/real/x.txt", "x")
             $0.link("p/alias", to: "real/x.txt")
             $0.link("p/dir", to: "real")
-            $0.link("p/up", to: "../p/real")  // leaves p and comes back: it never reaches above the extracted folder
+            $0.link("p/real/back", to: "../real/x.txt")  // up and down again, never above the extracted folder
         }
         let result = ops.extract(zip, into: box.root)
         #expect(result.failures.isEmpty, "\(result.failures)")
         let found = try tree(box.url("p"))
-        #expect(found["alias"] == "link:real/x.txt" && found["dir"] == "link:real" && found["up"] == "link:../p/real")
+        #expect(found["alias"] == "link:real/x.txt" && found["dir"] == "link:real" && found["real/back"] == "link:../real/x.txt")
     }
 
     @Test func aLinkThatGoesThroughAnotherLinkIsRefused() throws {
@@ -251,6 +251,135 @@ struct ZipExtractTests {
         let planned = try ZipExtractor.plan(source, archiveName: "z.zip")
         #expect(throws: ZipError.self) { try ZipExtractor.write(planned, from: source, into: holder, tracker: nil) }
         #expect(try box.names("Outside").isEmpty, "nothing went through the link")
+    }
+
+    @Test func aLinkThatLeavesTheLoneFolderIsRefusedEvenWhenItStaysInTheDestination() throws {
+        // `app/` lands as "app 2" next to the user's own "app": a link to `../app/x` or `../Documents` would name the user's things
+        for target in ["../Documents", "../app/real", "real/../../Documents"] {
+            let box = try Sandbox()
+            try box.folder("Documents")
+            let zip = try archive(box, "app.zip") {
+                $0.file("app/real/x.txt", "x")
+                $0.link("app/docs", to: target)
+            }
+            let before = try snapshot(box)
+            let result = ops.extract(zip, into: box.root)
+            #expect(result.items.isEmpty && result.failures.count == 1, "\(target): \(result.failures)")
+            #expect(try snapshot(box) == before)
+        }
+    }
+
+    @Test func namesTheDiskFoldsTogetherAreOneNameToThePlanner() throws {
+        // APFS: `ﬁ` is `fi`, `ß` is `ss`, `ſ` is `s`. `evil -> a/ﬁ/../x` then goes through the link `a/fi -> ..` and climbs out
+        for (link, spelled) in [("fi", "ﬁ"), ("ss", "ß"), ("s", "ſ")] {
+            let box = try Sandbox()
+            try box.folder("Dest")
+            let zip = try archive(box, "fold.zip") {
+                $0.file("readme.txt", "r")
+                $0.link("a/\(link)", to: "..")
+                $0.link("evil", to: "a/\(spelled)/../x")
+            }
+            let before = try snapshot(box)
+            #expect(throws: ZipError.self) { try ZipExtractor.plan(ZipFileSource(url: zip), archiveName: "fold.zip") }
+            #expect(ops.extract(zip, into: box.url("Dest")).failures.count == 1, "\(spelled)")
+            #expect(try snapshot(box) == before)
+        }
+    }
+
+    @Test func theLinksAreCheckedAgainOnTheDiskOnceTheyAreThere() throws {
+        // what a planner that compared names wrongly would have let through: on disk `ln` is a link, so `ln/..` is not where it looks
+        let box = try Sandbox()
+        let holder = try box.folder("Holder")
+        try box.folder("Holder/p")
+        try FileManager.default.createSymbolicLink(atPath: box.url("Holder/p/ln").path, withDestinationPath: "..")
+        let entry = ZipEntry(name: "p/evil", isDirectory: false)
+        let plan = ZipExtractor.Plan(
+            items: [ZipExtractor.Item(components: ["p", "evil"], kind: .symlink(target: "ln/../x"), entry: entry)],
+            folderName: "z", isLoneFolder: false, totalBytes: 0, fileCount: 1)
+        let base = open(holder.path, O_RDONLY | O_DIRECTORY)
+        defer { close(base) }
+        #expect(throws: ZipError.self) { try ZipExtractor.verifyLinks(plan, under: base) }
+    }
+
+    @Test func topFoldersThatDifferOnlyInCaseAreNotALoneFolder() throws {
+        let box = try Sandbox()
+        let zip = try archive(box, "both.zip") {
+            $0.file("Fonts/a.txt", "a")
+            $0.file("fonts/b.txt", "b")
+        }
+        let plan = try ZipExtractor.plan(ZipFileSource(url: zip), archiveName: "both.zip")
+        #expect(!plan.isLoneFolder && plan.folderName == "both", "on a case-sensitive volume they are two folders, and both are kept")
+    }
+
+    @Test func whatComesOutOfADownloadedArchiveIsStillADownload() throws {
+        let box = try Sandbox()
+        let zip = try archive(box, "download.zip") {
+            $0.folder("Tool.app/Contents/")
+            $0.file("Tool.app/Contents/run", "#!/bin/sh\n", mode: 0o100755)
+            $0.file("Tool.app/readme", "r", mode: 0o100400)
+        }
+        let value = Array("0083;5f000000;Safari;".utf8)
+        #expect(value.withUnsafeBytes { setxattr(zip.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, 0) } == 0)
+        let result = ops.extract(zip, into: box.root)
+        #expect(result.failures.isEmpty, "\(result.failures)")
+        for path in ["Tool.app", "Tool.app/Contents", "Tool.app/Contents/run", "Tool.app/readme"] {
+            var found = [UInt8](repeating: 0, count: 256)
+            let length = getxattr(box.url(path).path, "com.apple.quarantine", &found, found.count, 0, 0)
+            #expect(length > 0 && String(decoding: found.prefix(max(0, length)), as: UTF8.self).hasSuffix(";Safari;"), "\(path): \(length)")
+        }
+        // and nothing is invented for an archive made here
+        let own = try archive(box, "own.zip") { $0.file("mine.txt", "m") }
+        #expect(ops.extract(own, into: box.root).failures.isEmpty)
+        #expect(getxattr(box.url("own/mine.txt").path, "com.apple.quarantine", nil, 0, 0, 0) < 0)
+    }
+
+    @Test func nothingLandsWritableByOthers() throws {
+        let box = try Sandbox()
+        let zip = try archive(box, "open.zip") {
+            $0.folder("p/", mode: 0o040777)
+            $0.file("p/all.txt", "a", mode: 0o100666)
+        }
+        #expect(ops.extract(zip, into: box.root).failures.isEmpty)
+        var folder = stat(), file = stat()
+        lstat(box.url("p").path, &folder)
+        lstat(box.url("p/all.txt").path, &file)
+        #expect(folder.st_mode & 0o022 == 0 && file.st_mode & 0o022 == 0)
+    }
+
+    @Test func aPathTooDeepOrTooLongIsRefusedBeforeWriting() throws {
+        for name in [String(repeating: "a/", count: 200) + "f", String(repeating: String(repeating: "n", count: 200) + "/", count: 6) + "f"] {
+            let box = try Sandbox()
+            let zip = try archive(box, "deep.zip") { $0.file(name, "x") }
+            let before = try snapshot(box)
+            let result = ops.extract(zip, into: box.root)
+            #expect(result.failures.count == 1)
+            let detail = FileOpMessages.alert(for: result.failures, action: .extract).detail
+            #expect(detail.contains("too long") && detail.count < 300, "\(detail)")
+            #expect(try snapshot(box) == before)
+        }
+    }
+
+    @Test func sizesThatWouldOverflowNeitherCrashTheListingNorFillTheDisk() throws {
+        let box = try Sandbox()
+        let zip = try archive(box, "liar.zip") {
+            $0.zip64 = true
+            for name in ["d/a", "d/b", "d/c"] {
+                $0.items.append(ZipBuilder.Item(name: name, data: [1], mode: 0o100644, declaredSize: UInt64.max - 1))
+            }
+        }
+        let listing = try ZipReader.list(url: zip, limit: 10)
+        #expect(listing.totalSize == .max)
+        let tree = ZipTree(listing)
+        #expect(tree.roots.first?.size == .max && tree.itemCount == 4)
+        #expect(try ZipExtractor.plan(ZipFileSource(url: zip), archiveName: "liar.zip").totalBytes == .max)
+        #expect(ops.extract(zip, into: box.root).failures.first?.reason == .diskFull)
+        #expect(try box.names() == ["liar.zip"])
+    }
+
+    @Test func aNameWithThousandsOfFoldersIsListedWithoutRunningOutOfStack() throws {
+        let entry = ZipEntry(name: String(repeating: "a/", count: 30_000) + "f", isDirectory: false, size: 1)
+        let tree = ZipTree(ZipDirectory(entries: [entry], total: 1, truncated: false))
+        #expect(tree.itemCount == ZipTree.depthLimit && tree.roots.first?.size == 1)
     }
 
     // MARK: failing cleanly
