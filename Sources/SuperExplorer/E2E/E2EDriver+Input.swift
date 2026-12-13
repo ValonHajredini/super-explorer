@@ -419,6 +419,9 @@ extension E2EDriver {
         guard let action = item.action else { return }
         if let target = item.target {
             NSApp.sendAction(action, to: target, from: item)
+        } else if action == #selector(NSApplication.terminate(_:)) {
+            // Quit (TM2 asks about a busy terminal): the application is in no window's responder chain. From the run loop, as `quit` does.
+            NSApp.perform(action, with: nil, afterDelay: 0)
         } else if let first = window.firstResponder, first.tryToPerform(action, with: item) {
             return
         } else if window.tryToPerform(action, with: item) {

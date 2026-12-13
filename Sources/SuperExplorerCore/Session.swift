@@ -112,10 +112,12 @@ public struct SessionPane: Codable, Equatable, Sendable {
     public var viewMode: String
     public var sort: SortSpec
     public var showHidden: Bool
+    /// A terminal's file pane, by its place in the tab (TM2).
+    public var partner: Int?
 
     public init(
         path: String, history: [String]? = nil, historyIndex: Int = 0, selection: [String] = [], anchor: String? = nil,
-        viewMode: String = "list", sort: SortSpec = .default, showHidden: Bool = false
+        viewMode: String = "list", sort: SortSpec = .default, showHidden: Bool = false, partner: Int? = nil
     ) {
         self.path = path
         self.history = history ?? [path]
@@ -125,6 +127,7 @@ public struct SessionPane: Codable, Equatable, Sendable {
         self.viewMode = viewMode
         self.sort = sort
         self.showHidden = showHidden
+        self.partner = partner
     }
 
     public init(from decoder: any Decoder) throws {
@@ -137,7 +140,8 @@ public struct SessionPane: Codable, Equatable, Sendable {
             anchor: try? c.decodeIfPresent(String.self, forKey: .anchor),
             viewMode: (try? c.decodeIfPresent(String.self, forKey: .viewMode)) ?? "list",
             sort: (try? c.decodeIfPresent(SortSpec.self, forKey: .sort)) ?? .default,
-            showHidden: (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false)
+            showHidden: (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false,
+            partner: try? c.decodeIfPresent(Int.self, forKey: .partner))
     }
 }
 
@@ -211,13 +215,20 @@ extension TabState {
     public var sessionSnapshot: SessionTab {
         SessionTab(
             layout: layout.rawValue, activePane: panes.firstIndex { $0.id == activePaneID } ?? 0,
-            panes: panes.map(\.sessionSnapshot), split: split)
+            panes: panes.map { pane in
+                var saved = pane.sessionSnapshot
+                saved.partner = pane.partner.flatMap { id in panes.firstIndex { $0.id == id } }
+                return saved
+            }, split: split)
     }
 
     /// A tab as the session left it; `nil` when it holds no pane (nothing to show). A layout that does not fit the panes the file
     /// holds (damaged, hand-edited, or more than four panes) becomes the one that does (`TabLayout.fitting`).
     public init?(restoring saved: SessionTab) {
-        let panes = saved.panes.prefix(4).map { PaneState(restoring: $0) }
+        var panes = saved.panes.prefix(4).map { PaneState(restoring: $0) }
+        for (index, pane) in saved.panes.prefix(4).enumerated() {
+            if let partner = pane.partner, panes.indices.contains(partner) { panes[index].partner = panes[partner].id }
+        }
         guard !panes.isEmpty else { return nil }
         let active = panes.indices.contains(saved.activePane) ? panes[saved.activePane].id : panes[0].id
         let layout = TabLayout.fitting(paneCount: panes.count, preferring: TabLayout(rawValue: saved.layout) ?? .single)

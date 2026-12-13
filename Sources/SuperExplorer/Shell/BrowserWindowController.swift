@@ -168,6 +168,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The close button, ⌘W and ⇧⌘W ask first — while this window is still in its tab bar. The session notes what the window
     /// looks like now: if this turns out to be the app's last window, that is what comes back (`SessionRecorder.windowMayClose`).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard TerminalCloseGuard.shared.windowShouldClose(self) else { return false }  // a busy terminal asks first (TM2)
         SessionRecorder.shared.windowMayClose(self)
         return true
     }

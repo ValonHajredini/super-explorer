@@ -1,0 +1,187 @@
+import AppKit
+import SuperExplorerCore
+
+/// "Close the terminal?" (TM2, Hap's E19.4): closing a pane, a smaller split, a tab, a window or the app while a terminal is
+/// running something asks first, in a sheet. An idle terminal goes without a word, as does `exit`, and a logout or shutdown is
+/// never held back. Every path that ends a terminal from outside comes through here.
+final class TerminalCloseGuard {
+    static let shared = TerminalCloseGuard()
+
+    private struct Question {
+        let alert: NSAlert
+        let window: NSWindow
+        let isQuit: Bool
+    }
+
+    /// The sheets that are up: one per window at the most (a sheet is modal for its window only).
+    private var questions: [Question] = []
+    /// Tabs whose closing was agreed to: their `windowShouldClose` lets them go.
+    private var approved: Set<ObjectIdentifier> = []
+    /// The click on a red close button that is being asked about: AppKit asks every tab of the window in turn, and each must stay.
+    private var heldClick: (time: TimeInterval, tabs: Set<ObjectIdentifier>)?
+    private var quitApproved = false
+    private var poweringOff: ContinuousClock.Instant?
+
+    private init() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poweringOff = .now }
+        }
+    }
+
+    // MARK: what is running
+
+    private func sessions(of model: BrowserModel) -> [TerminalSession] {
+        TerminalSession.all.values.filter { $0.model === model }.sorted { $0.paneID.raw < $1.paneID.raw }
+    }
+
+    private func busy(_ sessions: [TerminalSession]) -> [BusyTerminal] {
+        let home = AppServices.shared.environment.home
+        return sessions.compactMap { session in
+            guard let command = session.runningCommand, let path = session.model?.pane(session.paneID)?.path else { return nil }
+            let folder =
+                path == home ? String(localized: "your home folder") : FileManager.default.displayName(atPath: path.path)
+            return BusyTerminal(command: command, folder: folder)
+        }
+    }
+
+    // MARK: panes
+
+    /// Do `proceed` now when none of these terminal panes is running anything, else after "Close".
+    func whenAllowed(ending panes: [PaneID], on window: NSWindow?, proceed: @escaping @MainActor () -> Void) {
+        let running = busy(panes.compactMap { TerminalSession.all[$0] })
+        guard !running.isEmpty, let window else { return proceed() }
+        guard window.attachedSheet == nil else { return }  // one question at a time
+        ask(running, on: window) { proceed() }
+    }
+
+    private func isAsking(_ tabs: [BrowserWindowController]) -> Bool {
+        questions.contains { question in tabs.contains { $0.window === question.window } }
+    }
+
+    // MARK: tabs and windows
+
+    /// ⇧⌘W: one question for the whole window, then `close` it with every tab.
+    func closeWindow(of controller: BrowserWindowController, close: @escaping @MainActor () -> Void) {
+        let tabs = AppServices.shared.windows.tabs(of: controller)
+        let running = busy(tabs.flatMap { sessions(of: $0.context.model) })
+        let front = AppServices.shared.windows.selectedTab(of: controller)
+        guard !running.isEmpty, let window = front.window else { return close() }
+        guard !isAsking(tabs) else { return }
+        ask(running, on: window) {
+            let agreed = Set(tabs.map(ObjectIdentifier.init))
+            self.approved.formUnion(agreed)
+            close()  // every tab is asked and answered in here
+            self.approved.subtract(agreed)  // a tab that could not close asks again next time
+        }
+    }
+
+    /// The window delegate's question (⌘W, a tab's ✕, the red button): false keeps the tab for now.
+    func windowShouldClose(_ controller: BrowserWindowController) -> Bool {
+        let id = ObjectIdentifier(controller)
+        if approved.remove(id) != nil { return true }
+        let event = NSApp.currentEvent
+        if let heldClick, event?.timestamp == heldClick.time, heldClick.tabs.contains(id) { return false }
+
+        let tabs = AppServices.shared.windows.tabs(of: controller)
+        if let event, Self.isCloseButton(event, of: tabs) {
+            // the red button closes every tab: ask once, before the first of them goes
+            let running = busy(tabs.flatMap { sessions(of: $0.context.model) })
+            guard !running.isEmpty else { return true }
+            heldClick = (event.timestamp, Set(tabs.map(ObjectIdentifier.init)))
+            closeWindow(of: controller) { WindowManager.closeApprovedWindow(of: controller.context) }
+            return false
+        }
+
+        let running = busy(sessions(of: controller.context.model))
+        guard !running.isEmpty, let window = controller.window else { return true }
+        guard !isAsking(tabs) else { return false }
+        // a tab that does not show comes forward with its question (the next turn: a tab bar must not change under its own click)
+        Task {
+            WindowManager.show(controller)
+            guard !isAsking(tabs) else { return }
+            ask(running, on: window) {
+                self.approved.insert(id)
+                window.performClose(nil)
+                self.approved.remove(id)
+            }
+        }
+        return false
+    }
+
+    /// Is `event` a click on the close button of one of these windows — or an ⌥-click on any window's, which closes them all?
+    private static func isCloseButton(_ event: NSEvent, of tabs: [BrowserWindowController]) -> Bool {
+        guard event.type == .leftMouseUp || event.type == .leftMouseDown, let window = event.window,
+            tabs.contains(where: { $0.window === window }) || event.modifierFlags.contains(.option), let button = window.standardWindowButton(.closeButton)
+        else { return false }
+        return button.convert(button.bounds, to: nil).contains(event.locationInWindow)
+    }
+
+    // MARK: quitting
+
+    /// `applicationShouldTerminate`: true = quit. A second ⌘Q while the question is up answers it with yes.
+    func shouldTerminate() -> Bool {
+        if quitApproved || !AppServices.shared.environment.confirmsQuit { return true }
+        if let poweringOff, poweringOff.duration(to: .now) < .seconds(120) { return true }
+        if questions.contains(where: \.isQuit) {
+            quitApproved = true
+            return true
+        }
+        let windows = AppServices.shared.windows
+        let all = windows.controllers.flatMap { sessions(of: $0.context.model) }
+        let running = busy(all)
+        guard !running.isEmpty, let first = all.first(where: { $0.runningCommand != nil }),
+            let controller = windows.controllers.first(where: { $0.context.model === first.model }), let window = controller.window
+        else { return true }
+        dismissAll()
+        WindowManager.show(controller)
+        ask(running, on: window, isQuit: true) { [weak self] in
+            self?.quitApproved = true
+            // from the run loop, not from this task: `terminate` may wait there for tasks of its own (running transfers)
+            NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+        }
+        return false
+    }
+
+    // MARK: the sheet
+
+    private func ask(_ running: [BusyTerminal], on window: NSWindow, isQuit: Bool = false, close: @escaping @MainActor () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = CloseTerminalQuestion.title(running)
+        alert.informativeText = CloseTerminalQuestion.message(running)
+        // Close is the default, as Terminal's Terminate is; Esc is Cancel
+        for (title, identifier) in [(String(localized: "Close"), "terminal.close.confirm"), (String(localized: "Cancel"), "terminal.close.cancel")] {
+            let button = alert.addButton(withTitle: title)
+            button.setAccessibilityIdentifier(identifier)
+            button.cell?.setAccessibilityIdentifier(identifier)
+        }
+        questions.append(Question(alert: alert, window: window, isQuit: isQuit))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, let at = questions.firstIndex(where: { $0.alert === alert }) else { return }
+            questions.remove(at: at)
+            alert.window.orderOut(nil)  // the window can close only once its sheet is gone
+            if response == .alertFirstButtonReturn { Task { close() } }
+        }
+    }
+
+    /// Take the questions down unanswered.
+    private func dismissAll() {
+        let open = questions
+        questions = []
+        for question in open {
+            question.window.endSheet(question.alert.window, returnCode: .abort)
+            question.alert.window.orderOut(nil)
+        }
+    }
+
+    /// The test driver: the question asked last.
+    var state: [String: Any] {
+        guard let question = questions.last else { return [:] }
+        return [
+            "title": question.alert.messageText, "message": question.alert.informativeText,
+            "buttons": question.alert.buttons.map(\.title), "quit": question.isQuit,
+            "window": question.window.windowNumber,
+        ]
+    }
+}

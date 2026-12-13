@@ -45,7 +45,10 @@ enum SplitActions {
         let tab = window.model.activeTab
         guard tab.layout != layout || tab.panes.count != layout.paneCount else { return }
         finishEditing(in: window)
-        window.model.setLayout(layout)  // the grid follows: it makes room for more panes and gives the keyboard back (`SplitGridView.apply`)
+        // a smaller layout may let a busy terminal go: it asks first (TM2)
+        TerminalCloseGuard.shared.whenAllowed(ending: tab.terminalsEnded(by: layout), on: window.window) {
+            window.model.setLayout(layout)  // the grid follows: it makes room for more panes and gives the keyboard back (`SplitGridView.apply`)
+        }
     }
 
     static func close(_ id: PaneID, in window: WindowContext) {

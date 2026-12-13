@@ -31,6 +31,8 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     public var viewMode: String
     public var sort: SortSpec
     public var showHidden: Bool
+    /// A terminal pane's file pane, the one it was opened from: the two follow each other (TM2, `TabState.followTarget`).
+    public var partner: PaneID?
     /// The pane is searching (S1): non-nil while the search field has text. The pane shows the results instead of its folder,
     /// and anything that takes the folder's place while a search runs (the launcher bar, LB1) reads `isSearching`.
     /// Navigating anywhere ends it; Back closes it first (Hap's Q2.9).

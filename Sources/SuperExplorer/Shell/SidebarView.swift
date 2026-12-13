@@ -16,7 +16,9 @@ struct SidebarView: View {
         let sections = context.registry.sidebarSections.items
         let listSections = sections.filter { $0.placement == .list && $0.isOff?() != true }
         let bottomSections = sections.filter { $0.placement == .bottom }
-        let current = model.activePane.path
+        // the row of the pane a click here moves: for a terminal that is the file pane beside it (TM2)
+        let filesID = model.activeTab.filePane(near: model.activePane.id)
+        let current = (filesID.flatMap { model.pane($0) } ?? model.activePane).path
 
         // every row's data is read here, in the body, so what they read from an @Observable keeps the sidebar current
         let resolved: [(SidebarSectionContribution, [SidebarItem])] = listSections.map { section in

@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import SuperExplorerCore
 
 /// One shell on a pseudo-terminal (TM1). We start it ourselves (`forkpty`), so we know its pid and end it properly: SwiftTerm
 /// draws, this owns the process.
@@ -98,6 +99,38 @@ final class ShellProcess {
         return withUnsafeBytes(of: &info.pvi_cdir.vip_path) { raw in
             String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
         }
+    }
+
+    /// The process group a command runs in, when something other than the shell has the terminal (a build, `ssh`, `vim`, a nested
+    /// shell). `nil` = the shell is at its prompt (or runs only its own builtins), or is gone. Background jobs do not count.
+    var foregroundJob: pid_t? {
+        guard exitStatus == nil, !ended else { return nil }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        let foreground = pid_t(info.e_tpgid)
+        return foreground > 0 && foreground != pid_t(info.pbi_pgid) ? foreground : nil
+    }
+
+    /// What runs in the process group `group`, as a command line — of its leader, or of another member when the leader has ended
+    /// (the first program of a pipeline).
+    static func commandLine(ofGroup group: pid_t) -> String? {
+        var members = [pid_t](repeating: 0, count: 64)
+        let count = proc_listpgrppids(group, &members, Int32(members.count * MemoryLayout<pid_t>.size))
+        let others = members.prefix(Int(max(0, count))).filter { $0 > 0 && $0 != group }
+        for pid in [group] + others {
+            if let line = ProcessArguments.commandLine(ProcessArguments.parse(arguments(of: pid))) { return line }
+        }
+        return nil
+    }
+
+    private static func arguments(of pid: pid_t) -> [UInt8] {
+        var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        var data = [UInt8](repeating: 0, count: size)
+        guard sysctl(&name, 3, &data, &size, nil, 0) == 0 else { return [] }
+        return Array(data.prefix(size))
     }
 
     /// Hang up: the shell's process group gets SIGHUP, our end of the terminal closes, and a shell that is still there two

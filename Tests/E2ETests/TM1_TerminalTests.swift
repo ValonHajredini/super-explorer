@@ -114,6 +114,10 @@ struct TerminalPaneE2ETests {
             try await Self.run(app, "cd Sources")
             try await Self.wait(app, "the title follows cd") { $0["title"].string == "zsh — ~/Projects/app/Sources" }
             #expect(try await app.state().pane.path == home.path("Projects/app/Sources"))
+            // …and so does the file pane beside it (TM2, "Follow folder")
+            try await app.waitUntil("the file pane followed") {
+                $0.focusedWindow?.activeTab?.panes.first?.path == home.path("Projects/app/Sources")
+            }
 
             // a wider window is a wider terminal, and the shell knows it
             try await app.setFrame(CGRect(x: 80, y: 80, width: 900, height: 600))
@@ -151,7 +155,7 @@ struct TerminalPaneE2ETests {
             }
             try await Self.waitForExit(pid, "the shell")
             #expect(try await app.state().pane.viewMode == "list")
-            #expect(try await app.state().pane.path == project)
+            #expect(try await app.state().pane.path == home.path("Projects/app/Sources"))
             try await app.key("down")
             try await app.waitUntil("the keyboard is back in the list") { $0.pane.selection.count == 1 }
         }
@@ -182,6 +186,8 @@ struct TerminalPaneE2ETests {
             #expect(Self.alive(child))
 
             try await app.click(identifier: "split.close:2")
+            try await app.waitUntil("asked first (TM2)") { $0.feature("terminal")["question"]["message"].string != nil }
+            try await app.key("return")
             try await app.waitUntil("one pane again") {
                 $0.feature("split")["layout"].string == "single" && $0.feature("terminal")["terminals"].array.isEmpty
             }
@@ -285,9 +291,12 @@ struct TerminalPaneE2ETests {
             try await first.waitUntil("the file pane is in Documents") {
                 $0.feature("split")["active"].int == 1 && $0.pane.path == home.path("Documents")
             }
-            try await Self.wait(first, "the terminal stays where it was") {
-                $0["folder"].string == project && $0["focused"].bool == false
+            try await Self.wait(first, "the shell follows the file pane (TM2)") {
+                $0["folder"].string == home.path("Documents") && $0["focused"].bool == false
             }
+            // back to the project, which the pair then keeps
+            try await first.key("cmd+[")
+            try await Self.wait(first, "and back") { $0["folder"].string == project }
 
             // a new tab from the terminal pane shows files
             try await first.key("ctrl+`")

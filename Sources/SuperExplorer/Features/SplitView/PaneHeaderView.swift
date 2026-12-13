@@ -14,6 +14,8 @@ final class PaneHeaderView: NSView {
     private let crumbs = NSTextField(labelWithString: "")
     private let count = NSTextField(labelWithString: "")
     private let closeButton = PaneCloseButton()
+    /// A terminal's "Follow folder" (TM2): it and the file pane beside it go to the same folder.
+    private let followBox = NSButton(checkboxWithTitle: String(localized: "Follow folder"), target: nil, action: nil)
     private let tint = NSView()
     private var loop: ObservationLoop?
     /// What `crumbs` was last written for: the folder, and whether it is a terminal's title (TM1).
@@ -60,7 +62,14 @@ final class PaneHeaderView: NSView {
         count.setContentHuggingPriority(.required, for: .horizontal)
         count.setAccessibilityIdentifier("split.count")
 
-        let stack = NSStackView(views: [badge, backButton, crumbs, count, closeButton])
+        followBox.controlSize = .small
+        followBox.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        followBox.target = self
+        followBox.action = #selector(toggleFollow)
+        followBox.setContentHuggingPriority(.required, for: .horizontal)
+        followBox.isHidden = true
+
+        let stack = NSStackView(views: [badge, backButton, crumbs, count, followBox, closeButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 6
@@ -148,6 +157,7 @@ final class PaneHeaderView: NSView {
         badge.isHidden = !split
         backButton.isHidden = terminal
         count.isHidden = terminal
+        followBox.isHidden = !terminal
         let number = SplitPaneNumbering.number(of: context.paneID, in: tab)
         let active = tab.activePaneID == context.paneID
 
@@ -176,6 +186,18 @@ final class PaneHeaderView: NSView {
         if !pane.selection.isEmpty { text += " · " + StatusText.selected(pane.selection.count) }
         count.stringValue = text
 
+        if terminal {
+            followBox.state = TerminalSettings.shared.follow ? .on : .off
+            let follows = tab.followTarget(of: context.paneID) != nil
+            followBox.isEnabled = follows
+            followBox.toolTip =
+                follows
+                ? String(localized: "The terminal and the file list beside it go to the same folder")
+                : String(localized: "There is no file list for this terminal to follow")
+            followBox.setAccessibilityIdentifier("terminal.follow:\(number)")
+            followBox.cell?.setAccessibilityIdentifier("terminal.follow:\(number)")
+        }
+
         backButton.isEnabled = pane.canGoBack
         let closeTitle = terminal ? String(localized: "Close Terminal") : String(localized: "Close Pane \(number)")
         closeButton.setAccessibilityLabel(closeTitle)
@@ -192,14 +214,21 @@ final class PaneHeaderView: NSView {
 
     // MARK: actions (on THIS pane, whichever is active)
 
+    @objc private func toggleFollow() {
+        CommandDispatcher.shared.run(commandID: "terminal.follow", in: context.window.commandContext(paneID: context.paneID))
+    }
+
     @objc private func back() {
         CommandDispatcher.shared.run(commandID: "go.back", in: context.window.commandContext(paneID: context.paneID))
     }
 
     @objc private func close() {
         if context.model.pane(context.paneID)?.listsFolder == false {
-            SplitActions.finishEditing(in: context.window)
-            context.model.closeTerminal(context.paneID)  // alone in its tab it turns back into the folder's list
+            let context = context
+            TerminalCloseGuard.shared.whenAllowed(ending: [context.paneID], on: context.window.window) {
+                SplitActions.finishEditing(in: context.window)
+                context.model.closeTerminal(context.paneID)  // alone in its tab it turns back into the folder's list
+            }
         } else {
             SplitActions.close(context.paneID, in: context.window)
         }

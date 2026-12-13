@@ -160,6 +160,8 @@ final class SplitSwitchTarget: NSObject {
         guard let controller = AppServices.shared.windows.controllers.first(where: { $0.window?.toolbar === sender.toolbar }) else { return }
         guard Self.layouts.indices.contains(sender.selectedIndex) else { return }
         SplitActions.setLayout(Self.layouts[sender.selectedIndex], in: controller.context)
+        // not changed yet (a busy terminal is being asked about, TM2): the control keeps showing what the tab shows
+        sender.selectedIndex = Self.layouts.firstIndex(of: controller.context.model.activeTab.layout) ?? sender.selectedIndex
     }
 }
 
