@@ -19,6 +19,17 @@ struct X3_AddressBarTests {
             #expect(bar.frame.width > 500, "it takes the room there is: \(bar.frame)")
             try await app.screenshot("X3-address-bar")
 
+            // a wide window: the bar stretches over the toolbar (not just over its crumbs) and the search field stays a field
+            let wide = try await app.setFrame(CGRect(x: 0, y: 200, width: 2600, height: 700))
+            if wide.width >= 2600 {
+                try await app.waitUntil("wide") { $0.focusedWindow?.width ?? 0 >= 2600 }
+                try await app.waitForElement("the search field") { $0.identifier == "search.field" && $0.frame.width > 250 }
+                let stretched = try #require(try await app.element(identifier: "pathbar")).frame
+                #expect(stretched.width > 1100, "\(stretched)")
+            }
+            try await app.setFrame(CGRect(x: 40, y: 200, width: 2000, height: 700))
+            try await app.waitForElement("the bar at 2000") { $0.identifier == "pathbar" && $0.frame.width < 900 }
+
             // editing is in place: a click on the folder you are in, or on the empty part of the bar — no sheet
             let current = try await N1_PathBarTests.crumb(app, "app")
             try await app.click(x: current.frame.midX, y: current.frame.midY)
