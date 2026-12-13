@@ -1842,6 +1842,17 @@ a caller says another), a view takes its own `PaneContext`.
   that cover the whole address space — checked against the `ds_store` library dmgbuild uses), and `dmg-layout check` re-reads the records AND
   verifies those allocator invariants (the verify script runs it). Nothing but a real Finder can confirm it draws, so it is a
   **hand check** (a file Finder rejects just opens the disk with its default window; `DMG_LAYOUT=0` skips it). `SIGN_ID` also signs the .dmg.
+  **Background picture (X11).** `Resources/dmg/background.tiff` (540 × 360 pt, 1x + 2x in one TIFF: `tiffutil -cathidpicheck`) is the window's
+  background: Codex drew the art (`Resources/dmg/background-art.png`, prompt `background-prompt.txt`: no words in it, image models garble them)
+  and `scripts/dmg-background.swift` puts the caption "Drag Super Explorer to Applications to install it" on it in the system font. `make-dmg.sh`
+  copies it to `.background/` on the disk and writes the `.DS_Store` only AFTER the read-write image is mounted: `dmg-layout write … <picture>`
+  makes a `pBBk` bookmark (`URL.bookmarkData`) to the picture on THAT volume and sets `icvp`'s `backgroundType` 2 — the bookmark finds the
+  picture wherever the disk is mounted later (`verify-dmg.sh` resolves it at its own mount point). Finder threw away an `icvp` without
+  `backgroundColorRed/Green/Blue` (its own records always have them): before X11 the icon size 128 never applied (Finder said 48). The window is
+  540 × 384 (frame, title bar 32 pt included): the caption stays clear of a path bar, which Finder shows on every window when the user turned it
+  on. Hand check, done for X11 in a real Finder: mount the image, `open disk "<name>"` with Finder in the BACKGROUND (an installed Super Explorer
+  with the X8 takeover on takes Finder windows while Finder is in front), read `icon size of icon view options of container window` (128) and
+  `screencapture -l <window id>`; Finder's AppleScript `background picture` errors for a bookmarked picture even when it draws it.
 - **`scripts/verify-dmg.sh [dmg]`** attaches the image read-only at `/private/tmp/se-verify-dmg.XXXXXX` (`SE_VERIFY_PREFIX` renames it),
   checks `hdiutil verify`, the contents (app, `Applications` link, layout), `codesign --verify --deep --strict`, the Info.plist (version = `VERSION`,
   numeric build, category, minimum macOS 26.0, copyright, the folder document type, `SEDistributionBuild`), arm64 and `LC_BUILD_VERSION` sdk ≥ 26,

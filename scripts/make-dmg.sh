@@ -5,7 +5,9 @@
 #   scripts/make-dmg.sh <app> <out.dmg> [identity]
 #
 # `identity` (make dmg SIGN_ID=…) also signs the .dmg itself. Nothing is notarized and nothing is uploaded.
-# DMG_LAYOUT=0 leaves the window to Finder's defaults (no .DS_Store).
+# DMG_LAYOUT=0 leaves the window to Finder's defaults (no .DS_Store, no background picture).
+# Resources/dmg/background.tiff (X11: 540 × 360 pt, 1x + 2x) is the window's background: it goes to .background/ on the disk, and the
+# .DS_Store is written once the image is mounted, so its bookmark names the picture on THAT volume.
 set -euo pipefail
 
 APP="${1:?usage: make-dmg.sh <app> <out.dmg> [identity]}"
@@ -35,9 +37,14 @@ ln -s /Applications "$STAGE/Applications"
 cp "$APP/Contents/Resources/icon.icns" "$STAGE/.VolumeIcon.icns"
 # fseventsd writes its log onto a volume when it unmounts (deleting it first does not help); this file tells it not to
 mkdir "$STAGE/.fseventsd" && touch "$STAGE/.fseventsd/no_log"
+BACKGROUND="$ROOT/Resources/dmg/background.tiff"
 if [ "${DMG_LAYOUT:-1}" != "0" ]; then
   swiftc -O "$ROOT/scripts/dmg-layout.swift" -o "$WORK/dmg-layout" 2>&1 | { grep -v '^$' || true; }
-  "$WORK/dmg-layout" write "$STAGE/.DS_Store" "$APP_FILE" Applications
+  if [ -f "$BACKGROUND" ]; then
+    mkdir "$STAGE/.background" && cp "$BACKGROUND" "$STAGE/.background/background.tiff"   # the .DS_Store follows in step 3
+  else
+    "$WORK/dmg-layout" write "$STAGE/.DS_Store" "$APP_FILE" Applications
+  fi
 fi
 
 # 2. a writable image big enough for it (+ 25 % and 8 MB of room), so the volume can get its icon flag
@@ -51,6 +58,10 @@ ATTACHED=1
 # com.apple.FinderInfo, 32 bytes: the custom-icon flag (0x0400) sits in bytes 8–9
 if ! xattr -wx com.apple.FinderInfo "00 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" "$MNT" 2>/dev/null; then
   echo "make-dmg: could not give the volume its icon (the disk image is fine without it)" >&2
+fi
+# the window with its background picture: the bookmark must name the picture on this very volume
+if [ -d "$MNT/.background" ]; then
+  "$WORK/dmg-layout" write "$MNT/.DS_Store" "$APP_FILE" Applications "$MNT/.background/background.tiff"
 fi
 # what the system added while it was mounted has no place in the download
 rm -rf "$MNT/.Spotlight-V100" "$MNT/.Trashes" 2>/dev/null || true
