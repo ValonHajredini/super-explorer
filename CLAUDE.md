@@ -162,6 +162,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_GALLERY_DELAY_MS` | **only with `SE_E2E=1`**: every big-preview request of the gallery view waits this long (cancellably) before it decodes, so a test can step on while requests are still queued and watch them be cancelled (V3) |
 | `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes — and every file its text renderer loads (P2) — waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1) |
 | `SE_PREVIEW_PROBE=1` | **only with `SE_E2E=1`**: registers a probe `previewRenderers` contribution for `*.seprobe` files — a plain `NSViewController` that asks for 2,000 points of width and counts itself (`features.preview-probe`: `made` / `loaded` / `live`), so a test can pin what every renderer relies on (`P1_PreviewPaneTests.aRendererIsAGuest`) |
+| `SE_SHEET_DELAY_MS` | **only with `SE_E2E=1`**: every spreadsheet the preview pane opens (and every sheet it reads) waits this long (cancellably) once it has its slot, so a test can arrow on faster than workbooks parse and watch the stepped-past ones be cancelled (P5) |
 | `SE_GALLERY_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the gallery strip's scripted benchmark scroll (`gallery.bench-scroll`, default 4000; the 5,000-image test uses 20000 because the strip is 390,000 pt long) |
 | `SE_SPRING_DELAY_MS` | **only with `SE_E2E=1`**: how long a drag rests on a folder before it springs open (default: the system's setting, `com.apple.springing.delay`, else 0.5 s) — D1 |
 | `SE_DRAG_IMAGE_DIR` | **only with `SE_E2E=1`**: every drag the app starts writes its drag image (all dragging items, laid out as they are) as a PNG into this folder, and the log says what pieces it is made of — D1 |
@@ -2364,6 +2365,68 @@ truncates every `Text` to one line unless it has an explicit `lineLimit` — set
   the window taller: `try await app.setWindowHeight(940)` (E2EKit; `TagsTests.showEveryTag`). Never count on a sidebar row being on screen without it.
 - **Not done here (hand checks)**: the real `NSOpenPanel`, a real drag from the fan into Finder / the Dock / Mail, VoiceOver activation of the card's buttons
   (AXPress). The screenshots `docs/screenshots/DS1-*.png` are compositor captures (review, unlocked screen).
+
+#### Spreadsheets in the preview pane (P5: `Features/PreviewSheet`, Core `Sheet*.swift`)
+
+A `.csv` / `.tsv` / `.tab`, `.xlsx` / `.xlsm` / `.xltx` / `.xltm` or `.ods` / `.ots` selected alone shows as a **read-only grid** (renderer `preview.sheet`, score 25): column
+letters A, B, C… as the table's own header, row numbers in a gutter that stays put while the grid scrolls sideways (the scroll view's vertical **ruler**,
+`RowNumberRuler`), the first row in bold when it reads as a header, numbers and dates right-aligned, **sheet tabs** under the grid for a workbook with several
+visible sheets (hidden ones are skipped), a status line ("5 rows × 4 columns", or "Showing the first 200,000 rows" when a limit cut it) and, for a sheet that has
+formulas, a **Values / Formulas** switch. **A formula cell shows the value the file cached (`<v>`); nothing is ever calculated** — a formula with no cached value
+is an empty cell that reads `=A1+B1` in the Formulas view. The pane's rows gain "Sheets" (a workbook), "Delimiter" and "Encoding" (a text file) once the file was
+read (`SheetFacts`, `@Observable`). The old binary **`.xls` is recognised but not read**: the file's icon and "Preview not available for this format." (Open is one
+click below); reading it needs a BIFF reader nobody could prove here without real files — a follow-up.
+
+- **No dependency: the formats are read in Core** (pure, `Tests/CoreTests/Sheet*`). `SheetWorkbook.open(url:format:locale:cancel:)` → `sheetNames`, then
+  `table(at:cancel:)` → `SheetTable` (`rows` of `SheetCell {text, isNumeric}`, row-major and ragged; `columnCount`; `formulas` by address; `truncation`). Both block:
+  call them from a `@concurrent` function (`SheetLoading`, 2 at a time through a `LIFOGate`, the pattern of `ImageDecoding`) with a `SheetCancel` — every reader asks
+  it every few thousand rows / elements / 64 KB inflated, so arrowing past a workbook stops its parse (`features.preview-sheet`: `requests` = `opened` + `tables` +
+  `cancelled` + `failed`, `peakInFlight` ≤ 2, `liveRenderers`).
+  - `SheetCSV`: RFC 4180 and the files that exist — quoted fields with delimiters, `""` and line breaks, CRLF / LF / lone CR, ragged rows, Excel's `sep=;` line, and
+    the delimiter detected from the first 40 records (`,` `;` tab `|`: the one that splits them into the same number of fields most often; `.tsv` pins the tab).
+    `SheetTextDecoding`: UTF-8 (± BOM), UTF-16 (BOM or the zero-byte pattern), else Windows-1252 — a legacy export always opens. Only a regular file is opened
+    (a named pipe would wait for a writer for good and hold a reading slot).
+  - `SheetZip`: a small ZIP reader **internal to this lane** (central directory + one part at a time, raw DEFLATE through `compression_stream` in 64 KB pieces). P4's
+    archive reader lists and extracts; this one only hands parts to the XML readers — do not merge them without need.
+  - `SheetXLSX`: `workbook.xml` + its relationships (sheet names, hidden state, the 1900 / 1904 date system), `sharedStrings.xml` (rich-text runs joined, phonetic
+    runs dropped), `styles.xml` → `SheetNumberFormat` (Excel's format codes translated to ICU `NumberFormatter` / `DateFormatter` patterns, so separators and month
+    names are the user's locale's; built-in ids; `[h]:mm` durations; General = ten significant digits), shared formulas moved to their own cell
+    (`SheetFormulaShift`). A merged range shows its top-left value (the other cells are empty in the file). A sheet is parsed when its tab is asked for; the last
+    three stay in memory.
+  - `SheetODS`: one pass over `content.xml`; a cell shows its stored display text (`<text:p>`), `table:formula` feeds the Formulas view, `number-…-repeated`
+    counts are clamped (a file may write 2⁶³ there). A document saved with a password says so (`META-INF/manifest.xml` has `encryption-data`).
+- **Limits** (`SheetLimits`; a 2 GB file is never read whole): CSV / TSV — the first **50 MB** of the file and **1,000,000 cells** (a 100,000-row export shows all
+  its rows); XLSX / ODS — **200,000 cells** and **50 MB of XML** per sheet (50 MB of shared strings), 4,000,000 cells per .ods document (later sheets say "Too large to
+  preview"). **The cell count is what is kept in memory**: every cell a row stores up to its last filled one (the empty ones before a value in column GR too) and
+  every formula with no value — count anything new a reader keeps, or a kilobyte of repeats fills the memory. 1,000 format codes of 1,024 bytes per workbook; 200 columns drawn; a cell's text cut at 1,000 characters. A
+  table that was cut says "Showing the first N rows" (`SheetTruncation`). The grid is a view-based `NSTableView` with a fixed row height: 100,000 rows cost the
+  screenful that is mounted (`mountedRows` in the renderer state). Column widths fit the first 200 rows' text between 44 and 220 pt (`SheetLayout`; the user can
+  drag a column wider) and never the pane. A file saved again while shown keeps the sheet and the scroll position (`restoreOffset`, applied when the new table is
+  drawn — not on a timer); a read that fails gives the keyboard back to the list (`giveUpKeyboard`).
+- **A hostile file** (tests: `SheetXLSXTests`, `SheetHostileTests`, e2e `xxe`):
+  - **XXE / entity bombs — three layers** (`SheetXML`, the ONE way this lane parses XML): (1) `SheetXML.prolog` reads the prolog before the parser sees a byte and
+    hands on only a UTF-8 / UTF-16 part with no `<!DOCTYPE` (an Office / OpenDocument part never has one); a part that declares another encoding is refused,
+    because `XMLParser` honours `encoding="UTF-7"`, where a DOCTYPE cannot be seen in the bytes; (2) `XMLParser.shouldResolveExternalEntities = false`;
+    (3) a delegate that stops at any entity declaration it is told about. Layer 1 exists because **`XMLParser` does not report an external entity declaration to its
+    delegate while resolving is off** (measured on macOS 27: the reference and the text after it are silently dropped) — the delegate alone would show a hostile
+    workbook with a hole in it instead of refusing it. Relationships with `TargetMode="External"` are never followed.
+  - **ZIP bombs**: sizes are checked BEFORE inflating — a small part (workbook, relationships, styles) whose declared size is over 8 MB is refused (`tooLarge`), and
+    the inflate loop stops at its limit whatever the header claims; a sheet's XML is cut at 50 MB and shows its first rows. ZIP64, more than 20,000 entries or an
+    8 MB central directory are refused; an encrypted entry / an OLE container with an `.xlsx` name reads "protected with a password".
+  - A cached value can be any number: a date or duration format never traps on 1e300 (outside Excel's 1900-01-01…9999-12-31 the number itself is shown).
+  - Every failure is a `SheetError` with plain words (`SheetText.message(for:)`) in the middle of the pane (`preview.message`); nothing throws at the user.
+- **Two traps this story fell into** (so the next table in a pane does not):
+  - **Never hide an `NSRulerView` from accessibility by overriding `isAccessibilityElement` / `accessibilityChildren`**: `NSScrollView`'s own `accessibilityChildren`
+    then inserts nil into an array — an Objective-C exception, and the app dies later in `swift_task_isCurrentExecutor…` (see "Never let an Objective-C exception
+    unwind through Swift") the moment VoiceOver or the driver's `elements` reads the pane. Leave the ruler its `AXRuler` and give it a label.
+  - **A label is read through its cell**: `preview.sheet.status`, `preview.sheet.note` and this renderer's `preview.message` set the identifier on the control AND
+    its cell (`identify`), or `elements` shows an anonymous `AXStaticText`. `NSSegmentedControl.selectedSegment = n` raises for a segment it does not have (a CSV
+    has no tabs): guard with `segmentCount`.
+- **Test state** (`features.preview.rendererState`): `state` (`loading` / `loaded` / `failed` / `unsupported`), `format`, `sheets`, `activeSheet(Name)`, `tabsShown`,
+  `rows`, `columns`, `headerRow`, `status`, `truncated(Rows|Columns)`, `formulasAvailable`, `showFormulas`, `columnLetters`, `firstRows` (12 × 12, formulas when the
+  switch is on), `lastRow`, `mountedRows`, `visibleRowNumbers`, `gutterWidth`, `columnWidths`, `keyboardInGrid`, `delimiter`, `encoding`, `error`. On screen: `preview.sheet.table`, cells
+  `preview.sheet.cell:<A1 address>` (the mounted ones), column headers `column:c<index>`, the tabs and the Values / Formulas switch as `AXRadioButton`s found by
+  label, `preview.sheet.status`, `preview.sheet.note`. Workbooks for tests are XML strings zipped with `/usr/bin/zip` (`SheetFixtures`, `P5_PreviewSheetsTests.workbook`).
 
 ## Rules of the road (every feature)
 
