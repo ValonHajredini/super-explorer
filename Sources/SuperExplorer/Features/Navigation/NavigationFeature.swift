@@ -49,7 +49,17 @@ final class NavigationFeature: Feature {
         MouseNavigation.install()
         HistoryRightClick.install()
 
-        // what the e2e asserts on: the history menus' lines and the proxy icon
+        // the title's menu is the system's to open, so a test chooses in it through these (no menu line: not in ⌘K either)
+        app.commands.add(
+            Command(
+                id: "navigation.test.title-menu-parent", order: 940, title: "Choose the parent in the title menu",
+                run: { ctx in ctx.window.controller?.chooseInTitleMenu { _ in 1 } }))
+        app.commands.add(
+            Command(
+                id: "navigation.test.title-menu-top", order: 941, title: "Choose the disk in the title menu",
+                run: { ctx in ctx.window.controller?.chooseInTitleMenu { $0 - 1 } }))
+
+        // what the e2e asserts on: the history menus' lines, the proxy icon and the title menu's lines
         app.testState.add(
             TestStateContribution(id: "navigation") {
                 let controller = AppServices.shared.windows.focused
@@ -65,6 +75,7 @@ final class NavigationFeature: Feature {
                 }
                 state["rightClickMenus"] = HistoryRightClick.recorded
                 state["representedURL"] = controller?.window?.representedURL?.path ?? ""
+                state["titleMenu"] = controller?.titleMenu()?.items.map(\.title) ?? []
                 state["goToFolderOpen"] = controller?.window?.attachedSheet != nil
                 let gesture = AppRegistry.shared.paneGestures["navigation.swipe"]
                 state["swipe"] = [
