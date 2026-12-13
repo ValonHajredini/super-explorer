@@ -53,6 +53,41 @@ enum PDFFixtures {
         make(pages: (1...count).map { ["Section \($0)", "unique-\($0)"] })
     }
 
+    /// A page that looks like a paper form (labels with lines to write on, boxes to tick) and has no form fields of its own:
+    /// PDFKit finds the fields itself, on a queue of its own, once the page is on screen.
+    static func paperForm(size: CGSize = CGSize(width: 612, height: 792)) -> Data {
+        let data = NSMutableData()
+        let consumer = CGDataConsumer(data: data)!
+        var box = CGRect(origin: .zero, size: size)
+        let context = CGContext(consumer: consumer, mediaBox: &box, nil)!
+        context.beginPDFPage(nil)
+        context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+        context.setLineWidth(1)
+        func draw(_ line: String, x: CGFloat, y: CGFloat, size: CGFloat = 14) {
+            let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
+            let attributes: [CFString: Any] = [kCTFontAttributeName: font]
+            let text = CFAttributedStringCreate(nil, line as CFString, attributes as CFDictionary)!
+            context.textPosition = CGPoint(x: x, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(text), context)
+        }
+        draw("Application Form", x: 72, y: 720, size: 28)
+        for (row, label) in ["First name:", "Last name:", "Address:", "City:", "Phone:", "Email:", "Date:", "Signature:"].enumerated() {
+            let y = 660 - CGFloat(row) * 40
+            draw(label, x: 72, y: y)
+            context.move(to: CGPoint(x: 180, y: y - 2))
+            context.addLine(to: CGPoint(x: 540, y: y - 2))
+            context.strokePath()
+        }
+        for (row, label) in ["I agree to the terms", "Send me the newsletter"].enumerated() {
+            let y = 300 - CGFloat(row) * 32
+            context.stroke(CGRect(x: 72, y: y - 2, width: 14, height: 14))
+            draw(label, x: 96, y: y)
+        }
+        context.endPDFPage()
+        context.closePDF()
+        return data as Data
+    }
+
     // MARK: by hand
 
     /// A valid PDF written byte by byte (so it can carry what Core Graphics will not write: a JavaScript OpenAction, JavaScript and
