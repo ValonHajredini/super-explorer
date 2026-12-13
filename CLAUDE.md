@@ -146,6 +146,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_APPEARANCE` | `light` or `dark` pins the appearance; unset = follow macOS. The e2e client pins it so a dark Mac never turns screenshots dark |
 | `SE_E2E=1` | test mode: the driver starts, the app is an `.accessory` (no Dock icon, no focus stealing), reports itself active, accessibility is switched on (the session lands in `SE_USER_DATA`, so a test starts from `SE_START_PATH` unless it hands the same user-data folder to a second launch) |
 | `SE_WATCH_START_DELAY_MS` | **only with `SE_E2E=1`**: a newly watched folder's FSEvents stream starts this many ms late, so a test can make the "blind until live" gap deterministic |
+| `SE_E2E_CONFIRM_QUIT=1` | **only with `SE_E2E=1`**: quitting asks about a busy terminal, as for the user (TM2); without it e2e's quit is never held back |
 | `SE_TRASH_DIR` | **only with `SE_E2E=1`**: "Move to Trash" moves items into this folder instead of the real Trash (default under e2e: `<SE_USER_DATA>/Trash`), so a test never touches the developer's Trash |
 | `SE_GETINFO_MASK_NAMES=1` | **only with `SE_E2E=1`**: Get Info's Sharing & Permissions shows the owner as "demo" and the group as "staff" instead of the account that runs the test, so a screenshot never carries the developer's user name |
 | `SE_COPY_THROTTLE_MS` | **only with `SE_E2E=1`**: a copy or move pauses this many ms after every 256 KiB it writes, and never clones, so a test can watch, cancel and quit a copy of a few megabytes (TR1) |
@@ -2620,7 +2621,20 @@ folder its shell is in, so splits, the session file and the pane header work on 
   a login shell (`$SHELL`, else zsh), environment in Core `ShellLaunch`. Ending it sends SIGHUP to **its own process group** (never by
   name), closes the pty, SIGKILL after 2 s; `exit` closes the pane. `TerminalSession` owns screen + shell **by pane id**, outside the view
   controller; the `terminal.host` overlay ends those whose pane is gone or whose window closes. The pane follows the shell's `cd`
-  (`proc_pidinfo`, after output settles) — TM2 builds "Follow folder" on `BrowserModel.setTerminalFolder`.
+  (`proc_pidinfo`, after output settles) and tells the header through `BrowserModel.setTerminalFolder`.
+- **Every path that ends a terminal from outside goes through `TerminalCloseGuard`** (TM2): the header's ✕ and View ▸ Split ▸
+  Close Pane and a smaller layout through `whenAllowed(ending:on:)`, ⇧⌘W and the red button through `closeWindow(of:)`, ⌘W and a
+  tab's ✕ through `windowShouldClose`, quit through `shouldTerminate`. A new way to close a pane, tab or window calls it too —
+  `model.closePane` / `closeTerminal` / `setLayout` and `window.close()` ask nothing. Busy = a foreground job, or (zsh) a command
+  line that runs while no line editor has the terminal (`read`, a loop); background and stopped jobs do not count (Hap's E19.4).
+  A logout or shutdown is never held back; a second ⌘Q is "Close" (AppKit takes the sheet down with `.abort`, which the guard
+  reads — its alerts set `preventsApplicationTerminationWhenModal = false`, or AppKit would refuse to quit under them).
+- **Pairs and following** (TM2, Core `TerminalFollow` / `ShellIntegration`): a terminal follows its `partner` (the file pane it was
+  opened from), else the nearest file pane nobody has — dealt for the whole tab at once (`TabState.followTarget`), so two
+  terminals never follow one pane; ask it, never pick a pane yourself. **zsh is never typed into**: it gets a key of our own
+  (`ESC[5733~<folder>ESC[201~`) and its widget runs `cd` only at an empty first line. bash is typed into only at a primary prompt
+  with nothing typed since. Both only while the line editor has the terminal (`ShellProcess.readsWholeLines` is false) and no
+  foreground job; a move that cannot be told now is not made up for later. Never send a shell anything else on your own.
 - **Keys**: the view is a `RawKeyResponder` — `KeyRouter` routes only ⌘ chords and ⌃Tab past it, so Space, Tab and ⌃C are the shell's.
   ⌘K / ⌘← / ⌘→ / ⌘⌫ / ⌥← / ⌥→ / ⌥⌦ are Core `TerminalKeys`; ⌘C ⌘V ⌘A are the Edit menu's. A drop or a paste of files types Core
   `TerminalText.paths` (quoted, no Return). Copy / paste use `ClipboardState`'s pasteboard. A program cannot read or set the clipboard.
@@ -2629,6 +2643,8 @@ folder its shell is in, so splits, the session file and the pane header work on 
   toolchain). Its sources are upstream's: do not edit or format them. Licence in `Resources/ThirdPartyNotices.txt`, copied by `make app`.
 - **Tests**: `state.features.terminal.terminals[]` (pid, running, columns, rows, folder, title, focused, text, screen, insertion,
   selection). Launch with a fixture `home:` holding a `.zshrc` whose `PROMPT` names no user or host, and `env: ["SHELL": "/bin/zsh"]`.
+  Under `SE_E2E=1` a quit is never held back, so a test's own `quit()` always works; **`SE_E2E_CONFIRM_QUIT=1`** makes ⌘Q ask
+  as it does for the user.
 
 ## Rules of the road (every feature)
 

@@ -34,7 +34,11 @@ struct TerminalPartnerTests {
 
     @Test func aPartnerThatIsNoFilePaneDoesNotCount() {
         // a terminal as a partner is none: both look for a file pane, the first gets the only one
-        #expect(followed(tab("ftt", partners: [2: 1])) == [0, 0].map { $0 as Int? })
+        #expect(followed(tab("ftt", partners: [2: 1])) == [0, nil])
+        // neither has a partner: still one pane each, and a partner is served before a terminal that has none
+        #expect(followed(tab("fftt")) == [1, 0])
+        #expect(followed(tab("ftt")) == [0, nil])
+        #expect(followed(tab("fftt", partners: [3: 1])) == [0, 1])
         var t = tab("ft", partners: [1: 0])
         t.closePane(t.panes[0].id)
         #expect(followed(t) == [nil])
@@ -218,7 +222,7 @@ struct ShellIntegrationTests {
 
     @Test func zshIsGivenAKeyAndBashALine() throws {
         #expect(ShellIntegration.request(folder: "/a b", kind: .zsh) == Array("\u{1B}[5733~/a b\u{1B}[201~".utf8))
-        #expect(ShellIntegration.request(folder: "/a b", kind: .bash) == Array(" cd -- '/a b'\r".utf8))
+        #expect(ShellIntegration.request(folder: "/a b", kind: .bash) == Array("\u{15} cd -- '/a b'\r".utf8))
         #expect(ShellIntegration.request(folder: "/a\nrm -rf ~", kind: .zsh) == nil)
         #expect(ShellIntegration.request(folder: "relative", kind: .bash) == nil)
     }
@@ -239,6 +243,7 @@ struct ShellIntegrationTests {
         bash.waitUntilExit()
         #expect(String(decoding: data, as: UTF8.self) == folder)
         // nothing of a hostile name stands in the line as itself: inside a quote the user left open it cannot close it
+        #expect(word.unicodeScalars.allSatisfy { $0.isASCII }, "a line editor reads other bytes as meta keys in a C locale")
         if !word.hasPrefix("'") { #expect(!word.dropFirst(2).dropLast().contains { "'\"`$;&|!()".contains($0) }) }
     }
 

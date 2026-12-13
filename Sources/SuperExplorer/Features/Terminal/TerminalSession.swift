@@ -188,7 +188,7 @@ final class TerminalSession {
     }
 
     /// Ask the shell to go to `folder` — only while it waits for a command; a move it cannot be told now is not made up for later.
-    private func ask(_ folder: URL, real: String) {
+    private func ask(_ folder: URL, real: String, retries: Int = 4) {
         guard let integration, let process, isRunning else { return }
         if follow.requested != nil, !atPrompt {
             follow.askLater(real)
@@ -197,6 +197,19 @@ final class TerminalSession {
         guard atPrompt, process.foregroundJob == nil, integration == .zsh || lineClean,
             let bytes = ShellIntegration.request(folder: folder.path, kind: integration)
         else { return }
+        // sent only while a line editor has the terminal: never into a `read`, nor to a shell without an editor (`unsetopt zle`),
+        // where the folder's name would sit on the line for the next Return to run. The prompt's mark comes a moment before the
+        // editor does: look again shortly, if the pane still shows that folder
+        if process.readsWholeLines {
+            guard retries > 0 else { return }
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, let model, let target = model.activeTab.followTarget(of: paneID), model.pane(target)?.path == folder
+                else { return }
+                ask(folder, real: real, retries: retries - 1)
+            }
+            return
+        }
         follow.asked(real)
         atPrompt = false
         process.write(bytes)
@@ -213,9 +226,12 @@ final class TerminalSession {
 
     /// What is running in the terminal, for the question before it is closed; `nil` = nothing.
     var runningCommand: String? {
-        guard let job = process?.foregroundJob else { return nil }
-        if let runningLine, !runningLine.trimmingCharacters(in: .whitespaces).isEmpty { return runningLine }
-        return ShellProcess.commandLine(ofGroup: job) ?? shellName
+        let line = runningLine.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        if let job = process?.foregroundJob { return line ?? ShellProcess.commandLine(ofGroup: job) ?? shellName }
+        // a builtin (`read`, a loop) runs in the shell itself: zsh said a line is running and its line editor has not taken the
+        // terminal back (a shell that replaced itself, `source … && exec zsh`, is at its editor again and is not busy)
+        if runningLine != nil, !atPrompt, process?.readsWholeLines == true { return line ?? shellName }
+        return nil
     }
 
     private func exited(_ status: Int32) {

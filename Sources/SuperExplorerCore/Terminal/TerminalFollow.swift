@@ -4,21 +4,30 @@ import Foundation
 // (`TabState.followTarget`), and who has to move when one of the two did (`TerminalFollow`), is decided here.
 
 extension TabState {
-    /// The file pane that terminal `terminal` belongs to: its partner — the pane it was opened from — while that is a file pane of
-    /// this tab, else the nearest file pane no other terminal has for a partner. `nil` = every file pane has its own terminal (two
-    /// terminals never follow one pane because a pane was closed).
-    public func followTarget(of terminal: PaneID) -> PaneID? {
-        guard let pane = panes.first(where: { $0.id == terminal }), !pane.listsFolder else { return nil }
-        if let partner = validPartner(of: pane) { return partner }
-        let taken = Set(panes.filter { $0.id != terminal && !$0.listsFolder }.compactMap { validPartner(of: $0) })
-        guard let at = panes.firstIndex(where: { $0.id == terminal }) else { return nil }
-        // nearest first: left / above, then right / below
-        let order = Array(panes[..<at].reversed()) + Array(panes[(at + 1)...])
-        return order.first { $0.listsFolder && !taken.contains($0.id) }?.id
+    /// The file pane that terminal `terminal` belongs to (`followTargets`); `nil` = none is left for it.
+    public func followTarget(of terminal: PaneID) -> PaneID? { followTargets[terminal] }
+
+    /// Which file pane each terminal follows, dealt for the whole tab at once so that two terminals never follow one pane:
+    /// first every partner — the pane a terminal was opened from — while that is a file pane of this tab, then each terminal
+    /// left over takes the nearest file pane nobody has.
+    private var followTargets: [PaneID: PaneID] {
+        var targets: [PaneID: PaneID] = [:]
+        var taken: Set<PaneID> = []
+        for terminal in panes where !terminal.listsFolder {
+            if let partner = validPartner(of: terminal), taken.insert(partner).inserted { targets[terminal.id] = partner }
+        }
+        for (at, terminal) in panes.enumerated() where !terminal.listsFolder && targets[terminal.id] == nil {
+            // nearest first: left / above, then right / below
+            let order = Array(panes[..<at].reversed()) + Array(panes[(at + 1)...])
+            guard let free = order.first(where: { $0.listsFolder && !taken.contains($0.id) })?.id else { continue }
+            targets[terminal.id] = free
+            taken.insert(free)
+        }
+        return targets
     }
 
     /// The file panes that have a terminal.
-    var followedPanes: Set<PaneID> { Set(terminalPanes.compactMap { followTarget(of: $0.id) }) }
+    var followedPanes: Set<PaneID> { Set(followTargets.values) }
 
     /// The terminal that follows the file pane `id` — where ⌃` goes from it.
     public func terminal(following id: PaneID) -> PaneID? {

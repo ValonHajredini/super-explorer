@@ -120,21 +120,35 @@ final class TerminalCloseGuard {
 
     // MARK: quitting
 
-    /// `applicationShouldTerminate`: true = quit. A second ⌘Q while the question is up answers it with yes.
+    /// The quit Apple event of a logout, restart or shutdown says why (`kAEQuitReason`, 'why?'); ⌘Q and the Dock's Quit do not.
+    private static var isSystemQuit: Bool {
+        NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: 0x7768_793F) != nil
+    }
+
+    /// `applicationShouldTerminate`: true = quit. A second ⌘Q while the question is up answers it with yes: AppKit takes the
+    /// sheet down before it asks (see `ask`), which leaves `quitApproved` here.
     func shouldTerminate() -> Bool {
-        if quitApproved || !AppServices.shared.environment.confirmsQuit { return true }
-        if let poweringOff, poweringOff.duration(to: .now) < .seconds(120) { return true }
-        if questions.contains(where: \.isQuit) {
-            quitApproved = true
+        if quitApproved {
+            quitApproved = false  // this quit only: should it not happen after all, the next one asks again
             return true
         }
+        if !AppServices.shared.environment.confirmsQuit || Self.isSystemQuit { return true }
+        if let poweringOff, poweringOff.duration(to: .now) < .seconds(120) { return true }
         let windows = AppServices.shared.windows
         let all = windows.controllers.flatMap { sessions(of: $0.context.model) }
         let running = busy(all)
-        guard !running.isEmpty, let first = all.first(where: { $0.runningCommand != nil }),
-            let controller = windows.controllers.first(where: { $0.context.model === first.model }), let window = controller.window
-        else { return true }
+        let busyModels = all.filter { $0.runningCommand != nil }.compactMap(\.model)
+        let holders = windows.controllers.filter { controller in busyModels.contains { $0 === controller.context.model } }
+        guard !running.isEmpty, !holders.isEmpty else { return true }
         dismissAll()
+        // a window with no sheet of its own, so the question shows at once
+        let controller = holders.first { $0.window?.attachedSheet == nil } ?? holders[0]
+        guard let window = controller.window else { return true }
+        // quit from the Dock while the app is hidden or behind: the question has to be seen
+        if !AppServices.shared.environment.isE2E {
+            NSApp.unhide(nil)
+            NSApp.activate()
+        }
         WindowManager.show(controller)
         ask(running, on: window, isQuit: true) { [weak self] in
             self?.quitApproved = true
@@ -156,11 +170,16 @@ final class TerminalCloseGuard {
             button.setAccessibilityIdentifier(identifier)
             button.cell?.setAccessibilityIdentifier(identifier)
         }
+        quitApproved = false
+        // AppKit would refuse to quit while a sheet is up: the second ⌘Q and a logout must reach `shouldTerminate`
+        alert.window.preventsApplicationTerminationWhenModal = false
         questions.append(Question(alert: alert, window: window, isQuit: isQuit))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, let at = questions.firstIndex(where: { $0.alert === alert }) else { return }
             questions.remove(at: at)
             alert.window.orderOut(nil)  // the window can close only once its sheet is gone
+            // `.abort` that is not ours (`dismissAll` forgets the question first) is AppKit's: the app was asked to quit again
+            if response == .abort, isQuit { quitApproved = true }
             if response == .alertFirstButtonReturn { Task { close() } }
         }
     }

@@ -168,6 +168,18 @@ struct TerminalFollowE2ETests {
             #expect(try await T.terminal(app)["folder"].string == sources, "switching it on moves nothing")
             try await app.key("cmd+shift+h")
             try await Self.waitForShell(app, in: home.path, "followed again")
+
+            // a zsh without its line editor gets nothing: the folder's name would wait on the line for the next Return
+            try await app.click(identifier: "terminal.screen")
+            try await T.run(app, "unsetopt zle")
+            try await Self.waitForShell(app, in: home.path, "a prompt without the editor")
+            try await app.click(identifier: "sidebar:\(home.path("Documents"))")
+            try await Self.waitForPane(app, 1, at: home.path("Documents"), "the pane moves")
+            try await Task.sleep(for: .milliseconds(600))
+            try await app.click(identifier: "terminal.screen")
+            try await T.run(app, "echo still-$((40+2))")
+            try await T.waitForText(app, "\nstill-42")
+            #expect(try await T.terminal(app)["text"].string?.contains("5733") == false)
         }
         let saved = try String(contentsOf: userData.appendingPathComponent("settings/terminal.json"), encoding: .utf8)
         #expect(saved.contains("true"))
@@ -292,6 +304,13 @@ struct TerminalFollowE2ETests {
             try await Self.waitForNoQuestion(app)
             #expect(try await T.terminal(app)["busy"].string == "npm run dev" && T.alive(shell))
 
+            // View ▸ Split ▸ Close Pane is no way around the question
+            try await app.command("split.close-pane")
+            try await Self.waitForQuestion(app, "npm run dev")
+            try await app.key("escape")
+            try await Self.waitForNoQuestion(app)
+            #expect(try await T.terminal(app)["busy"].string == "npm run dev" && T.alive(shell))
+
             // the smaller split asks too; Cancel leaves the layout and the toolbar as they were
             try await app.key("ctrl+cmd+1")
             try await app.key("ctrl+`")
@@ -324,6 +343,28 @@ struct TerminalFollowE2ETests {
             try await app.click(identifier: "split.close:2")
             try await app.waitUntil("closed at once") { $0.feature("terminal")["terminals"].array.isEmpty }
             #expect(try await Self.question(app)["message"].string == nil)
+
+            // a builtin runs in the shell itself (no program in the foreground) and asks all the same
+            try await app.key("ctrl+`")
+            try await T.waitForPrompt(app, "app")
+            try await Self.waitForShell(app, in: project, "at its prompt")
+            try await T.run(app, "read answer")
+            try await app.waitUntil("read waits") { $0.feature("terminal")["terminals"].array.first?["busy"].string == "read answer" }
+            try await app.click(identifier: "split.close:2")
+            try await Self.waitForQuestion(app, "“read answer” is still running in app.")
+            try await app.key("escape")
+            try await Self.waitForNoQuestion(app)
+            try await app.click(identifier: "terminal.screen")
+            try await app.key("return")
+            try await Self.waitForShell(app, in: project, "read is done")
+            // a shell that replaced itself never says "done" again, and is not busy for that
+            try await T.run(app, "true && exec zsh")
+            try await app.waitUntil("the new zsh is idle") {
+                let terminal = $0.feature("terminal")["terminals"].array.first
+                return terminal?["atPrompt"].bool == false && terminal?["busy"].string == ""
+            }
+            try await app.click(identifier: "split.close:2")
+            try await app.waitUntil("closed at once") { $0.feature("terminal")["terminals"].array.isEmpty }
 
             // two busy terminals: one question, listing both; Close ends both
             try await app.key("ctrl+`")
@@ -419,8 +460,10 @@ struct TerminalFollowE2ETests {
         await app.quit()
     }
 
-    @Test("Quit while a command runs, then Close: the app quits and the shell ends; the terminal is back after a relaunch")
-    func quittingEndsTheShell() async throws {
+    @Test(
+        "Quit while a command runs, then Close (or ⌘Q again): the app quits and the shell ends; the terminal is back after a relaunch",
+        arguments: ["return", "cmd+q"])
+    func quittingEndsTheShell(_ yes: String) async throws {
         let home = try Self.makeHome()
         defer { home.delete() }
         let project = home.path("Projects/app")
@@ -436,8 +479,8 @@ struct TerminalFollowE2ETests {
             shell = try await T.terminal(app)["pid"].int ?? 0
             try await app.key("cmd+q")
             try await Self.waitForQuestion(app, "npm run dev")
-            // Close: the app goes; a driver request after that cannot be answered
-            try? await app.key("return")
+            // the app goes; a driver request after that cannot be answered
+            try? await app.key(yes)
             try await T.waitForExit(shell, "the shell of the app that quit")
         } catch {
             await app.quit()

@@ -42,6 +42,7 @@ final class TerminalFeature: Feature {
 
         app.overlays.add(OverlayContribution(id: "terminal.host", order: 900) { TerminalHostController(context: $0) })
         app.testState.add(TestStateContribution(id: "terminal") { TerminalProbe.snapshot() })
+        _ = TerminalCloseGuard.shared  // it listens for a logout or shutdown from launch on, not from the first close
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { ShellProcess.hangUpAll() }
         }

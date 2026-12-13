@@ -54,7 +54,8 @@ enum SplitActions {
     static func close(_ id: PaneID, in window: WindowContext) {
         guard window.model.activeTab.panes.count > 1 else { return }
         finishEditing(in: window)
-        window.model.closePane(id)
+        // View ▸ Split ▸ Close Pane on a busy terminal asks as its ✕ does (TM2)
+        TerminalCloseGuard.shared.whenAllowed(ending: [id], on: window.window) { window.model.closePane(id) }
     }
 
     /// Make a pane active and give it the keyboard.

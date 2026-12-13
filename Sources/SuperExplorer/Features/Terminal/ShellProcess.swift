@@ -112,6 +112,14 @@ final class ShellProcess {
         return foreground > 0 && foreground != pid_t(info.pbi_pgid) ? foreground : nil
     }
 
+    /// The terminal hands over whole lines: no line editor has it (zsh and bash switch this off while their prompt takes keys),
+    /// so whoever reads now is a builtin such as `read`, or nothing reads at all while a command runs.
+    var readsWholeLines: Bool {
+        guard exitStatus == nil, !ended, master >= 0 else { return false }
+        var modes = termios()
+        return tcgetattr(master, &modes) == 0 && modes.c_lflag & tcflag_t(ICANON) != 0
+    }
+
     /// What runs in the process group `group`, as a command line — of its leader, or of another member when the leader has ended
     /// (the first program of a pipeline).
     static func commandLine(ofGroup group: pid_t) -> String? {

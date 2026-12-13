@@ -6,9 +6,11 @@ import Foundation
 /// - **zsh** starts with `ZDOTDIR` at our folder, whose `.zshenv` / `.zprofile` run the user's own first and by the end of
 ///   `.zprofile` give `ZDOTDIR` back, so `/etc/zshrc` (HISTFILE), `~/.zshrc`, `~/.zlogin` and child shells are the user's. The
 ///   hooks install themselves before the first prompt, after every startup file. **zsh is never typed into**: the app sends a key
-///   of its own followed by the folder, and the line editor decides whether its line is empty.
+///   of its own followed by the folder, only while the line editor has the terminal, and the editor decides whether its line is
+///   empty.
 /// - **bash** starts with `--rcfile` at our file, which does what a login shell would and appends to `PROMPT_COMMAND`. It gets
-///   ` cd -- '<folder>'` typed, only at a primary prompt with nothing typed since.
+///   ` cd -- '<folder>'` typed, only at a primary prompt with nothing typed since, while its line editor has the terminal
+///   (never into a `read`); ⌃U goes first, so what a program's question left on the line is not run with it.
 /// - anything else starts as before and is never typed into (the file pane still follows its `cd`).
 ///
 /// The marks are a private OSC code carrying a per-shell secret, so what a program — or a machine behind ssh — prints cannot
@@ -117,16 +119,16 @@ public enum ShellIntegration {
         switch kind {
         // a key only our widget knows, then the folder ended like a paste: read whole, never as keys
         case .zsh: return Array("\u{1B}[5733~\(folder)\u{1B}[201~".utf8)
-        case .bash: return Array(" cd -- \(word(folder))\r".utf8)
+        case .bash: return Array("\u{15} cd -- \(word(folder))\r".utf8)
         }
     }
 
-    /// `folder` as one shell word that can do no harm whatever the shell is doing when it arrives: a plain name in 'single quotes',
-    /// anything else as $'\x..' byte by byte — no character of the name reaches the shell as itself, so even inside a quote the
+    /// `folder` as one shell word that can do no harm whatever the shell is doing when it arrives: a plain ASCII name in 'single
+    /// quotes' (a line editor in a C locale would read other bytes as meta keys), anything else as $'\x..' byte by byte — no character of the name reaches the shell as itself, so even inside a quote the
     /// user left open it cannot close it and run what follows.
     static func word(_ folder: String) -> String {
         let plain = folder.unicodeScalars.allSatisfy {
-            CharacterSet.alphanumerics.contains($0) || " /._-+@,:=%".unicodeScalars.contains($0)
+            $0.isASCII && (CharacterSet.alphanumerics.contains($0) || " /._-+@,:=%".unicodeScalars.contains($0))
         }
         if plain { return "'\(folder)'" }
         return "$'" + folder.utf8.map { String(format: "\\x%02x", $0) }.joined() + "'"
@@ -224,6 +226,8 @@ public enum ShellIntegration {
             zle -N __se_cd
             zle -N __se_line_init
             add-zle-hook-widget line-init __se_line_init
+            # now too: a plugin that takes zle-line-init over must not leave the key unbound, to land on the line as text
+            __se_line_init
             precmd_functions+=(__se_precmd)
             preexec_functions+=(__se_preexec)
             __se_precmd
@@ -246,9 +250,10 @@ public enum ShellIntegration {
         if [ -n "$__se_secret" ]; then
           __se_prompt() { printf '\033]6973;%s;P\007' "$__se_secret"; }
           if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
-            PROMPT_COMMAND+=(__se_prompt)
+            PROMPT_COMMAND+=('declare -F __se_prompt >/dev/null && __se_prompt')
           else
-            PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}__se_prompt"
+            # guarded: a profile that exports PROMPT_COMMAND hands it to shells that have no __se_prompt
+            PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}declare -F __se_prompt >/dev/null && __se_prompt"
           fi
         fi
 
