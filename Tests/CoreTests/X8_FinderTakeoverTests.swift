@@ -304,3 +304,32 @@ struct FinderTakeoverRulesTests {
         #expect(try JSONDecoder().decode(AppPreferences.self, from: Data(#"{"takesOverFinderFolders":"yes"}"#.utf8)).takesOverFinderFolders == false)
     }
 }
+
+/// X8b — Finder's launch date is `nil` on a real Mac; the kernel's process start time stands in.
+@Suite("X8b · Process start time")
+struct ProcessStartTests {
+    @Test func theTestProcessStartedRecentlyButBeforeNow() throws {
+        let start = try #require(ProcessStart.date(of: getpid()))
+        let age = Date().timeIntervalSince(start)
+        #expect(age > 0 && age < 6 * 3600, "started \(age) s ago")
+    }
+
+    @Test func aParentStartedNoLaterThanItsChild() throws {
+        let parent = try #require(ProcessStart.date(of: getppid()))
+        let me = try #require(ProcessStart.date(of: getpid()))
+        #expect(parent <= me)
+    }
+
+    @Test func aProcessThatIsNotThereHasNoStart() {
+        #expect(ProcessStart.date(of: 0x7FFF_FFF0) == nil)
+        #expect(ProcessStart.date(of: -1) == nil)
+    }
+
+    @Test func theReportedLaunchDateWinsAndTheKernelFillsIn() {
+        let reported = Date(timeIntervalSince1970: 100), kernel = Date(timeIntervalSince1970: 200)
+        #expect(ProcessStart.effective(reportedLaunchDate: reported, processStart: kernel) == reported)
+        #expect(ProcessStart.effective(reportedLaunchDate: nil, processStart: kernel) == kernel)
+        #expect(ProcessStart.effective(reportedLaunchDate: nil, processStart: nil) == nil, "neither known: the takeover takes nothing")
+    }
+}
+

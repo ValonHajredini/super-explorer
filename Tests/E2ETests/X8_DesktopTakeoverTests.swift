@@ -297,6 +297,32 @@ struct X8_DesktopTakeoverTests {
         }
     }
 
+    @Test("The real Finder reports no launch date: the kernel's process start time stands in, so a window is taken — and with neither known, or a start under 10 s ago, nothing is")
+    func finderWithoutALaunchDate() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            try await Self.fake(app, userData, [["op": "front", "value": true]])
+            try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
+            // NSRunningApplication.launchDate is nil (as for the real Finder), the process has run for an hour: an ordinary window is taken
+            try await Self.fake(app, userData, [
+                ["op": "launch-date", "value": "unknown"], ["op": "process-start", "ago": 3600],
+                ["op": "open", "id": 960, "path": fx.path("Alpha") + "/"],
+            ])
+            try await app.waitUntil("the window is taken") { Self.closed($0) == [960] && Self.tabPaths($0).contains(fx.path("Alpha")) }
+            // neither known: fail-safe, nothing is taken
+            try await Self.fake(app, userData, [["op": "process-start", "value": "unknown"], ["op": "open", "id": 961, "path": fx.path("Beta") + "/"]])
+            try await Self.quietMoment(900)
+            let unknown = try await app.state()
+            #expect(Self.closed(unknown) == [960] && !Self.tabPaths(unknown).contains(fx.path("Beta")), "an unknown start takes nothing")
+            // the process only started 2 s ago (a restarted Finder): nothing is taken either
+            try await Self.fake(app, userData, [["op": "process-start", "ago": 2], ["op": "open", "id": 962, "path": fx.path("Beta") + "/"]])
+            try await Self.quietMoment(900)
+            #expect(Self.closed(try await app.state()) == [960])
+        }
+    }
+
     @Test("Unticking stops the watch at once; Finder behaves as before")
     func untickStopsAtOnce() async throws {
         let fx = try Fixture.make(Self.tree)
