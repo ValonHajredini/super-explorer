@@ -225,7 +225,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         return item
     }
 
-    /// View ▸ Show Path Bar: the bar, or the window's title with a flexible space where the bar was.
+    /// View ▸ Show Path Bar: the bar, or a flexible space where it was (the folder's name is on the tab, TB1).
     static func refresh(_ item: NSToolbarItem, context: WindowContext) {
         let visible = PathBarSettings.shared.isVisible
         if item.isHidden == visible {
@@ -233,7 +233,6 @@ final class PathBarView: NSView, NSTextFieldDelegate {
             if !visible { (item.view as? PathBarView)?.endEditing(focusList: true) }
         }
         item.toolbar?.items.first { $0.itemIdentifier == .flexibleSpace }?.isHidden = visible
-        context.window?.titleVisibility = visible ? .hidden : .visible
     }
 
     // MARK: typing a path in place

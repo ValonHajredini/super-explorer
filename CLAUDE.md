@@ -784,9 +784,9 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
 
 ### Window shell
 
-`BrowserWindowController` owns a `BrowserWindow` (an `NSWindow` subclass, declared with its Edit ▸ Undo / Redo in `Features/Undo/BrowserWindow+Undo.swift`: unified title bar + toolbar, `.fullSizeContentView`; title and
-`representedURL` follow the active folder) whose content is `MainSplitViewController` (sidebar | content | **inspectors**, see "The preview pane"): the system **sidebar** split item (SwiftUI
-`List(.sidebar)` in an `NSHostingController`), the **content** item (`ContentViewController`: `PaneAreaViewController` →
+`BrowserWindowController` owns a `BrowserWindow` (an `NSWindow` subclass, declared with its Edit ▸ Undo / Redo in `Features/Undo/BrowserWindow+Undo.swift`: a title bar row with the tab strip (TB1), the `.expanded` toolbar
+under it, `.fullSizeContentView`; the title (hidden, used by the Window menu and the tabs) and `representedURL` follow the active folder) whose content is `MainSplitViewController` (sidebar | content | **inspectors**, see "The preview pane"): the system **sidebar** split item (SwiftUI
+`List(.sidebar)` in an `NSHostingController`, starting below the toolbar), the **content** item (`ContentViewController`: `PaneAreaViewController` →
 `PaneViewController` per pane (view from `views` / `paneOverrides`, `paneTops` above it) + the `overlays` host) running under the sidebar
 (`automaticallyAdjustsSafeAreaInsets`), and the SwiftUI **status bar** as the content item's bottom accessory.
 `ToolbarController` builds the `NSToolbar` from `toolbarItems`; it is customisable (right-click ▸ Customize Toolbar…) and autosaves its
@@ -1075,7 +1075,8 @@ grey while the window is inactive).
 ### Windows, tabs and the session (N2)
 
 **Native tabs.** Every window is a `BrowserWindowController` (`tabbingMode = .automatic`, one `tabbingIdentifier`), and a *tab* is
-one of them: the system draws the tab bar, tab dragging and the ⇧⌘\ overview. So each tab has its
+one of them, grouped by AppKit (`NSWindowTabGroup`), with the system's ⇧⌘\ overview. **The tabs are drawn by the app (TB1)**, not by
+AppKit's bar: see "Tabs in the title bar" below. So each tab has its
 own `BrowserModel` (history, selection, view, sort, hidden flag) and, later, its own preview state. `WindowRegistry` (in
 `AppServices`) lists every tab in `controllers`; `tabGroups` is what the user sees as windows (each an `NSWindowTabGroup`, tabs in
 tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is the tab showing in the key / last focused window.
@@ -1090,12 +1091,23 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
 - ⌘N opens a window on the **active folder** (`WindowManager.newWindowFolder` — K2's "new windows show" setting goes there). With no
   window open ⌘N / File ▸ New Window opens one on the start folder (`Command.runWithoutWindow`); the app stays alive without windows
   and the Dock icon opens one. ⌘W closes the tab, ⇧⌘W the window with every tab (`WindowManager.closeWindow`).
-- **View ▸ Show / Hide Tab Bar (⇧⌘T), Show All Tabs (⇧⌘\), Window ▸ Move Tab to New Window, Merge All Windows** are the system's own
-  selectors on the `NSWindow` (lines added in `MenuBuilder`; AppKit validates them and flips the title). A window with one tab has no tab
-  bar (the system hides it) — unless the *user* chose Show Tab Bar, which AppKit remembers in the app's defaults. **A test must never
-  perform Show / Hide Tab Bar** (it writes the REAL defaults; E2EKit pins the key per launch): it would put a bar on every later lone
-  window. A test shows the bar with a second tab, and asserts a lone window has no `AXRadioButton` of its own title (S0.1's
-  `windowMatchesTheArtboard` does the same by listing the toolbar's radio buttons).
+- **View ▸ Show All Tabs (⇧⌘\), Window ▸ Move Tab to New Window, Merge All Windows** are the system's own selectors on the `NSWindow`
+  (lines added in `MenuBuilder`; AppKit validates them). There is no "Show Tab Bar": the strip always shows.
+- **Tabs in the title bar (TB1, `Features/Tabs/TabStripView`, `BrowserWindow+TabStrip`).** Windows use the `.expanded` toolbar style with a
+  hidden title, so the title bar has its own row above the toolbar; the strip fills it, under the traffic lights: folder icon and name per
+  tab, the showing tab a card that runs into the toolbar, "+", a close button on hover, middle-click, a context menu, drag to reorder
+  (pulled well away = a window of its own), and file drags (drop = into that tab's folder, resting = show that tab). Every window of a tab
+  group has its own strip listing the group; `TabStrips.setNeedsReload()` rebuilds them all after anything that changes a tab.
+  AppKit's tab bar (a `.bottom` title bar accessory) is kept hidden by `BrowserWindow`; `state.windows[i].systemTabBarVisible` must stay
+  false. The strip is a **subview of the title bar view**, not a `.left` accessory: the binary is stamped SDK 26.0 (SwiftPM stamps the
+  deployment target) and AppKit then gives such an accessory both title bar rows, over the toolbar — a prototype built with `swiftc`
+  alone (SDK 27) does not show this. Because the toolbar spans the window, the sidebar and the inspectors have
+  `allowsFullHeightLayout = false` and the toolbar has no tracking separators. Tests find tabs as `tab:<index>`, `tab.close:<index>`, `tab.new-button`.
+  The two rows make the title bar 68 pt (the single unified one was 52): a new window is 716 pt tall, and the close button's centre is
+  (16, 16), not (26, 26).
+  The strip's band stops 6 pt short of its row's bottom (`TabStripView.toolbarPadding`): AppKit puts the `.expanded` toolbar's buttons
+  flush against the top of their row and stretches them with it (a taller item gives taller buttons, not padding), so their top
+  padding comes out of the tab row.
 - A tab's switching (⌃Tab, ⇧⌘], ⌃⇧Tab, ⇧⌘[) is `Tabs.select(offset:)`, not `selectNextTab:` — AppKit only honours that for a key window
   whose tabs have all been on screen (a restored window's other tabs have not). All four chords are in the commands' `extraKeys`, so
   the KeyRouter takes them before any view sees the key (the list's type-select, the key-view loop); the Window menu lists them in

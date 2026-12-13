@@ -26,10 +26,7 @@ enum MenuBuilder {
                 break
             case .view:
                 if !menu.items.isEmpty { menu.addItem(.separator()) }
-                // the system's own tab items (NSWindow answers them and flips the title): Show / Hide Tab Bar ⇧⌘T, Show All Tabs ⇧⌘\
-                let tabBar = menu.addItem(
-                    withTitle: String(localized: "Show Tab Bar"), action: #selector(NSWindow.toggleTabBar(_:)), keyEquivalent: "t")
-                tabBar.keyEquivalentModifierMask = [.command, .shift]
+                // the system's own tab overview (NSWindow answers it). No "Show Tab Bar": the tabs in the title bar always show (TB1)
                 let overview = menu.addItem(
                     withTitle: String(localized: "Show All Tabs"), action: #selector(NSWindow.toggleTabOverview(_:)), keyEquivalent: "\\")
                 overview.keyEquivalentModifierMask = [.command, .shift]

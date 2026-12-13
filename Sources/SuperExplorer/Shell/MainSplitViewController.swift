@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// sidebar | content | inspectors (the preview pane): the standard Liquid Glass layout of a macOS 26 app. The sidebar is the system's
-/// floating glass sidebar (`NSSplitViewItem(sidebarWithViewController:)` + a full-size-content window), the content extends
+/// sidebar (`NSSplitViewItem(sidebarWithViewController:)`); it and the inspectors start below the toolbar, because the title
+/// bar's row belongs to the tab strip (TB1). The content extends
 /// UNDER it (`automaticallyAdjustsSafeAreaInsets`) and the status bar is a bottom-aligned accessory of the content item,
 /// so the system draws its glass / scroll-edge effect — nothing here imitates glass. The inspectors (the preview pane) are
 /// `NSSplitViewItem(inspectorWithViewController:)` items to the right of the content: the same system glass, full height.
@@ -24,6 +25,7 @@ final class MainSplitViewController: NSSplitViewController {
         sidebarItem.minimumThickness = Metrics.sidebarMinWidth
         sidebarItem.maximumThickness = Metrics.sidebarMaxWidth
         sidebarItem.canCollapse = true
+        sidebarItem.allowsFullHeightLayout = false  // below the tabs and the toolbar, which span the window (TB1)
         // the content runs under the floating sidebar and the toolbar; its safe area tells the views where the chrome is
         contentItem.automaticallyAdjustsSafeAreaInsets = true
         addSplitViewItem(sidebarItem)
@@ -45,6 +47,7 @@ final class MainSplitViewController: NSSplitViewController {
         for inspector in context.registry.inspectors.items {
             let controller = inspector.make(context)
             let item = NSSplitViewItem(inspectorWithViewController: controller)
+            item.allowsFullHeightLayout = false
             item.holdingPriority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultLow.rawValue + 1)  // the panes absorb a window resize
             addSplitViewItem(item)
             (controller as? InspectorHosting)?.attached(to: item, in: self)

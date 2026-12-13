@@ -1,0 +1,400 @@
+import AppKit
+import SuperExplorerCore
+
+/// The tab strip of the title bar (TB1): browser-style tabs beside the traffic lights, above the toolbar — the folder's icon and
+/// name, the showing tab a card that runs into the toolbar, "+" after the last one.
+///
+/// It only DRAWS tabs. They are still the system's native window tabs (`NSWindowTabGroup`, one window controller each), so ⌘T,
+/// Merge All Windows, Move Tab to New Window, tab overview and the session work as before; AppKit's own bar is kept hidden
+/// (`BrowserWindow+TabStrip.swift`). Every window of a group has a strip of its own that lists the whole group.
+final class TabStripView: NSView {
+    /// The height of the title bar's own row in the `.expanded` toolbar style.
+    static let height: CGFloat = 32
+    static let tabHeight: CGFloat = 24
+    /// The bottom of the row is left to the toolbar's colour: AppKit lays the toolbar's buttons flush against the top of their
+    /// own row (and stretches them with it), so this is the only place their top padding can come from.
+    static let toolbarPadding: CGFloat = 6
+
+    /// Between the traffic lights (the window's edge, in full screen) and the first tab.
+    private static let leadingInset: CGFloat = 12
+    private static let spacing: CGFloat = 4
+    private static let preferredWidth: CGFloat = 180
+    private static let minimumWidth: CGFloat = 40
+    private static let addWidth: CGFloat = 28
+    /// Always left free after "+", so the window can be dragged by the strip however many tabs there are.
+    private static let dragRoom: CGFloat = 48
+
+    private weak var controller: BrowserWindowController?
+    private(set) var items: [TabItemView] = []
+    private let addButton = NSButton()
+
+    init(controller: BrowserWindowController) {
+        self.controller = controller
+        super.init(frame: NSRect(x: 0, y: 0, width: 400, height: Self.height))
+
+        addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: String(localized: "New Tab"))
+        addButton.isBordered = false
+        addButton.imagePosition = .imageOnly
+        addButton.toolTip = String(localized: "New Tab")
+        addButton.target = self
+        addButton.action = #selector(addTab)
+        // a button answers accessibility through its cell
+        addButton.cell?.setAccessibilityIdentifier("tab.new-button")
+        addButton.cell?.setAccessibilityLabel(String(localized: "New Tab"))
+        addSubview(addButton)
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.tabGroup)
+        setAccessibilityLabel(String(localized: "Tab Bar"))
+        setAccessibilityIdentifier("tab-strip")
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    // MARK: what it shows
+
+    /// Rebuild from the window's tab group. The views are kept by position: a reload in the middle of a hover changes nothing.
+    func reload() {
+        guard let controller, let window = controller.window else { return }
+        let tabs = AppServices.shared.windows.tabs(of: controller)
+        while items.count > tabs.count { items.removeLast().removeFromSuperview() }
+        while items.count < tabs.count {
+            let item = TabItemView(strip: self)
+            items.append(item)
+            addSubview(item)
+        }
+        for (index, tab) in tabs.enumerated() {
+            items[index].show(tab, index: index, isActive: tab.window === window)
+        }
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        let count = CGFloat(items.count)
+        let leading = leadingWidth
+        let room = bounds.width - leading - Self.addWidth - Self.dragRoom - Self.spacing * count
+        let width = count == 0 ? 0 : min(Self.preferredWidth, max(Self.minimumWidth, (room / count).rounded(.down)))
+        var x = leading
+        for item in items {
+            // a tab being dragged follows the pointer; the others keep their places until it is let go
+            if !item.isDragging { item.frame = NSRect(x: x, y: Self.toolbarPadding, width: width, height: Self.tabHeight) }
+            x += width + Self.spacing
+        }
+        addButton.frame = NSRect(x: x, y: Self.toolbarPadding + 1, width: Self.addWidth, height: Self.tabHeight - 2)
+        needsDisplay = true
+    }
+
+    /// Where the first tab starts: after the traffic lights, which lie over the strip; at the edge when they are away (full screen).
+    private var leadingWidth: CGFloat {
+        guard let window, !window.styleMask.contains(.fullScreen), let zoom = window.standardWindowButton(.zoomButton) else {
+            return Self.leadingInset
+        }
+        return convert(zoom.bounds, from: zoom).maxX + Self.leadingInset
+    }
+
+    /// The band behind the tabs: everything except the showing tab's card, which stays the toolbar's own colour and so runs into it.
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let band = NSBezierPath(
+            rect: NSRect(x: 0, y: Self.toolbarPadding, width: bounds.width, height: bounds.height - Self.toolbarPadding))
+        band.windingRule = .evenOdd
+        if let active = items.first(where: \.isActive), !active.isDragging { band.append(Self.card(active.frame)) }
+        NSColor.shadowColor.withAlphaComponent(dark ? 0.5 : 0.08).setFill()
+        band.fill()
+    }
+
+    /// A tab's outline: rounded at the top, square where it meets the toolbar.
+    static func card(_ rect: NSRect, radius: CGFloat = 8) -> NSBezierPath {
+        let r = min(radius, rect.width / 2)
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: rect.minX, y: rect.minY))
+        path.line(to: NSPoint(x: rect.minX, y: rect.maxY - r))
+        path.appendArc(withCenter: NSPoint(x: rect.minX + r, y: rect.maxY - r), radius: r, startAngle: 180, endAngle: 90, clockwise: true)
+        path.line(to: NSPoint(x: rect.maxX - r, y: rect.maxY))
+        path.appendArc(withCenter: NSPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r, startAngle: 90, endAngle: 0, clockwise: true)
+        path.line(to: NSPoint(x: rect.maxX, y: rect.minY))
+        path.close()
+        return path
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    // MARK: what the user does
+
+    @objc private func addTab() {
+        guard let controller else { return }
+        WindowManager.newTab(from: controller.context)
+    }
+
+    /// A tab was dragged along the bar (and let go at `x`): put it where its middle is.
+    func drop(_ item: TabItemView, at x: CGFloat) {
+        guard let tab = item.tab, let window = tab.window, let group = window.tabGroup, let from = items.firstIndex(of: item) else { return }
+        let to = items.enumerated().filter { $0.offset != from && $0.element.frameInOrder.midX < x }.count
+        if to != from {
+            group.removeWindow(window)
+            group.insertWindow(window, at: to)
+        }
+        WindowManager.show(tab)
+        TabStrips.setNeedsReload()
+    }
+}
+
+/// One tab: folder icon, folder name, and a close button while the pointer is over it.
+final class TabItemView: NSView, NSSpringLoadingDestination {
+    private weak var strip: TabStripView?
+    private(set) weak var tab: BrowserWindowController?
+    private(set) var isActive = false
+    private(set) var isDragging = false
+    /// Where the strip laid it out (a dragged tab's `frame` follows the pointer).
+    var frameInOrder: NSRect = .zero
+
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private let closeButton = NSButton()
+    private var isHovered = false { didSet { if isHovered != oldValue { refreshLook() } } }
+    private var isDropTarget = false { didSet { if isDropTarget != oldValue { needsDisplay = true } } }
+    private var pressedAt: NSPoint?
+    private var pressedOrigin: CGFloat = 0
+
+    init(strip: TabStripView) {
+        self.strip = strip
+        super.init(frame: .zero)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        label.lineBreakMode = .byTruncatingTail
+        label.cell?.usesSingleLineMode = true
+        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: String(localized: "Close Tab"))?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        closeButton.isBordered = false
+        closeButton.imagePosition = .imageOnly
+        closeButton.toolTip = String(localized: "Close Tab")
+        closeButton.target = self
+        closeButton.action = #selector(close)
+        closeButton.cell?.setAccessibilityLabel(String(localized: "Close Tab"))
+        closeButton.isHidden = true
+        for view in [icon, label, closeButton] { addSubview(view) }
+        icon.setAccessibilityElement(false)
+        label.setAccessibilityElement(false)
+        label.cell?.setAccessibilityElement(false)
+        registerForDraggedTypes([.fileURL])
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ tab: BrowserWindowController, index: Int, isActive: Bool) {
+        self.tab = tab
+        self.isActive = isActive
+        let path = tab.context.model.activePane.path.path
+        label.stringValue = tab.window?.title ?? ""
+        icon.image = AppServices.shared.icons.pathIcon(path, size: 16)
+        toolTip = path
+        setAccessibilityIdentifier("tab:\(index)")
+        closeButton.cell?.setAccessibilityIdentifier("tab.close:\(index)")
+        refreshLook()
+    }
+
+    private func refreshLook() {
+        label.font = .systemFont(ofSize: 12, weight: isActive ? .semibold : .regular)
+        label.textColor = isActive ? .labelColor : .secondaryLabelColor
+        closeButton.isHidden = !isHovered || isDragging
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        if !isDragging { frameInOrder = frame }
+        let iconX = min(12, max(4, (bounds.width - 16) / 2))
+        icon.frame = NSRect(x: iconX, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        closeButton.frame = NSRect(x: bounds.width - 22, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        let labelX = iconX + 16 + 8
+        let labelEnd = bounds.width - (closeButton.isHidden ? 10 : 24)
+        let textHeight = label.intrinsicContentSize.height
+        label.frame = NSRect(x: labelX, y: ((bounds.height - textHeight) / 2).rounded(), width: max(0, labelEnd - labelX), height: textHeight)
+        label.isHidden = labelEnd - labelX < 12
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // the showing tab has no fill of its own (the strip's band has a hole there) unless it is being carried
+        let fill: NSColor? =
+            isDropTarget ? NSColor.controlAccentColor.withAlphaComponent(0.25)
+            : isDragging ? .windowBackgroundColor
+            : isHovered && !isActive ? .quaternarySystemFill : nil
+        guard let fill else { return }
+        fill.setFill()
+        TabStripView.card(bounds).fill()
+    }
+
+    // MARK: mouse
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let superview, !isHidden, frame.contains(point) else { return nil }
+        let local = convert(point, from: superview)
+        return !closeButton.isHidden && closeButton.frame.contains(local) ? closeButton : self
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override func mouseDown(with event: NSEvent) {
+        pressedAt = event.locationInWindow
+        pressedOrigin = frame.minX
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let pressedAt, let strip, strip.items.count > 1 else { return }
+        let dx = event.locationInWindow.x - pressedAt.x
+        if !isDragging {
+            guard abs(dx) > 4 || abs(event.locationInWindow.y - pressedAt.y) > 12 else { return }
+            isDragging = true
+            strip.addSubview(self)  // above its neighbours while it is carried
+            refreshLook()
+            strip.needsDisplay = true
+        }
+        setFrameOrigin(NSPoint(x: pressedOrigin + dx, y: TabStripView.toolbarPadding))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressedAt = nil }
+        guard let pressedAt, let tab else { return }
+        guard isDragging else {
+            if bounds.contains(convert(event.locationInWindow, from: nil)) { WindowManager.show(tab) }
+            return
+        }
+        isDragging = false
+        refreshLook()
+        // pulled well out of the bar: the tab becomes a window of its own (Safari, Finder)
+        if abs(event.locationInWindow.y - pressedAt.y) > 48 {
+            tab.window?.moveTabToNewWindow(nil)
+            TabStrips.setNeedsReload()
+        } else {
+            strip?.drop(self, at: frame.midX)
+        }
+    }
+
+    /// The middle button closes the tab under it.
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { close() } else { super.otherMouseUp(with: event) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let tab, let strip else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let several = strip.items.count > 1
+        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = tab
+            item.isEnabled = enabled
+        }
+        add(String(localized: "New Tab"), #selector(menuNewTab(_:)))
+        menu.addItem(.separator())
+        add(String(localized: "Close Tab"), #selector(close))
+        add(String(localized: "Close Other Tabs"), #selector(menuCloseOthers(_:)), enabled: several)
+        add(String(localized: "Move Tab to New Window"), #selector(menuMoveToWindow(_:)), enabled: several)
+        return menu
+    }
+
+    @objc private func close() { tab?.window?.performClose(nil) }
+
+    @objc private func menuNewTab(_ sender: NSMenuItem) {
+        guard let tab = sender.representedObject as? BrowserWindowController else { return }
+        WindowManager.newTab(from: tab.context)
+    }
+
+    @objc private func menuCloseOthers(_ sender: NSMenuItem) {
+        guard let tab = sender.representedObject as? BrowserWindowController else { return }
+        WindowManager.show(tab)
+        for other in AppServices.shared.windows.tabs(of: tab) where other !== tab { other.window?.performClose(nil) }
+    }
+
+    @objc private func menuMoveToWindow(_ sender: NSMenuItem) {
+        (sender.representedObject as? BrowserWindowController)?.window?.moveTabToNewWindow(nil)
+        TabStrips.setNeedsReload()
+    }
+
+    // MARK: files dragged onto a tab
+
+    private var folder: URL? { tab?.context.model.activePane.path }
+
+    private func decision(for info: NSDraggingInfo) -> NSDragOperation {
+        guard let folder else { return [] }
+        return FileDrop.shared.operation(for: FileDrop.shared.decide(info, into: folder))
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = decision(for: sender)
+        isDropTarget = !operation.isEmpty
+        return operation
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { isDropTarget = false }
+    override func draggingEnded(_ sender: NSDraggingInfo) { isDropTarget = false }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        isDropTarget = false
+        // the sheets and progress of the transfer belong to the window on screen, not to the tab that takes the files
+        guard let folder, let shown = window?.windowController as? BrowserWindowController else { return false }
+        return FileDrop.shared.perform(FileDrop.shared.decide(sender, into: folder), into: folder, in: shown.context)
+    }
+
+    /// Resting a drag on a tab shows that tab (the system counts down and blinks; its delay is the user's setting).
+    func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions { isActive ? .disabled : .enabled }
+
+    func springLoadingUpdated(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions { springLoadingEntered(draggingInfo) }
+
+    func springLoadingActivated(_ activated: Bool, draggingInfo: NSDraggingInfo) {
+        guard activated, let tab, let folder else { return }
+        FileDrop.shared.springOpened(folder)
+        WindowManager.show(tab)
+    }
+
+    func springLoadingHighlightChanged(_ draggingInfo: NSDraggingInfo) {
+        isDropTarget = draggingInfo.springLoadingHighlight != .none || !decision(for: draggingInfo).isEmpty
+    }
+
+    // MARK: accessibility
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { .tabButtonSubrole }
+    override func accessibilityLabel() -> String? { label.stringValue }
+    override func accessibilityValue() -> Any? { NSNumber(value: isActive) }
+    override func accessibilityPerformPress() -> Bool {
+        guard let tab else { return false }
+        WindowManager.show(tab)
+        return true
+    }
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        [NSAccessibilityCustomAction(name: String(localized: "Close Tab")) { [weak self] in
+            self?.close()
+            return true
+        }]
+    }
+}
+
+/// Every open strip is rebuilt after anything that changes a tab: a folder, a title, the order, a tab opening or closing.
+/// Coalesced to one pass, a turn later, when AppKit's tab group has settled.
+enum TabStrips {
+    private static var isScheduled = false
+
+    static func setNeedsReload() {
+        guard !isScheduled else { return }
+        isScheduled = true
+        DispatchQueue.main.async {
+            isScheduled = false
+            for controller in AppServices.shared.windows.controllers { controller.tabStrip?.reload() }
+        }
+    }
+}
