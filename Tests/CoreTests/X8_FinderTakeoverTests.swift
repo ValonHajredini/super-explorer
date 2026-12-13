@@ -244,6 +244,13 @@ struct FinderTakeoverRulesTests {
         #expect(p.decide([window(105, "/Users/me/Delta")], onScreen: [105], now: t0).map(\.verdict) == [.leave(.optionHeld)])
     }
 
+    @Test func onlyATakenFolderAsksForAWindowOfItsOwn() {
+        // Dock drops, `open -a` and Open With stay tabs (R1): the flag is off unless the takeover sets it
+        #expect(!OpenTarget(folder: URL(fileURLWithPath: "/a")).inNewWindow)
+        #expect(OpenTarget(folder: URL(fileURLWithPath: "/a"), inNewWindow: true).inNewWindow)
+        #expect(OpenPaths.classify([URL(fileURLWithPath: "/tmp")]).allSatisfy { !$0.inNewWindow })
+    }
+
     @Test func theWatchLooksOften() {
         // a window is found, on average, half a tick after it shows: a tick must be short, and it stays cheap (no Apple event)
         #expect(TakeoverWatchRules.tick <= 0.02 && TakeoverWatchRules.tick > 0)

@@ -10,10 +10,13 @@ import Foundation
 public struct OpenTarget: Equatable, Sendable {
     public var folder: URL
     public var select: URL?
+    /// Opens in a window of its own instead of a tab (X9: a folder taken over from Finder, as Finder opens a window for it).
+    public var inNewWindow: Bool
 
-    public init(folder: URL, select: URL? = nil) {
+    public init(folder: URL, select: URL? = nil, inNewWindow: Bool = false) {
         self.folder = folder
         self.select = select
+        self.inNewWindow = inNewWindow
     }
 }
 

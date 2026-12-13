@@ -31,6 +31,8 @@ struct X8_DesktopTakeoverTests {
     static func left(_ state: AppState) -> [String: String] {
         Dictionary(uniqueKeysWithValues: takeover(state)["left"].array.compactMap { l in l["id"].int.map { (String($0), l["reason"].string ?? "") } })
     }
+    /// The folder each window shows (its selected tab's), one per window — a taken folder is a window of its own (X9).
+    static func shown(_ state: AppState) -> [String] { state.windows.compactMap { $0.activeTab?.activePane?.path } }
     static func tabPaths(_ state: AppState) -> [String] { state.focusedWindow?.tabs.compactMap { $0.activePane?.path } ?? [] }
 
     static func openSettings(_ app: SuperExplorerApp) async throws -> SuperExplorerApp.OverlayWindow {
@@ -89,13 +91,14 @@ struct X8_DesktopTakeoverTests {
             #expect(Self.closed(afterTick).isEmpty, "the window that was already open is not touched")
             #expect(Self.windowIDs(afterTick) == [101])
 
-            // a NEW window on a real folder: closed, and the folder opens here as a new tab, with Super Explorer brought forward
+            // a NEW window on a real folder: closed, and the folder opens here in a NEW WINDOW (as Finder opens one), in front
             try await Self.fake(app, userData, [["op": "open", "id": 102, "path": fx.path("Beta") + "/"]])
-            try await app.waitUntil("Beta opened as a tab and Finder's window was closed") {
-                Self.tabPaths($0).contains(fx.path("Beta")) && Self.closed($0) == [102]
+            try await app.waitUntil("Beta opened as a window and Finder's window was closed") {
+                Self.shown($0).contains(fx.path("Beta")) && Self.closed($0) == [102]
             }
             let done = try await app.state()
-            #expect(Self.tabPaths(done) == [fx.path, fx.path("Beta")] && done.focusedWindow?.tabs.count == 2)
+            #expect(done.windows.count == 2 && Self.tabPaths(done) == [fx.path("Beta")] && done.focusedWindow?.tabs.count == 1, "a window of its own, not a tab")
+            #expect(Set(Self.shown(done)) == [fx.path, fx.path("Beta")] && done.focusedWindow?.isFocused == true)
             #expect(Self.windowIDs(done) == [101], "the older window is still in Finder")
             #expect(Self.takeover(done)["taken"].array.count == 1 && Self.takeover(done)["activations"].int == 1)
             #expect(done.feature("openFromOutside")["batches"].array.count == 1, "it came in through the same door as a Dock drop")
@@ -152,8 +155,44 @@ struct X8_DesktopTakeoverTests {
             // the grace after ⌥ is 1.2 s; a tick is 1/60 s (X9), so 90 ticks are 1.5 s
             try await app.waitUntil("⌥ has been up for a moment") { ($0.feature("finderTakeover")["ticks"].int ?? 0) >= ticks + 90 }
             try await Self.fake(app, userData, [["op": "open", "id": 205, "path": fx.path("Beta") + "/"]])
-            try await app.waitUntil("an ordinary window is taken") { Self.closed($0) == [205] && Self.tabPaths($0).contains(fx.path("Beta")) }
+            try await app.waitUntil("an ordinary window is taken") { Self.closed($0) == [205] && Self.shown($0).contains(fx.path("Beta")) }
             #expect(Set(Self.windowIDs(try await app.state())) == [50, 201, 202, 10, 203, 204])
+        }
+    }
+
+    @Test("A taken folder opens in a window of its own; one a window already shows brings that window forward instead of a duplicate")
+    func takenFolderOpensInAWindow() async throws {
+        let fx = try Fixture.make(Self.tree)
+        let userData = try Self.makeUserData(enabled: true)
+        defer { fx.delete(); try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path) { app in
+            try await Self.fake(app, userData, [["op": "front", "value": true]])
+            try await app.waitUntil("the watch began") { Self.takeover($0)["watching"].bool == true }
+            try await Self.quietMoment(1500)   // ⌥ was never held; a moment past the escape hatch's grace
+            // two folders: two more windows, the last one in front
+            try await Self.fake(app, userData, [["op": "open", "id": 801, "path": fx.path("Alpha") + "/"]])
+            try await app.waitUntil("Alpha opened") { Self.closed($0) == [801] && $0.windows.count == 2 }
+            try await Self.fake(app, userData, [["op": "open", "id": 802, "path": fx.path("Beta") + "/"]])
+            try await app.waitUntil("Beta opened") { Self.closed($0) == [801, 802] && $0.windows.count == 3 }
+            let three = try await app.state()
+            #expect(Set(Self.shown(three)) == [fx.path, fx.path("Alpha"), fx.path("Beta")])
+            #expect(three.focusedWindow?.activeTab?.activePane?.path == fx.path("Beta") && three.windows.allSatisfy { $0.tabs.count == 1 })
+
+            // Alpha again (Finder's rule: the window that shows exactly that folder comes forward, no duplicate)
+            try await Self.quietMoment(1600)   // two windows on one folder within 1.5 s are one anyway: this is the later one
+            try await Self.fake(app, userData, [["op": "open", "id": 803, "path": fx.path("Alpha") + "/"]])
+            try await app.waitUntil("Alpha's window came forward and Finder's was closed") {
+                Self.closed($0) == [801, 802, 803] && $0.focusedWindow?.activeTab?.activePane?.path == fx.path("Alpha")
+            }
+            let again = try await app.state()
+            #expect(again.windows.count == 3, "no duplicate window")
+            // …and the folder the first window shows
+            try await Self.fake(app, userData, [["op": "open", "id": 804, "path": fx.path + "/"]])
+            try await app.waitUntil("the first window came forward") {
+                Self.closed($0) == [801, 802, 803, 804] && $0.focusedWindow?.activeTab?.activePane?.path == fx.path
+            }
+            #expect(try await app.state().windows.count == 3)
+            #expect(Self.takeover(try await app.state())["taken"].array.count == 4)
         }
     }
 
@@ -248,7 +287,7 @@ struct X8_DesktopTakeoverTests {
 
             // Finder answers again: the window that really appeared during the watch is taken, the old ones are not
             try await Self.fake(app, userData, [["op": "list", "value": "works"]])
-            try await app.waitUntil("window 70 was taken") { Self.closed($0) == [70] && Self.tabPaths($0).contains(fx.path("Beta")) }
+            try await app.waitUntil("window 70 was taken") { Self.closed($0) == [70] && Self.shown($0).contains(fx.path("Beta")) }
             #expect(Set(Self.windowIDs(try await app.state())) == [50, 60])
         }
     }
@@ -295,7 +334,7 @@ struct X8_DesktopTakeoverTests {
             #expect(Self.closed(restored).isEmpty && Self.tabPaths(restored) == [fx.path], "the restored window stays")
             // the dust has settled (the launch was long ago): an ordinary new window is taken again
             try await Self.fake(app, userData, [["op": "relaunch", "ago": 3600], ["op": "open", "id": 951, "path": fx.path("Beta") + "/"]])
-            try await app.waitUntil("an ordinary window is taken") { Self.closed($0) == [951] && Self.tabPaths($0).contains(fx.path("Beta")) }
+            try await app.waitUntil("an ordinary window is taken") { Self.closed($0) == [951] && Self.shown($0).contains(fx.path("Beta")) }
             #expect(Self.windowIDs(try await app.state()) == [950])
         }
     }
@@ -313,12 +352,12 @@ struct X8_DesktopTakeoverTests {
                 ["op": "launch-date", "value": "unknown"], ["op": "process-start", "ago": 3600],
                 ["op": "open", "id": 960, "path": fx.path("Alpha") + "/"],
             ])
-            try await app.waitUntil("the window is taken") { Self.closed($0) == [960] && Self.tabPaths($0).contains(fx.path("Alpha")) }
+            try await app.waitUntil("the window is taken") { Self.closed($0) == [960] && Self.shown($0).contains(fx.path("Alpha")) }
             // neither known: fail-safe, nothing is taken
             try await Self.fake(app, userData, [["op": "process-start", "value": "unknown"], ["op": "open", "id": 961, "path": fx.path("Beta") + "/"]])
             try await Self.quietMoment(900)
             let unknown = try await app.state()
-            #expect(Self.closed(unknown) == [960] && !Self.tabPaths(unknown).contains(fx.path("Beta")), "an unknown start takes nothing")
+            #expect(Self.closed(unknown) == [960] && !Self.shown(unknown).contains(fx.path("Beta")), "an unknown start takes nothing")
             // the process only started 2 s ago (a restarted Finder): nothing is taken either
             try await Self.fake(app, userData, [["op": "process-start", "ago": 2], ["op": "open", "id": 962, "path": fx.path("Beta") + "/"]])
             try await Self.quietMoment(900)

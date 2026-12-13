@@ -1934,7 +1934,7 @@ Ported from Hap's E14.5 / Q2.4 (logic and wording, not code). All the rules are 
 
 macOS lets no app be the default for folders (`LSSetDefaultRoleHandlerForContentType` / `NSWorkspace.setDefaultApplication` answer -50 for `public.folder`)
 and the Desktop belongs to Finder, so no setting can make a Desktop double-click open here. What works is a **window takeover**: Finder opens a NEW
-window on the folder, the app notices, asks Finder (Apple events) which folder it shows, closes that window and opens the folder as a new tab.
+window on the folder, the app notices, asks Finder (Apple events) which folder it shows, closes that window and opens the folder in a NEW WINDOW of its own, as Finder does (X9; before that a tab).
 
 - **The setting.** Settings ▸ General, below X7's row: "Open folders from the Desktop and Finder in Super Explorer" (`AppPreferences.takesOverFinderFolders`,
   off by default; footnote "Works while Super Explorer is open. Finder’s window shows for a moment, then the folder opens here. Hold ⌥ to keep a folder
@@ -1982,6 +1982,10 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   be taken. e2e `failuresTakeNothing`, `floorFromAnIdleList`, `hiddenWindowIsNeverTaken`, `relaunchedFinderIsLeftAlone`. Checked live and read-only against the real Finder: its `id`s and the window server's layer-0 Finder numbers are the same
   numbers (3 of 3 windows, one of them off screen). Window numbers are 32-bit and only grow until the window server restarts (which ends this app too: no wrap to handle); one list covers
   every display and Space.
+- **A taken folder opens in a window of its own (X9).** `OpenTarget.inNewWindow` (Core, false by default) is set only by the takeover; `OpenFromOutside.open` then calls its `openWindow(for:from:)`:
+  Finder's own rule — if a Super Explorer window whose SELECTED tab shows exactly that folder (`ExpectedFinderPaths.key`: realpath, NFC, lower-case) exists, that window comes to the front
+  (`WindowManager.show`) and no duplicate opens; otherwise `WindowManager.openWindow(at:from:)` (cascaded from the front window, key and in front; with no window open, centred). The focus hand-over
+  is unchanged. e2e `takenFolderOpensInAWindow`; the batch record carries `newWindow`.
 - **What stays in Finder** (Core `TakeoverVerdict.leave`): no folder path; the Trash (`.Trash` / `.Trashes`); **⌥ held** — `OptionHistory` notes `NSEvent.modifierFlags`
   at every tick (readable by any app, no permission) and counts ⌥ as held when it was down within the last 1.2 s, because the window shows 0.25 s or more after the
   click; windows Super Explorer itself asked for — `OpenService.reveal` / `open(folder)` call `FinderTakeover.expectFinderWindows` (the folder above a revealed item, the folder
@@ -1990,7 +1994,7 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   setting on, `NSWorkspace.activateFileViewerSelecting` would come straight back here. `FinderReveal.route(for:)` reads `NSFileViewer` afresh: Finder holds it → the system call; anybody else (us, ForkLift) → an Apple
   event to Finder (`reveal` + `activate`, paths as handler parameters, own serial queue), and when Finder refuses it the folder above the item opens with Finder as the app (`open(_:withApplicationAt:)`, no
   selection). Every such window is on the 10 s expectation list. Recorded under e2e as `features.preview.revealRoutes` (`system` / `finder`). The put-back fallback (`FinderMover`) opens no window.
-- **Focus — the heart of it.** The folder opens through the same door as a Dock drop (`OpenFromOutside.shared.receive` → new tab of the front window), but an app in
+- **Focus — the heart of it.** The folder opens through the same door as a Dock drop (`OpenFromOutside.shared.receive(_, inNewWindow: true)`; a Dock drop, `open -a` and Open With stay new TABS of the front window, R1), but an app in
   the background is not brought forward by that: macOS's cooperative activation refuses it. Measured on macOS 27.2 with Finder truly in front (`frontwatch`: `NSWorkspace.frontmostApplication`
   every 25 ms in a process that pumps its run loop — without that the value is stale and every result looks like "nothing changed"):
   `NSApp.activate()` 0 of 4 · `NSRunningApplication.current.activate(options: [.activateAllWindows])` 0 of 4 · **`NSRunningApplication.current.activate(from: Finder, options: [])` 9 of 9 and 6 of 6 in

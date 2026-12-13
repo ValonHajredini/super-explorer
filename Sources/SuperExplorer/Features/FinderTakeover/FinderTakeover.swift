@@ -4,7 +4,7 @@ import SuperExplorerCore
 
 /// **Desktop and Finder folders → Super Explorer (X8).** macOS lets no app be the default for folders and the Desktop belongs to
 /// Finder, so when Finder opens a NEW window on a real folder (a double-click on the Desktop, a Dock folder, `open <folder>`, ⌘N)
-/// this watcher asks Finder which folder it shows, closes the window and opens the folder as a new tab here.
+/// this watcher asks Finder which folder it shows, closes the window and opens the folder here in a window of its own (as Finder does).
 ///
 /// It watches only while Finder is the frontmost app (plus `TakeoverWatchRules.graceAfterLosingFront`): a double-click on the Desktop
 /// activates Finder first. A tick (1/60 s) is a window-server look at Finder's on-screen window numbers and ⌥ — no Apple event; only
@@ -253,7 +253,7 @@ final class FinderTakeover {
 
     // MARK: the takeover
 
-    /// Close Finder's window, open the folder here as a tab and bring Super Explorer forward. The close is sent FIRST (X9): it runs on
+    /// Close Finder's window, open the folder here in a new window (or bring the window that already shows it forward) and bring Super Explorer forward. The close is sent FIRST (X9): it runs on
     /// the bridge's own queue, so it never waits for the open, and Finder fades the window out for ~0.3 s after it, which is the
     /// part of the flash nothing can shorten. The folder opens straight after, in the same main-thread turn: activation is only
     /// granted for a moment after the user's click.
@@ -265,7 +265,7 @@ final class FinderTakeover {
 
     private func open(_ url: URL) {
         Self.trace("opening \(url.path)")
-        OpenFromOutside.shared.receive([url])
+        OpenFromOutside.shared.receive([url], inNewWindow: true)
         let finder = NSRunningApplication.runningApplications(withBundleIdentifier: SystemFinderBridge.finderBundleID).first
         if FocusHandOver.bringForward(finder: finder) { activations += 1 }
     }

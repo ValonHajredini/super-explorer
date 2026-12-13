@@ -106,7 +106,7 @@ public struct ExpectedFinderPaths: Sendable, Equatable {
     public mutating func prune(now: Date) { entries.removeAll { $0.expires <= now } }
 
     /// "/a/b/" and "/a/b" are the same folder.
-    static func key(_ path: String) -> String {
+    public static func key(_ path: String) -> String {
         var path = path
         while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
         return path
