@@ -19,6 +19,8 @@ public enum UndoWording {
         case .newFile: String(localized: "New File")
         case .extract: ofItems(String(localized: "Extract"), op: op, items)
         case .compress: ofItems(String(localized: "Compress"), op: op, items)
+        // one item, or one item and what it replaced: the menu says what the user did, as for New Folder
+        case .saveAs: String(localized: "Save As")
         }
     }
 
@@ -42,6 +44,7 @@ public enum UndoWording {
         case .newFile: String(localized: "new file")
         case .extract: String(localized: "extract")
         case .compress: String(localized: "compress")
+        case .saveAs: String(localized: "Save As")
         case .trash: String(localized: "move to the Trash")
         }
     }
@@ -79,6 +82,8 @@ public enum UndoWording {
             return (String(localized: "Couldn’t \(verb) the \(sentenceName(op: op, items: items))."), detail)
         }
         if done < items.count {
+            // a Save As that replaced something is two steps, not two items the user picked
+            if op == .saveAs { return (String(localized: "\(past) only part of the \(plainName(op: op))."), detail) }
             return (String(localized: "\(past) the \(plainName(op: op)) for \(done) of \(items.count) items."), detail)
         }
         return (String(localized: "\(past) the \(sentenceName(op: op, items: items)), with a warning."), detail)

@@ -77,4 +77,7 @@ Open:
 - [x] X6 — version 0.8.0
 - [x] X7 — "Show in Finder" in other apps opens in Super Explorer (Settings checkbox)
 
-## Not done (0)
+## Not done (1)
+
+- [ ] SV1 — "Save As…" (⇧⌘S, right-click): built on branch slice/SV1-save-as, not merged. To try by hand: press Save,
+  "Replace?" and New Folder in the real panel (no test can click it)

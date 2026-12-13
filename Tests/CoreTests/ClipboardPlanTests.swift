@@ -54,7 +54,7 @@ struct ClipboardPlanTests {
     @Test func theJournalKeepsTheLastEntriesAndNumbersThemOnce() {
         let entry = JournalEntry(id: 1, op: .trash, items: [JournalItem(from: a, to: b)])
         #expect(entry.items.first?.from == a && entry.items.first?.to == b && !entry.isReplay)
-        #expect(JournalOp.allCases.map(\.rawValue) == ["copy", "move", "rename", "duplicate", "newFolder", "newFile", "trash", "extract", "compress"])
+        #expect(JournalOp.allCases.map(\.rawValue) == ["copy", "move", "rename", "duplicate", "newFolder", "newFile", "trash", "extract", "compress", "saveAs"])
     }
 
     @Test func theSystemTrashSaysWhereTheItemWent() throws {

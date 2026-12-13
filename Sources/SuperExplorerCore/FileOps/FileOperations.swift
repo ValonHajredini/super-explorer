@@ -321,7 +321,7 @@ public struct FileOperations: Sendable {
     /// Copy `source` straight to the name `target` — only for the copy that cannot be renamed out of the working folder. A taken
     /// name is `EEXIST` (so the caller tries the next number, like every other copy), and a copy that fails half-way takes its
     /// own half-made item away again: nothing half-written keeps the final name.
-    private func copyStraight(_ source: URL, to target: URL, copy: (URL, URL) throws -> Void) throws {
+    func copyStraight(_ source: URL, to target: URL, copy: (URL, URL) throws -> Void) throws {
         if FileSystem.exists(target) { throw FileSystem.posixError(EEXIST) }
         do {
             try copy(source, target)
@@ -336,7 +336,7 @@ public struct FileOperations: Sendable {
     }
 
     /// The copy function a transfer uses: `copy` as it is, or `copyWatched` with the tracker bound.
-    private func copier(for transfer: TransferTracker?) -> (URL, URL) throws -> Void {
+    func copier(for transfer: TransferTracker?) -> (URL, URL) throws -> Void {
         guard let transfer else { return copy }
         let watched = copyWatched
         return { try watched($0, $1, transfer) }
@@ -348,7 +348,7 @@ public struct FileOperations: Sendable {
     }
 
     /// `land`, with the locks a copy brought along lifted for the rename and put back on the result.
-    private func landLifting(_ item: URL, in destination: URL, nameAt: (Int) -> String) throws -> URL {
+    func landLifting(_ item: URL, in destination: URL, nameAt: (Int) -> String) throws -> URL {
         guard let info = FileSystem.linkInfo(item) else { throw FileSystem.posixError(ENOENT) }
         let mode = info.st_mode & 0o7777
         let readOnlyFolder = FileSystem.isDirectory(info) && (mode & 0o200) == 0

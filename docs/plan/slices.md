@@ -247,3 +247,17 @@ the test driver) — but it ends in something a user can exercise.*
 ### R2 · Ship it
 - `make dmg` builds a DMG with the app and an Applications link; About window, version, icon; the README says
   how to install and what Super Explorer does. Lane: `scripts/`, `README.md`. Hap reference: E12.1.
+
+---
+
+## Extras — asked for after the plan
+
+### SV1 · Save As…
+- With exactly one file or folder selected, File ▸ Save As… (⇧⌘S), the right-click line and ⌘K open the system's
+  save panel as a sheet: full browser with sidebar and New Folder, the name and the Finder tags filled in, in the
+  current folder.
+- Save makes a copy under the chosen name, place and tags; the original is untouched. A big copy shows progress and
+  can be cancelled; the copy is selected when it lands in the folder shown; ⌘Z removes it.
+- A taken name is replaced only after the panel's "Replace?"; the old item goes to the Trash, and the same ⌘Z brings
+  it back. Saving an item onto itself, a folder into itself, or over the folder that holds the item is refused.
+- Lane: `Features/SaveAs`, Core `FileOperations+SaveAs.swift`. No Hap story.

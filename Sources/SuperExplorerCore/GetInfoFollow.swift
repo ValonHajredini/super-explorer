@@ -28,7 +28,7 @@ public enum GetInfoFollow {
                 if here == from || PathUtil.isInside(here, of: from) { return .gone }
             }
             return .unchanged
-        case .copy, .duplicate, .newFolder, .newFile, .extract, .compress:
+        case .copy, .duplicate, .newFolder, .newFile, .extract, .compress, .saveAs:
             return .unchanged
         }
     }
