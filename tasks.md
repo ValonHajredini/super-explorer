@@ -1,7 +1,9 @@
 # Super Explorer — tasks
 
 Status as of Sunday 13 December 2026, after the restart. All 37 planned stories are done, on GitLab main and installed
-(build 255), plus 6 extra items (D2, FLK, CR1, DS2, FIX, MS1).
+plus 7 extra items (D2, FLK, CR1, DS2, FIX, MS1, X1).
+X1 (13 December): a second window is visible over a full one, app memory and a terminal button in the sidebar.
+Its full e2e run: 644 tests in two halves, 1 failure caused by X1, fixed and its suite rerun; 1421 unit tests pass.
 
 1417 unit tests pass (run on the merged tree). Full e2e on build 254: 638 of 642 passed; the three failing suites were
 rerun alone twice, the second time all 45 tests passed. The release build was signed and checked, not launched by a test.
@@ -16,7 +18,7 @@ Open:
 - A batch rename is not waited for on Quit. A name over 251 bytes cannot be compressed.
 - Not tried by hand: typing in the terminal on a German keyboard, vim / top in it, logout with a busy terminal.
 
-## Done: on GitLab main (43)
+## Done: on GitLab main (44)
 
 - [x] S0.1 — app window, file list
 - [x] SB1 — sidebar
@@ -61,5 +63,6 @@ Open:
 - [x] K1 — command palette (⌘K)
 - [x] K2 — Settings (⌘,)
 - [x] I2 — share, compress, rename many
+- [x] X1 — new windows over a full-screen one, app memory + terminal button in the sidebar
 
 ## Not done (0)
