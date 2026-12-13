@@ -11,6 +11,7 @@ struct FileViewerSettingsRows: View {
     var body: some View {
         Group {
             Toggle(isOn: isOn) { Text("Use Super Explorer for “Show in Finder”") }
+                .disabled(!store.canSet)
                 .padding(.top, 12)
                 .accessibilityIdentifier("settings.file-viewer")
             if let name = store.otherName {

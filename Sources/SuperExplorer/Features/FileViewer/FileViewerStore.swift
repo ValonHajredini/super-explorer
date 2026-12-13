@@ -61,24 +61,28 @@ final class FileViewerStore {
         backend: AppServices.shared.environment.isE2E
             ? FileFileViewerBackend(url: AppServices.shared.environment.userData.appendingPathComponent("e2e-file-viewer.json"))
             : SystemFileViewerBackend(),
-        ownID: Bundle.main.bundleIdentifier ?? "app.superexplorer.SuperExplorer")
+        ownID: Bundle.main.bundleIdentifier)
 
     @ObservationIgnored private let backend: FileViewerBackend
-    let ownID: String
+    /// This app's own bundle identifier; `nil` when it runs outside a bundle (a bare `swift run` binary), where the checkbox is off and disabled —
+    /// the identifier is never invented, so the Mac's preference can never be pointed at an app that is not this one.
+    let ownID: String?
     /// The preference as it was at the last look.
     private(set) var current: String?
     /// How many times the preference was looked at / written (the test driver).
     @ObservationIgnored private(set) var reads = 0
     @ObservationIgnored private(set) var writes = 0
 
-    init(backend: FileViewerBackend, ownID: String) {
+    init(backend: FileViewerBackend, ownID: String?) {
         self.backend = backend
         self.ownID = ownID
         current = backend.read()
     }
 
-    var setting: FileViewerSetting { FileViewerSetting(ownID: ownID, current: current) }
-    var isOn: Bool { setting.isOn }
+    /// Without an identifier of its own the app can neither hold the setting nor be offered it.
+    var canSet: Bool { ownID != nil }
+    var setting: FileViewerSetting { FileViewerSetting(ownID: ownID ?? "", current: current) }
+    var isOn: Bool { canSet && setting.isOn }
     var kind: String { backend.kind }
 
     /// "ForkLift" for the app that holds it, or its bundle identifier when no app by that identifier is installed.
@@ -94,6 +98,7 @@ final class FileViewerStore {
     /// The checkbox was ticked or unticked. The preference is read afresh first, so a change made since the last look decides — an
     /// untick never removes a value that is not ours.
     func set(on: Bool) {
+        guard canSet else { return }
         refresh()
         let setting = self.setting
         switch on ? setting.writeOnTick : setting.writeOnUntick {

@@ -2631,7 +2631,7 @@ A loaded page that is one flat colour says why under the card (`preview-html.bla
   General, under Show hidden files; `settings.file-viewer`, off by default) makes the app the Mac's file viewer: the user's **global** `NSFileViewer`
   preference (`CFPreferencesSetValue("NSFileViewer", …, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)` + synchronize —
   what `defaults write -g NSFileViewer -string <id>` does; ForkLift and Path Finder use the same key) becomes `Bundle.main.bundleIdentifier`, never a typed
-  string. Another app's Show / Reveal in Finder (`NSWorkspace.activateFileViewerSelecting` / `selectFile(_:inFileViewerRootedAtPath:)`) then comes to
+  string (outside a bundle — a bare `swift run` binary — there is none: the box is disabled and nothing is written). Another app's Show / Reveal in Finder (`NSWorkspace.activateFileViewerSelecting` / `selectFile(_:inFileViewerRootedAtPath:)`) then comes to
   Super Explorer through R1's `application(_:open:)`: a tab on the file's folder, the file selected. Making an app the default for *folders* is locked on
   macOS 27 (`LSSetDefaultRoleHandlerForContentType` / `NSWorkspace.setDefaultApplication` return -50 for `public.folder`), and the Desktop opens folders
   by itself — so the footnote says folders opened on the Desktop or in Finder still open in Finder.

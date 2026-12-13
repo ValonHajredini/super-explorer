@@ -25,7 +25,7 @@ final class FileViewerFeature: Feature {
                 case .other: owner = "other"
                 }
                 return [
-                    "ownID": store.ownID, "value": store.current ?? NSNull(), "owner": owner, "isOn": store.isOn,
+                    "ownID": store.ownID ?? NSNull(), "value": store.current ?? NSNull(), "owner": owner, "isOn": store.isOn,
                     "otherID": setting.otherID ?? NSNull(), "otherName": store.otherName ?? NSNull(), "source": store.kind,
                     "reads": store.reads, "writes": store.writes,
                 ]
