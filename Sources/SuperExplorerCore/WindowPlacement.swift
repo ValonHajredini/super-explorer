@@ -81,6 +81,22 @@ public enum WindowPlacement {
         return (width, height)
     }
 
+    /// The frame of a new window opened from the one at `source`: cascaded from it while there is room to. A window that fills the
+    /// screen (in either direction) leaves none — the new one would lie on top of it and look as if nothing had happened — so it
+    /// gets a new window's own size, centred over `source`.
+    public static func newWindow(
+        beside source: SessionFrame, in screen: SessionFrame, preferred: (width: Double, height: Double),
+        minSize: (width: Double, height: Double) = (640, 400)
+    ) -> SessionFrame {
+        let fillsScreen = source.width + cascadeStep > screen.width || source.height + cascadeStep > screen.height
+        guard fillsScreen else { return cascaded(source, in: screen) }
+        let size = newWindowSize(preferred: preferred, screen: screen, minSize: minSize)
+        let x = source.x + (source.width - size.width) / 2, y = source.y + (source.height - size.height) / 2
+        return SessionFrame(
+            x: max(screen.minX, min(x, screen.maxX - size.width)), y: max(screen.minY, min(y, screen.maxY - size.height)),
+            width: size.width, height: size.height)
+    }
+
     /// `frame` moved `steps` cascade steps down and to the right, wrapping back to the screen's top-left corner when the
     /// window would leave the screen.
     public static func cascaded(_ frame: SessionFrame, steps: Int = 1, in screen: SessionFrame) -> SessionFrame {

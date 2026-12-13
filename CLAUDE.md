@@ -829,6 +829,11 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
 - **Disk card** (`.bottom` section, order 10): the volume of the active pane's folder — name, the system's capacity gauge (accent tint) and
   "120 GB available of 494 GB" from `volumeAvailableCapacityForImportantUsage` (what Finder calls available, purgeable space included). Re-read
   when the pane goes somewhere and every 30 s while the sidebar is on screen (`VolumesStore.refreshCapacity`).
+- **App memory** (`Features/AppMemory`, `.bottom` section, order 20): "Memory: 182 MB" (`ProcessMemory`, the app's `phys_footprint`,
+  Activity Monitor's figure; shells and web content processes are not in it), read every 2 s while the sidebar is on screen, and the
+  terminal button (`terminal.open-here`). Ids `sidebar.app-memory` / `sidebar.terminal`; state `features.app-memory`.
+- **A new window never lies on top of a window that fills the screen**: `WindowPlacement.newWindow(beside:in:preferred:)` cascades
+  while there is room, else gives the new window the default size centred on the old one. The Dock icon's menu has New Window.
 - **Collapse state**: settings ns `sidebar` = `{collapsed: [section id]}` (`SidebarState`, all windows).
 - **Drop targets for D1.** Every `SidebarItem` with a `url` is a folder drop target through `SidebarDropSeam` (`Shell/SidebarState.swift`).
   D1 installs `SidebarDropSeam.shared.delegate` (a factory `(folder, window) → DropDelegate`: `SidebarRowDrop`, which can refuse, choose

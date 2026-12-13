@@ -69,6 +69,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// The Dock icon's own menu, above the system's lines: New Window, as Finder has "New Finder Window".
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        let item = NSMenuItem(title: String(localized: "New Window"), action: #selector(newWindowFromDock), keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        return menu
+    }
+
+    @objc private func newWindowFromDock() {
+        NSApp.activate()
+        CommandDispatcher.shared.run(commandID: "window.new")
+    }
+
     /// Quitting: write the session while every window is still there (windows closing at exit are not the user's doing).
     ///
     /// ⌘Q while files are being copied: every transfer is cancelled like its Cancel button would (the item in progress is removed again,

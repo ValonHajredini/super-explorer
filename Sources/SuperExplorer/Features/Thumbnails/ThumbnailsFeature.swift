@@ -21,6 +21,11 @@ final class ThumbnailsFeature: Feature {
 /// What the app's memory really costs right now (`phys_footprint`, the number Activity Monitor shows), so a test can see that
 /// scrolling through thousands of pictures does not grow it without bound.
 nonisolated enum ProcessMemory {
+    /// The same figure in bytes; `nil` when the kernel does not answer.
+    static var footprintBytes: Int64? {
+        let megabytes = footprintMB
+        return megabytes < 0 ? nil : Int64(megabytes * 1024 * 1024)
+    }
     static var footprintMB: Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
