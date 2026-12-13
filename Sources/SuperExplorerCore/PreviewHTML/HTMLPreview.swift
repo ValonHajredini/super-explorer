@@ -202,6 +202,11 @@ public enum HTMLPreview {
         String(localized: "A still frame of a video composition, without its animation. Source shows the file as it is.")
     }
 
+    /// The note under a 3D harness that was given its sources.
+    public static var sceneNote: String {
+        String(localized: "The finished 3D scene, built from the sources in the index.html next to this page.")
+    }
+
     /// The note under a page that drew one flat colour.
     public static var blankNote: String {
         String(localized: "This page shows nothing by itself: it needs the internet or another program to fill it. Source shows its code.")

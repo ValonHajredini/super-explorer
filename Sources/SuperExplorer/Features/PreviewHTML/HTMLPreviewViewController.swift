@@ -273,7 +273,9 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
         card.isHidden = mode == .source
         webView?.isHidden = mode == .source || pageMessage != nil
         noteLabel.stringValue =
-            drewNothing ? HTMLPreview.blankNote : staged != nil ? HTMLPreview.stagedNote : HTMLPreview.renderedNote
+            drewNothing
+            ? HTMLPreview.blankNote
+            : staged.map { $0.isScene ? HTMLPreview.sceneNote : HTMLPreview.stagedNote } ?? HTMLPreview.renderedNote
         noteLabel.isHidden = mode == .source
         message.stringValue = pageMessage ?? ""
         message.isHidden = pageMessage == nil
@@ -447,13 +449,17 @@ final class HTMLPreviewViewController: NSViewController, PreviewRendering, Previ
     private func lookForBlankPage() {
         blankTask?.cancel()
         blankTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(1500))
-            guard !Task.isCancelled, let webView = self?.webView else { return }
-            let configuration = WKSnapshotConfiguration()
-            configuration.snapshotWidth = 320
-            guard let image = try? await webView.takeSnapshot(configuration: configuration), !Task.isCancelled, let self else { return }
-            drewNothing = Self.isFlat(image)
-            refreshChrome()
+            // a 3D scene is compiled and built first: a page that is still empty is looked at again before the note stays
+            for wait in [1500, 3000, 4500] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard !Task.isCancelled, let webView = self?.webView else { return }
+                let configuration = WKSnapshotConfiguration()
+                configuration.snapshotWidth = 320
+                guard let image = try? await webView.takeSnapshot(configuration: configuration), !Task.isCancelled, let self else { return }
+                drewNothing = Self.isFlat(image)
+                refreshChrome()
+                if !drewNothing { return }
+            }
         }
     }
 

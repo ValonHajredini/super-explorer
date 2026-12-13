@@ -15,9 +15,12 @@ public enum HTMLStage {
         /// The canvas in CSS pixels, when the page names one.
         public var width: Int?
         public var height: Int?
-        public init(width: Int? = nil, height: Int? = nil) {
+        /// The page is a 3D harness that was sent the sources its stage page holds.
+        public var isScene = false
+        public init(width: Int? = nil, height: Int? = nil, isScene: Bool = false) {
             self.width = width
             self.height = height
+            self.isScene = isScene
         }
     }
 
@@ -34,6 +37,7 @@ public enum HTMLStage {
     public static func stage(_ data: Data, slot: (String) -> Data?) -> Result? {
         guard String(data: data, encoding: .utf8) != nil else { return nil }
         let bytes = [UInt8](data)
+        if let scene = scene(bytes, slot: slot) { return scene }
         let masked = mask(bytes)
         // a captions layer shows one line at a time by script: in a still every line would lie on the others
         let slots = slotTags(bytes, masked).filter { $0.start == 0 && !($0.source as NSString).lastPathComponent.lowercased().contains("caption") }
@@ -119,6 +123,58 @@ public enum HTMLStage {
         if(s.opacity==='0')e.style.opacity='1';if(s.visibility==='hidden')e.style.visibility='visible'}})()</script>
 
         """
+
+    /// The `preview.html` of a 3js-timelapse project is an empty room: it builds the scene from the source files its stage page
+    /// (`index.html`, next to it) sends by message. The same message is sent here, with the finished text of every file. The harness
+    /// draws one frame per message, and one frame is not a picture yet (lights and materials settle over the next ones): three
+    /// seconds of frames are sent, each when the one before is answered.
+    private static func scene(_ bytes: [UInt8], slot: (String) -> Data?) -> Result? {
+        guard contains(bytes, "tl.step(d)"), contains(bytes, "__previewready"), let stage = slot("index.html"),
+            let files = sources(of: stage)
+        else { return nil }
+        let message = """
+
+            <script>(function(){var n=0,files=\(files);\
+            function send(){window.postMessage({tl:true,i:n,t:n/30,files:files},"*")}\
+            addEventListener("message",function(e){if(e.data&&e.data.tlAck!==undefined&&++n<\(sceneFrames))requestAnimationFrame(send)});send()})()</script>
+
+            """
+        return Result(html: Data(bytes + Array(message.utf8)), info: Info(isScene: true))
+    }
+
+    static let sceneFrames = 90
+
+    private struct Source: Codable { var name: String; var text: String }
+
+    /// `const FILES = [{"name": …, "text": …}, …]` of a stage page, as JSON that is safe inside a `<script>`.
+    private static func sources(of stage: Data) -> String? {
+        guard let marker = stage.range(of: Data("const FILES = [".utf8)) else { return nil }
+        let bytes = [UInt8](stage)
+        let start = marker.upperBound - 1
+        var depth = 0
+        var inString = false
+        var i = start
+        while i < bytes.count {
+            let b = bytes[i]
+            if inString {
+                if b == UInt8(ascii: "\\") { i += 1 } else if b == UInt8(ascii: "\"") { inString = false }
+            } else if b == UInt8(ascii: "\"") {
+                inString = true
+            } else if b == UInt8(ascii: "[") || b == UInt8(ascii: "{") {
+                depth += 1
+            } else if b == UInt8(ascii: "]") || b == UInt8(ascii: "}") {
+                depth -= 1
+                if depth == 0 { break }
+            }
+            i += 1
+        }
+        guard depth == 0, i < bytes.count,
+            let files = try? JSONDecoder().decode([Source].self, from: Data(bytes[start...i])), !files.isEmpty,
+            let encoded = try? JSONEncoder().encode(files), let json = String(data: encoded, encoding: .utf8)
+        else { return nil }
+        // the encoder writes "/" as "\/", so no "</script>" can end the script early
+        return json
+    }
 
     /// Is this a relative path to a page below the document's folder, as a slot may name one?
     public static func isSlotPath(_ path: String) -> Bool {

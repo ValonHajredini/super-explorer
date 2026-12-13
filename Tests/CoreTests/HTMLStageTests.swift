@@ -39,6 +39,21 @@ struct HTMLStageTests {
         #expect(try #require(stage(scene)).html.contains("t.every(off)"))
     }
 
+    @Test("a 3D harness is sent the sources its stage page holds; without them it is left alone")
+    func harness() throws {
+        let harness = "<script>window.__previewReady = true; addEventListener('message', e => TL.step(d))</script><div id=root></div>"
+        let stagePage = #"<script>const FILES = [{"name": "App.jsx", "lang": "jsx", "text": "a[0] = \"]\" </script>"}];  /* [x] */</script>"#
+        let result = try #require(stage(harness, slots: ["index.html": stagePage]))
+        #expect(result.info.isScene)
+        #expect(result.html.hasPrefix(harness))
+        #expect(result.html.contains("window.postMessage({tl:true"))
+        #expect(result.html.contains("++n<90"))
+        #expect(result.html.contains(#""name":"App.jsx""#))
+        #expect(!result.html.dropFirst(harness.count).dropLast(12).contains("</script>"))
+        #expect(stage(harness) == nil)
+        #expect(stage(harness, slots: ["index.html": "<p>no sources</p>"]) == nil)
+    }
+
     @Test("a template inside an otherwise empty document is unwrapped too")
     func wrappedInBody() throws {
         let result = try #require(
