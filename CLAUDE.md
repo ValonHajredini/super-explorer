@@ -297,7 +297,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). P1 added `preview.toggle` ⇧⌘P (View ▸ Show / Hide Preview, titled with `menuTitle`), `preview.zoom-in` ⌘+, `preview.zoom-out` ⌘−, `preview.zoom-fit` ⌘9 and `preview.zoom-actual` ⌘0 (they act on the preview pane's image). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy). P2 added `preview.text.toggle-markdown` (View ▸ Show Markdown Source / Show Rendered Markdown) and `preview.text.find` (find in the previewed text; no menu line and no key).
+(File ▸ Eject). P1 added `preview.toggle` ⇧⌘P (View ▸ Show / Hide Preview, titled with `menuTitle`), `preview.zoom-in` ⌘+, `preview.zoom-out` ⌘−, `preview.zoom-fit` ⌘9 and `preview.zoom-actual` ⌘0 (they act on the preview pane's image). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy). P2 added `preview.text.toggle-markdown` (View ▸ Show Markdown Source / Show Rendered Markdown) and `preview.text.find` (find in the previewed text; no menu line and no key). I2 added `file.share` (File ▸ Share…) and `file.compress` (File ▸ Compress “name” / Compress 3 Items).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -742,9 +742,23 @@ Both listen to `FileJournal.didRecord` (`FileJournal.observe { entry in … }`, 
 - **Driver seams**: `features.undo` (`canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `recorded` / `captured` = operations registered / with their identities and stamps taken — the capture runs off the main thread right after the operation, so a test that changes an item behind the app's back waits for `captured`, never sleeps —, `told` = every sentence said, `log`), `features.followMoves.followers`. The commands
   `edit.undo` / `edit.redo` run the same code as ⌘Z / ⇧⌘Z. Under e2e the Trash is `SE_TRASH_DIR`; Finder is never asked.
 - **Extract is covered (P4)**: `JournalOp.extract`, a *creating* op like a duplicate — `[JournalItem(from: archive, to: extracted folder)]`, undo sends the folder to the Trash
-  while its stamp holds ("Undo Extract of “site.zip”"). Not covered yet: compress (no journal op exists — the story that adds it (I2, …) adds `case compress` to `JournalOp`; the
-  compiler then points at the switches in `UndoWording`, `UndoRecord` and `UndoEngine`; record `[JournalItem(from: source, to: archive)]` the same way), batch rename (none in the app; record ONE `.rename` entry with every item, so one ⌘Z undoes it all), and the
-  real-Trash put-back through Finder, which only a human can check (Automation prompt).
+  while its stamp holds ("Undo Extract of “site.zip”"). **Compress is covered (I2)**: `JournalOp.compress`, a creating op (`[JournalItem(from: nil, to: zip)]`). **Batch rename** is ONE `.rename`
+  entry with every item: an entry with more than one item is replayed together (`UndoEngine.applyRenames` → `RenameRunner`), so a shifted
+  series or a swap comes back in one ⌘Z. Not covered: the real-Trash put-back through Finder, which only a human can check (Automation prompt).
+
+### Share, Compress, Rename many (I2)
+
+- **Share** (`Features/Share`): File ▸ Share… and the preview header's icon open `NSSharingServicePicker`; the right-click line is the
+  system's own item (`ServicesSupport`). **Under e2e no picker is shown** and nothing may ever be sent by a test: assert on
+  `features.share.offers` (source, paths — the first 100, so a huge selection does not slow every state poll — anchor) / `contextOffer`, and never perform the context menu's Share… item. `share.probe`
+  (e2e only) opens the real picker for a moment, records the proposed services and closes it.
+- **Compress** (`Features/Compress`, Core `FileOperations.compress`): `ditto -c -k --sequesterRsrc` into a hidden staging holder, then
+  lands as `name.zip` / `Archive.zip` / `Archive 2.zip` (never over anything). A transfer (`TransferKind.compress`) with Cancel; it has
+  no byte progress.
+- **Rename many** (`Features/BatchRename`, rules in Core `BatchRename`): `file.rename` with several items opens a sheet. Every rename goes
+  through `FileOperations.renameMany`: exclusive renames, all or nothing, a temporary "name (renaming xxxxxxxx).ext" only for rings.
+  Sheet seams: `features.batchrename.sheet` (title, note, rows with problem kinds), identifiers `rename.*`. Its pop-ups are AppKit
+  `NSPopUpButton`s: click one, then `app.sheetPress(label:role: "AXMenuItem")`.
 
 ### Settings, tokens, metrics
 

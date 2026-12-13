@@ -12,11 +12,13 @@ public enum UndoWording {
         switch op {
         case .move, .trash: ofItems(String(localized: "Move"), op: op, items)
         case .copy: ofItems(String(localized: "Copy"), op: op, items)
-        case .rename: String(localized: "Rename")
+        // a batch rename is one step: "Undo Rename of 4 Items"
+        case .rename: items.count > 1 ? ofItems(String(localized: "Rename"), op: op, items) : String(localized: "Rename")
         case .duplicate: ofItems(String(localized: "Duplicate"), op: op, items)
         case .newFolder: String(localized: "New Folder")
         case .newFile: String(localized: "New File")
         case .extract: ofItems(String(localized: "Extract"), op: op, items)
+        case .compress: ofItems(String(localized: "Compress"), op: op, items)
         }
     }
 
@@ -39,6 +41,7 @@ public enum UndoWording {
         case .newFolder: String(localized: "new folder")
         case .newFile: String(localized: "new file")
         case .extract: String(localized: "extract")
+        case .compress: String(localized: "compress")
         case .trash: String(localized: "move to the Trash")
         }
     }

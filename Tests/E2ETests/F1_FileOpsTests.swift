@@ -660,7 +660,7 @@ struct F1_FileOpsTests {
             #expect(ours(menu) == ["Move to Trash", "-", "Rename", "Duplicate", "-", "Copy “notes.md”", "Cut “notes.md”"], "\(menu)")
             try await Self.select(app, fx, ["notes.md", "data.csv"])
             menu = try await Self.fileops(app)["contextMenu"].strings
-            #expect(ours(menu) == ["Move to Trash", "-", "Duplicate", "-", "Copy 2 Items", "Cut 2 Items"], "\(menu)")
+            #expect(ours(menu) == ["Move to Trash", "-", "Rename…", "Duplicate", "-", "Copy 2 Items", "Cut 2 Items"], "\(menu)")  // several: I2's "Rename N Items"
             // the background: new things and Paste
             try await app.click(x: 400, y: 560)  // below the rows
             try await app.waitUntil("nothing selected") { $0.pane.selection.isEmpty }

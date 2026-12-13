@@ -27,7 +27,10 @@ final class FileOpsFeature: Feature {
         app.commands.add(
             Command(
                 id: "file.rename", order: 50, title: FileMenuTitles.rename, extraKeys: [KeyChord("return")!, KeyChord("enter")!],
-                menu: .file(20, order: 1), symbol: "pencil", when: hasSelection, run: { FileOpsRunner.beginRename($0) }))
+                menu: .file(20, order: 1), symbol: "pencil", when: hasSelection,
+                // several items: the line opens a sheet (I2's "Rename N Items"), so it says so with an ellipsis, as Finder does
+                menuTitle: { $0.selection.count > 1 ? FileMenuTitles.renameMany : FileMenuTitles.rename },
+                run: { FileOpsRunner.beginRename($0) }))
         app.commands.add(
             Command(
                 id: "file.duplicate", order: 60, title: FileMenuTitles.duplicate, keys: KeyChord("cmd+d"),
@@ -49,7 +52,7 @@ final class FileOpsFeature: Feature {
         add("fileops.ctx.new-markdown", order: 3, group: 10, { _ in FileMenuTitles.newMarkdownFile }, when: { $0.selection.isEmpty }, run: { FileOpsRunner.newFile(.markdown, $0) }, symbol: "doc.badge.plus")
         // Finder's second block is Get Info 1 · Rename 2 · Compress 3 · Duplicate 4 · Make Alias 5 · Quick Look 6, and Move to Trash sits in the top block
         // right under Open (`ContextMenuGroup.trash`) — C1
-        add("fileops.ctx.rename", order: 2, group: 20, { _ in FileMenuTitles.rename }, when: { $0.selection.count == 1 }, run: { FileOpsRunner.beginRename($0) }, symbol: "pencil")
+        add("fileops.ctx.rename", order: 2, group: 20, { $0.selection.count > 1 ? FileMenuTitles.renameMany : FileMenuTitles.rename }, when: { !$0.selection.isEmpty }, run: { FileOpsRunner.beginRename($0) }, symbol: "pencil")
         add("fileops.ctx.duplicate", order: 4, group: 20, { _ in FileMenuTitles.duplicate }, when: { !$0.selection.isEmpty }, run: { FileOpsRunner.duplicate($0) }, symbol: "plus.square.on.square")
         add("fileops.ctx.trash", order: 1, group: ContextMenuGroup.trash, { _ in FileMenuTitles.moveToTrash }, when: { !$0.selection.isEmpty }, run: { FileOpsRunner.trash($0) }, symbol: "trash")
 

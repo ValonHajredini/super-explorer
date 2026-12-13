@@ -98,6 +98,8 @@ public enum UndoEngine {
             outcome.failures.append(UndoFailure(.other(nil, words)))
             return outcome
         }
+        // a batch rename goes back (and forth) as a batch: a shifted series or swapped names cannot be reversed one by one
+        if record.op == .rename, record.items.count > 1 { return applyRenames(record, direction, env: env) }
 
         var done: [UndoItem] = []
         var failed = 0
@@ -128,7 +130,7 @@ public enum UndoEngine {
                         try toTrash(&item, at: original, env: env)
                         happened(.trash, JournalItem(from: original, to: item.trashedURL))
                     }
-                case .copy, .duplicate, .newFolder, .newFile, .extract:
+                case .copy, .duplicate, .newFolder, .newFile, .extract, .compress:
                     guard let created = item.to else { throw UndoFailure(.notRecorded) }
                     if direction == .undo {
                         try toTrash(&item, at: created, env: env)
@@ -161,6 +163,78 @@ public enum UndoEngine {
         outcome.isStale = done.isEmpty && failed > 0 && stale == failed
         outcome.done = done.map(\.journalItem)
         outcome.events = events
+        return outcome
+    }
+
+    // MARK: a batch rename
+
+    /// Undo / redo of a batch rename (I2). Items that are gone or replaced are left out; the rest are renamed together
+    /// (`RenameRunner`: all or nothing). A name somebody else took since drops that item and the others go again — as much as can
+    /// be done is done, and nothing is overwritten.
+    private static func applyRenames(_ record: UndoRecord, _ direction: UndoDirection, env: UndoEnvironment) -> UndoOutcome {
+        var outcome = UndoOutcome(record: record)
+        var failed = 0
+        var stale = 0
+        func refuse(_ failure: UndoFailure) {
+            failed += 1
+            if failure.isStale { stale += 1 }
+            outcome.failures.append(failure)
+        }
+
+        var candidates: [(item: UndoItem, pair: RenamePair)] = []
+        for item in record.items {
+            let (source, destination) = direction == .undo ? (item.to, item.from) : (item.from, item.to)
+            do {
+                guard let source, let destination else { throw UndoFailure(.notRecorded) }
+                try expectItem(source, item.node)
+                candidates.append((item, RenamePair(from: source, to: destination)))
+            } catch {
+                refuse((error as? UndoFailure) ?? .system(error, url: source))
+            }
+        }
+
+        var done: [(item: UndoItem, pair: RenamePair)] = []
+        while !candidates.isEmpty {
+            do {
+                try RenameRunner.run(candidates.map(\.pair), move: env.moveWithoutReplacing)
+                done = candidates
+                break
+            } catch let blocked as RenameRunner.Failure {
+                let pair = candidates[blocked.index].pair
+                if !blocked.stranded.isEmpty {
+                    // they did move: whoever remembers their paths follows, even though nothing counts as undone
+                    outcome.events = [(.rename, blocked.stranded)]
+                    for left in blocked.stranded {
+                        let words = "It could not be put back and is now called “\(left.to?.lastPathComponent ?? "")”."
+                        refuse(UndoFailure(.other(left.from, words)))
+                    }
+                    break
+                }
+                switch blocked.failure.reason {
+                case .nameTaken: refuse(UndoFailure(.nameTaken(pair.to)))
+                default: refuse(UndoFailure(.other(pair.from, blocked.failure.reason.sentence)))
+                }
+                candidates.remove(at: blocked.index)
+            } catch {
+                refuse(.system(error, url: candidates[0].pair.from))
+                break
+            }
+        }
+
+        if !done.isEmpty {
+            var items: [UndoItem] = []
+            for entry in done {
+                var item = entry.item
+                item.node = FileNode.of(entry.pair.to) ?? item.node
+                items.append(item)
+            }
+            outcome.record.items = items
+            outcome.record.undone = direction == .undo
+            outcome.done = items.map(\.journalItem)
+            // ONE event with every item: followers apply the moves together, so a shifted series is not followed twice
+            outcome.events = [(.rename, done.map { JournalItem(from: $0.pair.from, to: $0.pair.to) })]
+        }
+        outcome.isStale = done.isEmpty && failed > 0 && stale == failed
         return outcome
     }
 

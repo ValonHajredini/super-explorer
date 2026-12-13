@@ -66,6 +66,8 @@ public struct FileOperations: Sendable {
     public var copy: @Sendable (URL, URL) throws -> Void = { try CopyEngine.copy(from: $0, to: $1) }
     /// `copy` while a transfer is watching (it counts the bytes and stops when cancelled). Replaceable like `copy`.
     public var copyWatched: @Sendable (URL, URL, TransferTracker) throws -> Void = { try CopyEngine.copy(from: $0, to: $1, tracker: $2) }
+    /// What makes the archive of `compress` (replaceable so a test can stand in a tool that fails or never ends).
+    public var compressTool = URL(fileURLWithPath: "/usr/bin/ditto")
     public var trasher: Trasher
     /// Folders that must never go to the Trash, and neither may anything holding one of them (the home folder).
     public var protectedFolders: [URL]

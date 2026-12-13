@@ -17,6 +17,7 @@ enum ServicesSupport {
     static func shareLine(for urls: [URL]) -> ContextMenuLine {
         let picker = NSSharingServicePicker(items: urls)
         retainedPicker = picker  // the item's submenu is filled from it while the menu is open
+        SharePresenter.shared.noteContextOffer(urls)
         let item = picker.standardShareMenuItem
         if item.image == nil { item.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil) }
         return ContextMenuLine(id: "contextmenu.share", title: item.title, native: item)

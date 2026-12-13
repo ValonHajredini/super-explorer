@@ -5,6 +5,8 @@ public enum TransferKind: String, Sendable, Equatable {
     case copy, move, duplicate
     /// Unpacking an archive (P4): the bar counts the bytes written, its total is the unpacked size the archive's table of contents gives.
     case extract
+    /// Making a ZIP (I2). `ditto` says nothing about how far it is: the bar is indeterminate.
+    case compress
 }
 
 /// The words and numbers of a transfer row, pure so they are unit-tested (Hap's `features/transfers/logic.ts`): the title, the bar's
@@ -24,6 +26,7 @@ public enum TransferText {
         case .move: return String(localized: "Moving \(count) to “\(destinationName)”")
         case .duplicate: return String(localized: "Duplicating \(count)")
         case .extract: return String(localized: "Extracting \(count) to “\(destinationName)”")
+        case .compress: return String(localized: "Compressing \(count)")
         }
     }
 
@@ -62,12 +65,13 @@ public enum TransferText {
     /// ("1.2 GB copied").
     public static func progressLine(_ s: TransferTracker.Snapshot, kind: TransferKind, timeLeft: String?) -> String {
         if s.isWaiting { return waiting }
+        if kind == .compress { return String(localized: "Compressing…") }
         guard let total = s.bytesTotal, s.bytesDone <= total else {
             if s.bytesDone == 0 { return String(localized: "Preparing…") }
             switch kind {
             case .move: return String(localized: "\(size(s.bytesDone)) moved")
             case .extract: return String(localized: "\(size(s.bytesDone)) extracted")
-            case .copy, .duplicate: return String(localized: "\(size(s.bytesDone)) copied")
+            case .copy, .duplicate, .compress: return String(localized: "\(size(s.bytesDone)) copied")
             }
         }
         let base = String(localized: "\(size(s.bytesDone)) of \(size(total))")
