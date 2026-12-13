@@ -35,9 +35,3 @@ extension ColumnViewController: QuickLookSource {
         self.place(of: url.fileNormalized).map { AppServices.shared.icons.icon(for: $0.entry) }
     }
 }
-
-extension ColumnViewController {
-    func browser(_ browser: NSBrowser, shouldTypeSelectFor event: NSEvent, withCurrentSearch searchString: String?) -> Bool {
-        QuickLookTypeSelect.shouldTypeSelect(for: event, searchString: searchString, in: browser)
-    }
-}

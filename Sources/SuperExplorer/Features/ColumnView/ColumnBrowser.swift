@@ -8,6 +8,26 @@ final class ColumnBrowser: NSBrowser {
     var menuProvider: ((_ row: Int, _ column: Int) -> NSMenu?)?
 
 
+    /// Type to select (X14, `GridTypeSelect`): the rows (count and names) of a column, and what to do with the row a typed word
+    /// picks in it. The browser's own type-select is replaced: it cannot select the row a word began on, and has no nearest name.
+    var typeSelectRows: ((_ column: Int) -> (count: Int, name: (Int) -> String)?)?
+    var onTypeSelect: ((_ column: Int, _ row: Int) -> Void)?
+    fileprivate let typeSelect = GridTypeSelect()
+
+    /// The column the keyboard is in: the one that holds the selection (Finder's focus), else the last one.
+    private var typingColumn: Int { selectedColumn >= 0 ? selectedColumn : lastColumn }
+
+    override func keyDown(with event: NSEvent) {
+        let column = typingColumn
+        if column >= 0, onTypeSelect != nil, let rows = typeSelectRows?(column),
+            case .typed(let row) = typeSelect.handle(event, count: rows.count, name: rows.name)
+        {
+            if let row { onTypeSelect?(column, row) }
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// Where the last left press landed, in window coordinates (MS1): a drag from a row's blank rest must not carry the file,
@@ -67,4 +87,9 @@ enum ColumnRowText {
         text.append(NSAttributedString(string: name, attributes: [.font: font]))
         return text
     }
+}
+
+/// While a name is being typed a Space is part of it, not Quick Look's (`QuickLookTypeSelect`).
+extension ColumnBrowser: TypeSelectsWithSpaces {
+    var typeSelectInProgress: Bool { onTypeSelect != nil && typeSelect.isTyping }
 }

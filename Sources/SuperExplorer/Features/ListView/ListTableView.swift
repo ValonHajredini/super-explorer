@@ -42,7 +42,19 @@ final class ListTableView: NSTableView {
     /// not for one the test driver hands to the window directly.
     private(set) var handlingModifiers: NSEvent.ModifierFlags = []
 
+    /// Type to select (X14, `GridTypeSelect`): the rows' entries, and what to do with the row a typed word picks. The table's own
+    /// type-select is off (`allowsTypeSelect`): it cannot select the row a word began on, and has no nearest name.
+    var typeSelectEntries: (() -> [FileEntry])?
+    var onTypeSelect: ((Int) -> Void)?
+    fileprivate let typeSelect = GridTypeSelect()
+
     override func keyDown(with event: NSEvent) {
+        if let entries = typeSelectEntries?(), onTypeSelect != nil,
+            case .typed(let row) = typeSelect.handle(event, count: entries.count, name: { entries[$0].name })
+        {
+            if let row { onTypeSelect?(row) }
+            return
+        }
         handlingModifiers = event.modifierFlags
         defer { handlingModifiers = [] }
         // the table itself ignores these two keys; take them by key code so a plain key and fn+↑ / fn+↓ both page
@@ -284,3 +296,7 @@ final class ListHeaderView: NSTableHeaderView {
     }
 }
 
+/// While a name is being typed a Space is part of it, not Quick Look's (`QuickLookTypeSelect`).
+extension ListTableView: TypeSelectsWithSpaces {
+    var typeSelectInProgress: Bool { typeSelectEntries != nil && typeSelect.isTyping }
+}

@@ -54,7 +54,7 @@ extension NameFolding {
 
     /// The Latin letters U+00C0–U+024F folded one by one, when the result is plain ASCII ("é" → "e", "Ü" → "u", "ß" → "ss",
     /// "Ø" → "o"); `nil` = that letter needs the full `fold`. Built from `fold` itself, so the fast path cannot disagree with it.
-    private static let latinFold: [[UInt8]?] = (0xC0...0x24F).map { value -> [UInt8]? in
+    static let latinFold: [[UInt8]?] = (0xC0...0x24F).map { value -> [UInt8]? in
         guard let scalar = Unicode.Scalar(UInt32(value)) else { return nil }
         let bytes = Array(fold(String(Character(scalar))).utf8)
         return !bytes.isEmpty && bytes.allSatisfy { $0 < 0x80 } ? bytes : nil
@@ -92,16 +92,26 @@ extension NameFolding {
     /// wins over one that only matches without them: with resume.pdf and résumé.pdf side by side "resume" picks the first and
     /// "résumé" the second. (Finder's type-to-select: from the top of the list each time.)
     public static func firstMatch(count: Int, typed: String, name: (Int) -> String) -> Int? {
+        scanForPrefix(count: count, typed: typed, from: 0, name: name).hit
+    }
+
+    /// `firstMatch`, starting the scan at row `start` (a word that grows by a letter can only match from where the shorter word
+    /// first did), and also saying where the FIRST name that starts with the text (as typed or not) is — the `start` of the next,
+    /// longer word.
+    static func scanForPrefix(count: Int, typed: String, from start: Int, name: (Int) -> String) -> (hit: Int?, firstStart: Int?) {
         let needle = Needle(typed)
-        if needle.isEmpty { return nil }
+        if needle.isEmpty { return (nil, nil) }
         var loose: Int?
-        for i in 0..<count {
+        var i = max(0, start)
+        while i < count {
             let candidate = name(i)
-            guard hasFoldedPrefix(candidate, needle: needle) else { continue }
-            if candidate.precomposedStringWithCanonicalMapping.lowercased().hasPrefix(needle.exact) { return i }
-            if loose == nil { loose = i }
+            if hasFoldedPrefix(candidate, needle: needle) {
+                if candidate.precomposedStringWithCanonicalMapping.lowercased().hasPrefix(needle.exact) { return (i, loose ?? i) }
+                if loose == nil { loose = i }
+            }
+            i += 1
         }
-        return loose
+        return (loose, loose)
     }
 
     /// `firstMatch` over a list's entries, by name — here, in the optimised Core module: a 100,000-row list is scanned on every key.

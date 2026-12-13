@@ -20,7 +20,15 @@ enum QuickLookTypeSelect {
     /// Space must reach the view that has the keyboard, which decides whether it is typed or Quick Look's.
     static func viewDecidesSpace(in window: NSWindow?) -> Bool {
         guard let responder = window?.firstResponder else { return false }
-        if let typing = responder as? any TypeSelectsWithSpaces { return typing.typeSelectInProgress }
+        // a view with a type-to-select of its own (X14: all four views have one) — or a view inside it (the column browser's
+        // tables have the keyboard, the browser owns the typing)
+        if responder is NSText { return false }  // a name being edited: a field editor has its own Space
+        var view = responder as? NSView
+        if view == nil, let typing = responder as? any TypeSelectsWithSpaces { return typing.typeSelectInProgress }
+        while let candidate = view {
+            if let typing = candidate as? any TypeSelectsWithSpaces { return typing.typeSelectInProgress }
+            view = candidate.superview
+        }
         // a table view type-selects by itself (a view-based one reads its cells' text): it decides when its delegate asks us.
         // An empty table has no name to type — Space is plainly Quick Look's there (the folder itself)
         guard let table = responder as? NSTableView, !(table is NSOutlineView), table.allowsTypeSelect, table.numberOfRows > 0,

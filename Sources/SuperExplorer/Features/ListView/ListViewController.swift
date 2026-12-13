@@ -82,7 +82,9 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         table.style = .inset
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
-        table.allowsTypeSelect = true
+        table.allowsTypeSelect = false  // X14: type-to-select is `GridTypeSelect`'s, below
+        table.typeSelectEntries = { [weak self] in self?.entries ?? [] }
+        table.onTypeSelect = { [weak self] row in self?.typeSelect(row) }
         table.usesAlternatingRowBackgroundColors = false
         table.gridStyleMask = []
         table.focusRingType = .none
@@ -349,14 +351,20 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
 
     // MARK: type to select
 
-    /// Finder jumps to the first name that starts with what is typed — ignoring case and accents ("resume" finds "Résumé.pdf"),
-    /// from the top of the list each time, not onwards from the selection.
-    func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
-        row >= 0 && row < entries.count ? entries[row].name : nil
-    }
-
-    func tableView(_ tableView: NSTableView, nextTypeSelectMatchFromRow startRow: Int, toRow endRow: Int, for searchString: String) -> Int {
-        NameFolding.firstMatch(in: entries, typed: searchString) ?? -1
+    /// Typing a name (X14, `GridTypeSelect`): Finder jumps to the first name that starts with what is typed — ignoring case and
+    /// accents ("resume" finds "Résumé.pdf"), from the top of the list each time — and, when none does, to the NEAREST name
+    /// (`NameFolding.nearestMatch`). The row is the only one selected, goes to the model like a click and is the ⇧ anchor.
+    private func typeSelect(_ row: Int) {
+        guard row >= 0, row < entries.count else { return }
+        applyingModel = true  // the table's own notification is not a second push
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        applyingModel = false
+        table.scrollRowToVisible(row)
+        anchorRow = row
+        lastPushedRows = [row]
+        lastPushedURLs = [entries[row].url]
+        context.model.setSelection(context.paneID, [entries[row].url], anchor: entries[row].url, normalized: true)
+        context.model.activatePane(context.paneID)
     }
 
     // MARK: data source / delegate

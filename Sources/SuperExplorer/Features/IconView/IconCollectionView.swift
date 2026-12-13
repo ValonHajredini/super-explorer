@@ -21,6 +21,11 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
     var dragDrop: GridDragDrop?
     /// Does a rubber band (this view's coordinates) touch the icon or the name of the item at this place (MS1)?
     var touchesFile: ((IndexPath, NSRect) -> Bool)?
+    /// Type to select (X14): the entries whose names are searched (in the order of the tiles), and what to do with the item a typed
+    /// word picks — select it through the model and bring it into view. Both are the controller's; with neither, keys pass on.
+    var typeSelectEntries: (() -> [FileEntry])?
+    var onTypeSelect: ((Int) -> Void)?
+    private let typeSelect = GridTypeSelect()
 
     /// The item whose icon or name is at `point` — nil in a tile's margins and around a short name: those are background, as
     /// in Finder, so a press there selects nothing and drags nothing. (A collection view asks the item view's `hitTest` the
@@ -50,6 +55,18 @@ class IconCollectionView: NSCollectionView {  // not final: the gallery's strip 
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Typing a name selects the first item that starts with it, else the nearest one (X14). Everything else — arrows, ⇧-arrows,
+    /// Return, ⌘ shortcuts — is the collection view's / the key router's, as before.
+    override func keyDown(with event: NSEvent) {
+        guard let entries = typeSelectEntries?(), onTypeSelect != nil,
+            case .typed(let index) = typeSelect.handle(event, count: entries.count, name: { entries[$0].name })
+        else {
+            super.keyDown(with: event)
+            return
+        }
+        if let index { onTypeSelect?(index) }
+    }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         super.draggingExited(sender)
@@ -144,4 +161,9 @@ extension IconCollectionView: EntryNameHitTesting {
         guard let hit = indexPathForItem(at: convert(point, from: nil)), let item = item(at: hit) as? IconItem, let entry = item.entry else { return nil }
         return item.tile.isOnName(windowPoint: point) ? entry.url : nil
     }
+}
+
+/// While a name is being typed a Space is part of it, not Quick Look's (`QuickLookTypeSelect`). The gallery's strip inherits this.
+extension IconCollectionView: TypeSelectsWithSpaces {
+    var typeSelectInProgress: Bool { typeSelectEntries != nil && typeSelect.isTyping }
 }

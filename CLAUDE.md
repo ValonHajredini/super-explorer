@@ -454,7 +454,8 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   `FolderMemoryController` (an overlay) applies the remembered sort when a pane arrives in a folder and records user changes; writes are
   immediate except column widths (debounced) and everything is flushed at quit.
 - **Selection and keys** (as Finder): click, ⌘-click, ⇧-click, ⌘A, arrows, ⇧-arrows; **⌥↑ / ⌥↓** select the first / last row; **Home / End / Page Up /
-  Page Down only scroll** (the selection stays); typing selects the first name that starts with the text, **ignoring case and accents**
+  Page Down only scroll** (the selection stays); typing selects the first name that starts with the text — and **the nearest name when none does**
+  (X14, "Type to select in every view" below) — **ignoring case and accents**
   (S1's `NameFolding` — the one folding of the app, so type-to-select and search agree; the prefix part is `NameFolding+TypeSelect`:
   "resume" finds "Résumé", NFC or NFD), scanning from the top each time, and a name that matches *as typed* beats one that only matches
   without its accents. The model's `pane.anchor` is the ⇧ anchor (`RowSelection.anchor`); the list reads ⇧ from `ListTableView.handlingModifiers`
@@ -499,7 +500,7 @@ column is a press on the table — `fitFiller()` sets it by hand, `columnAutores
   **Selection ↔ rows go through `PaneEntries.index`** (`EntryIndex`, Core: URL → row, built off the main thread with a big listing, lazily for a small one): one
   lookup per selected item — a pass over the rows hashed 100,000 URLs (~50 ms) on every arrow key. ⌘A is recognised as `RowSelection.isWholeList` (identity
   compares in Core), and a whole-list selection follows a re-sort in the new order (`EntryPipeline.Output.reorderedSelection`). Type-to-select scans in Core
-  (`NameFolding.firstMatch(in:typed:)`) and folds Latin letters with accents letter by letter without Foundation (`latinPrefixMatch`, checked against `fold` for
+  (`NameFolding.nearestMatch` → `firstMatch`) and folds Latin letters with accents letter by letter without Foundation (`latinPrefixMatch`, checked against `fold` for
   every letter U+00C0–U+024F). **Main-thread stalls** (the longest stretch without a frame, `MainThreadStalls`, measured with nobody polling the app) on
   100,300 entries: see the L1 report / `L1 STALL` lines of `L1_BigFolderTests`.
   The Core target is built `-O` even in debug (`Package.swift`) so a debug app measures like release. A new place that lists many entries must use
@@ -625,7 +626,9 @@ share, "Open with …", the ‹ › buttons and the grid when several items are 
   in the icon grid. **`ListViewController` already answers** (an extension in the Quick Look lane — a table view type-selects by itself, and
   L1's own matching changes nothing here); a list that wants its own `shouldTypeSelectFor` moves that one call into it. (2) A view with a
   type-to-select **of its own** makes its first responder conform to `TypeSelectsWithSpaces` (`typeSelectInProgress`). A view with neither
-  needs nothing. Proven by `Q1_QuickLookTests.spaceWhileTypingAName` ("my" Space "n" finds my notes.txt, no panel; after the pause Space previews it).
+  needs nothing. **Since X14 every view is of the second kind** (list table, column browser, icon grid, gallery strip all conform to
+  `TypeSelectsWithSpaces`; `viewDecidesSpace` also looks up the superview chain, because the column browser's inner tables hold the keyboard);
+  the table / browser `shouldTypeSelectFor` hooks are gone. Proven by `Q1_QuickLookTests.spaceWhileTypingAName` ("my" Space "n" finds my notes.txt, no panel; after the pause Space previews it).
 - **The panel's control lives once, on the window controller** (`BrowserWindowController+QuickLook.swift`: `acceptsPreviewPanelControl` /
   `begin…` / `end…`), at the end of every pane's responder chain, so the list, the icon grid, the columns and search results need **no panel code**.
   `QuickLookCoordinator` (one per app, `QLPreviewPanelDataSource` + `Delegate`) takes the items from the model — **the active pane's selection, else
@@ -1006,6 +1009,27 @@ tile.image = t?.image ?? icon                                                  /
   item's modification time, and the icon view's `ChildFolderWatcher` calls `BakedIcons.shared.invalidate(path:)` for a child folder
   something happened in, then redraws that tile — so the new icon shows without a relaunch (`iconBakes` in the icon view's test state).
 
+### Type to select in every view (X14: `Features/TypeSelect/GridTypeSelect.swift`, Core `TypeSelect.swift`)
+
+The moment a window is open, typing a name selects it — in the **icon grid, list, columns (the focused column) and gallery strip** alike — and when no name starts
+with what was typed the **nearest** name is selected instead of nothing. One engine for all four: `GridTypeSelect` (app target) takes the key from the view's
+`keyDown` (`IconCollectionView` — the gallery's `GalleryStripView` inherits it —, `ListTableView`, `ColumnBrowser`) and returns the item to select; each controller
+selects it through its own selection path (so the status bar, preview pane and Quick Look follow; the ⇧ anchor becomes that item) and scrolls it into view.
+**AppKit's own type-select is switched off** (`allowsTypeSelect = false` on the table and the browser): it searches the row range it is given and excludes the row the
+word began on, so "xome" with Home selected was "no match" and AppKit restarted the word from "e"; a collection view has none. Keys with ⌘ ⌃ ⌥ are never letters (⇧
+makes a capital), Return / Tab / Esc / Delete / arrows are not characters of a name and end the word, a pause (`TypeSelect.pause`, 1 s — the system's) starts a new word,
+and a Space is part of the name only while one is under way (`TypeSelectBuffer.isTyping`; otherwise Quick Look's — the `TypeSelectsWithSpaces` seam in Quick Look).
+A text field being edited or a sheet has the keyboard, so keys never get here. A word that grows by a letter is searched from where the shorter one first matched
+(`narrowing`), so 100,000 names are scanned once per word, not once per key.
+**"Nearest" (`NameFolding.nearestMatch`, Core, unit-tested in `TypeSelectTests`; everything case-, accent- and Unicode-form-insensitive through `NameFolding.fold`):**
+(a) a name that starts with the typed text wins (`firstMatch`: exact accents first, top of the list first); (b) else the name sharing the **longest start** with it ("hoem"
+shares "ho" with Home and Hotel, nothing with Images — the first letter keeps its promise); (c) among those the **closest in spelling**: the Damerau (optimal string
+alignment) distance between the typed text and the best-matching START of the name, `min over k of d(typed, name.prefix(k))` ("hoem" → Home by one swap, "homx" → Home);
+(d) still tied: the alphabetical neighbour — the first of them that sorts at or after the typed text, else the last one before it; (e) still tied: the one higher in the
+list. With no shared first letter b is empty and c–e run over all names ("xome" → Home; a lone "x" with no X-names → the name right after it, else the last). Only the
+first 32 typed letters count, names are folded only as far as the word needs; 100,000 names take ~25 ms (`NearestMatchSpeedTests`). Proven end to end by
+`X14_TypeToSelectTests` (all four views, no click first, Space, rename field, search field, ⌘⌃⌥, a new tab, a relaunch into icons).
+
 ### Icon view (V1, `Features/IconView`)
 
 `views` contribution `icon` (replaces the view switch's placeholder): ⌘1, View ▸ as Icons, the toolbar's view switch. An `NSCollectionView`
@@ -1201,9 +1225,8 @@ and the columns start over from the new folder when the pane leaves it (sidebar,
   The field starts right of the row's icon, its text exactly where the browser draws the name (measured: `rowIconInset`, `ColumnQuickLook.swift`).
 - **Quick Look** (Q1) needs no panel code here — but `NSBrowser` draws its rows itself, so the empty-body `QuickLookSource` conformance would
   find no `entry:` view: `ColumnQuickLook.swift` works the icon's frame out from the item's row in its column (`place(of:)`; a file in the column
-  that lists it, the pane's folder in its parent's column; scrolled away = `.zero`, the panel fades). The browser's own type-select asks its
-  delegate before every key (`browser(_:shouldTypeSelectFor:withCurrentSearch:)` → `QuickLookTypeSelect.shouldTypeSelect`), so a Space in the
-  middle of a typed name is the name's and any other Space toggles Quick Look, as in the list (`V2_ColumnViewQuickLookTests`).
+  that lists it, the pane's folder in its parent's column; scrolled away = `.zero`, the panel fades). A Space in the middle of
+  a typed name is the name's (`ColumnBrowser` is `TypeSelectsWithSpaces`) and any other Space toggles Quick Look, as in the list (`V2_ColumnViewQuickLookTests`).
 - **Layout**: the browser is pinned to the root view's safe area — the content runs under the glass toolbar, sidebar and status bar
   (S0.1), so a column pinned to the edges would hide behind them (`entersColumnView` checks the frames).
 - **Big folders**: a type-select proposes a selection for every row it passes: `selectionIndexesForProposedSelection` schedules one
@@ -1251,7 +1274,7 @@ it would take 17 pt of the 90 and push the tiles against the strip's top). It is
   changed, and an edited file shows its new picture), 96 MB `NSCache`, the **previous picture stays up for 140 ms** before the icon replaces it, the **next and previous items are
   prefetched**, and a request for an item the user already stepped past is **cancelled** before it decodes.
 - **Quick Look (Q1):** `GalleryViewController` is a `QuickLookSource` whose zoom starts at the **big preview's picture** for the item on show (Finder's gallery), at the
-  strip's tile for another selected item. Space is the key router's (the strip has no type-to-select); ← / → in the panel step the strip and the panel follows.
+  strip's tile for another selected item. Space is the key router's unless a name is being typed (the strip type-selects since X14); ← / → in the panel step the strip and the panel follows.
 - **Test hooks:** `state.features["gallery"]` = `entries`, `visibleTiles`, `tilesWithThumbnail`, `tiles[]` (path, name, selected, dimmed, hasThumbnail, thumbnailPixels, x, y, width, height),
   `stripOffset` / `stripWidth` / `stripHeight` / `clipHeight` / `contentWidth` / `contentHeight` / `inset`, **`centerError`** (how far the item on show is from the strip's middle, points), `selection`, `preview` (`content` =
   `none` | `icon` | `picture` | `quicklook`, `path`, `frame*`, `area*`, `box`, `pixels`, `dimmed`), `caption` (`name`, `detail`), `loader` (`requests`, `cacheHits`, `decoded`, `quickLook`,
@@ -1318,7 +1341,7 @@ results instead of its folder; Esc, an emptied field, Back or navigating away br
 - **`NameFolding`** (Core, unit-tested): `fold(_:)` = case- and accent-insensitive key (ß→ss, æ→ae, ø→o, ł→l, composed = decomposed), `matchRanges(of:in:)` (what to
   highlight on the ORIGINAL text), `NameMatcher` (UTF-8 fast path for ASCII names). **L1 / anything that matches names must use it, not its own copy.** L1's
   type-to-select does: `Core/NameFolding+TypeSelect.swift` (`Needle`, `hasFoldedPrefix`, `firstMatch`, and a letter-by-letter fast path for Latin names whose
-  table is built from `fold` and checked against it for every letter U+00C0–U+024F, `NameFoldingTypeSelectTests`).
+  table is built from `fold` and checked against it for every letter U+00C0–U+024F, `NameFoldingTypeSelectTests`). X14's nearest name is in `Core/TypeSelect.swift`.
 - **Back / navigate around a search (merge notes):** `navigate` keeps only the selected hits that sit directly in the folder before it ends a search (so a history
   that remembers the selection — N1's `rememberLeaving` — never stores hits from deeper down), and `sessionSnapshot` saves a searching pane's folder, never the
   search, with the same folder-only selection. Since T1 this is **one rule for both overlays** (a search and a tag's list): `PaneState.closeOverlay()`
