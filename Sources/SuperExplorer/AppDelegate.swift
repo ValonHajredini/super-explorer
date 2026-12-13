@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     func openWindow(at path: URL) -> BrowserWindowController {
-        let controller = BrowserWindowController(startPath: path, services: services)
+        let controller = BrowserWindowController(model: WindowManager.model(at: path, like: nil), services: services)
         controller.present()
         return controller
     }
@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { openWindow(at: services.environment.startPath) }
+        if !flag { WindowManager.newWindow(from: nil) }
         return true
     }
 

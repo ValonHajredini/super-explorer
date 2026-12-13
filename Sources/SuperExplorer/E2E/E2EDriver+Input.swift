@@ -129,7 +129,7 @@ extension E2EDriver {
 
     // MARK: drag
 
-    private func resolvePointWaiting(_ p: [String: Any], window: NSWindow) async throws -> NSPoint {
+    func resolvePointWaiting(_ p: [String: Any], window: NSWindow) async throws -> NSPoint {
         let timeout = Double((p["timeout"] as? Int) ?? 3000) / 1000
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while true {

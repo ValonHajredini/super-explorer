@@ -61,7 +61,8 @@ final class GroupsFeature: Feature {
                     let open = GroupsWindowState.state(for: context).openGroupID
                     return GroupsStore.shared.groups.filter(\.showInSidebar).map { sidebarItem(for: $0, open: open) }
                 },
-                hidesWhenEmpty: true))
+                hidesWhenEmpty: true,
+                isOff: { !PreferencesStore.shared.preferences.showsSection("groups") }))
 
         app.testState.add(TestStateContribution(id: "groups") { GroupsProbe.snapshot() })
         if AppServices.shared.environment.isE2E { GroupsProbe.registerE2ECommands(in: app) }

@@ -56,6 +56,11 @@ final class VanishedHostController: NSViewController {
         for entry in settling.values { entry.task.cancel() }
     }
 
+    /// Another feature's message in `context`'s window, in this notice (K2: the folder chosen for new windows is gone).
+    static func show(_ message: String, in context: WindowContext) {
+        live.allObjects.first { $0.context === context }?.notice.show(message)
+    }
+
     // MARK: watching
 
     private func scan() {

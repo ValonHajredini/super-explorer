@@ -11,7 +11,8 @@ final class VolumesFeature: Feature {
         app.sidebarSections.add(
             SidebarSectionContribution(
                 id: "locations", order: 30, title: String(localized: "Locations"),
-                content: .items { _ in VolumesStore.shared.volumes.map(sidebarItem(for:)) }))
+                content: .items { _ in VolumesStore.shared.volumes.map(sidebarItem(for:)) },
+                isOff: { !PreferencesStore.shared.preferences.showsSection("locations") }))
 
         app.sidebarSections.add(
             SidebarSectionContribution(

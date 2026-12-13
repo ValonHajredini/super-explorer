@@ -39,6 +39,15 @@ extension SuperExplorerApp {
             _ = try await app.driverRequest("press", params)
         }
 
+        /// The lines of the pop-up button with this identifier (a separator is "-"); with `pick` chooses that line, as choosing it in
+        /// the open menu would (the menu itself is not popped up: tracking is modal).
+        @discardableResult
+        public func popUp(identifier: String, pick: String? = nil) async throws -> [String] {
+            var params: [String: Any] = ["windowNumber": number, "identifier": identifier]
+            if let pick { params["pick"] = pick }
+            return try await app.driverRequest("popUp", params)["titles"].strings
+        }
+
         @discardableResult
         public func key(_ spec: String) async throws -> String {
             try await app.driverRequest("key", ["windowNumber": number, "key": spec])["via"].string ?? ""
