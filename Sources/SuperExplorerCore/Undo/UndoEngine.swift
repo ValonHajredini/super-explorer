@@ -153,11 +153,19 @@ public enum UndoEngine {
                 failed += 1
                 if failure.isStale { stale += 1 }
                 outcome.failures.append(failure)
+                // a redo of Save As that sent the replaced item to the Trash again and then cannot bring the copy back: put it
+                // back, so a failed redo leaves the name as it was
+                if record.op == .saveAs, direction == .redo, var old = done.first, old.replaced, let original = old.from,
+                    let back = try? fromTrash(&old, destination: original, env: env)
+                {
+                    done = []
+                    happened(.move, JournalItem(from: back.trashed, to: back.restored))
+                }
                 if failure.isTrashClosed {
                     outcome.trashClosed = true
                     break  // every other item would hit the same wall
                 }
-                if record.op == .saveAs { break }  // the second step would find the name still taken
+                if record.op == .saveAs { break }  // (undo) the second step would find the name still taken
             }
         }
 

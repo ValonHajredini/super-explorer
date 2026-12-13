@@ -25,6 +25,15 @@ struct SV1_SaveAsTests {
         return (try? PropertyListSerialization.propertyList(from: Data(buffer.prefix(size)), format: nil)) as? [String] ?? []
     }
 
+    /// What the installed app's own preferences domain holds about the system's panels (the app under test shares it). Read only.
+    static func panelPreferences() -> [String] {
+        let domain = "app.superexplorer.SuperExplorer" as CFString
+        CFPreferencesAppSynchronize(domain)
+        let all = UserDefaults.standard.persistentDomain(forName: domain as String) ?? [:]
+        return all.filter { $0.key.hasPrefix("NSNav") || $0.key.hasPrefix("NSOSP") || $0.key.hasPrefix("NSWindow Frame NSNav") }
+            .map { "\($0.key)=\($0.value)" }.sorted()
+    }
+
     static func row(_ fx: Fixture, _ rel: String) -> String { "entry:\(fx.path(rel))" }
     static func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
     static func text(_ path: String) -> String? { try? String(contentsOfFile: path, encoding: .utf8) }
@@ -161,6 +170,7 @@ struct SV1_SaveAsTests {
         let env = try Self.makeEnv(["report.txt": "quarterly numbers", "Archive": .folder])
         defer { env.delete() }
         Self.setTags(env.fx.path("report.txt"), ["Red\n6"])
+        let preferences = Self.panelPreferences()
         try await Self.withApp(env) { app in
             try await Self.select(app, env.fx, "report.txt")
             #expect(try await app.key("cmd+shift+s") == "menu")
@@ -179,6 +189,7 @@ struct SV1_SaveAsTests {
 
             try await Self.save(app, env, to: env.fx.path("Archive/report 2026.txt"), tags: ["Red", "Work"])
             try await Self.waitForClosed(app)
+            try await app.waitUntil("the panel's preferences are as before") { _ in Self.panelPreferences() == preferences }
             let copy = env.fx.path("Archive/report 2026.txt")
             try await app.waitUntil("the copy is there") { _ in Self.exists(copy) }
             #expect(Self.text(copy) == "quarterly numbers")

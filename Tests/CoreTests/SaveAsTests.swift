@@ -218,7 +218,66 @@ struct SaveAsTests {
         #expect(box.text("b.txt") == "old" && box.trashed.isEmpty && box.names() == ["b.txt", "big.bin"])
     }
 
+    @Test("a redo that cannot bring the copy back puts the replaced item back where it was")
+    func redoWithoutTheCopy() throws {
+        let box = try Sandbox()
+        let source = try box.file("a.txt", "new")
+        try box.file("b.txt", "old")
+        let record = box.record(box.operations.saveAs(source, to: box.url("b.txt"), replacing: true, tags: nil))
+        let undone = UndoEngine.apply(record, .undo, env: box.undo)
+        // the Trash was emptied of the copy meanwhile (the only thing left in it: the old item is back in place)
+        for name in box.trashed { try FileManager.default.removeItem(at: box.trash.appendingPathComponent(name)) }
+
+        let redone = UndoEngine.apply(undone.record, .redo, env: box.undo)
+
+        #expect(redone.failures.count == 1 && !redone.changedAnything, "\(redone.failures)")
+        #expect(box.text("b.txt") == "old" && box.trashed.isEmpty)
+    }
+
+    @Test("when neither the copy nor the old item can take the name, the result says the old one is in the Trash, and ⌘Z restores it")
+    func replacedLeftInTheTrash() throws {
+        let box = try Sandbox()
+        let source = try box.file("a.txt", "new")
+        try box.file("b.txt", "old")
+        var operations = box.operations
+        operations.moveWithoutReplacing = { _, _ in throw POSIXError(.EIO) }
+
+        let result = operations.saveAs(source, to: box.url("b.txt"), replacing: true, tags: nil)
+
+        #expect(result.copy == nil && result.failures.count == 1 && result.replaced?.from == box.url("b.txt"))
+        #expect(box.trashed == ["b.txt"] && box.names() == ["a.txt"] && box.text("a.txt") == "new")
+        let record = UndoRecord.capture(JournalEntry(id: 1, op: .trash, items: [try #require(result.replaced)]))
+        #expect(UndoEngine.apply(record, .undo, env: box.undo).failures.isEmpty && box.text("b.txt") == "old")
+    }
+
+    @Test("a name with a colon (a “/” typed in the save panel) is a right name")
+    func colonName() throws {
+        let box = try Sandbox()
+        let source = try box.file("12:30.txt", "alpha")
+        let result = box.operations.saveAs(source, to: box.url("1:2 report.txt"), replacing: false, tags: nil)
+        #expect(result.failures.isEmpty, "\(result.failures)")
+        #expect(box.text("1:2 report.txt") == "alpha" && box.text("12:30.txt") == "alpha")
+    }
+
     // MARK: what is refused
+
+    @Test("a link is never saved over a link it goes through, or over a folder on the way to its target")
+    func linkRefusals() throws {
+        let box = try Sandbox()
+        try box.file("Dir/file.txt", "data")
+        try box.folder("Links")
+        try FileManager.default.createSymbolicLink(atPath: box.url("Links/b").path, withDestinationPath: "../Dir/file.txt")
+        try FileManager.default.createSymbolicLink(atPath: box.url("a").path, withDestinationPath: "Links/b")
+
+        #expect(SaveAsRules.refusal(source: box.url("a"), destination: box.url("Links/b")) == .itself)
+        #expect(SaveAsRules.refusal(source: box.url("a"), destination: box.url("Dir/file.txt")) == .itself)
+        #expect(SaveAsRules.refusal(source: box.url("a"), destination: box.url("Dir")) == .holdsOriginal)
+        #expect(SaveAsRules.refusal(source: box.url("a"), destination: box.url("Links")) == .holdsOriginal)
+        #expect(SaveAsRules.refusal(source: box.url("a"), destination: box.url("c")) == nil)
+
+        let result = box.operations.saveAs(box.url("a"), to: box.url("Links/b"), replacing: true, tags: nil)
+        #expect(result.copy == nil && box.trashed.isEmpty && box.text("a") == "data")
+    }
 
     @Test("never onto itself (also under another spelling), a folder into itself, or over the folder that holds the original")
     func refusals() throws {

@@ -3,7 +3,7 @@ import SuperExplorerCore
 
 /// The save panel on screen and what happens when it says Save. One per window (it is that window's sheet).
 final class SaveAsSession: NSObject, NSOpenSavePanelDelegate {
-    let panel = NSSavePanel()
+    let panel = SaveAs.expandedPanel()
     let source: URL
     let context: CommandContext
     /// The folder the panel opened in.
@@ -47,16 +47,42 @@ enum SaveAs {
             // a symbolic link's tags would be its target's: the panel shows no tags for it
             let tags: [FinderTag]? = isLink ? nil : await Task.detached(priority: .userInitiated) { TagStorage.read(source) }.value
             guard window.attachedSheet == nil, !sessions.contains(where: { $0.panel.sheetParent === window }) else { return }
-            expandPanels()
+            // e2e only: what AppKit itself notes down about the panel (its size, the last folder) goes back afterwards
+            if AppServices.shared.environment.isE2E, savedPanelState == nil { savedPanelState = panelState() }
             show(SaveAsSession(source: source, context: ctx, folder: folder), name: entry.name, tags: tags, on: window)
         }
     }
 
-    /// The full browser (sidebar, columns, New Folder), not the one-line panel. The panel runs in another process and takes this from
-    /// the app's saved preferences (a registered default does not reach it), **as they are when `NSSavePanel` is created** — so it
-    /// is set before the session makes its panel, each time (the user may have folded the last one).
-    private static func expandPanels() {
-        for key in ["NSNavPanelExpandedStateForSaveMode", "NSNavPanelExpandedStateForSaveMode2"] { UserDefaults.standard.set(true, forKey: key) }
+    /// A save panel that opens as the full browser (sidebar, columns, New Folder), not as the one-line panel. The panel runs in
+    /// another process and takes this from the app's saved preferences (a registered or launch-argument default does not reach
+    /// it) **as they are when `NSSavePanel` is created** — so they say "expanded" for that one moment, and then go back to what the
+    /// user had: their preference is never changed.
+    static func expandedPanel() -> NSSavePanel {
+        let keys = ["NSNavPanelExpandedStateForSaveMode", "NSNavPanelExpandedStateForSaveMode2"]
+        let before = ownPreferences()
+        for key in keys { UserDefaults.standard.set(true, forKey: key) }
+        defer { for key in keys { UserDefaults.standard.set(before[key], forKey: key) } }  // `nil` removes it
+        return NSSavePanel()
+    }
+
+    /// What is saved in the app's own preferences domain (no launch arguments, no system-wide values).
+    private static func ownPreferences() -> [String: Any] {
+        Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
+    }
+
+    /// e2e: every app under test shares the installed app's preferences domain, and a test must leave it as it found it.
+    private static var savedPanelState: [String: Any]?
+
+    private static func panelState() -> [String: Any] { ownPreferences().filter { isPanelKey($0.key) } }
+
+    private static func isPanelKey(_ key: String) -> Bool {
+        ["NSNav", "NSOSP", "NSWindow Frame NSNav"].contains { key.hasPrefix($0) }
+    }
+
+    private static func restorePanelState() {
+        guard let saved = savedPanelState, sessions.isEmpty else { return }
+        savedPanelState = nil
+        for key in Set(panelState().keys).union(saved.keys) { UserDefaults.standard.set(saved[key], forKey: key) }
     }
 
     private static func show(_ session: SaveAsSession, name: String, tags: [FinderTag]?, on window: NSWindow) {
@@ -75,6 +101,8 @@ enum SaveAs {
         presented += 1
         panel.beginSheetModal(for: window) { response in
             sessions.removeAll { $0 === session }
+            // on the next turn: after whatever the closing panel still writes
+            DispatchQueue.main.async { restorePanelState() }
             if let choice = session.testChoice {
                 save(session, to: choice.url, tagNames: choice.tags ?? (tags.map { $0.map(\.name) }))
             } else if response == .OK, let url = panel.url {
@@ -110,7 +138,15 @@ enum SaveAs {
                         journal.record(.trash, items: [replaced])
                     }
                 })
-            FileOpAlerts.shared.showFailures(result.failures, action: .saveAs, on: window)
+            if result.copy == nil, let left = result.replaced?.from {
+                // the worst case: say where the old item went, and why nothing took its place
+                let why = result.failures.first.map { $0.reason.sentence + " " } ?? ""
+                FileOpAlerts.shared.show(
+                    title: String(localized: "“\(left.lastPathComponent)” is in the Trash."),
+                    detail: why + String(localized: "The copy couldn’t be saved in its place. Choose Edit ▸ Undo to put it back."), on: window)
+            } else {
+                FileOpAlerts.shared.showFailures(result.failures, action: .saveAs, on: window)
+            }
             guard let landed = result.copy?.to else { return }
             if result.tagsFailed {
                 FileOpAlerts.shared.show(

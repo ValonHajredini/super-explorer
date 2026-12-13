@@ -53,11 +53,27 @@ public enum SaveAsRules {
         let occupant = FileSystem.linkInfo(destination)
         if let occupant {
             if FileSystem.sameNode(occupant, original) { return .itself }
-            // a symbolic link saved over the very thing it points at would become a link to itself
-            if FileSystem.isSymlink(original), let target = FileSystem.info(source), FileSystem.sameNode(occupant, target) { return .itself }
         }
+        // the copy of a symbolic link is a link with the same text: what it goes through on the way to its target must stay
+        if FileSystem.isSymlink(original), let occupant, let refusal = linkRefusal(source, replacing: occupant) { return refusal }
         if FileSystem.isDirectory(original), FileSystem.isSameOrInside(destination.parentFolder, of: original) { return .folderIntoItself }
         if let occupant, FileSystem.isDirectory(occupant), FileSystem.isSameOrInside(source.parentFolder, of: occupant) { return .holdsOriginal }
+        return nil
+    }
+
+    /// Saving the link `link` over `occupant`: `.itself` when the link goes through (or ends at) it — the copy would take that
+    /// place and point back at itself, and the original would loop — `.holdsOriginal` when a step of the way is inside it.
+    private static func linkRefusal(_ link: URL, replacing occupant: stat) -> SaveAsRefusal? {
+        var current = link
+        for _ in 0..<32 {  // the system's own limit of links in a row
+            guard let text = try? FileManager.default.destinationOfSymbolicLink(atPath: current.path) else { return nil }
+            current = URL(fileURLWithPath: text.hasPrefix("/") ? text : current.deletingLastPathComponent().path + "/" + text)
+            guard let step = FileSystem.linkInfo(current) else { return nil }
+            if FileSystem.sameNode(step, occupant) { return .itself }
+            if FileSystem.isDirectory(occupant), FileSystem.isSameOrInside(current.deletingLastPathComponent(), of: occupant) {
+                return .holdsOriginal
+            }
+        }
         return nil
     }
 
@@ -113,7 +129,10 @@ extension FileOperations {
         guard let folderInfo = FileSystem.info(folder), FileSystem.isDirectory(folderInfo) else {
             return fail(destination, FileSystem.exists(folder) ? .notAFolder : .notFound)
         }
-        if let problem = FileNaming.problem(with: name) { return fail(destination, .other(problem.message(for: name))) }
+        // the save panel writes a "/" the user typed as ":" (as Finder does), so a colon is a right name here
+        if let problem = FileNaming.problem(with: name), problem != .containsColon {
+            return fail(destination, .other(problem.message(for: name)))
+        }
         if let refusal = SaveAsRules.refusal(source: source, destination: destination) {
             return fail(source, .other(refusal.sentence(for: source.lastPathComponent)))
         }
