@@ -111,6 +111,7 @@ final class OpenFromOutside {
             guard ExpectedFinderPaths.key(shown.context.model.activePane.path.path) == key else { continue }
             if shown.window?.isMiniaturized == true { shown.window?.deminiaturize(nil) }   // Finder shows a minimised window again too
             WindowManager.show(shown)
+            if target.replacing != nil, let window = shown.window { TakeoverFocus.keep(window) }   // X10b
             return shown
         }
         return WindowManager.openWindow(

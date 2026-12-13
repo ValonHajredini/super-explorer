@@ -88,6 +88,7 @@ enum WindowManager {
     private static func takePlace(of replaced: ReplacedWindow, with controller: BrowserWindowController) {
         guard let window = controller.window else { return }
         if !NSApp.isActive, !AppServices.shared.environment.isE2E { window.order(.above, relativeTo: replaced.number) }
+        TakeoverFocus.keep(window)   // X10b: the activation must not hand the focus back to an older window of ours
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak window] in window?.animationBehavior = .default }
     }
 
