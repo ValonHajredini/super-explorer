@@ -4,10 +4,10 @@ import SuperExplorerCore
 
 /// **Desktop and Finder folders → Super Explorer (X8).** macOS lets no app be the default for folders and the Desktop belongs to
 /// Finder, so when Finder opens a NEW window on a real folder (a double-click on the Desktop, a Dock folder, `open <folder>`, ⌘N)
-/// this watcher asks Finder which folder it shows, closes the window and opens the folder as a new tab here.
+/// this watcher asks Finder which folder it shows, closes the window and opens the folder here in a window of its own (as Finder does).
 ///
 /// It watches only while Finder is the frontmost app (plus `TakeoverWatchRules.graceAfterLosingFront`): a double-click on the Desktop
-/// activates Finder first. A tick (100 ms) is a window-server look at Finder's on-screen window numbers and ⌥ — no Apple event; only
+/// activates Finder first. A tick (1/60 s) is a window-server look at Finder's on-screen window numbers and ⌥ — no Apple event; only
 /// a number that was not there before asks Finder for its list. Every decision is `TakeoverPlanner`'s (Core).
 @MainActor
 @Observable
@@ -39,6 +39,8 @@ final class FinderTakeover {
     private(set) var ticks = 0
     private(set) var watches = 0
     private(set) var activations = 0
+    /// Folders that could not be opened here after Finder's window was closed and were handed back to Finder.
+    private(set) var restoredToFinder = 0
 
     /// `SE_FINDER_TAKEOVER_TRACE=1` writes what the watch sees and decides to stderr, with a clock (a hand check of the real Finder).
     nonisolated static let tracing = ProcessInfo.processInfo.environment["SE_FINDER_TAKEOVER_TRACE"] == "1"
@@ -119,7 +121,7 @@ final class FinderTakeover {
         let timer = Timer(timeInterval: TakeoverWatchRules.tick, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        timer.tolerance = 0.02
+        timer.tolerance = 0.002   // a tolerance as big as the tick would let the system coalesce ticks and undo the 60 Hz
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -194,6 +196,10 @@ final class FinderTakeover {
         requestList()
     }
 
+    /// Finder is asked about each new window number by itself (`bridge.windowTarget`, ~5 ms) rather than for the whole list (~165 ms):
+    /// the same rules decide (`planner.decide` — above the watermark, on screen now, past the baseline, not decided before), only
+    /// the question is smaller. A window with no folder behind it stays in Finder; one Finder did not answer for is asked again in a
+    /// second (nothing is taken meanwhile).
     private func requestList() {
         guard !listingInFlight else {
             relistRequested = true
@@ -205,14 +211,25 @@ final class FinderTakeover {
         let generation = generation
         let asked = bridge.onScreenWindowNumbers()
         asking = asked
+        let candidates = planner.newNumbers(among: asked)
         Task {
             // nothing is decided before the baseline list is in (it names the windows that were hidden when the watch began)
             let ready = await ensureBaseline()
-            let windows = ready ? await bridge.listWindows() : nil
+            var answered = ready
+            for id in ready ? candidates : [] {
+                let answer = await bridge.windowTarget(id: id)
+                guard generation == self.generation else { return }
+                switch answer {
+                case let answer?:
+                    handle([FinderWindowInfo(id: id, path: answer.path)], onScreen: asked.union(bridge.onScreenWindowNumbers()))
+                    planner.markChecked([id])
+                case nil:
+                    answered = false   // Finder did not answer: this one is asked about again
+                }
+            }
             guard generation == self.generation else { return }
             listingInFlight = false
-            if let windows {
-                handle(windows, onScreen: asked.union(bridge.onScreenWindowNumbers()))
+            if answered {
                 planner.markChecked(asked)
             } else {
                 retryAt = Date().addingTimeInterval(1)   // Finder did not answer: take nothing, ask again in a second
@@ -223,7 +240,7 @@ final class FinderTakeover {
 
     private func handle(_ windows: [FinderWindowInfo], onScreen: Set<Int>) {
         let now = Date()
-        Self.trace("Finder lists \(windows.map { "\($0.id)" }.joined(separator: ",")), on screen \(onScreen.sorted())")
+        Self.trace("Finder shows \(windows.map { "\($0.id): \($0.path ?? "-")" }.joined(separator: ",")), on screen \(onScreen.sorted())")
         for decision in planner.decide(windows, onScreen: onScreen, now: now) {
             Self.trace("window \(decision.id): \(decision.verdict)")
             switch decision.verdict {
@@ -238,18 +255,26 @@ final class FinderTakeover {
 
     // MARK: the takeover
 
-    /// Open the folder here as a tab, bring Super Explorer forward and close Finder's window. The folder opens AT ONCE and Finder's
-    /// window is closed alongside, not before: an Apple event to Finder takes 40–250 ms, and activation is only granted for a moment
-    /// after the user's click.
+    /// Close Finder's window, open the folder here in a new window (or bring the window that already shows it forward) and bring Super Explorer forward. The close is sent FIRST (X9): it runs on
+    /// the bridge's own queue, so it never waits for the open, and Finder fades the window out for ~0.3 s after it, which is the
+    /// part of the flash nothing can shorten. The folder opens straight after, in the same main-thread turn: activation is only
+    /// granted for a moment after the user's click.
     private func take(windowID: Int, path: String, now: Date) {
+        Task { _ = await bridge.close(windowID: windowID) }
         let url = PathUtil.url(path)
         if planner.shouldOpen(path, now: now) { open(url) }
-        Task { _ = await bridge.close(windowID: windowID) }
     }
 
     private func open(_ url: URL) {
         Self.trace("opening \(url.path)")
-        OpenFromOutside.shared.receive([url])
+        // The window is being closed already (close-first, X9). A folder that cannot be opened here — it went away, or it is not readable
+        // for this app — must not cost the user the window and give nothing back: Finder gets the folder again (when it exists, as an
+        // expected window, so it is not taken once more; one that is really gone just fails to show).
+        OpenFromOutside.shared.receive([url], inNewWindow: true) { [weak self] in
+            Self.trace("could not open \(url.path) here: Finder shows it again")
+            self?.restoredToFinder += 1
+            AppServices.shared.opener.open(url)
+        }
         let finder = NSRunningApplication.runningApplications(withBundleIdentifier: SystemFinderBridge.finderBundleID).first
         if FocusHandOver.bringForward(finder: finder) { activations += 1 }
     }

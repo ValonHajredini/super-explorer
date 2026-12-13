@@ -62,7 +62,7 @@ final class FinderTakeoverFeature: Feature {
             "enabled": takeover.isEnabled, "watching": takeover.isWatching, "access": takeover.access.rawValue,
             "taken": takeover.taken.map { ["id": $0.id, "path": $0.path] as [String: Any] },
             "left": takeover.left.map { ["id": $0.id, "reason": $0.reason] as [String: Any] },
-            "ticks": takeover.ticks, "floor": takeover.planner.floor, "watermark": takeover.planner.watermark ?? NSNull(), "watches": takeover.watches, "activations": takeover.activations,
+            "ticks": takeover.ticks, "floor": takeover.planner.floor, "watermark": takeover.planner.watermark ?? NSNull(), "watches": takeover.watches, "activations": takeover.activations, "restoredToFinder": takeover.restoredToFinder,
             "expected": takeover.planner.expected.paths, "automationOpened": automationOpened,
             "loginItem": login.status.rawValue, "loginFailure": login.failure ?? "",
         ]
@@ -70,7 +70,7 @@ final class FinderTakeoverFeature: Feature {
             state["fake"] = [
                 "windows": fake.windows.map { ["id": $0.id, "path": $0.path ?? ""] as [String: Any] }, "closed": fake.closed,
                 "hidden": fake.hidden.sorted(),
-                "listCalls": fake.listCalls, "accessAsks": fake.accessAsks,
+                "listCalls": fake.listCalls, "targetCalls": fake.targetCalls, "accessAsks": fake.accessAsks,
             ] as [String: Any]
         }
         if let fake = login.service as? FakeLoginItem { state["loginSettingsOpened"] = fake.settingsOpened }
