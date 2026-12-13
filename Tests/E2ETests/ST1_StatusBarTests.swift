@@ -209,9 +209,17 @@ struct ST1_StatusBarTests {
             try await Self.select(app, fx, ["report.pdf", "notes.md", "data.csv"])
             try await Self.expectSize(app, "186", "KB")
 
-            // folders have no size to add yet (FS1): a selection of folders says so, a mixed one counts its files
+            // folders that FS1 has not measured yet have no size to add: a selection of folders says so, a mixed one counts its files.
+            // (FS1 measures a selected folder a moment after it is selected: its walks are held while this looks at the dash.)
+            #expect(try await app.command("folder-size.test.hold-walks"))
             try await Self.select(app, fx, ["Alpha", "Beta"])
             try await Self.expectSizeText(app, "(—)", spoken: "Folder sizes are not counted")
+            try await Self.select(app, fx, ["Alpha", "report.pdf"])
+            try await Self.expectSize(app, "184", "KB")
+            // and once they are measured they count: Alpha holds 6 bytes, Beta nothing
+            try await Self.select(app, fx, ["Alpha", "Beta"])
+            #expect(try await app.command("folder-size.test.release-walks"))
+            try await Self.expectSize(app, "6", "bytes")
             try await Self.select(app, fx, ["Alpha", "report.pdf"])
             try await Self.expectSize(app, "184", "KB")
 
@@ -561,11 +569,11 @@ struct ST1_StatusBarTests {
             #expect(try await app.command("status.e2e.groups-off"))
             try await Self.expectText(app, "status.item-count", "7 items")
 
-            // FS1 is not there: a folder says "(—)"
+            // FS1 is real now: stand in for it, so that the test decides what has been measured (the stand-in is what the bar asks)
+            #expect(try await app.command("status.e2e.fs1-install"))
             try await Self.select(app, fx, ["Alpha", "report.pdf"])
             try await Self.expectSize(app, "184", "KB")
-            #expect(try await app.command("status.e2e.fs1-install"))
-            // FS1 appears: the bar asks it to measure the folder and keeps saying 184 KB until it has an answer
+            // the bar asks it to measure the folder and keeps saying 184 KB until it has an answer
             try await app.waitUntil("FS1 was asked about Alpha") { $0.feature("status-bar")["fs1Requests"].strings == [fx.path("Alpha")] }
             #expect(Self.matches(try await Self.drawnSize(app), Self.size("184", "KB")))
             // it answers (2 MB per folder): the total counts the folder

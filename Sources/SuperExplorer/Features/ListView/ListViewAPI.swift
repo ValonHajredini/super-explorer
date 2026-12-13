@@ -27,6 +27,11 @@ protocol ListViewHandle: AnyObject {
     func reveal(_ url: URL)
     /// Apply the row styles again (what they depend on changed — see `ListViewHooks`). In place: no reload.
     func refreshRowStyles()
+    /// The entries whose rows are on screen right now, top first (FS1 measures the folders the user is looking at). Say when this
+    /// changes with `ListViewHooks.visibleRowsDidChange`.
+    func visibleEntries() -> [FileEntry]
+    /// The rows (indexes into the pane's displayed entries) that are on screen.
+    func visibleRows() -> Range<Int>
 }
 
 enum ListViews {
@@ -73,6 +78,11 @@ struct ListRowStyleContribution: Contribution {
 
 final class ListViewHooks {
     static let shared = ListViewHooks()
+
+    /// Posted (main thread) when the rows on screen may have changed — the list scrolled, was resized, or was given other entries;
+    /// `userInfo["pane"]` is the pane's `PaneID`. Cheap to post: observers coalesce.
+    static let visibleRowsDidChange = Notification.Name("SuperExplorer.ListView.visibleRowsDidChange")
+    static let paneKey = "pane"
 
     /// `ListViewHooks.shared.rowStyles.add(ListRowStyleContribution(id: "clipboard.cut", style: { … }))`; when what the style
     /// depends on changes, call `invalidateRowStyles()`.

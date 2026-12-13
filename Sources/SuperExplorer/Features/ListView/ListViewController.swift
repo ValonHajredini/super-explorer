@@ -38,6 +38,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     var needsSelectionRestore = false
     private var clipObserver: NSObjectProtocol?
     private var insetsObserver: NSKeyValueObservation?
+    private var scrollObserver: NSObjectProtocol?
     /// How the rows were last brought up to date — a refresh that touched a few files should be a diff, not a reload (e2e checks).
     private(set) var diffUpdates = 0
     private(set) var reloads = 0
@@ -156,7 +157,15 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         // controller's own view changing size: the filler column has to follow
         scrollView.contentView.postsFrameChangedNotifications = true
         clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.fitFiller() }
+            MainActor.assumeIsolated {
+                self?.fitFiller()
+                self?.visibleRowsMayHaveChanged()
+            }
+        }
+        // scrolling: FS1 measures the folders on screen, and stops measuring the ones that scrolled away
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.visibleRowsMayHaveChanged() }
         }
         // the insets change without the clip view's frame doing so when a docked pane (the preview pane, P1) opens, closes or is
         // dragged: the list runs under it, so what is visible changes
@@ -189,7 +198,10 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
         defer { applyingModel = false }
 
         restoration.folderChanged(to: pane.path, remembered: pane.rememberedScroll, viewMode: "list")
-        if newEntries != entries { updateRows(to: newEntries, in: pane.path) }
+        if newEntries != entries {
+            updateRows(to: newEntries, in: pane.path)
+            visibleRowsMayHaveChanged()
+        }
         rowIndex = paneEntries.index  // for these very rows (`entries` is `newEntries` now)
         appliedPath = pane.path
         syncLayout(to: wantedLayout)

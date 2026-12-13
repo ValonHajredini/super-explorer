@@ -59,6 +59,11 @@ public enum FinderOrder {
     public static func exactSorted(_ entries: [FileEntry], by spec: SortSpec = .default, foldersFirst: Bool = false) -> [FileEntry] {
         entries.sorted { a, b in
             if foldersFirst, a.isDirectory != b.isDirectory { return a.isDirectory }
+            if spec.key == .size {
+                // a size below zero is a folder FS1 has not measured (yet): last, whichever way the list goes
+                let unmeasuredA = isUnmeasured(a), unmeasuredB = isUnmeasured(b)
+                if unmeasuredA != unmeasuredB { return unmeasuredB }
+            }
             let order = primary(a, b, spec.key)
             if order != .orderedSame {
                 return spec.ascending ? order == .orderedAscending : order == .orderedDescending
@@ -69,6 +74,11 @@ public enum FinderOrder {
             return a.url.path < b.url.path
         }
     }
+
+    /// FS1 sorts folders by their measured size (`FolderSizeRanking`): a folder it has no number for yet carries a size of −1. Such an entry
+    /// is never in the middle of the list — it sorts after every measured one in both directions. (A folder with no size at all, `nil`,
+    /// is the plain listing's: first when ascending, as before.)
+    static func isUnmeasured(_ entry: FileEntry) -> Bool { (entry.size ?? 0) < 0 }
 
     private static func primary(_ a: FileEntry, _ b: FileEntry, _ key: SortKey) -> ComparisonResult {
         switch key {

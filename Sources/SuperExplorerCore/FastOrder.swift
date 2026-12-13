@@ -64,6 +64,7 @@ enum FastOrder {
 
         // the primary key of every entry as a number (nil sorts first), or none for a name sort
         let byName = spec.key == .name
+        let bySize = spec.key == .size
         if !byName { fillKeys(keys, entries, spec.key) }
 
         let ascending = spec.ascending
@@ -86,6 +87,12 @@ enum FastOrder {
                 return false
             }
             let ka = keys[a], kb = keys[b]
+            if bySize {
+                // a folder FS1 has not measured (size −1) is last in both directions (`FinderOrder.isUnmeasured`)
+                let unmeasuredA = ka < 0 && ka.isFinite, unmeasuredB = kb < 0 && kb.isFinite
+                if unmeasuredA != unmeasuredB { return unmeasuredB }
+                if unmeasuredA { return nameCompare(a, b) < 0 }
+            }
             if ka != kb { return ascending ? ka < kb : ka > kb }
             return nameCompare(a, b) < 0  // ties by name, ascending whatever the direction
         }

@@ -290,7 +290,7 @@ text field is edited): Return in an alert, a sheet, Settings or an open panel be
 
 Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go.forward` ⌘], `go.enclosing` ⌘↑,
 `file.open` ⌘O (+ ⌘↓; its Return / Enter fallbacks are shadowed by `file.rename` while anything is selected), `go.home` ⇧⌘H, `go.desktop` ⇧⌘D, `go.documents` ⇧⌘O, `go.downloads` ⌥⌘L,
-`go.applications` ⇧⌘A, `go.to-folder` ⇧⌘G (Finder's sheet), `go.edit-path` ⌘L (the path bar becomes a text field in place; the sheet when the bar is hidden), `view.toggle-hidden` ⇧⌘., `view.toggle-path-bar` ⌥⌘P. N2 added `tab.new` ⌘T, `tab.close` ⌘W, `tab.next` ⌃Tab / ⇧⌘], `tab.previous` ⌃⇧Tab / ⇧⌘[,
+`go.applications` ⇧⌘A, `go.to-folder` ⇧⌘G (Finder's sheet), `go.edit-path` ⌘L (the path bar becomes a text field in place; the sheet when the bar is hidden), `view.toggle-hidden` ⇧⌘., `view.toggle-path-bar` ⌥⌘P. FS1 added `view.show-folder-sizes` ⌥⌘S (View ▸ Show Folder Sizes). N2 added `tab.new` ⌘T, `tab.close` ⌘W, `tab.next` ⌃Tab / ⇧⌘], `tab.previous` ⌃⇧Tab / ⇧⌘[,
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
@@ -1227,10 +1227,11 @@ slider, order 5) must sit AFTER it: the slider keeps the far-right place.
   a NEW selection blanks it at once, so one selection's total is never drawn beside another's count (`features.status-bar.selection.current`).
   **What is counted is the pane's `PaneEntries`**: a pane whose view is replaced (S1's search results, T1's tagged files) puts what it shows there, and the bar counts,
   sizes and paths exactly that ("4 items", the selected result's path); only a pane with a `hidden` view (a terminal) shows no count, selection or path.
-  Folders and packages are NOT summed yet: a folders-only selection says "(—)", a mixed one counts its files and its tooltip says folders are not counted.
+  A folder that FS1 has measured counts in the total; one it has not yet (a moment after the selection, or a volume's root) says "(—)" for a folders-only selection, a mixed one counts what it
+  can and its tooltip says folders are not counted.
 - **Seams** (`StatusBarSeams.shared`, set from your own `Feature.register(in:)`; documented in `StatusBarSeams.swift`):
   `groupCount: ((PaneContext) -> Int)?` (G1: "7 items, 3 groups"; read inside the SwiftUI body, so `@Observable` state keeps it live) and
-  `folderSizes: (any FolderSizeSource)?` (FS1: `measuredSize(of:)` is a lookup in memory, `requestMeasurement(of:)` asks for more; post
+  `folderSizes: (any FolderSizeSource)?` (FS1: `measuredSize(of:)` is a lookup in memory, `requestMeasurement(of:)` says which are missing (FS1 ignores it: the window already wants its selection); post
   `StatusBarSeams.folderSizesDidChange` when it has new numbers and the bar adds the selection up again). A measured folder counts in the total, one that is not
   yet leaves the "(…)" without it and is asked about. FS1 walks with Core's `FolderSize.measure` (I1's — the app's one folder walker, see "Get Info").
 - **View ▸ Hide Status Bar / Show Status Bar (⌘/, Finder's; command `view.toggle-status-bar`)** — one choice for every window, remembered in settings namespace
@@ -2119,8 +2120,65 @@ final class TextPreviewViewController: NSViewController, PreviewRendering {
   set saved in the sheet shows at once.
 - **Seams for later stories**: DS1 adds `PreviewActionContribution(id: "dropstack.add", order: 30, placement: .more, …)` (a line of More…, run through DS1's own
   command); T1 adds a `previewInfoRows` "Tags" row of a higher `priority` (the baseline reads `URLResourceValues.tagNames`, keyed by path + modification date — a tag
-  change does not move the date, so T1's row must follow its own tag store; colours from `NSWorkspace.fileLabelColors`); FS1 adds a "Size" row of a higher `priority`
-  (it replaces the folder's "Size  --"; an `@Observable` size store keeps it live) and the subtitle's size.
+  change does not move the date, so T1's row must follow its own tag store; colours from `NSWorkspace.fileLabelColors`); **FS1 added the "Size" row** of a higher `priority`
+  (`folder-size.preview-row`: "Calculating…", then the folder's size, live from the `@Observable` `FolderSizeStore` — it replaces the folder's "Size  --", which stays only
+  for a volume's root and a folder nobody may open). The subtitle ("Folder · N items") carries no size: there is no seam for it.
+
+### Folder sizes (FS1: `Features/FolderSize`, Core `FolderSizeScheduler` / `FolderSizeRules` / `FolderSizeRanking`)
+
+A folder's size is measured in the background and kept current, and shown in four places: the status bar ("1 selected (3.2 GB)"), the sidebar disk card
+("Selected folder · Documents · 3.2 GB", a light slice in its bar, "Light blue in the bar = Documents"), the list's Size column while **View ▸ Show Folder Sizes** is on, and
+the preview pane's "Size" row of a folder (P1's `previewInfoRows` seam). **There is still ONE walker** (`FolderSize.measure`, see "Get Info"); FS1 never walks by itself. Sizes shown are **logical bytes**
+(what the list shows for a file); the store also keeps `allocatedBytes` (what Get Info calls "on disk"). Get Info keeps its own walk (it was there first and shows more).
+- **Pure logic in Core, unit-tested** (`Tests/CoreTests/FolderSize*`): `FolderSizeScheduler` is a value type with an explicit `now` — Hap's `listScheduler`: `setSelected` (tier 0, the
+  selection and the folder the card names, settle 0.3 s), `setPane(visible:listed:focus:)` (tier 1 the rows on screen, settle 0.15 s, top row first; tier 2 — only while a list
+  is sorted by Size — the rest of its folders, nearest to the visible rows first), `plan(now:) → {start, cancel, wakeAt}`: **at most 3 walks at a time**, a walk for a folder nobody
+  wants any more is cancelled, a running walk is never pre-empted by a more important one. `finished(_:totals:)` (nil totals = cancelled, records nothing). `invalidate(under:)`
+  marks the folder and every ancestor stale (a walk that was running becomes dirty and is followed by another); `distrust(under:watched:)` marks what lies below a watched
+  root that was let go (the pane went elsewhere), so it is shown from memory and walked again when next wanted. A list can hold 100,000 folders: `since` (the settle clock) is
+  kept for selected and visible folders only, each pane keeps its own list as a set that a scroll reuses, and pruning never re-sorts answers that are all wanted —
+  nothing per scroll or arrow key is proportional to the list. A stale folder is measured again after `max(0.5 s, 10 × its last walk)`
+  (never later than 30 s after the first change, so a folder that changes all the time still gets re-measured), a result older than 5 min is refreshed only while somebody looks at it.
+  `FolderSizePolicy` (selection limit 200, `isManualOnly`, the card's target, `sortInterval`), `DiskBar` (segments, "too small", the legend), `FolderSizeText`, `FolderSizeRanking`.
+- **`FolderSizeStore` (`@Observable`, one per app)** owns a scheduler, runs the walks (`@concurrent`, `Task` per walk, identified by a token so an old cancelled task finishing never
+  completes a newer one), keeps the answers (`snapshot(of:) → FolderSizeSnapshot { bytes, allocatedBytes, items, isPartial, isUnreadable, isStale }`, `version`, a coalesced (80 ms)
+  `FolderSizeStore.didChange` notification with the folders that changed) and watches them. **Nothing runs on the main thread but bookkeeping**; `store.published`
+  (`PublishedFolderSizes`, a `Mutex<[URL: Int64]>`) is the thread-safe mirror the status bar (`FolderSizeSource`) and a background sort read.
+- **Who asks:** nobody calls "measure this". `FolderSizeDemandController` (one hidden `overlays` controller per window, an `ObservationLoop`) tells the store what its window
+  wants — the selected folders (200 at a time among the first 4,000 selected; the next ones follow as answers come in) and the folder the disk card names, and with Show Folder Sizes on the folders of each list pane that are on screen (`ListViewHandle.visibleEntries()`,
+  re-read when `ListViewHooks.visibleRowsDidChange` is posted by a scroll / resize / new entries) plus, while sorted by Size, all its folders — and withdraws it all while the window is
+  closed or minimised. **The preview pane's row** (`FolderSizeFeature.previewText`, wording in Core `FolderSizeText.previewRow`) reads the store inside the pane's SwiftUI body —
+  `version` and `progress` are observed, so it says "Calculating… 1.2 GB" while a long walk runs and follows every later change; the folder the pane describes (the one
+  selected in the active pane, else the pane's own) is already wanted by its window. Anyone else reads `FolderSizeStore.shared.snapshot(of: url)` the same way (or observes
+  `didChange`). The status bar's `requestMeasurement` is deliberately not implemented: what it would ask for is the selection, which its window already wants (and drops when
+  it is deselected). **A symbolic link to a folder is not measured** (`FileEntry.hasMeasurableSize`; Finder and Get Info show the link itself): its row keeps "--", a selected one
+  leaves the card on "This folder" — a pane INSIDE a linked folder is measured through the link. **A volume's root is never measured on its own** (`/`, a mount point): the card says "—" and offers **Calculate**
+  (`FolderSizeWindowState.calculate()`), the list keeps "--", the status bar leaves it out.
+- **Show Folder Sizes** (`view.show-folder-sizes`, ⌥⌘S, View ▸ after Show Hidden Files; **off by default**; settings namespace `folder-size` = `{showInList}`, one choice for the app):
+  the Size cell of a folder (and package) row is a `ListRowStyle.columnText[.size]` contribution (`folder-size.cell`): "Calculating…" until its walk has answered, then the size, "--" for a
+  folder nobody may open; rows are redrawn in place (`invalidateRowStyles()`) when answers arrive. A file keeps its own size.
+- **Sorting by Size uses the real sizes** while the setting is on: `PaneEntries.folderSizesForSort` (a closure set by the feature; when its answers change post `PaneEntries.folderSizesDidChange`, which only panes sorted by Size follow) hands `EntryPipeline.prepare(folderSizes:)` a snapshot,
+  `FolderSizeRanking.sorted` substitutes it for the sort only (**entries are never mutated**: the icon view and the status bar still read `entry.size`) and a folder **not measured yet has size −1,
+  which sorts last in both directions** (`Sorting.isUnmeasured`, mirrored in `FastOrder`; equal unmeasured ones by name). With the setting off a folder still has no size (nil) and sorts first ascending
+  as in L1. While answers come in `FolderSizeCoordinator` re-sorts at most once per `FolderSizePolicy.sortInterval` (≥ 0.4 s, 2.5 s at 100,000 entries) so rows move in steps.
+- **Live:** `FolderSizeWatcher` is one recursive FSEvents stream (file-level events with paths, 0.4 s latency) per watched root — the folders of the active pane and of every list pane while
+  sizes are on, never a volume's root, mapped back from `/private/…` to the spelling the app uses; a batch invalidates only the changed folders and their ancestors, and
+  `FileJournal.didRecord` (our own copies, moves, trashes) does the same at once. A brand-new stream is blind for ~0.7 s: `features["folder-size"].watch.live` lists the roots that are past it
+  (an e2e waits for it before changing a folder). Lost events (`MustScanSubDirs`, dropped) invalidate everything under the root.
+  **Make, start and stop the stream on the watcher's queue**: those FSEvents calls wait for `fseventsd` and held the main thread up to 323 ms on a busy Mac.
+- **Disk card seams** (`Features/Volumes/DiskCardSeams.swift`, additive in SB1's `DiskCardView`): `bar(context, volume) → AnyView?` replaces the stock gauge, `footer(context, volume) → AnyView?`
+  adds rows under the caption. FS1's bar is a 6 pt capsule — system accent for what is used, a light system blue for the folder's slice (the legend says "Light blue", whatever the accent is), `.quaternary` track, **no hex**; the slice is
+  taken out of the used part, never thinner than 1.2 % of the bar ("too small to show" below 0.05 %: the legend says so). The words come from `FolderSizeCardModel` (one place for the card and the test state).
+- **Test state** `features["folder-size"]`: `showInList`, `running` (paths of the walks that run), `results`, `walks {started, finished, cancelled, peak, waitingAtGate}`, `held`,
+  `watch {roots, live, batches, invalidations}`, `resorts`, `version`, `diskCard {kind, path, kicker, name, size, legend, calculating, needsCalculate, volume, usedPercent, slicePercent, tooSmall}`,
+  `visibleFolders` / `cells` (the folder rows on screen and their Size cells). Identifiers: `folder-size.card.kicker|name|size|legend|calculate|bar|slice`. e2e-only commands (`SE_E2E=1`):
+  `folder-size.test.hold-walks` / `release-walks` (walks wait at a gate: look at "Calculating…", count the walks that run at once, scroll a row away while its walk waits).
+- **Not built (say so, do not assume):** Hap's "keep the selection in place" scroll adjustment while a list re-sorts; the "From pane N ·" prefix of the card in split panes (the card follows the active pane);
+  Get Info is not rewired to the store; the icon / column / gallery views show no folder sizes (only the list has a Size column); a size is not shown for a folder inside a search result list;
+  the preview pane's subtitle and its "N items" line for a selection of several carry no folder sizes (only the Size row of ONE folder does).
+- **ST1 tests after FS1:** the real source is installed at launch, so a test that wants "nothing measured" holds the walks (`folder-size.test.hold-walks`) and one that wants the stand-in
+  (`status.e2e.fs1-install`) installs it BEFORE selecting a folder — the bar asks a source once per folder per selection.
+- **P1 tests after FS1:** a folder's "Size" row is no longer `--`: `P1_PreviewPaneTests.cards` waits for a filled row; the numbers are read by `FS1_FolderSizeTests.previewRow`.
 
 #### Video and audio (P6)
 
