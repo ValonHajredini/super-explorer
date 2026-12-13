@@ -168,14 +168,15 @@ final class PreviewPDFView: PDFView {
     /// True while a document is being put into the view: nothing a document asks for at that moment is a user's press.
     private var installingDocument = false
 
-    override var document: PDFDocument? {
-        get { super.document }
-        set {
-            installingDocument = true
-            defer { installingDocument = false }
-            pressed = nil
-            super.document = newValue
-        }
+    /// Puts a document into the view (or takes it out). Set the document through this, never through `document` itself.
+    ///
+    /// **Never override `document`** (or anything else PDFKit reads): PDFKit reads it on queues of its own, for one while it looks for
+    /// form fields on a page, and a Swift override is bound to the main actor, so that read ends the app.
+    func install(_ newDocument: PDFDocument?) {
+        installingDocument = true
+        defer { installingDocument = false }
+        pressed = nil
+        document = newDocument
     }
 
     /// Is this the address of a link on a page that is on screen right now?

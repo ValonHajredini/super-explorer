@@ -355,10 +355,15 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
         open()
     }
 
+    /// Test seam: reads the view's `document` on a background thread, as PDFKit itself does.
+    func readDocumentOffMain() {
+        pdfView.performSelector(inBackground: #selector(getter: PDFView.document), with: nil)
+    }
+
     private func show(_ document: PDFDocument?) {
         finder.cancel(notify: false)
         guard let document else {
-            pdfView.document = nil
+            pdfView.install(nil)
             phase = .failed
             message.stringValue = String(localized: "This PDF can’t be shown. It may be damaged or unsupported.")
             applyPhase()
@@ -367,7 +372,7 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
         if document.isLocked {
             // the password is asked for, tried once and forgotten (see `PDFLockView`); the locked document waits here until it is
             lockedDocument = document
-            pdfView.document = nil
+            pdfView.install(nil)
             lockView.reset()
             phase = .locked
             applyPhase()
@@ -389,7 +394,7 @@ final class PDFPreviewViewController: NSViewController, PreviewRendering, Previe
 
     private func install(_ document: PDFDocument) {
         lockedDocument = nil
-        pdfView.document = document
+        pdfView.install(document)
         phase = document.pageCount > 0 ? .loaded : .failed
         if phase == .failed {
             message.stringValue = String(localized: "This PDF has no pages to show.")

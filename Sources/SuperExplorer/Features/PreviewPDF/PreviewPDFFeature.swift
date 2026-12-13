@@ -37,6 +37,14 @@ final class PreviewPDFFeature: Feature {
             return pane.state.renderer as? PDFPreviewViewController
         }
 
+        // what PDFKit does on its own queues while it looks for form fields on a page: it asks the view for its document
+        if AppServices.shared.environment.isE2E {
+            app.commands.add(
+                Command(
+                    id: "preview.pdf.test.read-document-off-main", order: 905, title: "E2E Read PDF Document Off Main",
+                    run: { pdf($0)?.readDocumentOffMain() }))
+        }
+
         // Edit ▸ Find in PDF (⌥⌘F — ⌘F is the folder search), Find Next (⌘G), Find Previous (no key: ⇧⌘G is Finder's Go to Folder, the owner's
         // decision in N1 / G1; ⇧Return in the field and the ▲ button do the same)
         app.commands.add(
