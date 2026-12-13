@@ -88,6 +88,12 @@ struct K1_CommandPaletteTests {
             // found by its words, the first result is selected, ↩ runs it
             try await Self.retype(app, "icons")
             try await app.waitUntil("View as Icons is first") { Self.selected($0) == "view.as-icons" }
+            // a click on the empty part of the list leaves the selection where it is (two results: the middle is empty)
+            try await Self.retype(app, "view icons")
+            #expect(Self.ids(try await app.state()).count == 2)
+            try await app.click(identifier: "palette.list")
+            let kept = Self.selected(try await app.state())
+            #expect(kept == "view.as-icons")
             #expect(Self.row(try await app.state(), "view.as-icons")["title"].string == "View as Icons")
             try await app.key("return")
             try await Self.closed(app)
@@ -105,6 +111,12 @@ struct K1_CommandPaletteTests {
             try await app.waitUntil("notes.md is selected") { $0.pane.selectedNames == ["notes.md"] }
             try await Self.open(app, "get info")
             #expect(Self.row(try await app.state(), "file.get-info")["shortcut"].string == "⌘I")
+
+            // a click on a row runs it, also when what it runs is a sheet of its own
+            try await Self.retype(app, "go to folder")
+            try await app.click(identifier: "palette.row:go.to-folder")
+            try await Self.closed(app)
+            try await app.waitUntil("Go to Folder is open") { $0.feature("navigation")["goToFolderOpen"].bool == true }
         }
     }
 
@@ -125,6 +137,18 @@ struct K1_CommandPaletteTests {
             // the globe key shortcut reads as such, not as a bare letter
             try await Self.open(app, "full screen")
             #expect(Self.row(try await app.state(), "menu.toggleFullScreen:")["shortcut"].string != "F")
+            try await app.key("escape")
+            try await Self.closed(app)
+
+            // a command that needs the keyboard back gets it: New Folder starts naming the folder, and typing names it
+            try await Self.open(app, "new folder")
+            try await app.waitUntil("New Folder is selected") { Self.selected($0) == "file.new-folder" }
+            try await app.key("return")
+            try await Self.closed(app)
+            try await app.waitUntil("naming") { $0.feature("fileops")["rename"]["path"].string != nil }
+            try await app.type("Gamma")
+            try await app.key("return")
+            try await app.waitUntil("the folder is named") { $0.pane.visibleNames.contains("Gamma") }
         }
     }
 
@@ -163,6 +187,8 @@ struct K1_CommandPaletteTests {
             try await app.waitUntil("Beta is selected") { $0.pane.selectedNames == ["Beta"] }
 
             try await Self.open(app, "new")
+            // a sheet blocks ⌘Q unless it says otherwise (the driver cannot send Quit itself)
+            #expect(try await app.state().feature("palette")["blocksQuit"].bool == false)
             let ids = Self.ids(try await app.state())
             try #require(ids.count > 2)
             try await app.waitUntil("the first is selected") { Self.selected($0) == ids[0] }

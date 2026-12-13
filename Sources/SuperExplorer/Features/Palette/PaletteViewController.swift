@@ -263,7 +263,7 @@ final class PaletteViewController: NSViewController, NSSearchFieldDelegate, NSTa
     func controlTextDidChange(_ obj: Notification) {
         reload()
         let count = rowIndexes.count
-        if !query.isEmpty { announce(String(localized: "\(count) results")) }
+        if !query.isEmpty { announce(count == 1 ? String(localized: "1 result") : String(localized: "\(count) results")) }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -293,9 +293,11 @@ final class PaletteViewController: NSViewController, NSSearchFieldDelegate, NSTa
         return false
     }
 
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        if case .row = items[row] { return true }
-        return false
+    /// Only results can be selected, and a click on a title or on the empty part of the list keeps the one that is: there is always
+    /// something for ↩ to run.
+    func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
+        let results = proposed.filteredIndexSet { if case .row = items[$0] { true } else { false } }
+        return results.isEmpty ? tableView.selectedRowIndexes : results
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {

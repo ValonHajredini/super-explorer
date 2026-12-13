@@ -1594,8 +1594,8 @@ so a press on it there is not ours.
   (`PaletteCatalog`), with `menuTitle`, `menuHidden`, `when`, `checked` and the first chord as its shortcut. A command without a
   menu line is not listed unless `PaletteCatalog.place(ofMenuless:)` names it (sorting, Open in New Tab / Window, Show Package
   Contents). The standard AppKit lines (Undo, Select All, Settings…) are an allow-list of selectors there, too.
-- It is a **sheet** (`PalettePanel`, a `CloseableAuxiliaryWindow`), so nothing acts on the window behind it. What can run is read
-  before it opens; the chosen command runs after it has closed, in the context of the pane it was opened from.
+- It is a **sheet** (`PalettePanel`, a `CloseableAuxiliaryWindow`), so nothing acts on the window behind it. A sheet blocks ⌘Q
+  unless it sets `preventsApplicationTerminationWhenModal = false`, as this one does. What can run is read before it opens; the chosen command runs after it has closed, in the context of the pane it was opened from.
 - Scoring, sections and limits are Core (`FuzzyMatch`, `PaletteModel`); recents are `PaletteRecents` in the settings namespace
   `palette` (they follow moves and drop trashed or deleted folders). Test state: `features.palette`.
 

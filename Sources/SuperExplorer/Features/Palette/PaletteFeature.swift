@@ -38,6 +38,7 @@ enum Palette {
         let view = PaletteViewController(controller: controller, context: context)
         let panel = PalettePanel(contentViewController: view)
         panel.styleMask = [.titled]
+        panel.preventsApplicationTerminationWhenModal = false  // there is nothing to lose here: ⌘Q quits
         panel.onClose = { dismiss() }
         panel.onOpenInNewTab = { [weak view] in view?.openSelectionInNewTab() }
         view.dismissThen = { dismiss(then: $0) }
@@ -79,6 +80,7 @@ enum Palette {
         var state: [String: Any] = ["open": open != nil, "recentCommands": recents.commands, "recentFolders": recents.folders]
         guard let open else { return state }
         state["query"] = open.view.query
+        state["blocksQuit"] = open.panel.preventsApplicationTerminationWhenModal
         state["windowNumber"] = open.panel.sheetParent?.windowNumber ?? 0
         state["selected"] = open.view.selectedRow?.id ?? ""
         state["sections"] = open.view.sections.map { section -> [String: Any] in
