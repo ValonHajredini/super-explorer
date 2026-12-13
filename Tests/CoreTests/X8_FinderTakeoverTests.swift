@@ -332,4 +332,3 @@ struct ProcessStartTests {
         #expect(ProcessStart.effective(reportedLaunchDate: nil, processStart: nil) == nil, "neither known: the takeover takes nothing")
     }
 }
-

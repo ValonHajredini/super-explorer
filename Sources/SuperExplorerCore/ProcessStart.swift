@@ -15,5 +15,6 @@ public enum ProcessStart {
 
     /// The start of Finder as the takeover reads it: what Launch Services reports, else the kernel's start time of the process.
     /// `nil` when neither is known — the takeover then takes nothing.
-    public static func effective(reportedLaunchDate: Date?, processStart: Date?) -> Date? { reportedLaunchDate ?? processStart }
+    /// The kernel is only asked (the autoclosure only runs) when Launch Services has no date: the takeover reads this ten times a second.
+    public static func effective(reportedLaunchDate: Date?, processStart: @autoclosure () -> Date?) -> Date? { reportedLaunchDate ?? processStart() }
 }
