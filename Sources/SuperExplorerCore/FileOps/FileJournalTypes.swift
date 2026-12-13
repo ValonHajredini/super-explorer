@@ -16,6 +16,9 @@ public enum JournalOp: String, Sendable, Equatable, CaseIterable {
     case newFile
     /// Items moved to the Trash: `from` is where an item was, `to` where the Trash put it (what a put-back needs).
     case trash
+    /// An archive unpacked into a new folder next to it (P4): `from` is the archive, `to` the folder that appeared. Like a duplicate it
+    /// *creates* an item, so undoing it sends that folder to the Trash while it still holds what the extraction made.
+    case extract
 }
 
 /// One item an operation touched: where it was (`from`, nil for a new item) and where it is now (`to`).

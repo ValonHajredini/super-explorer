@@ -76,6 +76,17 @@ struct P2_PreviewTextTests {
         Dictionary(uniqueKeysWithValues: preview(state)["rows"].array.map { ($0["label"].string ?? "", $0["value"].string ?? "") })
     }
 
+    /// Select an HTML page, switch it to Source (P4) and give what the text view inside the HTML preview shows.
+    static func showPageSource(_ app: SuperExplorerApp, _ fx: Fixture, _ name: String) async throws -> JSONValue {
+        try await app.click(identifier: entry(fx, name))
+        try await app.waitUntil(timeout: 20, "\(name) is in the HTML preview") {
+            preview($0)["title"].string == name && preview($0)["renderer"].string == "preview.html"
+        }
+        try await app.command("preview.html.source")
+        try await app.waitUntil("the source of \(name)") { text($0)["sourceView"]["state"].string == "ready" }
+        return text(try await app.state())["sourceView"]
+    }
+
     /// Select `name` in the list and wait until the text renderer is `phase` for it.
     @discardableResult
     static func show(_ app: SuperExplorerApp, _ fx: Fixture, _ name: String, phase: String = "ready", timeout: TimeInterval = 15) async throws -> JSONValue {
@@ -214,7 +225,8 @@ struct P2_PreviewTextTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             for (name, _, language, token) in files {
-                let t = try await Self.show(app, fx, name)
+                // an HTML file is the HTML preview's (P4): its Source is this text view, asked for with the Rendered / Source switch
+                let t = name.hasSuffix(".html") ? try await Self.showPageSource(app, fx, name) : try await Self.show(app, fx, name)
                 #expect(t["kind"].string == "code" && t["language"].string == language, "\(name): \(t["kind"]) / \(t["language"])")
                 #expect((t["tokens"][token].int ?? 0) > 0, "\(name) has \(token) runs: \(t["tokens"])")
                 #expect(t["gutter"]["visible"].bool == true, "\(name) has line numbers")

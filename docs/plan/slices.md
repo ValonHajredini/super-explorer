@@ -117,7 +117,8 @@ the test driver) — but it ends in something a user can exercise.*
   Lane: `Features/PreviewPDF`. Hap reference: E4.8.
 
 ### P4 · Preview HTML and look inside ZIP archives
-- HTML in a locked-down web view (no JavaScript, no network, readable on dark). A ZIP lists its contents without
+- HTML in a locked-down web view: the page's own scripts run (owner decision), with no network, nothing read outside its
+  folder, no sound or prompts; readable on dark, Source in the text preview's view. A ZIP lists its contents without
   extracting; Extract Here / Extract To… (never overwrites).
   Lane: `Features/PreviewHTML`, `Features/Archives`. Hap reference: E4.3, E4.6, Q2.9.
 
