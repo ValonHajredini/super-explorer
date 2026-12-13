@@ -128,25 +128,31 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         let path = context.model.activePane.path
         if path != shownURL {
             shownURL = path
-            control.url = path
-            styleCrumbs()
+            showCrumbs(of: path)
         }
     }
 
-    /// As the artboard draws them: the disk's symbol only, the folder you are in bold, the ones above it in the secondary colour.
-    private func styleCrumbs() {
-        let items = control.pathItems
-        for (index, item) in items.enumerated() {
-            let current = index == items.count - 1
-            item.image = index == 0 ? NSImage(systemSymbolName: "internaldrive", accessibilityDescription: nil) : nil
-            item.attributedTitle = NSAttributedString(
-                string: item.title,
+    /// The whole path from the disk down, as the artboard draws it: the disk's symbol only, the folder you are in bold, the ones
+    /// above it in the secondary colour. We fill the crumbs ourselves: given just the folder, `NSPathControl` starts a path
+    /// inside your home at your home, leaving out "Macintosh HD › Users".
+    private func showCrumbs(of folder: URL) {
+        guard let cell = control.cell as? NSPathCell else { return }
+        let crumbs = Crumbs.folders(of: folder, rootName: FileManager.default.displayName(atPath: "/"))
+        cell.pathComponentCells = crumbs.enumerated().map { index, crumb in
+            let current = index == crumbs.count - 1
+            let component = NSPathComponentCell()
+            component.url = crumb.url
+            component.image = index == 0 ? NSImage(systemSymbolName: "internaldrive", accessibilityDescription: nil) : nil
+            component.attributedStringValue = NSAttributedString(
+                string: index == 0 ? crumb.label : FileManager.default.displayName(atPath: crumb.url.path),
                 attributes: [
                     .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: current ? .semibold : .regular),
                     .foregroundColor: current ? NSColor.labelColor : NSColor.secondaryLabelColor,
                 ])
+            return component
         }
-        control.pathItems = items
+        control.needsDisplay = true
+        needsLayout = true
     }
 
     /// The hint stands at the right of a bar that is wide enough for it and the crumbs.

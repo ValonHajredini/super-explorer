@@ -52,4 +52,13 @@ struct X3_AddressBarTests {
             try await app.waitForElement("the bar again") { $0.identifier == "pathbar" }
         }
     }
+
+    @Test("A folder inside your home shows the whole path from the disk, not from your home")
+    func crumbsStartAtTheDisk() async throws {
+        // (the real home: `NSPathControl` shortens that one only. Nothing is written and no picture is taken.)
+        try await SuperExplorerApp.withApp(startPath: NSHomeDirectory()) { app in
+            let crumbs = try await app.state().feature("pathbar")["crumbs"].strings
+            #expect(Array(crumbs.prefix(2)) == ["Macintosh HD", "Users"] && crumbs.count == 3, "\(crumbs.count) crumbs")
+        }
+    }
 }
