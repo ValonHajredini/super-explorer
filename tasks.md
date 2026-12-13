@@ -1,7 +1,7 @@
 # Super Explorer — tasks
 
 Status as of Sunday 13 December 2026, 01:30. GitLab main `5e58e8b` still has the PDF crash. Local main has the crash fix and FS1 merged
-(not pushed); FS1 tests are running. Installed app: build 211 (crash fix, no folder sizes).
+(not pushed); 1110 unit tests and 61 related e2e tests pass. Installed app: build 211 (crash fix, no folder sizes).
 
 Open: a folder's change watcher sometimes never reports a change (seen on main too). The full e2e run is still owed.
 
