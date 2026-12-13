@@ -24,6 +24,9 @@ final class BatchRenameModel {
     /// What went wrong with the last try.
     private(set) var failure: String?
 
+    /// A rename that could not be rolled back: the sheet's items are no longer where it says, so it renames nothing more.
+    private(set) var isStranded = false
+
     @ObservationIgnored private var existing: [URL: [String]] = [:]
     @ObservationIgnored var onFinish: () -> Void = {}
     @ObservationIgnored private let context: CommandContext
@@ -47,7 +50,7 @@ final class BatchRenameModel {
         return String(localized: "\(summary.changes) of \(sources.count) will be renamed")
     }
 
-    var canRename: Bool { isReady && !isBusy && summary.canRename }
+    var canRename: Bool { isReady && !isBusy && !isStranded && summary.canRename }
 
     private func update() {
         previews = BatchRename.preview(sources, settings, existing: existing, showsHidden: showsHidden)
@@ -89,13 +92,18 @@ final class BatchRenameModel {
                 onFinish()
                 return
             }
+            isStranded = !result.stranded.isEmpty
             failure = Self.describe(problem, stranded: result.stranded)
             reload()  // the name that got in the way shows up
         }
     }
 
     private static func describe(_ problem: FileOpFailure, stranded: [JournalItem]) -> String {
-        let why = String(localized: "“\(problem.name)” couldn’t be renamed. \(problem.reason.sentence)")
+        // for a taken name the failure names the name that was wanted, not the item that wanted it
+        let why =
+            problem.reason == .nameTaken
+            ? String(localized: "The name “\(problem.name)” is already taken.")
+            : String(localized: "“\(problem.name)” couldn’t be renamed. \(problem.reason.sentence)")
         if stranded.isEmpty { return String(localized: "\(why) Nothing was changed.") }
         let left = stranded.map { item in
             String(localized: "“\(item.from?.lastPathComponent ?? "")” is now “\(item.to?.lastPathComponent ?? "")”")

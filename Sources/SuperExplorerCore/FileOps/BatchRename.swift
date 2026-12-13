@@ -124,8 +124,11 @@ public enum BatchRename {
             let (base, ext) = FileNaming.split(source.name, isDirectory: source.isFolder)
             switch settings.mode {
             case .replace:
-                // `literal`: the characters as typed, no Unicode folding and case-sensitive
-                let next = settings.find.isEmpty ? base : base.replacingOccurrences(of: settings.find, with: settings.replaceWith, options: .literal)
+                // names come from the disk decomposed ("u" + "¨"), typed text composed ("ü"): compose both, then compare the
+                // characters as they are (`literal`: no folding, case-sensitive). A name nothing matched in stays "unchanged".
+                let find = settings.find.precomposedStringWithCanonicalMapping
+                let next = find.isEmpty
+                    ? base : base.precomposedStringWithCanonicalMapping.replacingOccurrences(of: find, with: settings.replaceWith, options: .literal)
                 return (next, ext)
             case .add:
                 return (settings.addPosition == .before ? settings.addText + base : base + settings.addText, ext)

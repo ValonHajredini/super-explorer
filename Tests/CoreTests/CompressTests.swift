@@ -70,6 +70,18 @@ struct CompressTests {
         #expect(try box.names() == ["a.txt"])
     }
 
+    @Test func anUnreadableItemInsideFailsInPlainWordsAndLeavesNoHalfArchive() throws {
+        let box = try Sandbox()
+        try box.file("Folder/open.txt", "o")
+        try box.file("Folder/locked.txt", "l")
+        let locked = box.url("Folder/locked.txt").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: locked) }
+        let r = ops.compress([box.url("Folder")])
+        #expect(r.items.isEmpty && r.failures.map(\.reason) == [.permissionDenied], "\(r.failures)")
+        #expect(try box.names() == ["Folder"])
+    }
+
     @Test func cancelEndsTheToolAndLeavesNothing() async throws {
         let box = try Sandbox()
         try box.file("a.txt", "a")

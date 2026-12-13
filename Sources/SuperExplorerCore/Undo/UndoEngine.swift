@@ -202,6 +202,8 @@ public enum UndoEngine {
             } catch let blocked as RenameRunner.Failure {
                 let pair = candidates[blocked.index].pair
                 if !blocked.stranded.isEmpty {
+                    // they did move: whoever remembers their paths follows, even though nothing counts as undone
+                    outcome.events = [(.rename, blocked.stranded)]
                     for left in blocked.stranded {
                         let words = "It could not be put back and is now called “\(left.to?.lastPathComponent ?? "")”."
                         refuse(UndoFailure(.other(left.from, words)))

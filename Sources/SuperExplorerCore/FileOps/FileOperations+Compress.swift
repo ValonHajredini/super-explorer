@@ -94,9 +94,7 @@ extension FileOperations {
         } catch is TransferCancelled {
             result.cancelled = true
         } catch let error as ArchiverError {
-            let reason: FileOpFailure.Reason =
-                error.message.localizedCaseInsensitiveContains("no space left") ? .diskFull : .other(error.message)
-            result.failures.append(FileOpFailure(url: first, reason: reason))
+            result.failures.append(FileOpFailure(url: first, reason: Self.reason(archiverSaid: error.message)))
         } catch {
             result.failures.append(FileOpFailure(url: first, error: error))
         }
@@ -104,7 +102,17 @@ extension FileOperations {
     }
 
     private struct ArchiverError: Error {
+        /// What the tool wrote to its error output.
         var message: String
+    }
+
+    /// Plain words for what the archiver said: its own lines name paths inside the hidden working folder.
+    private static func reason(archiverSaid said: String) -> FileOpFailure.Reason {
+        let said = said.lowercased()
+        if said.contains("no space left") { return .diskFull }
+        if said.contains("permission denied") || said.contains("operation not permitted") { return .permissionDenied }
+        if said.contains("read-only file system") { return .readOnlyVolume }
+        return .other("The archive couldn’t be made.")
     }
 
     /// Run the archiver (an argument array, never a shell line) and wait; a cancel ends it by its own pid.
@@ -130,11 +138,7 @@ extension FileOperations {
         try transfer?.throwIfCancelled()
         guard process.terminationStatus == 0 else {
             let said = ((try? Data(contentsOf: errors)) ?? Data()).prefix(4_096)
-            let line = String(decoding: said, as: UTF8.self)
-                .split(separator: "\n")
-                .map { $0.replacingOccurrences(of: "ditto: ", with: "").trimmingCharacters(in: .whitespaces) }
-                .first { !$0.isEmpty }
-            throw ArchiverError(message: line ?? "The archive couldn’t be made.")
+            throw ArchiverError(message: String(decoding: said, as: UTF8.self))
         }
     }
 }

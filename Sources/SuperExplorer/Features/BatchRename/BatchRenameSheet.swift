@@ -45,6 +45,8 @@ struct BatchRenameSheet: View {
                 Spacer()
                 Button("Cancel", action: cancel)
                     .keyboardShortcut(.cancelAction)
+                    // the rename cannot be stopped half-way, and closing now would lose what it says if it fails
+                    .disabled(model.isBusy)
                     .accessibilityIdentifier("rename.cancel")
                 Button("Rename") { model.rename() }
                     .keyboardShortcut(.defaultAction)

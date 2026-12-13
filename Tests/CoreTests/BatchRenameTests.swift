@@ -30,6 +30,14 @@ struct BatchRenameTests {
         #expect(BatchRename.newNames(sources, Self.settings(.replace)) == sources.map(\.name), "nothing to find: nothing changes")
     }
 
+    @Test func replaceTextMatchesTypedLettersInDecomposedDiskNames() {
+        // the disk answers "u" + combining diaeresis; a text field gives the single letter
+        let sources = [Self.source("Mu\u{308}ller.txt")]
+        #expect(BatchRename.newNames(sources, Self.settings(.replace) { $0.find = "\u{FC}"; $0.replaceWith = "ue" }) == ["Mueller.txt"])
+        let plain = BatchRename.preview(sources, Self.settings(.replace) { $0.find = "u"; $0.replaceWith = "x" }, existing: [:])
+        #expect(BatchRename.summary(plain).changes == 0, "a plain u is not the ü")
+    }
+
     @Test func addTextGoesBeforeOrAfterTheBaseName() {
         let sources = [Self.source("a.txt"), Self.source("Photos 2026.07", folder: true)]
         #expect(BatchRename.newNames(sources, Self.settings(.add) { $0.addText = "_old" }) == ["a_old.txt", "Photos 2026.07_old"])
@@ -236,6 +244,24 @@ struct BatchRenameTests {
         #expect(undone.failures.count == 2 && !undone.isStale)
         #expect(try Self.contents(box) == ["a": "somebody else's", "a2": "a", "c": "c"])
         #expect(undone.record.items.count == 1)
+    }
+
+    @Test func anUndoThatCannotBeRolledBackStillSaysWhatMoved() throws {
+        let box = try Sandbox()
+        for name in ["a", "b"] { try box.file(name, name) }
+        let renamed = ops.renameMany(Self.pairs(box, [("a", "a2"), ("b", "b2")]))
+        let kept = record(renamed.items)
+        var failing = env
+        failing.moveWithoutReplacing = { source, target in
+            // taking "a2" back works; "b2" fails, and so does undoing the first step
+            if target.lastPathComponent != "a" { throw POSIXError(.EPERM) }
+            try FileSystem.moveWithoutReplacing(source, to: target)
+        }
+        let outcome = UndoEngine.apply(kept, .undo, env: failing)
+        #expect(outcome.done.isEmpty && !outcome.failures.isEmpty)
+        #expect(outcome.events.map(\.op) == [.rename])
+        #expect(outcome.events.first?.items.map(\.to) == [box.url("a").fileNormalized])
+        #expect(try box.names() == ["a", "b2"])
     }
 
     @Test func theEditMenuNamesTheBatch() {
