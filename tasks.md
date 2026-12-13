@@ -28,6 +28,13 @@ build 301: "fixed — no resize".
 X10b (13 December): after a takeover macOS's activation + Space switch handed the focus back to an OLDER window of ours (live: 180 ms
 after the taken window became key). For 2 s the taken window wins it back from an older browser window — never from a click or key
 press of the user's, a sheet, an alert, Settings or Quick Look.
+X14 (14 December): typing a name selects it with no click first, in icon, list, column and gallery view and in search results:
+"h" selects the first H-name, "home" selects Home. When no name starts with what was typed, the nearest name is selected
+instead of nothing — the longest shared start first, then the fewest typos ("hoem", "homx" → Home), then the alphabetical
+neighbour. A ~1 s pause starts a new word; Space in a name is typed, Space alone is Quick Look; a held key types once. AppKit's
+own type-select in the list and columns skipped the row the word began on, so all four views share GridTypeSelect now.
+Review fixed a stale search start after a refresh between keys. 1522 unit tests; e2e X14 (9) on merged main; related suites
+L1, V1, V2, V3, Q1, S1, MS1 pass, with 2 load-sensitive L1 budgets passing on rerun. Installed build 322 (Developer ID).
 X11 (13 December): the installer (DMG) window has a background picture drawn with Codex + a caption; Finder now also applies the
 layout's 128-point icons (its icvp needs the background colour keys — before, a real Finder showed 48). Version 0.9.0.
 X3 (13 December): the bar fills the toolbar (121 related e2e tests rerun after that change). 1421 unit tests pass; full e2e run in two halves (646 tests), 6 failures: 3 from X3, fixed and their
