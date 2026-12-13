@@ -62,7 +62,11 @@ check "Applications is a link to /Applications" test "$(readlink "$MNT/Applicati
 if [ -f "$MNT/.DS_Store" ]; then
   if swiftc -O "$ROOT/scripts/dmg-layout.swift" -o "$TOOLS/dmg-layout" >/dev/null 2>&1 && "$TOOLS/dmg-layout" check "$MNT/.DS_Store" >"$TOOLS/layout.txt" 2>&1; then
     pass "the window layout reads back ($(grep -c . "$TOOLS/layout.txt") records: $(grep -o 'WindowBounds=.*' "$TOOLS/layout.txt"))"
-    if [ -f "$MNT/.background/background.tiff" ]; then   # X11: the background picture, and Finder's way to it
+    # X11: the background picture, and Finder's way to it (a disk built from a checkout that has the picture must carry it)
+    if [ -f "$ROOT/Resources/dmg/background.tiff" ]; then
+      check "the disk carries the background picture (.background/background.tiff)" test -f "$MNT/.background/background.tiff"
+    fi
+    if [ -f "$MNT/.background/background.tiff" ]; then
       check "the window shows a picture (backgroundType 2)" grep -q "backgroundType=2" "$TOOLS/layout.txt"
       check "the background bookmark finds the picture on this disk, wherever it is mounted" grep -qF "background=$(cd "$MNT" && pwd -P)/.background/background.tiff" "$TOOLS/layout.txt"
     fi

@@ -43,6 +43,7 @@ if [ "${DMG_LAYOUT:-1}" != "0" ]; then
   if [ -f "$BACKGROUND" ]; then
     mkdir "$STAGE/.background" && cp "$BACKGROUND" "$STAGE/.background/background.tiff"   # the .DS_Store follows in step 3
   else
+    echo "make-dmg: $BACKGROUND is missing: the window gets no background picture" >&2
     "$WORK/dmg-layout" write "$STAGE/.DS_Store" "$APP_FILE" Applications
   fi
 fi

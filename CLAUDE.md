@@ -2018,8 +2018,10 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   OLD window key again — measured 180 ms after the taken window had become key, with the taken window on the other display left inactive. For 2 s
   after a takeover (`TakeoverFocus.keep`, from `WindowManager.takePlace` and for a window that already showed the folder) the taken window gets the
   focus back whenever it resigns key while the event at hand is no click and no key press, or when the app becomes active / the Space changes
-  while it is not key. A window the user clicks or picks with the keyboard is never taken back; a closed or minimised one is left alone. Under
-  e2e the app is never active, so it never acts: a hand check (two displays, the old window on another Space of the other display).
+  while it is not key. A window the user clicks (mouse-down, or the mouse-up of a menu pick) or picks with the keyboard — event no older than 0.5 s,
+  `NSApp.currentEvent` is stale when a Space switch posts the notification — is never taken back; a closed or minimised one is left alone, and so is a
+  focus that went to a sheet, an alert or modal loop, Settings or a Quick Look panel (only a key window that is another browser window is taken back
+  from). `keep` returns at once under e2e (review): a hand check (two displays, the old window on another Space of the other display).
   Review (X9): a minimised window that already shows the folder is deminiaturised. **A folder that cannot be opened here leaves Finder's window as it is** (X10; X9 closed first and handed the folder back to
   Finder with `opener.open`): when `OpenFromOutside.receive(…, onNothingToOpen:)` finds nothing to open (gone, unreadable for us) Finder's window is never closed (`leftInFinder` in the test state; e2e
   `unopenableFolderStaysInFinder`). The one-window script returns `ok<TAB>l,t,r,b<TAB>path` (X10: the window's `bounds`, see below; the older `ok<TAB>path` still parses)
