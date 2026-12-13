@@ -829,6 +829,8 @@ System Settings ▸ Appearance ▸ Sidebar icon size, native insertion lines and
 - **Disk card** (`.bottom` section, order 10): the volume of the active pane's folder — name, the system's capacity gauge (accent tint) and
   "120 GB available of 494 GB" from `volumeAvailableCapacityForImportantUsage` (what Finder calls available, purgeable space included). Re-read
   when the pane goes somewhere and every 30 s while the sidebar is on screen (`VolumesStore.refreshCapacity`).
+- **The title's menu** (right-click / ⌘-click the title) is filled by us (`Features/Navigation/TitlePathMenu.swift`): AppKit's own
+  lines open the Finder. A choice navigates the active pane with the folder we came from selected.
 - **App memory** (`Features/AppMemory`, `.bottom` section, order 20): "Memory: 182 MB" (`ProcessMemory`, the app's `phys_footprint`,
   Activity Monitor's figure; shells and web content processes are not in it), read every 2 s while the sidebar is on screen, and the
   terminal button (`terminal.open-here`). Ids `sidebar.app-memory` / `sidebar.terminal`; state `features.app-memory`.
