@@ -51,8 +51,11 @@ struct AppMemoryView: View {
             .accessibilityLabel(String(localized: "Open Terminal Here"))
             .accessibilityIdentifier("sidebar.terminal")
         }
+        .controlSize(.small)
+        // as low as it can be: every point here is one the sidebar's list loses (the disk card above has its own margin)
         .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .padding(.top, -6)
+        .padding(.bottom, 6)
         .task(id: onScreen) {
             guard onScreen else { return }
             while !Task.isCancelled {
