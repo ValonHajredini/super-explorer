@@ -128,7 +128,12 @@ final class SystemFinderBridge: FinderBridge {
         return cachedFinder
     }
 
-    var finderLaunchDate: Date? { finder?.launchDate }
+    /// `launchDate` is `nil` for Finder (not launched through Launch Services): the kernel's start time of the process stands in.
+    var finderLaunchDate: Date? {
+        guard let finder else { return nil }
+        return ProcessStart.effective(
+            reportedLaunchDate: finder.launchDate, processStart: ProcessStart.date(of: finder.processIdentifier))
+    }
 
     func onScreenWindowNumbers() -> Set<Int> {
         guard let finder else { return [] }
@@ -164,8 +169,11 @@ final class FakeFinderBridge: FinderBridge {
     private(set) var accessAsks = 0
     var isFinderFrontmost = false
     var isOptionDown = false
-    /// A test makes Finder (re)start by setting this.
-    var finderLaunchDate: Date? = Date(timeIntervalSince1970: 1_000_000)
+    /// What `NSRunningApplication.launchDate` says (the real Finder's is `nil`) and what the kernel says of the process: a test makes
+    /// Finder (re)start by setting them.
+    var reportedLaunchDate: Date? = Date(timeIntervalSince1970: 1_000_000)
+    var processStart: Date? = Date(timeIntervalSince1970: 1_000_000)
+    var finderLaunchDate: Date? { ProcessStart.effective(reportedLaunchDate: reportedLaunchDate, processStart: processStart) }
     /// A Finder that is slow (every Apple event takes this long), as the real one is.
     var delay: Duration = .milliseconds(60)
 

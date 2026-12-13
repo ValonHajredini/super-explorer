@@ -10,7 +10,7 @@ import SuperExplorerCore
 /// Recents), `{"op":"front","value":true}` (Finder comes to / leaves the front), `{"op":"option","value":true}` (⌥ down / up),
 /// `{"op":"access","value":"allowed|denied|undetermined|notRunning"}`, `{"op":"existing","id":7,"path":"/folder"}` (a window that is
 /// already there), `{"op":"hidden","id":900,"path":"/folder"}` (Finder lists it, the window server does not: minimised — `show` brings it into
-/// view), `{"op":"window-server","value":"fails"}` / `{"op":"list","value":"fails"}` (the window server's list / Finder's list fails; anything else = works), `{"op":"relaunch","ago":0}` (Finder was launched this many seconds ago), `{"op":"clear"}`, `{"op":"delay","ms":300}` (Finder's speed), `{"op":"login","value":"on|off|needsApproval|unavailable"}`
+/// view), `{"op":"window-server","value":"fails"}` / `{"op":"list","value":"fails"}` (the window server's list / Finder's list fails; anything else = works), `{"op":"relaunch","ago":0}` (Finder was launched this many seconds ago), `{"op":"launch-date","value":"unknown"}` / `{"op":"process-start","ago":3600}` (what `NSRunningApplication.launchDate` and the kernel say of Finder's start), `{"op":"clear"}`, `{"op":"delay","ms":300}` (Finder's speed), `{"op":"login","value":"on|off|needsApproval|unavailable"}`
 /// (what the system says the login item is — changed in System Settings), `{"op":"login-fails"}`.
 final class FinderTakeoverFeature: Feature {
     static let openAutomationSettings = "finder-takeover.open-automation-settings"
@@ -91,7 +91,14 @@ final class FinderTakeoverFeature: Feature {
                 case "hidden": fake.add(id: step["id"] as? Int ?? 0, path: step["path"] as? String, hidden: true)
                 case "window-server": fake.windowServerFails = step["value"] as? String == "fails"
                 case "list": fake.listFails = step["value"] as? String == "fails"
-                case "relaunch": fake.finderLaunchDate = Date().addingTimeInterval(-(step["ago"] as? Double ?? 0))
+                case "relaunch":
+                    let start = Date().addingTimeInterval(-(step["ago"] as? Double ?? 0))
+                    fake.reportedLaunchDate = start
+                    fake.processStart = start
+                case "launch-date":   // what NSRunningApplication reports: {"value":"unknown"} like the real Finder, or "ago" seconds
+                    fake.reportedLaunchDate = step["value"] as? String == "unknown" ? nil : Date().addingTimeInterval(-(step["ago"] as? Double ?? 0))
+                case "process-start":   // what the kernel says; {"value":"unknown"} or "ago" seconds
+                    fake.processStart = step["value"] as? String == "unknown" ? nil : Date().addingTimeInterval(-(step["ago"] as? Double ?? 0))
                 case "show": fake.show(id: step["id"] as? Int ?? 0)
                 case "front":
                     fake.isFinderFrontmost = step["value"] as? Bool ?? false
