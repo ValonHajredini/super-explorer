@@ -10,7 +10,10 @@ final class SettingsFeature: Feature {
             SettingsPaneContribution(
                 id: "general", order: 10, title: String(localized: "General"), symbol: "gearshape",
                 view: { AnyView(GeneralSettingsView()) },
-                willShow: { Task { await PreferencesStore.shared.verifyFolder() } }))
+                willShow: {
+                    Task { await PreferencesStore.shared.verifyFolder() }
+                    FileViewerStore.shared.refresh()  // X7: the Mac's "Show in Finder" may have changed while the window was closed
+                }))
         app.settingsPanes.add(
             SettingsPaneContribution(
                 id: "sidebar", order: 30, title: String(localized: "Sidebar"), symbol: "sidebar.left",

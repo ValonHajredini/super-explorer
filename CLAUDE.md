@@ -2627,6 +2627,38 @@ A loaded page that is one flat colour says why under the card (`preview-html.bla
 - Test seam (`SE_E2E=1`): the folder panel is the file `<SE_USER_DATA>/e2e-settings-pick.json` (`{"path": …}`; none = Cancel).
   `features.settings` reports the values, `folderMissing`, `folderAsks`, `isOpen`, `windowNumber` (drive it with `app.overlay(n)`:
   pop-ups with `.popUp(identifier:pick:)`; close it with ⌘W sent to that window — the driver's `menu` acts for the browser window).
+- **Show in Finder → Super Explorer (X7: `Features/FileViewer`, Core `FileViewerSetting`).** The checkbox **Use Super Explorer for “Show in Finder”** (Settings ▸
+  General, under Show hidden files; `settings.file-viewer`, off by default) makes the app the Mac's file viewer: the user's **global** `NSFileViewer`
+  preference (`CFPreferencesSetValue("NSFileViewer", …, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)` + synchronize —
+  what `defaults write -g NSFileViewer -string <id>` does; ForkLift and Path Finder use the same key) becomes `Bundle.main.bundleIdentifier`, never a typed
+  string (outside a bundle — a bare `swift run` binary — there is none: the box is disabled and nothing is written). Another app's Show / Reveal in Finder (`NSWorkspace.activateFileViewerSelecting` / `selectFile(_:inFileViewerRootedAtPath:)`) then comes to
+  Super Explorer through R1's `application(_:open:)`: a tab on the file's folder, the file selected. Making an app the default for *folders* is locked on
+  macOS 27 (`LSSetDefaultRoleHandlerForContentType` / `NSWorkspace.setDefaultApplication` return -50 for `public.folder`), and the Desktop opens folders
+  by itself — so the footnote says folders opened on the Desktop or in Finder still open in Finder.
+  - **The rules are Core's `FileViewerSetting(ownID:current:)`** (pure, `FileViewerSettingTests`): no key, a blank one or `com.apple.finder` = Finder; our id
+    (case-insensitive) = us = the checkbox is on; anything else = another app (`otherID`). Tick = `.set(ownID)` over whoever had it; **untick = `.remove`
+    only while the key still names Super Explorer** — another app's value is never removed or overwritten (`FileViewerStore.set(on:)` reads the preference
+    afresh before it decides, so a change made since the box was drawn counts).
+  - **The box shows the real state**, read (never remembered) when the General pane appears (`onAppear`), when the Settings window is shown
+    (`willShow`) and when the app becomes active (`didBecomeActive`; `defaults write/delete -g NSFileViewer` in Terminal, or ForkLift taking it). When another
+    app holds it the box is off and a line says "Now: ForkLift" (`settings.file-viewer-now`; the app's name from `urlForApplication(withBundleIdentifier:)`'s
+    `CFBundleDisplayName` / `CFBundleName`, the bundle identifier when no such app is installed).
+  - **Test seam (STRICT — the developer's real Mac is never touched):** under `SE_E2E=1` the store never reads or writes the real global domain. The file
+    `<SE_USER_DATA>/e2e-file-viewer.json` (`{"NSFileViewer": "<id>"}`; **absent = no value**, an untick deletes it) stands in for it, and
+    `features.fileViewer` = `{ownID, value, owner: finder|us|other, isOn, otherID, otherName, source: file|system, reads, writes}`. A test seeds the file, then
+    says "the app came forward" with the command `access.e2e-app-activated`. **Never deliver a reveal/open by bundle identifier in a test** (the installed app
+    and every dev build share it; Launch Services would hand it to the developer's running copy): use R1's `open-from-outside.e2e-deliver`.
+    Tests: `Tests/E2ETests/X7_ShowInFinderTests.swift`.
+  - **Findings (measured on macOS 27.2.1 with a copy of the app under a unique bundle identifier and a helper that calls `NSWorkspace` — the helper's
+    `-NSFileViewer <id>` argument-domain override, and for the live check the real key set for a second and deleted again):**
+    (1) *Running apps pick the change up at once.* A helper process started BEFORE `defaults write -g NSFileViewer <id>` sent its reveal to the new app, and
+    its effective value followed `write` and `delete` within half a second — so there is no "reopen the app" sentence in the footnote. (A client that
+    caches the key itself could still differ; only an AppKit client was measured.)
+    (2) *A reveal is not distinguishable from an open.* `selectFile`, `activateFileViewerSelecting`, of a file and of a folder, all arrive as
+    `aevt/odoc` with the direct object a `bmrk` bookmark and `aapd:1` — byte for byte the event `open -a <app> <file>` sends (the attributes differ only
+    in the sender's pid). So a revealed **folder** opens the folder itself (R1's rule), not its parent with the folder selected as Finder does; a revealed
+    file opens its folder with the file selected, which is what matters. To re-measure: log `NSAppleEventManager.shared().currentAppleEvent` in
+    `OpenFromOutside.receive` (a temporary line), run a copy of the app with another `CFBundleIdentifier` (re-signed ad hoc), and point the helper at it.
 
 ### Terminal (TM1: `Features/Terminal`, Core `Terminal/`, `Vendor/SwiftTerm`)
 
