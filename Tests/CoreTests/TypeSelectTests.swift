@@ -114,6 +114,36 @@ struct NearestMatchTests {
         #expect(hit("zx").firstStart == nil, "no name starts with it: the nearest, nothing to narrow by")
     }
 
+    /// The incremental search (each letter starts where the shorter word first matched) must give, at every key, exactly what
+    /// a scan of the whole list for the whole word gives — on lists full of accents, NFD spellings, ß, case and spaces.
+    @Test func typingLetterByLetterGivesWhatAFullScanGives() {
+        var generator = SystemRandomNumberGenerator()
+        let pieces = ["a", "A", "e", "E", "é", "É", "e\u{301}", "ß", "s", "S", "ss", "x", " ", "r", "R", "ü", "u", "o", "ø", "1"]
+        func randomName(using rng: inout SystemRandomNumberGenerator) -> String {
+            (0..<Int.random(in: 1...6, using: &rng)).map { _ in pieces.randomElement(using: &rng)! }.joined()
+        }
+        for _ in 0..<300 {
+            let names = (0..<Int.random(in: 1...40, using: &generator)).map { _ in randomName(using: &generator) }
+            // words: a start of one of the names (so there are hits) or random letters (so there are none)
+            for _ in 0..<6 {
+                let word: [String] = Bool.random()
+                    ? names.randomElement(using: &generator)!.map { String($0) }
+                    : (0..<Int.random(in: 1...5, using: &generator)).map { _ in pieces.randomElement(using: &generator)! }
+                var typed = ""
+                var narrowing: (word: String, start: Int)?
+                for letter in word {
+                    typed += letter
+                    var start = 0
+                    if let narrowing, typed.count > narrowing.word.count, typed.hasPrefix(narrowing.word) { start = narrowing.start }
+                    let incremental = NameFolding.nearestMatch(count: names.count, typed: typed, from: start) { names[$0] }
+                    let full = NameFolding.nearestMatch(count: names.count, typed: typed) { names[$0] }
+                    #expect(incremental.index == full, "\(typed) in \(names): from \(start) gave \(String(describing: incremental.index)), a full scan \(String(describing: full))")
+                    narrowing = incremental.firstStart.map { (typed, $0) }
+                }
+            }
+        }
+    }
+
     @Test func entriesAreSearchedByName() {
         let entries = ["Hello", "Home", "Hotel"].map {
             FileEntry(url: URL(fileURLWithPath: "/tmp/\($0)"), isDirectory: true)

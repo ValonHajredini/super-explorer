@@ -10,6 +10,7 @@ import SuperExplorerCore
 ///
 /// - A key with ⌘, ⌃ or ⌥ is a shortcut, never a letter (⇧ makes a capital). Return, Tab, Esc, Delete and the arrows are not
 ///   characters of a name (`TypeSelect.accepts`), and any such key ends the word — ← then "m" starts a new one.
+/// - A repeat of a held key is swallowed (ignored, not typed).
 /// - A pause (`TypeSelect.pause`) starts a new word; Space is part of the name only once one is under way — a Space with nothing
 ///   typed is Quick Look's (`QuickLookTypeSelect`, which asks `typeSelectInProgress` of the first responder).
 /// - While a name is edited (inline rename) or a sheet is up the keys never come here: the field editor / the sheet has the keyboard.
@@ -38,6 +39,9 @@ final class GridTypeSelect {
             reset()
             return .ignored
         }
+        // a key held down repeats ("aaaaaa…"): a repeat is not another letter of the name — it is used up and does nothing, so
+        // holding a key never scans a big folder thirty times a second
+        if event.isARepeat { return .typed(nil) }
         let word = buffer.type(characters, at: event.timestamp)
         var start = 0
         if let narrowing, narrowing.count == count, word.count > narrowing.word.count, word.hasPrefix(narrowing.word) { start = narrowing.start }

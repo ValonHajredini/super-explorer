@@ -222,4 +222,28 @@ struct TypeToSelectTests {
             try await Self.selected(app, ["Home"], "hoem selects Home in a new tab")
         }
     }
+
+    @Test("the results of a search (a list of hits from below the folder) type-select too, and the search stays")
+    func searchResultsTypeSelect() async throws {
+        let fx = try Fixture.make([
+            "Projects/auth-notes.txt": "1", "Projects/web/Auth.tsx": "2", "Projects/api/auth.ts": "3", "Projects/api/authors.md": "4",
+        ])
+        let home = try Fixture.makeHome()
+        defer { fx.delete(); home.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path("Projects"), home: home.path) { app in
+            try await app.searchFor("auth")
+            try await app.waitForSearch("four hits") { $0["count"].int == 4 }
+            // a click on a hit gives the results the keyboard; then typing picks among the hits' names
+            try await app.click(identifier: "entry:\(fx.path("Projects/web/Auth.tsx"))")
+            try await Self.selected(app, ["Auth.tsx"], "a hit is selected")
+            try await Self.pause()
+            try await app.type("authors")
+            try await Self.selected(app, ["authors.md"], "authors selects authors.md among the hits")
+            try await Self.pause()
+            try await app.type("authx")  // no hit starts with it: the nearest one
+            try await app.waitUntil("a hit is selected") { $0.pane.selectedNames.count == 1 }
+            let search = try await app.search()
+            #expect(search["query"].string == "auth" && search["count"].int == 4, "typing in the results leaves the search alone")
+        }
+    }
 }
