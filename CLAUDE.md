@@ -2001,6 +2001,14 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   e2e `Tests/E2ETests/X10_WindowInFindersPlaceTests.swift` (frame, a small window growing, no frame = cascaded, Finder closed only after ours is open) + `X8 …unopenableFolderStaysInFinder`; rules
   `Tests/CoreTests/X10_WindowInPlaceTests.swift`; picture `docs/screenshots/X10-window-in-finders-place.png`. **Hand check that needs no prompt:** launch the test copy's executable straight from the shell
   (`nohup "<copy>/Contents/MacOS/SuperExplorer" &`, not `open`): it is then the terminal's responsibility and borrows the terminal's Automation permission for Finder — no question for a new bundle id.
+- **The taken window keeps the focus (X10b, `Features/Windows/TakeoverFocus.swift`).** The activation is asked for at once and usually goes through
+  BEFORE our window exists (installed build: in front 30 ms after Finder's window showed, our window 270 ms later). macOS then switches a display to
+  the Space of the window that was key ("switch to a Space with open windows for the application"), and when that slide ends AppKit makes that
+  OLD window key again — measured 180 ms after the taken window had become key, with the taken window on the other display left inactive. For 2 s
+  after a takeover (`TakeoverFocus.keep`, from `WindowManager.takePlace` and for a window that already showed the folder) the taken window gets the
+  focus back whenever it resigns key while the event at hand is no click and no key press, or when the app becomes active / the Space changes
+  while it is not key. A window the user clicks or picks with the keyboard is never taken back; a closed or minimised one is left alone. Under
+  e2e the app is never active, so it never acts: a hand check (two displays, the old window on another Space of the other display).
   Review (X9): a minimised window that already shows the folder is deminiaturised. **A folder that cannot be opened here leaves Finder's window as it is** (X10; X9 closed first and handed the folder back to
   Finder with `opener.open`): when `OpenFromOutside.receive(…, onNothingToOpen:)` finds nothing to open (gone, unreadable for us) Finder's window is never closed (`leftInFinder` in the test state; e2e
   `unopenableFolderStaysInFinder`). The one-window script returns `ok<TAB>l,t,r,b<TAB>path` (X10: the window's `bounds`, see below; the older `ok<TAB>path` still parses)
