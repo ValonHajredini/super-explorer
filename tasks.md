@@ -28,6 +28,15 @@ build 301: "fixed — no resize".
 X10b (13 December): after a takeover macOS's activation + Space switch handed the focus back to an OLDER window of ours (live: 180 ms
 after the taken window became key). For 2 s the taken window wins it back from an older browser window — never from a click or key
 press of the user's, a sheet, an alert, Settings or Quick Look.
+X16 (14 December): folders look like Finder's. A folder with something in it shows the white paper sheet, an empty one
+does not, in the list, icon, column and gallery views, search results, the preview card, tabs and crumbs; the sheet follows the
+contents within ~1 s, also for changes made outside the app. Right-click / File ▸ Folder Color ▸ (No Color + Finder's 7
+colours) recolours folders; Finder shows the same colour because on macOS 27 a folder's colour IS its colour tag (the last
+coloured tag wins), ⌘Z undoes. Icons come from Quick Look's .icon (the only public API with the sheet and the tint).
+Review fixed tab / Drop Stack / crumb icons that never repainted, a retry loop on failure, stale bare-path icons and
+over-eager SwiftUI redraws. 1539 unit tests; e2e X16 (10) on merged main; related suites pass alone. Left: a hung network
+volume can hold up to 12 Quick Look requests with no timeout; a dropped-event rescan in the icon grid does not re-ask child
+sheets. Not installed yet.
 X14 (14 December): typing a name selects it with no click first, in icon, list, column and gallery view and in search results:
 "h" selects the first H-name, "home" selects Home. When no name starts with what was typed, the nearest name is selected
 instead of nothing — the longest shared start first, then the fewest typos ("hoem", "homx" → Home), then the alphabetical
@@ -114,6 +123,7 @@ Open:
 - [x] X10 — a Desktop double-click no longer shows a small window that then grows: Super Explorer's window opens in Finder's window's place
 - [x] X10b — the taken window keeps the focus when macOS switches another display's Space
 - [x] X11 — the installer window has a background picture (Codex) and 128-point icons; version 0.9.0
+- [x] X16 — folders show Finder's paper sheet when they hold something; Folder Color ▸ (the colour tag Finder shows)
 
 ## Not done (1)
 
