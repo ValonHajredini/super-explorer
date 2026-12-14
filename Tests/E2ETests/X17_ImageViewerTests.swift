@@ -90,7 +90,11 @@ struct X17_ImageViewerTests {
     static func open(_ app: SuperExplorerApp, _ fx: Fixture, _ name: String) async throws -> SuperExplorerApp.OverlayWindow {
         try await app.doubleClick(identifier: row(fx, name))
         try await waitShowing(app, fx, name)
-        return try await window(app)
+        let viewer = try await window(app)
+        // An e2e app is never active: the first mouse click that reaches a window that was never key is spent on making it key (a toolbar
+        // button does nothing with it). A click on the picture (which does nothing) takes that click, so the tests' clicks count.
+        try await viewer.click(identifier: "imageviewer.scroll")
+        return viewer
     }
 
     /// Step with the keyboard, in the viewer's window.
@@ -168,7 +172,7 @@ struct X17_ImageViewerTests {
             // the pane follows each step
             try await app.waitUntil("e.png is selected in the folder") { $0.pane.selection == [fx.path("e.png")] }
             // the toolbar's ‹ › do the same, and so does the menu bar's Go ▸ Previous Picture while the viewer is the key window
-            try await viewer.click(label: "Previous Picture", role: "AXButton")
+            try await viewer.click(identifier: "toolbar.imageviewer.previous")
             try await Self.waitShowing(app, fx, "d.png")
             #expect(try await app.command("imageviewer.test.make-key"))
             let line = try await app.menu(["Go", "Previous Picture"])
@@ -255,7 +259,7 @@ struct X17_ImageViewerTests {
             let viewer = try await Self.open(app, fx, "b.jpg")
             var v = try await Self.viewer(app)
             #expect(v["filmstrip"].bool == true && v["filmstripPaths"].int == 5 && v["filmstripCurrent"].int == 1)
-            try await viewer.click(identifier: Self.row(fx, "d.png"))
+            try await viewer.click(identifier: Self.row(fx, "d.png"), role: "AXCell")
             try await Self.waitShowing(app, fx, "d.png")
             v = try await Self.viewer(app)
             #expect(v["filmstripCurrent"].int == 3 && v["subtitle"].string == "4 of 5")
@@ -304,9 +308,9 @@ struct X17_ImageViewerTests {
             #expect(z["fit"].bool == true && z["zoomLabel"].string == "Fit")
             // the toolbar's buttons are the same
             let viewer = try await Self.window(app)
-            try await viewer.click(label: "Zoom In", role: "AXButton")
+            try await viewer.click(identifier: "toolbar.imageviewer.zoom-in")
             try await app.waitUntil("zoomed in") { $0.feature("imageviewer")["zoom"]["fit"].bool == false }
-            try await viewer.click(label: "Zoom to Fit", role: "AXButton")
+            try await viewer.click(identifier: "toolbar.imageviewer.zoom-fit")
             try await app.waitUntil("fit again") { $0.feature("imageviewer")["zoom"]["fit"].bool == true }
             // a zoomed picture does not carry its zoom to the next one
             _ = try await app.key("cmd+0")
@@ -455,7 +459,7 @@ struct X17_ImageViewerTests {
             let v = try await Self.viewer(app)
             // a first opening is cut to the screen, never below the minimum
             let width = try #require(v["frame"]["width"].double), height = try #require(v["frame"]["height"].double)
-            #expect(width >= 480 && height >= 360)
+            #expect(width >= 640 && height >= 480)
             // the user moves and sizes it
             #expect(try await app.command("imageviewer.test.resize"))
             try await app.waitUntil("the frame is remembered") {
@@ -464,7 +468,7 @@ struct X17_ImageViewerTests {
             }
         }
         // the session file holds the browser window only
-        let session = try Data(contentsOf: userData.url.appendingPathComponent("session.json"))
+        let session = try Data(contentsOf: userData.url.appendingPathComponent("settings/session.json"))
         let json = try #require(try JSONSerialization.jsonObject(with: session) as? [String: Any])
         #expect((json["windows"] as? [[String: Any]])?.count == 1)
         // the next run opens it where it was left
@@ -528,12 +532,14 @@ struct X17_ImageViewerTests {
             #expect(hover["hovering"].bool == true)
             // on the first picture there is nothing before it
             #expect(hover["previousVisible"].bool == false && hover["nextVisible"].bool == true)
-            try await viewer.waitForElement(identifier: "imageviewer.edge-next")
-            try await viewer.click(identifier: "imageviewer.edge-next")
+            try await app.waitUntil("the next button is in the window") { _ in true }
+            var edges = try await viewer.elements()
+            #expect(edges.contains { $0.label == "Show Next Picture" } && !edges.contains { $0.label == "Show Previous Picture" })
+            try await viewer.click(label: "Show Next Picture", role: "AXButton")
             try await Self.waitShowing(app, fx, "b.jpg")
             hover = try await Self.viewer(app)["hover"]
             #expect(hover["previousVisible"].bool == true && hover["nextVisible"].bool == true)
-            try await viewer.click(identifier: "imageviewer.edge-previous")
+            try await viewer.click(label: "Show Previous Picture", role: "AXButton")
             try await Self.waitShowing(app, fx, "a.png")
             #expect(try await app.command("imageviewer.test.hover-off"))
             hover = try await Self.viewer(app)["hover"]

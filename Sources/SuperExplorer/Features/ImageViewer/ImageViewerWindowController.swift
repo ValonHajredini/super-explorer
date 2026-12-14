@@ -70,7 +70,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.titleVisibility = .visible
         window.toolbarStyle = .unified
-        window.minSize = NSSize(width: 480, height: 360)
+        window.minSize = NSSize(width: 560, height: 400)
         window.setAccessibilityIdentifier("imageviewer.window")
         window.identifier = NSUserInterfaceItemIdentifier("image-viewer-window")
 

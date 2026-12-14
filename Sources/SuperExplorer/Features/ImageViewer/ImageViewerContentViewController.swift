@@ -6,8 +6,8 @@ import SuperExplorerCore
 /// system glass (`NSGlassEffectView`) holding a plain button, never drawn by hand.
 final class ImageViewerContentViewController: NSViewController {
     let canvas: ImageViewerCanvasViewController
-    private let previousEdge = EdgeStepButton(symbol: "chevron.left", label: String(localized: "Previous Picture"), identifier: "imageviewer.edge-previous")
-    private let nextEdge = EdgeStepButton(symbol: "chevron.right", label: String(localized: "Next Picture"), identifier: "imageviewer.edge-next")
+    private let previousEdge = EdgeStepButton(symbol: "chevron.left", label: String(localized: "Show Previous Picture"), identifier: "imageviewer.edge-previous")
+    private let nextEdge = EdgeStepButton(symbol: "chevron.right", label: String(localized: "Show Next Picture"), identifier: "imageviewer.edge-next")
     private var hovering = false
     private var canStepBack = false
     private var canStepForward = false

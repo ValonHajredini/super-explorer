@@ -86,7 +86,12 @@ final class ImageViewerCanvasViewController: NSViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        if isFit { applyFit() } else { notify() }
+        if isFit {
+            applyFit()
+            centerPicture()
+        } else {
+            notify()
+        }
     }
 
     /// The keyboard goes to the picture (arrows, Home / End, Esc reach the window through it).
@@ -191,8 +196,15 @@ final class ImageViewerCanvasViewController: NSViewController {
         isFit = true  // the next picture opens fitted again
         draw()
         applyFit()
-        scrollView.contentView.scroll(to: .zero)
+        centerPicture()
         onPresented?()
+    }
+
+    /// A picture smaller than the pane sits in the middle (the clip view centres what `constrainBoundsRect` is asked about).
+    private func centerPicture() {
+        let clip = scrollView.contentView
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: .zero, size: clip.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clip)
     }
 
     private func draw() {

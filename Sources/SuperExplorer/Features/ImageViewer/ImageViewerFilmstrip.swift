@@ -38,6 +38,9 @@ final class FilmstripAccessory: NSSplitViewItemAccessoryViewController, NSCollec
         scroll.hasHorizontalScroller = false
         scroll.scrollerStyle = .overlay
         scroll.frame = NSRect(x: 0, y: 0, width: 600, height: GalleryLayout.stripHeight)
+        // an accessory takes the height its view asks for
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.heightAnchor.constraint(equalToConstant: GalleryLayout.stripHeight).isActive = true
         view = scroll
         automaticallyAppliesContentInsets = true
     }
@@ -77,9 +80,17 @@ final class FilmstripAccessory: NSSplitViewItemAccessoryViewController, NSCollec
         centerCurrent()
     }
 
+    /// The tile on show in the middle of the strip: worked out from the layout (not `scrollToItems`, which reads the layout before it has
+    /// caught up with a new width), then clamped by the clip view.
     private func centerCurrent() {
         guard urls.indices.contains(currentIndex), view.bounds.width > 0 else { return }
-        strip.scrollToItems(at: [IndexPath(item: currentIndex, section: 0)], scrollPosition: .centeredHorizontally)
+        layout.invalidateLayout()
+        strip.layoutSubtreeIfNeeded()
+        guard let frame = layout.layoutAttributesForItem(at: IndexPath(item: currentIndex, section: 0))?.frame else { return }
+        let clip = scroll.contentView
+        let x = frame.midX - clip.bounds.width / 2
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(x: x, y: clip.bounds.origin.y, width: clip.bounds.width, height: clip.bounds.height)).origin)
+        scroll.reflectScrolledClipView(clip)
     }
 
     /// The tile of a picture, when it is on screen (the test driver clicks through the accessibility tree; this is for state).
