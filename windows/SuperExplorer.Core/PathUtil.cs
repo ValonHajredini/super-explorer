@@ -39,7 +39,8 @@ public static class PathUtil
     /// <summary>The canonical form described on the class. A path that is not absolute comes back cleaned but still relative.</summary>
     public static string Normalize(string path)
     {
-        var text = (path ?? "").Trim().Replace('/', '\\');
+        // never trim a trailing space: "report " is another file than "report", and an operation on it must not reach that one
+        var text = (path ?? "").TrimStart().TrimEnd('\r', '\n', '\t').Replace('/', '\\');
         if (text.Length == 0) return "";
         // the long-path prefixes name the same file: \\?\C:\x and \\?\UNC\server\share\x
         if (text.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) text = @"\\" + text[8..];

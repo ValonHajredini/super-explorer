@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SuperExplorer.App.Extensibility;
+using SuperExplorer.App.Features.FileOps;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 using Windows.Foundation;
@@ -21,7 +22,7 @@ namespace SuperExplorer.App.Features.DetailsList;
 /// The details view of one pane. The rows mirror the pane's entries and are changed in place when the folder changes; how they are
 /// sorted and which columns show is remembered per folder (<see cref="ListPreferences"/>).
 /// </summary>
-public sealed partial class DetailsListView : UserControl, IPaneView, IScrollStateful, IMarqueeHost
+public sealed partial class DetailsListView : UserControl, IRenameableView, IScrollStateful, IMarqueeHost
 {
     /// <summary>Above this many rows the comparison of two listings runs off the UI thread.</summary>
     private const int BackgroundThreshold = 3_000;
@@ -95,6 +96,8 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
         context.Window.Model.PaneChanged += OnPaneChanged;
         context.Window.Model.SelectionChanged += OnModelSelection;
         ListPreferences.FitRequested += OnFitRequested;
+        CutMarks.Changed += OnCutChanged;
+        RenameViews.Register(context, this);
     }
 
     private void Unsubscribe()
@@ -104,6 +107,8 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
         context.Window.Model.PaneChanged -= OnPaneChanged;
         context.Window.Model.SelectionChanged -= OnModelSelection;
         ListPreferences.FitRequested -= OnFitRequested;
+        CutMarks.Changed -= OnCutChanged;
+        RenameViews.Unregister(context, this);
     }
 
     public void FocusContent()
@@ -258,6 +263,7 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
     private void OnContainer(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.InRecycleQueue || args.Item is not RowItem row) return;
+        row.IsCut = CutMarks.Contains(row.Entry.Path);
         AutomationProperties.SetAutomationId(args.ItemContainer, "entry:" + row.Entry.Path);
         AutomationProperties.SetName(args.ItemContainer, row.Name);
         if (args.ItemContainer.ContentTemplateRoot is ColumnsPanel panel)
@@ -299,6 +305,54 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
                 AutomationProperties.SetHelpText(container, full ?? "");
                 return;
             }
+    }
+
+    // MARK: cut items and renaming (the Features/FileOps seam)
+
+    private void OnCutChanged()
+    {
+        foreach (var row in rows) row.IsCut = CutMarks.Contains(row.Entry.Path);
+    }
+
+    public Canvas RenameLayer => Renaming;
+
+    public event Action? Scrolled;
+
+    private int IndexOf(string path)
+    {
+        for (var i = 0; i < shown.Count && i < rows.Count; i++)
+            if (PathUtil.Comparer.Equals(shown[i].Path, path)) return i;
+        return -1;
+    }
+
+    public Rect? LocateName(string path)
+    {
+        var at = IndexOf(path);
+        if (at < 0) return null;
+        List.ScrollIntoView(rows[at]);
+        List.UpdateLayout();
+        return NameRect(path);
+    }
+
+    public Rect? NameRect(string path)
+    {
+        var at = IndexOf(path);
+        if (at < 0 || List.ContainerFromIndex(at) is not ListViewItem { ContentTemplateRoot: ColumnsPanel panel }
+            || panel.FindName("NameText") is not TextBlock name || name.ActualHeight == 0) return null;
+        var where = name.TransformToVisual(Renaming).TransformBounds(new Rect(0, 0, name.ActualWidth, name.ActualHeight));
+        return where.Y + where.Height < 0 || where.Y > Renaming.ActualHeight ? null : where;
+    }
+
+    public FileEntry? Neighbour(string path, int step)
+    {
+        var at = IndexOf(path);
+        return at >= 0 && at + step >= 0 && at + step < shown.Count ? shown[at + step] : null;
+    }
+
+    public void FocusItem(string path)
+    {
+        var at = IndexOf(path);
+        if (at >= 0) FocusRow(at);
     }
 
     // MARK: selection
@@ -586,7 +640,11 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
         {
             if (scroller != null) return scroller;
             scroller = Find<ScrollViewer>(List);
-            if (scroller != null) scroller.ViewChanged += (_, _) => Slide.X = -scroller.HorizontalOffset;
+            if (scroller != null) scroller.ViewChanged += (_, _) =>
+            {
+                Slide.X = -scroller.HorizontalOffset;
+                Scrolled?.Invoke();
+            };
             return scroller;
         }
     }

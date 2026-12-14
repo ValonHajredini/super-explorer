@@ -69,7 +69,8 @@ Automation ids (the test API): `list`, `entry:<absolute path>`, `column:<id>`, `
 `pane.message`, `list.empty`, `menu.<name>`, `command:<command id>`; in the details list `column-grip:<id>` (a column's width, settable)
 and `header-menu:<line>`. With `SE_E2E=1` the list also has `list.test`, a hidden box whose text runs what a test cannot do without
 the real mouse and keyboard (the selection rectangle, Home / End, opening a header's menu, a scroll benchmark). Navigation adds `toolbar.go.back|forward|enclosing`, `history:<index>`,
-`pathbar`, `crumb:<path>`, `pathbar.field`, `pathbar.go`, `pathbar.error`, `suggestion:<path>`.
+`pathbar`, `crumb:<path>`, `pathbar.field`, `pathbar.go`, `pathbar.error`, `suggestion:<path>`; file operations `rename.box` and
+`dialog` (its buttons `PrimaryButton` / `CloseButton`), test state `features.fileops` (`busy`, `cut`, `journal`, `rename`).
 
 Environment variables: `SE_START_PATH`, `SE_HOME`, `SE_USER_DATA`, `SE_APPEARANCE`, and with `SE_E2E=1` also
 `SE_VOLUMES_DIR` (its folders stand in for the drives), `SE_E2E_SOCKET` (the driver's pipe name) and `SE_TRASH_DIR`. Under
@@ -112,7 +113,35 @@ and junctions are `FileEntry.Link`; `ShellLinks` says where they lead. A name a 
 to a Win32 call goes through `PathUtil.ForApi`.
 
 A watched folder holds a handle: a folder above it cannot be renamed, nor its removable drive ejected, while it is shown. Whoever
-adds those operations closes the panes' subscriptions first.
+adds such an operation wraps it in `using (Directories.ReleaseWatches(paths))`, which closes those watches and afterwards watches
+and lists again.
+
+## File operations, clipboard and journal (w_09)
+
+`Shell/FileOps/FileOperations` does the work with Explorer's engine (`IFileOperation`, on an STA thread of its own) and answers a
+`FileOpResult` (what was done, what failed, whether the user cancelled); it knows nothing of the UI. The pure rules are in
+`Core/FileOps` (`FileOpNames`, `PastePlan`, `ClipboardPlan`, `FileOpFailure`, `DropFiles`, `FileJournal`).
+`App/Features/FileOps/FileOpsService` (one per window, `FileOpsFeature.For(window)`) is what the commands call.
+
+Safety rules, to be kept by whoever adds to this:
+
+- A copy or a move never carries a "don't ask" flag: a name clash brings Windows' Replace / Skip / Keep both dialog.
+- Delete goes as `EngineVerb.Recycle`: an item Windows says the Recycle Bin will not take is refused, never deleted instead.
+  Only Shift+Delete (after the app's own question, safe answer first) deletes for good.
+- A path the shell would read as another one (a name ending in a dot or a space) is refused; `PathUtil.Normalize` keeps such names.
+- A folder never goes into itself (compared by resolved paths). Drive roots, the user's folder and Windows are never moved or removed.
+- Under `SE_E2E=1` the Recycle Bin is a folder (`SE_TRASH_DIR`) and the clipboard a file; a test never touches the real ones.
+
+For the tasks that follow:
+
+- **Progress and cancel (w_10):** `ShellEngine.Sink` already receives `UpdateProgress` and every item; Windows' own progress
+  window is what shows today. `FileOpsService.Busy` counts what is running.
+- **Context menu (w_11):** run the commands `edit.cut|copy|paste`, `file.new-folder|new-text-file|new-markdown-file|rename|duplicate|delete|delete-permanently`.
+- **Drag and drop (w_12):** drop through `FileOpsService.TransferAsync(pane, paths, folder, move)`, which journals, selects and
+  reports; `DropFiles` builds the `CF_HDROP` block.
+- **Undo, follow moves:** every operation ends in `AppServices.Journal` (`FileJournal.Recorded`), once, with from and to per item;
+  `TargetExisted` marks an item that replaced or merged into something.
+- **Another view** (icons): implement `IRenameableView`, register it with `RenameViews`, and draw `CutMarks` faded.
 
 ## Dependencies (and why)
 
