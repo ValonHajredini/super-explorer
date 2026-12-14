@@ -38,7 +38,7 @@
                             <TextBlock x:Name="NameText" Tag="file" HorizontalAlignment="Center" VerticalAlignment="Top"
                                        FontSize="12" LineHeight="16" LineStackingStrategy="BlockLineHeight"
                                        TextWrapping="Wrap" MaxLines="2" TextAlignment="Center"
-                                       Text="{x:Bind DisplayName, Mode=OneWay}" />
+                                       Text="{x:Bind DisplayName, Mode=OneWay}" Opacity="{x:Bind NameOpacity, Mode=OneWay}" />
                         </Grid>
                         <TextBlock x:Name="InfoText" Height="16" FontSize="12" LineHeight="16" TextAlignment="Center"
                                    TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -55,6 +55,9 @@
                 <Rectangle Fill="{ThemeResource SystemControlForegroundAccentBrush}" Opacity="0.2" />
             </Border>
         </Grid>
+
+        <!-- where a name is edited (Features/FileOps) -->
+        <Canvas x:Name="Renaming" />
 
         <TextBlock x:Name="Empty" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Top"
                    Visibility="Collapsed" AutomationProperties.AutomationId="icons.empty"

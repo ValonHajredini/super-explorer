@@ -76,8 +76,16 @@ public sealed class InlineRename
 
     private void Place(Windows.Foundation.Rect where)
     {
-        Canvas.SetLeft(box, Math.Max(0, where.X - 7));
         Canvas.SetTop(box, where.Y + (where.Height - box.Height) / 2);
+        if (view.NamesAreCentred)
+        {
+            var layer = Math.Max(120, view.RenameLayer.ActualWidth);
+            box.Width = Math.Min(layer, Math.Max(160, where.Width + 40));
+            box.TextAlignment = TextAlignment.Center;
+            Canvas.SetLeft(box, Math.Clamp(where.X + where.Width / 2 - box.Width / 2, 0, layer - box.Width));
+            return;
+        }
+        Canvas.SetLeft(box, Math.Max(0, where.X - 7));
         var room = Math.Max(120, view.RenameLayer.ActualWidth - where.X);
         box.MinWidth = Math.Min(room, Math.Max(160, where.Width + 40));
         box.MaxWidth = room;

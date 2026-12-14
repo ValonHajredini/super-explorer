@@ -23,6 +23,8 @@ public interface IRenameableView : IPaneView
     FileEntry? Neighbour(string path, int step);
     /// <summary>Gives the keyboard to the item.</summary>
     void FocusItem(string path);
+    /// <summary>Names are centred under their items (icons): the box is centred on the name too.</summary>
+    bool NamesAreCentred => false;
     /// <summary>The view scrolled.</summary>
     event Action? Scrolled;
 }

@@ -135,7 +135,7 @@ public sealed partial class SuperExplorerApp
                 effect = await dropped.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 await SettleAsync();
             }
-            finally { sourceWindow.Dispatcher.BeginInvoke(sourceWindow.Close); }
+            finally { _ = sourceWindow.Dispatcher.BeginInvoke(sourceWindow.Close); }
         });
         return effect;
     }

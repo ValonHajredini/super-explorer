@@ -23,7 +23,21 @@ public sealed partial class TileItem : INotifyPropertyChanged
 
     public FileEntry Entry { get; private set; }
     public string Name => Entry.Name;
-    public double PictureOpacity => Entry.IsHidden ? 0.5 : 1;
+    public double PictureOpacity => isCut || Entry.IsHidden ? 0.5 : 1;
+    public double NameOpacity => isCut ? 0.5 : 1;
+    private bool isCut;
+    /// <summary>Cut and not pasted yet: drawn faded.</summary>
+    public bool IsCut
+    {
+        get => isCut;
+        set
+        {
+            if (isCut == value) return;
+            isCut = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PictureOpacity)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NameOpacity)));
+        }
+    }
 
     public ImageSource? Picture { get => picture; set => Set(ref picture, value); }
     /// <summary>A small picture is not blown up beyond its own pixels.</summary>

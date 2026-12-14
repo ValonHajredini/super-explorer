@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SuperExplorer.App.Extensibility;
 using SuperExplorer.App.Features.DetailsList;
+using SuperExplorer.App.Features.FileOps;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 using Windows.Foundation;
@@ -23,7 +24,7 @@ namespace SuperExplorer.App.Features.IconView;
 /// The icons of one pane, with thumbnails. The tiles mirror the pane's entries; only those on screen have pictures, and a tile that
 /// scrolls away cancels what it asked for. The order is the folder's remembered sort, the same as the details view's.
 /// </summary>
-public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful, IMarqueeHost
+public sealed partial class IconsView : UserControl, IRenameableView, IScrollStateful, IMarqueeHost
 {
     private const int BackgroundThreshold = 3_000;
     private static readonly ConditionalWeakTable<WindowContext, IconsView> current = [];
@@ -64,6 +65,8 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
         grid.DoubleTapped += OnDoubleTapped;
         grid.Activated += Open;
         grid.PreviewKeyDown += OnKeyDown;
+        // the tiles flow anew: a name being edited follows its tile
+        grid.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Scrolled?.Invoke());
         current.AddOrUpdate(context.Window, this);
         if (context.Window.Services.Environment.IsE2E)
         {
@@ -96,6 +99,8 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
         context.Window.Model.PaneChanged += OnPaneChanged;
         context.Window.Model.SelectionChanged += OnModelSelection;
         IconViewState.IconSizeChanged += OnIconSize;
+        CutMarks.Changed += OnCutChanged;
+        RenameViews.Register(context, this);
     }
 
     private void Unsubscribe()
@@ -105,6 +110,8 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
         context.Window.Model.PaneChanged -= OnPaneChanged;
         context.Window.Model.SelectionChanged -= OnModelSelection;
         IconViewState.IconSizeChanged -= OnIconSize;
+        CutMarks.Changed -= OnCutChanged;
+        RenameViews.Unregister(context, this);
     }
 
     public void FocusContent()
@@ -250,6 +257,7 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
             return;
         }
         realized.Add(tile);
+        tile.IsCut = CutMarks.Contains(tile.Entry.Path);
         Configure((SelectorItem)args.ItemContainer, tile);
         if (waiting.Count == 0) DispatcherQueue.TryEnqueue(LoadWaiting);
         waiting.Add(tile);
@@ -294,10 +302,10 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
         AutomationProperties.SetHelpText(container, tile.Info);
     }
 
-    private double Scale => XamlRoot?.RasterizationScale ?? 1;
+    private double ScreenScale => XamlRoot?.RasterizationScale ?? 1;
 
     /// <summary>The pixels a picture is asked for: the bucket of the icon size, on this screen.</summary>
-    private int Pixels => (int)Math.Round(ThumbnailSizing.Bucket(metrics.IconSize) * Scale);
+    private int Pixels => (int)Math.Round(ThumbnailSizing.Bucket(metrics.IconSize) * ScreenScale);
 
     private void Load(TileItem tile)
     {
@@ -312,7 +320,7 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
         try
         {
             var entry = tile.Entry;
-            var scale = Scale;
+            var scale = ScreenScale;
             var service = IconViewState.Thumbnails(context.Window);
             var thumbnail = service.ThumbnailAsync(entry, pixels, cancellation);
             // the icon stands in until the thumbnail is there; one that is up already (another size) stays
@@ -372,6 +380,7 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
             grid.UpdateLayout();
             Scroll(anchor);
         }
+        DispatcherQueue.TryEnqueue(() => Scrolled?.Invoke());
     }
 
     private void SizePanel()
@@ -568,7 +577,14 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
 
     // MARK: the selection rectangle
 
-    public ScrollViewer? Scroller => scroller ??= Find<ScrollViewer>(grid);
+    public ScrollViewer? Scroller
+    {
+        get
+        {
+            if (scroller == null && (scroller = Find<ScrollViewer>(grid)) != null) scroller.ViewChanged += (_, _) => Scrolled?.Invoke();
+            return scroller;
+        }
+    }
 
     private static T? Find<T>(DependencyObject under) where T : DependencyObject
     {
@@ -597,6 +613,60 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
     {
         applying = on;
         if (!on) Tell();
+    }
+
+    // MARK: cut items and renaming (the Features/FileOps seam)
+
+    private void OnCutChanged()
+    {
+        foreach (var tile in tiles) tile.IsCut = CutMarks.Contains(tile.Entry.Path);
+    }
+
+    public Canvas RenameLayer => Renaming;
+
+    public bool NamesAreCentred => true;
+
+    public event Action? Scrolled;
+
+    private int IndexOf(string path)
+    {
+        for (var i = 0; i < shown.Count && i < tiles.Count; i++)
+            if (PathUtil.Comparer.Equals(shown[i].Path, path)) return i;
+        return -1;
+    }
+
+    public Rect? LocateName(string path)
+    {
+        var at = IndexOf(path);
+        if (at < 0) return null;
+        grid.ScrollIntoView(tiles[at]);
+        grid.UpdateLayout();
+        _ = Scroller; // a name being edited follows the scrolling
+        return NameRect(path);
+    }
+
+    public Rect? NameRect(string path)
+    {
+        var at = IndexOf(path);
+        if (at < 0 || grid.ContainerFromIndex(at) is not GridViewItem { ContentTemplateRoot: StackPanel cell }
+            || cell.FindName("NameText") is not TextBlock name || name.ActualHeight == 0) return null;
+        var where = name.TransformToVisual(Renaming).TransformBounds(new Rect(0, 0, name.ActualWidth, name.ActualHeight));
+        return where.Y + where.Height < 0 || where.Y > Renaming.ActualHeight ? null : where;
+    }
+
+    public FileEntry? Neighbour(string path, int step)
+    {
+        var at = IndexOf(path);
+        return at >= 0 && at + step >= 0 && at + step < shown.Count ? shown[at + step] : null;
+    }
+
+    public void FocusItem(string path)
+    {
+        var at = IndexOf(path);
+        if (at < 0) return;
+        grid.ScrollIntoView(tiles[at]);
+        grid.UpdateLayout();
+        (grid.ContainerFromIndex(at) as Control)?.Focus(FocusState.Programmatic);
     }
 
     // MARK: scrolling
@@ -665,7 +735,7 @@ public sealed partial class IconsView : UserControl, IPaneView, IScrollStateful,
                     var at = cell.TransformToVisual(grid).TransformPoint(new Point(0, 0));
                     return new
                     {
-                        index = t.Index, name = t.Tile.Name, label = t.Tile.DisplayName, info = t.Tile.Info,
+                        index = t.Index, name = t.Tile.Name, label = t.Tile.DisplayName, info = t.Tile.Info, isCut = t.Tile.IsCut,
                         hasThumbnail = t.Tile.HasThumbnail, hasPicture = t.Tile.Picture != null,
                         pictureWidth = t.Tile.PicturePixels.Width, pictureHeight = t.Tile.PicturePixels.Height,
                         labelLines = cell.ContentTemplateRoot is StackPanel s && s.FindName("NameText") is TextBlock n
