@@ -158,6 +158,27 @@ struct X16_FolderIconsTests {
         }
     }
 
+    @Test("a tab that is closed lets go of its folder's watcher")
+    func watchersStopWithTheTab() async throws {
+        let fx = try Fixture.make(["Deep/Sub/x.txt": "x", "Other/Inner/y.txt": "y"])
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            let deep = fx.path("Deep")
+            try await app.waitUntil("the folder is watched") { $0.feature("folderIcons")["watchers"].array.contains { $0.string == fx.path } }
+            try await app.key("cmd+t")
+            try await app.waitUntil("two tabs") { $0.focusedWindow?.tabs.count == 2 }
+            try await app.doubleClick(identifier: Self.entry(fx, "Deep"))
+            try await app.waitUntil("the second tab is in Deep") { $0.pane.path == deep }
+            try await app.waitUntil("Deep is watched as well") { $0.feature("folderIcons")["watchers"].array.contains { $0.string == deep } }
+            try await app.key("cmd+w")
+            try await app.waitUntil("one tab left") { $0.focusedWindow?.tabs.count == 1 }
+            try await app.waitUntil(timeout: 5, "Deep's watcher is gone, the first tab's stays") { s in
+                let watched = s.feature("folderIcons")["watchers"].array.compactMap(\.string)
+                return !watched.contains(deep) && watched.contains(fx.path)
+            }
+        }
+    }
+
     // MARK: Folder Color
 
     @Test("right-click ▸ Folder Color ▸ Red recolours the folder at once, writes the colour tag, No Color brings the default back, ⌘Z undoes it")
