@@ -185,6 +185,7 @@ final class SearchResultsViewController: NSViewController, NSTableViewDataSource
     override func viewDidLoad() {
         super.viewDidLoad()
         loop = ObservationLoop { [weak self] in self?.applyModel() }
+        FolderIconSurfaces.shared.register(self)  // X16
     }
 
     private var pinnedWidth: NSLayoutConstraint?
@@ -639,5 +640,38 @@ enum SearchResultsTelemetry {
     static func reset() { applies = 0; reloads = 0; viewFors = 0; cellsMade = 0; applySeconds = 0; viewForSeconds = 0 }
     static var json: [String: Any] {
         ["applies": applies, "reloads": reloads, "viewFors": viewFors, "cellsMade": cellsMade, "applyMs": applySeconds * 1000, "viewForMs": viewForSeconds * 1000]
+    }
+}
+
+// MARK: folder icons (X16)
+
+extension SearchResultsViewController: FolderIconSurface {
+    /// Hits come from many folders and are not live: nothing to watch (a hit's icon is asked again when its row is drawn again).
+    var folderIconParents: [URL] { [] }
+
+    var folderIconPoints: CGFloat { Metrics.rowIconSize }
+
+    var shownFolderIcons: [(path: String, image: NSImage?)] {
+        let range = table.rows(in: table.visibleRect)
+        guard range.length > 0, range.location < hits.count else { return [] }
+        var out: [(path: String, image: NSImage?)] = []
+        for row in range.location..<min(range.location + range.length, hits.count) where FolderIcons.shared.applies(to: hits[row].entry) {
+            guard let rowView = table.rowView(atRow: row, makeIfNecessary: false) else { continue }
+            var image: NSImage?
+            for index in 0..<rowView.numberOfColumns { if let cell = rowView.view(atColumn: index) as? MarkedTextCellView { image = cell.imageView?.image } }
+            out.append((hits[row].entry.url.path, image))
+        }
+        return out
+    }
+
+    func folderIconsChanged(_ paths: Set<String>) {
+        table.enumerateAvailableRowViews { rowView, row in
+            guard row < self.hits.count else { return }
+            let entry = self.hits[row].entry
+            guard paths.contains(entry.url.path) else { return }
+            for index in 0..<rowView.numberOfColumns {
+                if let cell = rowView.view(atColumn: index) as? MarkedTextCellView { cell.imageView?.image = AppServices.shared.icons.icon(for: entry) }
+            }
+        }
     }
 }

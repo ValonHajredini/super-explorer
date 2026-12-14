@@ -15,7 +15,9 @@ final class IconProvider {
     func icon(for entry: FileEntry, size: CGFloat = Metrics.rowIconSize) -> NSImage {
         // by path: folders, packages and links (a link's icon carries the alias arrow, which only the path icon has — C1)
         if entry.hasPathIcon {
-            return pathIcon(entry.url.path, size: size)
+            // a real folder: Quick Look's icon (Finder's paper sheet, its colour) once it has arrived — X16; the plain one until then
+            if let folder = FolderIcons.shared.icon(for: entry, points: size, scale: FolderIcons.defaultScale) { return folder }
+            return plainPathIcon(entry.url.path, size: size)
         }
         let typeKey = "\(entry.contentTypeIdentifier ?? "ext:\(entry.ext)")@\(Int(size))"
         if let cached = byType[typeKey] { return cached }
@@ -27,6 +29,13 @@ final class IconProvider {
 
     /// The icon of a folder / file at `path` (sidebar favorites…).
     func pathIcon(_ path: String, size: CGFloat) -> NSImage {
+        FolderIconsGeneration.shared.touch(path)  // X16: a SwiftUI body that draws this is drawn again when the Quick Look icon arrives
+        if let folder = FolderIcons.shared.icon(forPath: path, points: size, scale: FolderIcons.defaultScale) { return folder }
+        return plainPathIcon(path, size: size)
+    }
+
+    /// `NSWorkspace`'s icon of the item at `path` (a plain folder on macOS 27): what is drawn until Quick Look's has arrived.
+    private func plainPathIcon(_ path: String, size: CGFloat) -> NSImage {
         let key = "\(path)@\(Int(size))"
         if let cached = byPath[key] { return cached }
         if byPath.count >= pathCapacity { byPath.removeAll(keepingCapacity: true) }

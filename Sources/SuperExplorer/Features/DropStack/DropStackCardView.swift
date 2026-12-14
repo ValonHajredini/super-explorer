@@ -295,7 +295,10 @@ private struct DropStackRow: View {
 
     @MainActor
     static func icon(_ entry: FileEntry?, path: String) -> NSImage {
-        if let entry { return BakedIcons.shared.icon(for: entry, points: 16, scale: 2) }
+        if let entry {
+            FolderIconsGeneration.shared.touch(entry.url.path)  // X16: drawn again when a folder's Quick Look icon arrives
+            return BakedIcons.shared.icon(for: entry, points: 16, scale: 2)
+        }
         return NSWorkspace.shared.icon(for: UTType.item)
     }
 }

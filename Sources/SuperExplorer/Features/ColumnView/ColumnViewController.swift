@@ -103,6 +103,7 @@ final class ColumnViewController: NSViewController, NSBrowserDelegate, Focusable
     override func viewDidLoad() {
         super.viewDidLoad()
         ColumnViews.add(self)
+        FolderIconSurfaces.shared.register(self)  // X16
         dropAdapter = ColumnDragDrop(browser: browser, context: context) { [weak self] url in self?.place(of: url).map { ($0.column, $0.row) } }
         applying = true
         browser.loadColumnZero()
@@ -604,5 +605,57 @@ enum ColumnWidthsStore {
 
     static func save(_ widths: ColumnWidths) {
         try? AppServices.shared.settings.set(namespace, widths)
+    }
+}
+
+// MARK: folder icons (X16)
+
+extension ColumnViewController: FolderIconSurface {
+    /// Every folder a column lists (each already has its own listing; the icons of THEIR child folders need a watcher for changes inside).
+    var folderIconParents: [URL] { Array(folders.keys) }
+
+    var folderIconPoints: CGFloat { ColumnRowText.iconSize }
+
+    /// The folders of every column with the icon the browser's row holds (the picture inside the row's attributed string).
+    var shownFolderIcons: [(path: String, image: NSImage?)] {
+        guard browser.isLoaded, browser.lastColumn >= 0 else { return [] }
+        var out: [(path: String, image: NSImage?)] = []
+        for index in 0...browser.lastColumn {
+            guard let parent = browser.parentForItems(inColumn: index) as? ColumnNode, let listed = folders[parent.url], let table = columnTable(index)
+            else { continue }
+            let rows = table.rows(in: table.visibleRect)
+            for row in rows.location..<(rows.location + rows.length) where row < listed.entries.count {
+                let entry = listed.entries[row]
+                // a column is cell-based: the cell it would draw the row with, asked of the data source now
+                guard FolderIcons.shared.applies(to: entry), let cell = browser.loadedCell(atRow: row, column: index) as? NSCell else { continue }
+                out.append((entry.url.path, Self.rowIcon(in: cell)))
+            }
+        }
+        return out
+    }
+
+    /// The icon attachment of the attributed string a column row draws.
+    private static func rowIcon(in cell: NSCell) -> NSImage? {
+        let value = cell.attributedStringValue
+        guard value.length > 0 else { return nil }
+        return (value.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)?.image
+    }
+
+    /// Quick Look's folder icons arrived: redraw those rows only. A column is a table the browser owns (item mode has no cell to reload
+    /// by item), so the rows are found in it and asked for again — the column keeps its scroll offset and its selection.
+    func folderIconsChanged(_ paths: Set<String>) {
+        guard browser.isLoaded, browser.lastColumn >= 0 else { return }
+        applying = true
+        defer { applying = false }
+        for index in 0...browser.lastColumn {
+            guard let parent = browser.parentForItems(inColumn: index) as? ColumnNode, let listed = folders[parent.url],
+                let table = columnTable(index)
+            else { continue }
+            var rows = IndexSet()
+            for path in paths {
+                if let row = listed.row(of: URL(fileURLWithPath: path).fileNormalized), row < table.numberOfRows { rows.insert(row) }
+            }
+            if !rows.isEmpty { table.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integersIn: 0..<max(1, table.numberOfColumns))) }
+        }
     }
 }

@@ -276,3 +276,17 @@ the test driver) — but it ends in something a user can exercise.*
 - Images with a licence, a password or anything but one app open as before. A `.dmg` opened outside Super Explorer keeps
   Finder's drag-to-Applications window.
 - Lane: `Features/DiskImage`, Core `DiskImage.swift`. No Hap story.
+
+### X16 · Folders look like Finder's: the paper sheet and a colour of their own
+- A folder with anything in it shows the white sheet in its icon, as in Finder; an empty folder shows none. This holds in
+  the list, icon, column and gallery views, the search results and the preview pane. Putting the first item into a
+  folder, from the app or from outside, shows the sheet within about a second; emptying the folder takes it away.
+- Right-click one or more folders ▸ Folder Color ▸ offers "No Color" and Finder's seven colours, each with its colour
+  chip; the folder's current colour is ticked (a dash when the selected folders differ). Choosing one recolours the
+  folders at once in every view, and Finder shows the same colour, because on macOS 27 a folder's colour IS its colour
+  tag (the last tag that has a colour wins). Choosing a colour replaces the folder's other standard colour tags; tags
+  with names of their own are kept. "No Color" takes the standard colour tags off. ⌘Z undoes it.
+- Special folders (Downloads, Applications…) keep their glyph, and a folder with a custom icon keeps its icon.
+- Lane: `Features/FolderIcons` (new), Core `FolderColor.swift`; small additive seams in `Services/IconProvider`,
+  `Features/IconView/BakedIcons` and the views that draw rows. No Hap story; the owner asked for it with a picture of
+  Finder's folder.
