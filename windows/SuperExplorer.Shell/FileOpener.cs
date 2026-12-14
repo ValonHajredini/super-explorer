@@ -1,8 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using SuperExplorer.Core;
 using Windows.Win32;
+using Windows.Win32.Foundation;
 using Windows.Win32.UI.Shell;
+using Windows.Win32.UI.Shell.Common;
 
 namespace SuperExplorer.Shell;
 
@@ -31,13 +34,19 @@ public static class FileOpener
     }
 
     private const string TooLong = "Its path is too long for Windows to open it. Move it to a folder with a shorter path.";
+    private const int FileNotFound = 2, PathNotFound = 3, NoAssociation = 1155;
 
     /// <summary>
-    /// The shell expands short names again and then gives up past the classic limit. So the program registered for the type is
-    /// started directly, with the file's short (8.3) path. A program that only the shell can start (a Store app) is out of reach.
+    /// <see cref="Process.Start(ProcessStartInfo)"/> does not get a long path to its app, so the shell is given the item itself
+    /// (its item ID list): it starts whatever is registered, a Store app too. What it still refuses is a program or a script,
+    /// whose own path would have to be started: those are started with the file's short (8.3) path.
     /// </summary>
     private static string? OpenLong(string path, bool hidden)
     {
+        var (error, _) = OpenItem(path, hidden);
+        if (error == 0) return null;
+        // gone, or nothing to open it with: the system's words, the length is not the trouble
+        if (error is FileNotFound or PathNotFound or NoAssociation) return new Win32Exception(error).Message;
         if (ForShell(path) is not { } shorter) return TooLong;
         if (OpenCommand(Path.GetExtension(path)) is not { } command) return TooLong;
         var (program, arguments) = Fill(command, shorter);
@@ -48,6 +57,84 @@ public static class FileOpener
             CreateNoWindow = hidden,
         });
         return null;
+    }
+
+    /// <summary>
+    /// The default verb on the item <paramref name="path"/> names, on a thread of its own (the shell's handlers want a single
+    /// threaded apartment). Error 0 when the shell took it; the process id is 0 when the shell started no process we are told of.
+    /// </summary>
+    internal static (int Error, int ProcessId) OpenItem(string path, bool hidden)
+    {
+        (int, int) result = default;
+        var thread = new Thread(() => result = Execute(path, hidden));
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        return result;
+    }
+
+    private static unsafe (int Error, int ProcessId) Execute(string path, bool hidden)
+    {
+        ITEMIDLIST* item = null;
+        var parsed = ItemIdList(path, &item);
+        if (parsed.Failed) return (parsed.Value & 0xFFFF, 0);
+        try
+        {
+            var info = new SHELLEXECUTEINFOW
+            {
+                cbSize = (uint)sizeof(SHELLEXECUTEINFOW),
+                // NOASYNC: this thread ends right after the call
+                fMask = PInvoke.SEE_MASK_IDLIST | PInvoke.SEE_MASK_NOASYNC | PInvoke.SEE_MASK_FLAG_NO_UI | PInvoke.SEE_MASK_NOCLOSEPROCESS,
+                nShow = hidden ? 0 : 1, // SW_HIDE, SW_SHOWNORMAL
+                lpIDList = item,
+            };
+            if (!PInvoke.ShellExecuteEx(ref info)) return (Marshal.GetLastPInvokeError(), 0);
+            if (info.hProcess.IsNull) return (0, 0);
+            var id = (int)PInvoke.GetProcessId(info.hProcess);
+            PInvoke.CloseHandle(info.hProcess);
+            return (0, id);
+        }
+        finally
+        {
+            PInvoke.CoTaskMemFree(item);
+        }
+    }
+
+    /// <summary>
+    /// The shell's own name for a file at any length: the root is parsed, then one name at a time inside the folder before it.
+    /// Parsing the whole path at once fails past the classic limit on a share. None of it takes the <c>\\?\</c> prefix.
+    /// </summary>
+    private static unsafe HRESULT ItemIdList(string path, ITEMIDLIST** item)
+    {
+        var root = PathUtil.RootOf(path);
+        uint attributes;
+        HRESULT result;
+        fixed (char* name = root)
+            result = PInvoke.SHParseDisplayName(name, null, item, 0, &attributes);
+        foreach (var part in path[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (result.Failed) break;
+            var iid = IShellFolder.IID_Guid;
+            void* bound;
+            result = PInvoke.SHBindToObject(null, *item, null, &iid, &bound);
+            if (result.Failed) break;
+            var folder = (IShellFolder*)bound;
+            ITEMIDLIST* child = null;
+            fixed (char* name = part)
+                result = folder->ParseDisplayName(default, null, name, null, &child, null);
+            folder->Release();
+            if (result.Failed) break;
+            var whole = PInvoke.ILCombine(*item, child);
+            PInvoke.CoTaskMemFree(child);
+            PInvoke.CoTaskMemFree(*item);
+            *item = whole;
+        }
+        if (result.Failed)
+        {
+            PInvoke.CoTaskMemFree(*item);
+            *item = null;
+        }
+        return result;
     }
 
     /// <summary>A registered open command (<c>"C:\…\app.exe" "%1"</c>) as the program to start and its arguments for one file.</summary>
@@ -75,7 +162,7 @@ public static class FileOpener
         return (program, arguments);
     }
 
-    private static unsafe string? OpenCommand(string extension)
+    internal static unsafe string? OpenCommand(string extension)
     {
         if (extension.Length == 0) return null;
         var buffer = new char[4096];

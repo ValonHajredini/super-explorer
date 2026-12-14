@@ -43,11 +43,7 @@ public class W02_BrowseFoldersTests
             app.Screenshot("w_02-browse");
 
             // hidden items: View ▸ Hidden items, with the mouse
-            await app.WithInputAsync(async () =>
-            {
-                await app.ClickAsync("menu.view");
-                await app.ClickAsync("command:view.toggle-hidden");
-            });
+            await ChooseHiddenItemsAsync(app, "entry:" + fixture.At("secret.txt"));
             elements = await app.WaitUntilAsync("the hidden file", e => e.WithId("entry:" + fixture.At("secret.txt")) != null);
             Assert.Equal("8 items", elements.Text("status.item-count"));
 
@@ -73,6 +69,33 @@ public class W02_BrowseFoldersTests
             await app.SelectAsync("sidebar:" + drives.At("Stick"));
             await app.WaitUntilAsync("the drive again", e => Lists(e, "Photos"));
         }, home: home.Path, env: new Dictionary<string, string> { ["SE_VOLUMES_DIR"] = drives.Path });
+    }
+
+    /// <summary>
+    /// View ▸ Hidden items with real clicks. The developer's machine is in use and an open menu closes at the first thing that
+    /// happens outside it (seen once), so a choice that did not arrive is made again. It is only made again while
+    /// <paramref name="shows"/> is still missing: the line is a switch.
+    /// </summary>
+    private static async Task ChooseHiddenItemsAsync(SuperExplorerApp app, string shows)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await app.WithInputAsync(async () =>
+                {
+                    await app.ClickAsync("menu.view");
+                    await app.ClickAsync("command:view.toggle-hidden");
+                });
+                await app.WaitUntilAsync("the hidden file", e => e.WithId(shows) != null, TimeSpan.FromSeconds(4));
+                return;
+            }
+            catch (E2EException) when (attempt < 3)
+            {
+                if (app.Elements().WithId(shows) != null) return;
+                await app.KeyAsync("escape"); // a menu that stayed open would be closed by the next click on its title
+            }
+        }
     }
 
     [Fact]

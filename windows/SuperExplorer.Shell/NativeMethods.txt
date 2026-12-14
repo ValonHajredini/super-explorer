@@ -34,3 +34,13 @@ IShellLinkW
 ShellLink
 IPersistFile
 AssocQueryString
+SHParseDisplayName
+ShellExecuteEx
+GetProcessId
+SEE_MASK_IDLIST
+SEE_MASK_NOASYNC
+SEE_MASK_FLAG_NO_UI
+SEE_MASK_NOCLOSEPROCESS
+IShellFolder
+SHBindToObject
+ILCombine

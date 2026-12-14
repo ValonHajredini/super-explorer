@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using SuperExplorer.Core;
 
 namespace SuperExplorer.Shell.Tests;
@@ -13,11 +14,19 @@ public class LongPathTests
         return deep;
     }
 
-    [Fact]
-    public void RenamesAndCopiesPastTheClassicLimit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RenamesAndCopiesPastTheClassicLimit(bool onAShare)
     {
         using var temp = new TempFolder();
         var deep = Deep(temp);
+        if (onAShare)
+        {
+            var share = $@"\\localhost\{deep[0]}$" + deep[2..];
+            if (!Directory.Exists(share)) return; // only an administrator's account reaches it
+            deep = share;
+        }
         var file = Path.Combine(deep, "before.txt");
         File.WriteAllText(file, "kept");
         Assert.True(file.Length > 260);
@@ -28,6 +37,73 @@ public class LongPathTests
 
         Assert.Equal(["after.txt", "copy.txt"], DirectoryLister.List(deep).Entries.Select(e => e.Name).Order());
         Assert.Equal("kept", File.ReadAllText(Path.Combine(deep, "copy.txt")));
+
+        // a change of case alone, a taken name, and a copy out of the deep folder and back into it
+        Assert.Null(FileCalls.Rename(after, "After.txt"));
+        Assert.Equal("There is already an item named “COPY.txt” in this folder.", FileCalls.Rename(after, "COPY.txt"));
+        Assert.Null(FileCalls.CopyFile(after, temp.At("out.txt")));
+        Assert.Null(FileCalls.CopyFile(temp.At("out.txt"), Path.Combine(deep, "back.txt")));
+        Assert.Equal(["After.txt", "back.txt", "copy.txt"], DirectoryLister.List(deep).Entries.Select(e => e.Name).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal("kept", File.ReadAllText(Path.Combine(deep, "back.txt")));
+
+        // a folder that is itself past the limit
+        var inner = Directory.CreateDirectory(Path.Combine(deep, "inner")).FullName;
+        Assert.Null(FileCalls.Rename(inner, "Inner folder"));
+        Assert.Contains("Inner folder", DirectoryLister.List(deep).Entries.Select(e => e.Name));
+    }
+
+    /// <summary>
+    /// A type the shell opens itself. Notepad is started hidden and closed again by the id of the process the call started;
+    /// where .txt is another program's, nothing is started. Folders named within 8.3 have no shorter name, as on a volume
+    /// that keeps none.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TheRegisteredAppGetsAFilePastTheClassicLimit(bool withoutShortNames, bool onAShare)
+    {
+        var notepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+        if (!string.Equals(FileOpener.OpenCommand(".txt")?.Split(' ')[0].Trim('"'), notepad, StringComparison.OrdinalIgnoreCase)) return;
+
+        using var temp = new TempFolder();
+        var deep = temp.Path;
+        if (withoutShortNames)
+        {
+            for (var i = 0; i < 30; i++) deep = Path.Combine(deep, $"level{i:00}");
+            Directory.CreateDirectory(deep);
+        }
+        else deep = Deep(temp);
+        var name = "se-long-" + Guid.NewGuid().ToString("N")[..6];
+        var file = Path.Combine(deep, name + ".txt");
+        File.WriteAllText(file, "x");
+        Assert.True(file.Length > 260);
+        if (withoutShortNames) Assert.Null(FileOpener.ForShell(file));
+        if (onAShare)
+        {
+            var share = $@"\\localhost\{file[0]}$" + file[2..];
+            if (!File.Exists(share)) return; // only an administrator's account reaches it
+            file = share;
+        }
+
+        var (error, id) = FileOpener.OpenItem(file, hidden: true);
+        Assert.Equal(0, error);
+        Assert.NotEqual(0, id);
+        using var started = Process.GetProcessById(id);
+        try
+        {
+            // Notepad names a file in its title once it has read it
+            var titled = false;
+            for (var i = 0; i < 200 && !(titled = Windows.Titles(id).Any(t => t.StartsWith(name, StringComparison.Ordinal))); i++)
+                await Task.Delay(50);
+            Assert.True(titled, "Notepad did not show the file: " + string.Join(", ", Windows.Titles(id)));
+        }
+        finally
+        {
+            started.Kill();
+            started.WaitForExit();
+        }
     }
 
     [Fact]
@@ -49,6 +125,15 @@ public class LongPathTests
         for (var i = 0; i < 200 && !File.Exists(marker); i++) await Task.Delay(50);
         Assert.True(File.Exists(marker), "the script did not run");
         await Task.Delay(200); // cmd.exe lets go of its folder
+    }
+
+    [Fact]
+    public void AFileThatIsGoneIsNotBlamedOnItsLongPath()
+    {
+        using var temp = new TempFolder();
+        var why = FileOpener.Open(Path.Combine(Deep(temp), "gone.txt"), ProcessWindowStyle.Hidden);
+        Assert.NotNull(why);
+        Assert.DoesNotContain("too long", why);
     }
 
     [Theory]
@@ -228,6 +313,29 @@ public class NetworkPathTests
         if (!Directory.Exists(root)) return;
         Assert.True(PathUtil.IsRoot(root));
         Assert.False(DirectoryLister.List(root).Failed);
+    }
+}
+
+internal static class Windows
+{
+    private delegate bool Each(nint window, nint unused);
+
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Each each, nint unused);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint window, char[] text, int length);
+
+    /// <summary>The titles of a process's top-level windows, hidden ones too.</summary>
+    public static List<string> Titles(int processId)
+    {
+        var titles = new List<string>();
+        var text = new char[512];
+        EnumWindows((window, _) =>
+        {
+            GetWindowThreadProcessId(window, out var owner);
+            if (owner == processId) titles.Add(new string(text, 0, GetWindowText(window, text, text.Length)));
+            return true;
+        }, 0);
+        return titles;
     }
 }
 
