@@ -24,3 +24,13 @@ INVALID_FILE_ATTRIBUTES
 GetDpiForWindow
 GetSystemMetrics
 SetWindowPos
+MoveFileEx
+GetShortPathName
+CreateFile
+GetFinalPathNameByHandle
+CloseHandle
+CoCreateInstance
+IShellLinkW
+ShellLink
+IPersistFile
+AssocQueryString

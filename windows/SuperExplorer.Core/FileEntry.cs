@@ -15,8 +15,10 @@ public sealed record FileEntry
     public bool IsHidden { get; init; }
     /// <summary>The file has the System attribute (what Explorer calls a protected operating system file when it is hidden too).</summary>
     public bool IsSystem { get; init; }
-    /// <summary>A reparse point: a symbolic link, a junction, a cloud placeholder.</summary>
-    public bool IsLink { get; init; }
+    /// <summary>Is this entry a pointer to another one: a shortcut, a symbolic link, a junction (a cloud placeholder is not).</summary>
+    public LinkKind Link { get; init; }
+    /// <summary>Drawn with the arrow, and opened as what it points at.</summary>
+    public bool IsLink => Link != LinkKind.None;
     /// <summary>Bytes for a file; null for a folder (the Size column stays empty, as in Explorer).</summary>
     public long? Size { get; init; }
     /// <summary>UTC.</summary>

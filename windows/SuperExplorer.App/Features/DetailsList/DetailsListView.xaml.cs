@@ -105,12 +105,12 @@ public sealed partial class DetailsListView : UserControl, IPaneView
         if (row.IconRequested) return;
         row.IconRequested = true;
         var icons = context.Window.Services.Icons;
-        if (icons.TryCached(row.Entry.Path, row.Entry.IsDirectory, out var image)) row.Icon = image;
+        if (icons.TryCached(row.Entry.Path, row.Entry.IsDirectory, out var image, row.Entry.IsLink)) row.Icon = image;
         else _ = LoadIconAsync(row);
     }
 
     private async Task LoadIconAsync(RowItem row) =>
-        row.Icon = await context.Window.Services.Icons.LoadAsync(row.Entry.Path, row.Entry.IsDirectory);
+        row.Icon = await context.Window.Services.Icons.LoadAsync(row.Entry.Path, row.Entry.IsDirectory, row.Entry.IsLink);
 
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {

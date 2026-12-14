@@ -1,6 +1,7 @@
 using SuperExplorer.App.Extensibility;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
+using SuperExplorer.Shell;
 
 namespace SuperExplorer.App.Features.Opening;
 
@@ -25,10 +26,17 @@ public sealed class OpeningFeature : Feature
 
     private static async Task OpenAsync(CommandContext context)
     {
-        var plan = OpenPlan.For(context.Selection);
+        var selection = context.Selection;
+        var from = context.Path;
+        // shortcuts and links are read first: that asks the disk (perhaps a slow share), so not on the UI thread
+        var links = selection.Any(e => e.IsLink)
+            ? await Task.Run(() => LinkPlan.For(selection, ShellLinks.Resolve))
+            : new LinkPlan(selection, []);
+        var plan = OpenPlan.For(links.Entries);
         if (plan.Enter is { } folder)
         {
-            await context.Window.Model.NavigateAsync(context.PaneId, folder);
+            // the user may have gone elsewhere while a slow link was read
+            if (PathUtil.Same(from, context.Path)) await context.Window.Model.NavigateAsync(context.PaneId, folder);
             return;
         }
         foreach (var file in plan.Files)
@@ -39,5 +47,8 @@ public sealed class OpeningFeature : Feature
                 return;
             }
         }
+        if (links.Broken.Count > 0)
+            await context.Window.TellAsync(
+                $"“{links.Broken[0]}” can’t be opened.", "The original item can’t be found. It may have been moved, renamed or deleted.");
     }
 }

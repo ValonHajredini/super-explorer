@@ -25,7 +25,9 @@ public sealed class DirectoryLister : IDirectoryLister
     {
         var normalized = PathUtil.Normalize(folder);
         var entries = new List<FileEntry>();
-        var pattern = ForApi(PathUtil.Combine(normalized, "*"));
+        // the folder's own name decides whether the prefix is needed, not the "*" after it
+        var pattern = PathUtil.Combine(normalized, "*");
+        if (pattern.Length >= 248 || PathUtil.ForApi(normalized) != normalized) pattern = PathUtil.Extended(pattern);
         WIN32_FIND_DATAW data;
         HANDLE find;
         fixed (char* p = pattern)
@@ -55,7 +57,8 @@ public sealed class DirectoryLister : IDirectoryLister
                     IsDirectory = isDirectory,
                     IsHidden = attributes.HasFlag(FileAttributes.Hidden),
                     IsSystem = attributes.HasFlag(FileAttributes.System),
-                    IsLink = attributes.HasFlag(FileAttributes.ReparsePoint),
+                    // dwReserved0 is the reparse tag when the item is a reparse point
+                    Link = LinkKinds.Of(name, isDirectory, attributes, data.dwReserved0),
                     Size = isDirectory ? null : ((long)data.nFileSizeHigh << 32) | data.nFileSizeLow,
                     Modified = Time(data.ftLastWriteTime),
                     Created = Time(data.ftCreationTime),
@@ -86,14 +89,9 @@ public sealed class DirectoryLister : IDirectoryLister
     private static unsafe bool IsDirectory(string path)
     {
         uint attributes;
-        fixed (char* p = ForApi(path)) attributes = PInvoke.GetFileAttributes(p);
+        // a share is asked about with its closing backslash
+        var asked = PathUtil.IsRoot(path) && !path.EndsWith('\\') ? path + "\\" : path;
+        fixed (char* p = PathUtil.ForApi(asked)) attributes = PInvoke.GetFileAttributes(p);
         return attributes != PInvoke.INVALID_FILE_ATTRIBUTES && ((FileAttributes)attributes).HasFlag(FileAttributes.Directory);
-    }
-
-    /// <summary>A path the wide API takes at any length: past the classic limit it needs the <c>\\?\</c> prefix.</summary>
-    internal static string ForApi(string path)
-    {
-        if (path.Length < 248 || path.StartsWith(@"\\?\", StringComparison.Ordinal)) return path;
-        return path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
     }
 }
