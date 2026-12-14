@@ -77,6 +77,8 @@ switch ($Target) {
         Write-Host "Super Explorer is running (process id $($app.Id))."
     }
     'e2e' {
+        # a release build has no test seams; the one the tests drive gets them
+        $common += '-p:SETestSeams=true'
         Invoke-Build
         $env:SE_APP_PATH = Get-AppPath
         Invoke-Tests @('SuperExplorer.E2E.Tests')

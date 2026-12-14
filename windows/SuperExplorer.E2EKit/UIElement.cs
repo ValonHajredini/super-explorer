@@ -2,7 +2,8 @@ using System.Windows;
 
 namespace SuperExplorer.E2EKit;
 
-/// <summary>One element of the app's UI Automation tree, as a test reads it. <see cref="Id"/> is the automation id — the test API.</summary>
+/// <summary>One element of the app's UI Automation tree, as a test reads it. <see cref="Id"/> is the automation id — the test API.
+/// <see cref="Bounds"/> are pixels from the window's top-left corner.</summary>
 public sealed record UIElement(
     string Id, string Name, string ControlType, bool IsEnabled, bool IsSelected, bool? IsToggledOn, Rect Bounds, int Depth);
 

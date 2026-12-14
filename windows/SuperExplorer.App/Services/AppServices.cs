@@ -10,11 +10,19 @@ public sealed class AppServices(AppEnvironment environment)
     public AppLog Log { get; } = new(environment.IsE2E ? Path.Combine(environment.UserData, "app.log") : null);
     public IDirectoryLister Lister { get; } = new DirectoryLister();
     public IconImages Icons { get; } = new();
+    /// <summary>The files that were cut or copied. Under e2e a private file; the system's clipboard comes with the file operations.</summary>
+    public IFileClipboard Clipboard { get; } =
+        environment.ClipboardFile is { } file ? new FileBackedClipboard(file) : new MemoryClipboard();
+    /// <summary>Where "delete" moves items instead of the Recycle Bin (e2e only); null = the real Recycle Bin.</summary>
+    public string? TestRecycleBin => Environment.RecycleBinDir;
+    /// <summary>The files asked to be opened, oldest first.</summary>
+    public List<string> Opened { get; } = [];
 
     /// <summary>Opens a file in its default app; null, or why not. Under e2e nothing is started: the log says what would have been.</summary>
     public async Task<string?> OpenFileAsync(string path)
     {
         Log.Write($"open {path}");
+        Opened.Add(path);
         if (Environment.IsE2E) return null;
         return await Task.Run(() => FileOpener.Open(path));
     }

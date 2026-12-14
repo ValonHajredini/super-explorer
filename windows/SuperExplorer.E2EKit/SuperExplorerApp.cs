@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Media;
@@ -11,14 +12,17 @@ using Windows.Win32.Storage.Xps;
 namespace SuperExplorer.E2EKit;
 
 /// <summary>
-/// One running copy of the built app, started on fixture folders and driven from outside through UI Automation (what Narrator uses).
-/// It needs no focus and sends no input, so it cannot touch another window. This is the w_02 stand-in: the in-process driver of
-/// w_03 replaces the plumbing, the shape (launch, wait, elements, invoke, screenshot, quit) stays.
+/// One running copy of the built app, started on fixture folders and driven from outside: its state, menu lines and commands through
+/// the app's own test driver (a named pipe), its UI tree through UI Automation (what Narrator uses), real clicks and keys through
+/// <c>SendInput</c> (<c>SuperExplorerApp.Input.cs</c>).
 /// </summary>
-public sealed class SuperExplorerApp : IAsyncDisposable
+public sealed partial class SuperExplorerApp : IAsyncDisposable
 {
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly Process process;
     private readonly List<Fixture> ownFixtures = [];
+    private SlotLock? slot;
+    private DriverClient? driver;
     private nint window;
     private bool hasQuit;
 
@@ -26,40 +30,63 @@ public sealed class SuperExplorerApp : IAsyncDisposable
     public int ProcessId => process.Id;
     public string UserData { get; }
     public string Home { get; }
+    /// <summary>The name of the pipe the app's driver listens on.</summary>
+    public string PipeName { get; }
 
-    private SuperExplorerApp(Process process, string home, string userData)
+    private SuperExplorerApp(Process process, string home, string userData, string pipeName)
     {
         this.process = process;
         Home = home;
         UserData = userData;
+        PipeName = pipeName;
     }
 
     /// <summary>
     /// Starts the app. Folders that are not given are fresh fixtures (removed by <see cref="QuitAsync"/>): the home folder, the settings
-    /// folder and an EMPTY drives folder, so nothing of the developer's machine is ever listed. The appearance is pinned.
+    /// folder and an EMPTY drives folder, so nothing of the developer's machine is ever listed. The appearance is pinned. The developer's
+    /// own <c>SE_*</c> variables are not handed on. Waits for one of the machine's test slots first.
     /// </summary>
     public static async Task<SuperExplorerApp> LaunchAsync(
         string startPath, string? home = null, string? userData = null, string appearance = "light",
         IReadOnlyDictionary<string, string>? env = null, TimeSpan? timeout = null)
     {
+        var exe = AppLocator.AppPath();
+        if (!AppLocator.HasTestSeams(exe))
+            throw new E2EException($"{exe} is a release build: it ignores SE_E2E and would open your real folders. Build with build.ps1 e2e.");
+        var slot = await SlotLock.AcquireAsync();
         var own = new List<Fixture>();
-        if (home == null) { var f = Fixture.MakeHome(); own.Add(f); home = f.Path; }
-        if (userData == null) { var f = Fixture.Make(prefix: "se-userdata"); own.Add(f); userData = f.Path; }
-        var drives = Fixture.Make(prefix: "se-drives");
-        own.Add(drives);
+        SuperExplorerApp app;
+        try
+        {
+            if (home == null) { var f = Fixture.MakeHome(); own.Add(f); home = f.Path; }
+            if (userData == null) { var f = Fixture.Make(prefix: "se-userdata"); own.Add(f); userData = f.Path; }
+            var drives = Fixture.Make(prefix: "se-drives");
+            own.Add(drives);
+            var pipe = $"se-e2e-{Guid.NewGuid():N}";
 
-        var start = new ProcessStartInfo(AppLocator.AppPath()) { UseShellExecute = false };
-        start.Environment["SE_E2E"] = "1";
-        start.Environment["SE_START_PATH"] = startPath;
-        start.Environment["SE_HOME"] = home;
-        start.Environment["SE_USER_DATA"] = userData;
-        start.Environment["SE_APPEARANCE"] = appearance;
-        start.Environment["SE_VOLUMES_DIR"] = drives.Path;
-        foreach (var (key, value) in env ?? new Dictionary<string, string>()) start.Environment[key] = value;
+            var start = new ProcessStartInfo(exe) { UseShellExecute = false };
+            foreach (var inherited in start.Environment.Keys.Where(k => k.StartsWith("SE_", StringComparison.OrdinalIgnoreCase)).ToList())
+                start.Environment.Remove(inherited);
+            start.Environment["SE_E2E"] = "1";
+            start.Environment["SE_E2E_SOCKET"] = pipe;
+            start.Environment["SE_E2E_PARENT_PID"] = Environment.ProcessId.ToString();
+            start.Environment["SE_START_PATH"] = startPath;
+            start.Environment["SE_HOME"] = home;
+            start.Environment["SE_USER_DATA"] = userData;
+            start.Environment["SE_APPEARANCE"] = appearance;
+            start.Environment["SE_VOLUMES_DIR"] = drives.Path;
+            foreach (var (key, value) in env ?? new Dictionary<string, string>()) start.Environment[key] = value;
 
-        var process = Process.Start(start) ?? throw new E2EException("The app did not start.");
-        var app = new SuperExplorerApp(process, home, userData);
-        app.ownFixtures.AddRange(own);
+            var process = Process.Start(start) ?? throw new E2EException("The app did not start.");
+            app = new SuperExplorerApp(process, home, userData, pipe) { slot = slot };
+            app.ownFixtures.AddRange(own);
+        }
+        catch
+        {
+            foreach (var fixture in own) fixture.Delete();
+            slot.Dispose();
+            throw;
+        }
         try
         {
             await app.WaitForWindowAsync(timeout ?? TimeSpan.FromSeconds(30));
@@ -82,6 +109,7 @@ public sealed class SuperExplorerApp : IAsyncDisposable
         finally { await app.QuitAsync(); }
     }
 
+    /// <summary>The window is there, the driver answers and the first folder has been listed.</summary>
     private async Task WaitForWindowAsync(TimeSpan timeout)
     {
         var clock = Stopwatch.StartNew();
@@ -89,7 +117,9 @@ public sealed class SuperExplorerApp : IAsyncDisposable
         {
             if (process.HasExited) throw new E2EException($"The app ended while starting (exit code {process.ExitCode}).{LogTail()}");
             process.Refresh();
-            if (process.MainWindowHandle != 0)
+            driver ??= await DriverClient.TryConnectAsync(PipeName);
+            if (driver != null && process.MainWindowHandle != 0
+                && await StateAsync(light: true) is { Windows.Count: > 0 } state && state.Pane.LoadState != "loading")
             {
                 window = process.MainWindowHandle;
                 return;
@@ -109,6 +139,44 @@ public sealed class SuperExplorerApp : IAsyncDisposable
         }
     }
 
+    // MARK: the driver
+
+    /// <summary>One request to the app's driver: a built-in command, or one a feature registered for tests.</summary>
+    public Task<JsonElement> SendAsync(string cmd, IReadOnlyDictionary<string, object?>? parameters = null)
+    {
+        EnsureRunning();
+        return driver!.SendAsync(cmd, parameters);
+    }
+
+    /// <summary>What the app says about itself. <paramref name="light"/> leaves out the names (huge folders).</summary>
+    public async Task<AppState> StateAsync(bool light = false) =>
+        (await SendAsync("state", new Dictionary<string, object?> { ["light"] = light })).Deserialize<AppState>(Json)!;
+
+    /// <summary>Chooses a line of the menu bar (without opening the menu), or only asks about it.</summary>
+    public async Task<MenuResult> MenuAsync(string[] path, bool perform = true) =>
+        (await SendAsync("menu", new Dictionary<string, object?> { ["path"] = path, ["perform"] = perform })).Deserialize<MenuResult>(Json)!;
+
+    /// <summary>Runs a command by id; false when it is unknown or disabled.</summary>
+    public async Task<bool> CommandAsync(string commandId) =>
+        (await SendAsync("command", new Dictionary<string, object?> { ["commandId"] = commandId })).GetProperty("performed").GetBoolean();
+
+    /// <summary>Polls the app's state until <paramref name="condition"/> holds.</summary>
+    public async Task<AppState> WaitUntilStateAsync(string what, Func<AppState, bool> condition, TimeSpan? timeout = null)
+    {
+        var limit = timeout ?? TimeSpan.FromSeconds(10);
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            var state = await StateAsync();
+            if (condition(state)) return state;
+            if (clock.Elapsed > limit)
+                throw new E2EException(
+                    $"Timed out after {limit.TotalSeconds:0} s waiting for: {what}. Folder: {state.Pane.Path}. " +
+                    $"Selected: [{string.Join(", ", state.Pane.SelectedNames)}]. Focus: {state.Window.Focused}.{LogTail()}");
+            await Task.Delay(50);
+        }
+    }
+
     // MARK: reading the UI
 
     /// <summary>The window's UI Automation tree, flattened in tree order. A virtualised list reports the rows it has on screen.</summary>
@@ -124,15 +192,17 @@ public sealed class SuperExplorerApp : IAsyncDisposable
         request.Add(SelectionItemPattern.IsSelectedProperty);
         request.Add(TogglePattern.ToggleStateProperty);
         var found = new List<UIElement>();
+        RealInput.UsePhysicalPixels();
+        PInvoke.GetWindowRect((HWND)window, out var frame);
         using (request.Activate())
         {
             var root = AutomationElement.FromHandle(window);
-            Flatten(root, 0, found);
+            Flatten(root, 0, found, new Vector(frame.left, frame.top));
         }
         return found;
     }
 
-    private static void Flatten(AutomationElement element, int depth, List<UIElement> into)
+    private static void Flatten(AutomationElement element, int depth, List<UIElement> into, Vector origin)
     {
         var selected = element.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true);
         var toggled = element.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true);
@@ -141,8 +211,8 @@ public sealed class SuperExplorerApp : IAsyncDisposable
             element.Cached.AutomationId ?? "", element.Cached.Name ?? "",
             element.Cached.ControlType?.ProgrammaticName.Replace("ControlType.", "") ?? "",
             element.Cached.IsEnabled, selected is true, toggled is ToggleState state ? state == ToggleState.On : null,
-            bounds is Rect rect ? rect : Rect.Empty, depth));
-        foreach (AutomationElement child in element.CachedChildren) Flatten(child, depth + 1, into);
+            bounds is Rect { IsEmpty: false } rect ? Rect.Offset(rect, -origin) : Rect.Empty, depth));
+        foreach (AutomationElement child in element.CachedChildren) Flatten(child, depth + 1, into, origin);
     }
 
     public UIElement? Element(string id) => Elements().WithId(id);
@@ -203,6 +273,14 @@ public sealed class SuperExplorerApp : IAsyncDisposable
         else throw new E2EException($"\"{id}\" cannot be selected.");
     }
 
+    /// <summary>Pixels from the window's top-left corner → the screen.</summary>
+    private System.Drawing.Point ToScreen(double x, double y)
+    {
+        RealInput.UsePhysicalPixels();
+        PInvoke.GetWindowRect((HWND)window, out var frame);
+        return new System.Drawing.Point(frame.left + (int)x, frame.top + (int)y);
+    }
+
     // MARK: screenshot
 
     /// <summary>
@@ -248,6 +326,7 @@ public sealed class SuperExplorerApp : IAsyncDisposable
     private unsafe (byte[] Pixels, int Width, int Height) Capture()
     {
         EnsureRunning();
+        RealInput.UsePhysicalPixels();
         var hwnd = (HWND)window;
         PInvoke.GetWindowRect(hwnd, out var rect);
         int width = rect.right - rect.left, height = rect.bottom - rect.top;
@@ -314,8 +393,8 @@ public sealed class SuperExplorerApp : IAsyncDisposable
     }
 
     /// <summary>
-    /// Closes the window as its close button does and waits for the process; one that does not go within 5 s is ended —
-    /// by ITS OWN process id, never by name. Then the fixtures this launch made are removed.
+    /// Asks the app to quit and waits for the process; one that does not go within 5 s is ended — by ITS OWN process id, never by
+    /// name. Then the fixtures this launch made are removed and the test slot is given back.
     /// </summary>
     public async Task QuitAsync()
     {
@@ -325,7 +404,11 @@ public sealed class SuperExplorerApp : IAsyncDisposable
         {
             if (!process.HasExited)
             {
-                if (window != 0) PInvoke.PostMessage((HWND)window, PInvoke.WM_CLOSE, 0, 0);
+                try
+                {
+                    if (driver != null) await driver.SendAsync("quit");
+                }
+                catch (Exception error) when (error is E2EException or IOException) { }
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 try { await process.WaitForExitAsync(limit.Token); }
                 catch (OperationCanceledException) { }
@@ -338,8 +421,10 @@ public sealed class SuperExplorerApp : IAsyncDisposable
         }
         finally
         {
+            driver?.Dispose();
             process.Dispose();
             foreach (var fixture in ownFixtures) fixture.Delete();
+            slot?.Dispose();
         }
     }
 

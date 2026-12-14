@@ -19,6 +19,22 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <!-- Test seams (the SE_* variables and the E2E driver): in a Debug build, never in a release build unless asked for
+       (build.ps1 e2e does, so the tests can run against a Release build). The assembly says which one it is. -->
+  <PropertyGroup>
+    <SETestSeams Condition="'$(SETestSeams)' == '' and '$(Configuration)' == 'Release'">false</SETestSeams>
+    <SETestSeams Condition="'$(SETestSeams)' == ''">true</SETestSeams>
+    <DefineConstants Condition="'$(SETestSeams)' == 'true'">$(DefineConstants);SE_TEST_SEAMS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SETestSeams)' != 'true'">
+    <Compile Remove="E2E\**\*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>SETestSeams</_Parameter1>
+      <_Parameter2>$(SETestSeams)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="$(SEWindowsAppSDKVersion)" />
     <ProjectReference Include="..\SuperExplorer.Core\SuperExplorer.Core.csproj" />

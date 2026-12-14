@@ -11,9 +11,9 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <MenuBar x:Name="Menu" />
+        <MenuBar x:Name="Menu" AutomationProperties.AutomationId="menubar" />
 
-        <NavigationView x:Name="Sidebar" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="220"
+        <NavigationView x:Name="Sidebar" AutomationProperties.AutomationId="sidebar" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="220"
                         IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
                         AlwaysShowHeader="False" SelectionFollowsFocus="Disabled">
             <Grid x:Name="Panes" />
