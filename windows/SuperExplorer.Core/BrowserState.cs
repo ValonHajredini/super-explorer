@@ -126,6 +126,16 @@ public sealed class PaneState
         Selection = paths.Select(PathUtil.Normalize).ToList();
         Anchor = anchor != null ? PathUtil.Normalize(anchor) : (Selection.Count > 0 ? Selection[^1] : null);
     }
+
+    /// <summary>
+    /// The selection as a view reads it off its rows: the paths are the listing's own, so they are not normalised again (Ctrl+A in
+    /// a folder of 100,000 files).
+    /// </summary>
+    public void SetListedSelection(IReadOnlyList<string> paths, string? anchor)
+    {
+        Selection = paths;
+        Anchor = anchor ?? (paths.Count > 0 ? paths[^1] : null);
+    }
 }
 
 public sealed class TabState

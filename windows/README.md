@@ -66,7 +66,9 @@ definition), `SidebarSections`, `Views`, `PaneOverrides`, `StatusItems`. Pure ru
 (`BrowserModel` → `PaneEntries` is what views follow).
 
 Automation ids (the test API): `list`, `entry:<absolute path>`, `column:<id>`, `sidebar:<path>`, `status.item-count`,
-`pane.message`, `list.empty`, `menu.<name>`, `command:<command id>`.
+`pane.message`, `list.empty`, `menu.<name>`, `command:<command id>`; in the details list `column-grip:<id>` (a column's width, settable)
+and `header-menu:<line>`. With `SE_E2E=1` the list also has `list.test`, a hidden box whose text runs what a test cannot do without
+the real mouse and keyboard (the selection rectangle, Home / End, opening a header's menu, a scroll benchmark).
 
 Environment variables: `SE_START_PATH`, `SE_HOME`, `SE_USER_DATA`, `SE_APPEARANCE`, and with `SE_E2E=1` also
 `SE_VOLUMES_DIR` (its folders stand in for the drives). Under `SE_E2E=1` the window does not take the focus, files are

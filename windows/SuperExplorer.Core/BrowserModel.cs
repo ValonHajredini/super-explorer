@@ -46,6 +46,17 @@ public sealed class BrowserModel(BrowserState state, DirectoryStore directories,
         if (State.SetSelection(id, paths)) SelectionChanged?.Invoke(id);
     }
 
+    /// <summary>A view's own selection: paths exactly as the listing has them (see <see cref="PaneState.SetListedSelection"/>).</summary>
+    public void SetListedSelection(PaneId id, IReadOnlyList<string> paths, string? anchor)
+    {
+        if (State.Pane(id) is not { } pane) return;
+        pane.SetListedSelection(paths, anchor);
+        SelectionChanged?.Invoke(id);
+    }
+
+    /// <summary>Something about how the pane is shown changed (a column, a setting): views and menus look again.</summary>
+    public void Announce(PaneId id) => PaneChanged?.Invoke(id);
+
     /// <summary>The selected entries the pane shows, in the order it shows them.</summary>
     public IReadOnlyList<FileEntry> SelectedEntries(PaneId id)
     {

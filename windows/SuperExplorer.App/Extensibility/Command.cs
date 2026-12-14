@@ -4,7 +4,8 @@ using SuperExplorer.Core;
 namespace SuperExplorer.App.Extensibility;
 
 /// <summary>Where a command sits in the menu bar: the menu's title, then groups (a separator between them).</summary>
-public sealed record MenuPlacement(string Menu, int Group = 0);
+/// <remarks>Lines with the same <see cref="Submenu"/> sit together under it, where the first of them would be.</remarks>
+public sealed record MenuPlacement(string Menu, int Group = 0, string? Submenu = null);
 
 /// <summary>Something the user can do: it gets a menu line, a shortcut and a test handle from this one definition.</summary>
 public sealed record Command(string Id, int Order, string Title, Func<CommandContext, Task> Run) : IContribution

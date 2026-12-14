@@ -1,41 +1,108 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SuperExplorer.App.Extensibility;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
+using Windows.Foundation;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace SuperExplorer.App.Features.DetailsList;
 
-/// <summary>The details view of one pane: Name, Date modified, Type, Size.</summary>
-public sealed partial class DetailsListView : UserControl, IPaneView
+/// <summary>
+/// The details view of one pane. The rows mirror the pane's entries and are changed in place when the folder changes; how they are
+/// sorted and which columns show is remembered per folder (<see cref="ListPreferences"/>).
+/// </summary>
+public sealed partial class DetailsListView : UserControl, IPaneView, IScrollStateful, IMarqueeHost
 {
+    /// <summary>Above this many rows the comparison of two listings runs off the UI thread.</summary>
+    private const int BackgroundThreshold = 3_000;
+
     private readonly PaneContext context;
-    private List<RowItem> rows = [];
-    private IReadOnlyList<FileEntry>? shown;
-    private bool applying;
-    private bool wantsFocus;
+    private readonly ListHeader header;
+    private readonly Marquee marquee;
+    private readonly ConditionalWeakTable<TextBlock, object> watched = [];
+    private readonly Stopwatch arrived = new();
+
+    private RowList rows = [];
+    private bool telling, shiftWasDown;
+    /// <summary>The entries the rows stand for, and the ones last asked for (they differ while a comparison is running).</summary>
+    private IReadOnlyList<FileEntry> shown = [], requested = [];
+    private ListColumnLayout layout = ListColumnLayout.Default;
+    private SortSpec shownSort;
+    private string? folder, shownFolder;
+    private IndexRanges selected = IndexRanges.Empty;
+    private ScrollViewer? scroller;
+    private ScrollState? pendingScroll;
+    private int ticket;
+    private bool applying, pushing, wantsFocus, subscribed;
 
     public DetailsListView(PaneContext context)
     {
         this.context = context;
         InitializeComponent();
+        header = new ListHeader(Header, Insertion);
+        header.SortRequested += column => _ = ListPreferences.SortByAsync(context.Window, context.PaneId, column.SortKey());
+        header.Resizing += (column, width) => ApplyLayout(layout.WithWidth(width, column));
+        header.Resized += (column, width) => Remember(layout.WithWidth(width, column));
+        header.MoveRequested += (column, index) => Remember(layout.MovedVisible(column, index));
+        header.ToggleRequested += column => Remember(layout.WithVisible(!layout.IsVisible(column), column));
+        header.FitRequested += column => _ = FitAsync(column);
+        marquee = new Marquee(List, Band, this);
+
         List.ContainerContentChanging += OnContainer;
         List.SelectionChanged += OnSelectionChanged;
         List.DoubleTapped += OnDoubleTapped;
         List.Activated += Open;
+        List.PreviewKeyDown += OnKeyDown;
+        List.Loaded += (_, _) => _ = Scroller;
+        HeaderHost.SizeChanged += (_, args) =>
+            HeaderHost.Clip = new RectangleGeometry { Rect = new Rect(0, 0, args.NewSize.Width, args.NewSize.Height) };
+        if (context.Window.Services.Environment.IsE2E)
+        {
+            StallMonitor.Start(DispatcherQueue, context.Window.Services.Log);
+            AddTestSeam();
+        }
+
+        // now, not only when loaded: the folder's remembered sort must be there before its listing is in
+        Subscribe();
         Loaded += (_, _) =>
         {
-            context.Window.Model.PaneChanged += OnPaneChanged;
+            Subscribe();
             Show();
             if (wantsFocus) FocusContent();
         };
-        Unloaded += (_, _) => context.Window.Model.PaneChanged -= OnPaneChanged;
+        Unloaded += (_, _) => Unsubscribe();
+        Show();
     }
 
     public FrameworkElement Element => this;
+
+    private void Subscribe()
+    {
+        if (subscribed) return;
+        subscribed = true;
+        context.Window.Model.PaneChanged += OnPaneChanged;
+        context.Window.Model.SelectionChanged += OnModelSelection;
+        ListPreferences.FitRequested += OnFitRequested;
+    }
+
+    private void Unsubscribe()
+    {
+        if (!subscribed) return;
+        subscribed = false;
+        context.Window.Model.PaneChanged -= OnPaneChanged;
+        context.Window.Model.SelectionChanged -= OnModelSelection;
+        ListPreferences.FitRequested -= OnFitRequested;
+    }
 
     public void FocusContent()
     {
@@ -43,50 +110,6 @@ public sealed partial class DetailsListView : UserControl, IPaneView
         IsTabStop = rows.Count == 0;
         var taken = rows.Count == 0 ? Focus(FocusState.Programmatic) : List.Focus(FocusState.Programmatic);
         wantsFocus = !taken; // not up yet: when it is loaded
-    }
-
-    private void OnPaneChanged(PaneId id)
-    {
-        if (id == context.PaneId) Show();
-    }
-
-    private void Show()
-    {
-        var entries = context.Entries;
-        Empty.Visibility = entries.State == LoadState.Loaded && entries.Entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (ReferenceEquals(shown, entries.Entries)) return;
-        var takeFocus = wantsFocus || HasFocus();
-        shown = entries.Entries;
-        var next = entries.Entries.Select(e => new RowItem(e)).ToList();
-        if (next.Count == 0 && takeFocus)
-        {
-            // move the keyboard off the rows BEFORE they go
-            rows = next;
-            FocusContent();
-        }
-        rows = next;
-        applying = true;
-        List.ItemsSource = rows;
-        ApplySelection();
-        applying = false;
-        if (rows.Count == 0 || !takeFocus) return;
-        List.UpdateLayout(); // a ListView takes the keyboard only once its rows have containers
-        FocusContent();
-    }
-
-    private void ApplySelection()
-    {
-        var selection = context.Pane.Selection;
-        if (selection.Count == 0) return;
-        var selected = new HashSet<string>(selection, PathUtil.Comparer);
-        var first = -1;
-        for (var i = 0; i < rows.Count; i++)
-        {
-            if (!selected.Contains(rows[i].Entry.Path)) continue;
-            if (first < 0) first = i;
-            List.SelectRange(new Microsoft.UI.Xaml.Data.ItemIndexRange(i, 1));
-        }
-        if (first >= 0) List.ScrollIntoView(rows[first]);
     }
 
     private bool HasFocus()
@@ -97,11 +120,137 @@ public sealed partial class DetailsListView : UserControl, IPaneView
         return false;
     }
 
+    // MARK: following the model
+
+    private void OnPaneChanged(PaneId id)
+    {
+        if (id == context.PaneId) Show();
+    }
+
+    private void Show()
+    {
+        var pane = context.Pane;
+        if (folder == null || !PathUtil.Same(folder, pane.Path))
+        {
+            folder = pane.Path;
+            pendingScroll = null;
+            arrived.Restart();
+            ListPreferences.Arrive(context.Window, context.PaneId);
+        }
+        ApplyLayout(ListPreferences.Columns(context.Window, context.PaneId));
+
+        var entries = context.Entries;
+        Empty.Visibility = entries.State == LoadState.Loaded && entries.Entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (!ReferenceEquals(requested, entries.Entries)) _ = ShowRowsAsync(entries.Entries);
+        else TryRestoreScroll();
+    }
+
+    private async Task ShowRowsAsync(IReadOnlyList<FileEntry> next)
+    {
+        requested = next;
+        var mine = ++ticket;
+        if (rows.Count == 0 || next.Count == 0 || !PathUtil.Same(shownFolder, folder))
+        {
+            Reset(next);
+            return;
+        }
+        var old = shown;
+        var diff = old.Count + next.Count <= BackgroundThreshold
+            ? ListDiff.Between(old, next)
+            : await Task.Run(() => ListDiff.Between(old, next));
+        if (mine != ticket) return; // a newer listing is on its way: it compares with the rows still on screen
+        if (diff == null) Reset(next);
+        else Apply(next, diff);
+    }
+
+    /// <summary>Starts over: another folder, a new sort, or too much changed to say what.</summary>
+    private void Reset(IReadOnlyList<FileEntry> next)
+    {
+        var takeFocus = wantsFocus || HasFocus();
+        var sameFolder = PathUtil.Same(shownFolder, folder);
+        // the same folder in the same order (a great many files came or went): stay where the user was
+        var stay = sameFolder && shownSort == context.Pane.Sort && pendingScroll == null ? SaveScrollState() : null;
+        var clock = Stopwatch.StartNew();
+        var made = new RowList(next.Select(e => new RowItem(e)));
+        if (made.Count == 0 && takeFocus)
+        {
+            // move the keyboard off the rows BEFORE they go
+            rows = made;
+            FocusContent();
+        }
+        applying = true;
+        rows.SelectionAsked -= OnSelectionAsked;
+        rows = made;
+        rows.SelectionAsked += OnSelectionAsked;
+        shown = next;
+        shownFolder = folder;
+        shownSort = context.Pane.Sort;
+        rows.Preselect(ModelRows()); // before the list sees them: rows made for the screen ask whether they are selected
+        List.ItemsSource = rows;
+        applying = false;
+        selected = ReadSelection();
+        if (rows.Count == 0) return;
+
+        List.UpdateLayout(); // a ListView takes the keyboard only once its rows have containers
+        AlignHeader();
+        if (pendingScroll != null) TryRestoreScroll();
+        else if (stay != null) Scroll(stay);
+        else if (!selected.IsEmpty) List.ScrollIntoView(rows[selected.Ranges[0].First]);
+        else Scroller?.ChangeView(null, 0, null, true);
+        if (takeFocus) FocusContent();
+        LogShown(clock.ElapsedMilliseconds);
+    }
+
+    /// <summary>The folder changed on disk: only the rows that differ are touched, so scroll, selection and focus stay.</summary>
+    private void Apply(IReadOnlyList<FileEntry> next, ListDiff diff)
+    {
+        var clock = Stopwatch.StartNew();
+        var takeFocus = HasFocus();
+        var atTop = Scroller is { VerticalOffset: 0 };
+        applying = true;
+        for (var i = diff.Removed.Count - 1; i >= 0; i--) rows.RemoveAt(diff.Removed[i]);
+        foreach (var i in diff.Inserted) rows.Insert(i, new RowItem(next[i]));
+        foreach (var i in diff.Changed) rows[i].Update(next[i]);
+        shown = next;
+        ShowRanges(ModelRows());
+        applying = false;
+        selected = ReadSelection();
+        if (!diff.IsEmpty)
+        {
+            if (takeFocus && rows.Count == 0) FocusContent();
+            List.UpdateLayout();
+            if (atTop) Scroller?.ChangeView(null, 0, null, true); // what arrives at the top is seen
+            if (takeFocus && !HasFocus()) FocusContent();
+            context.Window.Services.Log.Write(
+                $"list updated -{diff.Removed.Count} +{diff.Inserted.Count} ~{diff.Changed.Count} in {clock.ElapsedMilliseconds} ms");
+        }
+        TryRestoreScroll();
+    }
+
+    private void LogShown(long rowsMilliseconds)
+    {
+        var count = rows.Count;
+        var log = context.Window.Services.Log;
+        void Painted(object? sender, object args)
+        {
+            CompositionTarget.Rendering -= Painted;
+            log.Write($"list shown {count} rows, {arrived.ElapsedMilliseconds} ms after the folder was asked, rows in {rowsMilliseconds} ms");
+        }
+        CompositionTarget.Rendering += Painted;
+    }
+
+    // MARK: rows
+
     private void OnContainer(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         if (args.InRecycleQueue || args.Item is not RowItem row) return;
         AutomationProperties.SetAutomationId(args.ItemContainer, "entry:" + row.Entry.Path);
         AutomationProperties.SetName(args.ItemContainer, row.Name);
+        if (args.ItemContainer.ContentTemplateRoot is ColumnsPanel panel)
+        {
+            panel.Layout = layout;
+            if (panel.FindName("NameText") is TextBlock name) Watch(name);
+        }
         if (row.IconRequested) return;
         row.IconRequested = true;
         var icons = context.Window.Services.Icons;
@@ -112,14 +261,150 @@ public sealed partial class DetailsListView : UserControl, IPaneView
     private async Task LoadIconAsync(RowItem row) =>
         row.Icon = await context.Window.Services.Icons.LoadAsync(row.Entry.Path, row.Entry.IsDirectory, row.Entry.IsLink);
 
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    /// <summary>A name that is cut off has the whole of it as a tooltip (and for Narrator, as the row's help text).</summary>
+    private void Watch(TextBlock name)
+    {
+        if (watched.TryGetValue(name, out _))
+        {
+            Tip(name);
+            return;
+        }
+        watched.Add(name, name);
+        name.IsTextTrimmedChanged += (sender, _) => Tip(sender);
+        name.RegisterPropertyChangedCallback(TextBlock.TextProperty, (sender, _) => Tip((TextBlock)sender));
+        Tip(name);
+    }
+
+    private static void Tip(TextBlock name)
+    {
+        var full = name.IsTextTrimmed ? name.Text : null;
+        ToolTipService.SetToolTip(name, full);
+        for (var at = VisualTreeHelper.GetParent(name); at != null; at = VisualTreeHelper.GetParent(at))
+            if (at is ListViewItem container)
+            {
+                AutomationProperties.SetHelpText(container, full ?? "");
+                return;
+            }
+    }
+
+    // MARK: selection
+
+    public IndexRanges ReadSelection() => rows.Selected;
+
+    private void ShowRanges(IndexRanges target)
+    {
+        var now = ReadSelection();
+        foreach (var range in now.Except(target).Ranges) List.DeselectRange(new ItemIndexRange(range.First, (uint)range.Length));
+        foreach (var range in target.Except(now).Ranges) List.SelectRange(new ItemIndexRange(range.First, (uint)range.Length));
+    }
+
+    /// <summary>The rows the model's selection names.</summary>
+    private IndexRanges ModelRows()
+    {
+        var selection = context.Pane.Selection;
+        if (selection.Count == 0 || shown.Count == 0) return IndexRanges.Empty;
+        var wanted = new HashSet<string>(selection, PathUtil.Comparer);
+        var ranges = new List<RowRange>();
+        var first = -1;
+        for (var i = 0; i < shown.Count; i++)
+        {
+            if (wanted.Contains(shown[i].Path))
+            {
+                if (first < 0) first = i;
+            }
+            else if (first >= 0)
+            {
+                ranges.Add(new RowRange(first, i - 1));
+                first = -1;
+            }
+        }
+        if (first >= 0) ranges.Add(new RowRange(first, shown.Count - 1));
+        return IndexRanges.Of(ranges);
+    }
+
+    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => OnSelectionAsked();
+
+    /// <summary>
+    /// One click is several changes (let go of everything, then select the row): the model hears once, when they are all made.
+    /// </summary>
+    private void OnSelectionAsked()
     {
         if (applying) return;
-        context.Window.Model.SetSelection(context.PaneId, List.SelectedItems.Cast<RowItem>().Select(r => r.Entry.Path));
+        shiftWasDown = IsDown(VirtualKey.Shift);
+        if (telling) return;
+        telling = DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!telling) return;
+            telling = false;
+            Tell();
+        });
+    }
+
+    /// <summary>The list's selection is the user's: the model hears of it.</summary>
+    private void Tell()
+    {
+        var now = ReadSelection();
+        var paths = new string[now.Count];
+        var at = 0;
+        foreach (var row in now.Indices()) paths[at++] = rows[row].Entry.Path;
+
+        int? previous = null;
+        if (context.Pane.Anchor is { } anchored)
+            for (var i = 0; i < shown.Count && previous == null; i++)
+                if (PathUtil.Comparer.Equals(shown[i].Path, anchored)) previous = i;
+        var anchor = RowSelection.Anchor(selected, now, previous, shiftWasDown);
+        selected = now;
+
+        pushing = true;
+        context.Window.Model.SetListedSelection(context.PaneId, paths, anchor is { } a ? rows[a].Entry.Path : null);
+        pushing = false;
+    }
+
+    private void OnModelSelection(PaneId id)
+    {
+        if (id != context.PaneId || pushing || applying) return;
+        telling = false; // the model's word is newer than a change of the list's that it has not heard of yet
+        applying = true;
+        ShowRanges(ModelRows());
+        applying = false;
+        selected = ReadSelection();
+    }
+
+    // MARK: keys and opening
+
+    private static bool IsDown(VirtualKey key) => InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    private void OnKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == VirtualKey.Escape && marquee.IsActive)
+        {
+            marquee.Cancel();
+            args.Handled = true;
+            return;
+        }
+        // Home and End select, also when the keyboard is already on that row (where the stock list does nothing)
+        if (args.Key is not (VirtualKey.Home or VirtualKey.End) || rows.Count == 0) return;
+        if (IsDown(VirtualKey.Control) || IsDown(VirtualKey.Shift) || IsDown(VirtualKey.Menu)) return;
+        args.Handled = true;
+        SelectOnly(args.Key == VirtualKey.Home ? 0 : rows.Count - 1);
+    }
+
+    private void SelectOnly(int row)
+    {
+        if (row < 0 || row >= rows.Count) return;
+        applying = true;
+        ShowRanges(IndexRanges.Rows(row));
+        applying = false;
+        shiftWasDown = false;
+        Tell();
+        List.ScrollIntoView(rows[row]);
+        List.UpdateLayout();
+        (List.ContainerFromIndex(row) as Control)?.Focus(FocusState.Keyboard);
     }
 
     private void Open(RowItem row)
     {
+        telling = false;
         context.Window.Model.SetSelection(context.PaneId, [row.Entry.Path]);
         _ = context.Window.RunAsync("file.open", context.PaneId);
     }
@@ -137,5 +422,240 @@ public sealed partial class DetailsListView : UserControl, IPaneView
             }
             return;
         }
+    }
+
+    // MARK: columns
+
+    private void ApplyLayout(ListColumnLayout next)
+    {
+        var changed = !layout.Equals(next);
+        layout = next;
+        header.Show(next, context.Pane.Sort);
+        if (!changed) return;
+        if (List.ItemsPanelRoot is { } panel)
+            foreach (var container in panel.Children.OfType<SelectorItem>())
+                if (container.ContentTemplateRoot is ColumnsPanel line) line.Layout = next;
+    }
+
+    private void Remember(ListColumnLayout next)
+    {
+        ApplyLayout(next);
+        ListPreferences.SetColumns(context.Window, context.PaneId, next);
+    }
+
+    /// <summary>The header starts where the rows' columns do (the list style decides that).</summary>
+    private void AlignHeader()
+    {
+        if (Scroller is not { } viewer || List.ItemsPanelRoot?.Children.OfType<SelectorItem>().FirstOrDefault()?.ContentTemplateRoot
+                is not FrameworkElement line) return;
+        var left = line.TransformToVisual(List).TransformPoint(new Point(0, 0)).X + viewer.HorizontalOffset;
+        if (left >= 0) HeaderSlide.Margin = new Thickness(left, 0, 0, 0);
+    }
+
+    private void OnFitRequested(PaneId id, ListColumnId? column)
+    {
+        if (id == context.PaneId) _ = FitAsync(column);
+    }
+
+    private async Task FitAsync(ListColumnId? only)
+    {
+        var entries = shown;
+        var columns = only is { } one ? [one] : layout.Visible;
+        // the longest few texts of each column, found off the UI thread; only those are measured
+        var widest = await Task.Run(() => columns.Select(column => (column, texts: ColumnFit.Widest(entries.Select(e => Text(e, column))))).ToList());
+        var next = layout;
+        foreach (var (column, texts) in widest)
+        {
+            var width = Measure(column.Title(), "CaptionTextBlockStyle") + 16; // and the sort arrow
+            foreach (var text in texts)
+                width = Math.Max(width, Measure(text, null) + (column == ListColumnId.Name ? 24 : 0)); // and the icon
+            next = next.WithWidth(Math.Ceiling(width) + ColumnsPanel.Gap + 2, column);
+        }
+        Remember(next);
+    }
+
+    private static string Text(FileEntry entry, ListColumnId column) => column switch
+    {
+        ListColumnId.Name => entry.Name,
+        ListColumnId.Date => Formatting.DateText(entry),
+        ListColumnId.Created => entry.Created is { } utc ? Formatting.FormatDate(utc.ToLocalTime()) : "",
+        ListColumnId.Kind => entry.Kind,
+        _ => Formatting.SizeText(entry),
+    };
+
+    private static double Measure(string text, string? style)
+    {
+        var block = new TextBlock { Text = text };
+        if (style != null) block.Style = (Style)Application.Current.Resources[style];
+        block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return block.DesiredSize.Width;
+    }
+
+    // MARK: scrolling
+
+    public ScrollViewer? Scroller
+    {
+        get
+        {
+            if (scroller != null) return scroller;
+            scroller = Find<ScrollViewer>(List);
+            if (scroller != null) scroller.ViewChanged += (_, _) => Slide.X = -scroller.HorizontalOffset;
+            return scroller;
+        }
+    }
+
+    private static T? Find<T>(DependencyObject under) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(under); i++)
+        {
+            var child = VisualTreeHelper.GetChild(under, i);
+            if (child is T found) return found;
+            if (Find<T>(child) is { } deeper) return deeper;
+        }
+        return null;
+    }
+
+    public int RowCount => rows.Count;
+
+    public double RowHeight =>
+        List.ItemsPanelRoot?.Children.OfType<SelectorItem>().FirstOrDefault(c => c.ActualHeight > 0)?.ActualHeight ?? 28;
+
+    public double RowRight => HeaderSlide.Margin.Left + layout.TotalWidth;
+
+    void IMarqueeHost.ShowSelection(IndexRanges target) => ShowRanges(target);
+
+    void IMarqueeHost.Selecting(bool on)
+    {
+        applying = on;
+        if (!on) Tell();
+    }
+
+    public ScrollState? SaveScrollState()
+    {
+        if (Scroller is not { } viewer || rows.Count == 0) return null;
+        var height = RowHeight;
+        var top = Math.Clamp((int)(viewer.VerticalOffset / height), 0, rows.Count - 1);
+        return new ScrollState("list", rows[top].Entry.Path, viewer.VerticalOffset - top * height, viewer.VerticalOffset);
+    }
+
+    public void RestoreScrollState(ScrollState state)
+    {
+        if (state.ViewMode != "list") return;
+        pendingScroll = state;
+        TryRestoreScroll();
+    }
+
+    /// <summary>Once the rows of the folder are in.</summary>
+    private void TryRestoreScroll()
+    {
+        if (pendingScroll is not { } state || rows.Count == 0 || context.Entries.State != LoadState.Loaded
+            || !ReferenceEquals(shown, context.Entries.Entries)) return;
+        pendingScroll = null;
+        List.UpdateLayout();
+        Scroll(state);
+    }
+
+    private void Scroll(ScrollState state)
+    {
+        var top = -1;
+        for (var i = 0; i < shown.Count && top < 0; i++)
+            if (PathUtil.Comparer.Equals(shown[i].Path, state.TopPath)) top = i;
+        Scroller?.ChangeView(null, top >= 0 ? top * RowHeight + state.Delta : state.Offset, null, true);
+    }
+
+    // MARK: the test seam
+
+    /// <summary>
+    /// Under test only: a test cannot drag without moving the real mouse, so it writes the gesture's steps into this box
+    /// ("press x y file row replace", "move x y", "release", "cancel", "home", "end", "header-menu size", "save-scroll",
+    /// "restore-scroll", "select-all", "refresh", "bench-scroll"), points in the list's own coordinates.
+    /// </summary>
+    private void AddTestSeam()
+    {
+        var box = new TextBox
+        {
+            Width = 1, Height = 1, MinWidth = 0, MinHeight = 0, Opacity = 0, IsTabStop = false,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+        };
+        AutomationProperties.SetAutomationId(box, "list.test");
+        Grid.SetRow(box, 1);
+        Root.Children.Add(box);
+        ScrollState? saved = null;
+        box.TextChanged += (_, _) =>
+        {
+            var words = box.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0) return;
+            Point At() => new(double.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture),
+                double.Parse(words[2], System.Globalization.CultureInfo.InvariantCulture));
+            switch (words[0])
+            {
+                case "press": marquee.Press(At(), words[3] == "file", words[4] == "row", Enum.Parse<MarqueeMode>(words[5], true)); break;
+                case "move": marquee.Move(At()); break;
+                case "release": marquee.Finish(); break;
+                case "cancel": marquee.Cancel(); break;
+                case "home": SelectOnly(0); break;
+                case "end": SelectOnly(rows.Count - 1); break;
+                case "header-menu": header.ShowMenu(ListColumns.FromKey(words[1])!.Value); break;
+                case "select-all": _ = context.Window.RunAsync("edit.select-all", context.PaneId); break;
+                case "refresh": _ = context.Window.RunAsync("view.refresh", context.PaneId); break;
+                case "bench-scroll": BenchScroll(); break;
+                case "save-scroll": saved = SaveScrollState(); break;
+                case "restore-scroll": if (saved != null) RestoreScrollState(saved); break;
+            }
+            context.Window.Services.Log.Write($"test {box.Text} -> selected {ReadSelection()} offset {Scroller?.VerticalOffset:0} row {RowHeight:0} right {RowRight:0}");
+        };
+    }
+
+    /// <summary>
+    /// Under test only: scrolls by itself, a frame at a time, and logs how long the frames took — so the benchmark measures the
+    /// list and not the test's own calls. First 3 s of steady scrolling, then 40 jumps across the whole folder.
+    /// </summary>
+    private void BenchScroll()
+    {
+        if (Scroller is not { } viewer) return;
+        const double speed = 4_000, seconds = 3;
+        const int jumps = 40, framesPerJump = 4;
+        var clock = Stopwatch.StartNew();
+        var gaps = new List<double>();
+        double previous = 0;
+        var frame = 0;
+        var jumping = false;
+        viewer.ChangeView(null, 0, null, true);
+        void Report(string phase)
+        {
+            var sorted = gaps.Order().ToList();
+            context.Window.Services.Log.Write(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"bench {phase} frames={sorted.Count} p50={sorted[sorted.Count / 2]:0} p95={sorted[sorted.Count * 95 / 100]:0} max={sorted[^1]:0} over50={sorted.Count(g => g > 50)} offset={viewer.VerticalOffset:0} height={viewer.ScrollableHeight:0}"));
+            gaps.Clear();
+        }
+        void Step(object? sender, object args)
+        {
+            var now = clock.Elapsed.TotalMilliseconds;
+            if (previous > 0) gaps.Add(now - previous);
+            previous = now;
+            if (!jumping)
+            {
+                viewer.ChangeView(null, now / 1000 * speed, null, true);
+                if (now < seconds * 1000) return;
+                Report("steady");
+                jumping = true;
+            }
+            else if (frame < jumps * framesPerJump)
+            {
+                if (frame % framesPerJump == 0)
+                {
+                    var jump = frame / framesPerJump;
+                    viewer.ChangeView(null, viewer.ScrollableHeight * ((jump * 17 % jumps) + 1) / jumps, null, true);
+                }
+                frame++;
+            }
+            else
+            {
+                Report("jumps");
+                CompositionTarget.Rendering -= Step;
+                context.Window.Services.Log.Write("bench done");
+            }
+        }
+        CompositionTarget.Rendering += Step;
     }
 }
