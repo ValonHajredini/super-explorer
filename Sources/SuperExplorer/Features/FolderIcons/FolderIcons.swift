@@ -32,7 +32,16 @@ final class FolderIcons {
         var stale: Bool
         var tick: Int
         var cost: Int
+        /// When the picture was made (or asked for and failed): a lookup that has no modification time to compare — a bare path — treats
+        /// an old picture as stale (`pathLifetime`), so a folder that gained its first item behind a tab's back is drawn again.
+        var made: Date
     }
+
+    /// How long a picture asked for by bare path is trusted before it is asked again (the old one keeps showing meanwhile).
+    private static let pathLifetime: TimeInterval = 15
+    /// How long a folder Quick Look could not draw is left alone (no retry on every paint).
+    private static let failureLifetime: TimeInterval = 30
+    private var failedAt: [Key: Date] = [:]
 
     private var slots: [Key: Slot] = [:]
     private var totalCost = 0
@@ -86,11 +95,19 @@ final class FolderIcons {
         tick += 1
         if var slot = slots[key] {
             slot.tick = tick
-            if let stamp, let known = slot.stamp, known != stamp { slot.stale = true; slot.stamp = stamp }
+            if let stamp {
+                if let known = slot.stamp, known != stamp { slot.stale = true; slot.stamp = stamp }
+            } else if !slot.stale, Date().timeIntervalSince(slot.made) > Self.pathLifetime {
+                slot.stale = true
+            }
             slots[key] = slot
             cacheHits += 1
             if slot.stale { enqueue(key, points: points, scale: scale, stamp: stamp ?? slot.stamp) }
             return slot.image
+        }
+        if let failed = failedAt[key] {
+            if Date().timeIntervalSince(failed) < Self.failureLifetime { return nil }
+            failedAt[key] = nil
         }
         enqueue(key, points: points, scale: scale, stamp: stamp)
         return nil
@@ -120,6 +137,7 @@ final class FolderIcons {
             any = true
             for pixels in known {
                 let key = Key(path: path, pixels: pixels)
+                failedAt[key] = nil
                 slots[key]?.stale = true
                 if inFlight.contains(key) { restart.insert(key) }
             }
@@ -211,8 +229,16 @@ final class FolderIcons {
         defer { pump() }
         guard let made else {
             failures += 1
-            // keep what is shown; a stale slot stops asking until it is invalidated again
-            slots[key]?.stale = false
+            // keep what is shown; a stale slot stops asking until it is invalidated again, and a folder with no picture at all is
+            // not asked for on every paint (`failedAt`)
+            restart.remove(key)
+            if slots[key] != nil {
+                slots[key]?.stale = false
+                slots[key]?.made = Date()
+            } else {
+                if failedAt.count > 2_000 { failedAt.removeAll(keepingCapacity: true) }
+                failedAt[key] = Date()
+            }
             return
         }
         arrivals += 1
@@ -220,7 +246,7 @@ final class FolderIcons {
         tick += 1
         let cost = made.image.width * made.image.height * 4
         if let old = slots[key] { totalCost -= old.cost }
-        slots[key] = Slot(image: image, stamp: stamp, stale: false, tick: tick, cost: cost)
+        slots[key] = Slot(image: image, stamp: stamp, stale: false, tick: tick, cost: cost, made: Date())
         totalCost += cost
         trim()
         if restart.remove(key) != nil {
@@ -245,7 +271,7 @@ final class FolderIcons {
             let paths = self.changed
             self.changed = []
             guard !paths.isEmpty else { return }
-            FolderIconsGeneration.shared.value += 1
+            FolderIconsGeneration.shared.bump(for: paths)
             NotificationCenter.default.post(name: Self.didChange, object: self, userInfo: ["paths": paths])
         }
     }
@@ -328,5 +354,19 @@ extension FolderIcons {
 @Observable
 final class FolderIconsGeneration {
     static let shared = FolderIconsGeneration()
-    var value = 0
+    private(set) var value = 0
+    /// The paths a SwiftUI body drew a folder icon of (`touch`): only an arrival for one of them redraws those bodies — a scroll through a
+    /// big folder, answered folder by folder, does not redraw the preview card and the status bar every 30 ms.
+    @ObservationIgnored private var observed = Set<String>()
+
+    /// Called while drawing the icon of `path` (inside a body, it makes the body depend on `value`).
+    func touch(_ path: String) {
+        if observed.count > 20_000 { observed.removeAll(keepingCapacity: true) }
+        observed.insert(path)
+        _ = value
+    }
+
+    func bump(for paths: Set<String>) {
+        if !observed.isDisjoint(with: paths) { value += 1 }
+    }
 }

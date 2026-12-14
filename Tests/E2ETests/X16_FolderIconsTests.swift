@@ -145,6 +145,19 @@ struct X16_FolderIconsTests {
         }
     }
 
+    @Test("the tab shows the folder's Quick Look icon once it has arrived")
+    func tabIcon() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            let root = fx.path
+            @Sendable func tabIcon(_ state: AppState) -> JSONValue? { state.feature("folderIcons")["tabIcons"].array.first { $0["path"].string == root } }
+            // the root of the fixture holds folders and a file: its tab icon has the sheet
+            try await app.waitUntil("the tab's icon is Quick Look's") { tabIcon($0)?["source"].string == "quicklook" }
+            #expect(tabIcon(try await app.state())?["sheet"].bool == true)
+        }
+    }
+
     // MARK: Folder Color
 
     @Test("right-click ▸ Folder Color ▸ Red recolours the folder at once, writes the colour tag, No Color brings the default back, ⌘Z undoes it")

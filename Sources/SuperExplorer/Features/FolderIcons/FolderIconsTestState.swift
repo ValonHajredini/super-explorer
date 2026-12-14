@@ -22,7 +22,22 @@ enum FolderIconsTestState {
                 shown.append(row)
             }
         }
+        // the tab strip's icons (16 pt): the folders the tabs of the key window show
+        var tabs: [[String: Any]] = []
+        for window in NSApp.windows {
+            guard let strip = (window.windowController as? BrowserWindowController)?.tabStrip, window.isKeyWindow || tabs.isEmpty else { continue }
+            tabs = strip.items.map { item in
+                let (path, image) = item.shownFolderIcon
+                var row: [String: Any] = ["path": path, "source": "fallback", "sheet": false]
+                if let image, let sample = FolderIconSample(image) {
+                    if let cached = icons.cachedImage(forPath: path, points: 16), cached.image === image { row["source"] = "quicklook" }
+                    row["sheet"] = sample.hasSheet
+                }
+                return row
+            }
+        }
         return [
+            "tabIcons": tabs,
             "icons": shown.sorted { ($0["path"] as? String ?? "") < ($1["path"] as? String ?? "") },
             "requests": icons.requests, "cacheHits": icons.cacheHits, "invalidations": icons.invalidations,
             "arrivals": icons.arrivals, "failures": icons.failures, "cached": icons.cachedCount,

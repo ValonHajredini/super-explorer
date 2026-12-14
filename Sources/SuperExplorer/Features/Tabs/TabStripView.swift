@@ -27,6 +27,8 @@ final class TabStripView: NSView {
     private weak var controller: BrowserWindowController?
     private(set) var items: [TabItemView] = []
     private let addButton = NSButton()
+    /// X16: a folder's Quick Look icon arrived — the tabs showing that folder swap it in.
+    private let observers = ObserverBag()
 
     init(controller: BrowserWindowController) {
         self.controller = controller
@@ -47,6 +49,11 @@ final class TabStripView: NSView {
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel(String(localized: "Tab Bar"))
         setAccessibilityIdentifier("tab-strip")
+        observers.add(
+            NotificationCenter.default.addObserver(forName: FolderIcons.didChange, object: nil, queue: .main) { [weak self] note in
+                let paths = note.userInfo?["paths"] as? Set<String> ?? []
+                MainActor.assumeIsolated { self?.items.forEach { $0.refreshIcon(ifIn: paths) } }
+            })
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
@@ -154,6 +161,7 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
     var frameInOrder: NSRect = .zero
 
     private let icon = NSImageView()
+    private var iconPath = ""
     private let label = NSTextField(labelWithString: "")
     private let closeButton = NSButton()
     private var isHovered = false { didSet { if isHovered != oldValue { refreshLook() } } }
@@ -191,11 +199,21 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
         self.isActive = isActive
         let path = tab.context.model.activePane.path.path
         label.stringValue = tab.window?.title ?? ""
+        iconPath = path
         icon.image = AppServices.shared.icons.pathIcon(path, size: 16)
         toolTip = path
         setAccessibilityIdentifier("tab:\(index)")
         closeButton.cell?.setAccessibilityIdentifier("tab.close:\(index)")
         refreshLook()
+    }
+
+    /// The folder this tab draws and the picture it holds (the X16 test state).
+    var shownFolderIcon: (path: String, image: NSImage?) { (iconPath, icon.image) }
+
+    /// A better icon for the folder this tab shows arrived (X16).
+    func refreshIcon(ifIn paths: Set<String>) {
+        guard paths.contains(iconPath) else { return }
+        icon.image = AppServices.shared.icons.pathIcon(iconPath, size: 16)
     }
 
     private func refreshLook() {

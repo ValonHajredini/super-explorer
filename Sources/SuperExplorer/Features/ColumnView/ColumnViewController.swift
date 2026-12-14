@@ -627,7 +627,7 @@ extension ColumnViewController: FolderIconSurface {
             for row in rows.location..<(rows.location + rows.length) where row < listed.entries.count {
                 let entry = listed.entries[row]
                 // a column is cell-based: the cell it would draw the row with, asked of the data source now
-                guard FolderIcons.shared.applies(to: entry), let cell = table.preparedCell(atColumn: 0, row: row) else { continue }
+                guard FolderIcons.shared.applies(to: entry), let cell = browser.loadedCell(atRow: row, column: index) as? NSCell else { continue }
                 out.append((entry.url.path, Self.rowIcon(in: cell)))
             }
         }

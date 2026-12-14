@@ -12,7 +12,6 @@ enum PreviewArtwork {
 
     /// The icon `NSWorkspace` has for this entry (a folder's own icon, a package's, a custom one), at `size` points.
     static func icon(for entry: FileEntry, size: CGFloat) -> NSImage {
-        _ = FolderIconsGeneration.shared.value  // X16: the card is redrawn when a folder's Quick Look icon arrives (read inside a SwiftUI body)
-        return AppServices.shared.icons.pathIcon(entry.url.path, size: size)
+        AppServices.shared.icons.pathIcon(entry.url.path, size: size)
     }
 }

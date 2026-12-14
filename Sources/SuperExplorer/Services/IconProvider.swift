@@ -29,7 +29,8 @@ final class IconProvider {
 
     /// The icon of a folder / file at `path` (sidebar favorites…).
     func pathIcon(_ path: String, size: CGFloat) -> NSImage {
-        if let folder = FolderIcons.shared.icon(forPath: path, points: size, scale: FolderIcons.defaultScale) { return folder }  // X16
+        FolderIconsGeneration.shared.touch(path)  // X16: a SwiftUI body that draws this is drawn again when the Quick Look icon arrives
+        if let folder = FolderIcons.shared.icon(forPath: path, points: size, scale: FolderIcons.defaultScale) { return folder }
         return plainPathIcon(path, size: size)
     }
 
