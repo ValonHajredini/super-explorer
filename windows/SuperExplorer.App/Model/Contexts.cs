@@ -14,6 +14,8 @@ public sealed class WindowContext(BrowserModel model, AppRegistry registry, AppS
     public AppServices Services { get; } = services;
     /// <summary>The window's content root, for dialogs; set once the window exists.</summary>
     public FrameworkElement? Root { get; set; }
+    /// <summary>Gives the keyboard to the active pane's view (after typing in a bar).</summary>
+    public Action? FocusActivePane { get; set; }
 
     /// <summary>The context a command runs against (the active pane unless told otherwise).</summary>
     public CommandContext CommandContext(PaneId? pane = null) => new(this, pane ?? Model.ActivePane.Id);

@@ -36,6 +36,9 @@ public sealed partial class MainWindow : Window
     private void Build()
     {
         MenuBarBuilder.Build(Menu, context);
+        foreach (var bar in context.Registry.TopBars.Items) TopBars.Children.Add(bar.Create(context));
+        // the title follows the folder
+        context.Model.PaneChanged += _ => Title = $"{PathUtil.Name(context.Model.ActivePane.Path)} - {AppInfo.Name}";
         _ = new PaneHost(Panes, context, context.Model.ActivePane.Id);
         foreach (var item in context.Registry.StatusItems.Items)
             (item.Region == StatusRegion.Left ? StatusLeft : StatusRight).Children.Add(item.Create(context));

@@ -4,7 +4,7 @@ namespace SuperExplorer.Core;
 /// One window's browsing state plus what each pane lists, and the announcements views follow. No UI: the app renders it.
 /// Change the state through this class so the views hear of it. Every action names its pane.
 /// </summary>
-public sealed class BrowserModel(BrowserState state, IDirectoryLister lister, IComparer<string>? names = null)
+public sealed partial class BrowserModel(BrowserState state, IDirectoryLister lister, IComparer<string>? names = null)
 {
     private readonly Dictionary<PaneId, PaneEntries> entries = [];
 
@@ -29,8 +29,11 @@ public sealed class BrowserModel(BrowserState state, IDirectoryLister lister, IC
     /// <summary>Lists what every pane of the showing tab is in; call once when the window is up.</summary>
     public Task StartAsync() => Task.WhenAll(State.ActiveTab.Panes.Select(p => Entries(p.Id).UpdateAsync()).ToList());
 
-    public Task NavigateAsync(PaneId id, string path, IEnumerable<string>? select = null) =>
-        State.Navigate(id, path, select) ? Entries(id).UpdateAsync() : Task.CompletedTask;
+    public Task NavigateAsync(PaneId id, string path, IEnumerable<string>? select = null)
+    {
+        RememberScroll(id);
+        return State.Navigate(id, path, select) ? Entries(id).UpdateAsync() : Task.CompletedTask;
+    }
 
     public Task SetShowHiddenAsync(PaneId id, bool on) =>
         State.SetShowHidden(id, on) ? Entries(id).UpdateAsync() : Task.CompletedTask;
