@@ -4,7 +4,7 @@
 - **Size:** M
 - **Ports Mac story:** S0.1 (directory service), F1 (naming)
 - **Depends on:** w_02
-- **Status:** done, except two criteria that are only partly met (unticked below)
+- **Status:** built (verified on Windows 10 22H2); two criteria are only partly met (unticked below)
 
 ## Goal
 The rules the Mac never met, in one tested place, plus live folder watching.

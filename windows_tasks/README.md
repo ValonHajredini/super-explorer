@@ -21,12 +21,12 @@ Status line when a task is finished.
 
 | Task | What the user gets | Size | Mac story | Done |
 |---|---|---|---|---|
-| [w_01](w_01_project-setup.md) | Project setup: the solution builds and an empty window opens | S | (none: Package.swift, Makefile) | ☑ |
+| [w_01](w_01_project-setup.md) | Project setup: the solution builds and an empty window opens | S | (none: Package.swift, Makefile) | ☐ |
 | [w_02](w_02_walking-skeleton.md) | Open the app and browse your folders | M | S0.1 | ☑ |
 | [w_03](w_03_test-driver.md) | Test driver and E2EKit: tests drive the real app | M | Test driver, E2EKit | ☑ |
-| [w_04](w_04_navigation.md) | Back, forward, up and an address bar you can type in | M | N1 | ☐ |
-| [w_05](w_05_details-list.md) | A details list you can sort, read and select fast | L | L1 | ☐ |
-| [w_06](w_06_windows-paths-and-live-update.md) | Windows paths and names done right, and the list follows the disk | M | S0.1 (directory service), F1 (naming) | ☑ |
+| [w_04](w_04_navigation.md) | Back, forward, up and an address bar you can type in | M | N1 | ☑ |
+| [w_05](w_05_details-list.md) | A details list you can sort, read and select fast | L | L1 | ☑ |
+| [w_06](w_06_windows-paths-and-live-update.md) | Windows paths and names done right, and the list follows the disk | M | S0.1 (directory service), F1 (naming) | ☐ |
 
 ## Phase 2 · Core explorer
 

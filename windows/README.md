@@ -89,7 +89,11 @@ E2E tests (`SuperExplorer.E2E.Tests`) use E2EKit only: `Fixture.Make`, `SuperExp
 | read the app | `StateAsync`, `Elements` | the in-app driver (a named pipe for this user only) / UI Automation |
 | choose a menu line, run a command | `MenuAsync`, `CommandAsync` | the driver; no input, no focus |
 | activate or select without input | `InvokeAsync`, `SelectAsync` | UI Automation patterns |
-| click, type, drag | `ClickAsync`, `DoubleClickAsync`, `KeyAsync`, `TypeAsync`, `DragAsync` | real `SendInput`, which takes the focus for a moment |
+| click, type, drag | `ClickAsync`, `DoubleClickAsync`, `KeyAsync`, `TypeAsync`, `DragAsync`, `HoldAsync` (press-and-hold); `ClickAsync(button: MouseButton.Back / Forward)` for the mouse's side buttons | real `SendInput`, which takes the focus for a moment |
+| scroll, add to a selection, set a text box, press Home / End / arrows without input | `ScrollTo`, `AddToSelection`, `SetText`, `PostKey` | UI Automation patterns / a key message posted to the app's own window |
+
+Fixtures are made under `C:\Users\Public` (`%PUBLIC%`), not the temp folder: the address bar shows the whole path, and the committed
+screenshots must name no account.
 
 Real input is held under the mutex `Local\SuperExplorerE2EInput`, only goes into the app's own window, and gives the previous
 window and pointer back. Wrap steps that belong together in `WithInputAsync`. Prefer the rows above it when they prove the same

@@ -4,7 +4,7 @@
 - **Size:** S
 - **Ports Mac story:** (none: Package.swift, Makefile)
 - **Depends on:** none
-- **Status:** done (verified on Windows 10 22H2 only; Windows 11 and Mica are unverified)
+- **Status:** built (verified on Windows 10 22H2); open: Windows 11 and Mica are unverified (no Windows 11 machine)
 
 ## Goal
 A Windows solution that mirrors the Mac repo's shape, builds from the command line and opens an empty WinUI 3 window.

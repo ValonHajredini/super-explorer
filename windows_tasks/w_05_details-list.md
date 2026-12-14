@@ -4,7 +4,7 @@
 - **Size:** L
 - **Ports Mac story:** L1
 - **Depends on:** w_02
-- **Status:** built (branch `windows/w_05`); two criteria are still open, see below
+- **Status:** done (verified on Windows 10 22H2)
 
 ## Goal
 Explorer's details view with the Mac list's speed and per-folder memory.
@@ -13,11 +13,10 @@ Explorer's details view with the Mac list's speed and per-folder memory.
 - [x] Click a header to sort, again to reverse; resize, reorder and hide columns from the header's right-click menu.
   (Resizing and reordering by dragging are there too; no real mouse has tried them.)
 - [x] Each folder remembers its sort and columns; a new folder starts with the last used ones.
-- [ ] Click, Ctrl+click, Shift+click, Ctrl+A, arrows, Shift+arrows, and a selection rectangle from empty space.
-  Open: built, but a hand check is missing. Tests cover click, adding to the selection, Select all, arrows, Home, End and the
-  rectangle (through the test seam). Shift+click, Shift+arrows, the Ctrl+A chord and a real mouse drag need real input.
-- [ ] A change on disk updates rows in place; selection and scroll stay.
-  Open: the list applies a new listing in place (tested with Refresh), but nothing watches the folder yet: that is w_06.
+- [x] Click, Ctrl+click, Shift+click, Ctrl+A, arrows, Shift+arrows, and a selection rectangle from empty space.
+  (Shift+click, Shift+arrows, Ctrl+A and a real mouse drag are `W05_RealInputTests`.)
+- [x] A change on disk updates rows in place; selection and scroll stay.
+  (Files made and deleted by another program, and Back, in `W05_RealInputTests`.)
 - [x] A folder of 100,000 files shows its first rows at once and scrolls without stalls.
 - [x] A cut-off name has a tooltip.
 
