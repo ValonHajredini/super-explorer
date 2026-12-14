@@ -53,6 +53,33 @@ extension ListViewController: ListViewHandle {
         NotificationCenter.default.post(name: ListViewHooks.visibleRowsDidChange, object: nil, userInfo: [ListViewHooks.paneKey: paneID])
     }
 
+    // MARK: folder icons (X16)
+
+    /// Folder icons for these paths arrived (`FolderIcons.didChange`): swap the icon of the rows the table holds, in place.
+    func refreshIcons(of paths: Set<String>) {
+        table.enumerateAvailableRowViews { rowView, row in
+            guard row < self.entries.count else { return }
+            let entry = self.entries[row]
+            guard paths.contains(entry.url.path) else { return }
+            for index in 0..<rowView.numberOfColumns {
+                if let cell = rowView.view(atColumn: index) as? NameCellView { cell.setIcon(AppServices.shared.icons.icon(for: entry)) }
+            }
+        }
+    }
+
+    /// The folder icons of the rows on screen, as their cells hold them.
+    func shownIcons() -> [(path: String, image: NSImage?)] {
+        var out: [(path: String, image: NSImage?)] = []
+        let visible = visibleRows()
+        for row in visible where row < entries.count && FolderIcons.shared.applies(to: entries[row]) {
+            guard let rowView = table.rowView(atRow: row, makeIfNecessary: false) else { continue }
+            var image: NSImage?
+            for index in 0..<rowView.numberOfColumns { if let cell = rowView.view(atColumn: index) as? NameCellView { image = cell.shownIcon } }
+            out.append((entries[row].url.path, image))
+        }
+        return out
+    }
+
     // MARK: row styles
 
     func refreshRowStyles() {

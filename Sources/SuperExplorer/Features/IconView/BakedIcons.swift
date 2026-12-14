@@ -26,6 +26,9 @@ final class BakedIcons {
     /// calls `invalidate(path:)`. Path icons are asked from `NSWorkspace` directly, not through `IconProvider`, which keeps what it
     /// read per path for the life of the app.
     func icon(for entry: FileEntry, points: CGFloat, scale: CGFloat) -> NSImage {
+        // a real folder: Quick Look's icon — Finder's paper sheet and colour — as soon as it has arrived (X16); `NSWorkspace`'s plain
+        // folder is drawn (and cached below) until then, and the views repaint when `FolderIcons.didChange`
+        if let folder = FolderIcons.shared.icon(for: entry, points: points, scale: scale) { return folder }
         let pixels = Int((points * scale).rounded())
         let byPath = entry.hasPathIcon  // folders, packages and links (aliases carry the arrow badge — C1)
         let identity: String

@@ -124,6 +124,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     override func viewDidLoad() {
         super.viewDidLoad()
         loop = ObservationLoop { [weak self] in self?.applyModel() }
+        FolderIconSurfaces.shared.register(self)  // X16
         cutObservers.add(
             NotificationCenter.default.addObserver(forName: ClipboardState.cutMarksDidChange, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -292,12 +293,14 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(DirectoryVerify.delayMilliseconds + 100))
             self?.recount(names: nil)
+            FolderIcons.shared.verifyChildren(of: folder)  // X16: a child that changed before the stream was live
         }
     }
 
     private func recount(names: Set<String>?) {
         // something happened directly inside these folders: a custom icon may have been set or removed (an `Icon\r` file in it)
         for name in names ?? [] { BakedIcons.shared.invalidate(path: (watchedFolder ?? context.pane.path).appendingPathComponent(name).path) }
+        if let names { FolderIcons.shared.childrenChanged(in: watchedFolder ?? context.pane.path, names: names) }  // X16: a paper sheet comes or goes
         for case let item as IconItem in collectionView.visibleItems() {
             guard let entry = item.entry, entry.isDirectoryOnDisk else { continue }
             guard names == nil || names?.contains(entry.name) == true else { continue }
@@ -557,4 +560,24 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
 extension IconViewController: RenameableContent {
     /// Edit the name of the entry at `url` on its tile: the name label becomes the editable field (`InlineRename`).
     func beginRename(_ url: URL) { beginRename(url, attemptsLeft: 40) }
+}
+
+// MARK: folder icons (X16)
+
+extension IconViewController: FolderIconSurface {
+    /// The grid already runs a `ChildFolderWatcher` on its folder (for the item counts) and reports what it hears to `FolderIcons`.
+    var folderIconParents: [URL] { [] }
+
+    var folderIconPoints: CGFloat { metrics.iconSize }
+
+    var shownFolderIcons: [(path: String, image: NSImage?)] {
+        collectionView.visibleItems().compactMap { $0 as? IconItem }.filter { $0.entry.map { FolderIcons.shared.applies(to: $0) } ?? false }
+            .map { ($0.entry!.url.path, $0.tile.shownImage) }
+    }
+
+    func folderIconsChanged(_ paths: Set<String>) {
+        for case let item as IconItem in collectionView.visibleItems() {
+            if let entry = item.entry, paths.contains(entry.url.path) { item.refreshIcon() }
+        }
+    }
 }

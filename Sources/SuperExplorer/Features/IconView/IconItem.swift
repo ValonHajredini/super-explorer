@@ -178,6 +178,9 @@ final class IconItemView: NSView {
 
     func setImage(_ image: NSImage?) { imageView.image = image }
 
+    /// The picture the tile shows right now (the test driver samples it — X16).
+    var shownImage: NSImage? { imageView.image }
+
     /// Whose Finder tags the dots show (`nil` = none; the tile is being reused).
     func setTagsOf(_ url: URL?) { tagDots.url = url }
 

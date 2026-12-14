@@ -171,6 +171,7 @@ final class GalleryViewController: NSViewController, NSCollectionViewDataSource,
     override func viewDidLoad() {
         super.viewDidLoad()
         loop = ObservationLoop { [weak self] in self?.applyModel() }
+        FolderIconSurfaces.shared.register(self)  // X16
         cutObservers.add(
             NotificationCenter.default.addObserver(forName: ClipboardState.cutMarksDidChange, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshCutLooks() }
@@ -739,5 +740,28 @@ final class GalleryBackgroundView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.controlBackgroundColor.setFill()
         dirtyRect.fill()
+    }
+}
+
+// MARK: folder icons (X16)
+
+extension GalleryViewController: FolderIconSurface {
+    var folderIconParents: [URL] { [context.pane.path] }
+
+    var folderIconPoints: CGFloat { GalleryLayout.thumbnailSide }
+
+    var shownFolderIcons: [(path: String, image: NSImage?)] {
+        collectionView.visibleItems().compactMap { $0 as? GalleryItem }.filter { $0.entry.map { FolderIcons.shared.applies(to: $0) } ?? false }
+            .map { ($0.entry!.url.path, $0.tile.shownImage) }
+    }
+
+    /// The strip's tiles and the big icon of a folder on show get Quick Look's icon in place.
+    func folderIconsChanged(_ paths: Set<String>) {
+        for case let item as GalleryItem in collectionView.visibleItems() {
+            if let entry = item.entry, paths.contains(entry.url.path) { item.refreshIcon() }
+        }
+        if let url = previewURL, paths.contains(url.path), preview.content == .icon, let index = indexByURL[url], index < entries.count {
+            showBigIcon(for: entries[index])
+        }
     }
 }

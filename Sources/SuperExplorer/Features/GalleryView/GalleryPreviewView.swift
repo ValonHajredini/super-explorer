@@ -66,6 +66,9 @@ final class GalleryPreviewView: NSView {
         needsLayout = true
     }
 
+    /// The picture shown now (the test driver samples it — X16).
+    var shownImage: NSImage? { imageView.image }
+
     func show(icon: NSImage, label: String) {
         content = .icon
         naturalPixels = .zero
