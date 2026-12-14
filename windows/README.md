@@ -1,0 +1,69 @@
+# Super Explorer for Windows
+
+The Windows version of Super Explorer: C# and WinUI 3 (Windows App SDK). The finished macOS app in this repository
+(`Sources/`, `CLAUDE.md`) is the specification — the logic and the behaviour are ported, never the Swift code. The tasks
+are in [`windows_tasks/`](../windows_tasks/README.md).
+
+## Decisions
+
+| Question | Decision |
+|---|---|
+| Where the code lives | This repository, under `windows/` (not a second repo). |
+| Language and UI | C# with WinUI 3 (Windows App SDK), .NET 9. |
+| Lowest Windows version | Windows 10 version 1809 (build 17763); Windows 11 too. |
+| Backdrop | Mica where the OS has it (Windows 11); the plain system background on Windows 10. |
+| Packaging | Unpackaged, Windows App SDK self-contained: the build output runs as it is, no installer (that is w_21). |
+
+**Tested on Windows 10 Pro 22H2 (build 19045) only. Windows 11 — and with it the Mica backdrop — is not verified yet.**
+
+## Tools
+
+| Tool | Version | Notes |
+|---|---|---|
+| .NET SDK | 9.0.321 (`global.json` pins 9.0.3xx) | `dotnet` on PATH, or in `C:\Program Files\dotnet` |
+| Windows App SDK | 1.8.260921001 (NuGet) | restored by the build; nothing to install. The 2.x line was not evaluated (1.8 is known to support Windows 10 1809) |
+| Windows SDK | 10.0.26100 installed; the projects target `net9.0-windows10.0.19041.0`, minimum 10.0.17763 | the .NET projection comes from NuGet |
+| Visual Studio | not needed | the Build Tools 2022 are installed on the build machine, the build itself is `dotnet build` |
+
+## Commands
+
+Run from this folder, in PowerShell:
+
+| What | Command |
+|---|---|
+| Build | `.\build.ps1 build` (`-Configuration Release` for an optimised build) |
+| Unit tests | `.\build.ps1 test` — the `*.Tests` projects except e2e; no app is started |
+| Run | `.\build.ps1 run` |
+| E2E | `.\build.ps1 e2e` — builds, then drives the built app (it opens real windows, on fixture folders only) |
+| One test | `.\build.ps1 e2e -Filter "FullyQualifiedName~W01"` |
+| Clean | `.\build.ps1 clean` |
+
+Plain `dotnet build SuperExplorer.sln` and `dotnet test` work too (build number 0).
+
+The version is the repository's `VERSION` file (the one the Mac build stamps); the build number is the commit count on
+HEAD. Both end up in every assembly (`0.9.1 (212)` as the informational version, `0.9.1.212` as the file version).
+Bump `VERSION`, nothing else.
+
+## Projects
+
+```
+windows/
+  SuperExplorer.sln  build.ps1  Directory.Build.props (version stamp, package versions)  global.json  nuget.config
+  SuperExplorer.Core/         pure rules: no UI, no Windows API. Everything in it is unit-tested
+  SuperExplorer.Shell/        Windows API calls (Win32 and the shell, through CsWin32). No UI framework
+  SuperExplorer.App/          the WinUI 3 app (SuperExplorer.exe)
+  SuperExplorer.E2EKit/       the test side: launches the built app on fixture folders and drives it
+  SuperExplorer.Core.Tests/   xUnit, pure logic
+  SuperExplorer.E2E.Tests/    xUnit, drives the built app through E2EKit (depends on E2EKit only)
+  docs/screenshots/           what the e2e tests save (fixture folders only)
+```
+
+## Dependencies (and why)
+
+| Package | Why |
+|---|---|
+| Microsoft.WindowsAppSDK | WinUI 3 — the owner's choice of UI |
+| Microsoft.Windows.CsWin32 | generates the Win32 / shell signatures we call, instead of hand-written P/Invoke (build-time only) |
+| xunit, xunit.runner.visualstudio, Microsoft.NET.Test.Sdk | the test framework (test projects only) |
+
+Nothing else. A new dependency needs its reason written here.

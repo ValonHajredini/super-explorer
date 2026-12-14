@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pure rules: no UI, no Windows API. Everything here is unit-tested in SuperExplorer.Core.Tests. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <RootNamespace>SuperExplorer.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SuperExplorer.Core.Tests" />
+  </ItemGroup>
+</Project>

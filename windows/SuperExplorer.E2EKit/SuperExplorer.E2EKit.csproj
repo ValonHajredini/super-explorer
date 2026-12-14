@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The test side: launches the built app and drives it. E2E tests depend on this ONLY (never on the app's projects). -->
+  <PropertyGroup>
+    <TargetFramework>$(SEWindowsTargetFramework)</TargetFramework>
+    <TargetPlatformMinVersion>$(SEWindowsMinVersion)</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>$(SEWindowsMinVersion)</SupportedOSPlatformVersion>
+    <RootNamespace>SuperExplorer.E2EKit</RootNamespace>
+    <!-- UI Automation's client (System.Windows.Automation) and the PNG encoder ship with the Windows Desktop runtime's WPF part. -->
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <PackageReference Include="Microsoft.Windows.CsWin32" Version="$(SECsWin32Version)" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

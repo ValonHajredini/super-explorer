@@ -1,0 +1,8 @@
+bin/
+obj/
+artifacts/
+TestResults/
+*.user
+.vs/
+# the root .gitignore ignores *.app (Mac bundles); on a case-insensitive disk that would hide this project
+!/SuperExplorer.App/

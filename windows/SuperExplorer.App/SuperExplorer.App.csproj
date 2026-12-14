@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The WinUI 3 app. Unpackaged and self-contained for the Windows App SDK: it runs from the build folder, no installer. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(SEWindowsTargetFramework)</TargetFramework>
+    <TargetPlatformMinVersion>$(SEWindowsMinVersion)</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>$(SEWindowsMinVersion)</SupportedOSPlatformVersion>
+    <RootNamespace>SuperExplorer.App</RootNamespace>
+    <AssemblyName>SuperExplorer</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64;ARM64</Platforms>
+    <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'AnyCPU'">x64</Platform>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="$(SEWindowsAppSDKVersion)" />
+    <ProjectReference Include="..\SuperExplorer.Core\SuperExplorer.Core.csproj" />
+    <ProjectReference Include="..\SuperExplorer.Shell\SuperExplorer.Shell.csproj" />
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+</Project>

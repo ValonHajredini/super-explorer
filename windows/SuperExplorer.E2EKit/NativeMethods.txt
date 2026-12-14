@@ -1,0 +1,17 @@
+PrintWindow
+GetWindowRect
+GetDC
+ReleaseDC
+CreateCompatibleDC
+CreateCompatibleBitmap
+SelectObject
+DeleteObject
+DeleteDC
+GetDIBits
+EnumWindows
+GetWindowThreadProcessId
+IsWindowVisible
+GetWindowTextW
+GetWindowTextLengthW
+PostMessage
+WM_CLOSE
