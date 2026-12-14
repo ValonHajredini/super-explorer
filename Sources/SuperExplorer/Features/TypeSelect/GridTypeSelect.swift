@@ -36,6 +36,19 @@ final class GridTypeSelect {
 
     /// What this key does to the word, and which of the `count` items (named by `name`) the word selects.
     func handle(_ event: NSEvent, count: Int, name: (Int) -> String) -> Outcome {
+        handle(event, count: count, name: name) { NameFolding.nearestMatch(count: count, typed: $0, from: $1, name: name) }
+    }
+
+    /// The same for a list of entries, searched inside Core (the list view: folders of 100,000 names).
+    func handle(_ event: NSEvent, entries: [FileEntry]) -> Outcome {
+        handle(event, count: entries.count, name: { entries[$0].name }) {
+            NameFolding.nearestMatch(in: entries, typed: $0, from: $1)
+        }
+    }
+
+    private func handle(
+        _ event: NSEvent, count: Int, name: (Int) -> String, search: (String, Int) -> (index: Int?, firstStart: Int?)
+    ) -> Outcome {
         guard event.type == .keyDown, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
             let characters = event.characters, TypeSelect.accepts(characters, typing: buffer.isTyping(at: event.timestamp))
         else {
@@ -52,7 +65,7 @@ final class GridTypeSelect {
         {
             start = narrowing.start
         }
-        let found = NameFolding.nearestMatch(count: count, typed: word, from: start, name: name)
+        let found = search(word, start)
         narrowing = found.firstStart.map { (word, count, $0, name($0)) }
         return .typed(found.index)
     }
