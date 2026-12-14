@@ -1,0 +1,60 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using SuperExplorer.App.Extensibility;
+using SuperExplorer.App.Services;
+using SuperExplorer.Core;
+
+namespace SuperExplorer.App.Model;
+
+/// <summary>One window: what contributions that build views and items are handed.</summary>
+public sealed class WindowContext(BrowserModel model, AppRegistry registry, AppServices services)
+{
+    public BrowserModel Model { get; } = model;
+    public AppRegistry Registry { get; } = registry;
+    public AppServices Services { get; } = services;
+    /// <summary>The window's content root, for dialogs; set once the window exists.</summary>
+    public FrameworkElement? Root { get; set; }
+
+    /// <summary>The context a command runs against (the active pane unless told otherwise).</summary>
+    public CommandContext CommandContext(PaneId? pane = null) => new(this, pane ?? Model.ActivePane.Id);
+
+    /// <summary>Runs a command by id if it is enabled.</summary>
+    public Task RunAsync(string commandId, PaneId? pane = null)
+    {
+        var context = CommandContext(pane);
+        return Registry.Commands[commandId] is { } command && command.IsEnabled(context) ? command.Run(context) : Task.CompletedTask;
+    }
+
+    /// <summary>A sentence the user has to see (something they asked for did not happen).</summary>
+    public async Task TellAsync(string title, string message)
+    {
+        Services.Log.Write($"told: {title} {message}");
+        if (Root?.XamlRoot is not { } xamlRoot) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = xamlRoot, RequestedTheme = Root.ActualTheme, Title = title, Content = message, CloseButtonText = "OK",
+        };
+        try { await dialog.ShowAsync(); }
+        catch (System.Runtime.InteropServices.COMException) { } // another dialog is already up: the log has the sentence
+    }
+}
+
+/// <summary>What a view works for.</summary>
+public sealed class PaneContext(WindowContext window, PaneId paneId)
+{
+    public WindowContext Window { get; } = window;
+    public PaneId PaneId { get; } = paneId;
+    public PaneState Pane => Window.Model.State.Pane(PaneId)!;
+    public PaneEntries Entries => Window.Model.Entries(PaneId);
+}
+
+/// <summary>What a command runs against.</summary>
+public sealed class CommandContext(WindowContext window, PaneId paneId)
+{
+    public WindowContext Window { get; } = window;
+    public PaneId PaneId { get; } = paneId;
+    public PaneState Pane => Window.Model.State.Pane(PaneId)!;
+    public string Path => Pane.Path;
+    /// <summary>The selected entries, in the order shown.</summary>
+    public IReadOnlyList<FileEntry> Selection => Window.Model.SelectedEntries(PaneId);
+}

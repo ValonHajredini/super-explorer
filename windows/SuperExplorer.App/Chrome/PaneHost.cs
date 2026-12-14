@@ -1,0 +1,39 @@
+using Microsoft.UI.Xaml.Controls;
+using SuperExplorer.App.Extensibility;
+using SuperExplorer.App.Model;
+using SuperExplorer.Core;
+
+namespace SuperExplorer.App.Chrome;
+
+/// <summary>Holds one pane's view: the first matching pane override, else the view registered for the pane's view mode.</summary>
+public sealed class PaneHost
+{
+    private readonly Panel host;
+    private readonly PaneContext context;
+    private string? currentId;
+
+    public PaneHost(Panel host, WindowContext window, PaneId pane)
+    {
+        this.host = host;
+        context = new PaneContext(window, pane);
+        window.Model.PaneChanged += id =>
+        {
+            if (id == context.PaneId) Show();
+        };
+        Show();
+    }
+
+    private void Show()
+    {
+        var registry = context.Window.Registry;
+        var replaced = registry.PaneOverrides.Items.FirstOrDefault(o => o.Matches(context));
+        var view = registry.Views[context.Pane.ViewMode] ?? registry.Views.Items[0];
+        var id = replaced?.Id ?? view.Id;
+        if (id == currentId) return; // the view that is up follows the model itself
+        currentId = id;
+        var made = replaced != null ? replaced.Create(context) : view.Create(context);
+        host.Children.Clear();
+        host.Children.Add(made.Element);
+        made.FocusContent();
+    }
+}

@@ -1,0 +1,17 @@
+using SuperExplorer.Core;
+
+namespace SuperExplorer.App.Extensibility;
+
+/// <summary>The contribution points. The window only renders what is registered here.</summary>
+public sealed class AppRegistry
+{
+    public ContributionList<Command> Commands { get; } = new();
+    public ContributionList<SidebarSectionContribution> SidebarSections { get; } = new();
+    public ContributionList<ViewContribution> Views { get; } = new();
+    public ContributionList<PaneOverrideContribution> PaneOverrides { get; } = new();
+    public ContributionList<StatusItemContribution> StatusItems { get; } = new();
+
+    /// <summary>Ids two features both asked for; the second was refused.</summary>
+    public IEnumerable<string> RefusedIds => Commands.RefusedIds.Concat(SidebarSections.RefusedIds).Concat(Views.RefusedIds)
+        .Concat(PaneOverrides.RefusedIds).Concat(StatusItems.RefusedIds);
+}

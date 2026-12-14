@@ -1,0 +1,22 @@
+using SuperExplorer.App.Model;
+using SuperExplorer.Core;
+
+namespace SuperExplorer.App.Extensibility;
+
+/// <summary>Where a command sits in the menu bar: the menu's title, then groups (a separator between them).</summary>
+public sealed record MenuPlacement(string Menu, int Group = 0);
+
+/// <summary>Something the user can do: it gets a menu line, a shortcut and a test handle from this one definition.</summary>
+public sealed record Command(string Id, int Order, string Title, Func<CommandContext, Task> Run) : IContribution
+{
+    public KeyChord? Keys { get; init; }
+    public MenuPlacement? Menu { get; init; }
+    /// <summary>Null = always enabled.</summary>
+    public Func<CommandContext, bool>? When { get; init; }
+    /// <summary>Null = the menu line has no check mark.</summary>
+    public Func<CommandContext, bool>? Checked { get; init; }
+    /// <summary>The key runs this only while the keyboard is in the file view (Enter in the sidebar or a menu is theirs).</summary>
+    public bool KeysNeedFileFocus { get; init; }
+
+    public bool IsEnabled(CommandContext context) => When?.Invoke(context) ?? true;
+}

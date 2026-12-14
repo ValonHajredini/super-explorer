@@ -207,9 +207,45 @@ public sealed class SuperExplorerApp : IAsyncDisposable
 
     /// <summary>
     /// Saves a PNG of the app's window — only that window, as the compositor draws it (<c>PrintWindow</c>), never the screen — to
-    /// <c>windows/docs/screenshots/&lt;name&gt;.png</c>. Returns the path.
+    /// <c>windows/docs/screenshots/&lt;name&gt;.png</c>. Returns the path. UI Automation can report rows before the first frame is on
+    /// screen, so a picture whose inside is one flat colour is taken again, and after 5 s is an error rather than a blank file.
     /// </summary>
-    public unsafe string Screenshot(string name)
+    public string Screenshot(string name)
+    {
+        var clock = Stopwatch.StartNew();
+        var (pixels, width, height) = Capture();
+        while (IsBlank(pixels, width, height))
+        {
+            if (clock.Elapsed > TimeSpan.FromSeconds(5)) throw new E2EException("The window painted nothing within 5 s." + LogTail());
+            Thread.Sleep(100);
+            (pixels, width, height) = Capture();
+        }
+
+        var folder = AppLocator.ScreenshotFolder();
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, name + ".png");
+        var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        using (var file = File.Create(path)) encoder.Save(file);
+        return path;
+    }
+
+    /// <summary>One flat colour everywhere below the title bar and inside the borders.</summary>
+    private static bool IsBlank(byte[] pixels, int width, int height)
+    {
+        int first = -1;
+        for (var y = height / 8; y < height - height / 8; y += 4)
+            for (var x = width / 16; x < width - width / 16; x += 4)
+            {
+                var color = BitConverter.ToInt32(pixels, (y * width + x) * 4) & 0xFFFFFF;
+                if (first < 0) first = color;
+                else if (color != first) return false;
+            }
+        return true;
+    }
+
+    private unsafe (byte[] Pixels, int Width, int Height) Capture()
     {
         EnsureRunning();
         var hwnd = (HWND)window;
@@ -242,15 +278,7 @@ public sealed class SuperExplorerApp : IAsyncDisposable
             PInvoke.DeleteDC(memory);
             _ = PInvoke.ReleaseDC(HWND.Null, screen);
         }
-
-        var folder = AppLocator.ScreenshotFolder();
-        Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, name + ".png");
-        var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(source));
-        using (var file = File.Create(path)) encoder.Save(file);
-        return path;
+        return (pixels, width, height);
     }
 
     // MARK: ending

@@ -1,0 +1,77 @@
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using SuperExplorer.App.Model;
+using SuperExplorer.Core;
+using Windows.System;
+using Windows.UI.Core;
+
+namespace SuperExplorer.App.Chrome;
+
+/// <summary>Runs the command a shortcut names, before the focused control sees the key. A text field being typed in keeps its keys.</summary>
+public static class KeyRouter
+{
+    /// <param name="fileArea">Where the file view is: commands that need the keyboard there ask it.</param>
+    public static void Attach(FrameworkElement root, FrameworkElement fileArea, WindowContext window)
+    {
+        root.PreviewKeyDown += (_, args) =>
+        {
+            var focused = FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject;
+            if (focused is TextBox or PasswordBox or RichEditBox) return;
+            if (Chord(args.Key) is not { } chord) return;
+            var context = window.CommandContext();
+            foreach (var command in window.Registry.Commands.Items)
+            {
+                if (command.Keys != chord || !command.IsEnabled(context)) continue;
+                if (command.KeysNeedFileFocus && !IsInside(focused, fileArea)) continue;
+                args.Handled = true;
+                _ = command.Run(context);
+                return;
+            }
+        };
+    }
+
+    private static bool IsInside(DependencyObject? element, DependencyObject ancestor)
+    {
+        for (var at = element; at != null; at = VisualTreeHelper.GetParent(at))
+            if (ReferenceEquals(at, ancestor)) return true;
+        return false;
+    }
+
+    private static KeyChord? Chord(VirtualKey key)
+    {
+        var name = key switch
+        {
+            >= VirtualKey.A and <= VirtualKey.Z => ((char)('a' + (key - VirtualKey.A))).ToString(),
+            >= VirtualKey.Number0 and <= VirtualKey.Number9 => ((char)('0' + (key - VirtualKey.Number0))).ToString(),
+            >= VirtualKey.F1 and <= VirtualKey.F24 => "f" + (key - VirtualKey.F1 + 1),
+            VirtualKey.Enter => "enter",
+            VirtualKey.Escape => "escape",
+            VirtualKey.Tab => "tab",
+            VirtualKey.Space => "space",
+            VirtualKey.Delete => "delete",
+            VirtualKey.Back => "backspace",
+            VirtualKey.Up => "up",
+            VirtualKey.Down => "down",
+            VirtualKey.Left => "left",
+            VirtualKey.Right => "right",
+            VirtualKey.Home => "home",
+            VirtualKey.End => "end",
+            VirtualKey.PageUp => "pageup",
+            VirtualKey.PageDown => "pagedown",
+            _ => null,
+        };
+        if (name == null) return null;
+        var modifiers = KeyModifiers.None;
+        if (IsDown(VirtualKey.Control)) modifiers |= KeyModifiers.Ctrl;
+        if (IsDown(VirtualKey.Shift)) modifiers |= KeyModifiers.Shift;
+        if (IsDown(VirtualKey.Menu)) modifiers |= KeyModifiers.Alt;
+        if (IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows)) modifiers |= KeyModifiers.Win;
+        return new KeyChord(name, modifiers);
+    }
+
+    private static bool IsDown(VirtualKey key) =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+}

@@ -58,6 +58,20 @@ windows/
   docs/screenshots/           what the e2e tests save (fixture folders only)
 ```
 
+## Adding a feature
+
+The same shape as the Mac app. Add a `Feature` subclass in `SuperExplorer.App/Features/<Name>/`; it is found at launch
+and contributes to the `AppRegistry` (`Extensibility/`): `Commands` (menu line, shortcut and test handle from one
+definition), `SidebarSections`, `Views`, `PaneOverrides`, `StatusItems`. Pure rules go in `SuperExplorer.Core`
+(`BrowserModel` → `PaneEntries` is what views follow).
+
+Automation ids (the test API): `list`, `entry:<absolute path>`, `column:<id>`, `sidebar:<path>`, `status.item-count`,
+`pane.message`, `list.empty`, `menu.<name>`, `command:<command id>`.
+
+Environment variables: `SE_START_PATH`, `SE_HOME`, `SE_USER_DATA`, `SE_APPEARANCE`, and with `SE_E2E=1` also
+`SE_VOLUMES_DIR` (its folders stand in for the drives). Under `SE_E2E=1` the window does not take the focus, files are
+not opened (the line `open <path>` goes to `<user data>/app.log`) and the drives can be faked.
+
 ## Dependencies (and why)
 
 | Package | Why |

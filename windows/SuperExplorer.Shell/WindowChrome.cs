@@ -1,6 +1,7 @@
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace SuperExplorer.Shell;
 
@@ -20,5 +21,15 @@ public static class WindowChrome
         BOOL value = dark;
         var result = PInvoke.DwmSetWindowAttribute((HWND)hwnd, DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE, &value, (uint)sizeof(BOOL));
         return result.Succeeded;
+    }
+
+    /// <summary>Gives a new window a size in effective pixels (the Win32 call takes physical ones), cut to the screen it is on.</summary>
+    public static void SetDefaultSize(nint hwnd, int width, int height)
+    {
+        var scale = PInvoke.GetDpiForWindow((HWND)hwnd) / 96.0;
+        var w = Math.Min((int)(width * scale), PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CXMAXIMIZED) - 40);
+        var h = Math.Min((int)(height * scale), PInvoke.GetSystemMetrics(SYSTEM_METRICS_INDEX.SM_CYMAXIMIZED) - 40);
+        PInvoke.SetWindowPos((HWND)hwnd, default, 0, 0, w, h,
+            SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
     }
 }
