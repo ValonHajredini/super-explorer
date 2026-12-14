@@ -94,7 +94,7 @@ public static class ShellLinks
 
     /// <summary>The path a shortcut stores: "" when it points at no file, null when it cannot be read. On a thread of its own
     /// (a single-threaded apartment, which the shell wants).</summary>
-    private static string? ReadShortcut(string shortcut)
+    internal static string? ReadShortcut(string shortcut)
     {
         string? result = null;
         var thread = new Thread(() => result = Load(shortcut)) { IsBackground = true, Name = "SuperExplorer shortcut" };

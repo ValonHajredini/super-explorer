@@ -192,7 +192,7 @@ public sealed partial class SuperExplorerApp
     private void Guard(Point point)
     {
         if (!RealInput.Owns(process.Id, point))
-            throw new E2EException($"Not clicking at {point}: another window is there (or the point is outside the app).");
+            throw new E2EException($"Not clicking at {point}: another window is there (or the point is outside the app). In front: {RealInput.FrontOwner()}; the app under test is process {process.Id}.");
     }
 
     private void GuardKeyboard()

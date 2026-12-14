@@ -62,7 +62,7 @@ windows/
 
 The same shape as the Mac app. Add a `Feature` subclass in `SuperExplorer.App/Features/<Name>/`; it is found at launch
 and contributes to the `AppRegistry` (`Extensibility/`): `Commands` (menu line, shortcut and test handle from one
-definition), `SidebarSections`, `Views`, `PaneOverrides`, `StatusItems`. Pure rules go in `SuperExplorer.Core`
+definition), `SidebarSections`, `SidebarFooters`, `Views`, `PaneOverrides`, `StatusItems`. Pure rules go in `SuperExplorer.Core`
 (`BrowserModel` → `PaneEntries` is what views follow).
 
 Automation ids (the test API): `list`, `entry:<absolute path>`, `column:<id>`, `sidebar:<path>`, `status.item-count`,
@@ -71,11 +71,18 @@ and `header-menu:<line>`. With `SE_E2E=1` the list also has `list.test`, a hidde
 the real mouse and keyboard (the selection rectangle, Home / End, opening a header's menu, a scroll benchmark). Navigation adds `toolbar.go.back|forward|enclosing`, `history:<index>`,
 `pathbar`, `crumb:<path>`, `pathbar.field`, `pathbar.go`, `pathbar.error`, `suggestion:<path>`; file operations `rename.box` and
 `dialog` (its buttons `PrimaryButton` / `CloseButton`), test state `features.fileops` (`busy`, `cut`, `journal`, `rename`).
+The sidebar adds
+`sidebar.section:<id>` (a header), `sidebar.menu:<pin|remove|eject>`, `sidebar.eject:<path>` and `sidebar.disk-card.name|bar|caption`.
 
 Environment variables: `SE_START_PATH`, `SE_HOME`, `SE_USER_DATA`, `SE_APPEARANCE`, and with `SE_E2E=1` also
 `SE_VOLUMES_DIR` (its folders stand in for the drives), `SE_E2E_SOCKET` (the driver's pipe name) and `SE_TRASH_DIR`. Under
 `SE_E2E=1` the window does not take the focus, files are not opened (the line `open <path>` goes to `<user data>/app.log`), the
 drives can be faked, and the clipboard and Recycle Bin are private ones in the user data folder.
+
+The sidebar under `SE_E2E=1` never reads the user's Quick access, network locations or cloud folders: `SE_QUICK_ACCESS` (a file,
+one folder per line), `SE_NETWORK_SHORTCUTS_DIR` and `SE_CLOUD_DIRS` (folders separated by `;`) stand in, and without them
+there is nothing. In a `SE_VOLUMES_DIR` drive, the files `.fixed` / `.network` set the kind, `.capacity` holds "free total" in
+bytes and `.busy` makes the eject fail. Quick access is only ever read; the list is saved in `settings\favorites.json`.
 
 **A release build ignores every `SE_*` variable** and has no test driver compiled in (MSBuild property `SETestSeams`, false for
 Release; `build.ps1 e2e` sets it, so `e2e -Configuration Release` works).

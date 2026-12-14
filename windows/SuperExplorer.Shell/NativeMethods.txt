@@ -61,3 +61,13 @@ DragQueryFile
 CreateWindowEx
 DestroyWindow
 HWND_MESSAGE
+SetWindowSubclass
+RemoveWindowSubclass
+DefSubclassProc
+GetFileInformationByHandleEx
+FILE_ID_INFO
+OpenFileById
+FILE_ID_DESCRIPTOR
+GetVolumeInformationByHandle
+GetDiskFreeSpaceEx
+SendMessage
