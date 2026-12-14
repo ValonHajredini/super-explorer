@@ -547,6 +547,96 @@ struct X17_ImageViewerTests {
         }
     }
 
+    // MARK: where the pictures come from, and how long the viewer lives
+
+    @Test("a search's results are a fixed set: the viewer steps through exactly the hits (also those of other folders) and loses one only when its file is gone")
+    func searchResultsAreTheSource() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.searchFor("png")
+            let hits = ["a.png", "c.png", "d.png", "e.png", "Sub/inner.png"]
+            try await app.waitForElement("the hits") { $0.identifier == Self.row(fx, "Sub/inner.png") }
+            try await app.doubleClick(identifier: Self.row(fx, "Sub/inner.png"))
+            try await Self.waitShowing(app, fx, "Sub/inner.png")
+            var v = try await Self.viewer(app)
+            #expect(v["source"].string == "fixed", "a search's hits are a set of their own, not a folder")
+            #expect(Set(v["items"].strings) == Set(hits.map { fx.path($0) }), "exactly the hits: no b.jpg, no PDF, nothing the search did not find")
+            #expect(v["count"].int == 5)
+            // a file that is deleted leaves the set, the others stay put
+            try FileManager.default.removeItem(atPath: fx.path("d.png"))
+            try await app.waitUntil(timeout: 15, "d.png left the set") {
+                let v = $0.feature("imageviewer")
+                return v["count"].int == 4 && v["path"].string == fx.path("Sub/inner.png")
+            }
+            v = try await Self.viewer(app)
+            #expect(!v["items"].strings.contains(fx.path("d.png")))
+        }
+    }
+
+    @Test("the viewer outlives the tab it was opened from: it still steps and still follows the folder")
+    func survivesTheTabClosing() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await app.key("cmd+t")
+            try await app.waitUntil("a second tab") { $0.tabCount == 2 }
+            // (no click into the viewer: that would make it the key window, and Close Tab would then close the viewer, as it should)
+            try await app.doubleClick(identifier: Self.row(fx, "b.jpg"))
+            try await Self.waitShowing(app, fx, "b.jpg")
+            let viewer = try await Self.window(app)
+            // the tab the viewer was opened from goes away
+            #expect(try await app.command("tab.close"))
+            try await app.waitUntil("one tab is left") { $0.tabCount == 1 }
+            var v = try await Self.viewer(app)
+            #expect(v["open"].bool == true && v["path"].string == fx.path("b.jpg"))
+            try await Self.stepTo(app, viewer, fx, key: "right", shows: "c.png")
+            // …and it still follows the disk
+            try Self.picture(90, 90, hue: 0.45).write(to: URL(fileURLWithPath: fx.path("0new.png")))
+            try await app.waitUntil(timeout: 15, "the new picture joined") { $0.feature("imageviewer")["count"].int == 6 }
+            v = try await Self.viewer(app)
+            #expect(v["path"].string == fx.path("c.png") && v["open"].bool == true)
+        }
+    }
+
+    @Test("opening and closing the viewer again and again leaves nothing alive: its controller, window and player go with it")
+    func closingFreesTheViewer() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            #expect(try await Self.viewer(app)["liveControllers"].int == 0)
+            for round in 0..<6 {
+                let viewer = try await Self.open(app, fx, Self.pictures[round % Self.pictures.count])
+                #expect(try await Self.viewer(app)["liveControllers"].int == 1, "round \(round): one viewer while it is open")
+                _ = try await viewer.key("right")
+                _ = try await viewer.key(round.isMultiple(of: 2) ? "escape" : "cmd+w")
+                try await Self.waitClosed(app)
+                try await app.waitUntil(timeout: 10, "round \(round): the closed viewer was released") {
+                    $0.feature("imageviewer")["liveControllers"].int == 0
+                }
+            }
+        }
+    }
+
+    @Test("lines that belong to the whole app stay on while the viewer is the key window: New Window, Settings…")
+    func appWideLinesStayOn() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            try await Self.open(app, fx, "a.png")
+            #expect(try await app.command("imageviewer.test.make-key"))
+            #expect(try await app.menu(["File", "New Window"], perform: false).enabled)
+            let name = try #require(try await app.state().mainMenu.first?.title)
+            let settings = try await app.menu([name, "Settings…"], perform: false)
+            #expect(settings.found && settings.enabled, "Settings… is the app's, not the browser's")
+            // ⌘, opens Settings from the viewer too
+            _ = try await app.key("cmd+,")
+            try await app.waitUntil("the Settings window is open") { $0.feature("settings")["isOpen"].bool == true }
+            try await X17SettingsHelpers.closeSettings(app)
+            #expect(try await app.command("imageviewer.test.release-key"))
+        }
+    }
+
     // MARK: the setting
 
     @Test("Settings ▸ General ▸ \"Open pictures and videos in Super Explorer's viewer\" is on; off, a picture opens in its default app as before")
