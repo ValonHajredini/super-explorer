@@ -599,6 +599,34 @@ struct X17_ImageViewerTests {
         }
     }
 
+    @Test("with every browser window closed the viewer is the only window: it steps, its menus work, New Window brings a browser back")
+    func aloneWithoutABrowserWindow() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            // (no click into the viewer: Close Tab / Close Window must mean the browser's here)
+            try await app.doubleClick(identifier: Self.row(fx, "b.jpg"))
+            try await Self.waitShowing(app, fx, "b.jpg")
+            let viewer = try await Self.window(app)
+            #expect(try await app.command("tab.close"), "the only tab: the window closes")
+            try await app.waitUntil("no browser window is left") { $0.windows.isEmpty }
+            #expect(try await Self.viewer(app)["open"].bool == true)
+            try await Self.stepTo(app, viewer, fx, key: "right", shows: "c.png")
+            // the menus, with no browser context at all, while the viewer is the key window
+            #expect(try await app.command("imageviewer.test.make-key"))
+            #expect(try await app.menu(["File", "Close Window"], perform: false).enabled, "the viewer's own Close Window")
+            #expect(try await app.menu(["Go", "Previous Picture"], perform: false).enabled)
+            #expect(try await app.menu(["Go", "Back"], perform: false).enabled == false)
+            #expect(try await app.menu(["File", "Move to Trash"], perform: false).enabled == false)
+            // File ▸ New Window brings a browser window back, beside the viewer
+            let opened = try await app.menu(["File", "New Window"])
+            #expect(opened.performed)
+            try await app.waitUntil("a browser window again") { $0.windows.count == 1 }
+            #expect(try await Self.viewer(app)["open"].bool == true)
+            #expect(try await app.command("imageviewer.test.release-key"))
+        }
+    }
+
     @Test("opening and closing the viewer again and again leaves nothing alive: its controller, window and player go with it")
     func closingFreesTheViewer() async throws {
         let fx = try Fixture.make(Self.tree())

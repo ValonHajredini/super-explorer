@@ -2962,7 +2962,7 @@ the session, its own remembered frame. Q1's "no viewer of our own" is about Spac
   acts on the browser window behind the viewer**. The viewer `answers` the shared lines `preview.zoom-in/out/fit/actual` (⌘+ ⌘− ⌘9 ⌘0
   — same ids and chords as the preview pane), `tab.close` (⌘W) and its own `imageviewer.previous/next/first/last` (Go ▸ Previous /
   Next / First / Last Picture) and `imageviewer.filmstrip` (View ▸ Show / Hide Filmstrip), which are registered with `when: { _ in false }`
-  so only the viewer can run them. A new auxiliary window that must own the menus does the same by conforming to the protocol.
+  so only the viewer can run them. A new auxiliary window that must own the menus does the same by conforming to the protocol. The Dock icon brings a browser window back when no browser window is open, even while the viewer (or Settings, Get Info) is visible (`applicationShouldHandleReopen`).
 - **Settings:** Settings ▸ General ▸ "Open pictures and videos in Super Explorer's viewer" (`settings.image-viewer`, `AppPreferences.opensPicturesInViewer`,
   default on). Off = a picture opens in its default app as before. Window frame and filmstrip are in the settings namespace `image-viewer`
   (`ImageViewerMemory`) — not NSWindow autosave, which would write the real defaults under e2e.
@@ -2970,13 +2970,14 @@ the session, its own remembered frame. Q1's "no viewer of our own" is about Spac
 - **Tests**: `state.features.imageviewer` (`kind` `picture` | `video`, `presentation`, `playing`, `message`, `player{phase, playing, muted, volume, seconds, duration, path}`, `filmstripBadges`, `open`, `windowNumber`, `title`, `subtitle`, `path`, `index`, `count`, `items`, `source`
   `folder` | `fixed`, `folder`, `canStepBack` / `canStepForward`, `filmstrip`, `filmstripPaths` / `filmstripCurrent` / `filmstripVisible`,
   `fullScreen`, `isChangingFullScreen`, `background` `black` | `default`, `frame` / `rememberedFrame`, `ready` / `running` / `aheadRequests`,
-  `opensInViewer`, `isKeyForCommands`, `requests`, `shownCount`, `zoom{state, path, fit, zoomPercent, zoomLabel, natural, shown, …}`,
+  `opensInViewer`, `isKeyForCommands`, `requests`, `liveControllers` (viewer controllers alive: 1 while open, 0 a moment after it closed — a leak shows here), `shownCount`, `zoom{state, path, fit, zoomPercent, zoomLabel, natural, shown, …}`,
   `hover{hovering, previousVisible, nextVisible}`). The viewer is registered as the aux window `imageviewer` (`screenshot {target}`) and is
   driven through `app.overlay(windowNumber)`: `key("right")`, `click(identifier: "toolbar.imageviewer.next" | "entry:<path>" with role AXCell)`;
   the hover buttons carry labels "Show Previous / Next Picture" (no identifier reaches the tree). **An e2e app is never active, so no window
   is key**: driver commands `imageviewer.test.make-key` / `release-key` (the viewer counts as the key window for menus and shortcuts),
   `hover-on` / `hover-off` (the pointer over the picture), `full-screen`, `resize`. **The first mouse click into a never-key window is
-  spent on making it key** — a test clicks the picture once before clicking a toolbar button (see `X17_ImageViewerTests.open`). Check by hand
+  spent on making it key** (and a viewer that was clicked IS the key window for ⌘W / Close Tab, as in real use — a test that wants the browser's
+  tab closed with the viewer open must not click into the viewer first) — a test clicks the picture once before clicking a toolbar button (see `X17_ImageViewerTests.open`). Check by hand
   on an active Mac (the videos' suite is `X17_MediaViewerTests`): sound and the floating controls of a playing video, Picture in Picture, Live Text on a paused frame, an HDR photo on an HDR display, hover arrows under a real pointer, pinch, smart zoom (two-finger double-tap), full screen from the green button, Dock
   reopen with only the viewer visible.
 
