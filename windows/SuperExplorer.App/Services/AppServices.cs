@@ -11,9 +11,12 @@ public sealed class AppServices(AppEnvironment environment)
     /// <summary>One listing per folder, shared by every pane and followed while one shows it.</summary>
     public DirectoryStore Directories { get; } = new(new DirectoryLister(), new FolderWatcher());
     public IconImages Icons { get; } = new();
-    /// <summary>The files that were cut or copied. Under e2e a private file; the system's clipboard comes with the file operations.</summary>
+    /// <summary>The files that were cut or copied: the system's clipboard, or under e2e a private file.</summary>
     public IFileClipboard Clipboard { get; } =
-        environment.ClipboardFile is { } file ? new FileBackedClipboard(file) : new MemoryClipboard();
+        environment.ClipboardFile is { } file ? new FileBackedClipboard(file)
+        : environment.IsE2E ? new MemoryClipboard() : new SystemClipboard();
+    /// <summary>Every file operation ends here: undo and "follow moved folders" are built on it.</summary>
+    public FileJournal Journal { get; } = new();
     /// <summary>Where "delete" moves items instead of the Recycle Bin (e2e only); null = the real Recycle Bin.</summary>
     public string? TestRecycleBin => Environment.RecycleBinDir;
     /// <summary>The files asked to be opened, oldest first.</summary>

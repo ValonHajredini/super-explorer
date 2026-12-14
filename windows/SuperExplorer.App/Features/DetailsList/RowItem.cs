@@ -16,7 +16,21 @@ public sealed partial class RowItem(FileEntry entry) : INotifyPropertyChanged
     public string Kind => Entry.Kind;
     public string Size => Formatting.SizeText(Entry);
     /// <summary>Hidden items shown on request are drawn faded, as Explorer draws them.</summary>
-    public double IconOpacity => Entry.IsHiddenFromList ? 0.5 : 1;
+    public double IconOpacity => isCut || Entry.IsHiddenFromList ? 0.5 : 1;
+    public double NameOpacity => isCut ? 0.5 : 1;
+    private bool isCut;
+    /// <summary>Cut and not pasted yet: drawn faded.</summary>
+    public bool IsCut
+    {
+        get => isCut;
+        set
+        {
+            if (isCut == value) return;
+            isCut = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconOpacity)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NameOpacity)));
+        }
+    }
     public bool IconRequested { get; set; }
 
     public ImageSource? Icon

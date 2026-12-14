@@ -50,7 +50,8 @@
                             <Image Tag="file" Width="16" Height="16" Source="{x:Bind Icon, Mode=OneWay}"
                                    Opacity="{x:Bind IconOpacity, Mode=OneWay}" />
                             <TextBlock x:Name="NameText" Tag="file" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" Text="{x:Bind Name, Mode=OneWay}" />
+                                       TextTrimming="CharacterEllipsis" Text="{x:Bind Name, Mode=OneWay}"
+                                       Opacity="{x:Bind NameOpacity, Mode=OneWay}" />
                         </Grid>
                         <TextBlock local:ColumnsPanel.Column="date" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Modified, Mode=OneWay}" />
@@ -64,6 +65,9 @@
                 </DataTemplate>
             </local:FileList.ItemTemplate>
         </local:FileList>
+
+        <!-- where the text box of a rename is put -->
+        <Canvas x:Name="Renaming" Grid.Row="1" />
 
         <!-- where the selection rectangle is drawn; it never takes the pointer -->
         <Grid Grid.Row="1" IsHitTestVisible="False">

@@ -38,6 +38,7 @@ public sealed class DirectoryStore(IDirectoryLister lister, IFolderWatcher? watc
         public CancellationTokenSource? Cancel;
         public TimeSpan Took;
         public bool Running, Dirty, Scheduled;
+        public int Held;
         public long Left;
     }
 
@@ -45,6 +46,45 @@ public sealed class DirectoryStore(IDirectoryLister lister, IFolderWatcher? watc
     public int WatchedCount
     {
         get { lock (gate) return folders.Values.Count(f => f.Watch != null); }
+    }
+
+    /// <summary>
+    /// Stops watching every followed folder that is, or lies inside, one of <paramref name="paths"/>, at once: a watch holds a
+    /// handle that would block renaming, moving or deleting a folder above it. Disposing the result watches again and lists anew.
+    /// </summary>
+    public IDisposable ReleaseWatches(IReadOnlyCollection<string> paths)
+    {
+        var held = new List<Folder>();
+        var watches = new List<IDisposable>();
+        lock (gate)
+        {
+            foreach (var folder in folders.Values)
+            {
+                if (!paths.Any(p => PathUtil.Same(folder.Path, p) || PathUtil.IsInside(folder.Path, p))) continue;
+                folder.Held++;
+                held.Add(folder);
+                if (folder.Watch is { } watch) watches.Add(watch);
+                folder.Watch = null;
+            }
+        }
+        foreach (var watch in watches) watch.Dispose();
+        return new Resume(this, held);
+    }
+
+    private sealed class Resume(DirectoryStore store, List<Folder> held) : IDisposable
+    {
+        private bool done;
+
+        public void Dispose()
+        {
+            if (done) return;
+            done = true;
+            foreach (var folder in held)
+            {
+                lock (store.gate) folder.Held--;
+                _ = store.RefreshAsync(folder);
+            }
+        }
     }
 
     /// <summary>
@@ -153,7 +193,7 @@ public sealed class DirectoryStore(IDirectoryLister lister, IFolderWatcher? watc
                 folder.Waiters = null;
                 folder.Cancel = new CancellationTokenSource();
                 cancel = folder.Cancel.Token;
-                watch = folder.Watch == null;
+                watch = folder.Watch == null && folder.Held == 0;
             }
             try
             {
@@ -193,7 +233,7 @@ public sealed class DirectoryStore(IDirectoryLister lister, IFolderWatcher? watc
         var made = watcher.Watch(folder.Path, lost => OnChanged(folder, lost));
         lock (gate)
         {
-            if (folder.Subscribers.Count > 0 && folder.Watch == null)
+            if (folder.Subscribers.Count > 0 && folder.Watch == null && folder.Held == 0)
             {
                 folder.Watch = made;
                 return;
