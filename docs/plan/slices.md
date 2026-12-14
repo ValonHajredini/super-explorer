@@ -291,18 +291,27 @@ the test driver) — but it ends in something a user can exercise.*
   `Features/IconView/BakedIcons` and the views that draw rows. No Hap story; the owner asked for it with a picture of
   Finder's folder.
 
-### X17 · Double-click a picture: a viewer window that steps through the folder
+### X17 · Double-click a picture or a video: a viewer window that steps through the folder
 *The owner asked (14 December 2026): in a folder with pictures, PDFs and other files, double-clicking a picture opens a picture
 viewer in a window of its own, as on Windows, where ← and → go to the folder's other pictures — without losing what macOS's own
 picture preview does (X18 brings those tools in).*
-- Double-click (or ⌘O / ⌘↓ / Open) on a picture in any view — list, icons, columns, gallery, search results — opens it in Super
-  Explorer's picture viewer: a separate standard window (not a tab, not inside the browser), titled with the file's name, sized to
+- **Every kind of picture and every kind of video** (owner, 15 December: "this should work for all kinds of images and videos").
+  Pictures: JPEG, PNG, HEIC / HEIF, AVIF, WebP, JPEG XL, TIFF, BMP, GIF, SVG, PSD, ICO / ICNS, TGA, EXR / HDR and every camera RAW
+  (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 …) — anything the system calls an image; animated GIF / PNG / WebP play; HDR photos show
+  in HDR, as in Preview. What ImageIO cannot decode is drawn by Quick Look (`QLPreviewView`); only what nothing can draw shows its
+  icon and "This picture can't be shown" with Open With…. Videos: MP4, MOV, M4V, HEVC, ProRes, 3GP, MPEG … — anything the system
+  calls a movie (`PreviewMediaKinds`, `.ts` stays text) — in the system's player (`AVPlayerView`, floating controls: play / pause,
+  scrubbing, volume, Picture in Picture, Live Text on a paused frame). A video starts playing when it is shown (as in Quick Look and
+  Windows) and stops when you step away; Space plays / pauses. A video macOS cannot play (MKV, AVI, WebM with a codec it lacks)
+  stays in the sequence and says so in P6's words, with Open With…. Audio files are not part of the viewer.
+- Double-click (or ⌘O / ⌘↓ / Open) on a picture or a video in any view — list, icons, columns, gallery, search results — opens it in
+  Super Explorer's viewer: a separate standard window (not a tab, not inside the browser), titled with the file's name, sized to
   the picture within the screen. A second double-click on another picture shows it in the same viewer and brings it to the front.
 - ← / → (and the toolbar's ‹ › buttons, and ‹ › glass buttons that appear at the picture's left and right edges on hover, as in
-  Windows Photos) show the previous / next **picture** of the same folder, in the order the pane shows (its sort, hidden files,
-  filters); PDFs, text, folders and other files are skipped. Home / End go to the first / last. At either end it stops (no wrap).
-  "3 of 12" is shown in the toolbar. Opened with several pictures selected, the viewer steps through exactly those.
-- A filmstrip of the pictures' thumbnails runs along the bottom; the one on show is highlighted and kept in view; clicking one shows
+  Windows Photos) show the previous / next **picture or video** of the same folder, in the order the pane shows (its sort, hidden
+  files, filters); PDFs, text, audio, folders and other files are skipped. Home / End go to the first / last. At either end it stops (no wrap).
+  "3 of 12" is shown in the toolbar. Opened with several pictures / videos selected, the viewer steps through exactly those.
+- A filmstrip of the items' thumbnails (a video's with a play badge and its duration) runs along the bottom; the one on show is highlighted and kept in view; clicking one shows
   it. View ▸ Hide / Show Filmstrip, remembered.
 - Zoom like Preview: pinch, smart zoom (two-finger double tap), ⌘+ / ⌘− in steps, ⌘0 Actual Size, ⌘9 Zoom to Fit; a zoomed picture
   pans by scrolling or dragging; the next picture opens fitted again. Animated GIFs play. Stepping feels instant: the neighbours are
@@ -315,12 +324,12 @@ picture preview does (X18 brings those tools in).*
 - While the viewer is the key window, the browser's menu lines and shortcuts (Back, Move to Trash…) do not act on a browser window
   behind it; its own lines (View ▸ Zoom In / Zoom Out / Actual Size / Zoom to Fit / Show Filmstrip / Enter Full Screen, Go ▸ Previous /
   Next Picture) are in the menu bar. The viewer remembers its size and place; it is not part of the saved session.
-- Settings ▸ General ▸ "Open pictures in Super Explorer's viewer" (on by default). Off: pictures open in their default app (Preview)
-  as before. Open With ▸ any app still works either way.
+- Settings ▸ General ▸ "Open pictures and videos in Super Explorer's viewer" (on by default). Off: they open in their default app
+  (Preview, QuickTime Player) as before. Open With ▸ any app still works either way.
 - Lane: `Features/ImageViewer` (new), Core `ImageViewer.swift` (the sequence: which entries are pictures, stepping, ends, following
   the folder). Small additive seams: `LinkOpening.apply` (as X15's), the Settings General pane, `CommandDispatcher.currentContext`
   (no browser context while a viewer is key). No Hap story; reuses `PreviewImage` decoding, Core `ImageZoom` / `ImageDecodePlan`,
-  `ThumbnailService`.
+  `ThumbnailService`, and P6's `Features/PreviewMedia` (probe, poster, messages) and Core `PreviewMediaKinds`.
 
 ### X18 · The picture viewer keeps what macOS's picture preview does
 *Second slice of the owner's request: nothing that Preview / Quick Look offer for a picture is lost in the viewer.*
@@ -339,4 +348,7 @@ picture preview does (X18 brings those tools in).*
 - View ▸ Slideshow (⇧⌘F): the folder's pictures full screen, one every 3 s; ← / → step, Space pauses, Esc ends.
 - Live Text and Visual Look Up, as in Preview and Quick Look: text in the picture can be selected and copied, a subject can be
   lifted (right-click ▸ Copy Subject) and looked up (VisionKit).
+- Videos, as in Quick Look and QuickTime Player: Trim (⌘T, the player's own trim bar; the trimmed clip is saved as a copy next to the
+  original, which is untouched; ⌘Z removes the copy), Share, Open With ▸ / Open in QuickTime Player, Move to Trash, and the Inspector
+  shows duration, dimensions, frame rate and codecs. Edit ▸ Copy copies the frame on show while paused.
 - Lane: `Features/ImageViewer`, Core `ImageViewer*.swift`. No Hap story.
