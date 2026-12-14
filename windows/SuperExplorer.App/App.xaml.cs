@@ -25,7 +25,7 @@ public partial class App : Application
         var refused = registry.RefusedIds.ToList();
         System.Diagnostics.Debug.Assert(refused.Count == 0, "two features share an id: " + string.Join(", ", refused));
 
-        var model = new BrowserModel(new BrowserState(services.Environment.StartPath), services.Lister, LogicalNameComparer.Instance);
+        var model = new BrowserModel(new BrowserState(services.Environment.StartPath), services.Directories, LogicalNameComparer.Instance);
         window = new MainWindow(new WindowContext(model, registry, services));
         // a test's window never takes the keyboard from whatever the developer is doing
         if (services.Environment.IsE2E) window.AppWindow.Show(activateWindow: false);

@@ -31,17 +31,19 @@ public static class ShellIcons
     /// What an icon is cached under: <c>folder</c> for every folder, <c>ext:pdf</c> per type, <c>path:…</c> for the files that carry
     /// their own and for drive roots. (A folder with a custom icon — desktop.ini — shows the plain folder for now.)
     /// </summary>
-    public static string KeyFor(string path, bool isDirectory)
+    public static string KeyFor(string path, bool isDirectory, bool isLink = false)
     {
-        if (PathUtil.IsRoot(path)) return "path:" + PathUtil.Normalize(path);
-        if (isDirectory) return "folder";
+        var link = isLink ? "link:" : ""; // the same picture with the shortcut arrow over it
+        if (PathUtil.IsRoot(path)) return link + "path:" + PathUtil.Normalize(path);
+        if (isDirectory) return link + "folder";
         var extension = Kinds.ExtensionOf(PathUtil.Name(path));
-        return OwnIcon.Contains(extension) ? "path:" + path : "ext:" + extension;
+        // the shell cannot be asked about a path past the classic limit: such a file gets its type's icon
+        return link + (OwnIcon.Contains(extension) && path.Length < PathUtil.MaxPath ? "path:" + path : "ext:" + extension);
     }
 
     /// <summary>The small icon for an entry; null when the shell has none. Answers from the cache after the first request for a key.</summary>
-    public static Task<IconPixels?> SmallIconAsync(string path, bool isDirectory) =>
-        LoadAsync(KeyFor(path, isDirectory), path, isDirectory);
+    public static Task<IconPixels?> SmallIconAsync(string path, bool isDirectory, bool isLink = false) =>
+        LoadAsync(KeyFor(path, isDirectory, isLink), path, isDirectory);
 
     /// <summary>The icon of this very folder, asked by its path: what a known folder or a drive shows in the sidebar.</summary>
     public static Task<IconPixels?> OwnIconAsync(string path) => LoadAsync("path:" + path, path, isDirectory: true);
@@ -77,6 +79,11 @@ public static class ShellIcons
         var flags = SHGFI_FLAGS.SHGFI_ICON | SHGFI_FLAGS.SHGFI_SMALLICON;
         string asked;
         var attributes = FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_NORMAL;
+        if (key.StartsWith("link:", StringComparison.Ordinal))
+        {
+            flags |= SHGFI_FLAGS.SHGFI_LINKOVERLAY;
+            key = key["link:".Length..];
+        }
         if (key.StartsWith("path:", StringComparison.Ordinal)) asked = path;
         else
         {

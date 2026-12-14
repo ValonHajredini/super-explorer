@@ -10,11 +10,12 @@ public sealed class IconImages
 {
     private readonly Dictionary<string, ImageSource?> images = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool TryCached(string path, bool isDirectory, out ImageSource? image) =>
-        images.TryGetValue(ShellIcons.KeyFor(path, isDirectory), out image);
+    /// <summary><paramref name="isLink"/>: with the shortcut arrow over it.</summary>
+    public bool TryCached(string path, bool isDirectory, out ImageSource? image, bool isLink = false) =>
+        images.TryGetValue(ShellIcons.KeyFor(path, isDirectory, isLink), out image);
 
-    public Task<ImageSource?> LoadAsync(string path, bool isDirectory) =>
-        MakeAsync(ShellIcons.KeyFor(path, isDirectory), () => ShellIcons.SmallIconAsync(path, isDirectory));
+    public Task<ImageSource?> LoadAsync(string path, bool isDirectory, bool isLink = false) =>
+        MakeAsync(ShellIcons.KeyFor(path, isDirectory, isLink), () => ShellIcons.SmallIconAsync(path, isDirectory, isLink));
 
     /// <summary>The icon of this very folder (a known folder, a drive), not the plain folder's.</summary>
     public Task<ImageSource?> LoadOwnAsync(string path) => MakeAsync("path:" + path, () => ShellIcons.OwnIconAsync(path));

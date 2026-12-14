@@ -8,7 +8,8 @@ public sealed class AppServices(AppEnvironment environment)
 {
     public AppEnvironment Environment { get; } = environment;
     public AppLog Log { get; } = new(environment.IsE2E ? Path.Combine(environment.UserData, "app.log") : null);
-    public IDirectoryLister Lister { get; } = new DirectoryLister();
+    /// <summary>One listing per folder, shared by every pane and followed while one shows it.</summary>
+    public DirectoryStore Directories { get; } = new(new DirectoryLister(), new FolderWatcher());
     public IconImages Icons { get; } = new();
 
     /// <summary>Opens a file in its default app; null, or why not. Under e2e nothing is started: the log says what would have been.</summary>

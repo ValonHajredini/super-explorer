@@ -72,6 +72,16 @@ Environment variables: `SE_START_PATH`, `SE_HOME`, `SE_USER_DATA`, `SE_APPEARANC
 `SE_VOLUMES_DIR` (its folders stand in for the drives). Under `SE_E2E=1` the window does not take the focus, files are
 not opened (the line `open <path>` goes to `<user data>/app.log`) and the drives can be faked.
 
+## Listings, links and names
+
+`DirectoryStore` (Core) is the app's one listing per folder: every `PaneEntries` subscribes to it, the folder is watched while
+someone does (`FolderWatcher`, Shell) and a folder seen before shows at once while it is listed again. Shortcuts, symbolic links
+and junctions are `FileEntry.Link`; `ShellLinks` says where they lead. A name a user types goes through `FileNaming`; a path handed
+to a Win32 call goes through `PathUtil.ForApi`.
+
+A watched folder holds a handle: a folder above it cannot be renamed, nor its removable drive ejected, while it is shown. Whoever
+adds those operations closes the panes' subscriptions first.
+
 ## Dependencies (and why)
 
 | Package | Why |

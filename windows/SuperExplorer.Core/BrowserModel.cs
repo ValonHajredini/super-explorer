@@ -4,9 +4,13 @@ namespace SuperExplorer.Core;
 /// One window's browsing state plus what each pane lists, and the announcements views follow. No UI: the app renders it.
 /// Change the state through this class so the views hear of it. Every action names its pane.
 /// </summary>
-public sealed class BrowserModel(BrowserState state, IDirectoryLister lister, IComparer<string>? names = null)
+public sealed class BrowserModel(BrowserState state, DirectoryStore directories, IComparer<string>? names = null)
 {
     private readonly Dictionary<PaneId, PaneEntries> entries = [];
+
+    /// <summary>A model with a store of its own that follows nothing on disk.</summary>
+    public BrowserModel(BrowserState state, IDirectoryLister lister, IComparer<string>? names = null)
+        : this(state, new DirectoryStore(lister), names) { }
 
     public BrowserState State { get; } = state;
 
@@ -21,7 +25,7 @@ public sealed class BrowserModel(BrowserState state, IDirectoryLister lister, IC
     {
         if (entries.TryGetValue(id, out var found)) return found;
         var pane = State.Pane(id) ?? throw new ArgumentException($"no pane {id}", nameof(id));
-        var made = new PaneEntries(pane, lister, names);
+        var made = new PaneEntries(pane, directories, names);
         made.Changed += () => PaneChanged?.Invoke(id);
         return entries[id] = made;
     }
