@@ -42,20 +42,27 @@ public class W02_BrowseFoldersTests
             Assert.All(new[] { "Desktop", "Documents", "Downloads" }, name => Assert.NotNull(elements.WithId("sidebar:" + home.At(name))));
             app.Screenshot("w_02-browse");
 
-            // hidden items: View ▸ Hidden items
-            await app.InvokeAsync("menu.view");
-            await app.InvokeAsync("command:view.toggle-hidden");
+            // hidden items: View ▸ Hidden items, with the mouse
+            await app.WithInputAsync(async () =>
+            {
+                await app.ClickAsync("menu.view");
+                await app.ClickAsync("command:view.toggle-hidden");
+            });
             elements = await app.WaitUntilAsync("the hidden file", e => e.WithId("entry:" + fixture.At("secret.txt")) != null);
             Assert.Equal("8 items", elements.Text("status.item-count"));
 
             // a folder opens; a file goes to its app (under test: into the log)
-            await app.InvokeAsync("entry:" + fixture.At("Alpha"));
+            await app.DoubleClickAsync("entry:" + fixture.At("Alpha"));
             await app.WaitUntilAsync("Alpha's content", e => Lists(e, "inner.txt"));
-            await app.InvokeAsync("entry:" + fixture.At("Alpha/inner.txt"));
+            await app.WithInputAsync(async () =>
+            {
+                await app.ClickAsync("entry:" + fixture.At("Alpha/inner.txt"));
+                await app.KeyAsync("enter");
+            });
             await app.WaitUntilAsync("inner.txt opened", _ => app.LogLines().Contains("open " + fixture.At("Alpha/inner.txt")));
 
             // the sidebar navigates
-            await app.SelectAsync("sidebar:" + home.Path);
+            await app.ClickAsync("sidebar:" + home.Path);
             await app.WaitUntilAsync("the home folder", e => Lists(e, "Desktop", "Documents", "Downloads"));
 
             // a drive, a folder on it, and the same sidebar row again (its highlight was taken away in between)

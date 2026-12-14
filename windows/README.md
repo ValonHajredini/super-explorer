@@ -72,8 +72,33 @@ the real mouse and keyboard (the selection rectangle, Home / End, opening a head
 `pathbar`, `crumb:<path>`, `pathbar.field`, `pathbar.go`, `pathbar.error`, `suggestion:<path>`.
 
 Environment variables: `SE_START_PATH`, `SE_HOME`, `SE_USER_DATA`, `SE_APPEARANCE`, and with `SE_E2E=1` also
-`SE_VOLUMES_DIR` (its folders stand in for the drives). Under `SE_E2E=1` the window does not take the focus, files are
-not opened (the line `open <path>` goes to `<user data>/app.log`) and the drives can be faked.
+`SE_VOLUMES_DIR` (its folders stand in for the drives), `SE_E2E_SOCKET` (the driver's pipe name) and `SE_TRASH_DIR`. Under
+`SE_E2E=1` the window does not take the focus, files are not opened (the line `open <path>` goes to `<user data>/app.log`), the
+drives can be faked, and the clipboard and Recycle Bin are private ones in the user data folder.
+
+**A release build ignores every `SE_*` variable** and has no test driver compiled in (MSBuild property `SETestSeams`, false for
+Release; `build.ps1 e2e` sets it, so `e2e -Configuration Release` works).
+
+## Testing the app
+
+E2E tests (`SuperExplorer.E2E.Tests`) use E2EKit only: `Fixture.Make`, `SuperExplorerApp.WithAppAsync`, `WaitUntilAsync` (UI tree) /
+`WaitUntilStateAsync` (app state), `Screenshot`. Never sleep for a fixed time: wait for what you expect.
+
+| To | Use | How it works |
+|---|---|---|
+| read the app | `StateAsync`, `Elements` | the in-app driver (a named pipe for this user only) / UI Automation |
+| choose a menu line, run a command | `MenuAsync`, `CommandAsync` | the driver; no input, no focus |
+| activate or select without input | `InvokeAsync`, `SelectAsync` | UI Automation patterns |
+| click, type, drag | `ClickAsync`, `DoubleClickAsync`, `KeyAsync`, `TypeAsync`, `DragAsync` | real `SendInput`, which takes the focus for a moment |
+
+Real input is held under the mutex `Local\SuperExplorerE2EInput`, only goes into the app's own window, and gives the previous
+window and pointer back. Wrap steps that belong together in `WithInputAsync`. Prefer the rows above it when they prove the same
+thing. At most 4 test apps run at once on the machine (`SE_E2E_SLOTS`, `SE_E2E_SLOT_WAIT`).
+
+**Test state:** `app.TestStates.Add(new TestStateContribution("<id>", order, window => new { … }))` shows up as
+`state.Feature("<id>")`. **Test-only commands:** `app.TestCommands.Add(new TestCommandContribution("<feature>.e2e-…", order,
+async (window, request) => …))`, called with `app.SendAsync("<feature>.e2e-…", parameters)`. An ordinary `Command` needs
+neither: `CommandAsync` runs it by id.
 
 ## Listings, links and names
 

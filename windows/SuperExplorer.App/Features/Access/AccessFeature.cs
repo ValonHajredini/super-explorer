@@ -31,6 +31,7 @@ public sealed class AccessFeature : Feature
                 Content = panel, IsTabStop = true,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch,
             };
+            AutomationProperties.SetAutomationId(root, "pane.error");
             void Show()
             {
                 var error = pane.Entries.Error;

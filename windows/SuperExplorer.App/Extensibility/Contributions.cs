@@ -33,3 +33,16 @@ public enum StatusRegion { Left, Right }
 
 public sealed record StatusItemContribution(
     string Id, int Order, StatusRegion Region, Func<WindowContext, FrameworkElement> Create) : IContribution;
+
+/// <summary>
+/// What a feature adds to the test driver's <c>state</c> answer, under <c>features.&lt;id&gt;</c>: anything JSON can hold. Asked on the UI
+/// thread. Give every feature with visible state one, so its e2e asserts on state and not only on what is drawn.
+/// </summary>
+public sealed record TestStateContribution(string Id, int Order, Func<WindowContext, object?> Provide) : IContribution;
+
+/// <summary>
+/// A command only a test can reach, through the driver (the id is the request's <c>cmd</c>): a stand-in for what a test cannot do,
+/// such as plugging in a drive. Runs on the UI thread with the request's JSON; what it returns is the answer.
+/// </summary>
+public sealed record TestCommandContribution(
+    string Id, int Order, Func<WindowContext, System.Text.Json.JsonElement, Task<object?>> Run) : IContribution;

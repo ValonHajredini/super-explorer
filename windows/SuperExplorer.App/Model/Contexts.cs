@@ -36,6 +36,7 @@ public sealed class WindowContext(BrowserModel model, AppRegistry registry, AppS
         {
             XamlRoot = xamlRoot, RequestedTheme = Root.ActualTheme, Title = title, Content = message, CloseButtonText = "OK",
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(dialog, "dialog");
         try { await dialog.ShowAsync(); }
         catch (System.Runtime.InteropServices.COMException) { } // another dialog is already up: the log has the sentence
     }

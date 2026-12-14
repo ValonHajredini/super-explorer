@@ -20,7 +20,7 @@ public sealed record AppEnvironment
     public Appearance? Appearance { get; init; }
     /// <summary><c>SE_E2E=1</c> — test mode: the window shows without taking the focus, files are "opened" into the log only.</summary>
     public bool IsE2E { get; init; }
-    /// <summary><c>SE_E2E_SOCKET</c> — where the test driver listens (w_03).</summary>
+    /// <summary><c>SE_E2E_SOCKET</c> — the name of the named pipe the test driver listens on.</summary>
     public string? E2ESocketPath { get; init; }
     /// <summary>
     /// <c>SE_VOLUMES_DIR</c> — <b>only with <c>SE_E2E=1</c></b>: the sidebar lists this folder's subfolders as the drives instead of
@@ -28,18 +28,40 @@ public sealed record AppEnvironment
     /// </summary>
     public string? VolumesDir { get; init; }
 
+    /// <summary>
+    /// <c>SE_TRASH_DIR</c> — <b>only with <c>SE_E2E=1</c></b> (default <c>&lt;user data&gt;\RecycleBin</c>): the folder "delete" moves items
+    /// into instead of the real Recycle Bin. Null = the real one.
+    /// </summary>
+    public string? RecycleBinDir { get; init; }
+    /// <summary>
+    /// <b>Only with <c>SE_E2E=1</c></b>: the file that stands in for the clipboard (<c>&lt;user data&gt;\clipboard.json</c>), so a test never
+    /// reads or writes the developer's clipboard. Null = the system's.
+    /// </summary>
+    public string? ClipboardFile { get; init; }
+
+    /// <summary>
+    /// A build without test seams (a release build) ignores every <c>SE_*</c> variable: a stray export, or <c>setx</c>, must never
+    /// start the test driver or move where a user's files go.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> Honoured(IReadOnlyDictionary<string, string> variables, bool testSeams) =>
+        testSeams
+            ? variables
+            : variables.Where(v => !v.Key.StartsWith("SE_", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(v => v.Key, v => v.Value, StringComparer.OrdinalIgnoreCase);
+
     public static AppEnvironment From(IReadOnlyDictionary<string, string> variables, string realHome, string localAppData)
     {
         string? NonEmpty(string key) => variables.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
         var isE2E = NonEmpty("SE_E2E") == "1";
         var homeOverride = NonEmpty("SE_HOME");
         var home = PathUtil.Normalize(homeOverride ?? realHome);
+        var userData = PathUtil.Normalize(NonEmpty("SE_USER_DATA") ?? PathUtil.Combine(localAppData, AppInfo.Name));
         return new AppEnvironment
         {
             Home = home,
             HomeIsOverridden = homeOverride != null,
             StartPath = NonEmpty("SE_START_PATH") is { } start ? PathUtil.Normalize(start) : home,
-            UserData = PathUtil.Normalize(NonEmpty("SE_USER_DATA") ?? PathUtil.Combine(localAppData, AppInfo.Name)),
+            UserData = userData,
             Appearance = NonEmpty("SE_APPEARANCE")?.Trim().ToLowerInvariant() switch
             {
                 "light" => Core.Appearance.Light,
@@ -47,21 +69,28 @@ public sealed record AppEnvironment
                 _ => null,
             },
             IsE2E = isE2E,
-            E2ESocketPath = NonEmpty("SE_E2E_SOCKET"),
+            E2ESocketPath = isE2E ? NonEmpty("SE_E2E_SOCKET") : null, // no driver without SE_E2E=1
+            RecycleBinDir = isE2E ? PathUtil.Normalize(NonEmpty("SE_TRASH_DIR") ?? PathUtil.Combine(userData, "RecycleBin")) : null,
+            ClipboardFile = isE2E ? PathUtil.Combine(userData, "clipboard.json") : null,
             // outside e2e the variable is ignored: a stray export must never hide a real user's drives
             VolumesDir = isE2E && NonEmpty("SE_VOLUMES_DIR") is { } volumes ? PathUtil.Normalize(volumes) : null,
         };
     }
 
-    /// <summary>From the process's own environment.</summary>
-    public static AppEnvironment FromProcess()
+    /// <summary>
+    /// From the process's own environment. Without <paramref name="testSeams"/> every <c>SE_*</c> variable is also removed from the
+    /// process, before anything else can read it.
+    /// </summary>
+    public static AppEnvironment FromProcess(bool testSeams)
     {
         var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (System.Collections.DictionaryEntry pair in Environment.GetEnvironmentVariables())
             if (pair.Key is string key && key.StartsWith("SE_", StringComparison.OrdinalIgnoreCase) && pair.Value is string value)
                 variables[key] = value;
+        if (!testSeams)
+            foreach (var key in variables.Keys) Environment.SetEnvironmentVariable(key, null);
         return From(
-            variables,
+            Honoured(variables, testSeams),
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
     }
