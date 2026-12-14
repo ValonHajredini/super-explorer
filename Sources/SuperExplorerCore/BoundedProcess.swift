@@ -23,6 +23,8 @@ public enum BoundedProcess {
         public var standardError: String
         /// The helper's process id (nil when it never started) — a test uses it to prove the helper is gone.
         public var pid: Int32?
+        /// What it wrote to its standard output — only when the caller asked (`captureOutput`), empty otherwise.
+        public var output = Data()
 
         public var timedOut: Bool {
             if case .timedOut = end { return true }
@@ -37,12 +39,19 @@ public enum BoundedProcess {
     /// - `pumpRunLoop`: wait the way `waitUntilExit` does, running the calling thread's run loop meanwhile (a main thread that must
     ///   keep committing its Core Animation transactions, answering XPC…). Off, the calling thread just sleeps in short slices.
     public static func run(
-        executable: URL, arguments: [String], timeout: TimeInterval, grace: TimeInterval = 2, pumpRunLoop: Bool = false
+        executable: URL, arguments: [String], timeout: TimeInterval, grace: TimeInterval = 2, pumpRunLoop: Bool = false,
+        captureOutput: Bool = false
     ) -> Outcome {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
+        // nothing to read: a helper that asks a question gets the end of the input, never an answer
+        process.standardInput = FileHandle.nullDevice
+        // captured output goes to a file, as standard error does, and for the same reason
+        let outputFile = FileManager.default.temporaryDirectory.appendingPathComponent("se-bounded-\(UUID().uuidString.prefix(8)).out")
+        if captureOutput { FileManager.default.createFile(atPath: outputFile.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+        let outputHandle = captureOutput ? try? FileHandle(forWritingTo: outputFile) : nil
+        process.standardOutput = outputHandle ?? FileHandle.nullDevice
         // stderr goes to a file, not a pipe: reading a pipe to its end would wait for every process that inherited it, deadline or not
         let errorFile = FileManager.default.temporaryDirectory.appendingPathComponent("se-bounded-\(UUID().uuidString.prefix(8)).err")
         FileManager.default.createFile(atPath: errorFile.path, contents: nil, attributes: [.posixPermissions: 0o600])
@@ -50,6 +59,8 @@ public enum BoundedProcess {
         process.standardError = errorHandle ?? FileHandle.nullDevice
         defer {
             try? errorHandle?.close()
+            try? outputHandle?.close()
+            try? FileManager.default.removeItem(at: outputFile)
             try? FileManager.default.removeItem(at: errorFile)
         }
 
@@ -79,7 +90,8 @@ public enum BoundedProcess {
         }
 
         if wait(until: Date().addingTimeInterval(timeout)) {
-            return Outcome(end: .exited(process.terminationStatus), standardError: said(), pid: pid)
+            let output = captureOutput ? ((try? Data(contentsOf: outputFile)) ?? Data()) : Data()
+            return Outcome(end: .exited(process.terminationStatus), standardError: said(), pid: pid, output: output)
         }
         // still running: end THIS process (its own pid, as Foundation knows it), politely first
         if process.isRunning { process.terminate() }

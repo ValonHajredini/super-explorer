@@ -150,6 +150,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_TRASH_DIR` | **only with `SE_E2E=1`**: "Move to Trash" moves items into this folder instead of the real Trash (default under e2e: `<SE_USER_DATA>/Trash`), so a test never touches the developer's Trash |
 | `SE_GETINFO_MASK_NAMES=1` | **only with `SE_E2E=1`**: Get Info's Sharing & Permissions shows the owner as "demo" and the group as "staff" instead of the account that runs the test, so a screenshot never carries the developer's user name |
 | `SE_COPY_THROTTLE_MS` | **only with `SE_E2E=1`**: a copy or move pauses this many ms after every 256 KiB it writes, and never clones, so a test can watch, cancel and quit a copy of a few megabytes (TR1) |
+| `SE_APPLICATIONS_DIR` | **only with `SE_E2E=1`**: where an app opened from a disk image is installed (default under e2e: `<SE_USER_DATA>/Applications`), so a test never installs into the developer's `/Applications` (X15) |
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
@@ -2866,6 +2867,16 @@ folder its shell is in, so splits, the session file and the pane header work on 
   selection). Launch with a fixture `home:` holding a `.zshrc` whose `PROMPT` names no user or host, and `env: ["SHELL": "/bin/zsh"]`.
   Under `SE_E2E=1` a quit is never held back, so a test's own `quit()` always works; **`SE_E2E_CONFIRM_QUIT=1`** makes ⌘Q ask
   as it does for the user.
+
+### Opening a disk image installs the app (X15: `Features/DiskImage`, Core `DiskImage.swift`)
+
+"Open" on a `.dmg` (`LinkOpening`) attaches it out of sight and, with exactly one app at its top, copies the app to
+Applications as a transfer, ejects the image and selects the app. An app already there is replaced only after a
+question (the old one goes to the Trash; ⌘Z twice brings it back), never while it is open. The copy keeps the download
+mark, so macOS still checks the app on first launch. A lone `.pkg` goes to Installer. Everything else — several apps,
+plain files, **a licence agreement or a password** (never accepted or typed for the user) — opens as before; Open With ▸
+DiskImageMounter still opens any image the old way. The Finder takeover (X8) leaves the window of an installer disk
+image to Finder (`TakeoverLeave.installerDisk`): that window is the one with the arrow to Applications.
 
 ## Rules of the road (every feature)
 

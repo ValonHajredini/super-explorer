@@ -356,6 +356,12 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     /// (`NameFolding.nearestMatch`). The row is the only one selected, goes to the model like a click and is the ⇧ anchor.
     private func typeSelect(_ row: Int) {
         guard row >= 0, row < entries.count else { return }
+        // the next letter usually picks the row that is already selected (and the only one): nothing to push again — in a
+        // 100,000-file folder every push is a main-thread stall
+        if table.selectedRowIndexes == [row], anchorRow == row, context.model.activePane.id == context.paneID {
+            table.scrollRowToVisible(row)
+            return
+        }
         applyingModel = true  // the table's own notification is not a second push
         table.selectRowIndexes([row], byExtendingSelection: false)
         applyingModel = false

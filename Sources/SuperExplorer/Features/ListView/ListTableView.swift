@@ -50,7 +50,7 @@ final class ListTableView: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         if let entries = typeSelectEntries?(), onTypeSelect != nil,
-            case .typed(let row) = typeSelect.handle(event, count: entries.count, name: { entries[$0].name })
+            case .typed(let row) = typeSelect.handle(event, entries: entries)
         {
             if let row { onTypeSelect?(row) }
             return

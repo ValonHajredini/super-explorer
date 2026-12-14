@@ -33,6 +33,7 @@ enum LinkOpening {
         for step in steps {
             switch step {
             case .enter(let url): ctx.model.navigate(ctx.paneID, to: url)
+            case .open(let url) where DiskImage.isDiskImage(url): DiskImageInstaller.shared.open(url, in: ctx)  // X15
             case .open(let url): ctx.services.opener.open(url)
             case .broken(let name, _): brokenAlert(name: name, in: ctx)
             }

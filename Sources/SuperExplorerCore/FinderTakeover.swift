@@ -30,6 +30,8 @@ public enum TakeoverLeave: String, Sendable, Equatable {
     case optionHeld
     /// Super Explorer itself asked Finder for this window (Show in Finder).
     case requestedByApp
+    /// An installer disk image (X15): its Finder window is the one with the arrow to Applications.
+    case installerDisk
 }
 
 /// What Finder's list looks like: `id<TAB>path` lines. STRICT: one line that does not parse makes the whole answer unusable (`nil`) —
@@ -250,13 +252,17 @@ public struct TakeoverPlanner: Sendable, Equatable {
 
     /// A fresh list of Finder's windows: what to do with the ones that are new — above the watermark, not known, and on screen now
     /// under that same number (`onScreen`: the window server's numbers of Finder's windows).
-    public mutating func decide(_ windows: [FinderWindowInfo], onScreen: Set<Int>, now: Date) -> [(id: Int, verdict: TakeoverVerdict)] {
+    public mutating func decide(
+        _ windows: [FinderWindowInfo], onScreen: Set<Int>, now: Date, isInstallerDisk: (String) -> Bool = { _ in false }
+    ) -> [(id: Int, verdict: TakeoverVerdict)] {
         guard let watermark, baselineApplied else { return [] }
         observe(onScreen: onScreen)
         var decisions: [(id: Int, verdict: TakeoverVerdict)] = []
         for window in windows where window.id > watermark && !decided.contains(window.id) && onScreen.contains(window.id) {
             decided.insert(window.id)
-            decisions.append((window.id, verdict(for: window, now: now)))
+            var verdict = verdict(for: window, now: now)
+            if case .take(let path) = verdict, isInstallerDisk(path) { verdict = .leave(.installerDisk) }
+            decisions.append((window.id, verdict))
         }
         return decisions
     }

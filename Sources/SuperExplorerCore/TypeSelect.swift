@@ -103,6 +103,12 @@ extension NameFolding {
         nearestMatch(count: entries.count, typed: typed) { entries[$0].name }
     }
 
+    /// The letter-by-letter form over a list's entries, here in the optimised Core module: the names of a 100,000-row list are
+    /// read inside it, not through a closure built by the (unoptimised in a debug build) app module.
+    public static func nearestMatch(in entries: [FileEntry], typed: String, from start: Int) -> (index: Int?, firstStart: Int?) {
+        nearestMatch(count: entries.count, typed: typed, from: start) { entries[$0].name }
+    }
+
     /// The scan of `nearestMatch`: every name is folded only as far as the word needs (its length + 3 letters), measured, and kept
     /// when it beats the best so far by the four rules.
     struct NearestFinder {

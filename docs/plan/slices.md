@@ -269,3 +269,10 @@ the test driver) — but it ends in something a user can exercise.*
   its own. Files dragged onto a tab go into its folder; resting on a tab shows it.
 - Lane: `Features/Tabs`. Hap reference: E1.5; layout: `docs/design/Main.dc.html` (title bar + tabs). The owner asked
   for it with a picture, so this one place is drawn by the app, not by AppKit.
+
+### X15 · A disk image installs itself
+- Double-clicking a `.dmg` that holds one app installs it in Applications, ejects the image and shows the app selected.
+- An app that is already installed is replaced only after "Replace?"; the old one goes to the Trash.
+- Images with a licence, a password or anything but one app open as before. A `.dmg` opened outside Super Explorer keeps
+  Finder's drag-to-Applications window.
+- Lane: `Features/DiskImage`, Core `DiskImage.swift`. No Hap story.
