@@ -290,3 +290,53 @@ the test driver) — but it ends in something a user can exercise.*
 - Lane: `Features/FolderIcons` (new), Core `FolderColor.swift`; small additive seams in `Services/IconProvider`,
   `Features/IconView/BakedIcons` and the views that draw rows. No Hap story; the owner asked for it with a picture of
   Finder's folder.
+
+### X17 · Double-click a picture: a viewer window that steps through the folder
+*The owner asked (14 December 2026): in a folder with pictures, PDFs and other files, double-clicking a picture opens a picture
+viewer in a window of its own, as on Windows, where ← and → go to the folder's other pictures — without losing what macOS's own
+picture preview does (X18 brings those tools in).*
+- Double-click (or ⌘O / ⌘↓ / Open) on a picture in any view — list, icons, columns, gallery, search results — opens it in Super
+  Explorer's picture viewer: a separate standard window (not a tab, not inside the browser), titled with the file's name, sized to
+  the picture within the screen. A second double-click on another picture shows it in the same viewer and brings it to the front.
+- ← / → (and the toolbar's ‹ › buttons, and ‹ › glass buttons that appear at the picture's left and right edges on hover, as in
+  Windows Photos) show the previous / next **picture** of the same folder, in the order the pane shows (its sort, hidden files,
+  filters); PDFs, text, folders and other files are skipped. Home / End go to the first / last. At either end it stops (no wrap).
+  "3 of 12" is shown in the toolbar. Opened with several pictures selected, the viewer steps through exactly those.
+- A filmstrip of the pictures' thumbnails runs along the bottom; the one on show is highlighted and kept in view; clicking one shows
+  it. View ▸ Hide / Show Filmstrip, remembered.
+- Zoom like Preview: pinch, smart zoom (two-finger double tap), ⌘+ / ⌘− in steps, ⌘0 Actual Size, ⌘9 Zoom to Fit; a zoomed picture
+  pans by scrolling or dragging; the next picture opens fitted again. Animated GIFs play. Stepping feels instant: the neighbours are
+  decoded ahead, a huge camera picture shows a quick pass first, then full detail.
+- Full screen (green button, ⌃⌘F) shows the picture on black with the bars hidden; ← / → keep working. Esc leaves full screen, and
+  closes the viewer when it is not in full screen; ⌘W closes it.
+- The pane follows the viewer: the picture on show is selected in the folder, so closing the viewer leaves you on it. The viewer
+  follows the folder: a picture added, renamed or deleted (here or by another app) joins, renames or leaves the sequence; if the
+  one on show goes away the next one is shown, and the viewer closes when no picture is left.
+- While the viewer is the key window, the browser's menu lines and shortcuts (Back, Move to Trash…) do not act on a browser window
+  behind it; its own lines (View ▸ Zoom In / Zoom Out / Actual Size / Zoom to Fit / Show Filmstrip / Enter Full Screen, Go ▸ Previous /
+  Next Picture) are in the menu bar. The viewer remembers its size and place; it is not part of the saved session.
+- Settings ▸ General ▸ "Open pictures in Super Explorer's viewer" (on by default). Off: pictures open in their default app (Preview)
+  as before. Open With ▸ any app still works either way.
+- Lane: `Features/ImageViewer` (new), Core `ImageViewer.swift` (the sequence: which entries are pictures, stepping, ends, following
+  the folder). Small additive seams: `LinkOpening.apply` (as X15's), the Settings General pane, `CommandDispatcher.currentContext`
+  (no browser context while a viewer is key). No Hap story; reuses `PreviewImage` decoding, Core `ImageZoom` / `ImageDecodePlan`,
+  `ThumbnailService`.
+
+### X18 · The picture viewer keeps what macOS's picture preview does
+*Second slice of the owner's request: nothing that Preview / Quick Look offer for a picture is lost in the viewer.*
+- Rotate Left ⌘L / Rotate Right ⌘R (Preview's keys; toolbar buttons): the turn is saved into the file without re-encoding (the
+  orientation tag, for JPEG / HEIC / TIFF / PNG), so Finder, Photos and Preview see it; ⌘Z turns it back. A format that cannot store
+  a turn is turned on screen only and the viewer says so.
+- Move to Trash ⌘⌫ (toolbar button): the picture goes to the Trash through the app's own trash (journal, ⌘Z puts it back), the next
+  picture is shown.
+- Show Inspector ⌘I: a panel with the picture's facts as Preview's inspector shows them — dimensions, file size, kind, created /
+  modified, colour profile, camera, lens, exposure, ISO, focal length, date taken, and the place it was taken (when the file has it).
+- Share (toolbar, the system's share menu), Open With ▸ (any app that opens pictures), and **Open in Preview** (a toolbar button
+  with the pencil-tip symbol, "Edit, mark up, crop or export in Preview") — hands the file to Preview for Markup, Adjust Color, crop,
+  resize and export, the editing a viewer of our own cannot reach (macOS has no public Markup API).
+- Edit ▸ Copy ⌘C copies the picture; File ▸ Print ⌘P prints it; Set Desktop Picture; Show in Enclosing Folder (selects it in the
+  browser window it came from, opening one if needed).
+- View ▸ Slideshow (⇧⌘F): the folder's pictures full screen, one every 3 s; ← / → step, Space pauses, Esc ends.
+- Live Text and Visual Look Up, as in Preview and Quick Look: text in the picture can be selected and copied, a subject can be
+  lifted (right-click ▸ Copy Subject) and looked up (VisionKit).
+- Lane: `Features/ImageViewer`, Core `ImageViewer*.swift`. No Hap story.
