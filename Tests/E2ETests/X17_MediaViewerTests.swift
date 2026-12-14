@@ -127,6 +127,24 @@ struct X17_MediaViewerTests {
         }
     }
 
+    @Test("a video that was playing is let go when the viewer closes: no viewer, no player is left alive")
+    func closingFreesTheVideo() async throws {
+        let fx = try await Self.tree()
+        defer { fx.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
+            for round in 0..<3 {
+                let viewer = try await Self.open(app, fx, "b.mp4", as: "video")
+                try await app.waitUntil(timeout: 10, "round \(round): playing") { $0.feature("imageviewer")["player"]["playing"].bool == true }
+                _ = try await viewer.key(round == 1 ? "cmd+w" : "escape")
+                try await X17_ImageViewerTests.waitClosed(app)
+                try await app.waitUntil(timeout: 10, "round \(round): the viewer and its player were released") {
+                    let v = $0.feature("imageviewer")
+                    return v["liveControllers"].int == 0 && v["player"]["playing"].bool != true
+                }
+            }
+        }
+    }
+
     @Test("a video macOS cannot play stays in the sequence and says so, with Open With…; a picture nothing can draw does the same")
     func unavailableItems() async throws {
         let fx = try await Self.tree()
