@@ -18,6 +18,8 @@ public sealed record Command(string Id, int Order, string Title, Func<CommandCon
     public Func<CommandContext, bool>? Checked { get; init; }
     /// <summary>The key runs this only while the keyboard is in the file view (Enter in the sidebar or a menu is theirs).</summary>
     public bool KeysNeedFileFocus { get; init; }
+    /// <summary>The key runs this also while a text field is being typed in (new tab, close tab).</summary>
+    public bool KeysWorkInText { get; init; }
 
     public bool IsEnabled(CommandContext context) => When?.Invoke(context) ?? true;
 }

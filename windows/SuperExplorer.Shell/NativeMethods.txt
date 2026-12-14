@@ -44,3 +44,8 @@ SEE_MASK_NOCLOSEPROCESS
 IShellFolder
 SHBindToObject
 ILCombine
+EnumDisplayMonitors
+GetMonitorInfo
+MONITORINFO
+MONITORINFOF_PRIMARY
+GetCursorPos

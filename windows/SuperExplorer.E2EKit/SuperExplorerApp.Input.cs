@@ -5,7 +5,7 @@ using Windows.Win32.Foundation;
 namespace SuperExplorer.E2EKit;
 
 /// <summary><c>Back</c> and <c>Forward</c> are the two buttons on the side of a mouse.</summary>
-public enum MouseButton { Left, Right, Back, Forward }
+public enum MouseButton { Left, Right, Back, Forward, Middle }
 
 /// <summary>
 /// Real clicks, keys and drags. Each call takes the machine's input lock, brings the app's window forward, sends, waits until the

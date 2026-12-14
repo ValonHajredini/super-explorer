@@ -1,7 +1,10 @@
+using Microsoft.UI.Input;
 using SuperExplorer.App.Extensibility;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 using SuperExplorer.Shell;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace SuperExplorer.App.Features.Opening;
 
@@ -36,7 +39,12 @@ public sealed class OpeningFeature : Feature
         if (plan.Enter is { } folder)
         {
             // the user may have gone elsewhere while a slow link was read
-            if (PathUtil.Same(from, context.Path)) await context.Window.Model.NavigateAsync(context.PaneId, folder);
+            if (!PathUtil.Same(from, context.Path)) return;
+            // Ctrl+double-click: a tab of its own, as in Explorer
+            if (context.Window.Host is { } host && InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+                    .HasFlag(CoreVirtualKeyStates.Down))
+                host.OpenTab(folder, context.Window);
+            else await context.Window.Model.NavigateAsync(context.PaneId, folder);
             return;
         }
         foreach (var file in plan.Files)

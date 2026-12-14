@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Window
-    x:Class="SuperExplorer.App.MainWindow"
+<!-- One tab's content: menu bar, bars, sidebar, pane, status bar. TabWindow shows the chosen one under the tabs. -->
+<UserControl
+    x:Class="SuperExplorer.App.Chrome.ShellView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- The plain system background; taken away where the OS draws Mica behind the window (Windows 11). -->
@@ -33,4 +34,4 @@
             <StackPanel x:Name="StatusRight" Grid.Column="2" Orientation="Horizontal" Spacing="12" />
         </Grid>
     </Grid>
-</Window>
+</UserControl>

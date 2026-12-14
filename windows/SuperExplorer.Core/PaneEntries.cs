@@ -20,6 +20,7 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
     private SortSpec sort;
     private int folderTicket;
     private int showTicket;
+    private bool closed;
 
     public IReadOnlyList<FileEntry> Entries { get; private set; } = [];
     public LoadState State { get; private set; } = LoadState.Loading;
@@ -32,17 +33,19 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
     /// <summary>Call after the pane changed: lists a new folder, or re-filters / re-sorts the listing it has.</summary>
     public Task UpdateAsync()
     {
+        if (closed) return Task.CompletedTask;
         if (folder == null || !PathUtil.Comparer.Equals(folder, pane.Path)) return ListAsync(keepRows: false);
         if (showHidden == pane.ShowHidden && sort == pane.Sort) return listingTask;
         return listing == null ? listingTask : ShowAsync(listing);
     }
 
     /// <summary>Lists the folder again; the rows on screen stay until the new ones are here.</summary>
-    public Task ReloadAsync() => ListAsync(keepRows: true);
+    public Task ReloadAsync() => closed ? Task.CompletedTask : ListAsync(keepRows: true);
 
     /// <summary>Lets go of the folder (and of its watch): the pane is closed.</summary>
     public void Dispose()
     {
+        closed = true;
         folderTicket++;
         showTicket++;
         subscription?.Dispose();

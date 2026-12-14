@@ -69,7 +69,13 @@ Automation ids (the test API): `list`, `entry:<absolute path>`, `column:<id>`, `
 `pane.message`, `list.empty`, `menu.<name>`, `command:<command id>`; in the details list `column-grip:<id>` (a column's width, settable)
 and `header-menu:<line>`. With `SE_E2E=1` the list also has `list.test`, a hidden box whose text runs what a test cannot do without
 the real mouse and keyboard (the selection rectangle, Home / End, opening a header's menu, a scroll benchmark). Navigation adds `toolbar.go.back|forward|enclosing`, `history:<index>`,
-`pathbar`, `crumb:<path>`, `pathbar.field`, `pathbar.go`, `pathbar.error`, `suggestion:<path>`.
+`pathbar`, `crumb:<path>`, `pathbar.field`, `pathbar.go`, `pathbar.error`, `suggestion:<path>`; tabs are `tabs` (the strip) and
+`tab:<index>`. Ids repeat from tab to tab, but only the chosen tab's are in the UI Automation tree.
+
+Windows and tabs live in `Features/Tabs`: each tab has its own `WindowContext`, `BrowserModel` and shell (`Chrome/ShellView`), so
+a feature that builds UI per `WindowContext` works per tab with no code of its own. They are written to
+`<user data>\settings\session.json` (Core `Session`) and brought back at the next launch; give a new field there a default.
+The driver's `state` lists windows → tabs → panes, and a request's `"window"` picks a window (its chosen tab).
 
 Environment variables: `SE_START_PATH`, `SE_HOME`, `SE_USER_DATA`, `SE_APPEARANCE`, and with `SE_E2E=1` also
 `SE_VOLUMES_DIR` (its folders stand in for the drives), `SE_E2E_SOCKET` (the driver's pipe name) and `SE_TRASH_DIR`. Under

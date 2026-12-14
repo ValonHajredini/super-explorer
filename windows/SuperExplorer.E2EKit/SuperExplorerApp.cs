@@ -121,13 +121,18 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
             if (driver != null && process.MainWindowHandle != 0
                 && await StateAsync(light: true) is { Windows.Count: > 0 } state && state.Pane.LoadState != "loading")
             {
-                window = process.MainWindowHandle;
+                window = (nint)state.Window.Handle;
                 return;
             }
             await Task.Delay(100);
         }
         throw new E2EException($"The app showed no window within {timeout.TotalSeconds:0} s.{LogTail()}");
     }
+
+    /// <summary>
+    /// Elements, clicks, keys and pictures are of this window from now on (the first one until then). Only a window of this app.
+    /// </summary>
+    public void UseWindow(WindowState of) => window = (nint)of.Handle;
 
     /// <summary>The window's title bar text.</summary>
     public string WindowTitle
