@@ -5,8 +5,8 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml;
 using SuperExplorer.App.Extensibility;
+using SuperExplorer.App.Features.Tabs;
 using SuperExplorer.App.Model;
 using SuperExplorer.App.Services;
 
@@ -20,23 +20,20 @@ namespace SuperExplorer.App.E2E;
 /// <para>Wire format: <c>{"id": 1, "cmd": "state"}</c> → <c>{"id": 1, "ok": true, "result": …}</c> or
 /// <c>{"id": 1, "ok": false, "error": "…"}</c>.</para>
 /// </summary>
-internal sealed partial class E2EDriver(string pipeName, AppServices services, AppRegistry registry, IReadOnlyList<string> features)
+internal sealed partial class E2EDriver(
+    string pipeName, AppServices services, AppRegistry registry, IReadOnlyList<string> features, WindowManager manager)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private readonly List<(Window Window, WindowContext Context)> windows = [];
     private DispatcherQueue? queue;
 
-    /// <summary>Call once per browser window, on the UI thread.</summary>
-    public void Track(Window window, WindowContext context)
-    {
-        windows.Add((window, context));
-        queue ??= window.DispatcherQueue;
-        window.Closed += (_, _) => windows.RemoveAll(w => ReferenceEquals(w.Window, window));
-        RecordInput(context);
-    }
+    /// <summary>The browser windows, each with the context of its chosen tab.</summary>
+    private List<(TabWindow Window, WindowContext Context)> windows => manager.Windows.Select(w => (w, w.Context)).ToList();
 
+    /// <summary>On the UI thread, before the first window.</summary>
     public void Start()
     {
+        queue = DispatcherQueue.GetForCurrentThread();
+        manager.TabCreated += RecordInput;
         NamedPipeServerStream pipe;
         try
         {
@@ -118,7 +115,7 @@ internal sealed partial class E2EDriver(string pipeName, AppServices services, A
             var request = document.RootElement.Clone();
             if (request.TryGetProperty("id", out var given)) id = given.Clone();
             var command = request.GetProperty("cmd").GetString()!;
-            if (command == "quit") return (Answer(id, "bye"), () => { foreach (var w in windows.ToList()) w.Window.Close(); });
+            if (command == "quit") return (Answer(id, "bye"), manager.Exit);
 
             var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             // "idle" answers after everything that is already waiting for the UI thread
@@ -156,7 +153,7 @@ internal sealed partial class E2EDriver(string pipeName, AppServices services, A
     }
 
     /// <summary>The window a request means: <c>"window": &lt;index&gt;</c>, else the first.</summary>
-    private (Window Window, WindowContext Context) Target(JsonElement request)
+    private (TabWindow Window, WindowContext Context) Target(JsonElement request)
     {
         var index = request.TryGetProperty("window", out var given) ? given.GetInt32() : 0;
         if (index < 0 || index >= windows.Count) throw new InvalidOperationException($"no window {index}");

@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Input;
+using SuperExplorer.App.Features.Tabs;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 
@@ -57,7 +58,7 @@ internal sealed partial class E2EDriver
             foreach (var contribution in registry.TestStates.Items) testState[contribution.Id] = contribution.Provide(windows[0].Context);
         return new
         {
-            windows = windows.Select(w => WindowSnapshot(w.Window, w.Context, light)).ToList(),
+            windows = windows.Select(w => WindowSnapshot(w.Window, light)).ToList(),
             features = testState,
             input = new { typed, pressed, released, dragMoves },
             app = new
@@ -71,13 +72,14 @@ internal sealed partial class E2EDriver
                 recycleBin = services.TestRecycleBin,
                 clipboardFile = services.Environment.ClipboardFile,
                 clipboard = services.Clipboard.Read(),
+                watched = services.Directories.WatchedCount,
             },
         };
     }
 
-    private static object WindowSnapshot(Window window, WindowContext context, bool light)
+    private static object WindowSnapshot(TabWindow window, bool light)
     {
-        var state = context.Model.State;
+        var context = window.Context;
         var root = context.Root;
         var focused = root?.XamlRoot is { } xamlRoot ? FocusManager.GetFocusedElement(xamlRoot) as DependencyObject : null;
         return new
@@ -85,12 +87,15 @@ internal sealed partial class E2EDriver
             title = window.Title,
             theme = root?.ActualTheme == ElementTheme.Dark ? "dark" : "light",
             focused = focused == null ? null : AutomationProperties.GetAutomationId(focused),
-            activeTab = state.Tabs.ToList().FindIndex(t => t.Id == state.ActiveTabId),
-            tabs = state.Tabs.Select(tab => new
+            activeTab = window.SelectedIndex,
+            tabs = window.Tabs.Select(t => (t.Context, State: t.Context.Model.State.ActiveTab)).Select(tab => new
             {
-                activePane = tab.Panes.ToList().FindIndex(p => p.Id == tab.ActivePaneId),
-                panes = tab.Panes.Select(p => PaneSnapshot(context, p, light)).ToList(),
+                activePane = tab.State.Panes.ToList().FindIndex(p => p.Id == tab.State.ActivePaneId),
+                panes = tab.State.Panes.Select(p => PaneSnapshot(tab.Context, p, light)).ToList(),
             }).ToList(),
+            frame = window.Frame,
+            isMaximized = window.IsMaximized,
+            handle = (long)window.Handle,
         };
     }
 

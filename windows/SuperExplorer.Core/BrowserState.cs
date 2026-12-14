@@ -163,7 +163,7 @@ public sealed class TabState
 /// The whole of one window's browsing state: tabs → panes. Every action names its pane, so nothing is baked in as "the" pane;
 /// an unknown pane id is ignored. Actions answer whether anything changed.
 /// </summary>
-public sealed class BrowserState
+public sealed partial class BrowserState
 {
     private readonly List<TabState> tabs;
     public IReadOnlyList<TabState> Tabs => tabs;

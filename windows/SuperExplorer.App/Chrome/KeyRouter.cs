@@ -14,17 +14,22 @@ namespace SuperExplorer.App.Chrome;
 public static class KeyRouter
 {
     /// <param name="fileArea">Where the file view is: commands that need the keyboard there ask it.</param>
-    public static void Attach(FrameworkElement root, FrameworkElement fileArea, WindowContext window)
+    public static void Attach(FrameworkElement root, FrameworkElement fileArea, WindowContext window) =>
+        Attach(root, fileArea, () => window);
+
+    /// <summary>For something that is not one tab's (the tab strip): <paramref name="current"/> says which tab a key is for.</summary>
+    public static void Attach(FrameworkElement root, FrameworkElement fileArea, Func<WindowContext> current)
     {
         root.PreviewKeyDown += (_, args) =>
         {
             var focused = FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject;
-            if (focused is TextBox or PasswordBox or RichEditBox) return;
+            var typing = focused is TextBox or PasswordBox or RichEditBox;
             if (Chord(args.Key) is not { } chord) return;
+            var window = current();
             var context = window.CommandContext();
             foreach (var command in window.Registry.Commands.Items)
             {
-                if (command.Keys != chord || !command.IsEnabled(context)) continue;
+                if (command.Keys != chord || (typing && !command.KeysWorkInText) || !command.IsEnabled(context)) continue;
                 if (command.KeysNeedFileFocus && !IsInside(focused, fileArea)) continue;
                 args.Handled = true;
                 _ = command.Run(context);

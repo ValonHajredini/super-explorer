@@ -76,3 +76,10 @@ SendMessage
 SHCreateItemFromParsingName
 IShellItemImageFactory
 SIIGBF
+
+// windows and monitors (w_07)
+EnumDisplayMonitors
+GetMonitorInfo
+MONITORINFO
+MONITORINFOF_PRIMARY
+GetCursorPos

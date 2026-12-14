@@ -16,7 +16,12 @@ public sealed record AppState(
 }
 
 /// <summary><see cref="Focused"/> is the automation id of what has the keyboard.</summary>
-public sealed record WindowState(string Title, string Theme, string? Focused, int ActiveTab, IReadOnlyList<TabState> Tabs);
+public sealed record WindowState(
+    string Title, string Theme, string? Focused, int ActiveTab, IReadOnlyList<TabState> Tabs,
+    FrameState? Frame = null, bool IsMaximized = false, long Handle = 0);
+
+/// <summary>A window's place on the screen in pixels, while not maximised.</summary>
+public sealed record FrameState(double X, double Y, double Width, double Height);
 
 public sealed record TabState(int ActivePane, IReadOnlyList<PaneSnapshot> Panes);
 
@@ -37,7 +42,7 @@ public sealed record PointerState(double X, double Y, bool Right);
 
 public sealed record AppInfoState(
     int Pid, IReadOnlyList<string> FeatureClasses, IReadOnlyList<string> Commands, IReadOnlyList<string> Opened,
-    string UserData, string Home, string? RecycleBin, string? ClipboardFile, ClipboardState? Clipboard);
+    string UserData, string Home, string? RecycleBin, string? ClipboardFile, ClipboardState? Clipboard, int Watched = 0);
 
 public sealed record ClipboardState(IReadOnlyList<string> Paths, bool Cut);
 

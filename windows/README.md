@@ -76,7 +76,13 @@ The sidebar adds
 `sidebar.section:<id>` (a header), `sidebar.menu:<pin|remove|eject>`, `sidebar.eject:<path>` and `sidebar.disk-card.name|bar|caption`.
 The icon view adds `icon-grid`,
 `icons.empty`, `toolbar.view.as-list|as-icons`, `status.icon-size`, and under `SE_E2E=1` the box `icons.test`
-(`SE_THUMBNAIL_DELAY_MS`, only then, makes every thumbnail wait that long).
+(`SE_THUMBNAIL_DELAY_MS`, only then, makes every thumbnail wait that long). Tabs are `tabs` (the strip) and
+`tab:<index>`. Ids repeat from tab to tab, but only the chosen tab's are in the UI Automation tree.
+
+Windows and tabs live in `Features/Tabs`: each tab has its own `WindowContext`, `BrowserModel` and shell (`Chrome/ShellView`), so
+a feature that builds UI per `WindowContext` works per tab with no code of its own. They are written to
+`<user data>\settings\session.json` (Core `Session`) and brought back at the next launch; give a new field there a default.
+The driver's `state` lists windows → tabs → panes, and a request's `"window"` picks a window (its chosen tab).
 
 Environment variables: `SE_START_PATH`, `SE_HOME`, `SE_USER_DATA`, `SE_APPEARANCE`, and with `SE_E2E=1` also
 `SE_VOLUMES_DIR` (its folders stand in for the drives), `SE_E2E_SOCKET` (the driver's pipe name) and `SE_TRASH_DIR`. Under
