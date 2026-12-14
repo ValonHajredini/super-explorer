@@ -79,12 +79,25 @@ public enum DiskImage {
             timeout: 180, captureOutput: true)
         guard outcome.succeeded, let info = plist(outcome.output), let entities = info["system-entities"] as? [[String: Any]]
         else { return [] }
-        return entities.compactMap { $0["mount-point"] as? String }.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let volumes = entities.compactMap { $0["mount-point"] as? String }.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        // attached but nothing mounted: let go of the device, or it stays attached with nobody knowing
+        if volumes.isEmpty, let device = entities.compactMap({ $0["dev-entry"] as? String }).min(by: { $0.count < $1.count }) {
+            eject(device)
+        }
+        return volumes
     }
 
     public static func detach(_ volumes: [URL]) {
-        for volume in volumes {
-            _ = BoundedProcess.run(executable: hdiutil, arguments: ["detach", volume.path, "-quiet"], timeout: 60)
+        for volume in volumes where FileManager.default.fileExists(atPath: volume.path) { eject(volume.path) }
+    }
+
+    /// A volume just mounted is often busy for a moment (Spotlight reads it): ask again, and at the last by force — the image is
+    /// attached read-only, so nothing can be lost.
+    private static func eject(_ target: String) {
+        for attempt in 1...4 {
+            let arguments = ["detach", target, "-quiet"] + (attempt == 4 ? ["-force"] : [])
+            if BoundedProcess.run(executable: hdiutil, arguments: arguments, timeout: 60).succeeded { return }
+            Thread.sleep(forTimeInterval: 0.5)
         }
     }
 
