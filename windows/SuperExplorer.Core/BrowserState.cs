@@ -15,6 +15,9 @@ public readonly record struct TabId(string Raw)
 /// <summary>What a history entry remembers from when it was left: Back / Forward bring the folder back with its selection.</summary>
 public sealed record HistoryMemory(IReadOnlyList<string> Selection, string? Anchor)
 {
+    /// <summary>Where the view was scrolled to when the folder was left; null = at the top.</summary>
+    public ScrollState? Scroll { get; init; }
+
     public static readonly HistoryMemory Empty = new([], null);
 }
 
@@ -23,7 +26,7 @@ public sealed record HistoryMemory(IReadOnlyList<string> Selection, string? Anch
 /// navigation — pure and unit-tested; the app's <c>BrowserModel</c> wraps a <see cref="BrowserState"/> and tells the views when it changed.
 /// Paths are normalised (<see cref="PathUtil.Normalize"/>) and compared without regard to case.
 /// </summary>
-public sealed class PaneState
+public sealed partial class PaneState
 {
     /// <summary>The history keeps this many folders; older ones fall off the start.</summary>
     public const int HistoryLimit = 200;
@@ -110,7 +113,7 @@ public sealed class PaneState
         return true;
     }
 
-    private void RememberLeaving() => memory[HistoryIndex] = new HistoryMemory(Selection, Anchor);
+    private void RememberLeaving() => memory[HistoryIndex] = memory[HistoryIndex] with { Selection = Selection, Anchor = Anchor };
 
     /// <summary>Up one folder, leaving the folder we came from selected.</summary>
     public bool GoUp()

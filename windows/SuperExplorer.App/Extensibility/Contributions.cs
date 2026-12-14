@@ -26,6 +26,9 @@ public sealed record ViewContribution(string Id, int Order, string Label, Func<P
 public sealed record PaneOverrideContribution(
     string Id, int Order, Func<PaneContext, bool> Matches, Func<PaneContext, IPaneView> Create) : IContribution;
 
+/// <summary>A bar across the window, under the menu bar (navigation and the address bar).</summary>
+public sealed record TopBarContribution(string Id, int Order, Func<WindowContext, FrameworkElement> Create) : IContribution;
+
 public enum StatusRegion { Left, Right }
 
 public sealed record StatusItemContribution(

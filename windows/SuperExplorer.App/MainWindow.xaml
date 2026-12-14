@@ -11,7 +11,10 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <MenuBar x:Name="Menu" />
+        <StackPanel>
+            <MenuBar x:Name="Menu" />
+            <StackPanel x:Name="TopBars" />
+        </StackPanel>
 
         <NavigationView x:Name="Sidebar" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="220"
                         IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"

@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml.Controls;
 using SuperExplorer.App.Extensibility;
+using SuperExplorer.App.Features.Navigation;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 
@@ -11,6 +12,7 @@ public sealed class PaneHost
     private readonly Panel host;
     private readonly PaneContext context;
     private string? currentId;
+    private IPaneView? current;
 
     public PaneHost(Panel host, WindowContext window, PaneId pane)
     {
@@ -20,6 +22,8 @@ public sealed class PaneHost
         {
             if (id == context.PaneId) Show();
         };
+        window.FocusActivePane = () => current?.FocusContent();
+        _ = new ScrollKeeper(window, pane, () => current as IScrollStateful, host.DispatcherQueue);
         Show();
     }
 
@@ -31,7 +35,7 @@ public sealed class PaneHost
         var id = replaced?.Id ?? view.Id;
         if (id == currentId) return; // the view that is up follows the model itself
         currentId = id;
-        var made = replaced != null ? replaced.Create(context) : view.Create(context);
+        var made = current = replaced != null ? replaced.Create(context) : view.Create(context);
         host.Children.Clear();
         host.Children.Add(made.Element);
         made.FocusContent();
