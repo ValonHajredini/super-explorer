@@ -19,17 +19,41 @@ public static class MenuBarBuilder
             AutomationProperties.SetAutomationId(menu, "menu." + commands.Key.ToLowerInvariant());
             var refresh = new List<Action>();
             int? group = null;
+            var submenus = new Dictionary<string, (MenuFlyoutSubItem Item, int Group)>();
             foreach (var command in commands.OrderBy(c => c.Menu!.Group).ThenBy(c => c.Order))
             {
-                if (group != null && group != command.Menu!.Group) menu.Items.Add(new MenuFlyoutSeparator());
-                group = command.Menu!.Group;
+                MenuFlyoutSubItem? sub = null;
+                if (command.Menu!.Submenu is { } title)
+                {
+                    if (!submenus.TryGetValue(title, out var made))
+                    {
+                        if (group != null && group != command.Menu.Group) menu.Items.Add(new MenuFlyoutSeparator());
+                        made = (new MenuFlyoutSubItem { Text = title }, command.Menu.Group);
+                        AutomationProperties.SetAutomationId(made.Item, "menu." + commands.Key.ToLowerInvariant() + "." + title.ToLowerInvariant().Replace(' ', '-'));
+                        menu.Items.Add(made.Item);
+                        submenus[title] = made;
+                        group = command.Menu.Group;
+                    }
+                    sub = made.Item;
+                    // groups inside a submenu are told apart by a separator too
+                    if (made.Group != command.Menu.Group)
+                    {
+                        sub.Items.Add(new MenuFlyoutSeparator());
+                        submenus[title] = (sub, command.Menu.Group);
+                    }
+                }
+                else
+                {
+                    if (group != null && group != command.Menu.Group) menu.Items.Add(new MenuFlyoutSeparator());
+                    group = command.Menu.Group;
+                }
                 MenuFlyoutItem item = command.Checked != null ? new ToggleMenuFlyoutItem() : new MenuFlyoutItem();
                 item.Text = command.Title;
                 // shown only: the key router runs the shortcut, so it works with the menu closed and never twice
                 if (command.Keys is { } keys) item.KeyboardAcceleratorTextOverride = keys.ToString();
                 AutomationProperties.SetAutomationId(item, "command:" + command.Id);
                 item.Click += (_, _) => _ = window.RunAsync(command.Id);
-                menu.Items.Add(item);
+                (sub?.Items ?? menu.Items).Add(item);
                 refresh.Add(() =>
                 {
                     var context = window.CommandContext();

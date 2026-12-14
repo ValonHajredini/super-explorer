@@ -9,9 +9,10 @@ public sealed partial class RowItem(FileEntry entry) : INotifyPropertyChanged
 {
     private ImageSource? icon;
 
-    public FileEntry Entry { get; } = entry;
+    public FileEntry Entry { get; private set; } = entry;
     public string Name => Entry.Name;
     public string Modified => Formatting.DateText(Entry);
+    public string Created => Entry.Created is { } utc ? Formatting.FormatDate(utc.ToLocalTime()) : "";
     public string Kind => Entry.Kind;
     public string Size => Formatting.SizeText(Entry);
     /// <summary>Hidden items shown on request are drawn faded, as Explorer draws them.</summary>
@@ -27,6 +28,13 @@ public sealed partial class RowItem(FileEntry entry) : INotifyPropertyChanged
             icon = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Icon)));
         }
+    }
+
+    /// <summary>The same file, changed on disk: the row redraws where it is.</summary>
+    public void Update(FileEntry changed)
+    {
+        Entry = changed;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null)); // every binding
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

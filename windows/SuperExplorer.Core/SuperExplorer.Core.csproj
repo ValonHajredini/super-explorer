@@ -3,6 +3,8 @@
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
     <RootNamespace>SuperExplorer.Core</RootNamespace>
+    <!-- sorting and comparing big listings: optimised in a debug build too, so that it measures as the released app does -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SuperExplorer.Core.Tests" />

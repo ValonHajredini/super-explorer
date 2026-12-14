@@ -35,8 +35,10 @@ public static class ExplorerOrder
     {
         var spec = by ?? SortSpec.Default;
         var byName = names ?? NaturalNameComparer.Instance;
-        var list = entries.ToList();
-        list.Sort((a, b) =>
+        var all = entries as IReadOnlyList<FileEntry> ?? entries.ToList();
+        // a big folder: a quick pass in plain .NET first, so that the exact comparison has little left to do
+        var list = all.Count >= FastOrder.Threshold ? FastOrder.Order(all, spec, foldersFirst, byName) : all.ToList();
+        FastOrder.Refine(list, (a, b) =>
         {
             if (foldersFirst && a.IsDirectory != b.IsDirectory)
                 return (a.IsDirectory ? -1 : 1) * (spec.Ascending ? 1 : -1);

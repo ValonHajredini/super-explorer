@@ -99,7 +99,11 @@ public sealed class PaneEntries(PaneState pane, IDirectoryLister lister, ICompar
     private void PruneSelection(List<FileEntry> rows)
     {
         if (pane.Selection.Count == 0) return;
-        var shown = new HashSet<string>(rows.Select(e => e.Path), PathUtil.Comparer);
+        // one pass over the rows against the selection, never a set of all the rows: this runs on the UI thread, on every reload
+        var selected = new HashSet<string>(pane.Selection, PathUtil.Comparer);
+        var shown = new HashSet<string>(PathUtil.Comparer);
+        foreach (var row in rows)
+            if (selected.Contains(row.Path)) shown.Add(row.Path);
         var kept = pane.Selection.Where(shown.Contains).ToList();
         if (kept.Count == pane.Selection.Count) return;
         pane.SetSelection(kept, pane.Anchor != null && shown.Contains(pane.Anchor) ? pane.Anchor : null);
