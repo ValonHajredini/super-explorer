@@ -20,7 +20,11 @@
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
+
+        <!-- what features put at the right end (the view switch) -->
+        <StackPanel x:Name="Trailing" Grid.Column="4" Orientation="Horizontal" Spacing="4" />
 
         <local:HistoryButton x:Name="Back" Style="{StaticResource NavButton}" IsTabStop="False"
                              AutomationProperties.AutomationId="toolbar.go.back" AutomationProperties.Name="Back"

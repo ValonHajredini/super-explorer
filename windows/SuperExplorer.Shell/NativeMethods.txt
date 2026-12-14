@@ -71,3 +71,8 @@ FILE_ID_DESCRIPTOR
 GetVolumeInformationByHandle
 GetDiskFreeSpaceEx
 SendMessage
+
+// thumbnails and large icons (w_08)
+SHCreateItemFromParsingName
+IShellItemImageFactory
+SIIGBF

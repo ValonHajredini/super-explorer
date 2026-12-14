@@ -62,7 +62,8 @@ windows/
 
 The same shape as the Mac app. Add a `Feature` subclass in `SuperExplorer.App/Features/<Name>/`; it is found at launch
 and contributes to the `AppRegistry` (`Extensibility/`): `Commands` (menu line, shortcut and test handle from one
-definition), `SidebarSections`, `SidebarFooters`, `Views`, `PaneOverrides`, `StatusItems`. Pure rules go in `SuperExplorer.Core`
+definition), `SidebarSections`, `SidebarFooters`, `Views`, `PaneOverrides`, `StatusItems`, `ToolbarItems`
+(controls at the right end of the toolbar). Pure rules go in `SuperExplorer.Core`
 (`BrowserModel` → `PaneEntries` is what views follow).
 
 Automation ids (the test API): `list`, `entry:<absolute path>`, `column:<id>`, `sidebar:<path>`, `status.item-count`,
@@ -73,6 +74,9 @@ the real mouse and keyboard (the selection rectangle, Home / End, opening a head
 `dialog` (its buttons `PrimaryButton` / `CloseButton`), test state `features.fileops` (`busy`, `cut`, `journal`, `rename`).
 The sidebar adds
 `sidebar.section:<id>` (a header), `sidebar.menu:<pin|remove|eject>`, `sidebar.eject:<path>` and `sidebar.disk-card.name|bar|caption`.
+The icon view adds `icon-grid`,
+`icons.empty`, `toolbar.view.as-list|as-icons`, `status.icon-size`, and under `SE_E2E=1` the box `icons.test`
+(`SE_THUMBNAIL_DELAY_MS`, only then, makes every thumbnail wait that long).
 
 Environment variables: `SE_START_PATH`, `SE_HOME`, `SE_USER_DATA`, `SE_APPEARANCE`, and with `SE_E2E=1` also
 `SE_VOLUMES_DIR` (its folders stand in for the drives), `SE_E2E_SOCKET` (the driver's pipe name) and `SE_TRASH_DIR`. Under
