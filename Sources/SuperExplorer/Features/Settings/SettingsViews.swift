@@ -48,11 +48,11 @@ struct GeneralSettingsView: View {
                 .padding(.top, 12)
                 .accessibilityIdentifier("settings.show-hidden")
 
-            Toggle(isOn: opensPicturesInViewer) { Text("Open pictures in Super Explorer’s viewer") }
+            Toggle(isOn: opensPicturesInViewer) { Text("Open pictures and videos in Super Explorer’s viewer") }
                 .padding(.top, 12)
                 .accessibilityIdentifier("settings.image-viewer")
 
-            note("A picture you open shows in a window of its own that steps through the folder’s pictures with the arrow keys. Off, pictures open in your default app.")
+            note("A picture or video you open shows in a window of its own that steps through the folder’s pictures and videos with the arrow keys. Off, they open in your default app.")
 
             FileViewerSettingsRows()
 

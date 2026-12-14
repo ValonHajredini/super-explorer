@@ -24,7 +24,43 @@ public enum PictureKinds {
     }
 }
 
-/// The pictures the viewer steps through, and which one is on show.
+/// What the viewer shows a file as: a picture (anything the system calls an image — every camera RAW, HEIC, AVIF, WebP, SVG, PSD …) or a
+/// video (anything the system calls a movie). Audio, PDFs, text, folders and packages are neither: the viewer steps over them.
+public enum ViewerItemKind: String, Sendable, Equatable {
+    case picture, video
+}
+
+/// **Which files are in the viewer's sequence** (pictures and videos, interleaved in the pane's order).
+public enum ViewerKinds {
+    public static func kind(of entry: FileEntry) -> ViewerItemKind? {
+        guard !entry.isDirectoryOnDisk else { return nil }
+        if PreviewKinds.isImage(contentType: entry.contentTypeIdentifier, ext: entry.ext) { return .picture }
+        return PreviewMediaKinds.kind(contentType: entry.contentTypeIdentifier, ext: entry.ext, size: entry.size) == .video ? .video : nil
+    }
+
+    /// The same for a bare URL (a link's original, a file named in an Open request): the extension says what it is. `size` matters only
+    /// for `.mts` (a camcorder's clip is over a megabyte, a TypeScript module is not).
+    public static func kind(url: URL, size: Int64? = nil) -> ViewerItemKind? {
+        let ext = url.pathExtension.lowercased()
+        guard !ext.isEmpty else { return nil }
+        let type = UTType(filenameExtension: ext)?.identifier
+        if PreviewKinds.isImage(contentType: type, ext: ext) { return .picture }
+        return PreviewMediaKinds.kind(contentType: type, ext: ext, size: size) == .video ? .video : nil
+    }
+
+    /// The viewer's items among `entries`, in their order (the pane's: its sort, hidden files, filters).
+    public static func items(in entries: [FileEntry]) -> [URL] {
+        entries.filter { kind(of: $0) != nil }.map(\.url)
+    }
+
+    /// The text of a video tile's duration badge in the filmstrip ("0:02", "1:02:03").
+    public static func durationBadge(_ seconds: Double?) -> String? {
+        guard let seconds, seconds.isFinite, seconds > 0 else { return nil }
+        return PreviewMediaFormat.duration(seconds)
+    }
+}
+
+/// The pictures (and videos) the viewer steps through, and which one is on show.
 public struct ImageSequence: Equatable, Sendable {
     public private(set) var items: [URL]
     public private(set) var index: Int

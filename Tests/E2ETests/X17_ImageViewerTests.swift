@@ -549,7 +549,7 @@ struct X17_ImageViewerTests {
 
     // MARK: the setting
 
-    @Test("Settings ▸ General ▸ \"Open pictures in Super Explorer's viewer\" is on; off, a picture opens in its default app as before")
+    @Test("Settings ▸ General ▸ \"Open pictures and videos in Super Explorer's viewer\" is on; off, a picture opens in its default app as before")
     func settingOff() async throws {
         let fx = try Fixture.make(Self.tree())
         defer { fx.delete() }

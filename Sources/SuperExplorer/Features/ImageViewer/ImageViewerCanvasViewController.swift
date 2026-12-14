@@ -25,6 +25,8 @@ final class ImageViewerCanvasViewController: NSViewController {
     /// The picture's first pass is on screen (or it cannot be shown): now is the time to decode its neighbours — never before, or the
     /// newest-first queue would serve them ahead of the picture the user is waiting for.
     var onPresented: (() -> Void)?
+    /// ImageIO cannot decode this picture: the window tries Quick Look, then says so.
+    var onFailed: ((URL) -> Void)?
     /// A key the picture's scroll view did not use as a scroll: the window decides (← → Home End Esc).
     var onKey: ((NSEvent) -> Bool)? {
         get { scrollView.onKey }
@@ -65,6 +67,7 @@ final class ImageViewerCanvasViewController: NSViewController {
 
         canvas.imageScaling = .scaleProportionallyUpOrDown
         canvas.animates = true  // animated GIFs play
+        canvas.preferredImageDynamicRange = .high  // an HDR photo is shown in HDR, as in Preview
         canvas.isEditable = false
         canvas.setAccessibilityIdentifier("imageviewer.canvas")
         canvas.setAccessibilityElement(true)
@@ -158,7 +161,7 @@ final class ImageViewerCanvasViewController: NSViewController {
     private func detail(of url: URL, _ prepared: ImageViewerLoader.Prepared) async {
         guard prepared.sides.count > 1 else { return }
         if (try? await Task.sleep(for: .milliseconds(ImageDecodePlan.detailDelayMilliseconds))) == nil { return }
-        guard let decoded = await ImageDecoding.decodeForPreview(url, maxSide: prepared.sides[1]), !Task.isCancelled, self.url == url,
+        guard let decoded = await ImageDecoding.decodeForPreview(url, maxSide: prepared.sides[1], hdr: true), !Task.isCancelled, self.url == url,
             case .bitmap(let cg) = decoded, let current = original
         else { return }
         original = NSImage(cgImage: cg, size: current.size)
@@ -184,10 +187,10 @@ final class ImageViewerCanvasViewController: NSViewController {
             original = nil
             natural = nil
             canvas.image = nil
-            message.stringValue = String(localized: "This image can’t be shown. It may be damaged or unsupported.")
-            message.isHidden = false
+            message.isHidden = true  // the window decides: Quick Look, or the words and Open With… (`ImageViewerContentViewController`)
             notify()
             onPresented?()
+            if let url { onFailed?(url) }
             return
         }
         loadState = "loaded"

@@ -24,6 +24,31 @@ struct ImageViewerTests {
         #expect(!PictureKinds.isPicture(url: url("x.pdf")) && !PictureKinds.isPicture(url: url("x.txt")) && !PictureKinds.isPicture(url: url("noext")))
     }
 
+    @Test("the viewer's items are pictures and videos, interleaved in the pane's order; audio, PDFs, text, .ts, a small .mts and playlists are skipped")
+    func pictureOrVideo() {
+        func e(_ name: String, _ type: String?, size: Int64? = nil, folder: Bool = false) -> FileEntry {
+            FileEntry(url: url(name), isDirectory: folder, size: size, contentTypeIdentifier: type)
+        }
+        let entries = [
+            e("a.png", "public.png"), e("clip.mp4", "public.mpeg-4"), e("raw.cr2", "com.canon.cr2-raw-image"), e("song.mp3", "public.mp3"),
+            e("doc.pdf", "com.adobe.pdf"), e("app.ts", "public.mpeg-2-transport-stream"), e("mod.mts", nil, size: 900), e("cam.mts", nil, size: 5_000_000),
+            e("list.m3u", "public.m3u-playlist"), e("movie.mov", "com.apple.quicktime-movie"), e("broken.mkv", nil), e("Folder.mov", nil, folder: true),
+            e("x.webp", "org.webmproject.webp"), e("notes.txt", "public.plain-text"),
+        ]
+        #expect(ViewerKinds.items(in: entries) == urls("a.png", "clip.mp4", "raw.cr2", "cam.mts", "movie.mov", "broken.mkv", "x.webp"))
+        #expect(ViewerKinds.kind(of: entries[0]) == .picture && ViewerKinds.kind(of: entries[1]) == .video)
+        #expect(ViewerKinds.kind(url: url("a.HEIC")) == .picture && ViewerKinds.kind(url: url("v.MOV")) == .video && ViewerKinds.kind(url: url("v.m4v")) == .video)
+        #expect(ViewerKinds.kind(url: url("s.mp3")) == nil && ViewerKinds.kind(url: url("t.ts")) == nil && ViewerKinds.kind(url: url("p.pdf")) == nil)
+        #expect(ViewerKinds.kind(url: url("t.mts"), size: 100) == nil && ViewerKinds.kind(url: url("t.mts"), size: 3_000_000) == .video)
+        #expect(ViewerKinds.kind(url: url("noext")) == nil)
+    }
+
+    @Test("a video's duration badge is its length in whole seconds; no badge when the length is unknown")
+    func durationBadge() {
+        #expect(ViewerKinds.durationBadge(1.97) == "0:02" && ViewerKinds.durationBadge(62) == "1:02")
+        #expect(ViewerKinds.durationBadge(nil) == nil && ViewerKinds.durationBadge(0) == nil && ViewerKinds.durationBadge(.infinity) == nil)
+    }
+
     // MARK: opening
 
     @Test("one picture opened: every picture the pane shows, in the pane's order, on the one that was opened")

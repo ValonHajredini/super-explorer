@@ -25,8 +25,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     /// "Open folders from the Desktop and Finder in Super Explorer" (X8): a Finder window that opens on a folder is closed and the
     /// folder opens here. Off until chosen.
     public var takesOverFinderFolders = false
-    /// "Open pictures in Super Explorer's viewer" (X17): opening a picture shows it in the picture viewer window, which steps through
-    /// the folder's other pictures. Off: pictures open in their default app. On until switched off.
+    /// "Open pictures and videos in Super Explorer's viewer" (X17): opening a picture or a video shows it in the viewer window, which
+    /// steps through the folder's other pictures and videos. Off: they open in their default app. On until switched off.
     public var opensPicturesInViewer = true
 
     public init() {}

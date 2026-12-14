@@ -2919,9 +2919,9 @@ plain files, **a licence agreement or a password** (never accepted or typed for 
 DiskImageMounter still opens any image the old way. The Finder takeover (X8) leaves the window of an installer disk
 image to Finder (`TakeoverLeave.installerDisk`): that window is the one with the arrow to Applications.
 
-### The picture viewer (X17: `Features/ImageViewer`, Core `ImageViewer.swift`)
+### The picture and video viewer (X17: `Features/ImageViewer`, Core `ImageViewer.swift`)
 
-Double-click (⌘O, ⌘↓, Open) on a picture opens **one reusable viewer window**: a standard titled window with a unified glass toolbar
+Double-click (⌘O, ⌘↓, Open) on a picture **or a video** opens **one reusable viewer window**: a standard titled window with a unified glass toolbar
 (‹ › as a navigational group at the leading side; zoom out / in / fit and a filmstrip toggle at the trailing side — **room is left for
 X18's tools between them**), `window.title` = the file name, `window.subtitle` = "3 of 12". ← → step, Home / End jump, no wrap; ‹ › glass
 buttons appear over the picture's edges on hover (`NSGlassEffectView`); a filmstrip (bottom accessory, `GalleryTileView` tiles and the
@@ -2929,15 +2929,29 @@ thumbnail cache the gallery fills) keeps the picture on show in the middle; Esc 
 black with the bars and the filmstrip hidden. The viewer is **not a browser window**: no tabs (`tabbingMode = .disallowed`), not in
 the session, its own remembered frame. Q1's "no viewer of our own" is about Space / Quick Look, which stays the system panel.
 
-- **Which pictures** (`ImageSequence`, Core, pure): *one* picture opened = every picture of the folder in the pane's order (sort, hidden
+- **Which items** (`ViewerKinds` + `ImageSequence`, Core, pure): a **picture** is `PreviewKinds.isImage` (anything conforming to public.image: every
+  camera RAW, HEIC, AVIF, WebP, JPEG XL, SVG, PSD, EXR …), a **video** is `PreviewMediaKinds.kind(…) == .video` (`.ts` stays text, a small `.mts` is
+  not a video, audio and `.m3u` are neither); they are interleaved in the pane's order. Rules: *one* picture opened = every picture of the folder in the pane's order (sort, hidden
   files and filters as the pane shows them — `PaneEntries.display`); *several* selected = exactly those; search or tag results (an
-  overlay / override pane) are fixed sets too. `PictureKinds.isPicture` decides (UTType conforms to image). The coordinator
+  overlay / override pane) are fixed sets too. `ViewerKinds.kind(of:)` / `kind(url:size:)` decides (`ImageViewerCoordinator.kind(of:)` adds the size for `.mts`). The coordinator
   (`ImageViewerCoordinator.take(steps, in:)`, called from `LinkOpening.apply` before the open steps run) takes the picture URLs out of
   the open and hands them to the viewer; the other files of the same Open go their own way as before.
 - **Follows the folder:** a `DirectoryListing` subscription (a fixed set subscribes to at most 16 parent folders). Added / deleted /
   renamed pictures join / leave / rename in the sequence (`ImageSequence.apply`); the one on show going away shows the next one;
   nothing left closes the viewer. App-made renames arrive through `FollowMoves` (id `image-viewer`) so the picture stays on show under
   its new name. **The pane follows the viewer**: the picture on show is the pane's selection (debounced 120 ms after a step).
+- **Presentations** (`ViewerPresentation`, state `presentation`): `image` (ImageIO, the zoomable canvas), `quicklook` (ImageIO cannot decode it but
+  `QLThumbnailGenerator` makes a real thumbnail → the system's `QLPreviewView`; `QuickLookDrawable`), `video` (`ImageViewerVideoViewController`: `AVPlayerView`,
+  `.floating` controls, Picture in Picture, `allowsVideoFrameAnalysis` = Live Text on a paused frame), `message` (`ViewerUnavailableView`: the file's icon, P6's
+  words for a video macOS cannot play / "This picture can't be shown…", and an **Open With…** pop-up with the right-click menu's list), `empty`. An item
+  that cannot be shown stays in the sequence. HDR: `ImageDecoding.decodeForPreview(hdr: true)` keeps a gain-mapped photo's range and the canvas asks
+  `preferredImageDynamicRange = .high` (hand-check on an HDR display).
+- **Video playback:** a video **starts playing when shown** and stops (item released) when the viewer steps away, closes, the app hides or the displays
+  sleep — the viewer's player is `MediaPlayback.external` (`ExternalMediaPlayer`, an additive protocol in P6's `MediaPlayback.swift`), so "one player
+  sounds at a time" and the window / app events cover it. **Space plays / pauses**; ← → Home End Esc are taken in `ImageViewerWindow.sendEvent`
+  before the player or Quick Look see them (a player would seek). Under e2e it is always muted (`MediaPlayback.silenced`: muted, volume 0). The header
+  is read with P6's `MediaProbe.probe` (refuses network references).
+- **Filmstrip:** a video's tile has a play badge and, once its header is read, its duration (`VideoBadgeView`; state `filmstripBadges` path → text, "" while unread).
 - **Decoding** (`ImageViewerLoader`): the current picture's quick pass (`ImageDecodePlan.viewerQuickSide` = 2048 px) is shown at once,
   full detail follows 150 ms later; the previous and next pictures are decoded ahead *after* the current one's first pass is on screen
   (the decoder's gate is newest-first, so prefetch must not starve what is on show). Never on the main thread; `ImageDecoding` is the
@@ -2949,11 +2963,11 @@ the session, its own remembered frame. Q1's "no viewer of our own" is about Spac
   — same ids and chords as the preview pane), `tab.close` (⌘W) and its own `imageviewer.previous/next/first/last` (Go ▸ Previous /
   Next / First / Last Picture) and `imageviewer.filmstrip` (View ▸ Show / Hide Filmstrip), which are registered with `when: { _ in false }`
   so only the viewer can run them. A new auxiliary window that must own the menus does the same by conforming to the protocol.
-- **Settings:** Settings ▸ General ▸ "Open pictures in Super Explorer's viewer" (`settings.image-viewer`, `AppPreferences.opensPicturesInViewer`,
+- **Settings:** Settings ▸ General ▸ "Open pictures and videos in Super Explorer's viewer" (`settings.image-viewer`, `AppPreferences.opensPicturesInViewer`,
   default on). Off = a picture opens in its default app as before. Window frame and filmstrip are in the settings namespace `image-viewer`
   (`ImageViewerMemory`) — not NSWindow autosave, which would write the real defaults under e2e.
 - **Not here (X18):** rotate, trash, inspector, share, Open With, Print, slideshow, Live Text.
-- **Tests**: `state.features.imageviewer` (`open`, `windowNumber`, `title`, `subtitle`, `path`, `index`, `count`, `items`, `source`
+- **Tests**: `state.features.imageviewer` (`kind` `picture` | `video`, `presentation`, `playing`, `message`, `player{phase, playing, muted, volume, seconds, duration, path}`, `filmstripBadges`, `open`, `windowNumber`, `title`, `subtitle`, `path`, `index`, `count`, `items`, `source`
   `folder` | `fixed`, `folder`, `canStepBack` / `canStepForward`, `filmstrip`, `filmstripPaths` / `filmstripCurrent` / `filmstripVisible`,
   `fullScreen`, `isChangingFullScreen`, `background` `black` | `default`, `frame` / `rememberedFrame`, `ready` / `running` / `aheadRequests`,
   `opensInViewer`, `isKeyForCommands`, `requests`, `shownCount`, `zoom{state, path, fit, zoomPercent, zoomLabel, natural, shown, …}`,
@@ -2963,7 +2977,7 @@ the session, its own remembered frame. Q1's "no viewer of our own" is about Spac
   is key**: driver commands `imageviewer.test.make-key` / `release-key` (the viewer counts as the key window for menus and shortcuts),
   `hover-on` / `hover-off` (the pointer over the picture), `full-screen`, `resize`. **The first mouse click into a never-key window is
   spent on making it key** — a test clicks the picture once before clicking a toolbar button (see `X17_ImageViewerTests.open`). Check by hand
-  on an active Mac: hover arrows under a real pointer, pinch, smart zoom (two-finger double-tap), full screen from the green button, Dock
+  on an active Mac (the videos' suite is `X17_MediaViewerTests`): sound and the floating controls of a playing video, Picture in Picture, Live Text on a paused frame, an HDR photo on an HDR display, hover arrows under a real pointer, pinch, smart zoom (two-finger double-tap), full screen from the green button, Dock
   reopen with only the viewer visible.
 
 ## Rules of the road (every feature)

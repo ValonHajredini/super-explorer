@@ -34,6 +34,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     private var subscriptions: [DirectoryListing.Subscription] = []
     private var selectTask: Task<Void, Never>?
     private var shownStamp: ViewerStamp?
+    private var currentKind = ViewerItemKind.picture
     private(set) var isClosed = false
     private(set) var isChangingFullScreen = false
     /// How often a picture was shown, and how many times the viewer opened (the test state).
@@ -92,6 +93,12 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         window.toolbar = toolbar
 
         canvas.onChange = { [weak self] in self?.refreshChrome() }
+        canvas.onFailed = { [weak self] url in self?.pictureFailed(url) }
+        content.video.onKey = { [weak self] event in self?.handleKey(event) ?? false }
+        content.video.onUnavailable = { [weak self] url, text in
+            guard let self, sequence?.current == url else { return }
+            content.present(.message, url: url, message: text)
+        }
         canvas.onKey = { [weak self] event in self?.handleKey(event) ?? false }
         canvas.onPresented = { [weak self] in self?.prefetchNeighbours() }
         content.onStep = { [weak self] delta in self?.step(delta) }
@@ -126,7 +133,14 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
                 window.setFrame(NSRect(placed), display: false)
             } else {
                 var header: CGSize?
-                if let url = sequence?.current { header = await ImageDecoding.displaySize(of: url) }
+                if let url = sequence?.current {
+                    if ImageViewerCoordinator.kind(of: url) == .video {
+                        // the video's own shape (its header is read through the same probe the player uses)
+                        if let facts = await MediaProbe.probe(url)?.facts, let w = facts.width, let h = facts.height { header = CGSize(width: w, height: h) }
+                    } else {
+                        header = await ImageDecoding.displaySize(of: url)
+                    }
+                }
                 let screen = (host?.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
                 let chrome = window.contentRect(forFrameRect: window.frame).height - window.contentLayoutRect.height
                 let strip = memory.showsFilmstrip ? Double(GalleryLayout.stripHeight) : 0
@@ -153,9 +167,19 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         let url = sequence.current
         shownCount += 1
         shownStamp = stamp(of: url)
-        loader.keep([url] + sequence.prefetch(lastDelta: lastDelta))
+        let kind = ImageViewerCoordinator.kind(of: url) ?? .picture
+        currentKind = kind
+        // only pictures are decoded ahead (a video's neighbours cost nothing until they are shown)
+        loader.keep(([url] + sequence.prefetch(lastDelta: lastDelta)).filter { ImageViewerCoordinator.kind(of: $0) != .video })
         if reload { loader.forget(url) }
-        canvas.show(url)
+        switch kind {
+        case .video:
+            content.present(.video, url: url)
+            prefetchNeighbours()
+        case .picture:
+            content.present(.image)
+            canvas.show(url)
+        }
         window?.title = url.lastPathComponent
         window?.subtitle = sequence.positionLabel
         window?.representedURL = url
@@ -167,7 +191,20 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     /// The first pass of the picture on show is on screen: decode its neighbours (the one in the direction of travel first).
     private func prefetchNeighbours() {
         guard let sequence else { return }
-        loader.prefetch(sequence.prefetch(lastDelta: lastDelta))
+        loader.prefetch(sequence.prefetch(lastDelta: lastDelta).filter { ImageViewerCoordinator.kind(of: $0) != .video })
+    }
+
+    /// ImageIO could not decode the picture on show: Quick Look draws it when it can; when nothing can, the file's icon and the words.
+    private func pictureFailed(_ url: URL) {
+        Task { [weak self] in
+            let drawable = await QuickLookDrawable.canDraw(url)
+            guard let self, sequence?.current == url else { return }
+            if drawable {
+                content.present(.quicklook, url: url)
+            } else {
+                content.present(.message, url: url, message: String(localized: "This picture can’t be shown. It may be damaged or in a format macOS does not support."))
+            }
+        }
     }
 
     // MARK: stepping
@@ -203,6 +240,9 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         case 115: home()
         case 119: end()
         case 53: escape()
+        case 49:  // Space plays / pauses a video; on a picture it is nobody's
+            guard content.presentation == .video else { return false }
+            content.video.togglePlayback()
         default: return false
         }
         return true
@@ -260,7 +300,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         case .folder(let pane):
             let listing = services.directories.listing(for: pane.path)
             guard listing.hasLoaded, listing.failure == nil else { return }
-            let pictures = PictureKinds.pictures(in: PaneEntries.display(listing.entries, for: pane))
+            let pictures = ViewerKinds.items(in: PaneEntries.display(listing.entries, for: pane))
             change = next.apply(pictures)
             // the picture on show was written to: draw it again
             if case .unchanged = change, let entry = listing.entries.first(where: { $0.url == next.current }),
@@ -488,6 +528,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         subscriptions.forEach { $0.cancel() }
         subscriptions = []
         loader.removeAll()
+        content.present(.empty)
         canvas.clear()
         sequence = nil
         if KeyWindowCommands.simulated === self { KeyWindowCommands.simulated = nil }
@@ -562,7 +603,10 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
             state["items"] = sequence.items.map(\.path)
             state["canStepBack"] = sequence.canStepBack
             state["canStepForward"] = sequence.canStepForward
+            state["kind"] = currentKind.rawValue
         }
+        for (key, value) in content.presentationState { state[key] = value }
+        state["playing"] = content.video.isPlaying
         switch source {
         case .folder(let pane): state["source"] = "folder"; state["folder"] = pane.path.path
         case .fixed: state["source"] = "fixed"
@@ -577,6 +621,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         state["filmstripPaths"] = filmstrip.urls.count
         state["filmstripCurrent"] = filmstrip.currentIndex
         state["filmstripVisible"] = filmstrip.visiblePaths
+        state["filmstripBadges"] = filmstrip.badges
         state["zoom"] = canvas.testState
         state["hover"] = content.testState
         return state
@@ -590,6 +635,13 @@ final class ImageViewerWindow: NSWindow {
     override func keyDown(with event: NSEvent) {
         if viewerController?.handleKey(event) == true { return }
         super.keyDown(with: event)
+    }
+
+    /// The keys the viewer owns are taken before whatever has the keyboard sees them: a video player would read ← → as seeking, Quick Look
+    /// as its own.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, !event.isARepeat || event.keyCode != 53, viewerController?.handleKey(event) == true { return }
+        super.sendEvent(event)
     }
 
     /// ⌘W closes THIS window — whatever the Close Window line of the browser behind it says.

@@ -36,7 +36,7 @@ final class ImageViewerLoader {
             // no plan = Quick Look's picture, or a file whose header says nothing: one request, `decode` knows what to do
             let side = sides.first ?? ImageDecoding.maxPixelSize
             // a cancelled request was already taken out of `running` by whoever cancelled it (and the url may be asked for again since)
-            guard let decoded = await ImageDecoding.decodeForPreview(url, maxSide: side), !Task.isCancelled else { return nil }
+            guard let decoded = await ImageDecoding.decodeForPreview(url, maxSide: side, hdr: true), !Task.isCancelled else { return nil }
             let prepared = Prepared(header: header, sides: sides, first: decoded)
             self?.running[url] = nil
             self?.ready[url] = prepared

@@ -96,6 +96,15 @@ final class FilmstripAccessory: NSSplitViewItemAccessoryViewController, NSCollec
     /// The tile of a picture, when it is on screen (the test driver clicks through the accessibility tree; this is for state).
     var visiblePaths: [String] { strip.visibleItems().compactMap { ($0 as? FilmstripItem)?.url?.path } }
 
+    /// The video tiles on screen and their badge texts ("" while the duration is still being read): path → text.
+    var badges: [String: String] {
+        var result: [String: String] = [:]
+        for case let item as FilmstripItem in strip.visibleItems() {
+            if let url = item.url, ImageViewerCoordinator.kind(of: url) == .video { result[url.path] = item.badgeText ?? "" }
+        }
+        return result
+    }
+
     // MARK: data source
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { urls.count }
@@ -124,16 +133,31 @@ final class FilmstripItem: NSCollectionViewItem {
 
     private(set) var url: URL?
     private var thumbnailTask: Task<Void, Never>?
+    private var durationTask: Task<Void, Never>?
+    private let badge = VideoBadgeView()
     private var tile: GalleryTileView { view as! GalleryTileView }
 
+    /// The text of the video badge on this tile ("0:02"), when it is one (the test state and the tile's accessibility value).
+    var badgeText: String? { badge.isHidden ? nil : badge.text }
+
+    /// Durations read already (the probe reads a header; a tile that scrolls back does not read it again).
+    @MainActor private static var durations: [URL: Double] = [:]
+
     override func loadView() {
-        view = GalleryTileView(frame: NSRect(x: 0, y: 0, width: GalleryLayout.itemSide, height: GalleryLayout.itemSide))
+        let tile = GalleryTileView(frame: NSRect(x: 0, y: 0, width: GalleryLayout.itemSide, height: GalleryLayout.itemSide))
+        badge.isHidden = true
+        badge.autoresizingMask = [.minXMargin, .minYMargin]
+        tile.addSubview(badge)
+        view = tile
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        durationTask?.cancel()
+        durationTask = nil
+        badge.isHidden = true
         url = nil
         tile.setImage(nil)
     }
@@ -144,6 +168,7 @@ final class FilmstripItem: NSCollectionViewItem {
         tile.configure(name: url.lastPathComponent, path: url.path, value: nil)
         tile.setImage(NSWorkspace.shared.icon(forFile: url.path))
         setCurrent(isCurrent)
+        configureBadge(for: url)
         thumbnailTask = Task { [weak self] in
             let made = await ThumbnailService.shared.thumbnail(for: url, size: GalleryLayout.thumbnailSide, scale: 2)
             guard !Task.isCancelled, let self, self.url == url, let made else { return }
@@ -152,4 +177,77 @@ final class FilmstripItem: NSCollectionViewItem {
     }
 
     func setCurrent(_ current: Bool) { tile.applySelection(selected: current, emphasized: true) }
+
+    /// A video's tile carries a play badge and, once its header is read, its duration.
+    private func configureBadge(for url: URL) {
+        durationTask?.cancel()
+        guard ImageViewerCoordinator.kind(of: url) == .video else {
+            badge.isHidden = true
+            return
+        }
+        badge.set(duration: Self.durations[url].flatMap(ViewerKinds.durationBadge))
+        place(badge)
+        badge.isHidden = false
+        guard Self.durations[url] == nil else { return }
+        durationTask = Task { [weak self] in
+            let seconds = await MediaProbe.probe(url)?.facts.duration
+            guard !Task.isCancelled, let self, self.url == url, let seconds else { return }
+            Self.durations[url] = seconds
+            badge.set(duration: ViewerKinds.durationBadge(seconds))
+            place(badge)
+            tile.configure(name: url.lastPathComponent, path: url.path, value: badge.text)
+        }
+    }
+
+    private func place(_ badge: VideoBadgeView) {
+        let size = badge.fittingSize
+        let inset: CGFloat = 8
+        badge.frame = NSRect(x: tile.bounds.maxX - size.width - inset, y: tile.bounds.maxY - size.height - inset, width: size.width, height: size.height)
+    }
+}
+
+/// The play glyph and the duration on a video's tile, on a dark capsule (a thumbnail can be any colour; white on black always reads).
+final class VideoBadgeView: NSView {
+    private let glyph = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private let stack = NSStackView()
+
+    var text: String? { label.isHidden ? nil : label.stringValue }
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        layer?.cornerRadius = 8
+        layer?.cornerCurve = .continuous
+        glyph.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: String(localized: "Video"))?
+            .withSymbolConfiguration(.init(pointSize: 8, weight: .bold))
+        glyph.contentTintColor = .white
+        label.font = .monospacedDigitSystemFont(ofSize: 9, weight: .semibold)
+        label.textColor = .white
+        stack.orientation = .horizontal
+        stack.spacing = 3
+        stack.edgeInsets = NSEdgeInsets(top: 2, left: 5, bottom: 2, right: 5)
+        stack.setViews([glyph, label], in: .leading)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setAccessibilityElement(false)
+        label.isHidden = true
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    func set(duration: String?) {
+        label.stringValue = duration ?? ""
+        label.isHidden = duration == nil
+        layoutSubtreeIfNeeded()
+    }
+
+    override var fittingSize: NSSize { stack.fittingSize }
 }
