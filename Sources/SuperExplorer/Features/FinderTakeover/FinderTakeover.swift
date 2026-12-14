@@ -245,7 +245,7 @@ final class FinderTakeover {
     private func handle(_ windows: [FinderWindowInfo], onScreen: Set<Int>, finderBounds: [Int: SessionFrame] = [:]) {
         let now = Date()
         Self.trace("Finder shows \(windows.map { "\($0.id): \($0.path ?? "-")" }.joined(separator: ",")), on screen \(onScreen.sorted())")
-        for decision in planner.decide(windows, onScreen: onScreen, now: now) {
+        for decision in planner.decide(windows, onScreen: onScreen, now: now, isInstallerDisk: { DiskImage.isInstallerDisk($0) }) {
             Self.trace("window \(decision.id): \(decision.verdict)")
             switch decision.verdict {
             case .take(let path):

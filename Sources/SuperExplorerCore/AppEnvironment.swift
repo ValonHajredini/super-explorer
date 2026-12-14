@@ -23,6 +23,9 @@ public struct AppEnvironment: Sendable, Equatable {
     /// `SE_TRASH_DIR` — **only with `SE_E2E=1`**: "move to the Trash" moves items into this folder instead of the real Trash, so a
     /// test never touches the developer's. Under e2e without it the folder is `<userData>/Trash`; outside e2e it is `nil` (the real Trash).
     public var trashDirectory: URL?
+    /// Where an app opened from a disk image is installed (X15): `/Applications`. `SE_APPLICATIONS_DIR` — **only with `SE_E2E=1`**:
+    /// another folder, so a test never installs into the developer's; under e2e without it `<userData>/Applications`.
+    public var applicationsDirectory = URL(fileURLWithPath: "/Applications", isDirectory: true)
     /// `SE_PASTEBOARD` — **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one, so a test
     /// never reads or overwrites the developer's clipboard. Under e2e without it a private one named after the socket is used;
     /// outside e2e it is `nil` (the general pasteboard, shared with Finder).
@@ -105,6 +108,9 @@ public struct AppEnvironment: Sendable, Equatable {
             // the socket is `<run folder>/driver.sock`: the run folder's name is what tells two test apps apart
             let run = nonEmpty("SE_E2E_SOCKET").map { (($0 as NSString).deletingLastPathComponent as NSString).lastPathComponent }
             self.pasteboardName = nonEmpty("SE_PASTEBOARD") ?? "se.e2e.\(run ?? "pid-\(ProcessInfo.processInfo.processIdentifier)")"
+            self.applicationsDirectory =
+                nonEmpty("SE_APPLICATIONS_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) }
+                ?? self.userData.appendingPathComponent("Applications", isDirectory: true).fileNormalized
         } else {
             self.trashDirectory = nil
             self.pasteboardName = nil
