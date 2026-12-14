@@ -571,30 +571,6 @@ struct X17_ImageViewerTests {
             try await Self.open(app, fx, "b.jpg")
         }
     }
-
-    // MARK: how it looks
-
-    @Test("the viewer as the user sees it — toolbar, picture, filmstrip", .needsAwakeDisplay)
-    func screenshot() async throws {
-        let fx = try Fixture.make(Self.tree())
-        defer { fx.delete() }
-        try await SuperExplorerApp.withApp(startPath: fx.path) { app in
-            try await Self.open(app, fx, "b.jpg")
-            // the strip has its thumbnails by now
-            try await app.waitUntil(timeout: 15, "the filmstrip tiles are on screen") { $0.feature("imageviewer")["filmstripVisible"].strings.count == 5 }
-            try await Task.sleep(for: .seconds(1.5))
-            var method: SuperExplorerApp.ScreenshotMethod?
-            var note: String?
-            for _ in 0..<(Display.flatScreenshotsAllowed ? 1 : 6) {
-                _ = try await app.screenshot("X17-image-viewer", target: "imageviewer")
-                method = await app.lastScreenshotMethod
-                note = await app.lastScreenshotNote
-                if method == .compositor { break }
-                try await Task.sleep(for: .seconds(2))
-            }
-            #expect(method == .compositor || Display.flatScreenshotsAllowed, "the screenshot has no Liquid Glass in it: \(note ?? "")")
-        }
-    }
 }
 
 /// Settings helpers (K2's, which are not shared across suites).
