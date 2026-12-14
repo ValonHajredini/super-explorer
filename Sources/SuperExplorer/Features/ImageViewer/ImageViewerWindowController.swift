@@ -55,7 +55,14 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         var size: Int64?
     }
 
+    /// How many viewer controllers are alive (the test state): one while the viewer is open, none a moment after it closed — a viewer
+    /// that stays alive after its window closed is a leak (its player, its decoded pictures, its filmstrip).
+    private(set) static var liveCount = 0
+
+    isolated deinit { Self.liveCount -= 1 }
+
     init(services: AppServices = .shared) {
+        Self.liveCount += 1
         self.services = services
         memory = services.settings.get(ImageViewerMemory.namespace, fallback: ImageViewerMemory())
         canvas = ImageViewerCanvasViewController(loader: loader)
@@ -151,6 +158,8 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
                 window.setFrame(frame, display: false)
             }
         }
+        guard !isClosed else { return }  // closed while the picture's header was being read
+        if window.isMiniaturized { window.deminiaturize(nil) }  // the next picture opened brings the viewer back from the Dock
         if services.environment.isE2E {
             window.orderFront(nil)
         } else {
@@ -528,7 +537,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         subscriptions.forEach { $0.cancel() }
         subscriptions = []
         loader.removeAll()
-        content.present(.empty)
+        content.tearDown()
         canvas.clear()
         sequence = nil
         if KeyWindowCommands.simulated === self { KeyWindowCommands.simulated = nil }
@@ -637,10 +646,13 @@ final class ImageViewerWindow: NSWindow {
         super.keyDown(with: event)
     }
 
+    /// Esc and Space act once per press: holding Space must not flicker a video between playing and paused, nor Esc close a second window.
+    private static let oneShotKeys: Set<UInt16> = [53, 49]
+
     /// The keys the viewer owns are taken before whatever has the keyboard sees them: a video player would read ← → as seeking, Quick Look
     /// as its own.
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, !event.isARepeat || event.keyCode != 53, viewerController?.handleKey(event) == true { return }
+        if event.type == .keyDown, !event.isARepeat || !Self.oneShotKeys.contains(event.keyCode), viewerController?.handleKey(event) == true { return }
         super.sendEvent(event)
     }
 

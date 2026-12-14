@@ -122,4 +122,12 @@ final class ViewerQuickLookView: NSView {
         preview?.previewItem = nil
         url = nil
     }
+
+    /// The viewer's window is closing: the view does not close with its window (`shouldCloseWithWindow` is off, so that a window that
+    /// is only hidden keeps it), so Quick Look's side of it is let go here.
+    func close() {
+        preview?.previewItem = nil
+        preview?.close()
+        url = nil
+    }
 }

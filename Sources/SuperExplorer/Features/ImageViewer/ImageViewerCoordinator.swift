@@ -40,7 +40,7 @@ final class ImageViewerCoordinator {
         let shown = model.paneEntries(ctx.paneID)
         let displayed = ViewerKinds.items(in: shown.entries)
         guard let sequence = ImageSequence.opening(opened, displayed: displayed) else { return }
-        requests.append(opened.map(\.path))
+        if AppServices.shared.environment.isE2E { requests.append(opened.map(\.path)) }  // the test state only (never grows in a real run)
         // a folder's pictures follow that folder; a selection, a search's hits, a tag's files are a set of their own
         let inFolder = opened.count == 1 && !pane.hasOverlay && !shown.hasOverride
             && sequence.items.allSatisfy { $0.parentFolder.fileNormalized == pane.path }

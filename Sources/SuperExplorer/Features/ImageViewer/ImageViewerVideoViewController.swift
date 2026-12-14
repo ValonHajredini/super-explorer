@@ -59,8 +59,10 @@ final class ImageViewerVideoViewController: NSViewController, ExternalMediaPlaye
         view = playerView
         player.actionAtItemEnd = .pause
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) {
-            [weak self] _ in
-            MainActor.assumeIsolated { self?.ended = true }
+            [weak self] note in
+            // the notification is the app's: the preview pane's players end too, and that is none of this player's business
+            let item = note.object as? AVPlayerItem
+            MainActor.assumeIsolated { if let self, let item, item === self.player.currentItem { self.ended = true } }
         }
         statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.playbackChanged() }

@@ -31,7 +31,7 @@ final class ImageViewerFeature: Feature {
         app.testState.add(
             TestStateContribution(id: "imageviewer") {
                 let coordinator = ImageViewerCoordinator.shared
-                var state: [String: Any] = ["open": false, "requests": coordinator.requests]
+                var state: [String: Any] = ["open": false, "requests": coordinator.requests, "liveControllers": ImageViewerWindowController.liveCount]
                 if let viewer = coordinator.controller { state.merge(viewer.testState) { _, new in new } }
                 state["opensInViewer"] = PreferencesStore.shared.preferences.opensPicturesInViewer
                 return state

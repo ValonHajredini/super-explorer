@@ -104,6 +104,12 @@ final class ImageViewerContentViewController: NSViewController {
 
     var unavailableText: String { unavailable.text }
 
+    /// The window closes: nothing is held (no player item, no Quick Look view).
+    func tearDown() {
+        present(.empty)
+        quickLook.close()
+    }
+
     /// Which way there is a picture to go to (an edge button of a direction with none stays away).
     func setStepping(canStepBack back: Bool, canStepForward forward: Bool) {
         canStepBack = back
