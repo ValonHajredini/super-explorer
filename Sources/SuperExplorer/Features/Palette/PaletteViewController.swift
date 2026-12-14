@@ -24,6 +24,7 @@ final class PaletteViewController: NSViewController, NSSearchFieldDelegate, NSTa
     private let scrollView = NSScrollView()
     private let emptyLabel = NSTextField(labelWithString: "")
     private let footer = NSTextField(labelWithString: "")
+    private let observers = ObserverBag()
     private(set) var sections: [PaletteSection] = []
     private var items: [Item] = []
     /// Ends the palette and then runs `action`, once the window has its keyboard back.
@@ -43,6 +44,12 @@ final class PaletteViewController: NSViewController, NSSearchFieldDelegate, NSTa
         tabs = PaletteCatalog.tabs(current: controller)
         folders = PaletteCatalog.folders()
         super.init(nibName: nil, bundle: nil)
+        // X16: a folder's Quick Look icon arrived — the folder rows that show it are drawn again, in place
+        observers.add(
+            NotificationCenter.default.addObserver(forName: FolderIcons.didChange, object: nil, queue: .main) { [weak self] note in
+                let paths = note.userInfo?["paths"] as? Set<String> ?? []
+                MainActor.assumeIsolated { self?.refreshFolderIcons(of: paths) }
+            })
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
@@ -285,6 +292,14 @@ final class PaletteViewController: NSViewController, NSSearchFieldDelegate, NSTa
     }
 
     // MARK: table
+
+    private func refreshFolderIcons(of paths: Set<String>) {
+        var rows = IndexSet()
+        for (index, item) in items.enumerated() {
+            if case .row(let row) = item, row.kind == .folder, paths.contains(row.id) { rows.insert(index) }
+        }
+        if !rows.isEmpty { table.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0)) }
+    }
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
