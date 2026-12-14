@@ -30,11 +30,16 @@ public sealed partial class RowItem(FileEntry entry) : INotifyPropertyChanged
         }
     }
 
-    /// <summary>The same file, changed on disk: the row redraws where it is.</summary>
-    public void Update(FileEntry changed)
+    /// <summary>
+    /// The same name, changed on disk: the row redraws where it is. True when its icon has to be asked for again (a file became a
+    /// folder or a link, or the other way round).
+    /// </summary>
+    public bool Update(FileEntry changed)
     {
+        var another = Entry.IsDirectory != changed.IsDirectory || Entry.IsLink != changed.IsLink;
         Entry = changed;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null)); // every binding
+        return another && IconRequested;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

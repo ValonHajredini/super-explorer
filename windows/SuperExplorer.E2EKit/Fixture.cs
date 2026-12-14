@@ -1,7 +1,8 @@
 namespace SuperExplorer.E2EKit;
 
 /// <summary>
-/// A throwaway folder tree under the user's temp folder (<c>se-fixture-&lt;id&gt;</c>): the only folders a test ever shows or touches.
+/// A throwaway folder tree under the Public folder (<c>se-fixture-&lt;id&gt;</c>): the only folders a test ever shows or touches. Not the
+/// temp folder: the address bar shows the whole path, and a screenshot must name no account.
 /// Dispose it (or call <see cref="Delete"/>) when the test is over.
 /// </summary>
 public sealed class Fixture : IDisposable
@@ -26,7 +27,8 @@ public sealed class Fixture : IDisposable
     /// <summary>Makes a fixture: every key is a path below it ("Alpha/inner.txt"), every value a folder, a text or a file of N bytes.</summary>
     public static Fixture Make(IReadOnlyDictionary<string, Item>? items = null, string prefix = "se-fixture")
     {
-        var root = System.IO.Path.Combine(System.IO.Path.GetTempPath().TrimEnd('\\'), $"{prefix}-{Guid.NewGuid():N}"[..(prefix.Length + 9)]);
+        var parent = Environment.GetEnvironmentVariable("PUBLIC") ?? System.IO.Path.GetTempPath();
+        var root = System.IO.Path.Combine(parent.TrimEnd('\\'), $"{prefix}-{Guid.NewGuid():N}"[..(prefix.Length + 9)]);
         Directory.CreateDirectory(root);
         var fixture = new Fixture(root);
         foreach (var (relative, item) in items ?? new Dictionary<string, Item>())

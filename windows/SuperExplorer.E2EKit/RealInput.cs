@@ -115,11 +115,20 @@ internal static class RealInput
         if (at != point) PInvoke.SetCursorPos(point.X, point.Y); // rounding, or the input has not landed yet
     }
 
-    public static void Button(bool right, bool down) => Send(Mouse(
-        right
-            ? down ? MOUSE_EVENT_FLAGS.MOUSEEVENTF_RIGHTDOWN : MOUSE_EVENT_FLAGS.MOUSEEVENTF_RIGHTUP
-            : down ? MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN : MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP,
-        0, 0));
+    public static void Button(MouseButton button, bool down)
+    {
+        var (press, release, data) = button switch
+        {
+            MouseButton.Right => (MOUSE_EVENT_FLAGS.MOUSEEVENTF_RIGHTDOWN, MOUSE_EVENT_FLAGS.MOUSEEVENTF_RIGHTUP, 0u),
+            // XBUTTON1 and XBUTTON2
+            MouseButton.Back => (MOUSE_EVENT_FLAGS.MOUSEEVENTF_XDOWN, MOUSE_EVENT_FLAGS.MOUSEEVENTF_XUP, 1u),
+            MouseButton.Forward => (MOUSE_EVENT_FLAGS.MOUSEEVENTF_XDOWN, MOUSE_EVENT_FLAGS.MOUSEEVENTF_XUP, 2u),
+            _ => (MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN, MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP, 0u),
+        };
+        var input = Mouse(down ? press : release, 0, 0);
+        input.Anonymous.mi.mouseData = data;
+        Send(input);
+    }
 
     // MARK: keyboard
 

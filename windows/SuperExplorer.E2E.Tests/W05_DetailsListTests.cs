@@ -148,7 +148,7 @@ public class W05_DetailsListTests(ITestOutputHelper output)
         {
             await app.WaitUntilAsync("the files", e => e.WithId(Row(1)) != null);
             // the first row may have the keyboard without being selected: Home selects it
-            app.PostKey(ListPatterns.Home);
+            app.PostKey("home");
             await app.WaitUntilAsync("Home on the first row", e => Selected(e).SequenceEqual(["file1.txt"]));
 
             // one row, then another added to it (as Ctrl+click)
@@ -159,16 +159,16 @@ public class W05_DetailsListTests(ITestOutputHelper output)
             await app.WaitUntilAsync("one selected", e => Selected(e).SequenceEqual(["file4.txt"]));
 
             // the keys, as the stock list handles them: Home and End select, the arrows move the selection
-            app.PostKey(ListPatterns.Home);
+            app.PostKey("home");
             await app.WaitUntilAsync("Home", e => Selected(e).SequenceEqual(["file1.txt"]));
-            app.PostKey(ListPatterns.Down);
+            app.PostKey("down");
             await app.WaitUntilAsync("down", e => Selected(e).SequenceEqual(["file2.txt"]));
-            app.PostKey(ListPatterns.Down);
-            app.PostKey(ListPatterns.Up);
+            app.PostKey("down");
+            app.PostKey("up");
             await app.WaitUntilAsync("down and up", e => Selected(e).SequenceEqual(["file2.txt"]));
-            app.PostKey(ListPatterns.End);
+            app.PostKey("end");
             await app.WaitUntilAsync("End", e => Selected(e).SequenceEqual(["file200.txt"]));
-            app.PostKey(ListPatterns.Home);
+            app.PostKey("home");
             await app.WaitUntilAsync("Home again", e => Selected(e).SequenceEqual(["file1.txt"]));
 
             // Edit ▸ Select all

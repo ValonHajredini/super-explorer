@@ -30,3 +30,5 @@ GetDoubleClickTime
 VkKeyScan
 SetThreadDpiAwarenessContext
 IsWindow
+EnumChildWindows
+GetClassName

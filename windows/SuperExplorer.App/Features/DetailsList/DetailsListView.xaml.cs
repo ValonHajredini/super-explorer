@@ -56,6 +56,8 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
         header.MoveRequested += (column, index) => Remember(layout.MovedVisible(column, index));
         header.ToggleRequested += column => Remember(layout.WithVisible(!layout.IsVisible(column), column));
         header.FitRequested += column => _ = FitAsync(column);
+        // before the marquee's own handler (the rectangle still says it is being drawn), and though the row has handled the event
+        List.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnShiftClick), true);
         marquee = new Marquee(List, Band, this);
 
         List.ContainerContentChanging += OnContainer;
@@ -168,6 +170,13 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
     {
         var takeFocus = wantsFocus || HasFocus();
         var sameFolder = PathUtil.Same(shownFolder, folder);
+        // a click the model has not heard of yet: it counts in the folder it was made in, and nowhere else
+        if (telling && sameFolder)
+        {
+            telling = false;
+            Tell();
+        }
+        telling = false;
         // the same folder in the same order (a great many files came or went): stay where the user was
         var stay = sameFolder && shownSort == context.Pane.Sort && pendingScroll == null ? SaveScrollState() : null;
         var clock = Stopwatch.StartNew();
@@ -207,14 +216,19 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
         var clock = Stopwatch.StartNew();
         var takeFocus = HasFocus();
         var atTop = Scroller is { VerticalOffset: 0 };
+        // a click the model has not heard of yet is newer than its selection: keep the list's (the rows carry it), and tell after
+        var unheard = telling;
+        telling = false;
         applying = true;
         for (var i = diff.Removed.Count - 1; i >= 0; i--) rows.RemoveAt(diff.Removed[i]);
         foreach (var i in diff.Inserted) rows.Insert(i, new RowItem(next[i]));
-        foreach (var i in diff.Changed) rows[i].Update(next[i]);
+        foreach (var i in diff.Changed)
+            if (rows[i].Update(next[i])) _ = LoadIconAsync(rows[i]);
         shown = next;
-        ShowRanges(ModelRows());
+        if (!unheard) ShowRanges(ModelRows());
         applying = false;
         selected = ReadSelection();
+        if (unheard) Tell();
         if (!diff.IsEmpty)
         {
             if (takeFocus && rows.Count == 0) FocusContent();
@@ -370,6 +384,76 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
         selected = ReadSelection();
     }
 
+    // MARK: Shift
+
+    // The stock list ADDS a Shift+click's range to what is selected, and Shift+arrows never give a row back. In Explorer (and on
+    // the Mac) both select exactly the rows from the anchor to where the user went; only Ctrl+Shift adds.
+
+    private void OnShiftClick(object sender, PointerRoutedEventArgs args)
+    {
+        if (!IsDown(VirtualKey.Shift) || IsDown(VirtualKey.Control) || marquee?.IsActive == true
+            || args.GetCurrentPoint(List).Properties.PointerUpdateKind != Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased) return;
+        if (RowOf(args.OriginalSource as DependencyObject) is not { } row) return;
+        var anchor = AnchorRow(); // as it was before the list's own change is told
+        DispatcherQueue.TryEnqueue(() => SelectFrom(anchor, row)); // and after the list has made that change
+    }
+
+    private int? RowOf(DependencyObject? element)
+    {
+        for (var at = element; at != null && !ReferenceEquals(at, List); at = VisualTreeHelper.GetParent(at))
+            if (at is ListViewItem container) return List.IndexFromContainer(container) is var i && i >= 0 ? i : null;
+        return null;
+    }
+
+    private int? AnchorRow()
+    {
+        if (context.Pane.Anchor is not { } anchor) return null;
+        for (var i = 0; i < shown.Count; i++)
+            if (PathUtil.Comparer.Equals(shown[i].Path, anchor)) return i;
+        return null;
+    }
+
+    private void SelectFrom(int? anchor, int target)
+    {
+        if (target >= rows.Count) return;
+        var from = anchor is { } a && a < rows.Count ? a : target;
+        applying = true;
+        ShowRanges(IndexRanges.Span(Math.Min(from, target), Math.Max(from, target)));
+        applying = false;
+        shiftWasDown = true;
+        telling = false;
+        Tell();
+    }
+
+    /// <summary>Shift+Up / Down / Home / End / Page Up / Page Down, from the row that has the keyboard.</summary>
+    private bool ShiftKey(VirtualKey key)
+    {
+        if (XamlRoot == null || RowOf(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject) is not { } at) return false;
+        var page = Math.Max(1, (int)((Scroller?.ViewportHeight ?? 0) / RowHeight) - 1);
+        int? to = key switch
+        {
+            VirtualKey.Up => at - 1,
+            VirtualKey.Down => at + 1,
+            VirtualKey.PageUp => at - page,
+            VirtualKey.PageDown => at + page,
+            VirtualKey.Home => 0,
+            VirtualKey.End => rows.Count - 1,
+            _ => null,
+        };
+        if (to is not { } wanted) return false;
+        var target = Math.Clamp(wanted, 0, rows.Count - 1);
+        SelectFrom(AnchorRow() ?? at, target);
+        FocusRow(target);
+        return true;
+    }
+
+    private void FocusRow(int row)
+    {
+        List.ScrollIntoView(rows[row]);
+        List.UpdateLayout();
+        (List.ContainerFromIndex(row) as Control)?.Focus(FocusState.Keyboard);
+    }
+
     // MARK: keys and opening
 
     private static bool IsDown(VirtualKey key) => InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
@@ -380,6 +464,11 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
         {
             marquee.Cancel();
             args.Handled = true;
+            return;
+        }
+        if (IsDown(VirtualKey.Shift) && !IsDown(VirtualKey.Control) && !IsDown(VirtualKey.Menu))
+        {
+            if (ShiftKey(args.Key)) args.Handled = true;
             return;
         }
         // Home and End select, also when the keyboard is already on that row (where the stock list does nothing)
@@ -397,9 +486,7 @@ public sealed partial class DetailsListView : UserControl, IPaneView, IScrollSta
         applying = false;
         shiftWasDown = false;
         Tell();
-        List.ScrollIntoView(rows[row]);
-        List.UpdateLayout();
-        (List.ContainerFromIndex(row) as Control)?.Focus(FocusState.Keyboard);
+        FocusRow(row);
     }
 
     private void Open(RowItem row)

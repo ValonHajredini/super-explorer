@@ -4,7 +4,8 @@ using Windows.Win32.Foundation;
 
 namespace SuperExplorer.E2EKit;
 
-public enum MouseButton { Left, Right }
+/// <summary><c>Back</c> and <c>Forward</c> are the two buttons on the side of a mouse.</summary>
+public enum MouseButton { Left, Right, Back, Forward }
 
 /// <summary>
 /// Real clicks, keys and drags. Each call takes the machine's input lock, brings the app's window forward, sends, waits until the
@@ -87,8 +88,8 @@ public sealed partial class SuperExplorerApp
             foreach (var key in held) RealInput.KeyEvent(RealInput.Key(key), down: true);
             for (var i = 0; i < count; i++)
             {
-                RealInput.Button(button == MouseButton.Right, down: true);
-                RealInput.Button(button == MouseButton.Right, down: false);
+                RealInput.Button(button, down: true);
+                RealInput.Button(button, down: false);
             }
             await SettleAsync(); // the modifiers stay down until the app has seen the click
         }
@@ -117,7 +118,7 @@ public sealed partial class SuperExplorerApp
             try
             {
                 foreach (var key in held) RealInput.KeyEvent(RealInput.Key(key), down: true);
-                RealInput.Button(right: false, down: true);
+                RealInput.Button(MouseButton.Left, down: true);
                 down = true;
                 for (var i = 1; i <= steps; i++)
                 {
@@ -130,11 +131,33 @@ public sealed partial class SuperExplorerApp
             finally
             {
                 RealInput.UsePhysicalPixels();
-                if (down) RealInput.Button(right: false, down: false);
+                if (down) RealInput.Button(MouseButton.Left, down: false);
                 foreach (var key in held.Reverse()) RealInput.KeyEvent(RealInput.Key(key), down: false);
             }
             await SettleAsync();
         });
+
+    /// <summary>
+    /// Presses the left button on the element and keeps it down until <paramref name="until"/> is done (a press-and-hold), then
+    /// lets go where it is.
+    /// </summary>
+    public Task HoldAsync(string id, Func<Task> until) => WithInputAsync(async () =>
+    {
+        var point = await CentreAsync(id);
+        RealInput.UsePhysicalPixels();
+        RealInput.MoveTo(point);
+        Guard(point);
+        RealInput.Button(MouseButton.Left, down: true);
+        try { await until(); }
+        finally
+        {
+            RealInput.UsePhysicalPixels();
+            RealInput.Button(MouseButton.Left, down: false);
+        }
+        lastClick = point;
+        sinceLastClick.Restart();
+        await SettleAsync();
+    });
 
     /// <summary>A key or chord as commands spell it: <c>"enter"</c>, <c>"ctrl+h"</c>, <c>"shift+down"</c>, <c>"alt+up"</c>.</summary>
     public Task KeyAsync(string chord) => WithInputAsync(async () =>
