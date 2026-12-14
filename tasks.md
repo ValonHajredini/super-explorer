@@ -36,7 +36,7 @@ coloured tag wins), ⌘Z undoes. Icons come from Quick Look's .icon (the only pu
 Review fixed tab / Drop Stack / crumb icons that never repainted, a retry loop on failure, stale bare-path icons and
 over-eager SwiftUI redraws. 1539 unit tests; e2e X16 (10) on merged main; related suites pass alone. Left: a hung network
 volume can hold up to 12 Quick Look requests with no timeout; a dropped-event rescan in the icon grid does not re-ask child
-sheets. Not installed yet.
+sheets. Released as 0.9.2 (build 343, notarized, GitHub v0.9.2, website updated) and installed.
 X14 (14 December): typing a name selects it with no click first, in icon, list, column and gallery view and in search results:
 "h" selects the first H-name, "home" selects Home. When no name starts with what was typed, the nearest name is selected
 instead of nothing — the longest shared start first, then the fewest typos ("hoem", "homx" → Home), then the alphabetical
