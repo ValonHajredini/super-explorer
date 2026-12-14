@@ -139,3 +139,13 @@ CLAUDE.md              the conventions: architecture, extension points, test dri
 
 Each feature is a folder in `Sources/SuperExplorer/Features/` that registers what it contributes (toolbar items, views, commands,
 menu lines, sidebar sections) with the app's registry; the shell only renders what is registered. `CLAUDE.md` explains how.
+
+## Licence
+
+The code is open source under the [MIT licence](LICENSE): use it, change it and share it, for yourself or at work,
+for free. The **Super Explorer** name, the app icon and the install-window artwork are not part of that licence, so a
+fork you publish needs its own name and icon. [TRADEMARKS.md](TRADEMARKS.md) lists what is allowed.
+
+If a paid Super Explorer Pro comes, it will be a separate product whose code is not in this repository. What is
+published here stays MIT. Pull requests are accepted under the same MIT licence. The bundled terminal library,
+SwiftTerm, keeps its own MIT licence (`Resources/ThirdPartyNotices.txt`).
