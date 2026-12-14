@@ -26,6 +26,7 @@ public sealed partial class NavigationBar : UserControl
     {
         this.window = window;
         InitializeComponent();
+        foreach (var item in window.Registry.ToolbarItems.Items) Trailing.Children.Add(item.Create(window));
         entry = MakeEntryModel();
 
         Back.Step += () => _ = window.RunAsync("go.back");

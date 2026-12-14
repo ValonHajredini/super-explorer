@@ -21,6 +21,9 @@ public interface IMarqueeHost
     double RowRight { get; }
     IndexRanges ReadSelection();
     void ShowSelection(IndexRanges rows);
+    /// <summary>The rows a rectangle between two points of the content touches. A grid answers for its tiles.</summary>
+    IndexRanges Touched(double fromX, double fromY, double toX, double toY) =>
+        Math.Min(fromX, toX) < RowRight && Math.Max(fromX, toX) > 0 ? RowSelection.Rows(fromY, toY, RowHeight, RowCount) : IndexRanges.Empty;
     /// <summary>The rectangle began (true) or is gone (false: the selection is final and may be told to the model).</summary>
     void Selecting(bool on);
 }
@@ -34,7 +37,7 @@ public sealed class Marquee
 {
     private const double Threshold = 4;
 
-    private readonly ListView list;
+    private readonly ListViewBase list;
     private readonly FrameworkElement band;
     private readonly IMarqueeHost host;
     private readonly DispatcherTimer scroll = new() { Interval = TimeSpan.FromMilliseconds(30) };
@@ -44,7 +47,7 @@ public sealed class Marquee
     private MarqueeMode mode;
     private bool pressed, active, pressedOffRows;
 
-    public Marquee(ListView list, FrameworkElement band, IMarqueeHost host)
+    public Marquee(ListViewBase list, FrameworkElement band, IMarqueeHost host)
     {
         this.list = list;
         this.band = band;
@@ -69,7 +72,7 @@ public sealed class Marquee
         {
             if (at is ScrollBar) return;
             if (at is FrameworkElement { Tag: "file" }) onFile = true;
-            if (at is ListViewItem) onRow = true;
+            if (at is SelectorItem) onRow = true;
         }
         var modifiers = MarqueeMode.Replace;
         if (IsDown(VirtualKey.Control)) modifiers = MarqueeMode.Toggle;
@@ -171,8 +174,7 @@ public sealed class Marquee
         if (host.Scroller is not { } viewer) return;
         var x = pointer.X + viewer.HorizontalOffset;
         var y = pointer.Y + viewer.VerticalOffset;
-        var touches = Math.Min(press.X, x) < host.RowRight && Math.Max(press.X, x) > 0;
-        var hits = touches ? RowSelection.Rows(press.Y, y, host.RowHeight, host.RowCount) : IndexRanges.Empty;
+        var hits = host.Touched(press.X, press.Y, x, y);
         host.ShowSelection(RowSelection.Merged(basis, hits, mode));
 
         double left = Math.Max(0, Math.Min(press.X, x) - viewer.HorizontalOffset), top = Math.Max(0, Math.Min(press.Y, y) - viewer.VerticalOffset);

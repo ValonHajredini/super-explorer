@@ -154,7 +154,7 @@ public static class ShellIcons
         }
     }
 
-    private static unsafe byte[]? Bits(HDC screen, HBITMAP bitmap, int width, int height)
+    internal static unsafe byte[]? Bits(HDC screen, HBITMAP bitmap, int width, int height)
     {
         var info = new BITMAPINFO();
         info.bmiHeader.biSize = (uint)sizeof(BITMAPINFOHEADER);

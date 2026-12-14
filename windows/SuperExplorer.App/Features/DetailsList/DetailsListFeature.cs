@@ -19,7 +19,7 @@ public sealed class DetailsListFeature : Feature
                 context => ListPreferences.SortByAsync(context.Window, context.PaneId, key))
             {
                 Menu = new MenuPlacement("View", 2, "Sort by"),
-                When = IsList,
+                When = ShowsEntries,
                 Checked = context => context.Pane.Sort.Key == key,
             });
         }
@@ -28,7 +28,7 @@ public sealed class DetailsListFeature : Feature
                 context => ListPreferences.SortAsync(context.Window, context.PaneId, context.Pane.Sort with { Ascending = ascending }))
             {
                 Menu = new MenuPlacement("View", 3, "Sort by"),
-                When = IsList,
+                When = ShowsEntries,
                 Checked = context => context.Pane.Sort.Ascending == ascending,
             });
 
@@ -67,10 +67,13 @@ public sealed class DetailsListFeature : Feature
             Keys = KeyChord.Parse("ctrl+a"),
             KeysNeedFileFocus = true,
             Menu = new MenuPlacement("Edit"),
-            When = IsList,
+            When = ShowsEntries,
         });
     }
 
-    private static bool IsList(CommandContext context) =>
-        context.Pane.ViewMode == "list" && context.Window.Model.Entries(context.PaneId).State == LoadState.Loaded;
+    private static bool IsList(CommandContext context) => context.Pane.ViewMode == "list" && ShowsEntries(context);
+
+    /// <summary>Sorting and Select all are for the details and the icon view alike.</summary>
+    private static bool ShowsEntries(CommandContext context) =>
+        context.Pane.ViewMode is "list" or "icon" && context.Window.Model.Entries(context.PaneId).State == LoadState.Loaded;
 }

@@ -44,3 +44,8 @@ SEE_MASK_NOCLOSEPROCESS
 IShellFolder
 SHBindToObject
 ILCombine
+
+// thumbnails and large icons (w_08)
+SHCreateItemFromParsingName
+IShellItemImageFactory
+SIIGBF

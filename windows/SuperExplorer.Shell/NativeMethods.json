@@ -3,5 +3,5 @@
   "public": false,
   "allowMarshaling": false,
   "useSafeHandles": false,
-  "comInterop": { "preserveSigMethods": [ "IShellFolder.ParseDisplayName" ] }
+  "comInterop": { "preserveSigMethods": [ "IShellFolder.ParseDisplayName", "IShellItemImageFactory.GetImage" ] }
 }

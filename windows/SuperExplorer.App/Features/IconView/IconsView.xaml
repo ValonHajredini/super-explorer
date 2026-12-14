@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="SuperExplorer.App.Features.IconView.IconsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SuperExplorer.App.Features.IconView">
+    <Grid x:Name="Root">
+        <!-- A stock GridView: it virtualises and recycles its containers, so there is never an element per entry. -->
+        <local:TileGridView x:Name="Grid_" SelectionMode="Extended" AutomationProperties.AutomationId="icon-grid"
+                            AutomationProperties.Name="Files" IsMultiSelectCheckBoxEnabled="False" Padding="8">
+            <local:TileGridView.ItemContainerTransitions>
+                <TransitionCollection />
+            </local:TileGridView.ItemContainerTransitions>
+            <local:TileGridView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <!-- a screen of tiles beyond the one shown, not the stock four: each has a picture to make -->
+                    <ItemsWrapGrid Orientation="Horizontal" CacheLength="1" />
+                </ItemsPanelTemplate>
+            </local:TileGridView.ItemsPanel>
+            <local:TileGridView.ItemContainerStyle>
+                <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                    <Setter Property="Margin" Value="0" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="MinWidth" Value="0" />
+                    <Setter Property="MinHeight" Value="0" />
+                </Style>
+            </local:TileGridView.ItemContainerStyle>
+            <local:TileGridView.ItemTemplate>
+                <DataTemplate x:DataType="local:TileItem">
+                    <!-- sized from code (IconGridMetrics): the picture and the name ARE the file (Tag="file") -->
+                    <StackPanel Padding="0,6,0,6">
+                        <Grid x:Name="Box" HorizontalAlignment="Center">
+                            <Image Tag="file" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Source="{x:Bind Picture, Mode=OneWay}" Opacity="{x:Bind PictureOpacity, Mode=OneWay}"
+                                   MaxWidth="{x:Bind PictureLimit, Mode=OneWay}" MaxHeight="{x:Bind PictureLimit, Mode=OneWay}" />
+                        </Grid>
+                        <Grid Height="32" Margin="0,4,0,0">
+                            <TextBlock x:Name="NameText" Tag="file" HorizontalAlignment="Center" VerticalAlignment="Top"
+                                       FontSize="12" LineHeight="16" LineStackingStrategy="BlockLineHeight"
+                                       TextWrapping="Wrap" MaxLines="2" TextAlignment="Center"
+                                       Text="{x:Bind DisplayName, Mode=OneWay}" />
+                        </Grid>
+                        <TextBlock x:Name="InfoText" Height="16" FontSize="12" LineHeight="16" TextAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   Text="{x:Bind Info, Mode=OneWay}" />
+                    </StackPanel>
+                </DataTemplate>
+            </local:TileGridView.ItemTemplate>
+        </local:TileGridView>
+
+        <!-- where the selection rectangle is drawn; it never takes the pointer -->
+        <Grid IsHitTestVisible="False">
+            <Border x:Name="Band" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" BorderThickness="1"
+                    BorderBrush="{ThemeResource SystemControlForegroundAccentBrush}">
+                <Rectangle Fill="{ThemeResource SystemControlForegroundAccentBrush}" Opacity="0.2" />
+            </Border>
+        </Grid>
+
+        <TextBlock x:Name="Empty" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Top"
+                   Visibility="Collapsed" AutomationProperties.AutomationId="icons.empty"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="This folder is empty." />
+    </Grid>
+</UserControl>

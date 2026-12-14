@@ -29,6 +29,9 @@ public sealed record PaneOverrideContribution(
 /// <summary>A bar across the window, under the menu bar (navigation and the address bar).</summary>
 public sealed record TopBarContribution(string Id, int Order, Func<WindowContext, FrameworkElement> Create) : IContribution;
 
+/// <summary>A control at the right end of the toolbar (the view switch).</summary>
+public sealed record ToolbarItemContribution(string Id, int Order, Func<WindowContext, FrameworkElement> Create) : IContribution;
+
 public enum StatusRegion { Left, Right }
 
 public sealed record StatusItemContribution(

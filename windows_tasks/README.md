@@ -33,7 +33,7 @@ Status line when a task is finished.
 | Task | What the user gets | Size | Mac story | Done |
 |---|---|---|---|---|
 | [w_07](w_07_tabs-windows-session.md) | Tabs in the title bar, and windows that come back | M | N2, TB1 | ☐ |
-| [w_08](w_08_icon-view.md) | Icon view with real thumbnails | M | V1 | ☐ |
+| [w_08](w_08_icon-view.md) | Icon view with real thumbnails | M | V1 | ☑ |
 | [w_09](w_09_file-operations.md) | Copy, cut, paste, duplicate, rename, new folder, Recycle Bin | L | F1 | ☐ |
 | [w_10](w_10_transfers.md) | A big copy shows its progress and can be cancelled | M | TR1 | ☐ |
 | [w_11](w_11_context-menu.md) | The right-click menu, Open with and Properties | L | C1, I1 | ☐ |
