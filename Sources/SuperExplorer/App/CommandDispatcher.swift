@@ -9,7 +9,9 @@ final class CommandDispatcher: NSObject, NSMenuItemValidation {
 
     /// The context of the window menus and shortcuts mean (the key window, else the last focused).
     func currentContext() -> CommandContext? {
-        AppServices.shared.windows.focused?.context.commandContext()
+        // a window that is not a browser window (the picture viewer, X17) is key: the menus mean IT, never the browser behind it
+        if KeyWindowCommands.current != nil { return nil }
+        return AppServices.shared.windows.focused?.context.commandContext()
     }
 
     func isEnabled(_ command: Command, in context: CommandContext?) -> Bool {
@@ -27,6 +29,11 @@ final class CommandDispatcher: NSObject, NSMenuItemValidation {
     @discardableResult
     func run(commandID: String, in context: CommandContext? = nil) -> Bool {
         guard let command = AppRegistry.shared.command(commandID) else { return false }
+        if context == nil, let window = KeyWindowCommands.current, window.answers(commandID) {
+            guard window.isEnabled(commandID) else { return false }
+            window.run(commandID)
+            return true
+        }
         guard let ctx = context ?? currentContext() else {
             // no window open: only a command that says it can run without one
             guard let runWithoutWindow = command.runWithoutWindow else { return false }
@@ -55,6 +62,11 @@ final class CommandDispatcher: NSObject, NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let id = item.representedObject as? String, let command = AppRegistry.shared.command(id) else { return true }
+        if let window = KeyWindowCommands.current, window.answers(id) {
+            if let title = window.menuTitle(for: id) { item.title = title }
+            if let checked = window.isChecked(id) { item.state = checked ? .on : .off }
+            return window.isEnabled(id)
+        }
         let ctx = currentContext()
         if let ctx, let checked = command.checked { item.state = checked(ctx) ? .on : .off }
         if let menuTitle = command.menuTitle { item.title = ctx.map(menuTitle) ?? command.title }

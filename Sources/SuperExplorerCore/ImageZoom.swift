@@ -68,11 +68,15 @@ public enum ImageDecodePlan {
 
     /// The long sides to decode at, in order. Empty = Quick Look draws it. A picture that is not at least twice the quick pass
     /// (a screenshot, an icon) is decoded once, as it is; so is one whose size the header does not say.
-    public static func sides(width: Int, height: Int) -> [Int] {
+    public static func sides(width: Int, height: Int, quickSide: Int = quickSide) -> [Int] {
         guard width > 0, height > 0 else { return [fullSide] }
         if width * height > quickLookPixels { return [] }
         let long = max(width, height)
         if long < quickSide * 2 { return [long] }
         return [quickSide, min(long, fullSide)]
     }
+
+    /// The first pass of the picture viewer (X17): the window is as big as the screen allows, so the quick pass is bigger than the
+    /// preview pane's — a picture under 4,096 pixels is decoded once, at its own size.
+    public static let viewerQuickSide = 2048
 }

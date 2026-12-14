@@ -299,7 +299,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). P1 added `preview.toggle` ⇧⌘P (View ▸ Show / Hide Preview, titled with `menuTitle`), `preview.zoom-in` ⌘+, `preview.zoom-out` ⌘−, `preview.zoom-fit` ⌘9 and `preview.zoom-actual` ⌘0 (they act on the preview pane's image). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy). P2 added `preview.text.toggle-markdown` (View ▸ Show Markdown Source / Show Rendered Markdown) and `preview.text.find` (find in the previewed text; no menu line and no key). I2 added `file.share` (File ▸ Share…) and `file.compress` (File ▸ Compress “name” / Compress 3 Items).
+(File ▸ Eject). P1 added `preview.toggle` ⇧⌘P (View ▸ Show / Hide Preview, titled with `menuTitle`), `preview.zoom-in` ⌘+, `preview.zoom-out` ⌘−, `preview.zoom-fit` ⌘9 and `preview.zoom-actual` ⌘0 (they act on the preview pane's image; while the X17 viewer is key they act on the viewer). X17 added `imageviewer.previous` / `next` / `first` / `last` (Go ▸ Previous / Next / First / Last Picture, viewer only) and `imageviewer.filmstrip` (View ▸ Show / Hide Filmstrip, viewer only). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy). P2 added `preview.text.toggle-markdown` (View ▸ Show Markdown Source / Show Rendered Markdown) and `preview.text.find` (find in the previewed text; no menu line and no key). I2 added `file.share` (File ▸ Share…) and `file.compress` (File ▸ Compress “name” / Compress 3 Items).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -608,7 +608,8 @@ Finder's menu, built natively (`NSMenu`) from `contextMenuItems`. Files: `App/Co
 ### Quick Look (Q1)
 
 Space, ⌘Y or File ▸ Quick Look “name” opens **the system's `QLPreviewPanel`** (the one Finder uses: zoom out of the item's icon, full screen,
-share, "Open with …", the ‹ › buttons and the grid when several items are selected) — there is no viewer of our own. Lane `Features/QuickLook`.
+share, "Open with …", the ‹ › buttons and the grid when several items are selected) — **Space is never a viewer of our own**. Since X17 a *double-click* on a
+picture does open one (the viewer window, see "The picture viewer (X17)" below); Quick Look stays the system's. Lane `Features/QuickLook`.
 
 - **Commands.** `quicklook.toggle` (⌘Y, File ▸ Quick Look “a.txt” / Quick Look 3 Items / **Close** Quick Look “a.txt” while it is open) opens the
   panel for the active pane's selection or closes it — *this is what the preview pane's "Open Full Size" button runs*. **Nothing selected = the
@@ -2917,6 +2918,68 @@ mark, so macOS still checks the app on first launch. A lone `.pkg` goes to Insta
 plain files, **a licence agreement or a password** (never accepted or typed for the user) — opens as before; Open With ▸
 DiskImageMounter still opens any image the old way. The Finder takeover (X8) leaves the window of an installer disk
 image to Finder (`TakeoverLeave.installerDisk`): that window is the one with the arrow to Applications.
+
+### The picture and video viewer (X17: `Features/ImageViewer`, Core `ImageViewer.swift`)
+
+Double-click (⌘O, ⌘↓, Open) on a picture **or a video** opens **one reusable viewer window**: a standard titled window with a unified glass toolbar
+(‹ › as a navigational group at the leading side; zoom out / in / fit and a filmstrip toggle at the trailing side — **room is left for
+X18's tools between them**), `window.title` = the file name, `window.subtitle` = "3 of 12". ← → step, Home / End jump, no wrap; ‹ › glass
+buttons appear over the picture's edges on hover (`NSGlassEffectView`); a filmstrip (bottom accessory, `GalleryTileView` tiles and the
+thumbnail cache the gallery fills) keeps the picture on show in the middle; Esc leaves full screen, else closes; ⌘W closes. Full screen is
+black with the bars and the filmstrip hidden. The viewer is **not a browser window**: no tabs (`tabbingMode = .disallowed`), not in
+the session, its own remembered frame. Q1's "no viewer of our own" is about Space / Quick Look, which stays the system panel.
+
+- **Which items** (`ViewerKinds` + `ImageSequence`, Core, pure): a **picture** is `PreviewKinds.isImage` (anything conforming to public.image: every
+  camera RAW, HEIC, AVIF, WebP, JPEG XL, SVG, PSD, EXR …), a **video** is `PreviewMediaKinds.kind(…) == .video` (`.ts` stays text, a small `.mts` is
+  not a video, audio and `.m3u` are neither); they are interleaved in the pane's order. Rules: *one* picture opened = every picture of the folder in the pane's order (sort, hidden
+  files and filters as the pane shows them — `PaneEntries.display`); *several* selected = exactly those; search or tag results (an
+  overlay / override pane) are fixed sets too. `ViewerKinds.kind(of:)` / `kind(url:size:)` decides (`ImageViewerCoordinator.kind(of:)` adds the size for `.mts`). The coordinator
+  (`ImageViewerCoordinator.take(steps, in:)`, called from `LinkOpening.apply` before the open steps run) takes the picture URLs out of
+  the open and hands them to the viewer; the other files of the same Open go their own way as before.
+- **Follows the folder:** a `DirectoryListing` subscription (a fixed set subscribes to at most 16 parent folders). Added / deleted /
+  renamed pictures join / leave / rename in the sequence (`ImageSequence.apply`); the one on show going away shows the next one;
+  nothing left closes the viewer. App-made renames arrive through `FollowMoves` (id `image-viewer`) so the picture stays on show under
+  its new name. **The pane follows the viewer**: the picture on show is the pane's selection (debounced 120 ms after a step).
+- **Presentations** (`ViewerPresentation`, state `presentation`): `image` (ImageIO, the zoomable canvas), `quicklook` (ImageIO cannot decode it but
+  `QLThumbnailGenerator` makes a real thumbnail → the system's `QLPreviewView`; `QuickLookDrawable`), `video` (`ImageViewerVideoViewController`: `AVPlayerView`,
+  `.floating` controls, Picture in Picture, `allowsVideoFrameAnalysis` = Live Text on a paused frame), `message` (`ViewerUnavailableView`: the file's icon, P6's
+  words for a video macOS cannot play / "This picture can't be shown…", and an **Open With…** pop-up with the right-click menu's list), `empty`. An item
+  that cannot be shown stays in the sequence. HDR: `ImageDecoding.decodeForPreview(hdr: true)` keeps a gain-mapped photo's range and the canvas asks
+  `preferredImageDynamicRange = .high` (hand-check on an HDR display).
+- **Video playback:** a video **starts playing when shown** and stops (item released) when the viewer steps away, closes, the app hides or the displays
+  sleep — the viewer's player is `MediaPlayback.external` (`ExternalMediaPlayer`, an additive protocol in P6's `MediaPlayback.swift`), so "one player
+  sounds at a time" and the window / app events cover it. **Space plays / pauses**; ← → Home End Esc are taken in `ImageViewerWindow.sendEvent`
+  before the player or Quick Look see them (a player would seek). Under e2e it is always muted (`MediaPlayback.silenced`: muted, volume 0). The header
+  is read with P6's `MediaProbe.probe` (refuses network references).
+- **Filmstrip:** a video's tile has a play badge and, once its header is read, its duration (`VideoBadgeView`; state `filmstripBadges` path → text, "" while unread).
+- **Decoding** (`ImageViewerLoader`): the current picture's quick pass (`ImageDecodePlan.viewerQuickSide` = 2048 px) is shown at once,
+  full detail follows 150 ms later; the previous and next pictures are decoded ahead *after* the current one's first pass is on screen
+  (the decoder's gate is newest-first, so prefetch must not starve what is on show). Never on the main thread; `ImageDecoding` is the
+  preview pane's. Zoom is the preview pane's renderer idea (`NSScrollView` magnification + `CenteringClipView`, `ImageZoom` steps, smart
+  zoom, drag to pan, GIFs play); the next picture opens fitted.
+- **Menus and keys while the viewer is key** (`App/CommandHandlingWindow.swift`): `CommandDispatcher.currentContext()` is nil while
+  `KeyWindowCommands.current` is a window that conforms to `CommandHandlingWindow`, so **no browser line, shortcut or palette command
+  acts on the browser window behind the viewer**. The viewer `answers` the shared lines `preview.zoom-in/out/fit/actual` (⌘+ ⌘− ⌘9 ⌘0
+  — same ids and chords as the preview pane), `tab.close` (⌘W) and its own `imageviewer.previous/next/first/last` (Go ▸ Previous /
+  Next / First / Last Picture) and `imageviewer.filmstrip` (View ▸ Show / Hide Filmstrip), which are registered with `when: { _ in false }`
+  so only the viewer can run them. A new auxiliary window that must own the menus does the same by conforming to the protocol. The Dock icon brings a browser window back when no browser window is open, even while the viewer (or Settings, Get Info) is visible (`applicationShouldHandleReopen`).
+- **Settings:** Settings ▸ General ▸ "Open pictures and videos in Super Explorer's viewer" (`settings.image-viewer`, `AppPreferences.opensPicturesInViewer`,
+  default on). Off = a picture opens in its default app as before. Window frame and filmstrip are in the settings namespace `image-viewer`
+  (`ImageViewerMemory`) — not NSWindow autosave, which would write the real defaults under e2e.
+- **Not here (X18):** rotate, trash, inspector, share, Open With, Print, slideshow, Live Text.
+- **Tests**: `state.features.imageviewer` (`kind` `picture` | `video`, `presentation`, `playing`, `message`, `player{phase, playing, muted, volume, seconds, duration, path}`, `filmstripBadges`, `open`, `windowNumber`, `title`, `subtitle`, `path`, `index`, `count`, `items`, `source`
+  `folder` | `fixed`, `folder`, `canStepBack` / `canStepForward`, `filmstrip`, `filmstripPaths` / `filmstripCurrent` / `filmstripVisible`,
+  `fullScreen`, `isChangingFullScreen`, `background` `black` | `default`, `frame` / `rememberedFrame`, `ready` / `running` / `aheadRequests`,
+  `opensInViewer`, `isKeyForCommands`, `requests`, `liveControllers` (viewer controllers alive: 1 while open, 0 a moment after it closed — a leak shows here), `shownCount`, `zoom{state, path, fit, zoomPercent, zoomLabel, natural, shown, …}`,
+  `hover{hovering, previousVisible, nextVisible}`). The viewer is registered as the aux window `imageviewer` (`screenshot {target}`) and is
+  driven through `app.overlay(windowNumber)`: `key("right")`, `click(identifier: "toolbar.imageviewer.next" | "entry:<path>" with role AXCell)`;
+  the hover buttons carry labels "Show Previous / Next Picture" (no identifier reaches the tree). **An e2e app is never active, so no window
+  is key**: driver commands `imageviewer.test.make-key` / `release-key` (the viewer counts as the key window for menus and shortcuts),
+  `hover-on` / `hover-off` (the pointer over the picture), `full-screen`, `resize`. **The first mouse click into a never-key window is
+  spent on making it key** (and a viewer that was clicked IS the key window for ⌘W / Close Tab, as in real use — a test that wants the browser's
+  tab closed with the viewer open must not click into the viewer first) — a test clicks the picture once before clicking a toolbar button (see `X17_ImageViewerTests.open`). Check by hand
+  on an active Mac (the videos' suite is `X17_MediaViewerTests`): sound and the floating controls of a playing video, Picture in Picture, Live Text on a paused frame, an HDR photo on an HDR display, hover arrows under a real pointer, pinch, smart zoom (two-finger double-tap), full screen from the green button, Dock
+  reopen with only the viewer visible.
 
 ## Rules of the road (every feature)
 

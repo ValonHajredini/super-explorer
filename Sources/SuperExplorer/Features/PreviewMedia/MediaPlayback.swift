@@ -23,6 +23,15 @@ final class MediaPreferences {
     }
 }
 
+/// A player that is not the preview pane's (X17's viewer): it takes part in "one player sounds at a time" and ends with the same events
+/// (its window closing, the app hiding, the displays sleeping, Quick Look opening).
+@MainActor
+protocol ExternalMediaPlayer: AnyObject {
+    var isPlaying: Bool { get }
+    var window: NSWindow? { get }
+    func pause()
+}
+
 /// Every media preview that is alive, and the events that must end their playback: a window closing or going away, the app
 /// hiding, the Mac's displays going to sleep, Quick Look opening (it plays the same file with its own sound). The selection
 /// changing, the pane being put away, another tab being chosen and the view leaving its window are told by the player's own view
@@ -37,6 +46,12 @@ enum MediaPlayback {
     /// developer's Mac, and `muted` / `volume` stay what they are so the state still says what a user would hear.
     static var silenced: Bool { AppServices.shared.environment.isE2E }
 
+    /// The viewer's player (at most one: the viewer is one window).
+    static weak var external: (any ExternalMediaPlayer)?
+
+    /// The viewer's player started: no preview pane sounds with it.
+    static func pausePreviews() { for controller in live { controller.pause() } }
+
     static func register(_ controller: MediaPreviewViewController) {
         controllers.removeAll { $0.controller == nil || $0.controller === controller }
         controllers.append(Weak(controller: controller))
@@ -49,11 +64,13 @@ enum MediaPlayback {
     /// Pause every player (`window` nil) or those shown in `window`.
     static func pause(in window: NSWindow? = nil) {
         for controller in live where window == nil || controller.view.window === window { controller.pause() }
+        if let external, window == nil || external.window === window { external.pause() }
     }
 
     /// One player sounds at a time (Hap's rule): the one that starts pauses every other window's.
     static func pauseAll(but current: MediaPreviewViewController) {
         for controller in live where controller !== current { controller.pause() }
+        external?.pause()
     }
 
     private static let listener = Listener()
