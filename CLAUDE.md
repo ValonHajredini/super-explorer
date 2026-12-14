@@ -1002,7 +1002,7 @@ tile.image = t?.image ?? icon                                                  /
   puts many file icons on screen should use it (or its idea) rather than `IconProvider.icon` directly. **A folder's or package's own
   icon can change** (a custom icon pasted in Get Info is an `Icon\r` file inside it; an app is updated): the baked icon's key carries the
   item's modification time, and the icon view's `ChildFolderWatcher` calls `BakedIcons.shared.invalidate(path:)` for a child folder
-  something happened in, then redraws that tile — so the new icon shows without a relaunch (`iconBakes` in the icon view's test state).
+  something happened in, then redraws that tile — so the new icon shows without a relaunch (`iconBakes` in the icon view's test state; X16 adds Quick Look's folder-icon arrivals to it, because a real folder's tile is read by Quick Look now).
 
 ### Folder icons and colours (X16: `Features/FolderIcons`, Core `FolderColor.swift`)
 
@@ -1019,21 +1019,25 @@ redraws it into the size asked (a 32 px row would otherwise hold 256 KB).
   `BakedIcons.icon(for:points:scale:)` ask it first and fall back to `NSWorkspace`'s icon, so nothing ever waits and the first paint is today's icon. When an answer lands
   `FolderIcons.didChange` (`paths`) is posted and every `FolderIconSurface` redraws those rows / tiles **in place**; a stale icon keeps showing until its replacement comes.
 - **`FolderIconSurface`** (`FolderIconSurfaces.swift`): a view that shows folder icons registers itself (weakly): list (`ListViewController`, `refreshIcons`), icon grid,
-  columns (`columnTable(_:).reloadData(forRowIndexes:)` — a column is a cell-based table), gallery strip + big icon, search results, and the preview card
-  (`PreviewArtwork.icon` reads `FolderIconsGeneration`, an `@Observable`, inside the SwiftUI body). A new view that draws folder icons implements the protocol
+  columns (`columnTable(_:).reloadData(forRowIndexes:)` — a column is a cell-based table), gallery strip + big icon, search results, and the tab strip
+  (`TabItemView.refreshIcon`, its own observer). SwiftUI bodies (preview card, status crumbs, Drop Stack, folder size, groups) draw through `IconProvider.pathIcon`
+  / `BakedIcons`, which `touch` `FolderIconsGeneration` (an `@Observable`): only an arrival for a path some body drew bumps it, so a scroll through a big folder
+  does not redraw them every 30 ms. A new view that draws folder icons implements the protocol
   (parents to watch, `folderIconsChanged`, `shownFolderIcons` for the test) — no other code.
 - **Staying right.** (1) `TagStore.didChange` → `FolderIcons.tagsChanged`: only a folder whose COLOUR differs from the one its icon was asked for is asked again (a tag
   "Work" added costs nothing). (2) **Contents**: a folder's FSEvents stream does not report a change INSIDE a child folder, so `FolderIconSurfaces` runs ONE
   `ChildFolderWatcher` (V1's stream) per folder some surface lists (`folderIconParents`), shared and stopped when no surface lists it — never one per child; the icon
   grid keeps its own watcher and reports what it hears (`childrenChanged`). A stream is blind until live: 0.6 s after one starts, `verifyChildren` compares the cached
   folders' mtimes. (3) the entry's `modified` changing marks its icon stale (safety net). Quick Look needs the screen scale: the caller's, else the main screen's.
+  (4) A bare-path lookup (tabs, crumbs: no `modified` to compare) trusts its picture for 15 s, then asks again (the old one keeps showing). A folder Quick Look
+  could not draw is left alone for 30 s (`failedAt`: no retry on every paint); Quick Look in practice answers an icon even for a missing or locked folder.
 - **Folder Color ▸** (`FolderColorMenu`): right-click ▸ Folder Color ▸ (No Color, divider, Red … Gray with `TagImages.chip`; `.on` / `.mixed` per colour; only when
   every selected item is a real folder; group `tags`, order 0 = just before Tags ▸), File ▸ Folder Color ▸ (a `MenuPlacement` with `submenu:`), commands
   `folder-color.none|red|orange|yellow|green|blue|purple|gray` (palette + test handle; `when` = all real folders). It goes through T1: `TagStore.apply(.folderColor(c))`
   → `FolderColor.setting` inside the writer (standard colour tags off, the chosen one LAST, every other tag kept), `TagUndo` ("Undo Folder Color"), `TagAlerts`.
   Core `FolderColor` (`color(ofRaws:)`, `setting`, `coverage`) is unit-tested (`FolderColorTests`). "No Color" takes only the STANDARD colour tags off: a folder that also
   wears a coloured tag with a name of its own (`Urgent\n6`) stays that colour, as in Finder.
-- **Test state** `features.folderIcons`: `icons` (every folder icon a view shows: `path`, `points`, `source` = `quicklook` when the view holds the very image the service
+- **Test state** `features.folderIcons`: `icons` (every folder icon a view shows [plus `tabIcons`: the key window's tab strip]: `path`, `points`, `source` = `quicklook` when the view holds the very image the service
   handed out else `fallback`, `sheet`, `sheetScore`, `tint` [r,g,b] of the front flap, read off the pixels the VIEW holds), `requests`, `cacheHits`, `invalidations`,
   `arrivals`, `failures`, `watchers` (folders with a stream), `repaints`, `menu` (the last right-click's Folder Color ▸ lines). A sheet shows as white (255) at
   the paper row at every size (16 / 64 px); an empty folder scores ≤ 145 there (`FolderIconSample.sheetThreshold` 200). The column view's state asks its table for the
