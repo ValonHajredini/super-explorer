@@ -1,59 +1,255 @@
+using System.Runtime.CompilerServices;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using SuperExplorer.App.Extensibility;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace SuperExplorer.App.Chrome;
 
-/// <summary>The sidebar: the registered sections as a stock NavigationView's items; the folder the active pane is in is highlighted.</summary>
-public static class SidebarBuilder
+/// <summary>
+/// The sidebar: each registered section is a collapsible item of a stock NavigationView with its rows under it; the row of the
+/// folder the active pane is in is highlighted. What is collapsed is remembered.
+/// </summary>
+public sealed class SidebarBuilder
 {
-    public static async Task BuildAsync(NavigationView sidebar, WindowContext window)
+    private static readonly ConditionalWeakTable<WindowContext, SidebarBuilder> Built = [];
+
+    private readonly NavigationView sidebar;
+    private readonly WindowContext window;
+    private readonly List<Section> sections;
+    private readonly string settingsPath;
+    private readonly SidebarSettings settings;
+
+    private sealed class Section(SidebarSectionContribution contribution, NavigationViewItem header)
     {
-        // a list per section keeps their order although each answers in its own time
-        var sections = window.Registry.SidebarSections.Items;
-        var rows = sections.Select(_ => new List<NavigationViewItemBase>()).ToList();
+        public readonly SidebarSectionContribution Contribution = contribution;
+        public readonly NavigationViewItem Header = header;
+        public IReadOnlyList<SidebarItem> Items = [];
+        public string? Signature;
+        public int Ticket;
+    }
 
-        void Highlight()
+    private SidebarBuilder(NavigationView sidebar, WindowContext window)
+    {
+        this.sidebar = sidebar;
+        this.window = window;
+        settingsPath = SettingsText.PathFor(window.Services.Environment.UserData, "sidebar");
+        settings = SidebarSettings.FromJson(SettingsText.Read(settingsPath));
+        sections = window.Registry.SidebarSections.Items.Select(MakeSection).ToList();
+    }
+
+    public static Task BuildAsync(NavigationView sidebar, WindowContext window)
+    {
+        var builder = new SidebarBuilder(sidebar, window);
+        Built.AddOrUpdate(window, builder);
+        return builder.StartAsync();
+    }
+
+    /// <summary>What the sidebar of this window shows, for the test driver.</summary>
+    public static object? Describe(WindowContext window) => !Built.TryGetValue(window, out var builder) ? null : new
+    {
+        selected = (builder.sidebar.SelectedItem as NavigationViewItem)?.Tag is SidebarItem current ? current.Path : null,
+        sections = builder.sections.Where(s => builder.sidebar.MenuItems.Contains(s.Header)).Select(s => new
         {
-            var path = window.Model.ActivePane.Path;
-            sidebar.SelectedItem = sidebar.MenuItems.OfType<NavigationViewItem>()
-                .FirstOrDefault(item => item.Tag is string folder && PathUtil.Same(folder, path));
-        }
+            id = s.Contribution.Id,
+            title = s.Contribution.Title,
+            expanded = s.Header.IsExpanded,
+            rows = s.Items.Select(i => new { path = i.Path, title = i.Title, dimmed = i.IsDimmed, button = i.Button?.Id }).ToList(),
+        }).ToList(),
+    };
 
+    private Section MakeSection(SidebarSectionContribution contribution)
+    {
+        var header = new NavigationViewItem
+        {
+            Content = contribution.Title ?? "", SelectsOnInvoked = false, IsExpanded = !settings.IsCollapsed(contribution.Id),
+        };
+        AutomationProperties.SetAutomationId(header, "sidebar.section:" + contribution.Id);
+        var section = new Section(contribution, header);
+        header.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, (_, _) =>
+        {
+            if (settings.Set(contribution.Id, !header.IsExpanded)) SettingsText.Write(settingsPath, settings.ToJson());
+            Highlight();
+        });
+        TakeDrops(header, section, () => 0);
+        return section;
+    }
+
+    private async Task StartAsync()
+    {
         window.Model.PaneChanged += _ => Highlight();
         // Both events, because neither covers everything: NavigationView raises no SelectionChanged for a click on a row that was
         // highlighted before and then cleared, and assistive technology's Select raises no ItemInvoked. The folder the pane is already
         // in is not a navigation (it would drop the pane's selection), so the second of the two does nothing.
-        void Go(object? item)
+        sidebar.ItemInvoked += (_, args) => Go(args.InvokedItemContainer);
+        sidebar.SelectionChanged += (_, args) => Go(args.SelectedItem);
+        if (window.Registry.SidebarFooters.Items.Count > 0)
         {
-            if (item is NavigationViewItem { Tag: string folder } && !PathUtil.Same(folder, window.Model.ActivePane.Path))
-                _ = window.Model.NavigateAsync(window.Model.ActivePane.Id, folder);
+            var footer = new StackPanel();
+            foreach (var item in window.Registry.SidebarFooters.Items) footer.Children.Add(item.Create(window));
+            sidebar.PaneFooter = footer;
         }
-        sidebar.ItemInvoked += (sender, args) => Go(args.InvokedItemContainer);
-        sidebar.SelectionChanged += (sender, args) => Go(args.SelectedItem);
-
-        await Task.WhenAll(sections.Select(async (section, index) =>
-        {
-            var items = await section.Items(window);
-            if (items.Count == 0) return;
-            if (section.Title != null) rows[index].Add(new NavigationViewItemHeader { Content = section.Title });
-            foreach (var item in items)
-            {
-                var icon = new ImageIcon();
-                var row = new NavigationViewItem { Content = item.Title, Tag = item.Path, Icon = icon };
-                AutomationProperties.SetAutomationId(row, "sidebar:" + item.Path);
-                ToolTipService.SetToolTip(row, item.Path);
-                rows[index].Add(row);
-                _ = LoadIconAsync(window, item.Path, icon);
-            }
-            sidebar.MenuItems.Clear();
-            foreach (var row in rows.SelectMany(r => r)) sidebar.MenuItems.Add(row);
-            Highlight();
-        }));
+        foreach (var section in sections) section.Contribution.Watch?.Invoke(window, () => _ = LoadAsync(section));
+        await Task.WhenAll(sections.Select(LoadAsync));
     }
 
-    private static async Task LoadIconAsync(WindowContext window, string path, ImageIcon icon) =>
-        // a folder that is not there has no icon of its own: the plain folder's then
+    private void Go(object? invoked)
+    {
+        if (invoked is not NavigationViewItem { Tag: SidebarItem item }) return;
+        if (item.Activate is { } activate) _ = activate();
+        else if (!PathUtil.Same(item.Path, window.Model.ActivePane.Path))
+            _ = window.Model.NavigateAsync(window.Model.ActivePane.Id, item.Path);
+    }
+
+    private void Highlight()
+    {
+        var path = window.Model.ActivePane.Path;
+        // never a greyed row (selecting it would run it), never one inside a collapsed section
+        sidebar.SelectedItem = sections.Where(s => s.Header.IsExpanded)
+            .SelectMany(s => s.Header.MenuItems.OfType<NavigationViewItem>())
+            .FirstOrDefault(row => row.Tag is SidebarItem { IsDimmed: false, Activate: null } item && PathUtil.Same(item.Path, path));
+    }
+
+    private async Task LoadAsync(Section section)
+    {
+        var ticket = ++section.Ticket;
+        var items = await section.Contribution.Items(window);
+        if (ticket != section.Ticket) return; // a newer answer is on its way
+        var signature = string.Join('\n', items.Select(i =>
+            $"{i.Path}|{i.Title}|{i.IsDimmed}|{i.Button?.Id}|{string.Join(',', i.Menu.Select(m => m.Id))}"));
+        section.Items = items;
+        if (signature == section.Signature) return;
+        section.Signature = signature;
+        var shown = sidebar.MenuItems.Contains(section.Header);
+        var wanted = items.Count > 0 || section.Contribution.KeepWhenEmpty;
+        section.Header.MenuItems.Clear();
+        for (var i = 0; i < items.Count; i++) section.Header.MenuItems.Add(MakeRow(section, items[i], i));
+        if (!wanted) sidebar.MenuItems.Remove(section.Header);
+        else if (!shown)
+        {
+            var before = sections.TakeWhile(s => s != section).Count(s => sidebar.MenuItems.Contains(s.Header));
+            sidebar.MenuItems.Insert(before, section.Header);
+        }
+        Highlight();
+    }
+
+    private NavigationViewItem MakeRow(Section section, SidebarItem item, int index)
+    {
+        var icon = new ImageIcon();
+        var row = new NavigationViewItem
+        {
+            Content = Content(item), Tag = item, Icon = icon, Opacity = item.IsDimmed ? 0.45 : 1, SelectsOnInvoked = !item.IsDimmed,
+        };
+        AutomationProperties.SetAutomationId(row, "sidebar:" + item.Path);
+        AutomationProperties.SetName(row, item.Title);
+        ToolTipService.SetToolTip(row, item.ToolTip ?? item.Path);
+        if (item.Menu.Count > 0)
+        {
+            var menu = new MenuFlyout();
+            foreach (var action in item.Menu)
+            {
+                var line = new MenuFlyoutItem { Text = action.Title };
+                AutomationProperties.SetAutomationId(line, "sidebar.menu:" + action.Id);
+                line.Click += (_, _) => _ = action.Run();
+                menu.Items.Add(line);
+            }
+            row.ContextFlyout = menu;
+        }
+        if (section.Contribution.DragFormat is { } format) MakeDraggable(row, format, item.Path);
+        TakeDrops(row, section, () => index);
+        _ = LoadIconAsync(item.Path, icon);
+        return row;
+    }
+
+    // CanDrag does nothing on a NavigationViewItem (it captures the pointer), so the drag is started by hand
+    private static void MakeDraggable(NavigationViewItem row, string format, string path)
+    {
+        Windows.Foundation.Point? pressed = null;
+        row.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, args) =>
+        {
+            var point = args.GetCurrentPoint(row);
+            pressed = point.Properties.IsLeftButtonPressed ? point.Position : null;
+        }), handledEventsToo: true);
+        row.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(async (_, args) =>
+        {
+            if (pressed is not { } from) return;
+            var point = args.GetCurrentPoint(row);
+            if (!point.Properties.IsLeftButtonPressed) pressed = null;
+            else if (Math.Abs(point.Position.X - from.X) > 6 || Math.Abs(point.Position.Y - from.Y) > 6)
+            {
+                pressed = null;
+                try { await row.StartDragAsync(point); }
+                catch (System.Runtime.InteropServices.COMException) { } // a drag is already going on
+            }
+        }), handledEventsToo: true);
+        row.DragStarting += (_, args) =>
+        {
+            args.Data.SetData(format, path);
+            args.Data.RequestedOperation = DataPackageOperation.Move;
+        };
+    }
+
+    private static object Content(SidebarItem item)
+    {
+        if (item.Button is not { } action) return item.Title;
+        var panel = new Grid { ColumnSpacing = 4 };
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        panel.Children.Add(new TextBlock
+        {
+            Text = item.Title, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+        });
+        var button = new Button
+        {
+            // drawn in the text's colour, not as a colour emoji
+            Content = new TextBlock { Text = action.Glyph ?? action.Title, IsColorFontEnabled = false }, Padding = new Thickness(6, 0, 6, 2), MinWidth = 0, MinHeight = 0,
+            BorderThickness = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        };
+        AutomationProperties.SetAutomationId(button, $"sidebar.{action.Id}:{item.Path}");
+        AutomationProperties.SetName(button, action.Title);
+        ToolTipService.SetToolTip(button, action.Title);
+        button.Click += (_, _) => _ = action.Run();
+        Grid.SetColumn(button, 1);
+        panel.Children.Add(button);
+        return panel;
+    }
+
+    private void TakeDrops(NavigationViewItem target, Section section, Func<int> index)
+    {
+        if (section.Contribution is not { Drop: { } drop, CanDrop: { } can }) return;
+        target.AllowDrop = true;
+        target.DragOver += (_, args) =>
+        {
+            args.Handled = true;
+            if (!can(args.DataView))
+            {
+                args.AcceptedOperation = DataPackageOperation.None;
+                return;
+            }
+            var own = section.Contribution.DragFormat is { } format && args.DataView.Contains(format);
+            // never "move" for what comes from elsewhere: its source would delete the files
+            args.AcceptedOperation = own ? DataPackageOperation.Move
+                : args.AllowedOperations.HasFlag(DataPackageOperation.Link) ? DataPackageOperation.Link : DataPackageOperation.Copy;
+            args.DragUIOverride.Caption = own ? "Move here" : "Add to Sidebar";
+        };
+        target.Drop += async (_, args) =>
+        {
+            args.Handled = true;
+            if (!can(args.DataView)) return;
+            // below the middle of a row means after it
+            var after = !ReferenceEquals(target, section.Header) && args.GetPosition(target).Y > target.ActualHeight / 2;
+            var deferral = args.GetDeferral();
+            try { await drop(window, args.DataView, index() + (after ? 1 : 0)); }
+            finally { deferral.Complete(); }
+        };
+    }
+
+    // a folder that is not there has no icon of its own: the plain folder's then
+    private async Task LoadIconAsync(string path, ImageIcon icon) =>
         icon.Source = await window.Services.Icons.LoadOwnAsync(path) ?? await window.Services.Icons.LoadAsync(path, isDirectory: true);
 }

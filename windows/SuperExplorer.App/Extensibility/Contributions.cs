@@ -5,11 +5,44 @@ using SuperExplorer.Core;
 namespace SuperExplorer.App.Extensibility;
 
 /// <summary>One row of the sidebar: a folder a click navigates to.</summary>
-public sealed record SidebarItem(string Path, string Title);
+public sealed record SidebarItem(string Path, string Title)
+{
+    /// <summary>Greyed: the folder cannot be reached. Give such a row an <see cref="Activate"/>.</summary>
+    public bool IsDimmed { get; init; }
+    public string? ToolTip { get; init; }
+    /// <summary>Run by a click instead of going to <see cref="Path"/>.</summary>
+    public Func<Task>? Activate { get; init; }
+    /// <summary>The row's right-click menu.</summary>
+    public IReadOnlyList<SidebarAction> Menu { get; init; } = [];
+    /// <summary>A small button at the end of the row (a drive's eject).</summary>
+    public SidebarAction? Button { get; init; }
+}
+
+/// <summary>A line of a row's menu, or its button. <see cref="Id"/> is part of the automation id.</summary>
+public sealed record SidebarAction(string Id, string Title, Func<Task> Run)
+{
+    /// <summary>What a button shows.</summary>
+    public string? Glyph { get; init; }
+}
+
+/// <summary>Something pinned under the sidebar's rows.</summary>
+public sealed record SidebarFooterContribution(string Id, int Order, Func<WindowContext, FrameworkElement> Create) : IContribution;
 
 /// <summary>A block of the sidebar. <see cref="Items"/> may ask the system (off the UI thread); the rows appear when it answers.</summary>
 public sealed record SidebarSectionContribution(
-    string Id, int Order, string? Title, Func<WindowContext, Task<IReadOnlyList<SidebarItem>>> Items) : IContribution;
+    string Id, int Order, string? Title, Func<WindowContext, Task<IReadOnlyList<SidebarItem>>> Items) : IContribution
+{
+    /// <summary>Hands the section what to call when its rows changed; called once per window.</summary>
+    public Action<WindowContext, Action>? Watch { get; init; }
+    /// <summary>The header stays when there are no rows (something can be dropped on it).</summary>
+    public bool KeepWhenEmpty { get; init; }
+    /// <summary>The rows can be dragged; the data carries the row's path under this format.</summary>
+    public string? DragFormat { get; init; }
+    /// <summary>What a drop on the section does: the data and the row it goes before (0 = the first).</summary>
+    public Func<WindowContext, Windows.ApplicationModel.DataTransfer.DataPackageView, int, Task>? Drop { get; init; }
+    /// <summary>Null = no drop is taken.</summary>
+    public Func<Windows.ApplicationModel.DataTransfer.DataPackageView, bool>? CanDrop { get; init; }
+}
 
 /// <summary>What a pane shows: a XAML element that follows the model by itself.</summary>
 public interface IPaneView

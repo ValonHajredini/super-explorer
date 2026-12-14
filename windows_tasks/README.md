@@ -38,7 +38,7 @@ Status line when a task is finished.
 | [w_10](w_10_transfers.md) | A big copy shows its progress and can be cancelled | M | TR1 | ☐ |
 | [w_11](w_11_context-menu.md) | The right-click menu, Open with and Properties | L | C1, I1 | ☐ |
 | [w_12](w_12_drag-and-drop.md) | Drag and drop like Explorer | M | D1 | ☐ |
-| [w_13](w_13_sidebar.md) | Sidebar: Quick access, drives, eject and disk space | M | SB1 | ☐ |
+| [w_13](w_13_sidebar.md) | Sidebar: Quick access, drives, eject and disk space | M | SB1 | ☑ |
 | [w_14](w_14_status-bar.md) | A status bar that tells you everything | S | ST1 | ☐ |
 
 ## Phase 3 · Default and daily use

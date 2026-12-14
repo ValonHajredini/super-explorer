@@ -27,6 +27,13 @@ public sealed class DirectoryStore(IDirectoryLister lister, IFolderWatcher? watc
     private readonly object gate = new();
     private readonly Dictionary<string, Folder> folders = new(PathUtil.Comparer);
     private long clock;
+    private Task closing = Task.CompletedTask;
+
+    /// <summary>Done when the watches that have been let go are closed (before a drive is ejected).</summary>
+    public Task WhenClosedAsync()
+    {
+        lock (gate) return closing;
+    }
 
     private sealed class Folder(string path)
     {
@@ -251,6 +258,10 @@ public sealed class DirectoryStore(IDirectoryLister lister, IFolderWatcher? watc
         }
         waiters?.TrySetResult();
         // closing a handle on a share that went away can block
-        if (watch != null) _ = Task.Run(watch.Dispose);
+        if (watch != null)
+        {
+            var closed = Task.Run(watch.Dispose);
+            lock (gate) closing = Task.WhenAll(closing, closed);
+        }
     }
 }

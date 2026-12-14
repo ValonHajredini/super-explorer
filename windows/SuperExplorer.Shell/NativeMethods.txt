@@ -44,3 +44,13 @@ SEE_MASK_NOCLOSEPROCESS
 IShellFolder
 SHBindToObject
 ILCombine
+SetWindowSubclass
+RemoveWindowSubclass
+DefSubclassProc
+GetFileInformationByHandleEx
+FILE_ID_INFO
+OpenFileById
+FILE_ID_DESCRIPTOR
+GetVolumeInformationByHandle
+GetDiskFreeSpaceEx
+SendMessage
