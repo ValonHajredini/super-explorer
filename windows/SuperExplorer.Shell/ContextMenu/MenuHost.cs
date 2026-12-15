@@ -427,7 +427,7 @@ public static class MenuHost
         private void Track(Built menu, MenuRequest request)
         {
             Theme(request.Dark);
-            SetForegroundWindow(window);
+            var attachedTo = TakeForeground(request);
             tracking = true;
             var shift = false;
             int chosen;
@@ -436,10 +436,36 @@ public static class MenuHost
                 chosen = TrackPopupMenuEx(menu.Menu, TpmRightButton | TpmReturnCmd, request.X, request.Y, window, 0);
                 shift = GetKeyState(0x10 /* VK_SHIFT */) < 0;
             }
-            finally { tracking = false; }
+            finally
+            {
+                tracking = false;
+                if (attachedTo != 0) AttachThreadInput(GetCurrentThreadId(), attachedTo, false);
+                ShowWindow(window, 0 /* SW_HIDE */);
+            }
             PostMessageW(window, 0, 0, 0);
             if (built == menu) Choose(menu, menu.Request.Seq, (uint)chosen, run: true, shift);
             PostMessageW(window, WmApp, 0, 0);
+        }
+
+        /// <summary>
+        /// The menu only sees a click outside it, Esc and a change of window while its owner is the foreground window. A hidden window
+        /// of a helper cannot be brought forward on a promise alone, so it is shown (1 pixel, no taskbar button, no picture) at the
+        /// pointer and the helper shares the input of the thread that has the keyboard now. Returns that thread, to let go of.
+        /// </summary>
+        private uint TakeForeground(MenuRequest request)
+        {
+            uint attachedTo = 0;
+            var front = GetForegroundWindow();
+            if (front != 0)
+            {
+                var thread = GetWindowThreadProcessId(front, out _);
+                if (thread != 0 && thread != GetCurrentThreadId() && AttachThreadInput(GetCurrentThreadId(), thread, true)) attachedTo = thread;
+            }
+            // topmost, no activation yet: SWP_NOSIZE would keep 0 x 0, so it gets its pixel
+            SetWindowPos(window, -1 /* HWND_TOPMOST */, request.X, request.Y, 1, 1, 0x0040 /* SWP_SHOWWINDOW */);
+            SetForegroundWindow(window);
+            SetActiveWindow(window);
+            return attachedTo;
         }
 
         private void Choose(Built menu, int seq, uint id, bool run, bool shift)
