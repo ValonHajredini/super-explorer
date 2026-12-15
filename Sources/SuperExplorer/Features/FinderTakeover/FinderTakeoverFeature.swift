@@ -11,7 +11,8 @@ import SuperExplorerCore
 /// `{"op":"access","value":"allowed|denied|undetermined|notRunning"}`, `{"op":"existing","id":7,"path":"/folder"}` (a window that is
 /// already there), `{"op":"hidden","id":900,"path":"/folder"}` (Finder lists it, the window server does not: minimised — `show` brings it into
 /// view), `{"op":"window-server","value":"fails"}` / `{"op":"list","value":"fails"}` (the window server's list / Finder's list fails; anything else = works), `{"op":"relaunch","ago":0}` (Finder was launched this many seconds ago), `{"op":"launch-date","value":"unknown"}` / `{"op":"process-start","ago":3600}` (what `NSRunningApplication.launchDate` and the kernel say of Finder's start), `{"op":"clear"}`, `{"op":"delay","ms":300}` (Finder's speed), `{"op":"login","value":"on|off|needsApproval|unavailable"}`
-/// (what the system says the login item is — changed in System Settings), `{"op":"login-fails"}`.
+/// (what the system says the login item is — changed in System Settings), `{"op":"login-fails"}`, X20: `{"op":"accessibility","value":"allowed|denied"}`,
+/// `{"op":"desktop-click","path":"/folder","option":false}` (a double-click on an item of the Desktop).
 final class FinderTakeoverFeature: Feature {
     static let openAutomationSettings = "finder-takeover.open-automation-settings"
     /// Fixed: never built from anything the user or a file says.
@@ -25,6 +26,7 @@ final class FinderTakeoverFeature: Feature {
         let isE2E = AppServices.shared.environment.isE2E
         if isE2E {
             FinderTakeover.shared.bridge = FakeFinderBridge()
+            FinderTakeover.shared.desktopClicks = FakeDesktopClicks()
             LoginItems.shared.use(FakeLoginItem())
         }
 
@@ -35,7 +37,24 @@ final class FinderTakeoverFeature: Feature {
 
         // back from System Settings with the switch turned on: look again (never asks)
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { if FinderTakeover.shared.isEnabled { FinderTakeover.shared.recheckAccess() } }
+            MainActor.assumeIsolated {
+                if FinderTakeover.shared.isEnabled { FinderTakeover.shared.recheckAccess() }
+                FinderTakeover.shared.syncDesktopClicks()
+            }
+        }
+        // the Accessibility list changed (X20): posted a moment before the new answer can be read. Switched off = the tap goes at once
+        if !isE2E {
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    FinderTakeover.shared.syncDesktopClicks()
+                    _ = Task {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        FinderTakeover.shared.syncDesktopClicks()
+                    }
+                }
+            }
         }
 
         app.commands.add(
@@ -64,6 +83,7 @@ final class FinderTakeoverFeature: Feature {
             "left": takeover.left.map { ["id": $0.id, "reason": $0.reason] as [String: Any] },
             "ticks": takeover.ticks, "floor": takeover.planner.floor, "watermark": takeover.planner.watermark ?? NSNull(), "watches": takeover.watches, "activations": takeover.activations, "leftInFinder": takeover.leftInFinder,
             "expected": takeover.planner.expected.paths, "automationOpened": automationOpened,
+            "seesDesktopClicks": takeover.seesDesktopClicks, "catchesDesktopClicks": takeover.catchesDesktopClicks, "desktopOpened": takeover.desktopOpened,
             "loginItem": login.status.rawValue, "loginFailure": login.failure ?? "",
         ]
         if let fake = takeover.bridge as? FakeFinderBridge {
@@ -72,6 +92,9 @@ final class FinderTakeoverFeature: Feature {
                 "hidden": fake.hidden.sorted(),
                 "listCalls": fake.listCalls, "targetCalls": fake.targetCalls, "accessAsks": fake.accessAsks,
             ] as [String: Any]
+        }
+        if let fake = takeover.desktopClicks as? FakeDesktopClicks {
+            state["desktopClicks"] = ["asks": fake.asks, "running": fake.isRunning, "passed": fake.passed] as [String: Any]
         }
         if let fake = login.service as? FakeLoginItem { state["loginSettingsOpened"] = fake.settingsOpened }
         return state
@@ -113,6 +136,12 @@ final class FinderTakeoverFeature: Feature {
                 case "login": login?.changeBehindOurBack(LoginItemStatus(rawValue: step["value"] as? String ?? "") ?? .off)
                 case "login-next": login?.nextOnResult = LoginItemStatus(rawValue: step["value"] as? String ?? "") ?? .on
                 case "login-fails": login?.failNext = true
+                case "accessibility":   // X20: allowed / not allowed in System Settings, and the app hears of it
+                    (FinderTakeover.shared.desktopClicks as? FakeDesktopClicks)?.isAllowed = step["value"] as? String == "allowed"
+                    FinderTakeover.shared.syncDesktopClicks()
+                case "desktop-click":   // X20: a double-click on a Desktop item; "option": true = with ⌥ held
+                    (FinderTakeover.shared.desktopClicks as? FakeDesktopClicks)?
+                        .doubleClick(step["path"] as? String ?? "", plain: step["option"] as? Bool != true)
                 case "recheck": FinderTakeover.shared.recheckAccess()
                 default: break
                 }

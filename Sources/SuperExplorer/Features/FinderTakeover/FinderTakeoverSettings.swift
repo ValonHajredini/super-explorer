@@ -16,9 +16,22 @@ struct FinderTakeoverSettings: View {
             .padding(.top, 12)
             .accessibilityIdentifier("settings.finder-takeover")
         note(
-            Text("Works while Super Explorer is open. Finder’s window shows for a moment, then the folder opens here. Hold ⌥ to keep a folder in Finder.")
+            Text(takeover.seesDesktopClicks
+                ? "Works while Super Explorer is open. Folders on the Desktop open here directly; for others Finder’s window shows for a moment first. Hold ⌥ to keep a folder in Finder."
+                : "Works while Super Explorer is open. Finder’s window shows for a moment, then the folder opens here. Hold ⌥ to keep a folder in Finder.")
         )
         .accessibilityIdentifier("settings.finder-takeover.note")
+
+        if enabled && !takeover.seesDesktopClicks {
+            note(Text("Super Explorer can open Desktop folders without Finder’s window. macOS asks you to allow that once, in Privacy & Security."))
+                .accessibilityIdentifier("settings.finder-takeover.direct-note")
+            LabeledContent {
+                Button("Open Desktop Folders Directly…") { takeover.askForDesktopClicks() }
+                    .accessibilityIdentifier("settings.finder-takeover.direct")
+            } label: {
+                EmptyView()
+            }
+        }
 
         if enabled && takeover.access == .denied {
             note(Text("Super Explorer may not control Finder, so it can’t take folders over. Allow it in System Settings ▸ Privacy & Security ▸ Automation."))

@@ -157,3 +157,5 @@ Open:
 - [x] H3 — same-name replacement compares bundle identifier and developer
 - [x] H4 — non-distribution builds cannot be packaged
 - [x] H5 — owner-only settings files; hostile-file pass over the parsers
+- [x] X20 — a folder double-clicked on the Desktop opens here with no Finder window at all (Accessibility permission; the click is
+  caught before Finder). Branch `slice/X20-desktop-double-click`: not reviewed, not merged; installed on the owner's Mac from the branch.

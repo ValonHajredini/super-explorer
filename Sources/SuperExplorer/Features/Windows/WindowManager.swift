@@ -87,7 +87,10 @@ enum WindowManager {
     /// numbers are a fake Finder's, not windows. The window gets its open animation back once it is on screen.
     private static func takePlace(of replaced: ReplacedWindow, with controller: BrowserWindowController) {
         guard let window = controller.window else { return }
-        if !NSApp.isActive, !AppServices.shared.environment.isE2E { window.order(.above, relativeTo: replaced.number) }
+        if !NSApp.isActive, !AppServices.shared.environment.isE2E {
+            // 0 = no window was there (X20, a Desktop folder opened before Finder could): above everything, not behind the front app
+            if replaced.number > 0 { window.order(.above, relativeTo: replaced.number) } else { window.orderFrontRegardless() }
+        }
         TakeoverFocus.keep(window)   // X10b: the activation must not hand the focus back to an older window of ours
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak window] in window?.animationBehavior = .default }
     }
