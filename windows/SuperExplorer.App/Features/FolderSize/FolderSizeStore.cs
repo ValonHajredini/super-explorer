@@ -26,6 +26,7 @@ internal sealed class FolderSizeStore
     private readonly ConcurrentDictionary<string, long> published = new(PathUtil.Comparer);
     private readonly ConcurrentDictionary<string, long> soFar = new(PathUtil.Comparer);
     private readonly Dictionary<string, CancellationTokenSource> walks = new(PathUtil.Comparer);
+    private readonly Dictionary<string, Task> walkTasks = new(PathUtil.Comparer);
     private readonly HashSet<string> requested = new(PathUtil.Comparer);
     private readonly Dictionary<string, List<string>> watchedBy = [];
     private readonly Dictionary<string, (int Refs, IDisposable? Watch)> roots = new(PathUtil.Comparer);
@@ -111,7 +112,7 @@ internal sealed class FolderSizeStore
     public void SetWatched(string owner, IReadOnlyList<string> folders)
     {
         var mounts = Mounts();
-        var next = folders.Where(f => !FolderSizePolicy.IsManualOnly(f, mounts)).Distinct(PathUtil.Comparer).ToList();
+        var next = folders.Where(f => !FolderSizePolicy.IsManualOnly(f, mounts) && !VolumesStore.IsEjecting(f)).Distinct(PathUtil.Comparer).ToList();
         var old = watchedBy.GetValueOrDefault(owner) ?? [];
         if (old.SequenceEqual(next, PathUtil.Comparer)) return;
         if (next.Count == 0) watchedBy.Remove(owner);
@@ -233,7 +234,7 @@ internal sealed class FolderSizeStore
         var token = cts.Token;
         var held = gate;
         var holdIt = holding;
-        _ = Task.Run(async () =>
+        walkTasks[folder] = Task.Run(async () =>
         {
             var now = Interlocked.Increment(ref inFlight);
             InterlockedMax(ref peakInFlight, now);
@@ -246,7 +247,9 @@ internal sealed class FolderSizeStore
                     try { await held.Task.WaitAsync(token); }
                     finally { Interlocked.Decrement(ref waitingAtGate); }
                 }
-                totals = FolderWalker.Measure(folder, () => token.IsCancellationRequested, progress => soFar[folder] = progress.LogicalBytes);
+                // a drive that is being ejected is not opened (a walk holds directory handles)
+                if (VolumesStore.IsEjecting(folder)) await Task.Delay(100);
+                else totals = FolderWalker.Measure(folder, () => token.IsCancellationRequested, progress => soFar[folder] = progress.LogicalBytes);
             }
             catch (OperationCanceledException) { }
             catch (Exception error)
@@ -256,6 +259,23 @@ internal sealed class FolderSizeStore
             finally { Interlocked.Decrement(ref inFlight); }
             queue.TryEnqueue(() => Done(folder, cts, totals));
         });
+    }
+
+    /// <summary>
+    /// A drive is being ejected: lets go of every recursive watch and ends every walk on it, and waits until the walks have
+    /// closed their directory handles (a watch or a walk holds a handle that blocks renaming or ejecting a folder above it).
+    /// </summary>
+    public async Task ReleaseUnderAsync(string path)
+    {
+        bool Under(string p) => PathUtil.Same(p, path) || PathUtil.IsInside(p, path);
+        foreach (var root in roots.Keys.Where(Under).ToList())
+        {
+            roots[root].Watch?.Dispose();
+            roots[root] = (roots[root].Refs, null);
+        }
+        foreach (var folder in walks.Keys.Where(Under).ToList()) walks[folder].Cancel();
+        var tasks = walkTasks.Where(t => Under(t.Key) && !t.Value.IsCompleted).Select(t => t.Value).ToList();
+        if (tasks.Count > 0) await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(5000));
     }
 
     private static void InterlockedMax(ref int target, int value)
@@ -270,6 +290,7 @@ internal sealed class FolderSizeStore
         // a walk the plan cancelled (and perhaps started again since) is not this one
         if (!walks.TryGetValue(folder, out var current) || !ReferenceEquals(current, cts)) return;
         walks.Remove(folder);
+        walkTasks.Remove(folder);
         soFar.TryRemove(folder, out _);
         if (scheduler.Finished(folder, totals, Now) && totals is { } found)
         {
