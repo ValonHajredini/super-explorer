@@ -58,7 +58,7 @@ public sealed class ListHeader
         panel.Layout = columns;
         foreach (var (column, cell) in cells)
         {
-            var sorted = column.SortKey() == sort.Key;
+            var sorted = column.CanSort() && column.SortKey() == sort.Key;
             cell.Arrow.Visibility = sorted ? Visibility.Visible : Visibility.Collapsed;
             cell.Arrow.Glyph = sort.Ascending ? "\uE70E" : "\uE70D";
             AutomationProperties.SetHelpText(cell.Button, sorted ? (sort.Ascending ? "Sorted ascending" : "Sorted descending") : "");
@@ -100,7 +100,7 @@ public sealed class ListHeader
         };
         AutomationProperties.SetAutomationId(button, "column:" + column.Key());
         AutomationProperties.SetName(button, column.Title());
-        button.Click += (_, _) => { if (!dragging) SortRequested?.Invoke(column); };
+        button.Click += (_, _) => { if (!dragging && column.CanSort()) SortRequested?.Invoke(column); };
         button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, args) => Pressed(column, args)), true);
         button.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, args) => Moved(args)), true);
         button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, args) => Released(args)), true);

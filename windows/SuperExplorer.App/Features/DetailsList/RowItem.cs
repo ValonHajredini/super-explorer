@@ -23,6 +23,10 @@ public sealed partial class RowItem(FileEntry entry) : INotifyPropertyChanged
     public SearchScope SearchScope { get; init; }
     /// <summary>A search result's Folder column.</summary>
     public string Where => SearchRoot == null ? "" : SearchText.FolderOf(SearchRoot, Entry.Path, SearchScope);
+    /// <summary>Where the text was found, for a result a contents search found by it (the Found text column).</summary>
+    public ContentMatch? Note { get; init; }
+    public string Snippet => Note?.Snippet ?? "";
+    public string SnippetTip => Note == null ? "" : SearchFilterLabels.MatchSummary(Note.Count, Note.Line);
     /// <summary>Hidden items shown on request are drawn faded, as Explorer draws them.</summary>
     public double IconOpacity => isCut || Entry.IsHiddenFromList ? 0.5 : 1;
     public double NameOpacity => isCut ? 0.5 : 1;

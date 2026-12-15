@@ -15,7 +15,21 @@ public enum SearchScope
 }
 
 /// <summary>What a pane is searching for. Non-null on a pane = the pane shows results instead of its folder.</summary>
-public sealed record SearchSpec(string Text, SearchScope Scope = SearchScope.Subfolders, bool SkipHeavy = true);
+public sealed record SearchSpec(string Text, SearchScope Scope = SearchScope.Subfolders, bool SkipHeavy = true)
+{
+    /// <summary>Names only, or names and the text inside files (w_18).</summary>
+    public SearchMatch Match { get; init; } = SearchMatch.Name;
+
+    /// <summary>What a result must also be: kind, date modified, size (w_18). At most one per attribute; all must hold.</summary>
+    public IReadOnlyList<SearchFilter> Filters { get; init; } = [];
+
+    // a list has no value equality of its own: two specs are the same search when their filters are the same, in order
+    public bool Equals(SearchSpec? other) =>
+        other != null && Text == other.Text && Scope == other.Scope && SkipHeavy == other.SkipHeavy && Match == other.Match
+        && Filters.SequenceEqual(other.Filters);
+
+    public override int GetHashCode() => HashCode.Combine(Text, Scope, SkipHeavy, Match, Filters.Count);
+}
 
 /// <summary>One walk's question.</summary>
 public sealed record SearchRequest(string Root, string Text, SearchScope Scope, bool SkipHeavy, bool ShowHidden)
@@ -25,18 +39,29 @@ public sealed record SearchRequest(string Root, string Text, SearchScope Scope, 
     public Func<string, bool, string>? KindOf { get; init; }
     /// <summary>A per-entry test after the name matched (the seam for filters: kind, date, size, contents).</summary>
     public Func<FileEntry, bool>? Accepts { get; init; }
+    /// <summary>Kind, date and size a hit must also meet (w_18); null = none.</summary>
+    public SearchFilterSet? Filters { get; init; }
+    /// <summary>Set = also look inside files (w_18): a file whose text holds the query is a hit, with a snippet.</summary>
+    public ContentReader? Contents { get; init; }
 }
 
 public enum SearchEventKind { Hits, Done }
 
 /// <summary>A batch of results, or the end of the walk.</summary>
-public sealed record SearchEvent(SearchEventKind Kind, IReadOnlyList<FileEntry> Hits, SearchSummary? Summary = null);
+public sealed record SearchEvent(SearchEventKind Kind, IReadOnlyList<FileEntry> Hits, SearchSummary? Summary = null)
+{
+    /// <summary>Where the text was found in the hits of this batch that were found by it (path → match); null = none.</summary>
+    public IReadOnlyDictionary<string, ContentMatch>? Notes { get; init; }
+}
 
 /// <param name="Truncated">The cap was reached: there are more results than were kept.</param>
 /// <param name="FoldersScanned">Folders read.</param>
 /// <param name="Unreadable">Folders Windows would not let the walk read (skipped without a word).</param>
 /// <param name="Cancelled">The walk was stopped before it finished.</param>
-public sealed record SearchSummary(bool Truncated, int FoldersScanned, int Unreadable, bool Cancelled, int Hits);
+/// <param name="ContentTooLarge">Files left unread because they were over the size limit (contents search only).</param>
+/// <param name="ContentLimited">The search used up its reading budget; the rest were matched by name only.</param>
+public sealed record SearchSummary(bool Truncated, int FoldersScanned, int Unreadable, bool Cancelled, int Hits,
+    int ContentTooLarge = 0, bool ContentLimited = false);
 
 /// <summary>
 /// "Search this folder and below": a walk with workers, level by level. Names are compared with <see cref="NameFolding"/>.
@@ -77,6 +102,7 @@ public static class SearchEngine
         var unreadable = 0;
         var truncated = false;
         var pending = new List<FileEntry>();
+        var pendingNotes = new Dictionary<string, ContentMatch>();
         var gate = new object();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         long lastFlush = 0;
@@ -86,12 +112,13 @@ public static class SearchEngine
         {
             // called with the gate held
             if (pending.Count == 0) return;
-            output.TryWrite(new SearchEvent(SearchEventKind.Hits, pending));
+            output.TryWrite(new SearchEvent(SearchEventKind.Hits, pending) { Notes = pendingNotes.Count == 0 ? null : pendingNotes });
             pending = [];
+            pendingNotes = [];
             lastFlush = clock.ElapsedMilliseconds;
         }
 
-        void Add(FileEntry entry)
+        void Add(FileEntry entry, ContentMatch? note)
         {
             lock (gate)
             {
@@ -103,6 +130,7 @@ public static class SearchEngine
                 }
                 hits++;
                 pending.Add(entry);
+                if (note != null) pendingNotes[entry.Path] = note;
                 if (pending.Count >= BatchSize || clock.ElapsedMilliseconds - lastFlush >= 50) Flush();
             }
         }
@@ -132,8 +160,9 @@ public static class SearchEngine
         finally
         {
             lock (gate) Flush();
+            var skipped = request.Contents?.Skipped ?? (0, false);
             output.TryWrite(new SearchEvent(SearchEventKind.Done, [],
-                new SearchSummary(truncated, scanned, unreadable, cancel.IsCancellationRequested, hits)));
+                new SearchSummary(truncated, scanned, unreadable, cancel.IsCancellationRequested, hits, skipped.Item1, skipped.Item2)));
             output.Complete();
         }
     }
@@ -141,7 +170,7 @@ public static class SearchEngine
     /// <summary>Reads one folder. False when it could not be read.</summary>
     private static bool ScanFolder(
         string folder, SearchRequest request, NameMatcher matcher, bool descend, ConcurrentBag<string> next,
-        Action<FileEntry> add, CancellationToken cancel)
+        Action<FileEntry, ContentMatch?> add, CancellationToken cancel)
     {
         var options = new EnumerationOptions
         {
@@ -158,9 +187,23 @@ public static class SearchEngine
                 var isLink = found.Attributes.HasFlag(FileAttributes.ReparsePoint) && found.IsDirectory;
                 if (descend && found.IsDirectory && !isLink && !(request.SkipHeavy && IsHeavy(found.Name)))
                     next.Add(PathUtil.Combine(folder, found.Name));
-                if (!matcher.Matches(found.Name)) continue;
-                var entry = found.ToEntry(folder, request.KindOf);
-                if (request.Accepts == null || request.Accepts(entry)) add(entry);
+                var nameMatches = matcher.Matches(found.Name);
+                var reader = found.IsDirectory ? null : request.Contents;
+                if (!nameMatches && reader == null) continue;
+                // the entry the filters judge has the fallback Type; the shell's own words are asked only of what is kept
+                var entry = found.ToEntry(folder, null);
+                if (request.Filters != null && !request.Filters.Accepts(entry)) continue;
+                if (request.Accepts != null && !request.Accepts(entry)) continue;
+                ContentMatch? note = null;
+                if (reader != null)
+                {
+                    // a hit by name still gets its snippet when the text also holds the query
+                    note = reader.Probe(entry.Path, found.Name, found.Length, found.Modified, found.Attributes,
+                        SearchFilterSet.None, cancel);
+                    if (!nameMatches && note == null) continue;
+                }
+                if (request.KindOf != null) entry = entry with { Kind = request.KindOf(found.Name, found.IsDirectory) };
+                add(entry, note);
             }
             return true;
         }

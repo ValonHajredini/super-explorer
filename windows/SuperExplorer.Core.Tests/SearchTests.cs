@@ -200,8 +200,18 @@ public sealed class SearchEngineTests : IDisposable
         for (var i = 0; i < 2000; i++) File($"d{i % 40}/file-{i}.txt");
         using var cancel = new CancellationTokenSource();
         var seen = 0;
+        var asked = 0;
         SearchSummary? summary = null;
-        await foreach (var e in SearchEngine.Run(Request("file"), cancel.Token))
+        // the walk must not be over before the cancel comes: after the first batch it waits for it
+        var request = Request("file") with
+        {
+            Accepts = _ =>
+            {
+                if (Interlocked.Increment(ref asked) > 100) SpinWait.SpinUntil(() => cancel.IsCancellationRequested, 10_000);
+                return true;
+            },
+        };
+        await foreach (var e in SearchEngine.Run(request, cancel.Token))
         {
             seen += e.Hits.Count;
             if (seen > 0) cancel.Cancel();
