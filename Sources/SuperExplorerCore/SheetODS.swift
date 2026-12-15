@@ -246,7 +246,7 @@ private final class ContentHandler: SheetXMLHandler {
         guard var table = current else { return }
         // blank rows at the end are not part of the sheet — but a row of formulas with no cached value is
         while rows.count > lastFormulaRow + 1, let last = rows.last, last.isEmpty { rows.removeLast() }
-        cellsBefore += cellCount
+        cellsBefore += max(cellCount, rows.count)  // a blank row kept before a value is memory too
         table.rows = rows
         table.columnCount = min(widest, limits.maxColumns)
         tables.append(table)
