@@ -55,7 +55,7 @@ public sealed class FileOperations
     /// <summary>Copies or moves <paramref name="sources"/> into <paramref name="folder"/>. One that cannot go never stops the others.</summary>
     /// <param name="tracker">Null = Windows' own progress window.</param>
     public async Task<PasteOutcome> PasteAsync(
-        IReadOnlyList<string> sources, string folder, bool move, TransferTracker? tracker = null)
+        IReadOnlyList<string> sources, string folder, bool move, TransferTracker? tracker = null, bool renameOnCollision = false)
     {
         var transferred = new FileOpResult();
         var duplicated = new FileOpResult();
@@ -68,7 +68,9 @@ public sealed class FileOperations
         if (plan.Transfer.Count > 0)
         {
             var verb = move ? EngineVerb.Move : EngineVerb.Copy;
-            var run = await ShellEngine.RunAsync(plan.Transfer.Select(p => new EngineRequest(verb, p, folder)).ToList(), Tracked(tracker), Owner, tracker);
+            // renameOnCollision: a taken name gets another ("name (2)"): nothing is asked and nothing is replaced
+            var flags = Tracked(tracker) | (renameOnCollision ? ShellEngine.RenameOnCollision | ShellEngine.PreserveExtensions : 0);
+            var run = await ShellEngine.RunAsync(plan.Transfer.Select(p => new EngineRequest(verb, p, folder)).ToList(), flags, Owner, tracker);
             await Task.Run(() => Collect(run, transferred));
         }
         if (tracker?.IsCancelled == true) transferred.Cancelled = true;

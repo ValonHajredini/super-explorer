@@ -8,6 +8,7 @@ public sealed class AppRegistry
     public ContributionList<Command> Commands { get; } = new();
     public ContributionList<SidebarSectionContribution> SidebarSections { get; } = new();
     public ContributionList<SidebarFooterContribution> SidebarFooters { get; } = new();
+    public ContributionList<SidebarHeaderContribution> SidebarHeaders { get; } = new();
     public ContributionList<ViewContribution> Views { get; } = new();
     public ContributionList<PaneOverrideContribution> PaneOverrides { get; } = new();
     public ContributionList<StatusItemContribution> StatusItems { get; } = new();
@@ -23,6 +24,6 @@ public sealed class AppRegistry
     /// <summary>Ids two features both asked for; the second was refused.</summary>
     public IEnumerable<string> RefusedIds => Commands.RefusedIds.Concat(SidebarSections.RefusedIds).Concat(Views.RefusedIds)
         .Concat(PaneOverrides.RefusedIds).Concat(StatusItems.RefusedIds).Concat(TopBars.RefusedIds)
-        .Concat(TestStates.RefusedIds).Concat(TestCommands.RefusedIds).Concat(SidebarFooters.RefusedIds)
+        .Concat(TestStates.RefusedIds).Concat(TestCommands.RefusedIds).Concat(SidebarFooters.RefusedIds).Concat(SidebarHeaders.RefusedIds)
         .Concat(ToolbarItems.RefusedIds).Concat(Overlays.RefusedIds).Concat(ContextMenuItems.RefusedIds).Concat(SettingsPages.RefusedIds).Concat(SettingsSections.RefusedIds);
 }

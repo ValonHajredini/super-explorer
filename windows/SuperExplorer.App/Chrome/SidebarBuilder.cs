@@ -91,6 +91,12 @@ public sealed class SidebarBuilder
         // in is not a navigation (it would drop the pane's selection), so the second of the two does nothing.
         sidebar.ItemInvoked += (_, args) => Go(args.InvokedItemContainer);
         sidebar.SelectionChanged += (_, args) => Go(args.SelectedItem);
+        if (window.Registry.SidebarHeaders.Items.Count > 0)
+        {
+            var header = new StackPanel();
+            foreach (var item in window.Registry.SidebarHeaders.Items) header.Children.Add(item.Create(window));
+            sidebar.PaneHeader = header;
+        }
         if (window.Registry.SidebarFooters.Items.Count > 0)
         {
             var footer = new StackPanel();
