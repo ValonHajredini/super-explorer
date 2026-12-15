@@ -5,7 +5,9 @@ import SuperExplorerCore
 /// in the standard style with the disk's symbol, the folder you are in set in bold, and a hint about ⌘L. It follows the active
 /// pane's folder; the system draws the capsule around it.
 final class PathBarView: NSView, NSTextFieldDelegate {
-    static let height: CGFloat = 28
+    /// 36 pt, the height of Finder's toolbar buttons. It is also what makes every OTHER button of the toolbar that tall: in the
+    /// `.expanded` style AppKit stretches the bordered items to the tallest item of the row (28 pt here gave 28-pt capsules, X21).
+    static let height: CGFloat = 36
     static let itemID = "pathbar"
     /// From this window width on, the search field keeps `searchWidth` beside the bar; below it the toolbar folds search to a button.
     private static let wideWindow: CGFloat = 1900

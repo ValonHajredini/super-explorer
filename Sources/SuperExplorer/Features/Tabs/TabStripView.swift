@@ -10,10 +10,11 @@ import SuperExplorerCore
 final class TabStripView: NSView {
     /// The height of the title bar's own row in the `.expanded` toolbar style.
     static let height: CGFloat = 32
-    static let tabHeight: CGFloat = 24
+    static let tabHeight: CGFloat = 22
     /// The bottom of the row is left to the toolbar's colour: AppKit lays the toolbar's buttons flush against the top of their
-    /// own row (and stretches them with it), so this is the only place their top padding can come from.
-    static let toolbarPadding: CGFloat = 6
+    /// own row (and stretches them with it), so this is the only place their top padding can come from. 8 pt, as much as AppKit
+    /// leaves under them and as Finder has around its toolbar's buttons (X21).
+    static let toolbarPadding: CGFloat = 8
 
     /// Between the traffic lights (the window's edge, in full screen) and the first tab.
     private static let leadingInset: CGFloat = 12
@@ -32,7 +33,7 @@ final class TabStripView: NSView {
     private(set) var trailingItems: [NSView] = []
     private static let trailingInset: CGFloat = 12
     /// The least room above and below a trailing item, inside the title bar's band.
-    private static let trailingMargin: CGFloat = 4
+    private static let trailingMargin: CGFloat = 3
     /// X16: a folder's Quick Look icon arrived — the tabs showing that folder swap it in.
     private let observers = ObserverBag()
 
