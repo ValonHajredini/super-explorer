@@ -58,6 +58,8 @@ public static class MenuBarBuilder
                 {
                     var context = window.CommandContext();
                     item.IsEnabled = command.IsEnabled(context);
+                    if (command.MenuTitle != null) item.Text = command.MenuTitle(context);
+                    if (command.MenuHidden != null) item.Visibility = command.MenuHidden(context) ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
                     if (item is ToggleMenuFlyoutItem toggle) toggle.IsChecked = command.Checked!(context);
                 });
             }
@@ -68,6 +70,7 @@ public static class MenuBarBuilder
             }
             window.Model.PaneChanged += _ => Refresh();
             window.Model.SelectionChanged += _ => Refresh();
+            window.CommandStateChanged += Refresh;
             Refresh();
             bar.Items.Add(menu);
         }

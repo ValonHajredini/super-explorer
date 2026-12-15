@@ -76,6 +76,7 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
             start.Environment["SE_USER_DATA"] = userData;
             start.Environment["SE_APPEARANCE"] = appearance;
             start.Environment["SE_VOLUMES_DIR"] = drives.Path;
+            start.Environment["SE_LAUNCHER_DEFAULTS"] = "terminal"; // never the developer's own apps in a launcher bar or a screenshot
             foreach (var (key, value) in env ?? new Dictionary<string, string>()) start.Environment[key] = value;
 
             var process = Process.Start(start) ?? throw new E2EException("The app did not start.");

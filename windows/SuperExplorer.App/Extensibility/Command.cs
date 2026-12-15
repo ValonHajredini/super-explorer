@@ -21,5 +21,10 @@ public sealed record Command(string Id, int Order, string Title, Func<CommandCon
     /// <summary>The key runs this also while a text field is being typed in (new tab, close tab).</summary>
     public bool KeysWorkInText { get; init; }
 
+    /// <summary>The menu line's text for this window and pane (a line that names the app it opens); null = <see cref="Title"/>.</summary>
+    public Func<CommandContext, string>? MenuTitle { get; init; }
+    /// <summary>The menu line is not shown at all (Open Here in the 5th app while there are four); null = always shown.</summary>
+    public Func<CommandContext, bool>? MenuHidden { get; init; }
+
     public bool IsEnabled(CommandContext context) => When?.Invoke(context) ?? true;
 }

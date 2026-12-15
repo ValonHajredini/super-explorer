@@ -23,6 +23,10 @@ public sealed class WindowContext(BrowserModel model, AppRegistry registry, AppS
     /// <summary>What a pane with no rows says when something other than its folder is why (a search under way, or finding nothing); null = nothing special.</summary>
     public Func<PaneId, string?>? PaneNotice { get; set; }
 
+    /// <summary>Something other than the selection changed what the commands say or allow (the launcher's apps): menus read them again.</summary>
+    public event Action? CommandStateChanged;
+    public void RaiseCommandStateChanged() => CommandStateChanged?.Invoke();
+
     private Action? closing;
     private bool closed;
 

@@ -4,18 +4,18 @@
 - **Size:** M
 - **Ports Mac story:** LB1
 - **Depends on:** w_05
-- **Status:** not started
+- **Status:** done on `windows/w_23` (Core 706 tests, 7 e2e). Hand checks: a real app launch (Terminal, VS Code…), the real Open file picker, detection of Visual Studio / a Git client on another PC.
 
 ## Goal
 A bar of apps above the list that open the current folder, set per folder and inherited by subfolders.
 
 ## Acceptance criteria
-- [ ] Buttons with real app icons; Alt+1…Alt+9 open the folder in the Nth app.
-- [ ] Defaults: Windows Terminal (or PowerShell) plus whichever of VS Code, Visual Studio, Git clients are installed.
-- [ ] A folder can have its own set; subfolders use the nearest set.
-- [ ] "Show when" rules: Visual Studio only where there is a `.sln` or project file.
-- [ ] Custom commands run in the folder; the folder path is never pasted into shell text.
-- [ ] A narrow pane collapses the bar into icons, then an overflow menu.
+- [x] Buttons with real app icons; Alt+1…Alt+9 open the folder in the Nth app.
+- [x] Defaults: Windows Terminal (or PowerShell) plus whichever of VS Code, Visual Studio, Git clients are installed.
+- [x] A folder can have its own set; subfolders use the nearest set.
+- [x] "Show when" rules: Visual Studio only where there is a `.sln` or project file.
+- [x] Custom commands run in the folder; the folder path is never pasted into shell text.
+- [x] A narrow pane collapses the bar into icons, then an overflow menu.
 
 ## Windows notes
 - Port `LauncherRules`, `LauncherDraft`, `LauncherBarFit`, `LauncherGlob`.

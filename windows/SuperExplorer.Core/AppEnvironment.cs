@@ -75,6 +75,13 @@ public sealed record AppEnvironment
     public int VanishedSettleMilliseconds { get; init; } = VanishedFolder.SettleMilliseconds;
 
     /// <summary>
+    /// <c>SE_LAUNCHER_DEFAULTS</c> — <b>only with <c>SE_E2E=1</c></b>: the launcher bar's default apps are these candidate ids (comma-separated,
+    /// <c>terminal,vscode</c>) as if they were installed, instead of the apps found on this PC, so no screenshot shows the developer's own
+    /// apps. <c>installed</c> asks the real detection; null = the real detection.
+    /// </summary>
+    public IReadOnlyList<string>? LauncherDefaults { get; init; }
+
+    /// <summary>
     /// A build without test seams (a release build) ignores every <c>SE_*</c> variable: a stray export, or <c>setx</c>, must never
     /// start the test driver or move where a user's files go.
     /// </summary>
@@ -116,6 +123,8 @@ public sealed record AppEnvironment
             SearchRoot = isE2E && NonEmpty("SE_SEARCH_ROOT") is { } searchRoot ? PathUtil.Normalize(searchRoot) : null,
             VanishedSettleMilliseconds = isE2E && int.TryParse(NonEmpty("SE_VANISHED_SETTLE_MS"), out var settle)
                 ? Math.Max(0, settle) : VanishedFolder.SettleMilliseconds,
+            LauncherDefaults = isE2E && NonEmpty("SE_LAUNCHER_DEFAULTS") is { } launcher && !launcher.Trim().Equals("installed", StringComparison.OrdinalIgnoreCase)
+                ? launcher.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) : null,
             VolumesDir = isE2E && NonEmpty("SE_VOLUMES_DIR") is { } volumes ? PathUtil.Normalize(volumes) : null,
         };
     }

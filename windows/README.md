@@ -355,6 +355,21 @@ rest check boxes (`settings.show-hidden`, `settings.show-extensions`, `settings.
 `settings.new-windows.choose` asks for a folder (under `SE_E2E=1` the answer is `<user data>\e2e-settings-pick.json`, `{"path": …}`, none = cancel).
 Test state `features.preferences`.
 
+## The "Open here" launcher bar (w_23)
+
+A strip above every pane's files with the apps that open the folder, Alt+1…Alt+9, and a sheet to set the apps per folder.
+Rules are Core (`SuperExplorer.Core/Launcher/`, pure, tested in `LauncherTests`); the UI is `Features/Launcher`.
+
+- **Shared seam: `PaneTops`** (`Extensibility/PaneTops.cs`): `PaneTopContribution(Id, Order, Create(PaneContext))`; `PaneHost` stacks the strips (by `Order`) above the view. The launcher is order 10; `Create` may return null.
+- **Sets** live in `settings\launcher.json` (`LauncherSettings`: folder path -> items + `inherit`). The nearest saved set wins: a folder's own set always, an ancestor's only when its `inherit` is on. The default set (Windows Terminal, else PowerShell; VS Code, Visual Studio, GitHub Desktop, Fork, Git Bash when installed) is derived by `LauncherApps` (App Paths, known install folders, `vswhere`) and never saved.
+- **Show when**: globs (`*.sln, *.csproj`) match the TARGET folder's names, read off the UI thread; only the matched patterns reach the UI. The target is the one selected folder, else the pane's folder. The bar is collapsed while the pane searches.
+- **Launching never builds shell text from the folder** (`LauncherCommand`): the folder is the process's working directory (terminals get nothing else; wt treats `;` as a separator). A custom command runs as `powershell -NoLogo -NoExit -Command <the user's text>`; the text is the user's, the folder never in it. Tested with real PowerShell in hostile folder names.
+- **Fit** (`LauncherBarFit`): origin text is cut then dropped, then buttons lose their names, then overflow into the `»` menu, the title last.
+- **Menu**: File lines "Open Here in <App>" (`launcher.open1`…`9`, hidden while there is no Nth app: `Command.MenuTitle` / `MenuHidden`), `launcher.setup`, `launcher.add-app`.
+- **Test seams (`SE_E2E=1` only)**: nothing is ever started, a launch is recorded in `features.launcher.launches`; `SE_LAUNCHER_DEFAULTS` (comma ids, `installed` = real detection; E2EKit sets `terminal`, whose stand-in program is cmd.exe); the Add app picker reads `<user data>\e2e-launcher-pick.json` (`{"path": …}`, used up).
+- **Ids**: `launcher.bar`, `launcher.chip:<id>`, `launcher.add`, `launcher.overflow`, `launcher.origin`; sheet: `launcher.source.same|custom`, `launcher.add-app`, `launcher.add-command`, `launcher.row:<id>`, `launcher.when:<id>`, `launcher.pattern:<id>`, `launcher.up|down|remove:<id>`, `launcher.inherit`, `launcher.reset`. State: `features.launcher`.
+- **Hand checks**: a real launch of each app, the real file picker, Visual Studio / Git client detection on another PC.
+
 ## Dependencies (and why)
 
 | Package | Why |
