@@ -48,7 +48,7 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
     /// </summary>
     public static async Task<SuperExplorerApp> LaunchAsync(
         string startPath, string? home = null, string? userData = null, string appearance = "light",
-        IReadOnlyDictionary<string, string>? env = null, TimeSpan? timeout = null)
+        IReadOnlyDictionary<string, string>? env = null, TimeSpan? timeout = null, IReadOnlyList<string>? args = null)
     {
         var exe = AppLocator.AppPath();
         if (!AppLocator.HasTestSeams(exe))
@@ -65,6 +65,7 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
             var pipe = $"se-e2e-{Guid.NewGuid():N}";
 
             var start = new ProcessStartInfo(exe) { UseShellExecute = false };
+            foreach (var argument in args ?? []) start.ArgumentList.Add(argument);
             foreach (var inherited in start.Environment.Keys.Where(k => k.StartsWith("SE_", StringComparison.OrdinalIgnoreCase)).ToList())
                 start.Environment.Remove(inherited);
             start.Environment["SE_E2E"] = "1";
@@ -97,6 +98,31 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
             throw;
         }
         return app;
+    }
+
+    /// <summary>
+    /// A second launch of the app, as Windows makes one when a folder is handed to it: the same user data folder, so it finds this
+    /// app, hands over <paramref name="args"/> and ends. Returns its exit code (0 = the running app took them) and how long it ran.
+    /// Only this launch's own process is ever waited for or ended.
+    /// </summary>
+    public async Task<(int ExitCode, TimeSpan Elapsed)> SecondLaunchAsync(IReadOnlyList<string> args, TimeSpan? timeout = null)
+    {
+        var start = new ProcessStartInfo(AppLocator.AppPath()) { UseShellExecute = false };
+        foreach (var argument in args) start.ArgumentList.Add(argument);
+        foreach (var inherited in start.Environment.Keys.Where(k => k.StartsWith("SE_", StringComparison.OrdinalIgnoreCase)).ToList())
+            start.Environment.Remove(inherited);
+        start.Environment["SE_E2E"] = "1";
+        start.Environment["SE_USER_DATA"] = UserData;
+        var clock = Stopwatch.StartNew();
+        using var second = Process.Start(start) ?? throw new E2EException("The second launch did not start.");
+        using var limit = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(30));
+        try { await second.WaitForExitAsync(limit.Token); }
+        catch (OperationCanceledException)
+        {
+            try { second.Kill(); } catch (InvalidOperationException) { }
+            throw new E2EException("The second launch did not end: it was not handed over.");
+        }
+        return (second.ExitCode, clock.Elapsed);
     }
 
     /// <summary>Launches, runs <paramref name="body"/>, and always quits.</summary>

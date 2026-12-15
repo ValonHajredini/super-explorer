@@ -197,6 +197,16 @@ has cleaned up. Test state `features.transfers`; `SE_COPY_THROTTLE_MS` (only wit
 - **Tests** build the menu without showing it (`contextmenu.build`, `contextmenu.choose`, `contextmenu.sidebar`; state
   `features.contextmenu`). A test never chooses another program's line.
 
+## Open from outside (w_15)
+
+One app per user data folder (`Features/OpenFromOutside/SingleInstance`: a mutex and a pipe for this user only). `SuperExplorer.exe
+<folder>` (or `/select,<file>`) from a second launch is sent to the running app and the second process exits. Every hand-over, the
+launch's own too, goes `HandOver` → `OutsideRequests.Receive` (read off the UI thread: `Core/OpenPaths.Classify`) →
+`OpenQueue`, which holds it until `WindowManager.StartAsync` has brought the saved windows back, then `WindowManager.OpenTargets`
+opens tabs after the current one (a window when none is open). A feature that wants to open a folder from outside calls
+`OutsideRequests.Shared.Receive(new HandOver([path], cwd))`. Test seams: command `open-from-outside.e2e-deliver` (`args`, `cwd`),
+state `features["open-from-outside"]` (`ready`, `held`, `batches`), E2EKit `LaunchAsync(args: …)` and `SecondLaunchAsync(args)`.
+
 ## Dependencies (and why)
 
 | Package | Why |

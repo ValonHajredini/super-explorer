@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using SuperExplorer.App.Features.OpenFromOutside;
+using SuperExplorer.Core;
 using SuperExplorer.Shell.ContextMenu;
 
 namespace SuperExplorer.App;
@@ -11,10 +13,26 @@ public static class Program
     [DllImport("Microsoft.ui.xaml.dll")]
     private static extern void XamlCheckProcessRequirements();
 
+    /// <summary>The environment, read once (a release build clears the SE_* variables as it reads them).</summary>
+    internal static AppEnvironment? Environment { get; private set; }
+
     [STAThread]
     private static int Main(string[] args)
     {
         if (args.Contains(MenuHost.Argument)) return MenuHost.Run(args);
+#if SE_TEST_SEAMS
+        const bool testSeams = true;
+#else
+        const bool testSeams = false;
+#endif
+        Environment = AppEnvironment.FromProcess(testSeams);
+        // one app per user data folder: a later launch hands its folders to the running one and ends
+        var hand = new HandOver(args, System.Environment.CurrentDirectory);
+        var key = InstanceKey.For(Environment.UserData);
+        if (SingleInstance.TryBecomePrimary(key) is not { } instance)
+            return SingleInstance.Send(key, hand, TimeSpan.FromSeconds(15)) ? 0 : 1;
+        instance.Listen(OutsideRequests.Shared.Receive);
+        OutsideRequests.Shared.Receive(hand); // this launch's own folders wait for the saved windows like any other
         XamlCheckProcessRequirements();
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(parameters =>

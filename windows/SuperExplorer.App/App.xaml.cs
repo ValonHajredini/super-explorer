@@ -13,7 +13,7 @@ public partial class App : Application
 #else
     private const bool TestSeams = false; // a release build ignores every SE_* variable and has no test driver in it
 #endif
-    private readonly AppServices services = new(AppEnvironment.FromProcess(TestSeams));
+    private readonly AppServices services = new(Program.Environment ?? AppEnvironment.FromProcess(TestSeams));
     private Features.Tabs.WindowManager? windows;
 
     public App()
@@ -24,6 +24,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        Features.OpenFromOutside.OutsideRequests.Shared.Recording = services.Environment.IsE2E;
         var registry = new AppRegistry();
         var features = FeatureLoader.Load(registry);
         services.Log.Write("features: " + string.Join(", ", features));
