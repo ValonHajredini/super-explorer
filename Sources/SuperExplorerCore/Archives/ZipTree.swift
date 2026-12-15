@@ -62,10 +62,16 @@ public struct ZipTree: Sendable, Equatable {
         let root = Draft(name: "", path: "", isFolder: true)
         for entry in directory.entries {
             var parts = entry.name.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-            if parts.count > Self.depthLimit {
-                parts = Array(parts[..<(Self.depthLimit - 1)]) + [parts[(Self.depthLimit - 1)...].joined(separator: "/")]
-            }
             guard !parts.isEmpty else { continue }
+            // every row keeps its whole path, so folders are only made while the path is one a disk could hold: a long name
+            // under many folders would else be stored once per folder
+            var folders = 0, length = 0
+            while folders < min(parts.count, Self.depthLimit) - 1 {
+                length += parts[folders].utf8.count + 1
+                if length > ZipPaths.lengthLimit { break }
+                folders += 1
+            }
+            if folders < parts.count - 1 { parts = Array(parts[..<folders]) + [parts[folders...].joined(separator: "/")] }
             var node = root
             var path = ""
             for (index, part) in parts.enumerated() {
