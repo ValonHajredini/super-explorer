@@ -163,7 +163,9 @@ public sealed class SearchStore
         if (!sessions.TryGetValue(id, out var session))
         {
             session = sessions[id] = new Session { Filters = spec.Filters };
-            Start(id, session, key, debounce: false);
+            // the first letter waits out the debounce too: a walk of the whole folder for one letter is thrown away by the second
+            // (and, when keys arrive faster than the list can draw, the only walk a keystroke can still cancel)
+            Start(id, session, key, debounce: key.Text.Length > 0);
         }
         else if (key != session.Key)
         {
