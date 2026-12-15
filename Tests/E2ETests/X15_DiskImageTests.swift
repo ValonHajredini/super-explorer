@@ -15,7 +15,13 @@ struct X15_DiskImageTests {
             applications.delete()
             trash.delete()
         }
-        var env: [String: String] { ["SE_APPLICATIONS_DIR": applications.path, "SE_TRASH_DIR": trash.path] }
+        var env: [String: String] {
+            [
+                "SE_APPLICATIONS_DIR": applications.path, "SE_TRASH_DIR": trash.path,
+                // the fixtures that stand for notarized apps (nothing made by a test can be notarized)
+                "SE_GATEKEEPER_ACCEPTS": "example.fixture.Sketch Pad",
+            ]
+        }
     }
 
     static func makeEnv() throws -> Env {
@@ -24,20 +30,48 @@ struct X15_DiskImageTests {
             trash: try Fixture.make([:], prefix: "se-fixture-trash"))
     }
 
-    static func makeApp(_ parent: URL, name: String, version: String) throws {
+    /// A real app bundle: a Mach-O executable and, unless `signed` is false, an ad-hoc signature over the whole of it.
+    static func makeApp(_ parent: URL, name: String, version: String, identifier: String? = nil, signed: Bool = true) throws {
         let contents = parent.appendingPathComponent("\(name).app/Contents", isDirectory: true)
         try FileManager.default.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
-        let info: [String: Any] = ["CFBundleIdentifier": "example.fixture.\(name)", "CFBundleShortVersionString": version]
+        let info: [String: Any] = [
+            "CFBundleIdentifier": identifier ?? "example.fixture.\(name)", "CFBundleShortVersionString": version, "CFBundleExecutable": name,
+            "CFBundlePackageType": "APPL",
+        ]
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: contents.appendingPathComponent("Info.plist"))
-        try Data("#!/bin/sh\n".utf8).write(to: contents.appendingPathComponent("MacOS/\(name)"))
+        let executable = contents.appendingPathComponent("MacOS/\(name)")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: executable)
+        let app = parent.appendingPathComponent("\(name).app").path
+        // `/usr/bin/true` carries Apple's signature: replaced by an ad-hoc one, or taken off
+        if signed {
+            try run("/usr/bin/codesign", ["--force", "--sign", "-", app])
+        } else {
+            try run("/usr/bin/codesign", ["--remove-signature", executable.path])
+        }
+    }
+
+    static func run(_ tool: String, _ arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0, "\(tool) \(arguments)")
     }
 
     /// A disk image in the fixture folder holding these apps.
     static func makeImage(_ env: Env, _ name: String, apps: [(String, String)]) throws -> String {
+        try makeImage(env, name) { source in
+            for (app, version) in apps { try makeApp(source, name: app, version: version) }
+        }
+    }
+
+    static func makeImage(_ env: Env, _ name: String, contents: (URL) throws -> Void) throws -> String {
         let source = try Fixture.make([:], prefix: "se-fixture-src")
         defer { source.delete() }
-        for (app, version) in apps { try makeApp(URL(fileURLWithPath: source.path), name: app, version: version) }
+        try contents(URL(fileURLWithPath: source.path))
         let image = env.fx.path("\(name).dmg")
         let tool = Process()
         tool.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
@@ -118,6 +152,44 @@ struct X15_DiskImageTests {
             #expect(Self.version(installed) == "2.0")
             #expect(Self.version(env.trash.path("Sketch Pad.app")) == "1.0", "the old one is in the Trash")
         }
+    }
+
+    static func waitAlert(_ app: SuperExplorerApp, _ prefix: String) async throws -> String {
+        try await app.waitUntil(timeout: 60, "an alert that starts \(prefix)") {
+            $0.feature("fileops")["alert"]["title"].string?.hasPrefix(prefix) == true
+        }
+        return try await app.state().feature("fileops")["alert"]["detail"].string ?? ""
+    }
+
+    @Test("H2: an app Gatekeeper rejects, or one with no signature, is not installed; the image is shown only when asked")
+    func refusesUnverified() async throws {
+        let env = try Self.makeEnv()
+        defer { env.delete() }
+        // ad hoc and not on the stand-in list: the real `spctl` answers for it
+        let adHoc = try Self.makeImage(env, "Ad Hoc", apps: [("Stranger", "1.0")])
+        // on the list, but unsigned: the seal is checked for real and refuses it first
+        let unsigned = try Self.makeImage(env, "Unsigned") { try Self.makeApp($0, name: "Sketch Pad", version: "2.0", signed: false) }
+        var variables = env.env
+        variables.removeValue(forKey: "SE_GATEKEEPER_ACCEPTS")
+        try await SuperExplorerApp.withApp(startPath: env.fx.path, env: variables) { app in
+            try await Self.open(app, adHoc)
+            let detail = try await Self.waitAlert(app, "“Stranger” wasn’t installed")
+            #expect(detail.contains("Nothing in Applications was changed"))
+            _ = try await app.screenshot("H2-not-installed")
+            #expect(try await app.command("fileops.alert.button-2"))  // Cancel
+            try await app.waitUntil(timeout: 30, "done") { $0.feature("diskimage")["busy"].bool == false }
+            #expect(try await app.state().opened.isEmpty)
+            #expect(try !Self.attached(adHoc), "the image is ejected")
+        }
+        try await Self.withApp(env) { app in
+            try await Self.open(app, unsigned)
+            _ = try await Self.waitAlert(app, "“Sketch Pad” wasn’t installed")
+            #expect(try await app.command("fileops.alert.button-1"))  // Show Disk Image
+            try await app.waitUntil(timeout: 30, "handed to the system") {
+                $0.opened == [unsigned] && $0.feature("diskimage")["busy"].bool == false
+            }
+        }
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: env.applications.path)) == [])
     }
 
     @Test("an image that is not a single app opens as before, and nothing is installed")
