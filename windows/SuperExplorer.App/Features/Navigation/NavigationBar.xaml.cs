@@ -48,6 +48,7 @@ public sealed partial class NavigationBar : UserControl
             return null;
         });
 
+        Crumbs.LayoutUpdated += IdentifyEllipsis;
         Crumbs.ItemClicked += (sender, args) =>
         {
             if (args.Item is not Crumb crumb) return;
@@ -136,6 +137,38 @@ public sealed partial class NavigationBar : UserControl
     // the bar's own item is what a screen reader (and a test) activates: it gets the crumb's folder as its id
     private void NameCrumb(object sender, RoutedEventArgs e) => Identify(sender as TextBlock);
     private void NameCrumbAgain(FrameworkElement sender, DataContextChangedEventArgs e) => Identify(sender as TextBlock);
+
+    /// <summary>
+    /// The bar's own "More" button (the folders that do not fit, shown when the path is long) is not one of our items: it gets an id once it exists.
+    /// </summary>
+    private void IdentifyEllipsis(object? sender, object e)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(Crumbs);
+        while (stack.Count > 0)
+        {
+            var at = stack.Pop();
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(at); i++)
+            {
+                var child = VisualTreeHelper.GetChild(at, i);
+                // the "…" item is the one whose button shows the ellipsis text
+                if (child is TextBlock { Name: "PART_EllipsisTextBlock", Visibility: Visibility.Visible })
+                {
+                    for (var up = VisualTreeHelper.GetParent(child); up != null && up != Crumbs; up = VisualTreeHelper.GetParent(up))
+                    {
+                        if (up is not BreadcrumbBarItem button) continue;
+                        if (AutomationProperties.GetAutomationId(button).Length == 0)
+                        {
+                            AutomationProperties.SetAutomationId(button, "pathbar.more");
+                            AutomationProperties.SetName(button, "More folders");
+                        }
+                        break;
+                    }
+                }
+                else stack.Push(child);
+            }
+        }
+    }
 
     private static void Identify(TextBlock? label)
     {
