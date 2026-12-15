@@ -26,6 +26,12 @@ public static class Program
         const bool testSeams = false;
 #endif
         Environment = AppEnvironment.FromProcess(testSeams);
+        // "Retry as administrator": an elevated copy of its own (its own user data and instance), showing one folder
+        if (ElevatedLaunch.TryParse(args) is { } elevatedFolder)
+        {
+            Environment = ElevatedLaunch.For(Environment, elevatedFolder);
+            args = [];
+        }
         // a launch through the folder handler's registry entries (or its removal) is decided before anything else starts
         if (Features.DefaultFileManager.FolderHandlerEntry.Handle(args, Environment, out var handed) is { } done) return done;
         args = handed;

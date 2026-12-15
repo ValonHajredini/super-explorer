@@ -12,6 +12,7 @@ public sealed class AppRegistry
     public ContributionList<PaneOverrideContribution> PaneOverrides { get; } = new();
     public ContributionList<StatusItemContribution> StatusItems { get; } = new();
     public ContributionList<TopBarContribution> TopBars { get; } = new();
+    public ContributionList<OverlayContribution> Overlays { get; } = new();
     public ContributionList<ToolbarItemContribution> ToolbarItems { get; } = new();
     public ContributionList<TestStateContribution> TestStates { get; } = new();
     public ContributionList<TestCommandContribution> TestCommands { get; } = new();
@@ -23,5 +24,5 @@ public sealed class AppRegistry
     public IEnumerable<string> RefusedIds => Commands.RefusedIds.Concat(SidebarSections.RefusedIds).Concat(Views.RefusedIds)
         .Concat(PaneOverrides.RefusedIds).Concat(StatusItems.RefusedIds).Concat(TopBars.RefusedIds)
         .Concat(TestStates.RefusedIds).Concat(TestCommands.RefusedIds).Concat(SidebarFooters.RefusedIds)
-        .Concat(ToolbarItems.RefusedIds).Concat(ContextMenuItems.RefusedIds).Concat(SettingsPages.RefusedIds).Concat(SettingsSections.RefusedIds);
+        .Concat(ToolbarItems.RefusedIds).Concat(Overlays.RefusedIds).Concat(ContextMenuItems.RefusedIds).Concat(SettingsPages.RefusedIds).Concat(SettingsSections.RefusedIds);
 }
