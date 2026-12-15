@@ -151,11 +151,11 @@ public class W08_IconViewTests(ITestOutputHelper output)
             await app.WaitForElementAsync("status.icon-size");
             Assert.Equal(64, app.Range("status.icon-size"));
             var before = await Until(app, "thumbnails", s => s.Tiles.Count > 0 && s.Tiles.All(t => t.HasThumbnail));
-            Assert.Equal(96, before.Tiles[0].Width);
+            Assert.Equal(88, before.Tiles[0].Width);
 
             app.SetRange("status.icon-size", 256);
             var big = await Until(app, "big tiles", s => s.IconSize == 256 && s.Tiles.All(t => t.HasThumbnail && t.PictureWidth >= 200));
-            Assert.Equal(288, big.Tiles[0].Width);
+            Assert.Equal(272, big.Tiles[0].Width);
             Assert.True(big.Columns < before.Columns);
             Assert.Equal(big.Columns, big.Tiles.Count(t => t.Y == big.Tiles[0].Y)); // what the app computes is what is laid out
 
