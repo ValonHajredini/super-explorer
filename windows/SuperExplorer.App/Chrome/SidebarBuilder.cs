@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SuperExplorer.App.Extensibility;
+using SuperExplorer.App.Features.DragDrop;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 using Windows.ApplicationModel.DataTransfer;
@@ -245,24 +246,42 @@ public sealed class SidebarBuilder
 
     private void TakeDrops(NavigationViewItem target, Section section, Func<int> index)
     {
-        if (section.Contribution is not { Drop: { } drop, CanDrop: { } can }) return;
+        // Files dropped on the middle of a row that goes to a folder go into that folder (as in Explorer's navigation pane); the
+        // edges of a row, and a section's header, are where a drop pins or reorders (the section's own drop).
+        var folder = target.Tag is SidebarItem { IsDimmed: false, Activate: null } row ? row.Path : null;
+        var pins = section.Contribution is { Drop: not null, CanDrop: not null };
+        if (!pins && folder == null) return;
         target.AllowDrop = true;
-        target.DragOver += (_, args) =>
+        DropSite? Into(DragEventArgs args)
         {
-            args.Handled = true;
-            if (!can(args.DataView))
+            if (folder == null || !Features.DragDrop.DropTargets.CarriesFiles(args.DataView)) return null;
+            if (section.Contribution.DragFormat is { } own && args.DataView.Contains(own)) return null; // a row being moved
+            var y = args.GetPosition(target).Y / Math.Max(1, target.ActualHeight);
+            if (pins && (y < 0.25 || y > 0.75)) return null;
+            var pane = window.Model.ActivePane.Id;
+            return new DropSite(pane, folder, "sidebar:" + folder, target,
+                () => _ = window.Model.NavigateAsync(window.Model.ActivePane.Id, folder));
+        }
+        target.DragOver += async (_, args) =>
+        {
+            if (Into(args) is { } site)
             {
-                args.AcceptedOperation = DataPackageOperation.None;
+                await Features.DragDrop.DropTargets.OverAsync(window, args, _ => site, dropping: false);
                 return;
             }
-            var own = section.Contribution.DragFormat is { } format && args.DataView.Contains(format);
-            // never "move" for what comes from elsewhere: its source would delete the files
-            args.AcceptedOperation = own ? DataPackageOperation.Move
-                : args.AllowedOperations.HasFlag(DataPackageOperation.Link) ? DataPackageOperation.Link : DataPackageOperation.Copy;
-            args.DragUIOverride.Caption = own ? "Move here" : "Add to Sidebar";
+            if (!pins) return;
+            Features.DragDrop.DropService.For(window).DragEnded();
+            Pin(section, args);
         };
+        target.DragLeave += (_, _) => Features.DragDrop.DropService.For(window).DragEnded();
         target.Drop += async (_, args) =>
         {
+            if (Into(args) is { } site)
+            {
+                await Features.DragDrop.DropTargets.OverAsync(window, args, _ => site, dropping: true);
+                return;
+            }
+            if (section.Contribution is not { Drop: { } drop, CanDrop: { } can }) return;
             args.Handled = true;
             if (!can(args.DataView)) return;
             // below the middle of a row means after it
@@ -271,6 +290,22 @@ public sealed class SidebarBuilder
             try { await drop(window, args.DataView, index() + (after ? 1 : 0)); }
             finally { deferral.Complete(); }
         };
+    }
+
+    private static void Pin(Section section, DragEventArgs args)
+    {
+        if (section.Contribution is not { CanDrop: { } can }) return;
+        args.Handled = true;
+        if (!can(args.DataView))
+        {
+            args.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+        var own = section.Contribution.DragFormat is { } format && args.DataView.Contains(format);
+        // never "move" for what comes from elsewhere: its source would delete the files
+        args.AcceptedOperation = own ? DataPackageOperation.Move
+            : args.AllowedOperations.HasFlag(DataPackageOperation.Link) ? DataPackageOperation.Link : DataPackageOperation.Copy;
+        args.DragUIOverride.Caption = own ? "Move here" : "Add to Sidebar";
     }
 
     // a folder that is not there has no icon of its own: the plain folder's then

@@ -58,7 +58,7 @@ public class W13_SidebarTests
             await WaitForRowsAsync(app, home.Path, gamma, alpha, beta);
 
             // drag from another program pins the folder where it is dropped; a file in the same drag is left out
-            var effect = await app.DropFilesAsync([delta, fixture.At("quick-access.txt")], "sidebar:" + alpha);
+            var effect = await app.DropFilesAsync([delta, fixture.At("quick-access.txt")], "sidebar:" + alpha, down: 0.15); // the edge of a row pins; its middle drops INTO the folder (w_12)
             await WaitForFavoritesAsync(app, home.Path, gamma, delta, alpha, beta);
             Assert.Equal("Link", effect); // never "move": the source keeps its files
             await WaitForRowsAsync(app, home.Path, gamma, delta, alpha, beta);

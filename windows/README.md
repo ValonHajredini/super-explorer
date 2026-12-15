@@ -180,6 +180,31 @@ Explorer) and a copy of it is in the journal. Closing the last window cancels ev
 has cleaned up. Test state `features.transfers`; `SE_COPY_THROTTLE_MS` (only with `SE_E2E=1`) pauses a copy that long per
 256 KiB. Ids: `toolbar.transfers`, `transfers.title|line|current|cancel:<row>`; command `transfers.show`.
 
+## Drag and drop (w_12)
+
+`Core/DragDrop/DropRules` decides a drop (pure, unit-tested on a fake disk): Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes a
+shortcut; with no key a drop within a drive moves and one from another drive copies. A key the source does not allow is no drop. A
+folder never goes into itself or its own subfolder, and what is already in the folder is left alone (Ctrl in the folder an item is
+in makes a copy beside it). **Identity is the volume serial + the file id** (`Shell/DragDrop/FileProbe`, through `IFileProbe`), never a
+path string; a drive without ids falls back to the resolved path. `SpringLoader` is the pure "rested long enough" clock.
+
+`App/Features/DragDrop`: `DropService` (one per window: decide, perform, log, spring timer, the lit folder), `DropTargets.Attach`
+(makes any element take files; the caller says where a drag at a point would drop), `ViewDrops.Attach` (the details list and the icon
+grid: one call from the view), `FileDragSource` (drag out: the icon and name are the file, 6 px starts it, a row of the selection takes
+the whole selection, `DragImage` draws icon + name + "+N"). A drop is `FileOpsService.TransferAsync` (so progress, Cancel, journal and
+selection are w_09 / w_10's) or, for Alt, `FileOpsService.LinkAsync` (`Shell/DragDrop/Shortcuts`, "name - Shortcut.lnk", journaled as
+a new file). The sidebar's rows take files in the middle half of the row (the edges are the section's own: pin / reorder), address-bar
+crumbs and the tab strip (Core `TabDrop`, w_07) take them too. A drag resting 700 ms on a folder row, sidebar row or crumb opens it.
+
+- The source is told **Copy** for a drag from another program, also when the app moves: a source told "move" may delete what it
+  believes were copied. Our own drag is told the truth (Move) for the right cursor. `DragEventArgs.OriginalSource` is the list, not the
+  row: find rows by where the pointer is (`DropTargets.Under`).
+- Under `SE_E2E=1`: `dragdrop.e2e-drop` (`paths`, `target` = `background` | `entry:<path>` | `sidebar:<path>` | `crumb:<path>`, `keys`,
+  `offered`, `phase` = `drop` | `hover` | `leave`) hands the target what the system hands it; it does not wait for the transfer.
+  `SE_SPRING_DELAY_MS` sets the spring delay. State `features.dragdrop`: `log`, `springs`, `hovering`, `lastDrag` (count, image size).
+  `DropFilesAsync(paths, id, down:)` is a real OLE drag from another program; `DragAndDropAsync` a real own drag (modal: last act of a test).
+- Not wired yet: undo (w_28 reads the journal: a drop records `Move`, `Copy` and `NewFile`), the status bar's crumbs as drop targets.
+
 ## The right-click menu (w_11)
 
 - **A helper process shows it.** The app's executable started with `--menu-host` (`Shell/ContextMenu/MenuHost`, `App/Program.cs`)

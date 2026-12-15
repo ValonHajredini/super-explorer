@@ -61,17 +61,17 @@ public sealed partial class SuperExplorerApp
     }
 
     /// <summary>
-    /// A real OLE drag of <paramref name="paths"/> (the data Explorer drags) onto the element, dropped in its upper half. The
+    /// A real OLE drag of <paramref name="paths"/> (the data Explorer drags) onto the element, dropped <paramref name="down"/> of the way down it (a third by default). The
     /// source is a small window of the TEST process, shown over the app for the length of the drag. Answers what the source was
     /// told ("Link", "Copy", "None"…).
     /// </summary>
-    public async Task<string> DropFilesAsync(IReadOnlyList<string> paths, string ontoId)
+    public async Task<string> DropFilesAsync(IReadOnlyList<string> paths, string ontoId, double down = 1.0 / 3)
     {
         var target = (await WaitForElementAsync(ontoId)).Bounds;
         var effect = "";
         await WithInputAsync(async () =>
         {
-            var to = ToScreen(target.X + target.Width / 2, target.Y + target.Height / 3);
+            var to = ToScreen(target.X + target.Width / 2, target.Y + target.Height * down);
             PInvoke.GetWindowRect((HWND)window, out var frame);
             // in the app's lower right corner, well away from the sidebar
             var from = new System.Drawing.Point(frame.right - 120, frame.bottom - 120);
@@ -119,7 +119,8 @@ public sealed partial class SuperExplorerApp
                     }
                     await WiggleAsync(to);
                     RealInput.UsePhysicalPixels();
-                    Guard(to);
+                    // the drag's own caption and picture are windows of the source, this process: they are not "another program"
+                    if (!RealInput.Owns(Environment.ProcessId, to)) Guard(to);
                 }
                 catch
                 {
