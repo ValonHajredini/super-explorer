@@ -65,6 +65,7 @@ public sealed class ContextMenuFeature : Feature
             l => l with { OnlyWithoutShell = true });
 
         // New group (order 10), Add to Drop Stack (20) and Set apps (30) go before these two when their features are built
+        Line("new-group", ContextMenuGroup.Extras, 10, items, "groups.new");
         Line("add-to-sidebar", ContextMenuGroup.Extras, 40, items, "favorites.add");
         Line("copy-as-path", ContextMenuGroup.Extras, 50, items, "edit.copy-as-path",
             l => l with { Title = "Copy as path\tCtrl+Shift+C" });

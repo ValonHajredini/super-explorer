@@ -14,6 +14,12 @@ public sealed partial class BrowserModel(BrowserState state, DirectoryStore dire
 
     public BrowserState State { get; } = state;
 
+    /// <summary>What a pane's listing is narrowed by (the folders a group holds); null = nothing. Set by a feature; <see cref="RefilterAsync"/> after it changed its answer.</summary>
+    public Func<PaneState, Func<IEnumerable<FileEntry>, IEnumerable<FileEntry>>?>? EntryFilter { get; set; }
+
+    /// <summary>The filter's answer changed: every pane shows its listing again.</summary>
+    public Task RefilterAsync() => Task.WhenAll(entries.Values.Select(e => e.RefilterAsync()).ToList());
+
     /// <summary>A pane went somewhere else, or what it shows changed.</summary>
     public event Action<PaneId>? PaneChanged;
     /// <summary>A pane's selection changed by someone calling <see cref="SetSelection"/>.</summary>
@@ -25,7 +31,7 @@ public sealed partial class BrowserModel(BrowserState state, DirectoryStore dire
     {
         if (entries.TryGetValue(id, out var found)) return found;
         var pane = State.Pane(id) ?? throw new ArgumentException($"no pane {id}", nameof(id));
-        var made = new PaneEntries(pane, directories, names);
+        var made = new PaneEntries(pane, directories, names) { EntryFilter = p => EntryFilter?.Invoke(p) };
         made.Changed += () => PaneChanged?.Invoke(id);
         return entries[id] = made;
     }

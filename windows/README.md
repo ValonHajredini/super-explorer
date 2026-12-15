@@ -385,3 +385,33 @@ A card at the top of the sidebar (a new `SidebarHeaders` contribution point, set
 - **Staying correct:** items follow moves and renames made in the app (the journal), leave when recycled or deleted; a journal `Move` of exactly what the stack's own drag carried (judged by `DropStackDrag`, drag counter `FileDrag.Started` in place of the Mac's pasteboard change count, 6 s grace, and only while the drag's own transfer runs) makes the items leave when Keep is off. Outside the app: every 2 s (10 s above 2,000 items), only while a window shows the card, the items are looked at off the UI thread (`File.GetAttributes`, one `Directory.Exists` per drive root). An item that is gone shows "Missing — removing" for 1.8 s (`SE_DROPSTACK_LINGER_MS`, e2e only), is looked at again, then leaves with a line saying so; nothing is let go while a Move transfer runs. An item on a drive or share that is not there stays, dimmed, "Drive not connected", and is left out of a transfer.
 - **Test seams:** `features.dropstack` (items with state `present|missing|offline`, `vanishing`, summary, `keep`, `expanded`, `hidden`, `notice`, `saved`, `checks`, `available`, `lastAsk`, `dragging`, `card`). Ids: `dropstack.card|empty|fan|count|summary|toggle-items|clear|list|move-all|copy-all|keep|notice`, `dropstack.row:<path>`, `dropstack.remove:<path>`. Commands: `dropstack.add|move-all|copy-all|clear|keep|toggle-items`, `view.toggle-drop-stack`. The folder picker answers (under `SE_E2E=1`) from `<user data>\e2e-dropstack-pick.json` (`{"path": …}`, used up; none = cancelled). Test commands `dropstack.e2e-drop` (`paths`: what a drop on the card adds) and `dropstack.e2e-drag` (`phase: begin|end`, `moved`: the begin and end of the stack's own drag, so a following `dragdrop.e2e-drop` with `own: true` is judged as its drop). The real drag out is the last act of its test (`W25_DropStackTests.ADragFromAnotherProgram…`).
 - **Hand checks:** dragging the fan into Explorer or another program (a move done there is not in our journal; it is learned by the look at the items), a real unplugged USB drive / network share, the real folder picker, VoiceOver on the card.
+
+## Groups of folders (w_24)
+
+A group shows folders together as one tile above the list of the folder it lives in; nothing moves on disk. Mac story G1.
+
+- **Rules** are Core (`Groups/GroupBook.cs`, tests `GroupsTests.cs`): a folder lives in ONE group (adding it to another takes it out of the
+  first), `SuggestedColor` (blue, orange, green, purple, red, yellow, gray: the first the folder does not use), `UniqueName` ("New group",
+  "New group 2"), a blank rename is ignored, `Forget` (recycled / deleted: a group that lost its last folder this way goes, one the user
+  emptied stays), `Apply` (a look-up's answers: moved, gone, waiting; a group whose own folder was renamed behind our back follows its
+  folders), `GroupMoves.Rebase` (innermost move wins, never a chain), lenient `FromJson` (a damaged group is dropped, an unknown colour is blue).
+- **Tracking** (`GroupResolver`, pure; the disk is asked through functions): each folder carries its NTFS file id (`FolderIdentity.Of`, made
+  in the background right after it joined, by the first look-up). The id answers before the path: a stranger that took the name is never the
+  member (ours is found by id, or is gone). A drive without lasting ids falls back to the path. Gone only when the nearest place above that
+  can be asked says so; a place that cannot (a drive that is not there, no permission) waits and the group is shown "away" (dimmed, "· away").
+  `GroupsStore` (one per app, `settings\groups.json`) looks everything up every 2 s while a window is open (nothing is asked with no group)
+  and on `FileJournal.Recorded`: Move / Rename rebase, Recycle / Delete forget, at once.
+- **Seams I added** (shared, additive): `PaneTops` (`Extensibility/PaneTops.cs`, `PaneTopContribution(Id, Order, Create)`: strips above a pane's
+  view, stacked by order by `PaneHost`; the groups strip is order 20), `BrowserModel.EntryFilter` + `RefilterAsync()` / `PaneEntries.EntryFilter`
+  (narrows a listing, not a search's rows; a refilter lets go of a selected entry the filter hides), `StatusBarSeams.GroupCount`.
+- **UI** (`Features/Groups`): File ▸ New group with selection (**Ctrl+Alt+G**, command `groups.new`, selected folders only; also the right-click
+  line, block Extras order 10); the list and icon views hide the folders a group holds (`GroupViews`); the strip "Groups in <folder>" (`groups.strip`,
+  tiles `groups.tile:<id>`, `groups.new-tile`, no height without a group or while searching) opens a flyout: name (click or pencil renames in
+  place, Enter / Esc), "N folders · in <folder>", the folders (open, X takes out), Add folder… (the folder picker; under e2e the file
+  `<SE_USER_DATA>\e2e-groups-pick.json` `{"path": …}`), seven colour swatches, Show in sidebar, Ungroup. A new group opens its flyout with the name
+  ready to type. The sidebar's Groups section (order 25, hidden while empty; rows `sidebar:group:<id>`; a click goes to the group's folder and opens it).
+  The status bar says "7 items, 3 groups".
+- **Test state** `features.groups`: `groups` (id, name, color, parent, folders {path, id}, showInSidebar, away), `strip`, `hiddenHere`, `lookups`;
+  test command `groups.test.look-up` (one look-up now). e2e: `W24_GroupsTests`.
+- **Hand checks**: the real folder picker; a group on a drive that is unplugged (away) and comes back; ReFS / exFAT drives; Windows 11.
+- Not built (as on the Mac, D2): dragging folders onto a folder or tile to make or fill a group.

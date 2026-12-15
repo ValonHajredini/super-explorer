@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SuperExplorer.App.Extensibility;
 using SuperExplorer.App.Features.Navigation;
@@ -9,15 +10,22 @@ namespace SuperExplorer.App.Chrome;
 /// <summary>Holds one pane's view: the first matching pane override, else the view registered for the pane's view mode.</summary>
 public sealed class PaneHost
 {
-    private readonly Panel host;
+    private readonly Grid holder = new();
+    private readonly StackPanel strips = new();
     private readonly PaneContext context;
     private string? currentId;
     private IPaneView? current;
 
     public PaneHost(Panel host, WindowContext window, PaneId pane)
     {
-        this.host = host;
+        // the strips (groups, launcher…) stack above the view
+        holder.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        holder.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        holder.Children.Add(strips);
+        host.Children.Add(holder);
         context = new PaneContext(window, pane);
+        foreach (var top in window.Registry.PaneTops.Items)
+            if (top.Create(context) is { } strip) strips.Children.Add(strip);
         window.Model.PaneChanged += id =>
         {
             if (id == context.PaneId) Show();
@@ -36,8 +44,10 @@ public sealed class PaneHost
         if (id == currentId) return; // the view that is up follows the model itself
         currentId = id;
         var made = current = replaced != null ? replaced.Create(context) : view.Create(context);
-        host.Children.Clear();
-        host.Children.Add(made.Element);
+        for (var i = holder.Children.Count - 1; i >= 0; i--)
+            if (!ReferenceEquals(holder.Children[i], strips)) holder.Children.RemoveAt(i);
+        Grid.SetRow(made.Element, 1);
+        holder.Children.Add(made.Element);
         made.FocusContent();
     }
 }

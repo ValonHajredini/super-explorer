@@ -24,6 +24,9 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
     private IReadOnlyList<FileEntry>? overridden;
     private int overrideTicket;
 
+    /// <summary>Narrows what the folder's listing shows (the folders a group holds): null = no filter. Not applied to a search's rows.</summary>
+    public Func<PaneState, Func<IEnumerable<FileEntry>, IEnumerable<FileEntry>>?>? EntryFilter { get; set; }
+
     public IReadOnlyList<FileEntry> Entries { get; private set; } = [];
     public LoadState State { get; private set; } = LoadState.Loading;
     /// <summary>Why the folder cannot be shown; set exactly while <see cref="State"/> is <see cref="LoadState.Failed"/>.</summary>
@@ -41,6 +44,9 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
         if (showHidden == pane.ShowHidden && sort == pane.Sort) return listingTask;
         return listing == null ? listingTask : ShowAsync(listing);
     }
+
+    /// <summary>What <see cref="EntryFilter"/> answers changed although the listing did not: shows the listing again, and lets go of a selected entry the filter now hides.</summary>
+    public Task RefilterAsync() => closed || listing == null || listing.Failed ? Task.CompletedTask : ShowAsync(listing, prune: true);
 
     /// <summary>Lists the folder again; the rows on screen stay until the new ones are here.</summary>
     public Task ReloadAsync() => closed ? Task.CompletedTask : ListAsync(keepRows: true);
@@ -132,14 +138,15 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
         return Task.CompletedTask;
     }
 
-    private async Task ShowAsync(DirectoryListing source)
+    private async Task ShowAsync(DirectoryListing source, bool prune = false)
     {
         if (overridden != null) return; // a search's results are on show; the folder is kept for when they go
         var mine = ++showTicket;
         var hidden = showHidden = pane.ShowHidden;
         var by = sort = pane.Sort;
         if (source.Failed) return;
-        var rows = await Task.Run(() => EntryPipeline.Display(source.Entries, hidden, by, names));
+        var narrow = EntryFilter?.Invoke(pane);
+        var rows = await Task.Run(() => EntryPipeline.Display(narrow == null ? source.Entries : narrow(source.Entries), hidden, by, names));
         if (mine != showTicket) return;
         // nothing to tell the views when a change on disk left the rows as they are
         var same = State == LoadState.Loaded && Entries.SequenceEqual(rows);
@@ -149,7 +156,7 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
             Error = null;
             State = LoadState.Loaded;
         }
-        var pruned = fresh && PruneSelection(rows);
+        var pruned = (fresh || prune) && PruneSelection(rows);
         if (!same || pruned) Changed?.Invoke();
     }
 

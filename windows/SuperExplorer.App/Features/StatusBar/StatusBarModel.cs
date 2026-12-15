@@ -230,7 +230,7 @@ internal sealed class StatusBarModel
         if (Hidden || window.StatusBar is not { } bar) return;
         fits++;
 
-        string CountText(bool shortForm) => items is { } n ? StatusText.Items(n, shortForm: shortForm) : "";
+        string CountText(bool shortForm) => items is { } n ? StatusText.Items(n, StatusBarSeams.GroupCount?.Invoke(window) ?? 0, shortForm) : "";
         string SelectionText(bool shortForm)
         {
             if (selected == 0) return "";
