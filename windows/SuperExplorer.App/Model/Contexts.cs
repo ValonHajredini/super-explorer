@@ -20,6 +20,8 @@ public sealed class WindowContext(BrowserModel model, AppRegistry registry, AppS
     public Features.Tabs.TabWindow? Host { get; set; }
     /// <summary>Gives the keyboard to the active pane's view (after typing in a bar).</summary>
     public Action? FocusActivePane { get; set; }
+    /// <summary>What a pane with no rows says when something other than its folder is why (a search under way, or finding nothing); null = nothing special.</summary>
+    public Func<PaneId, string?>? PaneNotice { get; set; }
 
     private Action? closing;
     private bool closed;

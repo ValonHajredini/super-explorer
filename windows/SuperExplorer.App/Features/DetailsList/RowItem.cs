@@ -15,6 +15,11 @@ public sealed partial class RowItem(FileEntry entry) : INotifyPropertyChanged
     public string Created => Entry.Created is { } utc ? Formatting.FormatDate(utc.ToLocalTime()) : "";
     public string Kind => Entry.Kind;
     public string Size => Formatting.SizeText(Entry);
+    /// <summary>The folder being searched, while this row is a search result (then <see cref="Where"/> says where the hit lives).</summary>
+    public string? SearchRoot { get; init; }
+    public SearchScope SearchScope { get; init; }
+    /// <summary>A search result's Folder column.</summary>
+    public string Where => SearchRoot == null ? "" : SearchText.FolderOf(SearchRoot, Entry.Path, SearchScope);
     /// <summary>Hidden items shown on request are drawn faded, as Explorer draws them.</summary>
     public double IconOpacity => isCut || Entry.IsHiddenFromList ? 0.5 : 1;
     public double NameOpacity => isCut ? 0.5 : 1;

@@ -197,6 +197,29 @@ has cleaned up. Test state `features.transfers`; `SE_COPY_THROTTLE_MS` (only wit
 - **Tests** build the menu without showing it (`contextmenu.build`, `contextmenu.choose`, `contextmenu.sidebar`; state
   `features.contextmenu`). A test never chooses another program's line.
 
+## Search (w_17)
+
+Ctrl+F focuses the search box at the right of the toolbar (`search.field`; the button beside it, `search.scope`, picks the scope and
+the heavy-folder switch). Typing searches the active pane's folder and below as you type (150 ms debounce; every keystroke cancels the
+walk before it). Esc, an emptied box, Back, Up or any navigation end the search and bring the folder back with its selection.
+
+- **The state is the pane's**: `PaneState.Search` (`SearchSpec`: text, scope, skip-heavy); non-null means searching. `BrowserModel`
+  rules for Back / navigate / session live in Core (`PaneSearch.cs`, `SearchTests`).
+- **The hits are the pane's entries**: `PaneEntries.SetOverrideAsync` (like the Mac's `setOverride`), so the details list, the status
+  bar, Open, Copy, Rename, Delete, drag and the context menu work on results with no code of their own. The list adds a Folder column
+  (`ListColumnId.Folder`, only while searching) and draws the matched part of each name in bold (`NameFolding.MatchRanges`).
+- **The walk** (`SearchEngine`, Core): level by level with 6 workers, batches of 64 hits / 50 ms, capped at 5,000 (status line says
+  so), junctions and symlinks (reparse points) are never entered, hidden and system items only when hidden files are shown,
+  `HeavyFolders` skipped while the switch is on. `SearchStore` (App) publishes at most every 250 ms and searches again after our own
+  file operations (`FileJournal.Recorded`).
+- **This PC** asks the Windows Search index (`Shell/WindowsSearchIndex`, ADODB `Search.CollatorDSO`). Under `SE_E2E=1`,
+  `SE_SEARCH_ROOT=<folder>` makes this PC a walk of that folder instead (a test never asks the real index).
+- **Test state** `features.search` (`pane`: active, text, scope, running, count, truncated, status, started, cancelled; `list`: rows
+  with `bold` runs and `where`; `boxText`, `boxFocused`). Commands `search.focus`, `search.cancel`, `search.scope.subfolders|folder|pc`,
+  `search.skip-heavy`. Ids `search.field`, `search.scope`, `status.search`, `column:folder`.
+- **Limits**: changes made by other programs are not followed (only our own operations re-run the search); the real index query and
+  Ctrl+F / Esc with a real keyboard are hand-checked (the latter has an input test).
+
 ## Dependencies (and why)
 
 | Package | Why |

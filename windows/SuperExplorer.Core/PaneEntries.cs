@@ -21,6 +21,8 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
     private int folderTicket;
     private int showTicket;
     private bool closed;
+    private IReadOnlyList<FileEntry>? overridden;
+    private int overrideTicket;
 
     public IReadOnlyList<FileEntry> Entries { get; private set; } = [];
     public LoadState State { get; private set; } = LoadState.Loading;
@@ -35,6 +37,7 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
     {
         if (closed) return Task.CompletedTask;
         if (folder == null || !PathUtil.Comparer.Equals(folder, pane.Path)) return ListAsync(keepRows: false);
+        if (overridden != null) return sort == pane.Sort ? Task.CompletedTask : ShowOverrideAsync();
         if (showHidden == pane.ShowHidden && sort == pane.Sort) return listingTask;
         return listing == null ? listingTask : ShowAsync(listing);
     }
@@ -53,9 +56,44 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
         folder = null;
     }
 
+    /// <summary>The entries are somebody else's (a search's results) while this is non-null; the folder's own listing is still kept.</summary>
+    public bool IsOverridden => overridden != null;
+
+    /// <summary>
+    /// Shows <paramref name="rows"/> in place of the folder's entries (a search's hits), in the pane's sort; null gives the folder back.
+    /// The folder stays listed and watched underneath, so it is there at once when the override ends. The selection is left alone.
+    /// </summary>
+    public Task SetOverrideAsync(IReadOnlyList<FileEntry>? rows)
+    {
+        if (closed) return Task.CompletedTask;
+        overrideTicket++;
+        overridden = rows;
+        if (rows != null) return ShowOverrideAsync();
+        showTicket++;
+        // the folder's rows are shown again: a listing in hand is applied now, else the one under way will be
+        return listing != null && !listing.Failed && folder != null && PathUtil.Comparer.Equals(folder, pane.Path)
+            ? ShowAsync(listing)
+            : Task.CompletedTask;
+    }
+
+    private async Task ShowOverrideAsync()
+    {
+        var mine = ++overrideTicket;
+        showTicket++;
+        var rows = overridden!;
+        var by = sort = pane.Sort;
+        var sorted = rows.Count == 0 ? [] : await Task.Run(() => ExplorerOrder.Sorted(rows, by, foldersFirst: true, names));
+        if (mine != overrideTicket || closed) return;
+        Entries = sorted;
+        Error = null;
+        State = LoadState.Loaded;
+        Changed?.Invoke();
+    }
+
     private Task ListAsync(bool keepRows)
     {
         var target = pane.Path;
+        if (folder != null && !PathUtil.Comparer.Equals(folder, target)) overridden = null; // another folder: the search is over
         var mine = ++folderTicket;
         showTicket++;
         folder = target;
@@ -96,6 +134,7 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
 
     private async Task ShowAsync(DirectoryListing source)
     {
+        if (overridden != null) return; // a search's results are on show; the folder is kept for when they go
         var mine = ++showTicket;
         var hidden = showHidden = pane.ShowHidden;
         var by = sort = pane.Sort;

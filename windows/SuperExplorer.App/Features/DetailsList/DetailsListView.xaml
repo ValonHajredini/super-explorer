@@ -57,6 +57,8 @@
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Modified, Mode=OneWay}" />
                         <TextBlock local:ColumnsPanel.Column="created" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Created, Mode=OneWay}" />
+                        <TextBlock local:ColumnsPanel.Column="folder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Where, Mode=OneWay}" />
                         <TextBlock local:ColumnsPanel.Column="kind" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Kind, Mode=OneWay}" />
                         <TextBlock local:ColumnsPanel.Column="size" VerticalAlignment="Center" HorizontalAlignment="Right"

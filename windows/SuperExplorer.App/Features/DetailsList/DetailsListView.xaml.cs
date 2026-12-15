@@ -45,10 +45,16 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
     private ScrollState? pendingScroll;
     private int ticket;
     private bool applying, pushing, wantsFocus, subscribed;
+    /// <summary>The pane is showing search results: the Folder column is on and the match is drawn in bold.</summary>
+    private SearchSpec? search;
+    private string? searchRoot;
+    private readonly ConditionalWeakTable<TextBlock, object> marked = [];
+    private static readonly Dictionary<PaneId, WeakReference<DetailsListView>> Live = [];
 
     public DetailsListView(PaneContext context)
     {
         this.context = context;
+        Live[context.PaneId] = new WeakReference<DetailsListView>(this);
         InitializeComponent();
         header = new ListHeader(Header, Insertion);
         header.SortRequested += column => _ = ListPreferences.SortByAsync(context.Window, context.PaneId, column.SortKey());
@@ -137,6 +143,14 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
     private void Show()
     {
         var pane = context.Pane;
+        if (!Equals(search, pane.Search) && (search == null) != (pane.Search == null))
+        {
+            // results take the place of the folder's rows, and the folder's take theirs back: a new list, not a few changes
+            shownFolder = null;
+            pendingScroll = null;
+        }
+        search = pane.Search;
+        searchRoot = pane.Search == null ? null : pane.Path;
         if (folder == null || !PathUtil.Same(folder, pane.Path))
         {
             folder = pane.Path;
@@ -144,9 +158,10 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
             arrived.Restart();
             ListPreferences.Arrive(context.Window, context.PaneId);
         }
-        ApplyLayout(ListPreferences.Columns(context.Window, context.PaneId));
+        ApplyLayout(Effective(ListPreferences.Columns(context.Window, context.PaneId)));
 
         var entries = context.Entries;
+        Empty.Text = search != null ? context.Window.PaneNotice?.Invoke(context.PaneId) ?? "No results." : "This folder is empty.";
         Empty.Visibility = entries.State == LoadState.Loaded && entries.Entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!ReferenceEquals(requested, entries.Entries)) _ = ShowRowsAsync(entries.Entries);
         else TryRestoreScroll();
@@ -185,7 +200,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         // the same folder in the same order (a great many files came or went): stay where the user was
         var stay = sameFolder && shownSort == context.Pane.Sort && pendingScroll == null ? SaveScrollState() : null;
         var clock = Stopwatch.StartNew();
-        var made = new RowList(next.Select(e => new RowItem(e)));
+        var made = new RowList(next.Select(MakeRow));
         if (made.Count == 0 && takeFocus)
         {
             // move the keyboard off the rows BEFORE they go
@@ -226,7 +241,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         telling = false;
         applying = true;
         for (var i = diff.Removed.Count - 1; i >= 0; i--) rows.RemoveAt(diff.Removed[i]);
-        foreach (var i in diff.Inserted) rows.Insert(i, new RowItem(next[i]));
+        foreach (var i in diff.Inserted) rows.Insert(i, MakeRow(next[i]));
         foreach (var i in diff.Changed)
             if (rows[i].Update(next[i])) _ = LoadIconAsync(rows[i]);
         shown = next;
@@ -245,6 +260,9 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         }
         TryRestoreScroll();
     }
+
+    private RowItem MakeRow(FileEntry entry) =>
+        new(entry) { SearchRoot = searchRoot, SearchScope = search?.Scope ?? SearchScope.Subfolders };
 
     private void LogShown(long rowsMilliseconds)
     {
@@ -269,7 +287,12 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         if (args.ItemContainer.ContentTemplateRoot is ColumnsPanel panel)
         {
             panel.Layout = layout;
-            if (panel.FindName("NameText") is TextBlock name) Watch(name);
+            if (panel.FindName("NameText") is TextBlock name)
+            {
+                Watch(name);
+                // after the x:Bind has set the plain text (it would take the bold runs away again)
+                args.RegisterUpdateCallback(1, (_, a) => { if (a.Item is RowItem current) MarkMatch(name, current.Name); });
+            }
         }
         if (row.IconRequested) return;
         row.IconRequested = true;
@@ -305,6 +328,58 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
                 AutomationProperties.SetHelpText(container, full ?? "");
                 return;
             }
+    }
+
+    /// <summary>A search result shows the part of its name that matched in bold; a row of a folder shows plain text again.</summary>
+    private void MarkMatch(TextBlock name, string text)
+    {
+        var wanted = search?.Text.Trim();
+        var ranges = string.IsNullOrEmpty(wanted) ? [] : NameFolding.MatchRanges(wanted, text);
+        if (ranges.Count == 0)
+        {
+            if (marked.TryGetValue(name, out _))
+            {
+                marked.Remove(name);
+                name.Inlines.Clear();
+                name.Text = text;
+            }
+            return;
+        }
+        marked.AddOrUpdate(name, name);
+        name.Inlines.Clear();
+        var at = 0;
+        foreach (var range in ranges)
+        {
+            if (range.Start > at) name.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[at..range.Start] });
+            name.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+            {
+                Text = text.Substring(range.Start, range.Length), FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+            });
+            at = range.End;
+        }
+        if (at < text.Length) name.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text[at..] });
+    }
+
+    /// <summary>For the tests: the names on screen with the stretches drawn in bold, and the Folder column's texts.</summary>
+    public static object? Describe(PaneId pane)
+    {
+        if (!Live.TryGetValue(pane, out var weak) || !weak.TryGetTarget(out var view) || view.List.ItemsPanelRoot == null) return null;
+        var rows = new List<object>();
+        foreach (var container in view.List.ItemsPanelRoot.Children.OfType<SelectorItem>())
+        {
+            if (container.ContentTemplateRoot is not ColumnsPanel panel || panel.FindName("NameText") is not TextBlock name
+                || view.List.ItemFromContainer(container) is not RowItem row) continue;
+            var bold = name.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>()
+                .Where(r => r.FontWeight.Weight >= 700).Select(r => r.Text).ToList();
+            rows.Add(new { name = row.Name, bold, where = row.Where });
+        }
+        return new
+        {
+            searching = view.search != null,
+            folderColumn = view.layout.IsVisible(ListColumnId.Folder),
+            order = view.layout.Visible.Select(c => c.Key()).ToList(),
+            rows,
+        };
     }
 
     // MARK: cut items and renaming (the Features/FileOps seam)
@@ -578,10 +653,15 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
                 if (container.ContentTemplateRoot is ColumnsPanel line) line.Layout = next;
     }
 
+    /// <summary>A search's results have the Folder column, right after the name; a folder's own list never does.</summary>
+    private ListColumnLayout Effective(ListColumnLayout saved) =>
+        search == null ? saved.WithVisible(false, ListColumnId.Folder) : saved.WithVisible(true, ListColumnId.Folder).MovedVisible(ListColumnId.Folder, 1);
+
     private void Remember(ListColumnLayout next)
     {
         ApplyLayout(next);
-        ListPreferences.SetColumns(context.Window, context.PaneId, next);
+        // the Folder column belongs to the results: the folder's remembered columns do not keep it
+        ListPreferences.SetColumns(context.Window, context.PaneId, next.WithVisible(false, ListColumnId.Folder));
     }
 
     /// <summary>The header starts where the rows' columns do (the list style decides that).</summary>
@@ -615,12 +695,13 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         Remember(next);
     }
 
-    private static string Text(FileEntry entry, ListColumnId column) => column switch
+    private string Text(FileEntry entry, ListColumnId column) => column switch
     {
         ListColumnId.Name => entry.Name,
         ListColumnId.Date => Formatting.DateText(entry),
         ListColumnId.Created => entry.Created is { } utc ? Formatting.FormatDate(utc.ToLocalTime()) : "",
         ListColumnId.Kind => entry.Kind,
+        ListColumnId.Folder => searchRoot == null ? "" : SearchText.FolderOf(searchRoot, entry.Path, search?.Scope ?? SearchScope.Subfolders),
         _ => Formatting.SizeText(entry),
     };
 

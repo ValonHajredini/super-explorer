@@ -58,7 +58,7 @@ public sealed partial class PaneState
         ShowHidden = showHidden;
     }
 
-    public bool CanGoBack => HistoryIndex > 0;
+    public bool CanGoBack => HistoryIndex > 0 || Search != null;
     public bool CanGoForward => HistoryIndex < history.Count - 1;
     public bool CanGoUp => !PathUtil.IsRoot(Path);
 
@@ -70,6 +70,7 @@ public sealed partial class PaneState
     public void Navigate(string path, IEnumerable<string>? select = null, bool replace = false)
     {
         var target = PathUtil.Normalize(path);
+        CloseSearch();
         if (!PathUtil.Comparer.Equals(target, Path))
         {
             if (replace)
@@ -98,13 +99,15 @@ public sealed partial class PaneState
         Anchor = Selection.Count > 0 ? Selection[^1] : null;
     }
 
-    public bool GoBack() => Go(HistoryIndex - 1);
+    /// <summary>Back closes a search first (the folder and the history stay as they were); then it walks the history.</summary>
+    public bool GoBack() => Search != null ? CloseSearch() : Go(HistoryIndex - 1);
     public bool GoForward() => Go(HistoryIndex + 1);
 
     /// <summary>Jump to another entry of the history. The selection comes back as it was left.</summary>
     public bool Go(int index)
     {
         if (index < 0 || index >= history.Count || index == HistoryIndex) return false;
+        CloseSearch();
         RememberLeaving();
         HistoryIndex = index;
         Path = history[index];

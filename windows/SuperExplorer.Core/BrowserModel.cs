@@ -36,7 +36,15 @@ public sealed partial class BrowserModel(BrowserState state, DirectoryStore dire
     public Task NavigateAsync(PaneId id, string path, IEnumerable<string>? select = null)
     {
         RememberScroll(id);
-        return State.Navigate(id, path, select) ? Entries(id).UpdateAsync() : Task.CompletedTask;
+        var searching = State.Pane(id)?.Search != null;
+        if (!State.Navigate(id, path, select)) return Task.CompletedTask;
+        if (searching)
+        {
+            // going somewhere ends a search, even into the folder it was in: whoever follows the search hears of it first
+            SelectionChanged?.Invoke(id);
+            PaneChanged?.Invoke(id);
+        }
+        return Entries(id).UpdateAsync();
     }
 
     public Task SetShowHiddenAsync(PaneId id, bool on) =>
@@ -59,6 +67,9 @@ public sealed partial class BrowserModel(BrowserState state, DirectoryStore dire
 
     /// <summary>Something about how the pane is shown changed (a column, a setting): views and menus look again.</summary>
     public void Announce(PaneId id) => PaneChanged?.Invoke(id);
+
+    /// <summary>The pane's selection was changed by the model's own rules (a search ended and handed the old one back): views read it again.</summary>
+    public void AnnounceSelection(PaneId id) => SelectionChanged?.Invoke(id);
 
     /// <summary>The selected entries the pane shows, in the order it shows them.</summary>
     public IReadOnlyList<FileEntry> SelectedEntries(PaneId id)

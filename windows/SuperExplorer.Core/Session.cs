@@ -189,9 +189,10 @@ public sealed partial class PaneState
     {
         var lower = Math.Max(0, HistoryIndex - Core.SessionSnapshot.HistoryReach);
         var upper = Math.Min(history.Count, HistoryIndex + Core.SessionSnapshot.HistoryReach + 1);
-        var keep = Selection.Count <= Core.SessionSnapshot.SelectionLimit;
+        var selection = Search != null ? FolderSelection() : Selection;
+        var keep = selection.Count <= Core.SessionSnapshot.SelectionLimit;
         return new SessionPane(
-            Path, history.GetRange(lower, upper - lower), HistoryIndex - lower, keep ? Selection.ToList() : [], keep ? Anchor : null,
+            Path, history.GetRange(lower, upper - lower), HistoryIndex - lower, keep ? selection.ToList() : [], keep && (Search == null || (Anchor != null && selection.Contains(Anchor, PathUtil.Comparer))) ? Anchor : null,
             ViewMode, Sort, ShowHidden);
     }
 
