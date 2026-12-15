@@ -1887,6 +1887,14 @@ a caller says another), a view takes its own `PaneContext`.
   Info window stays with the items it was opened for; a click on the toolbar or the sidebar never changes the active pane (they are not
   in a pane).
 
+### Hostile files (H5: the parsers that run in this process)
+
+The app is unsandboxed, so what reads a file from elsewhere has a limit and a CoreTests test (`H5_Hostile*Tests`): ZIP entries may
+not share data, a link target is at most `PATH_MAX`; XML parts with endless attributes, nesting or namespace declarations are refused
+before `XMLParser` (libxml2 is quadratic there and cannot be cancelled); cell text is cut by code points as well as characters; padding
+rows count against the workbook's budget; the Finder tag attribute is bounded before any name is copied, and `URLResourceValues.tagNames`
+is only asked after `TagStorage.systemMayRead` (a property list can list one long string thousands of times). Keep these when adding a reader.
+
 ### Release builds, the DMG and About (R2: `scripts/`, `Makefile`, `VERSION`, `Features/About`, Core `DistributionBuild` / `AboutInfo`)
 
 - **One version.** `VERSION` (repo root, `0.1.0`) is the source of truth. `scripts/stamp-version.sh <Info.plist>` writes it into
