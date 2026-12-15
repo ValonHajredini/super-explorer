@@ -277,3 +277,13 @@ disk, goes to `explorer.exe`. **The real effect on Windows (double-click, Win+E)
 | xunit, xunit.runner.visualstudio, Microsoft.NET.Test.Sdk | the test framework (test projects only) |
 
 Nothing else. A new dependency needs its reason written here.
+
+## Release package, installer and About (w_21)
+
+`windows\installer\build-installer.ps1` builds the Release app (no test seams, every `SE_*` variable ignored) into `installer\out\stage`,
+a portable zip, and — **when Inno Setup 6 is installed** — a per-user `SuperExplorer-<version>-setup.exe` (no admin, Start menu, "Apps &
+features", optional "Open in Super Explorer" folder verb, the uninstaller runs `--remove-folder-handler`). `installer\verify-package.ps1`
+checks the result (version equals `VERSION`, contents, no test seams, signature status). Signing only with `SIGN_PFX` /
+`SIGN_PFX_PASSWORD`; unsigned is reported and SmartScreen will warn. Winget manifests are prepared in `installer\winget`, not published.
+Help ▸ About Super Explorer shows name, version, build and the licence. Decision, limits and the hand check: `windows_tasks\w_21_installer-and-release.md`.
+**Not done on this machine: the setup.exe was never built or run (Inno Setup absent), nothing was installed, signed or uploaded.**

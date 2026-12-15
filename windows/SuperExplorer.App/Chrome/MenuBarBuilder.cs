@@ -7,7 +7,7 @@ namespace SuperExplorer.App.Chrome;
 /// <summary>The menu bar, built from the commands that have a menu placement.</summary>
 public static class MenuBarBuilder
 {
-    private static readonly string[] MenuOrder = ["File", "Edit", "View", "Go"];
+    private static readonly string[] MenuOrder = ["File", "Edit", "View", "Go", "Help"];
 
     public static void Build(MenuBar bar, WindowContext window)
     {
