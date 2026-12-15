@@ -23,7 +23,16 @@ public static class CompressPlan
     }
 
     /// <summary>"Folder.zip" / "a.txt.zip" for one item, "Archive.zip" for several.</summary>
-    public static string ArchiveName(IReadOnlyList<string> sources) => sources.Count == 1 ? PathUtil.Name(sources[0]) + ".zip" : MultiName;
+    public static string ArchiveName(IReadOnlyList<string> sources) => sources.Count == 1 ? OneName(sources[0]) + ".zip" : MultiName;
+
+    /// <summary>Explorer's way: a file loses its extension ("report.pdf" → "report.zip"), a folder keeps its whole name.</summary>
+    private static string OneName(string path)
+    {
+        var name = PathUtil.Name(path);
+        if (Directory.Exists(PathUtil.ForApi(path))) return name;
+        var stem = Path.GetFileNameWithoutExtension(name);
+        return stem.Length == 0 ? name : stem;
+    }
 
     /// <summary>The n-th name of an archive: "Archive.zip", "Archive (2).zip".</summary>
     public static string Numbered(string name, int n)

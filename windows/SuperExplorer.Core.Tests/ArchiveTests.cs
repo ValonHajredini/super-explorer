@@ -321,6 +321,16 @@ public sealed class ArchiveTests : IDisposable
     }
 
     [Fact]
+    public void AFileLosesItsExtensionInTheArchiveNameAndAFolderKeepsItsName()
+    {
+        temp.File("src/report.final.pdf");
+        Directory.CreateDirectory(temp.At("src/v1.2"));
+        Assert.Equal("report.final.zip", CompressPlan.ArchiveName([temp.At("src/report.final.pdf")]));
+        Assert.Equal("v1.2.zip", CompressPlan.ArchiveName([temp.At("src/v1.2")]));
+        Assert.Equal("Archive (2).zip", CompressPlan.Numbered("Archive.zip", 2));
+    }
+
+    [Fact]
     public void CompressThenExtractGivesTheSameFiles()
     {
         temp.File("src/Photos/a.txt", new string('a', 100_000));

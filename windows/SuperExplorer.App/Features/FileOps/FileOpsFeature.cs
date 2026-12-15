@@ -38,8 +38,10 @@ public sealed class FileOpsFeature : Feature
             (s, c) => s.NewAsync(c.PaneId, NewFileKind.Text));
         Add("file.new-markdown-file", 22, "New Markdown file", "File", 1, null, false, Listed,
             (s, c) => s.NewAsync(c.PaneId, NewFileKind.Markdown));
-        Add("file.rename", 30, "Rename", "File", 2, "f2", true, Selected, (s, c) => s.BeginRenameAsync(c.Window, c.PaneId,
-            c.Pane.Anchor is { } anchor && c.Pane.Selection.Contains(anchor, PathUtil.Comparer) ? anchor : c.Pane.Selection[0]));
+        Add("file.rename", 30, "Rename", "File", 2, "f2", true, Selected, (s, c) => c.Pane.Selection.Count > 1
+            ? Features.BatchRename.BatchRenameDialog.RunAsync(c.Window, c.PaneId, c.Selection) // several items: the batch dialog (w_30)
+            : s.BeginRenameAsync(c.Window, c.PaneId,
+                c.Pane.Anchor is { } anchor && c.Pane.Selection.Contains(anchor, PathUtil.Comparer) ? anchor : c.Pane.Selection[0]));
         // no key: in Explorer Ctrl+D deletes
         Add("file.duplicate", 31, "Duplicate", "File", 2, null, false, Selected, (s, c) => s.DuplicateAsync(c.PaneId));
         Add("file.delete", 40, "Delete", "File", 3, "delete", true, Selected, (s, c) => s.RecycleAsync(c.PaneId));
