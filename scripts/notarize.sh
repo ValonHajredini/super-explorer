@@ -9,6 +9,11 @@
 set -euo pipefail
 
 TARGET="${1:?usage: notarize.sh <app | dmg>}"
+# Notarizing is what lets a copy open on other Macs: an app that obeys the SE_* test variables is never sent (H4, as make-dmg.sh).
+if [ -d "$TARGET" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :SEDistributionBuild' "$TARGET/Contents/Info.plist" 2>/dev/null)" != "true" ]; then
+  echo "notarize: $TARGET is not a distribution build (it obeys the SE_* test variables), so it is not sent. Run make release first." >&2
+  exit 1
+fi
 : "${NOTARY_KEY_ID:?set NOTARY_KEY_ID}" "${NOTARY_ISSUER:?set NOTARY_ISSUER}"
 KEY="${NOTARY_KEY:-$HOME/.appstoreconnect/private_keys/AuthKey_$NOTARY_KEY_ID.p8}"
 [ -f "$KEY" ] || { echo "notarize: no key at $KEY" >&2; exit 1; }

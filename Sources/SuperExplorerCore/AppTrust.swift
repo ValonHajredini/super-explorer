@@ -70,8 +70,34 @@ public enum AppTrust {
     private static let spctl = URL(fileURLWithPath: "/usr/sbin/spctl")
 
     /// Gatekeeper's own verdict, as if the app were about to be opened. Anything but a clear yes (rejected, no answer in time) is no.
-    public static func gatekeeperAccepts(_ app: URL) -> Bool {
-        BoundedProcess.run(executable: spctl, arguments: ["--assess", "--type", "execute", app.path], timeout: 120).succeeded
+    /// With its checks switched off (`spctl --master-disable`) `spctl` says yes to everything, so an app no certificate of
+    /// Apple's signed (ad hoc, self-signed) is refused before it is asked. `assessor` is for tests.
+    public static func gatekeeperAccepts(_ app: URL, assessor: URL? = nil) -> Bool {
+        guard hasAppleIssuedSignature(app) else { return false }
+        return BoundedProcess.run(executable: assessor ?? spctl, arguments: ["--assess", "--type", "execute", app.path], timeout: 120)
+            .succeeded
+    }
+
+    /// Developer ID, the App Store or Apple itself: every one of them chains to Apple's root (`anchor apple generic`).
+    static func hasAppleIssuedSignature(_ app: URL) -> Bool {
+        var requirement: SecRequirement?
+        guard let code = staticCode(app),
+            SecRequirementCreateWithString("anchor apple generic" as CFString, [], &requirement) == errSecSuccess, let requirement
+        else { return false }
+        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSDoNotValidateResources), requirement) == errSecSuccess
+    }
+
+    /// The team of the certificate this program's own executable was signed with (`nil` = ad hoc or unsigned). It is read
+    /// from the signature inside the executable, so it holds wherever the program was started from.
+    public static func ownTeamID() -> String? {
+        var running: SecCode?
+        var code: SecStaticCode?
+        var found: CFDictionary?
+        guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
+            SecCodeCopyStaticCode(running, [], &code) == errSecSuccess, let code,
+            SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &found) == errSecSuccess
+        else { return nil }
+        return (found as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
     static func staticCode(_ app: URL) -> SecStaticCode? {

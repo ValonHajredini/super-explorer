@@ -1901,7 +1901,9 @@ a caller says another), a view takes its own `PaneContext`.
 - **An installed app never runs test code.** The seams were already gated on `SE_E2E=1` (`AppEnvironment`, `ThumbnailService`, `GalleryPreviewLoader`,
   `SuperExplorerApplication`); on top of that a bundle stamped `SEDistributionBuild = true` (only `make release` / `make dmg` do it)
   has `DistributionBuild.scrubEnvironment(info:)` — the **first statement of `main.swift`** — unset every `SE_*` variable, so a stray
-  `SE_E2E=1` (a shell profile, `launchctl setenv`) can not start the driver or move the Trash, wherever it came from. Not `#if DEBUG`: the e2e
+  `SE_E2E=1` (a shell profile, `launchctl setenv`) can not start the driver or move the Trash, wherever it came from. It does the same when the
+  executable is signed by a developer (a Team ID, H4): started through a link or a copy outside the bundle there is no Info.plist to carry the
+  stamp, but the signature travels with the executable. `scripts/notarize.sh` refuses an unstamped app, as `make-dmg.sh` does. Not `#if DEBUG`: the e2e
   suite also runs against release builds (`make app CONFIG=release`, `SE_APP_PATH=…`; the benchmarks do) and that is **not** a distribution
   build. **A test must never launch a distribution bundle** (it ignores `SE_E2E`: it would run as an ordinary app on the real folders and defaults
   — `SuperExplorerApp.launch` refuses one, and `CFFIXED_USER_HOME` does NOT keep it off the real defaults domain); `scripts/verify-dmg.sh` only
