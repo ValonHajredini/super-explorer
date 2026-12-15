@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: ValonHajredini.SuperExplorer
+PackageVersion: 0.9.1
+PackageLocale: en-US
+Publisher: Super Explorer
+PublisherUrl: https://github.com/ValonHajredini/super-explorer
+PublisherSupportUrl: https://github.com/ValonHajredini/super-explorer/issues
+PackageName: Super Explorer
+PackageUrl: https://github.com/ValonHajredini/super-explorer
+License: MIT
+LicenseUrl: https://github.com/ValonHajredini/super-explorer/blob/main/LICENSE
+Copyright: Copyright (c) 2026 Super Explorer
+ShortDescription: A file explorer with tabs, split panes, search and previews.
+Moniker: super-explorer
+Tags:
+- file-manager
+- explorer
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
