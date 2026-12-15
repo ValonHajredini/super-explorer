@@ -16,7 +16,14 @@ final class FinderTakeover {
     static let shared = FinderTakeover()
 
     var bridge: any FinderBridge = SystemFinderBridge()
-    private(set) var planner = TakeoverPlanner()
+    /// X20: double-clicks on the Desktop, seen before Finder sees them (`FinderTakeover+DesktopClicks`).
+    var desktopClicks: any DesktopClickSource = DesktopClickTap()
+    /// The app is allowed in Accessibility.
+    var seesDesktopClicks = false
+    /// …and double-clicks on Desktop folders are being caught right now.
+    var catchesDesktopClicks = false
+    var desktopOpened: [String] = []
+    var planner = TakeoverPlanner()
     private(set) var isEnabled = false
     private(set) var access: FinderAccess = .undetermined
     private(set) var isWatching = false
@@ -39,9 +46,9 @@ final class FinderTakeover {
     private(set) var left: [(id: Int, reason: String)] = []
     private(set) var ticks = 0
     private(set) var watches = 0
-    private(set) var activations = 0
+    var activations = 0
     /// Folders that could not be opened here (gone, not readable for us): Finder's window was left as it was (X10).
-    private(set) var leftInFinder = 0
+    var leftInFinder = 0
 
     /// `SE_FINDER_TAKEOVER_TRACE=1` writes what the watch sees and decides to stderr, with a clock (a hand check of the real Finder).
     nonisolated static let tracing = ProcessInfo.processInfo.environment["SE_FINDER_TAKEOVER_TRACE"] == "1"
@@ -78,6 +85,7 @@ final class FinderTakeover {
             asking = []
             retryAt = .distantPast
         }
+        syncDesktopClicks()
     }
 
     /// Ask (once per switch-on; the answer is also read again whenever the Settings window shows).

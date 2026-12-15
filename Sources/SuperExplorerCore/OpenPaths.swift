@@ -27,6 +27,7 @@ public struct OpenTarget: Equatable, Sendable {
 /// A window of another app that a new window takes the place of (X10): the window server's number (the new window is ordered right
 /// above it) and its frame in AppKit screen coordinates (`nil` when the window server no longer knew it).
 public struct ReplacedWindow: Equatable, Sendable {
+    /// The other app's window; 0 = there was none (X20: a folder double-clicked on the Desktop), only the frame counts.
     public var number: Int
     public var frame: SessionFrame?
 

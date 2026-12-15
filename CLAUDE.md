@@ -2154,6 +2154,57 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
   (a `cp -R` of `dist/Super Explorer.app` with `CFBundleIdentifier` changed and re-signed), **never** the same id as an installed copy that is running, and a throwaway folder: close only
   windows whose target is inside it. e2e: `Tests/E2ETests/X8_DesktopTakeoverTests.swift`; rules: `Tests/CoreTests/X8_FinderTakeoverTests.swift`; picture `docs/screenshots/X8-desktop-takeover.png`.
 
+### A folder on the Desktop opens without Finder's window (X20: `Features/FinderTakeover/DesktopClickTap.swift`, `FinderTakeover+DesktopClicks.swift`, Core `DesktopClick.swift`)
+
+The takeover above can only act once Finder HAS opened a window (measured on the owner's Mac: Finder's window alone for ~0.5 s). With the
+**Accessibility** permission the app sees the double-click first, so Finder never opens one. It runs exactly while the takeover's box is ticked
+AND `AXIsProcessTrusted()`; without the permission nothing changes (X8–X10). Everything it is not sure about goes to Finder, and the takeover
+handles the window that opens.
+
+- **How.** An event tap on left mouse-down / -up (`CGEvent.tapCreate`, session, `.defaultTap`). The FIRST click passes and is looked up
+  off the tap (`lookUpQueue`): the window server says whether an ordinary window lies under the pointer (then nothing is asked of anybody — a
+  browser switches its whole accessibility tree on when it is queried), else `AXUIElementCopyElementAtPosition` → an element of Finder with an
+  `AXURL` whose `AXWindow` is the Desktop's scroll area (a real Finder window is an `AXWindow`), not one of several selected, a plain folder
+  (`DesktopClickPlanner.opensHere`: no package, no file, no link, not the Trash, no installer disk). Look-up: 1–15 ms warm, ~50 ms the first time.
+  The SECOND click (count 2, within `slop` 6 pt, no ⌘ ⌥ ⇧ ⌃, answer in) is the take: `DesktopClickPlanner` (Core, pure) → `FinderTakeover.openFromDesktop`.
+- **The tap is in the path of every click on the Mac: it never waits.** A thread of its own (a busy main thread holds no click up), the
+  callback only takes a lock; no answer yet = Finder's click. `tapDisabledByTimeout` re-enables it only while still trusted. The distributed
+  notification `com.apple.accessibility.api` (the Accessibility list changed; read again 0.5 s later, the answer lags) and `didBecomeActive` call
+  `syncDesktopClicks()`, which starts / stops the tap. Never asks by itself: only the Settings button does (`AXIsProcessTrustedWithOptions`).
+- **What Finder gets instead of the second click — all measured on macOS 27.2, do not "simplify":**
+  first click ON THE ICON → nothing (down and up are kept); first click ON THE NAME → one plain click (count 1) on the middle of the icon.
+  Why: with no second click Finder takes a click on the name of a selected item for a slow click and **starts renaming the folder**; a click on
+  the icon ends that. Finder's `AXFrame` of a Desktop item IS its icon (64 × 64 for a 64-pt icon, whatever part was hit), so
+  `DesktopFolderHit.make` tells icon from name and knows where to click. What failed: **a click with ⌘** (stops the rename, but an event carrying
+  a modifier nobody holds leaves the WHOLE SESSION believing ⌘ is down — `CGEventSource.flagsState` 0x100000, key 55 "down" — until the key is
+  really pressed; the same from a `.privateState` source; it happened on the owner's Mac during development: **never put a modifier flag on an
+  event**), a count-1 click on the icon after a first click on the icon and a count-3 click (Finder tells a double-click by time and place
+  itself and opens the folder), deselecting through accessibility (`AXSelectedChildren = []` succeeds, the rename starts anyway).
+- **In front.** `NSRunningApplication.current.activate(from: Finder)` as in X8, but only once Finder IS in front (a quick double-click from
+  another app is over before the first click has activated Finder) and the mouse button is up (asked while Finder still handles the click on
+  the icon, Finder kept the front: 2 of 2); asked again, up to 4 times in 1.2 s, while Finder stays in front; dropped once the user is elsewhere.
+- **Where.** No Finder window to copy a frame from: `WindowPlacement.forDesktopClick` — beside our front window if that is on the clicked
+  display, else its size centred on the clicked display. It travels as `ReplacedWindow(number: 0, frame:)`; `WindowManager.takePlace` then
+  `orderFrontRegardless()` instead of ordering above a window number. A window that already shows the folder comes forward (X9's rule).
+  A folder we cannot open goes back to Finder (`NSWorkspace.open` with Finder as the app, on the 10 s expectation list so it is not taken).
+- **Settings.** `FinderTakeoverSettings`: the footnote says "Folders on the Desktop open here directly; for others Finder's window shows for a
+  moment first" when allowed; else a line and the button **Open Desktop Folders Directly…** (`settings.finder-takeover.direct`).
+  **A stale entry:** the owner's list showed Super Explorer switched ON from an older build while `AXIsProcessTrusted()` was false; `tccutil reset
+  Accessibility app.superexplorer.SuperExplorer` and the button's question fixed it. A release build signed with the same Developer ID kept
+  the permission across a replace of the app.
+- **Seam (`SE_E2E=1`).** `DesktopClickSource`: `FakeDesktopClicks` (no tap, no permission). `finder-takeover.e2e` ops `accessibility`
+  (`allowed|denied`) and `desktop-click` (`path`, `option`). Test state `features.finderTakeover`: `seesDesktopClicks`, `catchesDesktopClicks`,
+  `desktopOpened`, `desktopClicks {asks, running, passed}`. e2e `Tests/E2ETests/X20_DesktopDoubleClickTests.swift`, rules
+  `Tests/CoreTests/X20_DesktopClickTests.swift`, picture `docs/screenshots/X20-settings-direct.png`.
+- **Hand check (a test cannot: the real click, Finder, the permission).** A Developer-ID-signed build drops every `SE_*` variable (H), so
+  `SE_FINDER_TAKEOVER_TRACE` is dead there, and an ad-hoc build is not the app macOS trusts: for a trace, a TEMPORARY `tracing = true`, `make app`,
+  sign with the Developer ID, `open -n --stderr <file>`; never commit it. Clicks came from a helper app with its own Accessibility entry posting
+  `CGEvent`s at throwaway Desktop folders, a 3 ms window-list recorder, Finder's focused element (`AXTextField` = renaming) and
+  `CGEventSource.flagsState` after every run. Final build, 5 of 5 (icon and name, Finder or another app in front, 80–250 ms between the
+  clicks): no Finder window, Super Explorer in front, no rename, flags clean; the release build 3 of 3. NOT checked by hand: switching the
+  permission off while OUR tap runs. (A helper's pass-through tap was still listed as enabled 1.5 s after `tccutil reset` took its permission
+  away — macOS does not remove a tap by itself at once, so `syncDesktopClicks` stopping ours matters.)
+
 ### Get Info (I1: `Features/GetInfo`, Core `GetInfo*.swift`)
 
 **⌘I** (File ▸ Get Info, command `file.get-info`) opens one Get Info window per selected item — nothing selected = the folder the pane shows —

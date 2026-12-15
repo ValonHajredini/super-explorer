@@ -413,3 +413,20 @@ button that says Check for Updates."*
   development build and offers the disk image.
 - Lane: `Features/Updates` (new), Core `Updates*.swift`. Small additive seams: Info.plist (the release feed), the title bar tab row
   (`Features/Tabs`, a trailing place for the capsule), the App menu line, `AppEnvironment` (test seams). No Hap story.
+
+### X20 · A folder on the Desktop opens here without Finder's window
+*The owner said (15 December 2026): "when I double-click on a folder from the Desktop it opens first a Finder on that folder, then
+opens Super Explorer over that Finder" — and chose "no Finder window", for one permission.*
+- With "Open folders from the Desktop and Finder in Super Explorer" ticked and Super Explorer allowed in System Settings ▸ Privacy &
+  Security ▸ Accessibility, a double-click on a folder of the Desktop opens it in a Super Explorer window at once, in front, on the
+  display that was clicked. No Finder window shows, not even for a moment. A window that already shows the folder comes forward.
+- The folder is not renamed, moved or opened twice by it, wherever the double-click lands (icon or name), and no key is left "held".
+- Everything else is as before, with Finder's window showing for a moment (X8–X10): folders opened from the Dock, from a Finder
+  window or with `open`, a double-click the app was not sure about, and all of it when the permission is not given. ⌥ (and ⌘ ⇧ ⌃)
+  keep the folder in Finder; files, apps, aliases, the Trash, several selected items and installer disks are Finder's.
+- Settings ▸ General says which of the two is in effect and, while the permission is missing, offers **Open Desktop Folders
+  Directly…**, which shows macOS's own question. Nothing is asked unasked. Switching the permission off in System Settings, or
+  unticking the box, gives Finder its clicks back at once.
+- A folder Super Explorer cannot open (gone, no access) opens in Finder after all.
+- Lane: `Features/FinderTakeover` (`DesktopClickTap`, `FinderTakeover+DesktopClicks`), Core `DesktopClick.swift`. Small seams:
+  `WindowManager.takePlace` and `ReplacedWindow` (number 0 = no window to replace). No Hap story.
