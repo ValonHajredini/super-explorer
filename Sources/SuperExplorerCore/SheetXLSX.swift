@@ -444,7 +444,8 @@ private final class SheetDataHandler: SheetXMLHandler {
         let text = formulaText.trimmingCharacters(in: .whitespacesAndNewlines)
         if kind == "shared", let si = formulaAttributes["si"] {
             if !text.isEmpty {
-                sharedFormulas[si] = (text, rowIndex, column)
+                // kept as short as it is shown: every cell that shares it moves the whole of what is kept here
+                sharedFormulas[si] = (limits.clip(text), rowIndex, column)
                 return text
             }
             guard let master = sharedFormulas[si] else { return nil }

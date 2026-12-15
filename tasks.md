@@ -153,4 +153,4 @@ Open:
 - [x] H2 — a disk image auto-installs only an app Gatekeeper accepts, with an intact signature
 - [x] H3 — same-name replacement compares bundle identifier and developer
 - [x] H4 — non-distribution builds cannot be packaged
-- [ ] H5 — owner-only settings files; hostile-file pass over the parsers
+- [x] H5 — owner-only settings files; hostile-file pass over the parsers

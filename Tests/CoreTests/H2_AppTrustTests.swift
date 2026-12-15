@@ -45,6 +45,15 @@ struct H2_AppTrustTests {
         #expect(!AppTrust.gatekeeperAccepts(app))
     }
 
+    @Test("with Gatekeeper switched off (it says yes to everything) an app nobody Apple knows signed is still refused")
+    func gatekeeperOff() throws {
+        let app = try Self.app(signed: true)
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        let yes = URL(fileURLWithPath: "/usr/bin/true")  // stands for `spctl --master-disable`
+        #expect(!AppTrust.gatekeeperAccepts(app, assessor: yes))
+        #expect(AppTrust.gatekeeperAccepts(Self.calculator, assessor: yes))
+    }
+
     @Test("a file changed, added or removed after signing breaks the seal")
     func tampered() throws {
         for change in ["changed", "added", "removed"] {

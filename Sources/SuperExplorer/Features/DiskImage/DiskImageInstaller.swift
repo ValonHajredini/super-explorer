@@ -182,9 +182,11 @@ final class DiskImageInstaller {
             buttons: [String(localized: "Replace"), String(localized: "Cancel")], in: ctx) == 0
     }
 
-    /// The pressed button's index.
+    /// The pressed button's index; -1 (= nobody said yes) when the window was closed while the image was being read — the
+    /// alert has nowhere to show, and `FileOpAlerts` would answer it with its first button, "Replace".
     private func ask(_ title: String, _ detail: String, buttons: [String], escapeIsLast: Bool = true, in ctx: CommandContext) async -> Int {
-        await withCheckedContinuation { done in
+        guard ctx.window.window != nil else { return -1 }
+        return await withCheckedContinuation { done in
             FileOpAlerts.shared.show(
                 title: title, detail: detail, buttons: buttons, escapeIsLast: escapeIsLast, on: ctx.window.window
             ) { done.resume(returning: $0) }

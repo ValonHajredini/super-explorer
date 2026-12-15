@@ -50,13 +50,14 @@ public enum ZipExtractor {
 
     // MARK: planning
 
-    public static func plan(_ source: any ZipByteSource, archiveName: String) throws -> Plan {
+    public static func plan(_ source: any ZipByteSource, archiveName: String, tracker: TransferTracker? = nil) throws -> Plan {
         let all = try ZipReader.readAll(source).filter { !$0.isMacMetadata }
 
         var items: [Item] = []
         items.reserveCapacity(all.count)
         var linkCount = 0
-        for entry in all {
+        for (number, entry) in all.enumerated() {
+            if number & 255 == 0 { try tracker?.throwIfCancelled() }
             if entry.isEncrypted { throw ZipError.encrypted(entry.name) }
             if !entry.isDirectory, entry.method != 0, entry.method != 8 {
                 throw ZipError.unsupportedMethod(method: entry.method, entry: entry.name)
@@ -74,8 +75,10 @@ public enum ZipExtractor {
                 } else if entry.isSymlink {
                     linkCount += 1
                     if linkCount > linkLimit { throw ZipError.tooManyEntries(linkLimit) }
-                    // a link's target is its data: small, read now so the whole archive can be judged before anything is written
-                    let data = try ZipEntryData.bytes(of: entry, from: source, limit: 4096)
+                    // a link's target is its data: small, read now so the whole archive can be judged before anything is written. A target
+                    // no path can hold could not be made anyway, and judging one costs the square of its length
+                    if entry.size >= UInt64(PATH_MAX) { throw failure(entry.name, ENAMETOOLONG) }
+                    let data = try ZipEntryData.bytes(of: entry, from: source, limit: Int(PATH_MAX))
                     let target = String(decoding: data, as: UTF8.self)
                     items.append(Item(components: components, kind: .symlink(target: target), entry: entry))
                 } else {
@@ -83,6 +86,8 @@ public enum ZipExtractor {
                 }
             }
         }
+
+        try refuseSharedData(items)
 
         // every link of the archive, and what each may point at
         var links = Set<String>()
@@ -107,7 +112,8 @@ public enum ZipExtractor {
         let loneName = tops.count == 1 ? tops.first : nil
         let isLone = loneName != nil && topIsFolder && !(loneName!.hasPrefix("."))
 
-        for item in items {
+        for (number, item) in items.enumerated() {
+            if number & 255 == 0 { try tracker?.throwIfCancelled() }
             if !links.isEmpty, ZipPaths.runsThroughLink(item.components, links: links) {
                 throw ZipError.unsafe(entry: item.entry.name, reason: .writesThroughLink)
             }
@@ -127,6 +133,17 @@ public enum ZipExtractor {
         return Plan(
             items: items, folderName: isLone ? loneName! : folderName(forArchive: archiveName), isLoneFolder: isLone, totalBytes: bytes,
             fileCount: files)
+    }
+
+    /// No two files may claim the same bytes of the archive: a few kilobytes listed a thousand times over unpack to a thousand times
+    /// their size (an overlapping "zip bomb"), and only the free space would stop it. No archiver writes one. A data's start is at least
+    /// its local header's 30 bytes on, so this never refuses entries that merely follow each other.
+    private static func refuseSharedData(_ items: [Item]) throws {
+        let spans = items.filter { $0.kind != .directory }.map { ($0.entry.localHeaderOffset, $0.entry.packedSize, $0.entry.name) }
+            .sorted { $0.0 < $1.0 }
+        for (first, second) in zip(spans, spans.dropFirst()) where second.0 < ZipSizes.add(ZipSizes.add(first.0, 30), first.1) {
+            throw ZipError.damaged("“\(second.2)” shares its data with another entry")
+        }
     }
 
     // MARK: writing

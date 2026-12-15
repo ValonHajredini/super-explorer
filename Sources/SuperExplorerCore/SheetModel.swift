@@ -163,14 +163,23 @@ public struct SheetLimits: Sendable, Equatable {
     /// CSV / TSV: cheap to read, and a 100,000-row file should show all its rows.
     public static let text = SheetLimits(maxCells: 1_000_000)
 
-    func clip(_ text: String) -> String {
-        // (a text of that many bytes or fewer has that many characters or fewer: most cells never count theirs)
-        text.utf8.count > maxCellCharacters && text.count > maxCellCharacters ? String(text.prefix(maxCellCharacters)) + "…" : text
-    }
+    func clip(_ text: String) -> String { Self.cut(text, to: maxCellCharacters) }
 
     /// A sheet's name as a tab shows it: Excel allows 31 characters, a file can write megabytes.
-    static func clipSheetName(_ name: String) -> String {
-        name.utf8.count > 100 && name.count > 100 ? String(name.prefix(100)) + "…" : name
+    static func clipSheetName(_ name: String) -> String { cut(name, to: 100) }
+
+    /// `text` in at most `characters` characters, "…" where it was cut. One character can be made of any number of combining
+    /// marks (and drawing such a one holds the table for minutes), so the code points are bounded too.
+    private static func cut(_ text: String, to characters: Int) -> String {
+        // (a text of that many bytes or fewer has that many characters or fewer: most cells never count theirs)
+        guard text.utf8.count > characters else { return text }
+        let scalars = text.unicodeScalars
+        var bounded = text
+        if let end = scalars.index(scalars.startIndex, offsetBy: characters * 4, limitedBy: scalars.endIndex), end < scalars.endIndex {
+            bounded = String(scalars[..<end])
+        }
+        if bounded.count > characters { return String(bounded.prefix(characters)) + "…" }
+        return bounded.utf8.count < text.utf8.count ? bounded + "…" : text
     }
 }
 
