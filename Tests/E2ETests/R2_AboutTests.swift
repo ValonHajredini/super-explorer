@@ -89,6 +89,10 @@ struct R2_AboutTests {
         ] {
             #expect((plist[key] as? String)?.hasPrefix("Super Explorer ") == true, "\(key) is a sentence that names the app")
         }
+        // X19: where the updater looks for a release (https only)
+        #expect(
+            plist["SEUpdateFeedURL"] as? String == "https://api.github.com/repos/ValonHajredini/super-explorer/releases/latest",
+            "the updater's release feed")
         // the bundle the e2e suite drives (make app) is not a distribution build: it would ignore SE_E2E, and nothing could drive it
         #expect(plist["SEDistributionBuild"] == nil, "only make release / make dmg stamp SEDistributionBuild")
     }

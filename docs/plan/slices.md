@@ -383,3 +383,33 @@ variables; and folder paths stored in plain text by an unsandboxed app.*
   earlier version wrote.
 - The app's own parsers of files from elsewhere (ZIP, spreadsheets, CSV) are tried against hostile input; what crashes,
   hangs or writes outside its target is fixed, with a test each. The app stays unsandboxed (it is a file manager).
+
+### X19 · Updates: the app knows when a new version is out, shows it in green, and installs it with one click
+*The owner asked (15 December 2026): "a system that knows when an update is available — checks the releases on GitHub — and shows
+somewhere in green that a new update is released; the user clicks the button and it updates automatically; and in Settings a
+button that says Check for Updates."*
+- **It looks by itself.** An installed copy asks GitHub for the latest release of Super Explorer about 10 s after it starts and then
+  every 6 hours while it runs. A release whose version is higher than the running one (0.9.10 is higher than 0.9.9) and that carries a
+  disk image is an update; drafts and pre-releases are not. No network, GitHub's rate limit or an answer that cannot be read is
+  silent on an automatic check (no alert, no button) and is tried again at the next one.
+- **Green, where you see it.** While an update is available, every browser window shows a green **Update** capsule (an arrow-down
+  icon and the word "Update") at the right end of the title bar's tab row. Its tooltip and VoiceOver label say "Super Explorer 0.9.4
+  is available — click to update". Nothing is shown while the app is up to date.
+- **One click updates.** Clicking the green button downloads the new version; the capsule shows the progress ("Updating… 42%"). The
+  download is checked — the file matches the checksum GitHub publishes for it, the app inside is Super Explorer at the release's
+  version, its signature is valid and made by the same developer as the running copy — then it takes the running app's place and
+  Super Explorer reopens as the new version, with its windows and tabs as they were. The old copy goes to the Trash.
+  If quitting is held back (a busy terminal asks, and the user says Cancel), the new version waits: the capsule reads
+  **Restart to Update**, and the update finishes on the next click or the next quit.
+- **When it cannot update, it says why, in plain words, and changes nothing**: the download failed, the checksum or the signature
+  is wrong, the app's folder cannot be written to (installed by another user, run from the disk image or from Downloads). Where it
+  cannot replace itself it offers to open the downloaded disk image, so the user can drag the new version to Applications.
+- **Settings ▸ Updates** (a pane of its own): "Super Explorer 0.9.3 (369)", a **Check for Updates** button and a status line —
+  "Checking…", "Super Explorer is up to date.", "Super Explorer 0.9.4 is available." in green with **Update Now** and
+  **What's New** (the release page in the browser), or "Couldn't check for updates: <the reason>" — and "Last checked: Today at
+  14:05". The checkbox **Automatically check for updates** (on) turns the automatic checks off; checking by hand always works.
+  App menu ▸ **Check for Updates…** (under About) opens that pane and checks.
+- A development build (`make app`, `make run`) checks only when asked and never replaces itself with a release: it says it is a
+  development build and offers the disk image.
+- Lane: `Features/Updates` (new), Core `Updates*.swift`. Small additive seams: Info.plist (the release feed), the title bar tab row
+  (`Features/Tabs`, a trailing place for the capsule), the App menu line, `AppEnvironment` (test seams). No Hap story.

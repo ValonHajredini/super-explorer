@@ -24,6 +24,7 @@ final class AppRegistry {
     let overlays = ContributionList<OverlayContribution>()
     let settingsPanes = ContributionList<SettingsPaneContribution>()
     let folderActions = ContributionList<FolderActionContribution>()
+    let titleBarItems = ContributionList<TitleBarItemContribution>()
     let testState = ContributionList<TestStateContribution>()
 
     /// Register a view; a placeholder with the same id gives way to a real one — whichever registers first (features register

@@ -181,6 +181,8 @@ final class TerminalCloseGuard {
             // `.abort` that is not ours (`dismissAll` forgets the question first) is AppKit's: the app was asked to quit again
             if response == .abort, isQuit { quitApproved = true }
             if response == .alertFirstButtonReturn { Task { close() } }
+            // the user said Cancel to a quit: whoever asked for it (the updater's "Restart to Update", X19) hears that it is off
+            else if isQuit, response != .abort { NotificationCenter.default.post(name: .quitWasCancelled, object: nil) }
         }
     }
 
@@ -203,4 +205,9 @@ final class TerminalCloseGuard {
             "window": question.window.windowNumber,
         ]
     }
+}
+
+extension Notification.Name {
+    /// The user answered a quit's question (a terminal that is busy) with Cancel: the app keeps running.
+    static let quitWasCancelled = Notification.Name("SuperExplorer.quitWasCancelled")
 }

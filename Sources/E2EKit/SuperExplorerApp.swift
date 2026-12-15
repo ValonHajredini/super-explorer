@@ -15,9 +15,9 @@ public actor SuperExplorerApp {
     /// Launch the app and run `body`; the app is always quit afterwards (its own PID is killed if it will not go).
     public static func withApp<T: Sendable>(
         startPath: String, home: String? = nil, userData: String? = nil, appearance: Appearance = .light,
-        env: [String: String] = [:], _ body: (SuperExplorerApp) async throws -> T
+        env: [String: String] = [:], appBundle: String? = nil, _ body: (SuperExplorerApp) async throws -> T
     ) async throws -> T {
-        let app = try await launch(startPath: startPath, home: home, userData: userData, appearance: appearance, env: env)
+        let app = try await launch(startPath: startPath, home: home, userData: userData, appearance: appearance, env: env, appBundle: appBundle)
         do {
             let result = try await body(app)
             await app.quit()
@@ -37,9 +37,10 @@ public actor SuperExplorerApp {
     /// Downloads), so a test never shows the developer's real folders. `userData` defaults to a fresh temp folder.
     public static func launch(
         startPath: String, home: String? = nil, userData: String? = nil, appearance: Appearance = .light,
-        env: [String: String] = [:]
+        env: [String: String] = [:], appBundle: String? = nil
     ) async throws -> SuperExplorerApp {
-        let binary = Paths.appBinary
+        // `appBundle`: launch THIS copy of the app (X19 updates a copy it was started from, in a fixture folder) instead of `dist/`
+        let binary = appBundle.map { $0 + "/Contents/MacOS/SuperExplorer" } ?? Paths.appBinary
         guard FileManager.default.isExecutableFile(atPath: binary) else { throw E2EError.appNotBuilt(binary) }
         // A distribution bundle (`make release` / `make dmg`, R2) drops every SE_* variable: it would run as the user's own app, on the
         // real folders and the real defaults domain, and no driver would ever answer. Refuse it before anything starts.
@@ -196,10 +197,12 @@ public actor SuperExplorerApp {
         throw E2EError.timeout("the app's test driver (30 s)")
     }
 
-    /// Waits until the app's process has ended, at most `seconds` (it returns at once when it already has).
-    func waitForExit(seconds: Double) async {
+    /// Waits until the app's process has ended, at most `seconds` (it returns at once when it already has). `true` = it has ended.
+    @discardableResult
+    public func waitForExit(seconds: Double) async -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while process.isRunning, Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        return !process.isRunning
     }
 
     /// `nil` while the app runs; else how it ended and the tail of its log (read BEFORE `quit()` removes the log).

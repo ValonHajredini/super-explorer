@@ -175,6 +175,8 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_FAKE_EPERM` | **only with `SE_E2E=1`**: these folders (`:`-separated, and everything inside them) fail to list with the `EPERM` macOS gives an app the user has not allowed into Documents / Desktop… — a test cannot make the real privacy prompt say no (R1) |
 | `SE_VANISHED_SETTLE_MS` | **only with `SE_E2E=1`**: how long a folder that lists as gone is left alone before its pane steps away (default 600; a long value freezes the "no longer exists" state for a screenshot) — R1 |
 | `SE_E2E_OPEN_ON_LAUNCH` | **only with `SE_E2E=1`**: a JSON array of paths handed to `application(_:open:)` while the app is still launching, before the session is back — what an `open-file` that starts the app does (R1) |
+| `SE_UPDATE_FEED` | **only with `SE_E2E=1`**: the release feed the updater asks instead of the Info.plist's `SEUpdateFeedURL` (GitHub's `releases/latest`); `http://127.0.0.1:<port>/…` is accepted ONLY under e2e (a plain-http address that is not this machine is refused everywhere). The e2e serves a release JSON and a disk image on loopback (`E2EKit.LoopbackServer`) (X19) |
+| `SE_UPDATE_FIRST_CHECK_MS` / `SE_UPDATE_INTERVAL_MS` | **only with `SE_E2E=1`**: the first automatic update check comes this many ms after launch (default 10 s) and the following ones this many ms apart (default 6 h). Under e2e automatic checks run only when `SE_UPDATE_FEED` is set (X19) |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
 holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
@@ -276,6 +278,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `paneGestures` | `PaneGestureContribution { id, order, wantsScrollEvents(axis), scrollWheel(PaneContext, NSEvent) -> Bool, swipe(PaneContext, NSEvent) -> Bool }` | a trackpad gesture the pane's view did not use itself reaches the pane (`PaneViewController`), which offers it to these in order. Navigation's swipe between pages is the one so far (two-finger via `trackSwipeEvent`, which respects the user's trackpad setting; a `swipe(with:)` event is normally taken before any view sees it — see "The mouse's Back / Forward buttons (MS1)") |
 | `folderActions` | `FolderActionContribution { id, order, title: (URL) -> String, when?(URL, WindowContext), run(URL, WindowContext) }` | a line of a **folder's** menu — what a path-bar crumb's right-click offers (`FolderMenuBuilder.menu(for:in:)`; a sidebar row or folder tile can reuse it). Open (10), Open in New Tab (20), Open in New Window (30) — N2's `WindowManager` —, a divider, Copy Path (90): orders below `FolderActionContribution.openBlockEnd` (50) are the open block |
 | `overlays` | `{ id, order, make: (WindowContext) -> NSViewController }` | sheets / modals / Quick Look over the window; each manages its own visibility |
+| `titleBarItems` | `TitleBarItemContribution { id, order, make: (WindowContext) -> NSView }` | views at the **right end of the title bar's tab row** (`TabStripView.trailingItems`, left to right in `order`); every window's strip makes its own instance, tabs shrink to leave room, the rest of the row still drags the window. A view that has nothing to say sets `isHidden` (it then takes no room) and sets `superview?.needsLayout = true` when its size changes. The update capsule (X19) is the one so far |
 | `testState` | `{ id, order, provide: () -> Any }` | what the feature adds to the driver's `state` answer under `features.<id>` (JSON-compatible values only). Give every feature with visible state one, so its e2e asserts on state, not only on pixels |
 
 **Edit ▸ Cut / Copy / Paste for files are commands too.** Those menu lines are responder-chain actions (`cut:` `copy:`
@@ -1944,6 +1947,11 @@ is only asked after `TagStorage.systemMayRead` (a property list can list one lon
   so). `verify-dmg.sh` checks the flag and the icon (`file-icon check`). The image is finished in the work folder (converted, signed, icon) and
   MOVED into `dist/` last: Finder draws a file's icon when the file appears and not again for a change of extended attributes alone — an icon
   set on the .dmg in place kept showing the generic one in an open Finder window.
+- **A release must be updatable (X19).** The in-app updater finds a release by its tag `v<VERSION>` on `ValonHajredini/super-explorer` and its **one `.dmg`
+  asset**, whose app must be signed by **the same Developer ID team** as the running copy (and chain to Apple), have the same bundle identifier and the
+  release's version, and pass `spctl`. So a release is **never ad-hoc signed** (an ad-hoc app is refused as "not signed by a developer"), the .dmg is
+  uploaded to the release (GitHub then publishes its SHA-256 `digest`, which the updater checks), and the release is published, not a draft or a pre-release.
+  Copies older than the first version that has the updater (0.9.4 or later) cannot update themselves: they are updated by hand once.
 - **`scripts/verify-dmg.sh [dmg]`** attaches the image read-only at `/private/tmp/se-verify-dmg.XXXXXX` (`SE_VERIFY_PREFIX` renames it),
   checks `hdiutil verify`, the contents (app, `Applications` link, layout), `codesign --verify --deep --strict`, the Info.plist (version = `VERSION`,
   numeric build, category, minimum macOS 26.0, copyright, the folder document type, `SEDistributionBuild`), arm64 and `LC_BUILD_VERSION` sdk ≥ 26,
@@ -2930,6 +2938,65 @@ mark, so macOS still checks the app on first launch. A lone `.pkg` goes to Insta
 plain files, **a licence agreement or a password** (never accepted or typed for the user) — opens as before; Open With ▸
 DiskImageMounter still opens any image the old way. The Finder takeover (X8) leaves the window of an installer disk
 image to Finder (`TakeoverLeave.installerDisk`): that window is the one with the arrow to Applications.
+
+### Updates (X19: `Features/Updates`, Core `Updates*.swift`)
+
+The app knows when a new version is out, shows it in green, and installs it with one click. Owner's words: "checks the releases on GitHub, shows
+somewhere in green that a new update is released, the user clicks the button and it updates automatically, and in Settings a Check for Updates button."
+
+- **Where it looks.** Info.plist `SEUpdateFeedURL` = `https://api.github.com/repos/ValonHajredini/super-explorer/releases/latest` (unauthenticated: 60
+  requests an hour per IP; the request sends `User-Agent: SuperExplorer/<version>`, `Accept: application/vnd.github+json` and an `If-None-Match` ETag — a
+  304 costs no rate limit; the last answer is kept in `settings/updates.json`). The feed and the asset must be **https** (`UpdateAddress`): plain
+  `http` is accepted only for this machine's loopback and only under `SE_E2E=1` (ATS does not apply to a raw IP address, so no Info.plist exception is
+  needed). Core `UpdateFeed.parse` skips drafts and pre-releases and picks the first uploaded `.dmg` asset (+ its `digest` `sha256:<hex>`);
+  `UpdateCheckOutcome.decide` compares with `AppVersion` (`v` prefix, 0.9.10 > 0.9.9, a missing part is 0, a pre-release suffix is lower than the plain version).
+  A newer release without a .dmg is "no download yet" (a failure), an older one nothing.
+- **The schedule** (`UpdateSchedule`, `Updater.startSchedule`): first check ~10 s after launch, then every 6 h — **automatic checks run only with the
+  preference on (Settings ▸ Updates ▸ Automatically check for updates, default on, `settings/updates.json`) and only in a distribution build**
+  (or under e2e with `SE_UPDATE_FEED` set). A development build (`make app`) checks only when asked. An automatic check that fails changes nothing
+  (no alert, no capsule, no status — the state is what it was); one by hand shows its error in Settings' status line.
+- **The state** (`@Observable Updater.shared`, Core `UpdateState`): idle · checking · upToDate · available(release) · downloading(progress) · preparing ·
+  readyToRestart · failed(`UpdateFailure`, whose `words` are the plain-language reason). `known` (the newer release) survives a failed check or a
+  failed install, so the capsule keeps offering it. Never block the main thread: the download, `hdiutil`, `ditto` and the signature checks run in
+  `UpdateInstaller` (`@concurrent`).
+- **The green capsule** — contribution point `titleBarItems` (see the table): `UpdateCapsuleView`, system glass (`NSGlassEffectView`) with a `systemGreen`
+  fill (glass alone goes grey in a window that is not the active one) around a plain `NSButton`, identifier **`updates.button`** (the button and its cell):
+  arrow-down icon + "Update" · "Updating… 42%" · "Restart to Update", hidden otherwise. Tooltip and VoiceOver label "Super Explorer 0.9.4 is available —
+  click to update". A click runs the command `updates.install`: **one click = download + verify + stage + quit + swap + relaunch**, no confirmation.
+- **Staging and verification** (`UpdateInstaller.stage`): download to `~/Library/Caches/Super Explorer/Updates/` (under e2e `<SE_USER_DATA>/Updates`; older
+  downloads are removed first), SHA-256 against the release's `digest` when GitHub gives one (a redirect to anything but an https address is not followed); attach the image with X15's `DiskImage`
+  (`canAttachQuietly`, `attach`, `plan` = exactly one app at its top, `detach`) — never re-implement `hdiutil`; `ditto` the app into **the running app's
+  folder under the hidden name `.Super Explorer.updating-<pid>.app`** (same volume → the final rename is atomic); detach; then check **the staged copy**
+  (not the image: nothing can change between check and use): Core `UpdateIdentity.refusal` over facts read by `UpdateCodeCheck` (Security framework:
+  `SecStaticCodeCheckValidityWithErrors` strict + all architectures + nested code, `kSecCodeInfoTeamIdentifier`, and for a signed running app the
+  requirement "anchor apple generic … Developer ID … certificate leaf[subject.OU] = <our team>" — the team text alone proves nothing). Bundle id must equal
+  ours, version = the release's and higher than ours; in a distribution build `spctl --assess --type execute` must pass too. Any failure removes the
+  staged copy, sets `failed(reason)` and shows an alert in plain words ("… Nothing was changed."). A running app with **no team id is a development build**:
+  refused with "development build" — except under `SE_E2E=1`, where an ad-hoc app of the same bundle id may replace an ad-hoc app so the swap can be proven.
+- **Where it cannot replace itself** (`UpdatePlacement`: development build outside e2e, a path under `/AppTranslocation/`, a read-only volume or disk image,
+  a folder or app the user cannot write) the alert says why and offers **Open Disk Image**: the downloaded .dmg is opened by the system
+  (`OpenService.open` = `NSWorkspace`, **not** X15's installer route), nothing is replaced.
+- **The swap happens at quit, never before.** `Updater.install()` stages, then asks the app to quit with `NSApp.terminate(nil)`, so every existing guard runs
+  (TM2's busy-terminal question, TR1 transfers, the session save). If the quit is cancelled the state is `readyToRestart` and the capsule reads "Restart to
+  Update"; the next click asks again, and any later quit swaps too (a Cancel to the quit's question posts `quitWasCancelled`, which takes the reopening back: a quit the user does later swaps WITHOUT reopening). On `NSApplication.willTerminateNotification` (observed by `UpdatesFeature`, no AppDelegate
+  edit) Core `UpdateSwap.perform` (unit-tested with every failure, `UpdatesSwapTests`) moves the running bundle to the Trash (`Trasher.system`; under e2e the `SE_TRASH_DIR` folder), renames the staged copy to the
+  original path (if that fails the old one is moved back and the hidden copy removed; if the Trash did not say where the old one went, the hidden copy is kept), then — only when the quit was asked for by the update — relaunches: a
+  detached `/bin/sh` with the **constant** script in Core `UpdateRelaunch` and the pid and path as **positional arguments** (never interpolated into script
+  text) waits for our pid to end and runs `/usr/bin/open <path>`. **Never relaunch by bundle identifier** (it could hand the launch to another copy).
+  Under `SE_E2E=1` nothing is ever launched: `<SE_USER_DATA>/e2e-relaunch.json` (`{"path", "pid"}`) is written instead (a relaunched app without `SE_E2E`
+  would run on the developer's real folders and defaults). At launch a leftover hidden staging copy of a run that is over is removed (`UpdateStaging.isLeftover`).
+- **Settings ▸ Updates** (`settingsPanes`, order 90; stock `Form`): "Super Explorer 0.9.3 (371)" (`updates.version`), **Check for Updates** (`updates.check`),
+  the status line (`updates.status`: "Checking…", "Super Explorer is up to date.", "Super Explorer 0.9.4 is available." in green, "Couldn't check for
+  updates: …", "Couldn't update: …"), **Update Now** (`updates.install`) and **What's New** (`updates.whats-new`, the release page in the browser) while one
+  is available, "Last checked: Today at 14:05" (`updates.last-checked`), the checkbox **Automatically check for updates** (`updates.automatic`).
+  **App menu ▸ Check for Updates…** (under About; `AppDelegate.checkForUpdates(_:)` is declared in `Features/Updates` like `showAbout`) shows Settings on
+  the Updates pane (`SettingsWindowController.show(paneID:)`) and checks. Commands `updates.check` / `updates.install` run the same.
+- **Test state** `features.updates`: `state`, `status`, `currentVersion`, `availableVersion`, `progress`, `lastChecked` (epoch s) / `lastCheckedText`,
+  `automatic`, `feedURL`, `failure` (words), `buttonVisible`, `buttonTitle`, `capsules` / `capsulesShowing`, `stagedPath`, `relaunchAfterQuit`, `requests`, `automaticChecks`,
+  `swapFailure`, `isDistribution`, `linksOpened` (What's New). E2E: `Tests/E2ETests/X19_UpdatesTests.swift` — feed + image are served by
+  `E2EKit.LoopbackServer` (Network.framework, loopback only); the real swap launches a COPY of `dist/Super Explorer.app` in a fixture folder
+  (`launch(appBundle:)`), serves a re-signed 99.0.0 image, clicks `updates.button`, waits for the app to quit by itself (`waitForExit`) and reads the disk.
+  **A test never touches `/Applications/Super Explorer.app`, the real Trash or the real defaults, and never launches a distribution bundle.**
 
 ### The picture and video viewer (X17: `Features/ImageViewer`, Core `ImageViewer.swift`)
 

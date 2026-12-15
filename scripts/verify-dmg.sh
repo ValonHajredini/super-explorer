@@ -105,6 +105,10 @@ esac
 [ "$(plist LSMinimumSystemVersion)" = "26.0" ] && pass "minimum macOS: 26.0" || fail "LSMinimumSystemVersion is not 26.0"
 [ -n "$(plist NSHumanReadableCopyright)" ] && pass "copyright: $(plist NSHumanReadableCopyright)" || fail "NSHumanReadableCopyright is empty"
 [ "$(plist SEDistributionBuild)" = "true" ] && pass "SEDistributionBuild is true (every SE_* variable is ignored)" || fail "SEDistributionBuild is not true: this is not a distribution build"
+case "$(plist SEUpdateFeedURL)" in
+  https://api.github.com/repos/*/releases/latest) pass "the updater's release feed: $(plist SEUpdateFeedURL)" ;;
+  *) fail "SEUpdateFeedURL is missing or not an https GitHub releases/latest address" ;;
+esac
 [ "$(plist CFBundleDocumentTypes:0:CFBundleTypeRole)" = "Viewer" ] && [ "$(plist CFBundleDocumentTypes:0:LSHandlerRank)" = "Alternate" ] \
   && [ "$(plist CFBundleDocumentTypes:0:LSItemContentTypes:0)" = "public.folder" ] \
   && pass "opens folders: Viewer, rank Alternate (never the default app)" || fail "the folder document type is missing or not Viewer / Alternate"

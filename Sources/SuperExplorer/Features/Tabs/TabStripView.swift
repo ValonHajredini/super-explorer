@@ -27,6 +27,10 @@ final class TabStripView: NSView {
     private weak var controller: BrowserWindowController?
     private(set) var items: [TabItemView] = []
     private let addButton = NSButton()
+    /// X19: what features put at the strip's right end (`titleBarItems`), left to right. An item hides itself with `isHidden` and then takes
+    /// no room; one whose size changes sets `superview?.needsLayout = true`.
+    private(set) var trailingItems: [NSView] = []
+    private static let trailingInset: CGFloat = 12
     /// X16: a folder's Quick Look icon arrived — the tabs showing that folder swap it in.
     private let observers = ObserverBag()
 
@@ -44,6 +48,9 @@ final class TabStripView: NSView {
         addButton.cell?.setAccessibilityIdentifier("tab.new-button")
         addButton.cell?.setAccessibilityLabel(String(localized: "New Tab"))
         addSubview(addButton)
+
+        trailingItems = AppRegistry.shared.titleBarItems.items.map { $0.make(controller.context) }
+        for item in trailingItems { addSubview(item) }
 
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
@@ -68,7 +75,8 @@ final class TabStripView: NSView {
         while items.count < tabs.count {
             let item = TabItemView(strip: self)
             items.append(item)
-            addSubview(item)
+            // under "+" and the title bar items (the update capsule): with very many tabs they overlap, and the capsule must stay clickable
+            sink(item)
         }
         for (index, tab) in tabs.enumerated() {
             items[index].show(tab, index: index, isActive: tab.window === window)
@@ -77,11 +85,15 @@ final class TabStripView: NSView {
         needsDisplay = true
     }
 
+    /// A tab goes under "+" and the title bar items again (a tab being carried is above them).
+    func sink(_ item: TabItemView) { addSubview(item, positioned: .below, relativeTo: addButton) }
+
     override func layout() {
         super.layout()
         let count = CGFloat(items.count)
         let leading = leadingWidth
-        let room = bounds.width - leading - Self.addWidth - Self.dragRoom - Self.spacing * count
+        let trailing = layoutTrailingItems()
+        let room = bounds.width - leading - Self.addWidth - Self.dragRoom - Self.spacing * count - trailing
         let width = count == 0 ? 0 : min(Self.preferredWidth, max(Self.minimumWidth, (room / count).rounded(.down)))
         var x = leading
         for item in items {
@@ -91,6 +103,21 @@ final class TabStripView: NSView {
         }
         addButton.frame = NSRect(x: x, y: Self.toolbarPadding + 1, width: Self.addWidth, height: Self.tabHeight - 2)
         needsDisplay = true
+    }
+
+    /// Place the trailing items from the right edge; answers the room they take (0 when none shows), tabs shrink to leave it.
+    private func layoutTrailingItems() -> CGFloat {
+        var x = bounds.width - Self.trailingInset
+        var taken: CGFloat = 0
+        for item in trailingItems.reversed() where !item.isHidden {
+            let size = item.fittingSize
+            let height = min(size.height, Self.tabHeight)
+            x -= size.width
+            item.frame = NSRect(x: x, y: Self.toolbarPadding + ((Self.tabHeight - height) / 2).rounded(), width: size.width, height: height)
+            x -= Self.spacing
+            taken += size.width + Self.spacing
+        }
+        return taken == 0 ? 0 : taken + Self.trailingInset - Self.spacing
     }
 
     /// Where the first tab starts: after the traffic lights, which lie over the strip; at the edge when they are away (full screen).
@@ -288,6 +315,7 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
             return
         }
         isDragging = false
+        strip?.sink(self)
         refreshLook()
         // pulled well out of the bar: the tab becomes a window of its own (Safari, Finder)
         if abs(event.locationInWindow.y - pressedAt.y) > 48 {
