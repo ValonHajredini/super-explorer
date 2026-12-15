@@ -34,13 +34,14 @@ internal static class ShellEngine
     /// <summary>Our own code: the shell would read the name as another one.</summary>
     public const int Unusable = unchecked((int)0xA0040001);
 
-    public static Task<EngineRun> RunAsync(IReadOnlyList<EngineRequest> requests, uint flags, nint owner)
+    /// <param name="tracker">Followed and cancelled through it, with no progress window of Windows' own.</param>
+    public static Task<EngineRun> RunAsync(IReadOnlyList<EngineRequest> requests, uint flags, nint owner, TransferTracker? tracker = null)
     {
         var done = new TaskCompletionSource<EngineRun>(TaskCreationOptions.RunContinuationsAsynchronously);
         // a foreground thread: closing the window must not end the process half-way through a copy
         var thread = new Thread(() =>
         {
-            try { done.SetResult(Run(requests, flags, owner)); }
+            try { done.SetResult(Run(requests, flags, owner, tracker)); }
             catch (Exception error) { done.SetException(error); }
         }) { Name = "file operation" };
         thread.SetApartmentState(ApartmentState.STA);
@@ -48,7 +49,7 @@ internal static class ShellEngine
         return done.Task;
     }
 
-    private static EngineRun Run(IReadOnlyList<EngineRequest> requests, uint flags, nint owner)
+    private static EngineRun Run(IReadOnlyList<EngineRequest> requests, uint flags, nint owner, TransferTracker? tracker)
     {
         var operation = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09"))!)!;
         var sinks = new List<Sink>();
@@ -57,6 +58,8 @@ internal static class ShellEngine
             // nothing may run with flags other than the ones asked for: a Recycle Bin flag that is missing means "for good"
             Marshal.ThrowExceptionForHR(operation.SetOperationFlags(flags | NoErrorUi | NoConnectedElements | ShowElevationPrompt));
             if (owner != 0) operation.SetOwnerWindow(owner);
+            // our progress in place of Windows' window; its questions (Replace or Skip) still come
+            using var progress = tracker == null ? null : ProgressDialog.Attach(operation, tracker);
             var queued = 0;
             foreach (var request in requests)
             {
@@ -84,10 +87,12 @@ internal static class ShellEngine
             }
             var result = 0;
             var aborted = false;
-            if (queued > 0)
+            if (tracker?.IsCancelled == true) aborted = true; // cancelled before it began
+            else if (queued > 0)
             {
                 result = operation.PerformOperations();
                 if (operation.GetAnyOperationsAborted(out var any) >= 0) aborted = any;
+                aborted |= tracker?.IsCancelled == true && result < 0;
             }
             return new EngineRun(sinks.Select(s => s.Answer()).ToList(), result, aborted);
         }
@@ -190,7 +195,7 @@ internal interface IFileOperation
     [PreserveSig] int Unadvise(uint cookie);
     [PreserveSig] int SetOperationFlags(uint flags);
     [PreserveSig] int SetProgressMessage([MarshalAs(UnmanagedType.LPWStr)] string message);
-    [PreserveSig] int SetProgressDialog(nint dialog);
+    [PreserveSig] int SetProgressDialog(IOperationsProgressDialog dialog);
     [PreserveSig] int SetProperties(nint properties);
     [PreserveSig] int SetOwnerWindow(nint window);
     [PreserveSig] int ApplyPropertiesToItem(IShellItem item);

@@ -38,6 +38,11 @@ public sealed record AppEnvironment
     /// reads or writes the developer's clipboard. Null = the system's.
     /// </summary>
     public string? ClipboardFile { get; init; }
+    /// <summary>
+    /// <c>SE_COPY_THROTTLE_MS</c> — <b>only with <c>SE_E2E=1</c></b>: a copy pauses this long after every 256 KiB, so a test can watch and
+    /// cancel one of a few megabytes.
+    /// </summary>
+    public int CopyThrottleMilliseconds { get; init; }
 
     /// <summary>
     /// A build without test seams (a release build) ignores every <c>SE_*</c> variable: a stray export, or <c>setx</c>, must never
@@ -72,6 +77,7 @@ public sealed record AppEnvironment
             E2ESocketPath = isE2E ? NonEmpty("SE_E2E_SOCKET") : null, // no driver without SE_E2E=1
             RecycleBinDir = isE2E ? PathUtil.Normalize(NonEmpty("SE_TRASH_DIR") ?? PathUtil.Combine(userData, "RecycleBin")) : null,
             ClipboardFile = isE2E ? PathUtil.Combine(userData, "clipboard.json") : null,
+            CopyThrottleMilliseconds = isE2E && int.TryParse(NonEmpty("SE_COPY_THROTTLE_MS"), out var throttle) ? Math.Max(0, throttle) : 0,
             // outside e2e the variable is ignored: a stray export must never hide a real user's drives
             VolumesDir = isE2E && NonEmpty("SE_VOLUMES_DIR") is { } volumes ? PathUtil.Normalize(volumes) : null,
         };

@@ -83,3 +83,11 @@ GetMonitorInfo
 MONITORINFO
 MONITORINFOF_PRIMARY
 GetCursorPos
+
+// transfers (w_10): closing a question of our own operation thread
+GetCurrentThreadId
+EnumThreadWindows
+GetClassName
+IsWindowVisible
+PostMessage
+WM_CLOSE

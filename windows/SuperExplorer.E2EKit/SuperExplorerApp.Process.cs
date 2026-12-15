@@ -16,6 +16,8 @@ public sealed partial class SuperExplorerApp
             .ToList();
 
     public bool HasExited => process.HasExited;
+    /// <summary>How it ended; only once <see cref="HasExited"/>.</summary>
+    public int ExitCode => process.ExitCode;
 
     /// <summary>Waits for the app to end by itself; false when it is still running after <paramref name="timeout"/>.</summary>
     public async Task<bool> WaitForExitAsync(TimeSpan timeout)

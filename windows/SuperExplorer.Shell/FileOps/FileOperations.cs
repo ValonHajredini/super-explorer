@@ -35,6 +35,8 @@ public sealed class FileOperations
     public nint Owner { get; init; }
 
     private uint Base => NoProgressWindow ? ShellEngine.Silent | ShellEngine.NoConfirmMkdir : 0;
+    /// <summary>A tracked run shows no window anyway; "silent" would keep the engine from reporting to us.</summary>
+    private uint Tracked(TransferTracker? tracker) => tracker == null ? Base : Base & ~ShellEngine.Silent;
 
     public static FileOperations Create(string? recycleFolder, string home, nint owner) => new()
     {
@@ -51,7 +53,9 @@ public sealed class FileOperations
     // MARK: paste and duplicate
 
     /// <summary>Copies or moves <paramref name="sources"/> into <paramref name="folder"/>. One that cannot go never stops the others.</summary>
-    public async Task<PasteOutcome> PasteAsync(IReadOnlyList<string> sources, string folder, bool move)
+    /// <param name="tracker">Null = Windows' own progress window.</param>
+    public async Task<PasteOutcome> PasteAsync(
+        IReadOnlyList<string> sources, string folder, bool move, TransferTracker? tracker = null)
     {
         var transferred = new FileOpResult();
         var duplicated = new FileOpResult();
@@ -64,16 +68,17 @@ public sealed class FileOperations
         if (plan.Transfer.Count > 0)
         {
             var verb = move ? EngineVerb.Move : EngineVerb.Copy;
-            var run = await ShellEngine.RunAsync(plan.Transfer.Select(p => new EngineRequest(verb, p, folder)).ToList(), Base, Owner);
+            var run = await ShellEngine.RunAsync(plan.Transfer.Select(p => new EngineRequest(verb, p, folder)).ToList(), Tracked(tracker), Owner, tracker);
             await Task.Run(() => Collect(run, transferred));
         }
+        if (tracker?.IsCancelled == true) transferred.Cancelled = true;
         if (plan.Beside.Count > 0 && !transferred.Cancelled)
-            await BesideAsync(plan.Beside, duplicated);
+            await BesideAsync(plan.Beside, duplicated, tracker);
         return new PasteOutcome(transferred, duplicated);
     }
 
     /// <summary>A copy of each item next to it: "name - Copy", "name - Copy (2)".</summary>
-    public async Task<FileOpResult> DuplicateAsync(IReadOnlyList<string> paths)
+    public async Task<FileOpResult> DuplicateAsync(IReadOnlyList<string> paths, TransferTracker? tracker = null)
     {
         var result = new FileOpResult();
         var items = new List<(string, bool)>();
@@ -82,11 +87,12 @@ public sealed class FileOperations
             if (await Task.Run(() => Facts(path)) is { } facts) items.Add((path, facts.IsDirectory));
             else result.Failures.Add(new FileOpFailure(path, FailureReason.NotFound));
         }
-        await BesideAsync(items, result);
+        await BesideAsync(items, result, tracker);
         return result;
     }
 
-    private async Task BesideAsync(IReadOnlyList<(string Path, bool IsDirectory)> items, FileOpResult result)
+    private async Task BesideAsync(
+        IReadOnlyList<(string Path, bool IsDirectory)> items, FileOpResult result, TransferTracker? tracker)
     {
         if (items.Count == 0) return;
         var requests = await Task.Run(() =>
@@ -105,7 +111,7 @@ public sealed class FileOperations
             }).ToList();
         });
         // should the chosen name be taken meanwhile, the engine picks another: never an overwrite
-        var run = await ShellEngine.RunAsync(requests, Base | ShellEngine.RenameOnCollision | ShellEngine.PreserveExtensions, Owner);
+        var run = await ShellEngine.RunAsync(requests, Tracked(tracker) | ShellEngine.RenameOnCollision | ShellEngine.PreserveExtensions, Owner, tracker);
         await Task.Run(() => Collect(run, result));
     }
 
@@ -236,6 +242,10 @@ public sealed class FileOperations
             // For a delete the disk is the judge: a folder is reported as "not handled" although it went, and a delete that says
             // it worked and left the item did not work.
             var succeeded = delete ? !stillThere : answer.Result is { } hr && Succeeded(hr) && answer.NewPath != null;
+            // Cancelled inside a folder, the engine still calls the folder done. A copy of it is there, part of it, and is
+            // recorded; a move is not over while the original is.
+            if (succeeded && into.Cancelled && answer.Request.Verb == EngineVerb.Move && Path.Exists(PathUtil.ForApi(path)))
+                continue;
             if (succeeded)
                 into.Done.Add(new JournalItem(path, answer.NewPath, answer.TargetExisted));
             else if (answer.Result is { } failed && failed < 0)
