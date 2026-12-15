@@ -15,15 +15,19 @@ public sealed class SearchStore
 {
     private const int DebounceMilliseconds = 150, PublishMilliseconds = 250;
 
-    private sealed record RunKey(string Text, SearchScope Scope, bool Skip, string Root, bool Hidden, int Generation);
+    private sealed record RunKey(string Text, SearchScope Scope, bool Skip, string Root, bool Hidden, int Generation, SearchMatch Match, string Filters);
 
     private sealed class Session
     {
         public RunKey Key = null!;
         public CancellationTokenSource? Cts;
         public bool Running, Truncated, Shown;
-        public int Count, Scanned, Unreadable;
+        public int Count, Scanned, Unreadable, TooLarge;
+        public bool Limited;
         public string? Problem;
+        public IReadOnlyList<SearchFilter> Filters = [];
+        /// <summary>Where the text was found, by path: the list's Found text column reads it (<see cref="SearchNotes"/>).</summary>
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, ContentMatch> Notes = new();
     }
 
     private readonly WindowContext window;
@@ -48,6 +52,9 @@ public sealed class SearchStore
     /// <summary>What a new search of this window starts with (in memory, not saved).</summary>
     public SearchScope DefaultScope { get; set; } = SearchScope.Subfolders;
     public bool DefaultSkipHeavy { get; set; } = true;
+    /// <summary>What a new search of this window starts with: they survive ending a search (in memory, not saved).</summary>
+    public SearchMatch DefaultMatch { get; set; } = SearchMatch.Name;
+    public IReadOnlyList<SearchFilter> DefaultFilters { get; private set; } = [];
 
     /// <summary>Walks started and walks cut short, for the tests.</summary>
     public int Started { get; private set; }
@@ -64,7 +71,7 @@ public sealed class SearchStore
     public void SetText(PaneId id, string text)
     {
         if (window.Model.State.Pane(id) is not { } pane) return;
-        var spec = pane.Search ?? new SearchSpec("", DefaultScope, DefaultSkipHeavy);
+        var spec = pane.Search ?? new SearchSpec("", DefaultScope, DefaultSkipHeavy) { Match = DefaultMatch, Filters = DefaultFilters };
         Apply(id, spec with { Text = text });
     }
 
@@ -80,6 +87,51 @@ public sealed class SearchStore
         DefaultSkipHeavy = on;
         if (window.Model.State.Pane(id) is { Search: { } spec }) Apply(id, spec with { SkipHeavy = on });
         else window.Model.Announce(id);
+    }
+
+    /// <summary>"Name | Name and contents": restarts the search at once, and is what the next search starts with.</summary>
+    public void SetMatch(PaneId id, SearchMatch match)
+    {
+        DefaultMatch = match;
+        if (window.Model.State.Pane(id) is { Search: { } spec }) Apply(id, spec with { Match = match });
+        else window.Model.Announce(id);
+    }
+
+    /// <summary>The filters of the search (at most one per attribute); restarts it at once.</summary>
+    public void SetFilters(PaneId id, IEnumerable<SearchFilter> filters)
+    {
+        var list = SearchFilters.Normalized(filters);
+        DefaultFilters = list;
+        if (window.Model.State.Pane(id) is { Search: { } spec }) Apply(id, spec with { Filters = list });
+        else window.Model.Announce(id);
+    }
+
+    /// <summary>The filters now: the pane's search's, else what the next one starts with.</summary>
+    public IReadOnlyList<SearchFilter> FiltersOf(PaneId id) => window.Model.State.Pane(id)?.Search?.Filters ?? DefaultFilters;
+
+    public SearchMatch MatchOf(PaneId id) => window.Model.State.Pane(id)?.Search?.Match ?? DefaultMatch;
+
+    /// <summary>"Add filter": the next attribute no row has yet, with its starter value.</summary>
+    public void AddFilter(PaneId id)
+    {
+        var filters = FiltersOf(id);
+        if (SearchFilters.NextAttribute(filters) is { } attribute) SetFilters(id, [.. filters, SearchFilter.Starter(attribute)]);
+    }
+
+    public void ChangeFilter(PaneId id, int index, SearchFilter filter)
+    {
+        var filters = FiltersOf(id).ToList();
+        if (index < 0 || index >= filters.Count || filters[index] == filter) return;
+        filters[index] = filter;
+        SetFilters(id, filters);
+    }
+
+    public void RemoveFilter(PaneId id, int index)
+    {
+        var filters = FiltersOf(id).ToList();
+        if (index < 0 || index >= filters.Count) return;
+        filters.RemoveAt(index);
+        SetFilters(id, filters);
     }
 
     public void Cancel(PaneId id)
@@ -106,14 +158,18 @@ public sealed class SearchStore
             End(id);
             return;
         }
-        var key = new RunKey(spec.Text.Trim(), spec.Scope, spec.SkipHeavy, pane.Path, pane.ShowHidden, generation);
+        var key = new RunKey(spec.Text.Trim(), spec.Scope, spec.SkipHeavy, pane.Path, pane.ShowHidden, generation, spec.Match,
+            string.Join('|', spec.Filters.Select(SearchFilters.Describe)));
         if (!sessions.TryGetValue(id, out var session))
         {
-            session = sessions[id] = new Session();
+            session = sessions[id] = new Session { Filters = spec.Filters };
             Start(id, session, key, debounce: false);
         }
         else if (key != session.Key)
+        {
+            session.Filters = spec.Filters;
             Start(id, session, key, debounce: session.Key with { Text = key.Text } == key);
+        }
         else Changed?.Invoke();
     }
 
@@ -122,6 +178,7 @@ public sealed class SearchStore
         if (!sessions.Remove(id, out var session)) return;
         if (session.Running) Cancelled++;
         session.Cts?.Cancel();
+        SearchNotes.Set(id, null);
         if (session.Shown) _ = window.Model.Entries(id).SetOverrideAsync(null);
         Changed?.Invoke();
     }
@@ -143,7 +200,12 @@ public sealed class SearchStore
     {
         if (!sessions.TryGetValue(id, out var session) || window.Model.State.Pane(id)?.Search is not { } spec) return null;
         if (session.Problem != null) return session.Problem;
-        return session.Running ? "Searching…" : $"Nothing matches “{spec.Text.Trim()}”.";
+        if (session.Running) return "Searching…";
+        var pane = window.Model.State.Pane(id)!;
+        var rootName = PathUtil.IsRoot(pane.Path) ? pane.Path : PathUtil.Name(pane.Path);
+        return spec.Match == SearchMatch.Name && spec.Filters.Count == 0
+            ? $"Nothing matches “{spec.Text.Trim()}”."
+            : SearchFilterLabels.NothingFound(spec.Text.Trim(), rootName, spec.Scope, spec.Match, spec.Filters);
     }
 
     // MARK: the walk
@@ -157,6 +219,10 @@ public sealed class SearchStore
         session.Running = true;
         session.Truncated = false;
         session.Problem = null;
+        session.TooLarge = 0;
+        session.Limited = false;
+        session.Notes.Clear();
+        SearchNotes.Set(id, session.Notes);
         Started++;
         if (!session.Shown)
         {
@@ -195,6 +261,8 @@ public sealed class SearchStore
                 if (e.Kind == SearchEventKind.Hits)
                 {
                     fresh.AddRange(e.Hits);
+                    if (e.Notes != null)
+                        foreach (var (path, note) in e.Notes) session.Notes[path] = note;
                     if (!swapped || clock.ElapsedMilliseconds - lastPublish >= PublishMilliseconds) await Publish();
                     continue;
                 }
@@ -203,6 +271,8 @@ public sealed class SearchStore
                     session.Truncated = summary.Truncated;
                     session.Scanned = summary.FoldersScanned;
                     session.Unreadable = summary.Unreadable;
+                    session.TooLarge = summary.ContentTooLarge;
+                    session.Limited = summary.ContentLimited;
                 }
                 if (token.IsCancellationRequested) return;
                 await Publish();
@@ -220,7 +290,12 @@ public sealed class SearchStore
         Session session, RunKey key, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
         var environment = window.Services.Environment;
-        var request = new SearchRequest(key.Root, key.Text, key.Scope, key.Skip, key.Hidden) { KindOf = ShellTypeNames.For };
+        var filters = new SearchFilterSet(session.Filters);
+        var contents = key.Match == SearchMatch.NameAndContents ? ContentReader.Create(key.Text) : null;
+        var request = new SearchRequest(key.Root, key.Text, key.Scope, key.Skip, key.Hidden)
+        {
+            KindOf = ShellTypeNames.For, Filters = filters.IsEmpty ? null : filters, Contents = contents,
+        };
         if (key.Scope == SearchScope.ThisPc)
         {
             if (environment.SearchRoot is { } stand)
@@ -232,13 +307,25 @@ public sealed class SearchStore
             {
                 var answer = await Task.Run(() =>
                 {
-                    var hits = WindowsSearchIndex.Query(key.Text, request.MaxResults, key.Hidden, token, out var problem);
-                    return (hits, problem);
+                    var hits = WindowsSearchIndex.Query(key.Text, request.MaxResults, key.Hidden, contents != null, token, out var problem);
+                    var notes = new Dictionary<string, ContentMatch>();
+                    var kept = new List<FileEntry>();
+                    foreach (var hit in hits)
+                    {
+                        if (!filters.Accepts(hit)) continue;
+                        // the index found it by name or by text; the snippet is read from the file where we can read it
+                        if (contents != null && !hit.IsDirectory
+                            && contents.Probe(hit.Path, hit.Name, hit.Size ?? 0, hit.Modified ?? DateTime.UtcNow, FileAttributes.Normal,
+                                SearchFilterSet.None, token) is { } note) notes[hit.Path] = note;
+                        kept.Add(hit);
+                    }
+                    return (hits: kept, problem, notes);
                 }, token);
                 session.Problem = answer.problem;
-                yield return new SearchEvent(SearchEventKind.Hits, answer.hits);
+                yield return new SearchEvent(SearchEventKind.Hits, answer.hits) { Notes = answer.notes };
+                var skipped = contents?.Skipped ?? (0, false);
                 yield return new SearchEvent(SearchEventKind.Done, [],
-                    new SearchSummary(answer.hits.Count >= request.MaxResults, 0, 0, false, answer.hits.Count));
+                    new SearchSummary(answer.hits.Count >= request.MaxResults, 0, 0, false, answer.hits.Count, skipped.Item1, skipped.Item2));
                 yield break;
             }
         }
@@ -253,8 +340,13 @@ public sealed class SearchStore
         if (!sessions.TryGetValue(id, out var session) || window.Model.State.Pane(id) is not { Search: { } spec } pane) return null;
         if (session.Problem != null) return session.Problem;
         var rootName = PathUtil.IsRoot(pane.Path) ? pane.Path : PathUtil.Name(pane.Path);
-        return SearchText.Status(session.Count, session.Running, session.Truncated, spec.Scope, rootName);
+        return SearchFilterLabels.Status(session.Count, session.Running, session.Truncated, spec.Scope, rootName, spec.Filters);
     }
+
+    /// <summary>The footnote of a contents search that did not read everything ("1 file over 8 MB was not searched inside."); null when it did.</summary>
+    public string? Note(PaneId id) =>
+        sessions.TryGetValue(id, out var session) && window.Model.State.Pane(id)?.Search is { Match: SearchMatch.NameAndContents } && !session.Running
+            ? SearchFilterLabels.ContentsNote(session.TooLarge, session.Limited) : null;
 
     public object Describe(PaneId id)
     {
@@ -273,10 +365,21 @@ public sealed class SearchStore
             unreadable = session?.Unreadable ?? 0,
             status = Status(id),
             problem = session?.Problem,
+            match = (pane?.Search?.Match ?? DefaultMatch).ToString().ToLowerInvariant(),
+            filters = (pane?.Search?.Filters ?? DefaultFilters).Select(SearchFilters.Describe).ToList(),
+            filterSummary = SearchFilterLabels.FilterSummary(pane?.Search?.Filters ?? DefaultFilters),
+            note = Note(id),
+            tooLarge = session?.TooLarge ?? 0,
+            limited = session?.Limited ?? false,
+            withText = session?.Notes.Count ?? 0,
             started = Started,
             cancelled = Cancelled,
             overridden = pane != null && window.Model.Entries(id).IsOverridden,
-            defaults = new { scope = DefaultScope.ToString().ToLowerInvariant(), skipHeavy = DefaultSkipHeavy },
+            defaults = new
+            {
+                scope = DefaultScope.ToString().ToLowerInvariant(), skipHeavy = DefaultSkipHeavy,
+                match = DefaultMatch.ToString().ToLowerInvariant(), filters = DefaultFilters.Select(SearchFilters.Describe).ToList(),
+            },
         };
     }
 }

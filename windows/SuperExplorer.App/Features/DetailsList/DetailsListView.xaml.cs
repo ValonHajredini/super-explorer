@@ -263,7 +263,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
     }
 
     private RowItem MakeRow(FileEntry entry) =>
-        new(entry) { SearchRoot = searchRoot, SearchScope = search?.Scope ?? SearchScope.Subfolders };
+        new(entry) { SearchRoot = searchRoot, SearchScope = search?.Scope ?? SearchScope.Subfolders, Note = search == null ? null : SearchNotes.For(context.PaneId, entry.Path) };
 
     private void LogShown(long rowsMilliseconds)
     {
@@ -294,6 +294,8 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
                 // after the x:Bind has set the plain text (it would take the bold runs away again)
                 args.RegisterUpdateCallback(1, (_, a) => { if (a.Item is RowItem current) MarkMatch(name, current.Name); });
             }
+            if (panel.FindName("SnippetText") is TextBlock snippet)
+                args.RegisterUpdateCallback(1, (_, a) => { if (a.Item is RowItem current) MarkMatch(snippet, current.Snippet); });
         }
         if (row.IconRequested) return;
         row.IconRequested = true;
@@ -372,7 +374,10 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
                 || view.List.ItemFromContainer(container) is not RowItem row) continue;
             var bold = name.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>()
                 .Where(r => r.FontWeight.Weight >= 700).Select(r => r.Text).ToList();
-            rows.Add(new { name = row.Name, bold, where = row.Where });
+            var snippetBold = panel.FindName("SnippetText") is TextBlock snippet
+                ? snippet.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Where(r => r.FontWeight.Weight >= 700).Select(r => r.Text).ToList()
+                : [];
+            rows.Add(new { name = row.Name, bold, where = row.Where, found = row.Snippet, foundBold = snippetBold, foundTip = row.SnippetTip });
         }
         return new
         {
@@ -654,15 +659,20 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
                 if (container.ContentTemplateRoot is ColumnsPanel line) line.Layout = next;
     }
 
-    /// <summary>A search's results have the Folder column, right after the name; a folder's own list never does.</summary>
-    private ListColumnLayout Effective(ListColumnLayout saved) =>
-        search == null ? saved.WithVisible(false, ListColumnId.Folder) : saved.WithVisible(true, ListColumnId.Folder).MovedVisible(ListColumnId.Folder, 1);
+    private ListColumnLayout Effective(ListColumnLayout saved)
+    {
+        var next = search == null ? saved.WithVisible(false, ListColumnId.Folder) : saved.WithVisible(true, ListColumnId.Folder).MovedVisible(ListColumnId.Folder, 1);
+        // a search of the text inside files adds what it found, right after the folder
+        return search?.Match == SearchMatch.NameAndContents
+            ? next.WithVisible(true, ListColumnId.Match).MovedVisible(ListColumnId.Match, 2)
+            : next.WithVisible(false, ListColumnId.Match);
+    }
 
     private void Remember(ListColumnLayout next)
     {
         ApplyLayout(next);
         // the Folder column belongs to the results: the folder's remembered columns do not keep it
-        ListPreferences.SetColumns(context.Window, context.PaneId, next.WithVisible(false, ListColumnId.Folder));
+        ListPreferences.SetColumns(context.Window, context.PaneId, next.WithVisible(false, ListColumnId.Folder).WithVisible(false, ListColumnId.Match));
     }
 
     /// <summary>The header starts where the rows' columns do (the list style decides that).</summary>
@@ -702,6 +712,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         ListColumnId.Date => Formatting.DateText(entry),
         ListColumnId.Created => entry.Created is { } utc ? Formatting.FormatDate(utc.ToLocalTime()) : "",
         ListColumnId.Kind => entry.Kind,
+        ListColumnId.Match => SearchNotes.For(context.PaneId, entry.Path)?.Snippet ?? "",
         ListColumnId.Folder => searchRoot == null ? "" : SearchText.FolderOf(searchRoot, entry.Path, search?.Scope ?? SearchScope.Subfolders),
         _ => Formatting.SizeText(entry),
     };

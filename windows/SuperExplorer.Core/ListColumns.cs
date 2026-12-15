@@ -5,13 +5,13 @@ namespace SuperExplorer.Core;
 /// on in a folder's own list, and not a line of the header menu). (The Mac list also has Date Last Opened, Date
 /// Added and Tags; Windows gives no "added" date, and tags are w_40.)
 /// </summary>
-public enum ListColumnId { Name, Date, Created, Kind, Size, Folder }
+public enum ListColumnId { Name, Date, Created, Kind, Size, Folder, Match }
 
 public static class ListColumns
 {
     /// <summary>The order the columns stand in until the user moves them.</summary>
     public static readonly IReadOnlyList<ListColumnId> All =
-        [ListColumnId.Name, ListColumnId.Date, ListColumnId.Created, ListColumnId.Kind, ListColumnId.Size, ListColumnId.Folder];
+        [ListColumnId.Name, ListColumnId.Date, ListColumnId.Created, ListColumnId.Kind, ListColumnId.Size, ListColumnId.Folder, ListColumnId.Match];
 
     /// <summary>
     /// The lines of the header's right-click menu and of View ▸ Columns, in Explorer's order. Name is not in it: it cannot be
@@ -32,6 +32,7 @@ public static class ListColumns
         ListColumnId.Created => "created",
         ListColumnId.Kind => "kind",
         ListColumnId.Folder => "folder",
+        ListColumnId.Match => "match",
         _ => "size",
     };
 
@@ -45,6 +46,7 @@ public static class ListColumns
         ListColumnId.Created => "Date created",
         ListColumnId.Kind => "Type",
         ListColumnId.Folder => "Folder",
+        ListColumnId.Match => "Found text",
         _ => "Size",
     };
 
@@ -56,8 +58,15 @@ public static class ListColumns
         ListColumnId.Created => Core.SortKey.DateCreated,
         ListColumnId.Kind => Core.SortKey.Kind,
         ListColumnId.Folder => Core.SortKey.Folder,
+        ListColumnId.Match => Core.SortKey.Name, // not sortable: see CanSort
         _ => Core.SortKey.Size,
     };
+
+    /// <summary>Folder and Found text are a search's: where the hit lives and what it says (never on in a folder's own list, not a line of the header menu).</summary>
+    public static bool IsSearchOnly(this ListColumnId column) => column is ListColumnId.Folder or ListColumnId.Match;
+
+    /// <summary>A click on the header sorts, except on the snippet (there is nothing to order a sentence by).</summary>
+    public static bool CanSort(this ListColumnId column) => column != ListColumnId.Match;
 
     /// <summary>Numbers read best against the right edge.</summary>
     public static bool IsRightAligned(this ListColumnId column) => column == ListColumnId.Size;
@@ -70,6 +79,7 @@ public static class ListColumns
         ListColumnId.Date or ListColumnId.Created => 170,
         ListColumnId.Kind => 150,
         ListColumnId.Folder => 240,
+        ListColumnId.Match => 360,
         _ => 90,
     };
 
@@ -79,6 +89,7 @@ public static class ListColumns
         ListColumnId.Date or ListColumnId.Created => 90,
         ListColumnId.Kind => 80,
         ListColumnId.Folder => 100,
+        ListColumnId.Match => 120,
         _ => 60,
     };
 
