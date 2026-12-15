@@ -28,6 +28,20 @@ build 301: "fixed — no resize".
 X10b (13 December): after a takeover macOS's activation + Space switch handed the focus back to an OLDER window of ours (live: 180 ms
 after the taken window became key). For 2 s the taken window wins it back from an older browser window — never from a click or key
 press of the user's, a sheet, an alert, Settings or Quick Look.
+X17 (15 December): double-click a picture or a video and it opens in Super Explorer's own viewer, a window of its own (Windows
+Photos-style): ← / → / Home / End step through the folder's pictures and videos in the pane's order (PDFs, text, audio, folders
+skipped; several selected = only those), ‹ › in the toolbar and on hover, "3 of 12", a filmstrip, Preview's zoom keys, full screen,
+Esc closes; the pane's selection follows, the viewer follows the folder. Every kind of picture (RAW, HEIC, AVIF, WebP, SVG, HDR
+with its gain map; Quick Look draws what ImageIO cannot) and every video macOS plays (AVPlayerView, autoplay, Space, PiP); an
+unplayable one says so with Open With…. Settings ▸ General ▸ "Open pictures and videos in Super Explorer's viewer" (on).
+Review fixed Quick Look never closed, a held Space, a minimised viewer, Dock reopen with only the viewer open. e2e X17 20 + 7.
+X18 (15 December): the viewer keeps Preview's tools: Rotate ⌘L / ⌘R written into the file without re-encoding (JPEG, HEIC, TIFF,
+PNG; a gain-map HEIC, GIF, WebP, RAW turn on screen only), Move to Trash ⌘⌫, Inspector ⌘I (camera, exposure, GPS in words; video
+facts), Share, Open With ▸, Open in Preview / QuickTime Player, Copy, Print, Set Desktop Picture, Show in Enclosing Folder,
+Slideshow ⇧⌘F (loops, Esc ends), Live Text / Look Up, video Trim ⌘T to a copy; ⌘Z undoes turn, trash and trim. Review fixed a
+first turn drawn twice, a file changed by another app being overwritten, the hidden flag, the inspector's columns, a 980 pt
+minimum window (now 640, the toolbar folds natively). 1591 unit tests; on merged main e2e X17 + X18 43/43; F1, U1, I1, I2, P6,
+C1, K2, N2 pass on the branch. Not released, not installed. Hand checks left: see X17/X18 in docs/plan/slices.md' reports.
 X16 (14 December): folders look like Finder's. A folder with something in it shows the white paper sheet, an empty one
 does not, in the list, icon, column and gallery views, search results, the preview card, tabs and crumbs; the sheet follows the
 contents within ~1 s, also for changes made outside the app. Right-click / File ▸ Folder Color ▸ (No Color + Finder's 7
@@ -124,6 +138,8 @@ Open:
 - [x] X10b — the taken window keeps the focus when macOS switches another display's Space
 - [x] X11 — the installer window has a background picture (Codex) and 128-point icons; version 0.9.0
 - [x] X16 — folders show Finder's paper sheet when they hold something; Folder Color ▸ (the colour tag Finder shows)
+- [x] X17 — double-click a picture or a video: a viewer window, ← / → through the folder (local main, not released)
+- [x] X18 — the viewer keeps Preview's tools: rotate, trash, inspector, share, Open in Preview, slideshow, Live Text, trim
 
 ## Not done (1)
 
