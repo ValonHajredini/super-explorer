@@ -19,6 +19,27 @@ public sealed class WindowContext(BrowserModel model, AppRegistry registry, AppS
     /// <summary>Gives the keyboard to the active pane's view (after typing in a bar).</summary>
     public Action? FocusActivePane { get; set; }
 
+    private Action? closing;
+    private bool closed;
+
+    /// <summary>
+    /// Run when the tab goes (closed, dragged out, or with its window): what outlives the tab's elements — timers, events of
+    /// app-wide stores — is let go of here. Elements are not told reliably: a tab that was never shown is never unloaded.
+    /// </summary>
+    public void WhenClosed(Action action)
+    {
+        if (closed) action();
+        else closing += action;
+    }
+
+    public void Close()
+    {
+        if (closed) return;
+        closed = true;
+        closing?.Invoke();
+        closing = null;
+    }
+
     /// <summary>The context a command runs against (the active pane unless told otherwise).</summary>
     public CommandContext CommandContext(PaneId? pane = null) => new(this, pane ?? Model.ActivePane.Id);
 

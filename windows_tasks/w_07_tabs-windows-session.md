@@ -4,17 +4,18 @@
 - **Size:** M
 - **Ports Mac story:** N2, TB1
 - **Depends on:** w_04
-- **Status:** done except dropping files on a tab, which waits for w_09 (file operations); tested on Windows 10 22H2 only
+- **Status:** done; tested on Windows 10 22H2 only (hand checks below)
 
 ## Goal
 Tabs like a browser, several windows, and everything back after a restart.
 
 ## Acceptance criteria
 - [x] Ctrl+T new tab, Ctrl+W close, Ctrl+Tab / Ctrl+Shift+Tab switch, Ctrl+N new window, middle-click closes a tab.
-- [ ] Tabs sit in the title bar; drag to reorder, drag out for a new window, drop files on a tab.
-  (The first three work and are tested; dropping files on a tab needs w_09.)
+- [x] Tabs sit in the title bar; drag to reorder, drag out for a new window, drop files on a tab.
+  (A drop follows Explorer: it moves within a drive, copies from another, Ctrl copies, Shift moves. The e2e drags from another
+  process onto a tab that is not shown and checks the move; the Ctrl / Shift / other-drive rules are unit tests.)
 - [x] Each tab has its own folder, history, selection, view and sort.
-  (Only the details view exists yet: that each tab keeps its own view is tested on the saved view id.)
+  (Details and icons; a folder that was left in a view comes up in it in any tab.)
 - [x] Quit and relaunch: every window and tab returns with its place, size and folder.
 - [x] A saved folder that is gone reopens at its nearest parent; a window on an unplugged monitor comes back on screen.
 - [x] Ctrl+double-click a folder opens it in a new tab.
@@ -26,3 +27,6 @@ Tabs like a browser, several windows, and everything back after a restart.
 
 ## Done when
 Session Core tests pass; e2e relaunches with the same settings folder and finds its tabs.
+
+## Hand checks
+- Drag files from Explorer onto a tab: within a drive they move, onto another drive they copy; hold Ctrl to copy, Shift to move.

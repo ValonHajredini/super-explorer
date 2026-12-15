@@ -19,7 +19,7 @@ public sealed class VolumesFeature : Feature
             {
                 var store = VolumesStore.For(window.Services);
                 store.Changed += reload;
-                if (window.Root is { } root) root.Unloaded += (_, _) => store.Changed -= reload;
+                window.WhenClosed(() => store.Changed -= reload);
             },
         });
         app.SidebarFooters.Add(new SidebarFooterContribution("volumes.disk-card", 10, window =>
@@ -48,6 +48,7 @@ public sealed class VolumesFeature : Feature
                 }).ToList(),
                 disk = Cards.TryGetValue(window, out var card) ? card.Describe() : null,
                 ejects = store.Ejects,
+                attached = store.AttachedCount,
                 deviceChanges = store.DeviceChangeCount,
                 fake = store.IsFake,
             };

@@ -4,7 +4,7 @@
 - **Size:** M
 - **Ports Mac story:** V1
 - **Depends on:** w_05
-- **Status:** done on branch `windows/w_08`
+- **Status:** done; tested on Windows 10 22H2 only
 
 ## Goal
 A grid of icons and thumbnails with a size slider, remembered per folder.
@@ -33,6 +33,7 @@ A scripted-scroll benchmark on 5,000 images passes; memory stays bounded.
 - Measured, 5,000 PNGs of 640 x 400, Debug build, scripted scroll: first screen with thumbnails 0.95 s; at 4,000 px/s frame
   p50 30 ms, p95 47 ms, max 55 ms (the details list on the same PC: p50 31 ms); 40 jumps across the folder p95 76 ms, max 113 ms;
   select all 83 ms, select none 14 ms; thumbnail cache 15 MB, working set under 200 MB; 1,178 requests cancelled.
+- With the file operations (w_09): F2 renames under the icon (the box is centred on the name), and cut items are faded.
 - Not done: the Mac header ("4 folders, 5 files", the sort pull-down) and the file-type badges, which are not in the criteria
   above (sorting is View > Sort by). A folder's item count is read again when the folder's own date changes, not watched.
   Pictures are not asked for again when the window moves to a screen with another scale.

@@ -112,7 +112,7 @@ public sealed class FavoritesFeature : Feature
             _ = store.RefreshAsync();
         };
         timer.Start();
-        if (window.Root is { } root) root.Unloaded += (_, _) => { timer.Stop(); store.Changed -= reload; };
+        window.WhenClosed(() => { timer.Stop(); store.Changed -= reload; });
     }
 
     private static async Task DropAsync(WindowContext window, DataPackageView data, int slot)

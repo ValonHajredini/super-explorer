@@ -104,6 +104,7 @@ public sealed partial class TabWindow : Window
         var item = new TabViewItem { Content = new Grid() };
         var tab = new BrowserTab(item, context, shell);
         item.Tag = tab;
+        TakeFiles(tab);
 
         model.PaneChanged += _ =>
         {
@@ -153,13 +154,18 @@ public sealed partial class TabWindow : Window
         Strip.TabItems.Remove(tab.Item);
         ShowSelected();
         Shells.Children.Remove(tab.Shell);
+        tab.Context.Close();
         tab.Context.Model.Dispose(); // its folder is no longer watched
         manager.Changed();
     }
 
     internal void DisposeAll()
     {
-        foreach (var tab in Tabs) tab.Context.Model.Dispose();
+        foreach (var tab in Tabs)
+        {
+            tab.Context.Close();
+            tab.Context.Model.Dispose();
+        }
         Shells.Children.Clear(); // the views let go of what they listen to
     }
 

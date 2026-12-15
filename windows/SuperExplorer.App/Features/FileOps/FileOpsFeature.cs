@@ -60,6 +60,7 @@ public sealed class FileOpsFeature : Feature
             return new
             {
                 busy = service.Busy,
+                following = FileOpsService.Following,
                 cut = CutMarks.Paths.ToList(),
                 journal = window.Services.Journal.Entries.Select(e => new
                 {

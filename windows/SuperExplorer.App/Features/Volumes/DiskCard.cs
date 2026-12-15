@@ -49,8 +49,8 @@ internal sealed class DiskCard
             }
             if (root.IsLoaded) Hook();
             else root.Loaded += (_, _) => Hook();
-            root.Unloaded += (_, _) => { timer.Stop(); store.Changed -= Show; store.Detach(window); };
         }
+        window.WhenClosed(() => { timer.Stop(); store.Changed -= Show; store.Detach(window); });
         _ = store.RefreshAsync();
     }
 

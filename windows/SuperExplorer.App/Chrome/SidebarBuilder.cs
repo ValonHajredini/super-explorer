@@ -148,11 +148,14 @@ public sealed class SidebarBuilder
         AutomationProperties.SetAutomationId(row, "sidebar:" + item.Path);
         AutomationProperties.SetName(row, item.Title);
         ToolTipService.SetToolTip(row, item.ToolTip ?? item.Path);
-        if (item.Menu.Count > 0)
+        var lines = OpenElsewhere(item).Concat(item.Menu).ToList();
+        if (lines.Count > 0)
         {
             var menu = new MenuFlyout();
-            foreach (var action in item.Menu)
+            foreach (var action in lines)
             {
+                if (menu.Items.Count > 0 && item.Menu.Count > 0 && ReferenceEquals(action, item.Menu[0]))
+                    menu.Items.Add(new MenuFlyoutSeparator());
                 var line = new MenuFlyoutItem { Text = action.Title };
                 AutomationProperties.SetAutomationId(line, "sidebar.menu:" + action.Id);
                 line.Click += (_, _) => _ = action.Run();
@@ -164,6 +167,22 @@ public sealed class SidebarBuilder
         TakeDrops(row, section, () => index);
         _ = LoadIconAsync(item.Path, icon);
         return row;
+    }
+
+    /// <summary>A row that goes to a folder can also open it in a tab or window of its own, as the File menu does for a folder.</summary>
+    private IEnumerable<SidebarAction> OpenElsewhere(SidebarItem item)
+    {
+        if (window.Host is not { } host || item.IsDimmed || item.Activate != null) yield break;
+        yield return new SidebarAction("open-in-new-tab", "Open in new tab", () =>
+        {
+            host.OpenTab(item.Path, window);
+            return Task.CompletedTask;
+        });
+        yield return new SidebarAction("open-in-new-window", "Open in new window", () =>
+        {
+            host.Manager.OpenWindow(item.Path, window);
+            return Task.CompletedTask;
+        });
     }
 
     // CanDrag does nothing on a NavigationViewItem (it captures the pointer), so the drag is started by hand

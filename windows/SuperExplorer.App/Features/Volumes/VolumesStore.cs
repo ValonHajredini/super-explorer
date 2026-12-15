@@ -50,6 +50,8 @@ internal sealed class VolumesStore
     }
 
     public void Detach(WindowContext window) => windows.Remove(window);
+    /// <summary>The tabs whose panes an eject would move.</summary>
+    public int AttachedCount => windows.Count;
 
     public void DeviceChanged()
     {

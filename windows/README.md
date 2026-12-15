@@ -73,14 +73,16 @@ the real mouse and keyboard (the selection rectangle, Home / End, opening a head
 `pathbar`, `crumb:<path>`, `pathbar.field`, `pathbar.go`, `pathbar.error`, `suggestion:<path>`; file operations `rename.box` and
 `dialog` (its buttons `PrimaryButton` / `CloseButton`), test state `features.fileops` (`busy`, `cut`, `journal`, `rename`).
 The sidebar adds
-`sidebar.section:<id>` (a header), `sidebar.menu:<pin|remove|eject>`, `sidebar.eject:<path>` and `sidebar.disk-card.name|bar|caption`.
+`sidebar.section:<id>` (a header), `sidebar.menu:<open-in-new-tab|open-in-new-window|pin|remove|eject>`, `sidebar.eject:<path>` and `sidebar.disk-card.name|bar|caption`.
 The icon view adds `icon-grid`,
 `icons.empty`, `toolbar.view.as-list|as-icons`, `status.icon-size`, and under `SE_E2E=1` the box `icons.test`
 (`SE_THUMBNAIL_DELAY_MS`, only then, makes every thumbnail wait that long). Tabs are `tabs` (the strip) and
 `tab:<index>`. Ids repeat from tab to tab, but only the chosen tab's are in the UI Automation tree.
 
 Windows and tabs live in `Features/Tabs`: each tab has its own `WindowContext`, `BrowserModel` and shell (`Chrome/ShellView`), so
-a feature that builds UI per `WindowContext` works per tab with no code of its own. They are written to
+a feature that builds UI per `WindowContext` works per tab with no code of its own. A timer or a subscription to an app-wide
+store that such UI makes must be let go of in `WindowContext.WhenClosed` (a closed tab is not reliably told by its elements).
+Files dropped on a tab go into its folder (Core `TabDrop`). They are written to
 `<user data>\settings\session.json` (Core `Session`) and brought back at the next launch; give a new field there a default.
 The driver's `state` lists windows → tabs → panes, and a request's `"window"` picks a window (its chosen tab).
 

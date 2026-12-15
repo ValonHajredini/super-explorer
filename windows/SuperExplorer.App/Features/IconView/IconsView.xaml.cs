@@ -650,7 +650,8 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         var at = IndexOf(path);
         if (at < 0 || grid.ContainerFromIndex(at) is not GridViewItem { ContentTemplateRoot: StackPanel cell }
             || cell.FindName("NameText") is not TextBlock name || name.ActualHeight == 0) return null;
-        var where = name.TransformToVisual(Renaming).TransformBounds(new Rect(0, 0, name.ActualWidth, name.ActualHeight));
+        // its set width, not ActualWidth: a text block reports the width of the text, which is centred in it
+        var where = name.TransformToVisual(Renaming).TransformBounds(new Rect(0, 0, name.Width, name.ActualHeight));
         return where.Y + where.Height < 0 || where.Y > Renaming.ActualHeight ? null : where;
     }
 

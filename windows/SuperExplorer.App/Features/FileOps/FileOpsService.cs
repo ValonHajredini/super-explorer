@@ -22,6 +22,9 @@ public sealed class FileOpsService(WindowContext window)
     /// <summary>Operations under way (the driver's <c>state</c> says so, so a test can wait for quiet).</summary>
     public int Busy { get; private set; }
 
+    /// <summary>How many tabs follow the clipboard now: a closed tab must not.</summary>
+    public static int Following { get; private set; }
+
     private AppServices Services => window.Services;
     private IFileClipboard Clipboard => Services.Clipboard;
 
@@ -42,6 +45,12 @@ public sealed class FileOpsService(WindowContext window)
         poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         poll.Tick += (_, _) => Look();
         poll.Start();
+        Following++;
+        window.WhenClosed(() =>
+        {
+            poll.Stop();
+            Following--;
+        });
         Look();
     }
 

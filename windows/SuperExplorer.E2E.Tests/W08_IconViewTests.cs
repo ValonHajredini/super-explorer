@@ -86,6 +86,8 @@ public class W08_IconViewTests(ITestOutputHelper output)
             await app.WaitForElementAsync("list");
         }, userData: userData.Path);
 
+        // without this the last session (the tab left in Docs) would come back instead of the start folder
+        File.Delete(userData.At("settings/session.json"));
         await SuperExplorerApp.WithAppAsync(fixture.Path, async app =>
         {
             await ShowsView(app, name, "icon");
