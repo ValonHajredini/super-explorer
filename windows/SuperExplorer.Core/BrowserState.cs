@@ -144,19 +144,25 @@ public sealed partial class PaneState
     }
 }
 
-public sealed class TabState
+public sealed partial class TabState
 {
     public TabId Id { get; }
     private readonly List<PaneState> panes;
     public IReadOnlyList<PaneState> Panes => panes;
     public PaneId ActivePaneId { get; internal set; }
+    /// <summary>One, two or four panes (see <c>SplitLayout.cs</c>).</summary>
+    public TabLayout Layout { get; private set; }
+    /// <summary>Where the dividers sit.</summary>
+    public SplitSizes Split { get; set; } = SplitSizes.Equal;
 
-    public TabState(IEnumerable<PaneState> panes, PaneId? activePaneId = null, TabId? id = null)
+    public TabState(IEnumerable<PaneState> panes, PaneId? activePaneId = null, TabId? id = null, TabLayout? layout = null, SplitSizes? split = null)
     {
         this.panes = panes.ToList();
         if (this.panes.Count == 0) throw new ArgumentException("a tab has at least one pane", nameof(panes));
         Id = id ?? TabId.New();
         ActivePaneId = activePaneId ?? this.panes[0].Id;
+        Layout = TabLayouts.Fitting(this.panes.Count, layout ?? TabLayout.Single);
+        Split = split ?? SplitSizes.Equal;
     }
 
     public PaneState ActivePane => panes.FirstOrDefault(p => p.Id == ActivePaneId) ?? panes[0];
@@ -218,6 +224,7 @@ public sealed partial class BrowserState
     {
         var tab = TabContaining(id);
         if (tab == null) return false;
+        if (tab.ActivePaneId == id && ActiveTabId == tab.Id) return false;
         tab.ActivePaneId = id;
         ActiveTabId = tab.Id;
         return true;

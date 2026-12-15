@@ -25,11 +25,14 @@ public sealed partial class ShellView : UserControl
         Build();
     }
 
+    /// <summary>Where the panes are (their minimum sizes make the window's).</summary>
+    public FrameworkElement PaneArea => Panes;
+
     private void Build()
     {
         MenuBarBuilder.Build(Menu, context);
         foreach (var bar in context.Registry.TopBars.Items) TopBars.Children.Add(bar.Create(context));
-        _ = new PaneHost(Panes, context, context.Model.ActivePane.Id);
+        _ = new PaneGrid(Panes, context);
         context.StatusBar = StatusGrid;
         foreach (var item in context.Registry.StatusItems.Items)
             (item.Region switch { StatusRegion.Left => StatusLeft, StatusRegion.Center => (Panel)StatusCenter, _ => StatusRight })

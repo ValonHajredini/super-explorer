@@ -374,3 +374,28 @@ checks the result (version equals `VERSION`, contents, no test seams, signature 
 `SIGN_PFX_PASSWORD`; unsigned is reported and SmartScreen will warn. Winget manifests are prepared in `installer\winget`, not published.
 Help ▸ About Super Explorer shows name, version, build and the licence. Decision, limits and the hand check: `windows_tasks\w_21_installer-and-release.md`.
 **Not done on this machine: the setup.exe was never built or run (Inno Setup absent), nothing was installed, signed or uploaded.**
+
+## Split panes (w_22)
+
+A tab shows one, two or four panes (`TabLayout` single / right / down / quad), each a full browser with its own folder, view, selection, history,
+sort and search. The rules are Core's and pure (`SplitLayout.cs`, `SplitLayoutTests`): `TabState.SetLayout` (new panes copy the active pane's folder, view
+mode, sort and hidden flag; a smaller layout keeps the active pane plus the earliest others), `ClosePane` (never the last; a grid of four keeps its shape
+with three; the active pane hands over to the one before it), `SplitShape` (rows of pane ids, `Next` / `Previous` wrap), `SplitSizes` (0..1, a damaged number
+reads 0.5), `SplitRatio` (240 x 160 minimums, 2 % key steps) and `SplitMetrics.MinimumSize`. `BrowserModel.SetLayoutAsync / ClosePane / SetSplitSizes / ActivatePane`
+raise `LayoutChanged` and `ActivePaneChanged` (a separate event: `PaneChanged` would disturb scroll restoration). The session keeps `layout`, `activePane`,
+`splitCol`, `splitRow` per tab; a file without them reads as one pane at 50 / 50.
+
+- **UI.** `Chrome/PaneGrid` owns a custom `SplitPanel` (only positions the panes, so a layout change never re-parents a view) and one `PaneHost` per pane.
+  `PaneHost` stacks the **pane tops** above the view (`PaneTops`, a contribution list: `PaneTopContribution(Id, Order, Create)`; w_23 / w_24 add strips there)
+  and draws the accent frame of the active pane. A click anywhere in a pane, or the keyboard going into it, activates it. Dividers: drag, double-click = half,
+  arrow keys when focused; the share is written to the model when the drag ends. Everything in the window chrome (address bar, status bar, sidebar highlight,
+  view switch, search, disk card, commands) follows the **active** pane.
+- **Header** (`Features/SplitView/PaneHeader`, a pane top of order 0, hidden with one pane): number badge, Back of this pane, "parent > folder", "N items - M selected", close.
+- **Keys** (View > Split): Ctrl+Alt+1 / 2 / 3 / 4 = single / right / down / four panes, Ctrl+Alt+Right / Left = next / previous pane, Ctrl+Alt+W = close the active pane,
+  **Tab / Shift+Tab** = next / previous pane while the keyboard is in the files (never while a text box is edited), toolbar switch `toolbar.split.*`.
+  Commands `split.single|right|down|quad`, `split.close-pane`, `split.next-pane`, `split.previous-pane`, `split.go-1..4`, `split.equalize`, `split.divider-left|right|up|down`.
+- **Window minimum.** With more than one pane the window's minimum size (`OverlappedPresenter.PreferredMinimumWidth/Height`) is the chrome plus the panes' minimums; a smaller window grows. One pane resets it.
+- **Test state** `features.split`: `layout`, `paneCount`, `active`, `sizes`, `panes[{number, id, active, path, marked, frame}]`, `dividers`, `windowMinimum`. Ids: `split.header:N`, `split.badge:N`, `split.crumbs:N`, `split.count:N`,
+  `split.back:N`, `split.close:N`, `split.divider:column|row`. The drop seam `dragdrop.e2e-drop` takes an optional `pane` (1..4; default the active one).
+- **Hand checks:** a real Tab walk with Narrator, high contrast and dark mode looks, a window on a second monitor at its minimum, Windows 11 (built and tested on Windows 10 only).
+

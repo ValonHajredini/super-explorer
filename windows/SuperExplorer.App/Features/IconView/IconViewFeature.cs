@@ -95,6 +95,7 @@ public sealed class IconViewFeature : Feature
             bar.Children.Add(button);
         }
         window.Model.PaneChanged += _ => Show();
+        window.Model.ActivePaneChanged += _ => Show();
         Show();
         return bar;
     }
@@ -120,6 +121,7 @@ public sealed class IconViewFeature : Feature
         slider.Unloaded += (_, _) => IconViewState.IconSizeChanged -= Follow;
         void Show() => slider.Visibility = window.Model.ActivePane.ViewMode == Icons ? Visibility.Visible : Visibility.Collapsed;
         window.Model.PaneChanged += _ => Show();
+        window.Model.ActivePaneChanged += _ => Show();
         Show();
         return slider;
     }

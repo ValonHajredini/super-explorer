@@ -59,6 +59,7 @@ public sealed class SearchFilterBar : StackPanel
 
         store.Changed += Refresh;
         window.Model.PaneChanged += _ => Refresh();
+        window.Model.ActivePaneChanged += _ => Refresh();
         window.WhenClosed(() => store.Changed -= Refresh);
         Refresh();
     }

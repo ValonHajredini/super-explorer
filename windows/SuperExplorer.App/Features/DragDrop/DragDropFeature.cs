@@ -48,7 +48,8 @@ public sealed class DragDropFeature : Feature
                 service.DragEnded();
                 return new { phase };
             }
-            var site = SiteOf(window, request.GetProperty("target").GetString()!);
+            var number = request.TryGetProperty("pane", out var pn) && pn.ValueKind == JsonValueKind.Number ? pn.GetInt32() : 0;
+            var site = SiteOf(window, request.GetProperty("target").GetString()!, number);
             var decision = await service.DecideAsync(paths, site.Folder, offered, keys);
             var answer = decision is DropDecision.Accepted a
                 ? FileDrag.Answer(a.Choice, Allowed(offered), own).ToString() : DataPackageOperation.None.ToString();
@@ -81,10 +82,12 @@ public sealed class DragDropFeature : Feature
         | (effects.HasFlag(DropEffects.Link) ? DataPackageOperation.Link : 0);
 
     /// <summary>"background", "entry:&lt;path&gt;" (a folder row or tile; anything else is the background), "sidebar:&lt;path&gt;", "crumb:&lt;path&gt;".</summary>
-    private static DropSite SiteOf(WindowContext window, string target)
+    private static DropSite SiteOf(WindowContext window, string target, int number = 0)
     {
-        var pane = window.Model.ActivePane;
-        void Open(string folder) => _ = window.Model.NavigateAsync(window.Model.ActivePane.Id, folder);
+        // "pane" (1…4) names the pane the drop lands in; without it the active one
+        var panes = window.Model.ActiveTab.Panes;
+        var pane = number >= 1 && number <= panes.Count ? panes[number - 1] : window.Model.ActivePane;
+        void Open(string folder) => _ = window.Model.NavigateAsync(pane.Id, folder);
         if (target.StartsWith("entry:", StringComparison.Ordinal))
         {
             var path = target["entry:".Length..];

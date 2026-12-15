@@ -58,6 +58,7 @@ public sealed class SearchBox
             Leave();
         };
         window.Model.PaneChanged += _ => Follow();
+        window.Model.ActivePaneChanged += _ => Follow();
         store.Changed += Follow;
         Follow();
     }

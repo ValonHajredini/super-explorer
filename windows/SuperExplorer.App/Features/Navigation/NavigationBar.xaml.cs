@@ -79,6 +79,7 @@ public sealed partial class NavigationBar : UserControl
         SizeChanged += (_, e) => Hint.Visibility = e.NewSize.Width >= 560 ? Visibility.Visible : Visibility.Collapsed;
 
         window.Model.PaneChanged += _ => Follow();
+        window.Model.ActivePaneChanged += _ => Follow();
         Loaded += (_, _) => AttachToWindow();
         Follow();
     }
