@@ -19,10 +19,12 @@ public sealed class AppRegistry
     public ContributionList<ContextMenuContribution> ContextMenuItems { get; } = new();
     public ContributionList<SettingsPageContribution> SettingsPages { get; } = new();
     public ContributionList<SettingsSectionContribution> SettingsSections { get; } = new();
+    public ContributionList<PaneTopContribution> PaneTops { get; } = new();
 
     /// <summary>Ids two features both asked for; the second was refused.</summary>
     public IEnumerable<string> RefusedIds => Commands.RefusedIds.Concat(SidebarSections.RefusedIds).Concat(Views.RefusedIds)
         .Concat(PaneOverrides.RefusedIds).Concat(StatusItems.RefusedIds).Concat(TopBars.RefusedIds)
         .Concat(TestStates.RefusedIds).Concat(TestCommands.RefusedIds).Concat(SidebarFooters.RefusedIds)
-        .Concat(ToolbarItems.RefusedIds).Concat(Overlays.RefusedIds).Concat(ContextMenuItems.RefusedIds).Concat(SettingsPages.RefusedIds).Concat(SettingsSections.RefusedIds);
+        .Concat(ToolbarItems.RefusedIds).Concat(Overlays.RefusedIds).Concat(ContextMenuItems.RefusedIds).Concat(SettingsPages.RefusedIds).Concat(SettingsSections.RefusedIds)
+        .Concat(PaneTops.RefusedIds);
 }

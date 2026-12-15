@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SuperExplorer.App.Extensibility;
 using SuperExplorer.App.Features.Navigation;
@@ -10,6 +11,10 @@ namespace SuperExplorer.App.Chrome;
 public sealed class PaneHost
 {
     private readonly Panel host;
+    /// <summary>The strips above the view (<see cref="PaneTopContribution"/>), then the view itself in the row below.</summary>
+    private readonly Grid layout = new();
+    private readonly StackPanel tops = new();
+    private readonly Grid content = new();
     private readonly PaneContext context;
     private string? currentId;
     private IPaneView? current;
@@ -18,6 +23,14 @@ public sealed class PaneHost
     {
         this.host = host;
         context = new PaneContext(window, pane);
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(content, 1);
+        layout.Children.Add(tops);
+        layout.Children.Add(content);
+        host.Children.Add(layout);
+        foreach (var strip in window.Registry.PaneTops.Items)
+            if (strip.Create(context) is { } element) tops.Children.Add(element);
         window.Model.PaneChanged += id =>
         {
             if (id == context.PaneId) Show();
@@ -36,8 +49,8 @@ public sealed class PaneHost
         if (id == currentId) return; // the view that is up follows the model itself
         currentId = id;
         var made = current = replaced != null ? replaced.Create(context) : view.Create(context);
-        host.Children.Clear();
-        host.Children.Add(made.Element);
+        content.Children.Clear();
+        content.Children.Add(made.Element);
         made.FocusContent();
     }
 }
