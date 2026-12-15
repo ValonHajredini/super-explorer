@@ -82,3 +82,10 @@ public sealed record TestStateContribution(string Id, int Order, Func<WindowCont
 /// </summary>
 public sealed record TestCommandContribution(
     string Id, int Order, Func<WindowContext, System.Text.Json.JsonElement, Task<object?>> Run) : IContribution;
+
+/// <summary>A page of the Settings window (its list on the left). Its content is the <see cref="SettingsSectionContribution"/>s that name it.</summary>
+public sealed record SettingsPageContribution(string Id, int Order, string Title) : IContribution;
+
+/// <summary>A block of controls on a Settings page: add controls to "general" (or any page) by contributing a section.</summary>
+public sealed record SettingsSectionContribution(
+    string Id, int Order, string PageId, Func<Features.Settings.SettingsContext, FrameworkElement> Create) : IContribution;

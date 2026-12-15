@@ -91,3 +91,4 @@ GetClassName
 IsWindowVisible
 PostMessage
 WM_CLOSE
+GetAsyncKeyState

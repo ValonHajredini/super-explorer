@@ -189,6 +189,7 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
         windows.Remove(window);
         stacking.Remove(window);
         window.DisposeAll();
+        if (windows.Count == 0) Features.Settings.SettingsWindowHost.CloseIfOpen(); // the app ends with its last browser window
         Changed();
     }
 
