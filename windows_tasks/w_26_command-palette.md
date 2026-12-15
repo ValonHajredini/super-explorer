@@ -4,16 +4,16 @@
 - **Size:** S
 - **Ports Mac story:** K1
 - **Depends on:** w_07
-- **Status:** not started
+- **Status:** done (Windows 10 only; Windows 11 not checked)
 
 ## Goal
 Ctrl+Shift+P: every command, favourite, recent folder and open tab, fuzzy matched.
 
 ## Acceptance criteria
-- [ ] Lists every command that can run now, with its shortcut.
-- [ ] Lists favourites, recent folders and open tabs.
-- [ ] Fuzzy matching with sensible ranking; Enter runs, Esc closes.
-- [ ] A new command with a menu placement appears by itself.
+- [x] Lists every command that can run now, with its shortcut.
+- [x] Lists favourites, recent folders and open tabs.
+- [x] Fuzzy matching with sensible ranking; Enter runs, Esc closes.
+- [x] A new command with a menu placement appears by itself.
 
 ## Windows notes
 - Port `Palette/` (`FuzzyMatch`, `PaletteModel`) unchanged.

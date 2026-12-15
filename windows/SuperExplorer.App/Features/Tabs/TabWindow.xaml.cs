@@ -144,6 +144,14 @@ public sealed partial class TabWindow : Window
         Add(WindowManager.StateFor(path, from), activate, index < 0 ? null : index + 1);
     }
 
+    /// <summary>Shows <paramref name="tab"/> and brings this window forward (the palette's "go to tab").</summary>
+    internal void ShowTab(BrowserTab tab)
+    {
+        Strip.SelectedItem = tab.Item;
+        if (manager.Services.Environment.IsE2E) AppWindow.Show(activateWindow: false);
+        else Activate();
+    }
+
     /// <summary>Closes the tab; the last one takes the window with it (and stays in the session if that was the last window).</summary>
     public void CloseTab(WindowContext context)
     {

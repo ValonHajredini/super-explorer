@@ -56,7 +56,7 @@ internal sealed partial class E2EDriver
         var context = Target(request).Context.CommandContext();
         var id = request.GetProperty("commandId").GetString()!;
         if (registry.Commands[id] is not { } command) return new { found = false, performed = false };
-        if (!command.IsEnabled(context)) return new { found = true, performed = false };
+        if (!command.IsEnabled(context) || context.Window.ModalOpen) return new { found = true, performed = false };
         // a command that asks the user something stays unfinished until answered: do not wait for that
         var run = command.Run(context);
         if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(2))) == run) await run;
