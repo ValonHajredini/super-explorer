@@ -66,6 +66,7 @@ public static class MenuBarBuilder
             // a MenuBarItem says nothing when it opens: refresh whenever the state may have changed
             void Refresh()
             {
+                if (window.IsClosed) return; // the menu's items are dead with the window
                 foreach (var action in refresh) action();
             }
             window.Model.PaneChanged += _ => Refresh();

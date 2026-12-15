@@ -25,10 +25,12 @@ public sealed class WindowContext(BrowserModel model, AppRegistry registry, AppS
 
     /// <summary>Something other than the selection changed what the commands say or allow (the launcher's apps): menus read them again.</summary>
     public event Action? CommandStateChanged;
-    public void RaiseCommandStateChanged() => CommandStateChanged?.Invoke();
+    public void RaiseCommandStateChanged() { if (!closed) CommandStateChanged?.Invoke(); }
 
     private Action? closing;
     private bool closed;
+    /// <summary>True once the tab is gone: its elements are dead and must not be touched by a callback that was already queued.</summary>
+    public bool IsClosed => closed;
 
     /// <summary>
     /// Run when the tab goes (closed, dragged out, or with its window): what outlives the tab's elements — timers, events of

@@ -45,11 +45,35 @@ public sealed class PaneGrid
     }
 
     public SplitPanel Panel => panel;
+
+    /// <summary>True from a layout change until the new panes have loaded and the focus has come to rest.</summary>
+    public bool IsSettling => settling > 0;
+    private int settling;
+
+    private void Settle()
+    {
+        settling++;
+        var queue = panel.DispatcherQueue;
+        // two idle turns: the panes load and take (and give back) the keyboard in the turns after the layout
+        void Done() { settling--; if (settling == 0) FocusSoon(); }
+        if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Done)))
+            settling--;
+    }
+
+    private void FocusSoon()
+    {
+        // the keyboard goes back to the pane the model says is active, if it wandered off into another pane
+        var active = Host(window.Model.ActiveTab.ActivePaneId);
+        if (active == null) return;
+        if (hosts.Values.Any(h => h != active && h.HasKeyboard)) active.FocusContent();
+    }
     public PaneHost? Host(PaneId id) => hosts.TryGetValue(id, out var found) ? found : null;
     public IReadOnlyDictionary<PaneId, PaneHost> Hosts => hosts;
 
     private void Sync()
     {
+        Settle();
         var tab = window.Model.ActiveTab;
         var ids = tab.Panes.Select(p => p.Id).ToHashSet();
         foreach (var gone in hosts.Keys.Where(id => !ids.Contains(id)).ToList())

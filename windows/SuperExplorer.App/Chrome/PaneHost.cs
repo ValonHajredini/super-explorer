@@ -47,7 +47,9 @@ public sealed class PaneHost : IDisposable
         window.Model.LayoutChanged += MarkActive;
         // a click anywhere in the pane (the empty space, a strip) and the keyboard going into it both make it the active pane
         Element.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Activate()), handledEventsToo: true);
-        Element.GotFocus += (_, _) => Activate();
+        // not while the grid is settling: XAML moves the focus about as panes are made and removed (a restored tab would end up on the last
+        // pane to load, not the saved one); a click is its own, PointerPressed
+        Element.GotFocus += (_, _) => { if (PaneGrid.For(window)?.IsSettling != true) Activate(); };
         _ = new ScrollKeeper(window, pane, () => current as IScrollStateful, view.DispatcherQueue);
         Show();
         MarkActive();
@@ -67,6 +69,18 @@ public sealed class PaneHost : IDisposable
 
     /// <summary>Gives the keyboard to the pane's view.</summary>
     public void FocusContent() => current?.FocusContent();
+
+    /// <summary>True when the keyboard is inside this pane.</summary>
+    public bool HasKeyboard
+    {
+        get
+        {
+            if (Element.XamlRoot == null) return false;
+            for (var at = FocusManager.GetFocusedElement(Element.XamlRoot) as DependencyObject; at != null; at = VisualTreeHelper.GetParent(at))
+                if (ReferenceEquals(at, Element)) return true;
+            return false;
+        }
+    }
 
     /// <summary>True while the pane's frame is drawn (a split tab, this pane active).</summary>
     public bool IsMarked => frame.BorderBrush != null && frame.Visibility == Visibility.Visible;
