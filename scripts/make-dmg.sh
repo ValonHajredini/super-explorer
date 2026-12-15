@@ -19,6 +19,12 @@ APP_FILE="$(basename "$APP")"
 VOLNAME="${APP_FILE%.app} $VERSION"
 
 [ -d "$APP" ] || { echo "make-dmg: $APP is not a built app (run make release)" >&2; exit 1; }
+# Only an installed-app build goes into a disk image (H4): any other one obeys the SE_* test variables (SE_E2E=1 starts the
+# test driver), so it must not reach somebody else's Mac.
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :SEDistributionBuild' "$APP/Contents/Info.plist" 2>/dev/null)" != "true" ]; then
+  echo "make-dmg: $APP is not a distribution build (it obeys the SE_* test variables), so it is not packaged. Run make dmg, or make release first." >&2
+  exit 1
+fi
 mkdir -p "$(dirname "$OUT")"
 WORK="$(mktemp -d "$(cd "$(dirname "$OUT")" && pwd)/.dmg-work.XXXXXX")"
 MNT="$WORK/mnt"
