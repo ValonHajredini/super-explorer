@@ -148,13 +148,15 @@ public sealed class SidebarBuilder
         AutomationProperties.SetAutomationId(row, "sidebar:" + item.Path);
         AutomationProperties.SetName(row, item.Title);
         ToolTipService.SetToolTip(row, item.ToolTip ?? item.Path);
-        var lines = OpenElsewhere(item).Concat(item.Menu).ToList();
+        var extra = Features.ContextMenu.ContextMenus.SidebarLines(window, item);
+        var lines = OpenElsewhere(item).Concat(item.Menu).Concat(extra).ToList();
         if (lines.Count > 0)
         {
             var menu = new MenuFlyout();
             foreach (var action in lines)
             {
-                if (menu.Items.Count > 0 && item.Menu.Count > 0 && ReferenceEquals(action, item.Menu[0]))
+                if (menu.Items.Count > 0 && ((item.Menu.Count > 0 && ReferenceEquals(action, item.Menu[0]))
+                    || (extra.Count > 0 && ReferenceEquals(action, extra[0]))))
                     menu.Items.Add(new MenuFlyoutSeparator());
                 var line = new MenuFlyoutItem { Text = action.Title };
                 AutomationProperties.SetAutomationId(line, "sidebar.menu:" + action.Id);

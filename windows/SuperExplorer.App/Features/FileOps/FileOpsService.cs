@@ -81,9 +81,10 @@ public sealed class FileOpsService(WindowContext window)
         window.Model.Announce(pane);
     }
 
-    public async Task PasteAsync(PaneId pane)
+    /// <param name="into">Another folder than the pane's (Paste on a folder's right-click menu).</param>
+    public async Task PasteAsync(PaneId pane, string? into = null)
     {
-        if (window.Model.State.Pane(pane)?.Path is not { } folder || Clipboard.Read() is not { } files) return;
+        if ((into ?? window.Model.State.Pane(pane)?.Path) is not { } folder || Clipboard.Read() is not { } files) return;
         var sequence = Clipboard.Sequence;
         var moved = await TransferAsync(pane, files.Paths, folder, files.Cut);
         var (write, rest) = ClipboardPlan.AfterPaste(files, moved, Clipboard.Sequence == sequence);

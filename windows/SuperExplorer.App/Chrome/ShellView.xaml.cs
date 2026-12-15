@@ -33,6 +33,7 @@ public sealed partial class ShellView : UserControl
         foreach (var item in context.Registry.StatusItems.Items)
             (item.Region == StatusRegion.Left ? StatusLeft : StatusRight).Children.Add(item.Create(context));
         KeyRouter.Attach(Root, Panes, context);
+        Features.ContextMenu.ContextMenus.Attach(Panes, context);
         context.Model.PaneChanged += id => context.Services.Log.Write(
             $"pane {context.Model.State.Pane(id)?.Path} {context.Model.Entries(id).State} {context.Model.Entries(id).Entries.Count}");
         _ = SidebarBuilder.BuildAsync(Sidebar, context);

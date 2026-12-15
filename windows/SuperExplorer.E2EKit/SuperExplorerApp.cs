@@ -293,15 +293,17 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
     /// <c>windows/docs/screenshots/&lt;name&gt;.png</c>. Returns the path. UI Automation can report rows before the first frame is on
     /// screen, so a picture whose inside is one flat colour is taken again, and after 5 s is an error rather than a blank file.
     /// </summary>
-    public string Screenshot(string name)
+    public string Screenshot(string name) => Save(name, () => Capture((HWND)window));
+
+    private string Save(string name, Func<(byte[] Pixels, int Width, int Height)> capture)
     {
         var clock = Stopwatch.StartNew();
-        var (pixels, width, height) = Capture();
+        var (pixels, width, height) = capture();
         while (IsBlank(pixels, width, height))
         {
             if (clock.Elapsed > TimeSpan.FromSeconds(5)) throw new E2EException("The window painted nothing within 5 s." + LogTail());
             Thread.Sleep(100);
-            (pixels, width, height) = Capture();
+            (pixels, width, height) = capture();
         }
 
         var folder = AppLocator.ScreenshotFolder();
@@ -328,11 +330,10 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
         return true;
     }
 
-    private unsafe (byte[] Pixels, int Width, int Height) Capture()
+    private unsafe (byte[] Pixels, int Width, int Height) Capture(HWND hwnd)
     {
         EnsureRunning();
         RealInput.UsePhysicalPixels();
-        var hwnd = (HWND)window;
         PInvoke.GetWindowRect(hwnd, out var rect);
         int width = rect.right - rect.left, height = rect.bottom - rect.top;
         if (width <= 0 || height <= 0) throw new E2EException("The window has no size to take a picture of.");

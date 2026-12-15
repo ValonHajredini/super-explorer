@@ -15,10 +15,11 @@ public sealed class AppRegistry
     public ContributionList<ToolbarItemContribution> ToolbarItems { get; } = new();
     public ContributionList<TestStateContribution> TestStates { get; } = new();
     public ContributionList<TestCommandContribution> TestCommands { get; } = new();
+    public ContributionList<ContextMenuContribution> ContextMenuItems { get; } = new();
 
     /// <summary>Ids two features both asked for; the second was refused.</summary>
     public IEnumerable<string> RefusedIds => Commands.RefusedIds.Concat(SidebarSections.RefusedIds).Concat(Views.RefusedIds)
         .Concat(PaneOverrides.RefusedIds).Concat(StatusItems.RefusedIds).Concat(TopBars.RefusedIds)
         .Concat(TestStates.RefusedIds).Concat(TestCommands.RefusedIds).Concat(SidebarFooters.RefusedIds)
-        .Concat(ToolbarItems.RefusedIds);
+        .Concat(ToolbarItems.RefusedIds).Concat(ContextMenuItems.RefusedIds);
 }
