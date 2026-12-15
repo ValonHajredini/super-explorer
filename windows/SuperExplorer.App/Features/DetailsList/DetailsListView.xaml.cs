@@ -104,7 +104,13 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         context.Window.Model.SelectionChanged += OnModelSelection;
         ListPreferences.FitRequested += OnFitRequested;
         CutMarks.Changed += OnCutChanged;
+        Services.PreferencesStore.NamesChanged += OnNamesChanged;
         RenameViews.Register(context, this);
+    }
+
+    private void OnNamesChanged()
+    {
+        foreach (var row in rows) row.RefreshName();
     }
 
     private void Unsubscribe()
@@ -115,6 +121,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         context.Window.Model.SelectionChanged -= OnModelSelection;
         ListPreferences.FitRequested -= OnFitRequested;
         CutMarks.Changed -= OnCutChanged;
+        Services.PreferencesStore.NamesChanged -= OnNamesChanged;
         RenameViews.Unregister(context, this);
     }
 
@@ -284,7 +291,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         if (args.InRecycleQueue || args.Item is not RowItem row) return;
         row.IsCut = CutMarks.Contains(row.Entry.Path);
         AutomationProperties.SetAutomationId(args.ItemContainer, "entry:" + row.Entry.Path);
-        AutomationProperties.SetName(args.ItemContainer, row.Name);
+        AutomationProperties.SetName(args.ItemContainer, row.Entry.Name); // whole, whatever the list shows
         if (args.ItemContainer.ContentTemplateRoot is ColumnsPanel panel)
         {
             panel.Layout = layout;
@@ -372,7 +379,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
                 || view.List.ItemFromContainer(container) is not RowItem row) continue;
             var bold = name.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>()
                 .Where(r => r.FontWeight.Weight >= 700).Select(r => r.Text).ToList();
-            rows.Add(new { name = row.Name, bold, where = row.Where });
+            rows.Add(new { name = row.Name, text = name.Text, bold, where = row.Where });
         }
         return new
         {

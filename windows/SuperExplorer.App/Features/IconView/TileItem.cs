@@ -17,12 +17,14 @@ public sealed partial class TileItem : INotifyPropertyChanged
     public TileItem(FileEntry entry)
     {
         Entry = entry;
-        displayName = entry.Name;
+        displayName = NameDisplay.Shown(entry);
         info = entry.IsDirectory ? "" : Formatting.SizeText(entry);
     }
 
     public FileEntry Entry { get; private set; }
     public string Name => Entry.Name;
+    /// <summary>The name to write under the icon: without its extension when Settings say so.</summary>
+    public string ShownName => NameDisplay.Shown(Entry);
     public double PictureOpacity => isCut || Entry.IsHidden ? 0.5 : 1;
     public double NameOpacity => isCut ? 0.5 : 1;
     private bool isCut;

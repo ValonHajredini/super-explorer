@@ -27,6 +27,57 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
     private bool recording;
 
     public AppServices Services => services;
+
+    /// <summary>The manager listens for the choices that reach every open pane (hidden files).</summary>
+    public void ListenToPreferences() => services.Preferences.Changed += OnPreferences;
+
+    private void OnPreferences(AppPreferences old, AppPreferences now)
+    {
+        if (old.ShowHidden == now.ShowHidden) return;
+        // every open pane at once; ctrl+H still changes one pane afterwards
+        foreach (var window in windows)
+            foreach (var tab in window.Tabs)
+                foreach (var pane in tab.Context.Model.State.Tabs.SelectMany(t => t.Panes).ToList())
+                    _ = tab.Context.Model.SetShowHiddenAsync(pane.Id, now.ShowHidden);
+        Changed();
+    }
+
+    /// <summary>A first tab with nothing to copy: what the preferences give it.</summary>
+    internal BrowserState Fresh(string path)
+    {
+        var preferences = services.Preferences.Current;
+        var view = preferences.DefaultView is { } id && registry.Views[id] != null ? id : "list";
+        return new BrowserState(path, view, showHidden: preferences.ShowHidden);
+    }
+
+    /// <summary>
+    /// The folder a new window or tab opens on (Settings ▸ General) — the gone one says so. The notice is shown by the caller
+    /// once the tab is there.
+    /// </summary>
+    internal async Task<(string Path, string? Notice)> NewFolderAsync(WindowContext from)
+    {
+        var preferences = services.Preferences.Current;
+        var current = from.Model.ActivePane.Path;
+        if (preferences.NewWindows == NewWindowFolder.Current) return (current, null);
+        return await Task.Run(() => NewWindowRules.Resolve(preferences, current, services.Environment.Home,
+            p => Directory.Exists(PathUtil.ForApi(p))));
+    }
+
+    /// <summary>New tab (Ctrl+T, the + button): on the folder the preferences name.</summary>
+    public async Task NewTabAsync(WindowContext from)
+    {
+        var (path, notice) = await NewFolderAsync(from);
+        from.Host?.OpenTab(path, from);
+        if (notice != null) { services.Preferences.LastNotice = notice; _ = from.TellAsync("New tab", notice); }
+    }
+
+    /// <summary>New window (Ctrl+N): on the folder the preferences name.</summary>
+    public async Task NewWindowAsync(WindowContext from)
+    {
+        var (path, notice) = await NewFolderAsync(from);
+        OpenWindow(path, from);
+        if (notice != null) { services.Preferences.LastNotice = notice; _ = from.TellAsync("New window", notice); }
+    }
     public AppRegistry Registry => registry;
     /// <summary>In the order they were opened.</summary>
     public IReadOnlyList<TabWindow> Windows => windows;
@@ -39,7 +90,10 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
     internal static BrowserState StateFor(string path, WindowContext from)
     {
         var pane = from.Model.ActivePane;
-        var state = new BrowserState(path, pane.ViewMode, pane.ShowHidden);
+        var preferences = from.Services.Preferences.Current;
+        // a default view is the view new tabs start in; none = the one of the tab they come from
+        var view = preferences.DefaultView is { } id && from.Registry.Views[id] != null ? id : pane.ViewMode;
+        var state = new BrowserState(path, view, pane.ShowHidden);
         state.SetSort(state.ActivePane.Id, pane.Sort);
         return state;
     }
@@ -50,6 +104,7 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
     public async Task StartAsync()
     {
         var environment = services.Environment;
+        ListenToPreferences();
         var saved = await Task.Run(() => file.Read()?.RestorableWindows ?? []);
         if (saved.Count > 0) saved = await SanitizeAsync(saved);
 
@@ -67,7 +122,7 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
         // folders named on the command line replace the default window: they open it themselves
         await Features.OpenFromOutside.OutsideRequests.Shared.Settled();
         if (windows.Count == 0 && Features.OpenFromOutside.OutsideRequests.Shared.Held == 0)
-            Open([new BrowserState(environment.StartPath)], 0, null, false);
+            Open([Fresh(environment.StartPath)], 0, null, false);
         recording = true;
         Changed();
 
@@ -85,7 +140,7 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
         if (targets.Count == 0) return;
         BrowserState StateOf(OpenTarget target, WindowContext? from)
         {
-            var state = from != null ? StateFor(target.Folder, from) : new BrowserState(target.Folder);
+            var state = from != null ? StateFor(target.Folder, from) : Fresh(target.Folder);
             if (target.SelectItem is { } item) state.ActivePane.SetSelection([item], item);
             return state;
         }

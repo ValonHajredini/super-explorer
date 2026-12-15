@@ -49,7 +49,7 @@ Status line when a task is finished.
 | [w_16](w_16_default-file-manager.md) | Make Super Explorer the default file manager | M | X7, X8 (replaced) | ☐ |
 | [w_17](w_17_search.md) | Search this folder and below | M | S1 | ☑ |
 | [w_18](w_18_search-contents.md) | Search inside files and filter the results | M | S2 | ☐ |
-| [w_19](w_19_settings.md) | Settings | S | K2 | ☐ |
+| [w_19](w_19_settings.md) | Settings | S | K2 | ☑ |
 | [w_20](w_20_access-and-vanished.md) | Folders you can't open say why, and folders that vanish are followed | S | R1 | ☑ |
 | [w_21](w_21_installer-and-release.md) | Installer, signing, updates and About | M | R2 | ◐ (package, verify, About, winget files; setup.exe and install not run) |
 

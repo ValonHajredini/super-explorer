@@ -34,6 +34,8 @@ public sealed record SidebarSectionContribution(
 {
     /// <summary>Hands the section what to call when its rows changed; called once per window.</summary>
     public Action<WindowContext, Action>? Watch { get; init; }
+    /// <summary>True while the user has switched the section off in Settings (the section is not shown, whatever it holds).</summary>
+    public Func<Services.AppServices, bool>? IsOff { get; init; }
     /// <summary>The header stays when there are no rows (something can be dropped on it).</summary>
     public bool KeepWhenEmpty { get; init; }
     /// <summary>The rows can be dragged; the data carries the row's path under this format.</summary>

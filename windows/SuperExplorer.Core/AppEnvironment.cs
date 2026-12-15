@@ -62,6 +62,11 @@ public sealed record AppEnvironment
     /// starting <c>explorer.exe</c>. Null = Explorer is really started.
     /// </summary>
     public string? ExplorerLog { get; init; }
+    /// <summary>
+    /// <b>Only with <c>SE_E2E=1</c></b> (<c>&lt;user data&gt;\e2e-startup.json</c>): the file that stands in for the per-user "Run" key of
+    /// "Start at sign-in", so a test never writes the real one. Null = the real key.
+    /// </summary>
+    public string? StartupFile { get; init; }
 
     /// <summary>
     /// <c>SE_VANISHED_SETTLE_MS</c> — <b>only with <c>SE_E2E=1</c></b>: how long a folder that lists as gone is left alone before its
@@ -104,6 +109,7 @@ public sealed record AppEnvironment
             ClipboardFile = isE2E ? PathUtil.Combine(userData, "clipboard.json") : null,
             RegistryFile = isE2E ? PathUtil.Combine(userData, "e2e-registry.json") : null,
             AltDownOverride = isE2E && NonEmpty("SE_ALT_DOWN") is { } alt ? alt == "1" : null,
+            StartupFile = isE2E ? PathUtil.Combine(userData, "e2e-startup.json") : null,
             ExplorerLog = isE2E ? PathUtil.Combine(userData, "e2e-explorer.log") : null,
             CopyThrottleMilliseconds = isE2E && int.TryParse(NonEmpty("SE_COPY_THROTTLE_MS"), out var throttle) ? Math.Max(0, throttle) : 0,
             // outside e2e the variable is ignored: a stray export must never hide a real user's drives
