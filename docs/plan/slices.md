@@ -352,3 +352,34 @@ picture preview does (X18 brings those tools in).*
   original, which is untouched; ⌘Z removes the copy), Share, Open With ▸ / Open in QuickTime Player, Move to Trash, and the Inspector
   shows duration, dimensions, frame rate and codecs. Edit ▸ Copy copies the frame on show while paused.
 - Lane: `Features/ImageViewer`, Core `ImageViewer*.swift`. No Hap story.
+
+## Hardening — from a security review (15 December 2026)
+*The owner passed on a review with four points: media metadata read without a reference restriction; a disk image's app
+installed without checking who made it, and replaced by file name alone; non-distribution builds that still honour the test
+variables; and folder paths stored in plain text by an unsandboxed app.*
+
+### H1 · Get Info reads a movie without ever following it to the network
+- Get Info on a movie or sound file shows the same size, length and codecs as before, and a file that points at media on
+  the network is not followed. One place builds every `AVURLAsset`, with the restriction set; a test fails if another appears.
+- Lane: `Features/GetInfo`, `Features/PreviewMedia/MediaProbe`.
+
+### H2 · A disk image installs by itself only an app macOS can vouch for
+- Double-clicking a `.dmg` whose one app passes Gatekeeper (notarized Developer ID, the App Store or Apple) with an intact
+  signature installs it as before.
+- Any other app (unsigned, ad hoc, changed after signing, not notarized) is not copied: an alert says that macOS can't check
+  who made it, and offers to show the disk image instead. Nothing in Applications changes.
+
+### H3 · Replacing an installed app looks at who it is, not only at its name
+- Same bundle identifier and same developer: "Replace?" as before.
+- Anything else under the same name: the alert says it is a different app (or from another developer), names both, and
+  Cancel is the default button.
+
+### H4 · A build that obeys test variables cannot be packaged
+- `make dmg` / `make notarized-dmg` / `scripts/make-dmg.sh` refuse an app that is not stamped as a distribution build, in
+  plain words, and make no disk image. Release builds are unchanged.
+
+### H5 · Your folder paths are readable only by you, and hostile files do not take the app down
+- The settings folder and its files (session, Favorites, history) are readable by their owner only, including the ones an
+  earlier version wrote.
+- The app's own parsers of files from elsewhere (ZIP, spreadsheets, CSV) are tried against hostile input; what crashes,
+  hangs or writes outside its target is fixed, with a test each. The app stays unsandboxed (it is a file manager).

@@ -146,3 +146,11 @@ Open:
 
 - [ ] SV1 — "Save As…" (⇧⌘S, right-click): built on branch slice/SV1-save-as, not merged. To try by hand: press Save,
   "Replace?" and New Folder in the real panel (no test can click it)
+
+## Hardening (security review, 15 December 2026)
+
+- [ ] H1 — Get Info never follows a movie to the network
+- [ ] H2 — a disk image auto-installs only an app Gatekeeper accepts
+- [ ] H3 — same-name replacement compares bundle identifier and developer
+- [ ] H4 — non-distribution builds cannot be packaged
+- [ ] H5 — owner-only settings files; hostile-file pass over the parsers
