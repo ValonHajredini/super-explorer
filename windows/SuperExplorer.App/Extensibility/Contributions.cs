@@ -25,6 +25,9 @@ public sealed record SidebarAction(string Id, string Title, Func<Task> Run)
     public string? Glyph { get; init; }
 }
 
+/// <summary>Something at the very top of the sidebar, above its sections (the Drop Stack's card).</summary>
+public sealed record SidebarHeaderContribution(string Id, int Order, Func<WindowContext, FrameworkElement> Create) : IContribution;
+
 /// <summary>Something pinned under the sidebar's rows.</summary>
 public sealed record SidebarFooterContribution(string Id, int Order, Func<WindowContext, FrameworkElement> Create) : IContribution;
 
