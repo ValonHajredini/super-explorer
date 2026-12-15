@@ -141,6 +141,9 @@ Open:
 - [x] X16 — folders show Finder's paper sheet when they hold something; Folder Color ▸ (the colour tag Finder shows)
 - [x] X17 — double-click a picture or a video: a viewer window, ← / → through the folder (0.9.3)
 - [x] X18 — the viewer keeps Preview's tools: rotate, trash, inspector, share, Open in Preview, slideshow, Live Text, trim (0.9.3)
+- [x] X19 — updates: finds new GitHub releases, a green Update capsule in the title bar installs them with one click (download,
+  checksum, same-team Developer ID check, swap at quit, reopen); Settings ▸ Updates with Check for Updates; App menu ▸ Check for
+  Updates…. On local main, not released: live only from the first release that carries it (older copies update by hand once)
 
 ## Not done (1)
 
