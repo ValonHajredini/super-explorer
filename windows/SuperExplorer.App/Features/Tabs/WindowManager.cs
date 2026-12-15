@@ -64,8 +64,45 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
             var frame = WindowPlacement.Place(window.Frame, screens, lost ? moved++ : 0);
             Open(made, window.ValidSelectedTab, frame, window.IsMaximized);
         }
-        if (windows.Count == 0) Open([new BrowserState(environment.StartPath)], 0, null, false);
+        // folders named on the command line replace the default window: they open it themselves
+        await Features.OpenFromOutside.OutsideRequests.Shared.Settled();
+        if (windows.Count == 0 && Features.OpenFromOutside.OutsideRequests.Shared.Held == 0)
+            Open([new BrowserState(environment.StartPath)], 0, null, false);
         recording = true;
+        Changed();
+
+        // the saved windows are back: what was handed over meanwhile opens now, and everything later at once
+        var queue = DispatcherQueue.GetForCurrentThread();
+        Features.OpenFromOutside.OutsideRequests.Shared.Ready(targets => queue.TryEnqueue(() => OpenTargets(targets)));
+    }
+
+    /// <summary>
+    /// Folders handed over from outside, as tabs of the front window — chained, each right after the one before, the last one showing —
+    /// or, with no window open, a window of their own. A target with a file has the file selected.
+    /// </summary>
+    public void OpenTargets(IReadOnlyList<OpenTarget> targets)
+    {
+        if (targets.Count == 0) return;
+        BrowserState StateOf(OpenTarget target, WindowContext? from)
+        {
+            var state = from != null ? StateFor(target.Folder, from) : new BrowserState(target.Folder);
+            if (target.SelectItem is { } item) state.ActivePane.SetSelection([item], item);
+            return state;
+        }
+
+        var front = stacking.Count > 0 ? stacking[^1] : null;
+        if (front == null)
+        {
+            Open(targets.Select(t => StateOf(t, null)).ToList(), targets.Count - 1, null, false);
+        }
+        else
+        {
+            var from = front.Context;
+            var index = front.Tabs.ToList().FindIndex(t => ReferenceEquals(t.Context, from)) + 1;
+            for (var i = 0; i < targets.Count; i++)
+                front.Add(StateOf(targets[i], from), activate: i == targets.Count - 1, index + i);
+            if (!services.Environment.IsE2E) front.Activate();
+        }
         Changed();
     }
 

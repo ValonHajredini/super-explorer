@@ -45,7 +45,7 @@ Status line when a task is finished.
 
 | Task | What the user gets | Size | Mac story | Done |
 |---|---|---|---|---|
-| [w_15](w_15_open-from-outside.md) | Folders handed over by Windows open as tabs | S | R1 (open from outside) | ☐ |
+| [w_15](w_15_open-from-outside.md) | Folders handed over by Windows open as tabs | S | R1 (open from outside) | ☑ |
 | [w_16](w_16_default-file-manager.md) | Make Super Explorer the default file manager | M | X7, X8 (replaced) | ☐ |
 | [w_17](w_17_search.md) | Search this folder and below | M | S1 | ☐ |
 | [w_18](w_18_search-contents.md) | Search inside files and filter the results | M | S2 | ☐ |
