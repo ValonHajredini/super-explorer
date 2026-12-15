@@ -27,8 +27,10 @@ public class W18_SearchContentsTests(ITestOutputHelper output)
 
     private static async Task Type(SuperExplorerApp app, string text)
     {
-        await app.WaitForElementAsync("search.field");
+        // no WaitForElement here: it walks the whole tree on the app's UI thread (over a second with the shell's present size) and
+        // would count as a stall of its own; the box is there from launch and SetText finds it by a cheap first-match search
         app.SetText("search.field", text);
+        await Task.CompletedTask;
     }
 
     private static Dictionary<string, (string Found, List<string> Bold, string Tip)> Snippets(AppState state) =>
