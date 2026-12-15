@@ -112,6 +112,16 @@ public sealed partial class TabWindow : Window
             Name(tab);
             manager.Changed();
         };
+        model.ActivePaneChanged += _ =>
+        {
+            Name(tab);
+            manager.Changed();
+        };
+        model.LayoutChanged += () =>
+        {
+            manager.Changed();
+            if (ReferenceEquals(showing, tab)) UpdateMinimum(tab);
+        };
         model.SelectionChanged += _ => manager.Changed();
 
         Name(tab);
@@ -186,10 +196,44 @@ public sealed partial class TabWindow : Window
         showing = tab;
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
+            if (ReferenceEquals(showing, tab)) UpdateMinimum(tab);
             if (ReferenceEquals(showing, tab)) tab.Context.FocusActivePane?.Invoke();
         });
         manager.Changed();
     }
+
+    /// <summary>
+    /// The window can not be made smaller than the chosen tab's panes need (<see cref="SplitMetrics"/>): its chrome plus every column
+    /// and row at its minimum. A window that is smaller already (the layout just grew) grows. One pane sets no minimum of its own.
+    /// </summary>
+    private void UpdateMinimum(BrowserTab tab)
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
+        var model = tab.Context.Model;
+        if (model.ActiveTab.Panes.Count <= 1)
+        {
+            presenter.PreferredMinimumWidth = null;
+            presenter.PreferredMinimumHeight = null;
+            MinimumSize = (0, 0);
+            return;
+        }
+        var area = tab.Shell.PaneArea;
+        if (area.XamlRoot == null || area.ActualWidth <= 0) return; // not laid out yet: asked again when it is shown
+        var scale = area.XamlRoot.RasterizationScale;
+        var need = SplitMetrics.MinimumSize(model.ActiveTab.Shape, Chrome.SplitPanel.Divider);
+        var chromeWidth = AppWindow.Size.Width - area.ActualWidth * scale;
+        var chromeHeight = AppWindow.Size.Height - area.ActualHeight * scale;
+        var width = (int)Math.Ceiling(chromeWidth + need.Width * scale);
+        var height = (int)Math.Ceiling(chromeHeight + need.Height * scale);
+        presenter.PreferredMinimumWidth = width;
+        presenter.PreferredMinimumHeight = height;
+        MinimumSize = (width, height);
+        if (presenter.State == OverlappedPresenterState.Restored && (AppWindow.Size.Width < width || AppWindow.Size.Height < height))
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(Math.Max(AppWindow.Size.Width, width), Math.Max(AppWindow.Size.Height, height)));
+    }
+
+    /// <summary>The smallest the window may be, in pixels (0 = no minimum of its own); for the test state.</summary>
+    internal (int Width, int Height) MinimumSize { get; private set; }
 
     private static string TitleOf(BrowserTab tab) => $"{PathUtil.Name(tab.Context.Model.ActivePane.Path)} - {AppInfo.Name}";
 

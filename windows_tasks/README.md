@@ -57,7 +57,7 @@ Status line when a task is finished.
 
 | Task | What the user gets | Size | Mac story | Done |
 |---|---|---|---|---|
-| [w_22](w_22_split-panes.md) | Split the window into up to four panes | M | SP1 | ☐ |
+| [w_22](w_22_split-panes.md) | Split the window into up to four panes | M | SP1 | ☑ |
 | [w_23](w_23_launcher-bar.md) | "Open here" launcher bar | M | LB1 | ☑ |
 | [w_24](w_24_groups.md) | Groups of folders | M | G1 | ☑ |
 | [w_25](w_25_drop-stack.md) | Drop Stack | M | DS1 | ☑ |

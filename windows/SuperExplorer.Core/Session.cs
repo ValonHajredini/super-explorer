@@ -14,7 +14,8 @@ public sealed record SessionPane(
     string Path, IReadOnlyList<string> History, int HistoryIndex, IReadOnlyList<string> Selection, string? Anchor,
     string ViewMode, SortSpec Sort, bool ShowHidden);
 
-public sealed record SessionTab(string Layout, int ActivePane, IReadOnlyList<SessionPane> Panes);
+/// <summary>The divider shares come after the panes so a file from before split panes (none) reads as 50 / 50.</summary>
+public sealed record SessionTab(string Layout, int ActivePane, IReadOnlyList<SessionPane> Panes, double SplitCol = 0.5, double SplitRow = 0.5);
 
 /// <summary><see cref="Frame"/> is the one the window has while not maximised.</summary>
 public sealed record SessionWindow(WindowFrame Frame, bool IsMaximized, int SelectedTab, IReadOnlyList<SessionTab> Tabs)
@@ -57,6 +58,8 @@ public sealed record SessionSnapshot(IReadOnlyList<SessionWindow> Windows, int V
             {
                 ["layout"] = t.Layout,
                 ["activePane"] = t.ActivePane,
+                ["splitCol"] = t.SplitCol,
+                ["splitRow"] = t.SplitRow,
                 ["panes"] = Array(t.Panes, p => new JsonObject
                 {
                     ["path"] = p.Path,
@@ -105,7 +108,7 @@ public sealed record SessionSnapshot(IReadOnlyList<SessionWindow> Windows, int V
             foreach (var pane in panes)
                 if (ReadPane(pane) is { } one) made.Add(one);
                 else return null;
-            read.Add(new SessionTab(Text(tab, "layout") ?? "single", Int(tab, "activePane") ?? 0, made));
+            read.Add(new SessionTab(Text(tab, "layout") ?? "single", Int(tab, "activePane") ?? 0, made, Number(tab, "splitCol") ?? 0.5, Number(tab, "splitRow") ?? 0.5));
         }
         return new SessionWindow(new WindowFrame(x, y, width, height), Bool(window, "isMaximized"), Int(window, "selectedTab") ?? 0, read);
     }
@@ -233,7 +236,7 @@ public sealed partial class BrowserState
         var active = 0;
         for (var i = 0; i < panes.Count; i++)
             if (panes[i].Id == ActiveTab.ActivePaneId) active = i;
-        return new SessionTab("single", active, panes.Select(p => p.SessionSnapshot()).ToList());
+        return new SessionTab(ActiveTab.Layout.Name(), active, panes.Select(p => p.SessionSnapshot()).ToList(), ActiveTab.Split.Col, ActiveTab.Split.Row);
     }
 
     /// <summary>Null for a tab without panes.</summary>
@@ -242,7 +245,7 @@ public sealed partial class BrowserState
         var panes = saved.Panes.Take(Core.SessionSnapshot.MaxPanesPerTab).Select(PaneState.Restore).ToList();
         if (panes.Count == 0) return null;
         var active = saved.ActivePane >= 0 && saved.ActivePane < panes.Count ? panes[saved.ActivePane] : panes[0];
-        return new BrowserState(new TabState(panes, active.Id));
+        return new BrowserState(new TabState(panes, active.Id, layout: TabLayouts.Parse(saved.Layout), split: new SplitSizes(saved.SplitCol, saved.SplitRow)));
     }
 }
 

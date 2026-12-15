@@ -34,10 +34,12 @@ internal sealed class DiskCard
         timer.Interval = TimeSpan.FromSeconds(30);
         timer.Tick += (_, _) => { _ = store.RefreshAsync(); Show(); };
         timer.Start();
-        window.Model.PaneChanged += _ =>
+        void Follow()
         {
             if (!PathUtil.Same(shownPath, window.Model.ActivePane.Path)) Show();
-        };
+        }
+        window.Model.PaneChanged += _ => Follow();
+        window.Model.ActivePaneChanged += _ => Follow();
         store.Changed += Show;
         if (window.Root is { } root)
         {

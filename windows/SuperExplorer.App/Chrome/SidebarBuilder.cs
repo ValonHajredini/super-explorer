@@ -86,6 +86,7 @@ public sealed class SidebarBuilder
     private async Task StartAsync()
     {
         window.Model.PaneChanged += _ => Highlight();
+        window.Model.ActivePaneChanged += _ => Highlight();
         // Both events, because neither covers everything: NavigationView raises no SelectionChanged for a click on a row that was
         // highlighted before and then cleared, and assistive technology's Select raises no ItemInvoked. The folder the pane is already
         // in is not a navigation (it would drop the pane's selection), so the second of the two does nothing.

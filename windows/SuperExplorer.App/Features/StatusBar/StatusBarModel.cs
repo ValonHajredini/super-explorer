@@ -61,6 +61,7 @@ internal sealed class StatusBarModel
         Volume.Visibility = Visibility.Collapsed;
 
         window.Model.PaneChanged += _ => Update();
+        window.Model.ActivePaneChanged += _ => Update();
         window.Model.SelectionChanged += _ => Update();
 
         var timer = queue.CreateTimer();

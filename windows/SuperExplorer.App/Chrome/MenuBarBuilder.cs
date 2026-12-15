@@ -69,6 +69,8 @@ public static class MenuBarBuilder
                 foreach (var action in refresh) action();
             }
             window.Model.PaneChanged += _ => Refresh();
+            window.Model.ActivePaneChanged += _ => Refresh();
+            window.Model.LayoutChanged += Refresh;
             window.Model.SelectionChanged += _ => Refresh();
             window.CommandStateChanged += Refresh;
             Refresh();
