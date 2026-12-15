@@ -2964,7 +2964,7 @@ somewhere in green that a new update is released, the user clicks the button and
   arrow-down icon + "Update" · "Updating… 42%" · "Restart to Update", hidden otherwise. Tooltip and VoiceOver label "Super Explorer 0.9.4 is available —
   click to update". A click runs the command `updates.install`: **one click = download + verify + stage + quit + swap + relaunch**, no confirmation.
 - **Staging and verification** (`UpdateInstaller.stage`): download to `~/Library/Caches/Super Explorer/Updates/` (under e2e `<SE_USER_DATA>/Updates`; older
-  downloads are removed first), SHA-256 against the release's `digest` when GitHub gives one; attach the image with X15's `DiskImage`
+  downloads are removed first), SHA-256 against the release's `digest` when GitHub gives one (a redirect to anything but an https address is not followed); attach the image with X15's `DiskImage`
   (`canAttachQuietly`, `attach`, `plan` = exactly one app at its top, `detach`) — never re-implement `hdiutil`; `ditto` the app into **the running app's
   folder under the hidden name `.Super Explorer.updating-<pid>.app`** (same volume → the final rename is atomic); detach; then check **the staged copy**
   (not the image: nothing can change between check and use): Core `UpdateIdentity.refusal` over facts read by `UpdateCodeCheck` (Security framework:
@@ -2978,9 +2978,9 @@ somewhere in green that a new update is released, the user clicks the button and
   (`OpenService.open` = `NSWorkspace`, **not** X15's installer route), nothing is replaced.
 - **The swap happens at quit, never before.** `Updater.install()` stages, then asks the app to quit with `NSApp.terminate(nil)`, so every existing guard runs
   (TM2's busy-terminal question, TR1 transfers, the session save). If the quit is cancelled the state is `readyToRestart` and the capsule reads "Restart to
-  Update"; the next click asks again, and any later quit swaps too. On `NSApplication.willTerminateNotification` (observed by `UpdatesFeature`, no AppDelegate
-  edit) `UpdateSwap.perform` moves the running bundle to the Trash (`Trasher.system`; under e2e the `SE_TRASH_DIR` folder), renames the staged copy to the
-  original path (if that fails the old one is moved back and the hidden copy removed), then — only when the quit was asked for by the update — relaunches: a
+  Update"; the next click asks again, and any later quit swaps too (a Cancel to the quit's question posts `quitWasCancelled`, which takes the reopening back: a quit the user does later swaps WITHOUT reopening). On `NSApplication.willTerminateNotification` (observed by `UpdatesFeature`, no AppDelegate
+  edit) Core `UpdateSwap.perform` (unit-tested with every failure, `UpdatesSwapTests`) moves the running bundle to the Trash (`Trasher.system`; under e2e the `SE_TRASH_DIR` folder), renames the staged copy to the
+  original path (if that fails the old one is moved back and the hidden copy removed; if the Trash did not say where the old one went, the hidden copy is kept), then — only when the quit was asked for by the update — relaunches: a
   detached `/bin/sh` with the **constant** script in Core `UpdateRelaunch` and the pid and path as **positional arguments** (never interpolated into script
   text) waits for our pid to end and runs `/usr/bin/open <path>`. **Never relaunch by bundle identifier** (it could hand the launch to another copy).
   Under `SE_E2E=1` nothing is ever launched: `<SE_USER_DATA>/e2e-relaunch.json` (`{"path", "pid"}`) is written instead (a relaunched app without `SE_E2E`
@@ -2992,7 +2992,7 @@ somewhere in green that a new update is released, the user clicks the button and
   **App menu ▸ Check for Updates…** (under About; `AppDelegate.checkForUpdates(_:)` is declared in `Features/Updates` like `showAbout`) shows Settings on
   the Updates pane (`SettingsWindowController.show(paneID:)`) and checks. Commands `updates.check` / `updates.install` run the same.
 - **Test state** `features.updates`: `state`, `status`, `currentVersion`, `availableVersion`, `progress`, `lastChecked` (epoch s) / `lastCheckedText`,
-  `automatic`, `feedURL`, `failure` (words), `buttonVisible`, `buttonTitle`, `capsules` / `capsulesShowing`, `stagedPath`, `requests`, `automaticChecks`,
+  `automatic`, `feedURL`, `failure` (words), `buttonVisible`, `buttonTitle`, `capsules` / `capsulesShowing`, `stagedPath`, `relaunchAfterQuit`, `requests`, `automaticChecks`,
   `swapFailure`, `isDistribution`, `linksOpened` (What's New). E2E: `Tests/E2ETests/X19_UpdatesTests.swift` — feed + image are served by
   `E2EKit.LoopbackServer` (Network.framework, loopback only); the real swap launches a COPY of `dist/Super Explorer.app` in a fixture folder
   (`launch(appBundle:)`), serves a re-signed 99.0.0 image, clicks `updates.button`, waits for the app to quit by itself (`waitForExit`) and reads the disk.

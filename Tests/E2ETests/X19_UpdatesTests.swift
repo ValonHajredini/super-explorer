@@ -516,6 +516,7 @@ struct X19_UpdatesTests {
             let u = Self.updates(try await app.state())
             #expect(u["buttonTitle"].string == "Restart to Update")
             #expect(u["buttonVisible"].bool == true)
+            #expect(u["relaunchAfterQuit"].bool == false, "a Cancel takes the reopening back: a quit the user does later does not reopen the app")
             let staged = try #require(u["stagedPath"].string)
             #expect(FileManager.default.fileExists(atPath: staged), "the new copy waits next to the app")
             #expect(Self.hiddenCopies(bench).count == 1)
@@ -528,6 +529,7 @@ struct X19_UpdatesTests {
             // the next click asks again — and this time the user closes
             try await app.click(identifier: "updates.button")
             try await TerminalFollowE2ETests.waitForQuestion(app, "npm run dev")
+            #expect(Self.updates(try await app.state())["relaunchAfterQuit"].bool == true, "this quit was asked for by the update: it reopens")
             try? await app.key("return")  // the app goes while it answers
             #expect(await app.waitForExit(seconds: 60), "the app quit")
         }

@@ -75,7 +75,8 @@ final class TabStripView: NSView {
         while items.count < tabs.count {
             let item = TabItemView(strip: self)
             items.append(item)
-            addSubview(item)
+            // under "+" and the title bar items (the update capsule): with very many tabs they overlap, and the capsule must stay clickable
+            sink(item)
         }
         for (index, tab) in tabs.enumerated() {
             items[index].show(tab, index: index, isActive: tab.window === window)
@@ -83,6 +84,9 @@ final class TabStripView: NSView {
         needsLayout = true
         needsDisplay = true
     }
+
+    /// A tab goes under "+" and the title bar items again (a tab being carried is above them).
+    func sink(_ item: TabItemView) { addSubview(item, positioned: .below, relativeTo: addButton) }
 
     override func layout() {
         super.layout()
@@ -311,6 +315,7 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
             return
         }
         isDragging = false
+        strip?.sink(self)
         refreshLook()
         // pulled well out of the bar: the tab becomes a window of its own (Safari, Finder)
         if abs(event.locationInWindow.y - pressedAt.y) > 48 {

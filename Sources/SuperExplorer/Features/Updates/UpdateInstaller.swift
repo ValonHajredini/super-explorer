@@ -22,7 +22,7 @@ nonisolated enum UpdateInstaller {
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
-        let reporter = ProgressReporter(progress)
+        let reporter = ProgressReporter(progress, isE2E: isE2E)
         let temporary: URL, response: URLResponse
         do {
             (temporary, response) = try await session.download(for: request, delegate: reporter)
@@ -49,7 +49,19 @@ nonisolated enum UpdateInstaller {
     /// Hears the task begin and polls its `Progress` (the async download API reports bytes no other way).
     private final class ProgressReporter: NSObject, URLSessionTaskDelegate {
         private let report: @Sendable (Double) -> Void
-        init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+        private let isE2E: Bool
+        init(_ report: @escaping @Sendable (Double) -> Void, isE2E: Bool) {
+            self.report = report
+            self.isE2E = isE2E
+        }
+
+        /// GitHub redirects the download to its storage: a redirect to anything but a secure address is not followed.
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+            completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(request.url.map { UpdateAddress.isAcceptable($0, isE2E: isE2E) } == true ? request : nil)
+        }
 
         func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
             let progress = task.progress

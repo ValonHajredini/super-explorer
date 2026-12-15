@@ -31,6 +31,9 @@ final class UpdatesFeature: Feature {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Updater.shared.willTerminate() }
         }
+        NotificationCenter.default.addObserver(forName: .quitWasCancelled, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Updater.shared.quitWasCancelled() }
+        }
         // the schedule starts with the app; a staging copy a crashed run left next to it goes
         NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -53,7 +56,7 @@ final class UpdatesFeature: Feature {
             "buttonVisible": words != nil, "buttonTitle": words ?? NSNull(), "capsules": capsules.count,
             "capsulesShowing": capsules.filter { !$0.isHidden }.count, "stagedPath": updater.stagedURL?.path ?? NSNull(),
             "requests": updater.requests, "automaticChecks": updater.automaticChecks, "swapFailure": updater.swapFailure ?? NSNull(),
-            "isDistribution": updater.isDistribution, "linksOpened": AppServices.shared.opener.links,
+            "relaunchAfterQuit": updater.relaunchAfterQuit, "isDistribution": updater.isDistribution, "linksOpened": AppServices.shared.opener.links,
         ]
     }
 }

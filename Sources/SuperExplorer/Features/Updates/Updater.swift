@@ -22,7 +22,7 @@ final class Updater {
     @ObservationIgnored private var downloaded: URL?
     /// A click on the capsule asked for the quit: the swap then reopens the app. A quit the user does by hand after the update was staged
     /// swaps too, and does not reopen.
-    @ObservationIgnored private var relaunchAfterQuit = false
+    @ObservationIgnored private(set) var relaunchAfterQuit = false
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
     @ObservationIgnored private var installTask: Task<Void, Never>?
     @ObservationIgnored private var cachedTeam: String??
@@ -270,6 +270,9 @@ final class Updater {
         relaunchAfterQuit = true
         NSApp.terminate(nil)
     }
+
+    /// The user answered the quit's question with Cancel: the new version waits, and a quit the user does later swaps without reopening.
+    func quitWasCancelled() { relaunchAfterQuit = false }
 
     // MARK: the swap at quit
 
