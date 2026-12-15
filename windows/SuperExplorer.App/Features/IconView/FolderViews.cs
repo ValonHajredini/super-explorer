@@ -16,6 +16,13 @@ internal static class FolderViews
     {
         var path = SettingsFile.PathFor(window.Services.Environment.UserData, "folder-views");
         var tracker = new FolderViewTracker(memory ??= FolderViewMemory.FromJson(SettingsFile.Read(path)));
+        // the view a folder was left in follows the folder when it is renamed or moved (one registration: the id is the key)
+        window.Services.FollowMoves.Register("folder-views", onMoves: (moves, _) =>
+        {
+            if (memory == null || !memory.Rebase(moves)) return;
+            var json = memory.ToJson();
+            saving = saving.ContinueWith(_ => SettingsFile.Write(path, json), TaskScheduler.Default);
+        });
         window.Model.PaneChanged += id =>
         {
             if (window.Model.State.Pane(id) is not { } pane) return;

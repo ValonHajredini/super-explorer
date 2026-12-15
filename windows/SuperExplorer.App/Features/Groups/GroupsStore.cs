@@ -25,7 +25,8 @@ internal sealed class GroupsStore
         this.services = services;
         path = SettingsText.PathFor(services.Environment.UserData, "groups");
         Book = GroupBook.FromJson(SettingsText.Read(path));
-        services.Journal.Recorded += entry => queue.TryEnqueue(() => Followed(entry));
+        // a rename or move made in the app (an undo's too) is folded in at once; a folder that went to the bin leaves its group
+        services.FollowMoves.Register("groups", onMoves: (moves, _) => Followed(moves), onTrashed: (gone, _) => Forgotten(gone));
         _ = RefreshAsync();
     }
 
@@ -69,23 +70,14 @@ internal sealed class GroupsStore
 
     // MARK: following moves made in the app
 
-    private void Followed(JournalEntry entry)
+    private void Followed(IReadOnlyList<PathMove> moves)
     {
-        bool changed;
-        switch (entry.Op)
-        {
-            case JournalOp.Move or JournalOp.Rename:
-                var moves = entry.Items.Where(i => i.From != null && i.To != null).Select(i => new PathMove(i.From!, i.To!)).ToList();
-                if (moves.Count == 0) return;
-                changed = Book.Rebase(p => GroupMoves.Rebase(p, moves));
-                break;
-            case JournalOp.Recycle or JournalOp.Delete:
-                changed = Book.Forget(entry.Items.Where(i => i.From != null).Select(i => i.From!));
-                break;
-            default:
-                return;
-        }
-        if (changed) Saved();
+        if (Book.Rebase(p => GroupMoves.Rebase(p, moves))) Saved();
+    }
+
+    private void Forgotten(IReadOnlyList<string> gone)
+    {
+        if (Book.Forget(gone)) Saved();
     }
 
     // MARK: finding the folders again

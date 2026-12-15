@@ -31,6 +31,22 @@ public sealed class FolderViewMemory
         }
     }
 
+    /// <summary>Folders moved or renamed (and the folders inside them): their view choice goes with them. True when something changed.</summary>
+    public bool Rebase(IReadOnlyList<PathMove> moves)
+    {
+        var moved = order.Select(e => (Old: e, Path: PathRebase.Rebase(e.Path, moves))).ToList();
+        if (moved.All(m => string.Equals(m.Old.Path, PathUtil.Normalize(m.Path), StringComparison.Ordinal))) return false;
+        order.Clear();
+        byPath.Clear();
+        foreach (var (old, path) in moved) // oldest first, so the order is kept
+        {
+            var key = PathUtil.Normalize(path);
+            if (byPath.Remove(key, out var clash)) order.Remove(clash); // two folders became one: the newer wins
+            byPath[key] = order.AddLast(new Entry(key, old.Mode));
+        }
+        return true;
+    }
+
     public string ToJson() => JsonSerializer.Serialize(order.ToList());
 
     /// <summary>Read leniently: a damaged file is an empty one.</summary>

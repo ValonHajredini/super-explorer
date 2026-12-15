@@ -24,6 +24,8 @@ public sealed class AppServices(AppEnvironment environment)
         : environment.IsE2E ? new MemoryClipboard() : new SystemClipboard();
     /// <summary>Every file operation ends here: undo and "follow moved folders" are built on it.</summary>
     public FileJournal Journal { get; } = new();
+    /// <summary>What every store that keeps a path registers with to follow a moved or renamed folder (the journal, told to each).</summary>
+    public FollowMoves FollowMoves { get; } = new();
     /// <summary>Where "delete" moves items instead of the Recycle Bin (e2e only); null = the real Recycle Bin.</summary>
     public string? TestRecycleBin => Environment.RecycleBinDir;
     /// <summary>The files asked to be opened, oldest first.</summary>
