@@ -7,6 +7,8 @@
     <SupportedOSPlatformVersion>$(SEWindowsMinVersion)</SupportedOSPlatformVersion>
     <RootNamespace>SuperExplorer.App</RootNamespace>
     <AssemblyName>SuperExplorer</AssemblyName>
+    <!-- The Mac app's artwork (windows/scripts/make-icon.py): the .exe's icon, and copied beside it for the windows. -->
+    <ApplicationIcon>Assets\SuperExplorer.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64;ARM64</Platforms>
     <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'AnyCPU'">x64</Platform>
@@ -40,5 +42,6 @@
     <ProjectReference Include="..\SuperExplorer.Core\SuperExplorer.Core.csproj" />
     <ProjectReference Include="..\SuperExplorer.Shell\SuperExplorer.Shell.csproj" />
     <Manifest Include="$(ApplicationManifest)" />
+    <Content Include="Assets\SuperExplorer.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

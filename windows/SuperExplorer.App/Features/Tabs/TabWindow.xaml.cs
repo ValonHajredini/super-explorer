@@ -32,6 +32,7 @@ public sealed partial class TabWindow : Window
         this.manager = manager;
         InitializeComponent();
         Title = AppInfo.Name;
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "SuperExplorer.ico")); // taskbar, Alt+Tab
         Handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Root.RequestedTheme = manager.Services.Environment.Appearance switch
         {
