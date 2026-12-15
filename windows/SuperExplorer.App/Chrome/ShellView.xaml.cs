@@ -30,8 +30,10 @@ public sealed partial class ShellView : UserControl
         MenuBarBuilder.Build(Menu, context);
         foreach (var bar in context.Registry.TopBars.Items) TopBars.Children.Add(bar.Create(context));
         _ = new PaneHost(Panes, context, context.Model.ActivePane.Id);
+        context.StatusBar = StatusGrid;
         foreach (var item in context.Registry.StatusItems.Items)
-            (item.Region == StatusRegion.Left ? StatusLeft : StatusRight).Children.Add(item.Create(context));
+            (item.Region switch { StatusRegion.Left => StatusLeft, StatusRegion.Center => (Panel)StatusCenter, _ => StatusRight })
+                .Children.Add(item.Create(context));
         KeyRouter.Attach(Root, Panes, context);
         context.Model.PaneChanged += id => context.Services.Log.Write(
             $"pane {context.Model.State.Pane(id)?.Path} {context.Model.Entries(id).State} {context.Model.Entries(id).Entries.Count}");

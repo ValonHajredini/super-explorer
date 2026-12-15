@@ -65,7 +65,7 @@ public sealed record TopBarContribution(string Id, int Order, Func<WindowContext
 /// <summary>A control at the right end of the toolbar (the view switch).</summary>
 public sealed record ToolbarItemContribution(string Id, int Order, Func<WindowContext, FrameworkElement> Create) : IContribution;
 
-public enum StatusRegion { Left, Right }
+public enum StatusRegion { Left, Right, Center }
 
 public sealed record StatusItemContribution(
     string Id, int Order, StatusRegion Region, Func<WindowContext, FrameworkElement> Create) : IContribution;

@@ -23,7 +23,7 @@
             <Grid x:Name="Panes" />
         </NavigationView>
 
-        <Grid Grid.Row="2" MinHeight="26" Padding="12,4" ColumnSpacing="16"
+        <Grid x:Name="StatusGrid" Grid.Row="2" MinHeight="26" Padding="12,4" ColumnSpacing="16"
               BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -31,6 +31,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel x:Name="StatusLeft" Orientation="Horizontal" Spacing="12" />
+            <Grid x:Name="StatusCenter" Grid.Column="1" />
             <StackPanel x:Name="StatusRight" Grid.Column="2" Orientation="Horizontal" Spacing="12" />
         </Grid>
     </Grid>

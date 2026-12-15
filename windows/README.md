@@ -74,6 +74,10 @@ the real mouse and keyboard (the selection rectangle, Home / End, opening a head
 `dialog` (its buttons `PrimaryButton` / `CloseButton`), test state `features.fileops` (`busy`, `cut`, `journal`, `rename`).
 The sidebar adds
 `sidebar.section:<id>` (a header), `sidebar.menu:<open-in-new-tab|open-in-new-window|pin|remove|eject>`, `sidebar.eject:<path>` and `sidebar.disk-card.name|bar|caption`.
+The status bar is `status.item-count`, `status.selection` (help text: the spoken size), `status.crumb:<folder>`,
+`status.crumbs.name`, `status.crumbs.collapsed` (the "…") with `status.crumb-menu:<folder>`, and `status.volume`; test state
+`features["status-bar.details"]` (wording, texts, hidden crumbs). Its rules are in `Core/StatusBar` (`StatusFit` chooses long or
+short wording from measured widths, `CrumbFit` what goes behind the "…"); View ▸ Status bar (Ctrl+/) hides it.
 The icon view adds `icon-grid`,
 `icons.empty`, `toolbar.view.as-list|as-icons`, `status.icon-size`, and under `SE_E2E=1` the box `icons.test`
 (`SE_THUMBNAIL_DELAY_MS`, only then, makes every thumbnail wait that long). Tabs are `tabs` (the strip) and
