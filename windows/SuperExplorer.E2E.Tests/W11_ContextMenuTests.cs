@@ -136,7 +136,7 @@ public class W11_ContextMenuTests
             // a folder: Open in new tab / window and Add to Sidebar, in their places
             await Select(app, folder);
             state = await Build(app);
-            Assert.Equal(["open", "open-in-new-tab", "open-in-new-window", "-", "add-to-sidebar", "copy-as-path"], Own(Items(state)));
+            Assert.Equal(["open", "open-in-new-tab", "open-in-new-window", "-", "new-group", "add-to-sidebar", "copy-as-path"], Own(Items(state)));
             await Choose(app, line: "add-to-sidebar");
             await app.WaitForElementAsync("sidebar:" + folder);
 
