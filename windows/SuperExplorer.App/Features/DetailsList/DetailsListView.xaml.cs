@@ -73,6 +73,8 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         List.DoubleTapped += OnDoubleTapped;
         List.Activated += Open;
         List.PreviewKeyDown += OnKeyDown;
+        Features.TypeSelect.TypeSelector.Attach(List, context.Window, new Features.TypeSelect.TypeSelectHost(
+            () => rows.Count, i => rows[i].Name, () => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(shown), SelectOnly));
         List.Loaded += (_, _) => _ = Scroller;
         HeaderHost.SizeChanged += (_, args) =>
             HeaderHost.Clip = new RectangleGeometry { Rect = new Rect(0, 0, args.NewSize.Width, args.NewSize.Height) };

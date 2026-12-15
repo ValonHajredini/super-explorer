@@ -455,3 +455,24 @@ raise `LayoutChanged` and `ActivePaneChanged` (a separate event: `PaneChanged` w
   `split.back:N`, `split.close:N`, `split.divider:column|row`. The drop seam `dragdrop.e2e-drop` takes an optional `pane` (1..4; default the active one).
 - **Hand checks:** a real Tab walk with Narrator, high contrast and dark mode looks, a window on a second monitor at its minimum, Windows 11 (built and tested on Windows 10 only).
 
+
+### Type to select in every view (w_29: `Features/TypeSelect`, Core `TypeSelect.cs`)
+
+Typing a name selects it the moment a file view has the keyboard (no click first): the first name that starts with the word, ignoring case,
+accents and Unicode form (`NameFolding`, the one folding of search; a name that matches as typed beats one that only matches without its accents,
+top of the list first); when none does, the **nearest** name (longest shared start, then Damerau / optimal-string-alignment distance to the best
+start of the name, then the alphabetical neighbour, then the higher one; only the first 32 letters count: "hoem", "homx", "xome" find Home).
+- **Pure rules** (Core, `TypeSelectTests`): `TypeSelect.Accepts` (control characters never; a Space only inside a word), `TypeSelectBuffer` (a pause of
+  1 s starts a new word), `TypeSelectSession` (buffer + narrowing: a word that grows is searched from where the shorter one first matched; a changed
+  list drops it), `NameFolding.FirstMatch / NearestMatch / HasFoldedPrefix`. 100,000 names: a prefix scan is a few ms.
+- **One engine** (`TypeSelector`): `PreviewKeyDown` (a held key types once: `KeyStatus.WasKeyDown`; Space inside a word is taken there, because a handled
+  KeyDown types no character and the stock list would toggle the row) and `CharacterReceived` (layout and Shift right; Ctrl / Alt / Win ignored, AltGr
+  allowed; marked handled so the control's own type-ahead never sees it). Not taken while a TextBox / AutoSuggestBox / ComboBox has the focus (rename, search,
+  path) or a dialog is up (the focus is outside the view). It selects through the view's own path (`SelectOnly`: status bar, preview follow; the Shift
+  anchor becomes that item) and scrolls into view.
+- **Hook up a view in one line** (columns w_36, gallery w_37): `TypeSelector.Attach(element, window, new TypeSelectHost(() => count, i => shownName(i), () => listVersion, i => selectOnlyAndReveal(i)))`;
+  `Version` must change whenever the list does (the views use the identity hash of their shown list). Details list and icon view do it today.
+- **Space alone is peek's** (w_35): a Space with no word under way is not taken; peek asks `TypeSelector.TypeSelectInProgress(window)`.
+- **Test state** `features.type-select` = `{word, inProgress, selections, ignored, lastIndex, lastName}`. e2e `W29_TypeToSelectTests` (real SendInput keys in the
+  details list and the icon view, pauses, accents, nearest, Space in a word, rename box not hijacked); screenshot `w_29-type-to-select.png`.
+- **Hand checks:** a real keyboard layout with AltGr letters, an IME, a key held down for a long time, and the columns / gallery views once they exist.

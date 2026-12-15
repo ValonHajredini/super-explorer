@@ -14,10 +14,10 @@ public readonly record struct TextRange(int Start, int Length)
 /// decomposed), ß = ss, æ = ae, ø = o, ł = l. <see cref="Fold"/> makes the key; <see cref="MatchRanges"/> says where in the
 /// original text a needle matched, so a view can highlight it. Pure and allocation-light for plain ASCII names.
 /// </summary>
-public static class NameFolding
+public static partial class NameFolding
 {
     /// <summary>What a rune turns into: nothing for a combining mark, "ss" for ß, its lower-case letter without accents otherwise.</summary>
-    private static string FoldRune(Rune rune)
+    internal static string FoldRune(Rune rune)
     {
         if (rune.IsAscii) return char.ToLowerInvariant((char)rune.Value).ToString();
         switch (rune.Value)
