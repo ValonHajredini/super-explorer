@@ -1,16 +1,17 @@
 namespace SuperExplorer.Core;
 
 /// <summary>
-/// The columns the details list can show — the ones a Windows listing can fill. (The Mac list also has Date Last Opened, Date
+/// The columns the details list can show — the ones a Windows listing can fill. Folder is a search result's: where the hit lives (never
+/// on in a folder's own list, and not a line of the header menu). (The Mac list also has Date Last Opened, Date
 /// Added and Tags; Windows gives no "added" date, and tags are w_40.)
 /// </summary>
-public enum ListColumnId { Name, Date, Created, Kind, Size }
+public enum ListColumnId { Name, Date, Created, Kind, Size, Folder }
 
 public static class ListColumns
 {
     /// <summary>The order the columns stand in until the user moves them.</summary>
     public static readonly IReadOnlyList<ListColumnId> All =
-        [ListColumnId.Name, ListColumnId.Date, ListColumnId.Created, ListColumnId.Kind, ListColumnId.Size];
+        [ListColumnId.Name, ListColumnId.Date, ListColumnId.Created, ListColumnId.Kind, ListColumnId.Size, ListColumnId.Folder];
 
     /// <summary>
     /// The lines of the header's right-click menu and of View ▸ Columns, in Explorer's order. Name is not in it: it cannot be
@@ -30,6 +31,7 @@ public static class ListColumns
         ListColumnId.Date => "date",
         ListColumnId.Created => "created",
         ListColumnId.Kind => "kind",
+        ListColumnId.Folder => "folder",
         _ => "size",
     };
 
@@ -42,6 +44,7 @@ public static class ListColumns
         ListColumnId.Date => "Date modified",
         ListColumnId.Created => "Date created",
         ListColumnId.Kind => "Type",
+        ListColumnId.Folder => "Folder",
         _ => "Size",
     };
 
@@ -52,6 +55,7 @@ public static class ListColumns
         ListColumnId.Date => Core.SortKey.DateModified,
         ListColumnId.Created => Core.SortKey.DateCreated,
         ListColumnId.Kind => Core.SortKey.Kind,
+        ListColumnId.Folder => Core.SortKey.Folder,
         _ => Core.SortKey.Size,
     };
 
@@ -65,6 +69,7 @@ public static class ListColumns
         ListColumnId.Name => 320,
         ListColumnId.Date or ListColumnId.Created => 170,
         ListColumnId.Kind => 150,
+        ListColumnId.Folder => 240,
         _ => 90,
     };
 
@@ -73,6 +78,7 @@ public static class ListColumns
         ListColumnId.Name => 160,
         ListColumnId.Date or ListColumnId.Created => 90,
         ListColumnId.Kind => 80,
+        ListColumnId.Folder => 100,
         _ => 60,
     };
 

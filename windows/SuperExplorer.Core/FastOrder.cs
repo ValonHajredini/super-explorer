@@ -45,6 +45,7 @@ public static class FastOrder
                 SortKey.DateCreated => Nullable.Compare(a.Created, b.Created),
                 SortKey.Size => Nullable.Compare(a.Size, b.Size),
                 SortKey.Kind => kindRank[a.Kind].CompareTo(kindRank[b.Kind]),
+                SortKey.Folder => names.Compare(PathUtil.Parent(a.Path), PathUtil.Parent(b.Path)),
                 _ => 0,
             };
             if (order != 0) return order * direction;

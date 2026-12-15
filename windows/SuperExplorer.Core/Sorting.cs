@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace SuperExplorer.Core;
 
-public enum SortKey { Name, DateModified, Kind, Size, DateCreated }
+public enum SortKey { Name, DateModified, Kind, Size, DateCreated, Folder }
 
 public readonly record struct SortSpec(SortKey Key, bool Ascending = true)
 {
@@ -12,7 +12,7 @@ public readonly record struct SortSpec(SortKey Key, bool Ascending = true)
     /// <summary>The direction a column starts in on the first click of its header: names and types A → Z, dates and sizes biggest / newest first.</summary>
     public static SortSpec FirstClick(SortKey key) => key switch
     {
-        SortKey.Name or SortKey.Kind => new SortSpec(key, true),
+        SortKey.Name or SortKey.Kind or SortKey.Folder => new SortSpec(key, true),
         _ => new SortSpec(key, false),
     };
 }
@@ -60,6 +60,8 @@ public static class ExplorerOrder
         SortKey.Kind => names.Compare(a.Kind, b.Kind),
         // an unknown size (a folder) is never in the middle: nothing sorts before everything
         SortKey.Size => CompareOptional(a.Size, b.Size),
+        // a search's results: the folder each hit lives in
+        SortKey.Folder => names.Compare(PathUtil.Parent(a.Path), PathUtil.Parent(b.Path)),
         _ => 0,
     };
 

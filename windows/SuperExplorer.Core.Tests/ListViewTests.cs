@@ -99,7 +99,7 @@ public class ListColumnsTests
 
     [Fact]
     public void TheColumnsThatCanBeHiddenAreTheMenusLines() =>
-        Assert.Equal(ListColumns.All.Where(c => c.CanHide()).OrderBy(c => c), ListColumns.HeaderMenu.OrderBy(c => c));
+        Assert.Equal(ListColumns.All.Where(c => c.CanHide() && c != ListColumnId.Folder).OrderBy(c => c), ListColumns.HeaderMenu.OrderBy(c => c));
 }
 
 public class ListViewSettingsTests
