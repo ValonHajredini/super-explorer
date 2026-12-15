@@ -268,6 +268,32 @@ carrying `--folder-handler` is decided before the single-instance step (`FolderH
 disk, goes to `explorer.exe`. **The real effect on Windows (double-click, Win+E) is unverified: see the hand check in
 `windows_tasks/w_16_default-file-manager.md`.** Env: `SE_ALT_DOWN=1` (e2e only).
 
+## Folders you can't open, and folders that vanish (w_20)
+
+- **The sentence** is Core `FolderError.Describe` (Win32 error code → words: access denied, not found, a file instead of a folder, a
+  drive not ready / an empty card reader (`NoMediaInDrive`) / a device not connected, a network location that can't be reached,
+  in use by another program, anything else + the system's words small). `Access/AccessFeature` is the pane override that shows it,
+  with **Try again** (`access.retry`, the command `view.refresh`) and, only for a denied folder and only when the app is not already
+  elevated, **Retry as administrator** (`access.retry-admin`, command `access.retry-as-administrator`). It never runs by itself:
+  it starts a second, elevated copy of the exe with `--elevated-view "<folder>"` (`ElevatedLaunch`, `ElevatedRelaunch`): its own
+  user data in `<user data>\elevated`, its own instance, so it never writes over the real session. Under `SE_E2E=1` nothing is
+  started; the log line `elevate <folder>` and `features.access.adminAsked` say it was asked.
+- **A folder that vanishes** (`Features/Vanished/VanishedHost`, one per window, made by the new `Overlays` contribution point: a
+  floating element over the file area, that takes no clicks). A pane whose listing says "not found" (a light check twice a second
+  asks the pane to list again when its folder is no longer a folder: a watched folder that is renamed or deleted does not always
+  fail its own listing) waits the **settle** (600 ms; `SE_VANISHED_SETTLE_MS` under `SE_E2E=1`), then Core
+  `VanishedFolder.Resolve` decides, off the UI thread: the nearest existing parent; a **rename found by file identity** (volume
+  serial + file id, `FileProbe`; a drive without lasting ids cannot tell a rename from a delete); a lost drive (nothing above it
+  exists, or only where `SE_VOLUMES_DIR` mounts drives) goes home. A folder that is back by the end of the settle stays and is
+  listed afresh (`ReviveGate`: at most once per 10 s per folder). Panes move through `BrowserModel.FollowMovesAsync` (path, history,
+  selection follow: Back still leads into it) / `FollowGoneAsync` (the dead places leave the history) / `ReplaceAsync` (home); these
+  are small and w_28 can grow them. **While a move transfer runs nothing steps away** (`TransferCenter`): the settle starts over.
+  A notice says “X” was moved or deleted / Followed “X” to “Y” (5 s, `vanished.notice`, announced to a screen reader).
+- **Test state** `features.vanished` (`steps`, `settling`, `identified`, `identityReads`, `heldForMoves`, `revived`, `notices`,
+  `noticeOnScreen`), `features.access` (`screens`, `adminAsked`). Denied is tested with a real ACL on a fixture folder, put back in a `finally`.
+- **Not verified** (hand): the real UAC prompt and the elevated copy, an empty card reader and a disconnected network drive (the
+  sentences are unit-tested by code), a move to another drive with a pane inside the folder (the hold is in the code, not in an e2e).
+
 ## Dependencies (and why)
 
 | Package | Why |

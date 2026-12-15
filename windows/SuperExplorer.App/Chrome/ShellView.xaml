@@ -63,6 +63,8 @@
             <Grid x:Name="Panes" />
         </NavigationView>
 
+        <Grid x:Name="Overlays" Grid.Row="1" />
+
         <Grid x:Name="StatusGrid" Grid.Row="2" MinHeight="26" Padding="12,4" ColumnSpacing="16"
               BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
             <Grid.ColumnDefinitions>

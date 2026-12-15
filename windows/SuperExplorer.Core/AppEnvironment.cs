@@ -64,6 +64,12 @@ public sealed record AppEnvironment
     public string? ExplorerLog { get; init; }
 
     /// <summary>
+    /// <c>SE_VANISHED_SETTLE_MS</c> — <b>only with <c>SE_E2E=1</c></b>: how long a folder that lists as gone is left alone before its
+    /// panes step away (default <see cref="VanishedFolder.SettleMilliseconds"/>); a long value freezes the "no longer exists" state.
+    /// </summary>
+    public int VanishedSettleMilliseconds { get; init; } = VanishedFolder.SettleMilliseconds;
+
+    /// <summary>
     /// A build without test seams (a release build) ignores every <c>SE_*</c> variable: a stray export, or <c>setx</c>, must never
     /// start the test driver or move where a user's files go.
     /// </summary>
@@ -102,6 +108,8 @@ public sealed record AppEnvironment
             CopyThrottleMilliseconds = isE2E && int.TryParse(NonEmpty("SE_COPY_THROTTLE_MS"), out var throttle) ? Math.Max(0, throttle) : 0,
             // outside e2e the variable is ignored: a stray export must never hide a real user's drives
             SearchRoot = isE2E && NonEmpty("SE_SEARCH_ROOT") is { } searchRoot ? PathUtil.Normalize(searchRoot) : null,
+            VanishedSettleMilliseconds = isE2E && int.TryParse(NonEmpty("SE_VANISHED_SETTLE_MS"), out var settle)
+                ? Math.Max(0, settle) : VanishedFolder.SettleMilliseconds,
             VolumesDir = isE2E && NonEmpty("SE_VOLUMES_DIR") is { } volumes ? PathUtil.Normalize(volumes) : null,
         };
     }

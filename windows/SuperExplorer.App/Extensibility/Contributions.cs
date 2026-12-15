@@ -62,6 +62,12 @@ public sealed record PaneOverrideContribution(
 /// <summary>A bar across the window, under the menu bar (navigation and the address bar).</summary>
 public sealed record TopBarContribution(string Id, int Order, Func<WindowContext, FrameworkElement> Create) : IContribution;
 
+/// <summary>
+/// Something that floats over the file area of the window (a notice); the element takes no clicks where it draws nothing. May be null
+/// when the feature only needs to start something for the window.
+/// </summary>
+public sealed record OverlayContribution(string Id, int Order, Func<WindowContext, FrameworkElement?> Create) : IContribution;
+
 /// <summary>A control at the right end of the toolbar (the view switch).</summary>
 public sealed record ToolbarItemContribution(string Id, int Order, Func<WindowContext, FrameworkElement> Create) : IContribution;
 

@@ -34,6 +34,8 @@ public sealed partial class ShellView : UserControl
         foreach (var item in context.Registry.StatusItems.Items)
             (item.Region switch { StatusRegion.Left => StatusLeft, StatusRegion.Center => (Panel)StatusCenter, _ => StatusRight })
                 .Children.Add(item.Create(context));
+        foreach (var overlay in context.Registry.Overlays.Items)
+            if (overlay.Create(context) is { } element) Overlays.Children.Add(element);
         KeyRouter.Attach(Root, Panes, context);
         Features.ContextMenu.ContextMenus.Attach(Panes, context);
         context.Model.PaneChanged += id => context.Services.Log.Write(
