@@ -387,6 +387,7 @@ struct X18_ViewerToolsTests {
             // Space pauses: no more advances
             _ = try await viewer.key("space")
             try await app.waitUntil("paused") { $0.feature("imageviewer")["slideshow"]["paused"].bool == true }
+            try await Task.sleep(for: .milliseconds(300))  // a step that was just made settles on screen
             let paused = try await Self.viewer(app)
             let at = paused["slideshow"]["advances"].int
             let shown = paused["path"].string
@@ -542,5 +543,56 @@ struct X18_ViewerToolsTests {
             #expect(try await app.menu(["Go", "Last Item"], perform: false).found)
             _ = viewer
         }
+    }
+
+    // MARK: screenshots
+
+    @Test("the viewer with the inspector open on a photo, and the slideshow on black", .needsAwakeDisplay)
+    func screenshots() async throws {
+        var tree = Self.tree()
+        tree["b.jpg"] = .data(X17_ImageViewerTests.picture(1200, 800, hue: 0.08, type: .jpeg).withProperties(Self.photoProperties()))
+        let fx = try Fixture.make(tree)
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env.merging(["SE_SLIDESHOW_INTERVAL_MS": "60000"]) { _, new in new }) { app in
+            _ = try await Self.open(app, fx, "b.jpg")
+            #expect(try await app.command("imageviewer.test.inspector-toggle"))
+            try await app.waitUntil("the inspector shows the photo's facts") { state in
+                let inspector = state.feature("imageviewer")["inspector"]
+                return inspector["path"].string == fx.path("b.jpg") && inspector["loading"].bool == false && !inspector["sections"].array.isEmpty
+            }
+            try await Task.sleep(for: .seconds(1.5))
+            try await Self.shoot(app, "X18-viewer-tools")
+            #expect(try await app.command("imageviewer.test.inspector-toggle"))
+            #expect(try await app.command("imageviewer.test.slideshow-start"))
+            try await app.waitUntil("the slideshow is full screen") { $0.feature("imageviewer")["fullScreen"].bool == true }
+            try await Task.sleep(for: .seconds(2))
+            try await Self.shoot(app, "X18-slideshow")
+        }
+    }
+
+    static func shoot(_ app: SuperExplorerApp, _ name: String) async throws {
+        var method: SuperExplorerApp.ScreenshotMethod?
+        var note: String?
+        for _ in 0..<(Display.flatScreenshotsAllowed ? 1 : 6) {
+            _ = try await app.screenshot(name, target: "imageviewer")
+            method = await app.lastScreenshotMethod
+            note = await app.lastScreenshotNote
+            if method == .compositor { break }
+            try await Task.sleep(for: .seconds(2))
+        }
+        #expect(method == .compositor || Display.flatScreenshotsAllowed, "the screenshot has no Liquid Glass in it: \(note ?? "")")
+    }
+}
+
+extension Data {
+    /// This picture's bytes with EXIF / TIFF / GPS properties added (re-encoded once, in the fixture, never in the app).
+    fileprivate func withProperties(_ properties: [CFString: Any]) -> Data {
+        guard let source = CGImageSourceCreateWithData(self as CFData, nil), let type = CGImageSourceGetType(source) else { return self }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, type, 1, nil) else { return self }
+        CGImageDestinationAddImageFromSource(destination, source, 0, properties as CFDictionary)
+        CGImageDestinationFinalize(destination)
+        return out as Data
     }
 }

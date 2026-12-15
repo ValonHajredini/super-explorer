@@ -10,6 +10,8 @@ struct SlideshowState {
     var enteredFullScreen = false
     /// The inspector was open and is put away for the show (and comes back).
     var restoresInspector = false
+    /// The toolbar was showing and is put away for the show (and comes back).
+    var hidToolbar = false
     var interval: TimeInterval = Slideshow.interval
     /// How many times the clock moved the show on by itself.
     var advances = 0
@@ -42,6 +44,9 @@ extension ImageViewerWindowController {
         slideshow.restoresInspector = isInspectorShown
         if isInspectorShown { inspectorItem.isCollapsed = true }
         clearNotice()
+        content.edgesSuppressed = true
+        slideshow.hidToolbar = window.toolbar?.isVisible ?? false
+        if slideshow.hidToolbar { window.toolbar?.isVisible = false }
         NSCursor.setHiddenUntilMouseMoves(true)
         scheduleSlideshowClock()
         refreshChrome()
@@ -54,6 +59,9 @@ extension ImageViewerWindowController {
         slideshow.clock?.cancel()
         slideshow.clock = nil
         slideshow.waiting = ""
+        content.edgesSuppressed = false
+        if slideshow.hidToolbar { window?.toolbar?.isVisible = true }
+        slideshow.hidToolbar = false
         if slideshow.restoresInspector { inspectorItem.isCollapsed = false }
         slideshow.restoresInspector = false
         if slideshow.enteredFullScreen, let window, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }

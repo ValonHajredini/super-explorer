@@ -156,9 +156,14 @@ final class ImageViewerContentViewController: NSViewController {
         refreshEdges()
     }
 
+    /// The slideshow shows the picture and nothing else: no ‹ › under the pointer.
+    var edgesSuppressed = false {
+        didSet { refreshEdges() }
+    }
+
     private func refreshEdges() {
-        previousEdge.isHidden = !(hovering && canStepBack)
-        nextEdge.isHidden = !(hovering && canStepForward)
+        previousEdge.isHidden = edgesSuppressed || !(hovering && canStepBack)
+        nextEdge.isHidden = edgesSuppressed || !(hovering && canStepForward)
     }
 
     var testState: [String: Any] {
