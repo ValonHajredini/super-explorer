@@ -26,6 +26,9 @@ public static class Program
         const bool testSeams = false;
 #endif
         Environment = AppEnvironment.FromProcess(testSeams);
+        // a launch through the folder handler's registry entries (or its removal) is decided before anything else starts
+        if (Features.DefaultFileManager.FolderHandlerEntry.Handle(args, Environment, out var handed) is { } done) return done;
+        args = handed;
         // one app per user data folder: a later launch hands its folders to the running one and ends
         var hand = new HandOver(args, System.Environment.CurrentDirectory);
         var key = InstanceKey.For(Environment.UserData);

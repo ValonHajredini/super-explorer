@@ -45,6 +45,19 @@ public sealed record AppEnvironment
     public int CopyThrottleMilliseconds { get; init; }
 
     /// <summary>
+    /// <b>Only with <c>SE_E2E=1</c></b> (<c>&lt;user data&gt;\e2e-registry.json</c>): the file that stands in for the registry keys the
+    /// folder handler writes, so a test never reads or writes the real registry. Null = the real one.
+    /// </summary>
+    public string? RegistryFile { get; init; }
+    /// <summary><c>SE_ALT_DOWN=1</c> — <b>only with <c>SE_E2E=1</c></b>: the launch counts as made with Alt held; null = ask the keyboard.</summary>
+    public bool? AltDownOverride { get; init; }
+    /// <summary>
+    /// <b>Only with <c>SE_E2E=1</c></b> (<c>&lt;user data&gt;\e2e-explorer.log</c>): where "give this to Explorer" writes a line instead of
+    /// starting <c>explorer.exe</c>. Null = Explorer is really started.
+    /// </summary>
+    public string? ExplorerLog { get; init; }
+
+    /// <summary>
     /// A build without test seams (a release build) ignores every <c>SE_*</c> variable: a stray export, or <c>setx</c>, must never
     /// start the test driver or move where a user's files go.
     /// </summary>
@@ -77,6 +90,9 @@ public sealed record AppEnvironment
             E2ESocketPath = isE2E ? NonEmpty("SE_E2E_SOCKET") : null, // no driver without SE_E2E=1
             RecycleBinDir = isE2E ? PathUtil.Normalize(NonEmpty("SE_TRASH_DIR") ?? PathUtil.Combine(userData, "RecycleBin")) : null,
             ClipboardFile = isE2E ? PathUtil.Combine(userData, "clipboard.json") : null,
+            RegistryFile = isE2E ? PathUtil.Combine(userData, "e2e-registry.json") : null,
+            AltDownOverride = isE2E && NonEmpty("SE_ALT_DOWN") is { } alt ? alt == "1" : null,
+            ExplorerLog = isE2E ? PathUtil.Combine(userData, "e2e-explorer.log") : null,
             CopyThrottleMilliseconds = isE2E && int.TryParse(NonEmpty("SE_COPY_THROTTLE_MS"), out var throttle) ? Math.Max(0, throttle) : 0,
             // outside e2e the variable is ignored: a stray export must never hide a real user's drives
             VolumesDir = isE2E && NonEmpty("SE_VOLUMES_DIR") is { } volumes ? PathUtil.Normalize(volumes) : null,

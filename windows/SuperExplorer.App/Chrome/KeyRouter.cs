@@ -67,6 +67,7 @@ public static class KeyRouter
             VirtualKey.PageUp => "pageup",
             VirtualKey.PageDown => "pagedown",
             (VirtualKey)0xBF => "/", // the "/?" key (VK_OEM_2)
+            (VirtualKey)0xBC => ",", // VK_OEM_COMMA (Settings: Ctrl+,)
             _ => null,
         };
         if (name == null) return null;

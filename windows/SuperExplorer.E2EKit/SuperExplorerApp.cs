@@ -105,7 +105,8 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
     /// app, hands over <paramref name="args"/> and ends. Returns its exit code (0 = the running app took them) and how long it ran.
     /// Only this launch's own process is ever waited for or ended.
     /// </summary>
-    public async Task<(int ExitCode, TimeSpan Elapsed)> SecondLaunchAsync(IReadOnlyList<string> args, TimeSpan? timeout = null)
+    public async Task<(int ExitCode, TimeSpan Elapsed)> SecondLaunchAsync(
+        IReadOnlyList<string> args, TimeSpan? timeout = null, IReadOnlyDictionary<string, string>? env = null)
     {
         var start = new ProcessStartInfo(AppLocator.AppPath()) { UseShellExecute = false };
         foreach (var argument in args) start.ArgumentList.Add(argument);
@@ -113,6 +114,8 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
             start.Environment.Remove(inherited);
         start.Environment["SE_E2E"] = "1";
         start.Environment["SE_USER_DATA"] = UserData;
+        start.Environment["SE_HOME"] = Home; // the second launch must name the same home as the app it hands over to
+        if (env != null) foreach (var (name, value) in env) start.Environment[name] = value;
         var clock = Stopwatch.StartNew();
         using var second = Process.Start(start) ?? throw new E2EException("The second launch did not start.");
         using var limit = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(30));
@@ -159,6 +162,11 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
     /// Elements, clicks, keys and pictures are of this window from now on (the first one until then). Only a window of this app.
     /// </summary>
     public void UseWindow(WindowState of) => window = (nint)of.Handle;
+
+    /// <summary>
+    /// The same for a window that is not a browser window (the Settings window: <c>features.settings.windowHandle</c>), by its handle.
+    /// </summary>
+    public void UseWindowHandle(long handle) => window = (nint)handle;
 
     /// <summary>The window's title bar text.</summary>
     public string WindowTitle

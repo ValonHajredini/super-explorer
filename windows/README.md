@@ -207,6 +207,19 @@ opens tabs after the current one (a window when none is open). A feature that wa
 `OutsideRequests.Shared.Receive(new HandOver([path], cwd))`. Test seams: command `open-from-outside.e2e-deliver` (`args`, `cwd`),
 state `features["open-from-outside"]` (`ready`, `held`, `batches`), E2EKit `LaunchAsync(args: …)` and `SecondLaunchAsync(args)`.
 
+## Default file manager and Settings (w_16)
+
+Settings (File > Settings…, Ctrl+,) is a window with pages (`SettingsPageContribution`) and sections of controls on them
+(`SettingsSectionContribution`); `SettingsContext.Shown` fires when it opens or is activated. The General page holds "Open folders
+in Super Explorer": it writes **only current-user registry keys, only under `Software\Classes\Directory`, `...\Drive` and the Win+E
+class** (`Core/FolderHandler`; `RegistryGuard` refuses every other key). Rules for whoever touches it: the state is read from the
+registry every time, never remembered; another program's value is never overwritten or removed; every test and every `SE_E2E=1` run
+uses the file `<user data>\e2e-registry.json` (`FileRegistryStore`), never the real registry, and Explorer is never started (the line
+goes to `e2e-explorer.log`). `SuperExplorer.exe --remove-folder-handler` removes what is ours (for the uninstaller, w_21). A launch
+carrying `--folder-handler` is decided before the single-instance step (`FolderHandlerEntry`): Alt, or a place that is no folder of a
+disk, goes to `explorer.exe`. **The real effect on Windows (double-click, Win+E) is unverified: see the hand check in
+`windows_tasks/w_16_default-file-manager.md`.** Env: `SE_ALT_DOWN=1` (e2e only).
+
 ## Dependencies (and why)
 
 | Package | Why |
