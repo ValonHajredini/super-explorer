@@ -44,14 +44,27 @@
 
         <Grid Grid.Column="3" Height="32">
             <!-- the crumbs; a click beside them turns the bar into a field -->
-            <Grid x:Name="CrumbArea" CornerRadius="4" Padding="8,0" ColumnSpacing="12" BorderThickness="1"
+            <Grid x:Name="CrumbArea" CornerRadius="0" Padding="8,0" ColumnSpacing="12" BorderThickness="1"
                   Background="{ThemeResource ControlFillColorDefaultBrush}"
                   BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+                <!-- Explorer's address: the folder's icon, then small chevrons between the names -->
+                <Grid.Resources>
+                    <x:Double x:Key="BreadcrumbBarChevronFontSize">8</x:Double>
+                    <x:Double x:Key="BreadcrumbBarItemThemeFontSize">12</x:Double>
+                    <Thickness x:Key="BreadcrumbBarChevronPadding">7,0</Thickness>
+                </Grid.Resources>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <BreadcrumbBar x:Name="Crumbs" VerticalAlignment="Center" HorizontalAlignment="Left"
+                <StackPanel Orientation="Horizontal" Margin="0,0,-12,0">
+                    <Image x:Name="FolderIcon" Width="16" Height="16" VerticalAlignment="Center"
+                           AutomationProperties.AccessibilityView="Raw" />
+                    <FontIcon Glyph="&#xE974;" FontSize="8" Margin="7,0" VerticalAlignment="Center"
+                              AutomationProperties.AccessibilityView="Raw" />
+                </StackPanel>
+                <BreadcrumbBar x:Name="Crumbs" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Left"
                                AutomationProperties.AutomationId="pathbar" AutomationProperties.Name="Path">
                     <BreadcrumbBar.ItemTemplate>
                         <DataTemplate x:DataType="core:Crumb">
@@ -59,7 +72,7 @@
                         </DataTemplate>
                     </BreadcrumbBar.ItemTemplate>
                 </BreadcrumbBar>
-                <TextBlock x:Name="Hint" Grid.Column="1" VerticalAlignment="Center" Text="Ctrl+L to type a path"
+                <TextBlock x:Name="Hint" Grid.Column="2" VerticalAlignment="Center" Text="Ctrl+L to type a path"
                            AutomationProperties.AutomationId="pathbar.hint"
                            Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

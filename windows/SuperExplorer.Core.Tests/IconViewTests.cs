@@ -22,7 +22,7 @@ public class IconGridTests
         var small = new IconGridMetrics(32);
         var big = new IconGridMetrics(128);
         Assert.Equal(IconGridMetrics.MinimumCellWidth, small.CellWidth);
-        Assert.Equal(160, big.CellWidth);
+        Assert.Equal(156, big.CellWidth);
         Assert.Equal(96, big.CellHeight - small.CellHeight);
         Assert.Equal(3, new IconGridMetrics(64).Columns(300));
         Assert.Equal(1, new IconGridMetrics(64).Columns(10));
@@ -44,7 +44,7 @@ public class IconGridTests
     public void ArrowsMoveByTileAndByRow(int from, GridDirection direction, int to) =>
         Assert.Equal(to, GridSelection.Move(from, direction, 10, 4));
 
-    // cells 96 x 126; at 64 the icon is at x 16..80, y 6..70 and the name at x 4..92, y 74..106
+    // cells 100 x 136; at 64 the icon is at x 18..82, y 10..74 and the name at x 10..90, y 78..110
     private static readonly IconGridMetrics Metrics = new(64);
 
     private static string Hits(double x1, double y1, double x2, double y2, int count = 10, int columns = 4) =>
@@ -53,9 +53,9 @@ public class IconGridTests
     [Fact]
     public void ARectangleTakesTheFilesItTouchesNotTheirMargins()
     {
-        Assert.Equal("0", Hits(0, 0, 20, 10));
+        Assert.Equal("0", Hits(0, 0, 20, 12));
         Assert.Equal("", Hits(0, 0, 3, 200));          // only the left margin
-        Assert.Equal("", Hits(0, 110, 380, 125));      // under the names
+        Assert.Equal("", Hits(0, 112, 380, 130));      // under the names
         Assert.Equal("0-1", Hits(20, 20, 120, 20));    // dragged straight: a line
         Assert.Equal("1-2,5-6", Hits(120, 40, 260, 180));
         Assert.Equal("0-9", Hits(-50, -50, 1000, 1000));

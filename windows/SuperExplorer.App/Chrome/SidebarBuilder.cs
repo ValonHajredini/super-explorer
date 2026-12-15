@@ -18,6 +18,7 @@ namespace SuperExplorer.App.Chrome;
 public sealed class SidebarBuilder
 {
     private static readonly ConditionalWeakTable<WindowContext, SidebarBuilder> Built = [];
+    private const double RowHeight = 24, RowFontSize = 12;
 
     private readonly NavigationView sidebar;
     private readonly WindowContext window;
@@ -68,6 +69,7 @@ public sealed class SidebarBuilder
         var header = new NavigationViewItem
         {
             Content = contribution.Title ?? "", SelectsOnInvoked = false, IsExpanded = !settings.IsCollapsed(contribution.Id),
+            MinHeight = RowHeight, FontSize = RowFontSize, Margin = new Thickness(0, 6, 0, 0),
         };
         AutomationProperties.SetAutomationId(header, "sidebar.section:" + contribution.Id);
         var section = new Section(contribution, header);
@@ -144,6 +146,7 @@ public sealed class SidebarBuilder
         var row = new NavigationViewItem
         {
             Content = Content(item), Tag = item, Icon = icon, Opacity = item.IsDimmed ? 0.45 : 1, SelectsOnInvoked = !item.IsDimmed,
+            MinHeight = RowHeight, FontSize = RowFontSize,
         };
         AutomationProperties.SetAutomationId(row, "sidebar:" + item.Path);
         AutomationProperties.SetName(row, item.Title);

@@ -285,8 +285,8 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         AutomationProperties.SetAutomationId(container, "entry:" + tile.Entry.Path);
         AutomationProperties.SetName(container, tile.Name);
         if (container.ContentTemplateRoot is not StackPanel cell) return;
-        cell.Width = metrics.CellWidth;
-        cell.Height = metrics.CellHeight;
+        cell.Width = metrics.TileWidth;
+        cell.Height = metrics.TileHeight;
         if (cell.FindName("Box") is Grid box) box.Width = box.Height = metrics.IconSize;
         if (cell.FindName("InfoText") is TextBlock info) info.Width = metrics.LabelWidth;
         var width = metrics.LabelWidth;

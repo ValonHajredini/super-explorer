@@ -22,12 +22,15 @@ public readonly record struct IconGridMetrics
     public const double MaxIconSize = 256;
     public const double DefaultIconSize = 64;
 
-    /// <summary>Room around an icon inside its cell, and between the icon and the name.</summary>
-    public const double VerticalPadding = 6;
+    /// <summary>The space between two tiles, as in Explorer. A cell is a tile with half of it on every side.</summary>
+    public const double Gap = 12;
+    /// <summary>Room around an icon inside its tile, and between the icon and the name.</summary>
+    public const double VerticalPadding = 4;
     public const double IconToTextGap = 4;
     /// <summary>A cell is never narrower than a name needs, so a small icon still gets a readable two-line label.</summary>
-    public const double MinimumCellWidth = 88;
-    public const double SideMargin = 16;
+    public const double MinimumCellWidth = MinimumTileWidth + Gap;
+    public const double MinimumTileWidth = 88;
+    public const double SideMargin = 8;
     /// <summary>One line of the label (12 px Segoe UI).</summary>
     public const double LineHeight = 16;
     /// <summary>Two lines of the name and the line under it.</summary>
@@ -40,22 +43,25 @@ public readonly record struct IconGridMetrics
     public static double Clamp(double iconSize) =>
         double.IsFinite(iconSize) ? Math.Clamp(Math.Round(iconSize), MinIconSize, MaxIconSize) : DefaultIconSize;
 
-    /// <summary>The width of one cell: the icon with a margin, never less than <see cref="MinimumCellWidth"/>.</summary>
-    public double CellWidth => Math.Max(IconSize + 2 * SideMargin, MinimumCellWidth);
-    public double CellHeight => VerticalPadding + IconSize + IconToTextGap + TextHeight + VerticalPadding;
+    /// <summary>The tile is what is highlighted: the icon with a margin, never narrower than <see cref="MinimumTileWidth"/>.</summary>
+    public double TileWidth => Math.Max(IconSize + 2 * SideMargin, MinimumTileWidth);
+    public double TileHeight => VerticalPadding + IconSize + IconToTextGap + TextHeight + VerticalPadding;
+    /// <summary>The distance from one tile to the next: the tile and the gap.</summary>
+    public double CellWidth => TileWidth + Gap;
+    public double CellHeight => TileHeight + Gap;
     /// <summary>The width the name wraps at.</summary>
-    public double LabelWidth => CellWidth - 8;
+    public double LabelWidth => TileWidth - 8;
 
     /// <summary>How many cells fit side by side (at least one).</summary>
     public int Columns(double width) => Math.Max(1, (int)Math.Floor(width / CellWidth));
 
     /// <summary>The icon's box, centred at the top of the cell.</summary>
     public GridRect IconRect(GridRect cell) =>
-        new(cell.X + Math.Round((cell.Width - IconSize) / 2), cell.Y + VerticalPadding, IconSize, IconSize);
+        new(cell.X + Math.Round((cell.Width - IconSize) / 2), cell.Y + Gap / 2 + VerticalPadding, IconSize, IconSize);
 
     /// <summary>Where the name is written: under the icon, two lines high, as wide as the label.</summary>
     public GridRect NameRect(GridRect cell) =>
-        new(cell.X + Math.Round((cell.Width - LabelWidth) / 2), cell.Y + VerticalPadding + IconSize + IconToTextGap,
+        new(cell.X + Math.Round((cell.Width - LabelWidth) / 2), cell.Y + Gap / 2 + VerticalPadding + IconSize + IconToTextGap,
             LabelWidth, 2 * LineHeight);
 
     /// <summary>Does a selection rectangle touch the file in this cell (its icon or its name, not merely the margins)?</summary>

@@ -82,6 +82,13 @@ public sealed partial class NavigationBar : UserControl
         var crumbs = Crumb.Of(pane.Path).ToList();
         Crumbs.ItemsSource = crumbs;
         _ = NameRootAsync(crumbs);
+        _ = ShowFolderIconAsync(pane.Path);
+    }
+
+    private async Task ShowFolderIconAsync(string folder)
+    {
+        var icon = await window.Services.Icons.LoadAsync(folder, isDirectory: true);
+        if (shown != null && PathUtil.Comparer.Equals(shown, folder)) FolderIcon.Source = icon;
     }
 
     /// <summary>"C:" becomes the drive's name ("Local Disk (C:)"), asked off the UI thread: a network drive can take its time.</summary>
