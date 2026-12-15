@@ -372,7 +372,7 @@ variables; and folder paths stored in plain text by an unsandboxed app.*
 ### H3 · Replacing an installed app looks at who it is, not only at its name
 - Same bundle identifier and same developer: "Replace?" as before.
 - Anything else under the same name: the alert says it is a different app (or from another developer), names both, and
-  Cancel is the default button.
+  replacing it takes a click: Esc cancels and Return does nothing.
 
 ### H4 · A build that obeys test variables cannot be packaged
 - `make dmg` / `make notarized-dmg` / `scripts/make-dmg.sh` refuse an app that is not stamped as a distribution build, in

@@ -60,6 +60,31 @@ struct H2_AppTrustTests {
         }
     }
 
+    @Test("H3: the same app means the same identifier from the same team; anything unproven is another app")
+    func sameApp() {
+        let mine = AppIdentity(bundleID: "a.b", teamID: "TEAM000001")
+        #expect(mine.isSameApp(as: AppIdentity(bundleID: "a.b", teamID: "TEAM000001")))
+        #expect(!mine.isSameApp(as: AppIdentity(bundleID: "a.b", teamID: "TEAM000002")), "another developer")
+        #expect(!mine.isSameApp(as: AppIdentity(bundleID: "a.c", teamID: "TEAM000001")), "another program")
+        #expect(!mine.isSameApp(as: AppIdentity(bundleID: "a.b", teamID: nil)), "unsigned")
+        let unsigned = AppIdentity(bundleID: "a.b", teamID: nil)
+        #expect(!unsigned.isSameApp(as: unsigned), "nobody can be shown to have made either")
+        #expect(!AppIdentity(bundleID: nil, teamID: "TEAM000001").isSameApp(as: AppIdentity(bundleID: nil, teamID: "TEAM000001")))
+        let apple = AppIdentity(bundleID: "a.b", teamID: nil, isApple: true)
+        #expect(apple.isSameApp(as: apple))
+        #expect(!apple.isSameApp(as: mine) && !mine.isSameApp(as: apple))
+    }
+
+    @Test("H3: identity is read from the app and its signature")
+    func identity() throws {
+        let calculator = AppTrust.identity(of: Self.calculator)
+        #expect(calculator.bundleID == "com.apple.calculator" && calculator.isApple)
+        let app = try Self.app(signed: true, identifier: "example.fixture.other")
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        let adHoc = AppTrust.identity(of: app)
+        #expect(adHoc.bundleID == "example.fixture.other" && adHoc.teamID == nil && !adHoc.isApple && adHoc.developer == nil)
+    }
+
     @Test("an unsigned app, or no app at all, has no seal")
     func unsigned() throws {
         let app = try Self.app(signed: false)
