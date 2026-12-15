@@ -187,7 +187,7 @@ public struct ImageSequence: Equatable, Sendable {
 /// How big the viewer's window opens, and what it remembers. (`SessionFrame`s are in AppKit's coordinates, like the session's.)
 public enum ImageViewerLayout {
     /// The window never opens smaller than this (content size, points).
-    public static let minContentSize = CGSize(width: 640, height: 480)
+    public static let minContentSize = CGSize(width: 980, height: 480)
     /// The window opens at most this part of the screen's visible frame.
     public static let screenShare: Double = 0.8
 
@@ -212,15 +212,18 @@ public struct ImageViewerMemory: Codable, Equatable, Sendable {
     public static let namespace = "image-viewer"
 
     public var showsFilmstrip = true
+    /// X18: the inspector (⌘I) is open.
+    public var showsInspector = false
     public var frame: SessionFrame?
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case showsFilmstrip, frame }
+    private enum CodingKeys: String, CodingKey { case showsFilmstrip, showsInspector, frame }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         showsFilmstrip = (try? c.decodeIfPresent(Bool.self, forKey: .showsFilmstrip)) ?? true
+        showsInspector = (try? c.decodeIfPresent(Bool.self, forKey: .showsInspector)) ?? false
         frame = (try? c.decodeIfPresent(SessionFrame.self, forKey: .frame)) ?? nil
     }
 }

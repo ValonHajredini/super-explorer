@@ -17,30 +17,59 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     private static let nav = NSToolbarItem.Identifier("imageviewer.nav")
     private static let zoom = NSToolbarItem.Identifier("imageviewer.zoom")
     private static let filmstripToggle = NSToolbarItem.Identifier("imageviewer.filmstrip-toggle")
+    private static let rotate = NSToolbarItem.Identifier("imageviewer.rotate")
+    private static let trim = NSToolbarItem.Identifier("imageviewer.trim")
+    private static let share = NSToolbarItem.Identifier("imageviewer.share")
+    private static let openWith = NSToolbarItem.Identifier("imageviewer.open-with")
+    private static let openEditor = NSToolbarItem.Identifier("imageviewer.open-editor")
+    private static let inspector = NSToolbarItem.Identifier("imageviewer.inspector")
+    private static let trash = NSToolbarItem.Identifier("imageviewer.trash")
+    private static let slideshow = NSToolbarItem.Identifier("imageviewer.slideshow")
 
     let loader = ImageViewerLoader()
-    private let canvas: ImageViewerCanvasViewController
-    private let content: ImageViewerContentViewController
-    private let filmstrip = FilmstripAccessory()
-    private let split = NSSplitViewController()
-    private let services: AppServices
+    let canvas: ImageViewerCanvasViewController
+    let content: ImageViewerContentViewController
+    let filmstrip = FilmstripAccessory()
+    let split = NSSplitViewController()
+    /// X18: the inspector (⌘I), the window's trailing split item.
+    let inspectorViewController = ViewerInspectorViewController()
+    let inspectorItem: NSSplitViewItem
+    let services: AppServices
 
     private(set) var sequence: ImageSequence?
-    private var source: ImageViewerSource = .fixed
-    private weak var model: BrowserModel?
-    private var paneID: PaneID?
-    private var memory: ImageViewerMemory
-    private var lastDelta = 1
+    private(set) var source: ImageViewerSource = .fixed
+    private(set) weak var model: BrowserModel?
+    private(set) var paneID: PaneID?
+    var memory: ImageViewerMemory
+    var lastDelta = 1
     private var subscriptions: [DirectoryListing.Subscription] = []
     private var selectTask: Task<Void, Never>?
-    private var shownStamp: ViewerStamp?
-    private var currentKind = ViewerItemKind.picture
+    var shownStamp: ViewerStamp?
+    private(set) var currentKind = ViewerItemKind.picture
     private(set) var isClosed = false
     private(set) var isChangingFullScreen = false
     /// How often a picture was shown, and how many times the viewer opened (the test state).
     private(set) var shownCount = 0
     private(set) var followedChanges = 0
     private(set) var paneSelections = 0
+
+    // X18 (what the tools in `ImageViewerActions` keep)
+    /// Turns written (or being written) per picture: the on-screen turn stands in until the file holds it.
+    var pendingStoredTurns: [URL: Int] = [:]
+    var turnChain: Task<Void, Never>?
+    /// Turns of pictures whose format cannot store one: they stay while the picture is in the viewer.
+    var screenOnlyTurns: [URL: Int] = [:]
+    var turnsWritten = 0
+    /// Print operations built (under e2e only: nothing is printed).
+    var printed: [[String: Any]] = []
+    var enclosingShown: [String] = []
+    var noticeTask: Task<Void, Never>?
+    let liveText = ViewerLiveText()
+    var slideshow = SlideshowState()
+    var trimState = TrimState()
+    /// e2e: Reduce Motion forced on or off (nil = the system's).
+    var forcedReduceMotion: Bool?
+    lazy var openWithMenu = ViewerOpenWithMenu(current: { [weak self] in self?.currentURL }, window: { [weak self] in self?.window })
 
     // toolbar items whose state follows the viewer
     private var previousItem: NSToolbarItem?
@@ -49,8 +78,17 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     private var zoomInItem: NSToolbarItem?
     private var zoomFitItem: NSToolbarItem?
     private var filmstripItem: NSToolbarItem?
+    private var rotateLeftItem: NSToolbarItem?
+    private var rotateRightItem: NSToolbarItem?
+    private var trimItem: NSToolbarItem?
+    private var shareItem: NSToolbarItem?
+    private var openWithItem: NSMenuToolbarItem?
+    private var openEditorItem: NSToolbarItem?
+    private var inspectorButton: NSToolbarItem?
+    private var trashItem: NSToolbarItem?
+    private var slideshowItem: NSToolbarItem?
 
-    private struct ViewerStamp: Equatable {
+    struct ViewerStamp: Equatable {
         var modified: Date?
         var size: Int64?
     }
@@ -86,6 +124,14 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         contentItem.automaticallyAdjustsSafeAreaInsets = true  // the picture runs under the toolbar; its safe area says where the chrome is
         split.addSplitViewItem(contentItem)
         contentItem.addBottomAlignedAccessoryViewController(filmstrip)
+        let inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorViewController)
+        inspectorItem.minimumThickness = 260
+        inspectorItem.maximumThickness = 420
+        inspectorItem.canCollapse = true
+        inspectorItem.isCollapsed = !memory.showsInspector
+        inspectorItem.automaticallyAdjustsSafeAreaInsets = true
+        split.addSplitViewItem(inspectorItem)
+        self.inspectorItem = inspectorItem
         filmstrip.isHidden = !memory.showsFilmstrip
         window.contentViewController = split
         window.setContentSize(NSSize(width: 900, height: 640))
@@ -96,7 +142,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         let toolbar = NSToolbar(identifier: "app.superexplorer.imageviewer")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
+        toolbar.allowsUserCustomization = true  // right-click ▸ Customize Toolbar…; not remembered (no autosave), the default layout is the layout
         window.toolbar = toolbar
 
         canvas.onChange = { [weak self] in self?.refreshChrome() }
@@ -107,7 +153,14 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
             content.present(.message, url: url, message: text)
         }
         canvas.onKey = { [weak self] event in self?.handleKey(event) ?? false }
-        canvas.onPresented = { [weak self] in self?.prefetchNeighbours() }
+        canvas.onPresented = { [weak self] in
+            self?.prefetchNeighbours()
+            self?.analyzeShownPicture()
+        }
+        content.video.onChange = { [weak self] in self?.refreshChrome() }  // Trim waits for the player to be ready
+        canvas.onDetailed = { [weak self] in self?.analyzeShownPicture() }
+        canvas.onTurned = { [weak self] in self?.analyzeShownPicture() }
+        liveText.attach(to: canvas.imageView)
         content.onStep = { [weak self] delta in self?.step(delta) }
         filmstrip.onPick = { [weak self] index in self?.pick(index) }
     }
@@ -124,6 +177,8 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         self.paneID = paneID
         lastDelta = 1
         isClosed = false
+        screenOnlyTurns = [:]
+        pendingStoredTurns = [:]
         subscribe()
         filmstrip.update(urls: sequence.items, current: sequence.index)
         showCurrent()
@@ -171,7 +226,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
 
     // MARK: the picture on show
 
-    private func showCurrent(reload: Bool = false) {
+    func showCurrent(reload: Bool = false) {
         guard let sequence else { return }
         let url = sequence.current
         shownCount += 1
@@ -181,19 +236,23 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         // only pictures are decoded ahead (a video's neighbours cost nothing until they are shown)
         loader.keep(([url] + sequence.prefetch(lastDelta: lastDelta)).filter { ImageViewerCoordinator.kind(of: $0) != .video })
         if reload { loader.forget(url) }
+        liveText.reset()  // the item changed: what was being read of the last one is dropped
         switch kind {
         case .video:
             content.present(.video, url: url)
             prefetchNeighbours()
         case .picture:
             content.present(.image)
-            canvas.show(url)
+            canvas.show(url, turns: screenOnlyTurns[url] ?? 0)
         }
+        clearNotice()
         window?.title = url.lastPathComponent
         window?.subtitle = sequence.positionLabel
         window?.representedURL = url
         filmstrip.setCurrent(sequence.index)
+        refreshInspector()
         refreshChrome()
+        scheduleSlideshowClock()
         scheduleSelectInPane()
     }
 
@@ -249,9 +308,13 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         case 115: home()
         case 119: end()
         case 53: escape()
-        case 49:  // Space plays / pauses a video; on a picture it is nobody's
-            guard content.presentation == .video else { return false }
-            content.video.togglePlayback()
+        case 49:  // Space pauses the slideshow; else it plays / pauses a video; on a picture it is nobody's
+            if slideshow.running {
+                toggleSlideshowPause()
+            } else {
+                guard content.presentation == .video else { return false }
+                content.video.togglePlayback()
+            }
         default: return false
         }
         return true
@@ -260,6 +323,10 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     /// Esc: leave full screen when in it, else close the viewer.
     func escape() {
         guard let window else { return }
+        if slideshow.running {  // the slideshow first
+            endSlideshow()
+            return
+        }
         if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) } else { window.performClose(nil) }
     }
 
@@ -313,12 +380,14 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
             change = next.apply(pictures)
             // the picture on show was written to: draw it again
             if case .unchanged = change, let entry = listing.entries.first(where: { $0.url == next.current }),
-                let shown = shownStamp, shown != ViewerStamp(modified: entry.modified, size: entry.size)
+                let shown = shownStamp, shown != ViewerStamp(modified: entry.modified, size: entry.size),
+                (pendingStoredTurns[next.current] ?? 0) == 0  // a turn being written changes the file itself: its own reload follows
             {
                 sequence = next
                 shownStamp = ViewerStamp(modified: entry.modified, size: entry.size)
                 loader.forget(next.current)
                 canvas.reload()
+                refreshInspector()
                 return
             }
         case .fixed:
@@ -346,7 +415,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         applyChange(change, to: next)
     }
 
-    private func applyChange(_ change: ImageSequence.Change, to next: ImageSequence) {
+    func applyChange(_ change: ImageSequence.Change, to next: ImageSequence) {
         followedChanges += 1
         sequence = next
         switch change {
@@ -372,7 +441,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         }
     }
 
-    private func stamp(of url: URL) -> ViewerStamp {
+    func stamp(of url: URL) -> ViewerStamp {
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         return ViewerStamp(modified: values?.contentModificationDate, size: values?.fileSize.map(Int64.init))
     }
@@ -380,12 +449,14 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     // MARK: toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        // X18 adds its buttons (rotate, share, info, trash, Open in Preview) between the zoom group and the filmstrip toggle
-        [Self.nav, .flexibleSpace, Self.zoom, Self.filmstripToggle]
+        [
+            Self.nav, .flexibleSpace, Self.zoom, Self.rotate, Self.trim, Self.share, Self.openWith, Self.openEditor, Self.inspector, Self.trash,
+            Self.filmstripToggle,
+        ]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [.space]
+        toolbarDefaultItemIdentifiers(toolbar) + [Self.slideshow, .space]
     }
 
     func toolbar(
@@ -393,8 +464,8 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     ) -> NSToolbarItem? {
         switch identifier {
         case Self.nav:
-            let previous = button("imageviewer.previous", "chevron.left", String(localized: "Previous Picture"), #selector(previousPressed))
-            let next = button("imageviewer.next", "chevron.right", String(localized: "Next Picture"), #selector(nextPressed))
+            let previous = button("imageviewer.previous", "chevron.left", String(localized: "Previous Item"), #selector(previousPressed))
+            let next = button("imageviewer.next", "chevron.right", String(localized: "Next Item"), #selector(nextPressed))
             previousItem = previous
             nextItem = next
             let group = NSToolbarItemGroup(itemIdentifier: identifier)
@@ -402,7 +473,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
             group.controlRepresentation = .expanded
             group.selectionMode = .momentary
             group.isNavigational = true
-            group.label = String(localized: "Pictures")
+            group.label = String(localized: "Pictures and Videos")
             group.paletteLabel = group.label
             refreshChrome()
             return group
@@ -422,6 +493,57 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
             group.paletteLabel = group.label
             refreshChrome()
             return group
+        case Self.rotate:
+            let left = button("imageviewer.rotate-left", "rotate.left", String(localized: "Rotate Left"), #selector(rotateLeftPressed))
+            let right = button("imageviewer.rotate-right", "rotate.right", String(localized: "Rotate Right"), #selector(rotateRightPressed))
+            rotateLeftItem = left
+            rotateRightItem = right
+            let group = NSToolbarItemGroup(itemIdentifier: identifier)
+            group.subitems = [left, right]
+            group.controlRepresentation = .expanded
+            group.selectionMode = .momentary
+            group.label = String(localized: "Rotate")
+            group.paletteLabel = group.label
+            refreshChrome()
+            return group
+        case Self.trim:
+            let item = button(identifier.rawValue, "scissors", String(localized: "Trim"), #selector(trimPressed))
+            item.toolTip = String(localized: "Trim the video — saved as a copy next to it")
+            trimItem = item
+            refreshChrome()
+            return item
+        case Self.share:
+            let item = button(identifier.rawValue, "square.and.arrow.up", String(localized: "Share"), #selector(sharePressed))
+            shareItem = item
+            return item
+        case Self.openWith:
+            let item = NSMenuToolbarItem(itemIdentifier: identifier)
+            item.image = NSImage(systemSymbolName: "arrow.up.forward.app", accessibilityDescription: String(localized: "Open With"))
+            item.label = String(localized: "Open With")
+            item.paletteLabel = item.label
+            item.toolTip = String(localized: "Open With")
+            item.showsIndicator = true
+            item.menu = openWithMenu.menu
+            openWithItem = item
+            return item
+        case Self.openEditor:
+            let item = button(identifier.rawValue, "pencil.tip.crop.circle", String(localized: "Open in Preview"), #selector(openEditorPressed))
+            item.toolTip = String(localized: "Edit, mark up, crop or export in Preview")
+            openEditorItem = item
+            refreshChrome()
+            return item
+        case Self.inspector:
+            let item = button(identifier.rawValue, "info.circle", String(localized: "Show Inspector"), #selector(inspectorPressed))
+            inspectorButton = item
+            return item
+        case Self.trash:
+            let item = button(identifier.rawValue, "trash", String(localized: "Move to Trash"), #selector(trashPressed))
+            trashItem = item
+            return item
+        case Self.slideshow:
+            let item = button(identifier.rawValue, "play.rectangle", String(localized: "Slideshow"), #selector(slideshowPressed))
+            slideshowItem = item
+            return item
         case Self.filmstripToggle:
             let item = button(
                 identifier.rawValue, "rectangle.bottomthird.inset.filled", String(localized: "Show or Hide Filmstrip"), #selector(toggleFilmstrip(_:)))
@@ -450,17 +572,50 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     @objc private func zoomOutPressed() { canvas.zoomOut() }
     @objc private func zoomInPressed() { canvas.zoomIn() }
     @objc private func zoomFitPressed() { canvas.zoomToFit() }
+    @objc private func rotateLeftPressed() { rotate(quarterTurns: -1) }
+    @objc private func rotateRightPressed() { rotate(quarterTurns: 1) }
+    @objc private func trimPressed() { beginTrim() }
+    @objc private func sharePressed() { shareCurrent() }
+    @objc private func openEditorPressed() { openInEditor() }
+    @objc private func inspectorPressed() { toggleInspector() }
+    @objc private func trashPressed() { trashCurrent() }
+    @objc private func slideshowPressed() { startSlideshow() }
     @objc private func toggleFilmstrip(_ sender: Any?) { setFilmstrip(shown: filmstrip.isHidden) }
 
-    /// Toolbar buttons, the edge buttons and the menu lines follow the sequence and the zoom.
+    /// Toolbar buttons, the edge buttons and the menu lines follow the sequence, the zoom and what is on show. A button that does not apply
+    /// to the item on show is dimmed, never hidden.
     func refreshChrome() {
         let back = sequence?.canStepBack ?? false
         let forward = sequence?.canStepForward ?? false
+        let hasItem = sequence != nil && !isClosed
         previousItem?.isEnabled = back
         nextItem?.isEnabled = forward
         zoomOutItem?.isEnabled = canvas.canZoomOut
         zoomInItem?.isEnabled = canvas.canZoomIn
         zoomFitItem?.isEnabled = canvas.canZoomToFit
+        rotateLeftItem?.isEnabled = canRotate
+        rotateRightItem?.isEnabled = canRotate
+        trimItem?.isEnabled = canTrim
+        shareItem?.isEnabled = hasItem
+        openWithItem?.isEnabled = hasItem
+        openEditorItem?.isEnabled = hasItem
+        trashItem?.isEnabled = hasItem
+        inspectorButton?.isEnabled = hasItem
+        slideshowItem?.isEnabled = hasItem
+        // Preview for a picture, QuickTime Player for a video
+        if let openEditorItem {
+            let label = isVideo ? String(localized: "Open in QuickTime Player") : String(localized: "Open in Preview")
+            openEditorItem.label = label
+            openEditorItem.paletteLabel = label
+            openEditorItem.toolTip = isVideo ? String(localized: "Trim, record or export in QuickTime Player") : String(localized: "Edit, mark up, crop or export in Preview")
+            openEditorItem.image = NSImage(systemSymbolName: isVideo ? "play.rectangle" : "pencil.tip.crop.circle", accessibilityDescription: label)
+        }
+        if let inspectorButton {
+            let label = isInspectorShown ? String(localized: "Hide Inspector") : String(localized: "Show Inspector")
+            inspectorButton.label = label
+            inspectorButton.toolTip = label
+            inspectorButton.image = NSImage(systemSymbolName: isInspectorShown ? "info.circle.fill" : "info.circle", accessibilityDescription: label)
+        }
         content.setStepping(canStepBack: back, canStepForward: forward)
     }
 
@@ -521,7 +676,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         saveMemory()
     }
 
-    private func saveMemory() { try? services.settings.set(ImageViewerMemory.namespace, memory) }
+    func saveMemory() { try? services.settings.set(ImageViewerMemory.namespace, memory) }
 
     /// The remembered frame (the test state).
     var rememberedFrame: SessionFrame? { memory.frame }
@@ -541,6 +696,10 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         canvas.clear()
         sequence = nil
         if KeyWindowCommands.simulated === self { KeyWindowCommands.simulated = nil }
+        ViewerMenuKeys.release()
+        endSlideshowForClose()
+        clearNotice()
+        turnChain?.cancel()
         ImageViewerCoordinator.shared.closed(self)
     }
 
@@ -549,20 +708,29 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     private static let answered: Set<String> = [
         "preview.zoom-in", "preview.zoom-out", "preview.zoom-fit", "preview.zoom-actual", "tab.close",
         "imageviewer.previous", "imageviewer.next", "imageviewer.first", "imageviewer.last", "imageviewer.filmstrip",
+        // X18: the browser's own lines that mean the same thing here (their ids, so one line in the menu bar, one chord) …
+        "file.trash", "file.get-info", "file.share", "search.reveal",
+        // … and the viewer's own
+        "imageviewer.rotate-left", "imageviewer.rotate-right", "imageviewer.print", "imageviewer.desktop-picture", "imageviewer.open-editor",
+        "imageviewer.slideshow", "imageviewer.trim",
     ]
 
     func answers(_ id: String) -> Bool { Self.answered.contains(id) }
 
     func isEnabled(_ id: String) -> Bool {
+        let hasItem = sequence != nil && !isClosed
         switch id {
-        case "preview.zoom-in": canvas.canZoomIn
-        case "preview.zoom-out": canvas.canZoomOut
-        case "preview.zoom-fit": canvas.canZoomToFit
-        case "preview.zoom-actual": canvas.canActualSize
-        case "imageviewer.previous", "imageviewer.first": sequence?.canStepBack ?? false
-        case "imageviewer.next", "imageviewer.last": sequence?.canStepForward ?? false
-        case "tab.close", "imageviewer.filmstrip": true
-        default: false
+        case "preview.zoom-in": return canvas.canZoomIn
+        case "preview.zoom-out": return canvas.canZoomOut
+        case "preview.zoom-fit": return canvas.canZoomToFit
+        case "preview.zoom-actual": return canvas.canActualSize
+        case "imageviewer.previous", "imageviewer.first": return sequence?.canStepBack ?? false
+        case "imageviewer.next", "imageviewer.last": return sequence?.canStepForward ?? false
+        case "tab.close", "imageviewer.filmstrip": return true
+        case "file.trash", "file.get-info", "file.share", "search.reveal", "imageviewer.open-editor", "imageviewer.slideshow": return hasItem
+        case "imageviewer.rotate-left", "imageviewer.rotate-right", "imageviewer.print", "imageviewer.desktop-picture": return canRotate
+        case "imageviewer.trim": return canTrim
+        default: return false
         }
     }
 
@@ -570,6 +738,9 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         switch id {
         case "tab.close": String(localized: "Close Window")
         case "imageviewer.filmstrip": isFilmstripShown ? String(localized: "Hide Filmstrip") : String(localized: "Show Filmstrip")
+        case "file.get-info": isInspectorShown ? String(localized: "Hide Inspector") : String(localized: "Show Inspector")
+        case "imageviewer.open-editor": isVideo ? String(localized: "Open in QuickTime Player") : String(localized: "Open in Preview")
+        case "imageviewer.slideshow": isSlideshowRunning ? String(localized: "End Slideshow") : String(localized: "Start Slideshow")
         default: nil
         }
     }
@@ -588,8 +759,39 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         case "imageviewer.last": end()
         case "imageviewer.filmstrip": setFilmstrip(shown: !isFilmstripShown)
         case "tab.close": window?.performClose(nil)
+        case "file.trash": trashCurrent()
+        case "file.get-info": toggleInspector()
+        case "file.share": shareCurrent()
+        case "search.reveal": showInEnclosingFolder()
+        case "imageviewer.rotate-left": rotate(quarterTurns: -1)
+        case "imageviewer.rotate-right": rotate(quarterTurns: 1)
+        case "imageviewer.print": printCurrent()
+        case "imageviewer.desktop-picture": setDesktopPicture()
+        case "imageviewer.open-editor": openInEditor()
+        case "imageviewer.slideshow": isSlideshowRunning ? endSlideshow() : startSlideshow()
+        case "imageviewer.trim": beginTrim()
         default: break
         }
+    }
+
+    // MARK: who owns the menu bar
+
+    /// The viewer is the key window (or, under e2e, a test says so): its lines take their chords (⌘L, ⌘R, ⌘T — see `ViewerMenuKeys`).
+    func windowDidBecomeKey(_ notification: Notification) { ViewerMenuKeys.claim() }
+
+    func windowDidResignKey(_ notification: Notification) { if KeyWindowCommands.simulated !== self { ViewerMenuKeys.release() } }
+
+    /// e2e: the viewer counts as the key window for the menus (`imageviewer.test.make-key`) — and then owns the chords, as a key window does.
+    func simulateKey(_ on: Bool) {
+        KeyWindowCommands.simulated = on ? self : nil
+        if on { ViewerMenuKeys.claim() } else { ViewerMenuKeys.release() }
+    }
+
+    /// The items left the sequence (trashed): the viewer moves on at once, without waiting for the folder to say so.
+    func removeFromSequence(_ gone: Set<URL>) {
+        guard var next = sequence, !isClosed else { return }
+        let change = next.removing(where: { gone.contains($0.fileNormalized) || gone.contains($0) })
+        applyChange(change, to: next)
     }
 
     // MARK: test state
@@ -633,6 +835,22 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         state["filmstripBadges"] = filmstrip.badges
         state["zoom"] = canvas.testState
         state["hover"] = content.testState
+        // X18
+        state["inspectorShown"] = isInspectorShown
+        state["inspector"] = inspectorViewController.testState
+        state["turnsWritten"] = turnsWritten
+        state["screenOnlyTurns"] = screenOnlyTurns.map { ["path": $0.key.path, "turns": $0.value] }
+        state["printed"] = printed
+        state["enclosingShown"] = enclosingShown
+        state["desktopPictures"] = services.opener.desktopPictures
+        state["copy"] = ["types": ViewerClipboard.lastTypes, "image": ViewerClipboard.pastedImageSize() as Any]
+        state["slideshow"] = slideshowTestState
+        state["trim"] = trimTestState
+        state["menuKeysClaimed"] = ViewerMenuKeys.isClaimed
+        state["liveText"] = liveTextTestState
+        state["toolbarItems"] = (window?.toolbar?.items ?? []).flatMap { item -> [NSToolbarItem] in
+            (item as? NSToolbarItemGroup).map { [item] + $0.subitems } ?? [item]
+        }.map { ["id": $0.itemIdentifier.rawValue, "enabled": $0.isEnabled, "label": $0.label] }
         return state
     }
 }
@@ -663,5 +881,26 @@ final class ImageViewerWindow: NSWindow {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    // MARK: Edit ▸ Copy / Undo / Redo (X18)
+
+    /// Edit ▸ Copy: the picture on show (the file and its image data); a paused video's frame on show.
+    @objc func copy(_ sender: Any?) { viewerController?.copyCurrent() }
+
+    /// Undo and Redo are the app's one file history (the viewer's turns and trims are steps in it, as are the browser's moves).
+    @objc func undo(_ sender: Any?) { FileUndo.shared.undo() }
+
+    @objc func redo(_ sender: Any?) { FileUndo.shared.redo() }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let undo = #selector(ImageViewerWindow.undo(_:)), redo = #selector(ImageViewerWindow.redo(_:))
+        if item.action == undo || item.action == redo {
+            let isUndo = item.action == undo
+            item.title = isUndo ? FileUndo.shared.undoTitle : FileUndo.shared.redoTitle
+            return isUndo ? FileUndo.shared.canUndo : FileUndo.shared.canRedo
+        }
+        if item.action == #selector(ImageViewerWindow.copy(_:)) { return viewerController?.canCopy ?? false }
+        return super.validateMenuItem(item)
     }
 }

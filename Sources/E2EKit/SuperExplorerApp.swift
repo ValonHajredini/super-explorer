@@ -352,9 +352,10 @@ public actor SuperExplorerApp {
     /// The lines of the menu behind a toolbar item (the Back / Forward history), as AppKit builds them when it opens; with `pick`,
     /// also choose that line (a native menu cannot be clicked: its tracking is modal).
     @discardableResult
-    public func toolbarMenu(_ item: String, pick index: Int? = nil) async throws -> [String] {
+    public func toolbarMenu(_ item: String, pick index: Int? = nil, target: String? = nil) async throws -> [String] {
         var params: [String: Any] = ["item": item]
         if let index { params["index"] = index }
+        if let target { params["target"] = target }  // an auxiliary window by name ("imageviewer")
         return try await client.request("toolbarMenu", params)["titles"].strings
     }
 

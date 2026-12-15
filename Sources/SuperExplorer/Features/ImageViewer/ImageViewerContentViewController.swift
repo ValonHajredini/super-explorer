@@ -26,6 +26,7 @@ final class ImageViewerContentViewController: NSViewController {
     private(set) var presentation = ViewerPresentation.empty
     private let previousEdge = EdgeStepButton(symbol: "chevron.left", label: String(localized: "Show Previous Picture"), identifier: "imageviewer.edge-previous")
     private let nextEdge = EdgeStepButton(symbol: "chevron.right", label: String(localized: "Show Next Picture"), identifier: "imageviewer.edge-next")
+    let notice = ViewerNoticeView()
     private var hovering = false
     private var canStepBack = false
     private var canStepForward = false
@@ -80,6 +81,15 @@ final class ImageViewerContentViewController: NSViewController {
             root.addSubview(edge)
             edge.centerYAnchor.constraint(equalTo: safe.centerYAnchor).isActive = true
         }
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        notice.isHidden = true
+        root.addSubview(notice)
+        NSLayoutConstraint.activate([
+            notice.topAnchor.constraint(equalTo: safe.topAnchor, constant: 12),
+            notice.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            notice.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 24),
+            notice.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -24),
+        ])
         previousEdge.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16).isActive = true
         nextEdge.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16).isActive = true
     }
@@ -103,6 +113,29 @@ final class ImageViewerContentViewController: NSViewController {
     }
 
     var unavailableText: String { unavailable.text }
+
+    // MARK: a trim's progress
+
+    private let trimProgress = ViewerProgressView()
+
+    func showTrimProgress(_ title: String, fraction: Double, cancel: @escaping () -> Void) {
+        if trimProgress.superview == nil {
+            trimProgress.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(trimProgress)
+            NSLayoutConstraint.activate([
+                trimProgress.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+                trimProgress.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+                trimProgress.widthAnchor.constraint(equalToConstant: 320),
+            ])
+        }
+        trimProgress.show(title: title, fraction: fraction, cancel: cancel)
+    }
+
+    func updateTrimProgress(_ fraction: Double) { trimProgress.update(fraction) }
+
+    func hideTrimProgress() { trimProgress.isHidden = true }
+
+    var trimProgressVisible: Bool { trimProgress.superview != nil && !trimProgress.isHidden }
 
     /// The window closes: nothing is held (no player item, no Quick Look view).
     func tearDown() {
@@ -133,10 +166,116 @@ final class ImageViewerContentViewController: NSViewController {
     }
 
     var presentationState: [String: Any] {
-        var state: [String: Any] = ["presentation": presentation.rawValue, "player": video.testState]
+        var state: [String: Any] = ["presentation": presentation.rawValue, "player": video.testState, "notice": notice.isHidden ? "" : notice.text]
         if presentation == .message { state["message"] = unavailable.text }
         return state
     }
+}
+
+/// A short sentence over the top of the picture (X18): "This GIF can’t store a turn, so it is only turned here…". System glass holding a
+/// label; it takes no mouse, so it never gets between the user and the picture.
+final class ViewerNoticeView: NSView {
+    private let glass = NSGlassEffectView()
+    private let label = NSTextField(wrappingLabelWithString: "")
+
+    var text: String { label.stringValue }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: NSFont.systemFontSize)
+        label.alignment = .center
+        label.maximumNumberOfLines = 3
+        label.preferredMaxLayoutWidth = 420
+        label.setAccessibilityIdentifier("imageviewer.notice")
+        label.cell?.setAccessibilityIdentifier("imageviewer.notice")
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let holder = NSView()
+        holder.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: holder.topAnchor, constant: 10), label.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -10),
+            label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 16), label.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -16),
+        ])
+        glass.contentView = holder
+        glass.cornerRadius = 16
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glass)
+        setAccessibilityElement(false)
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ text: String) {
+        label.stringValue = text
+        isHidden = false
+    }
+
+    func hide() {
+        label.stringValue = ""
+        isHidden = true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The progress of a trim over the picture: a title, a determinate bar and Cancel, on system glass.
+final class ViewerProgressView: NSView {
+    private let glass = NSGlassEffectView()
+    private let title = NSTextField(labelWithString: "")
+    private let bar = NSProgressIndicator()
+    private let cancelButton = NSButton(title: String(localized: "Cancel"), target: nil, action: nil)
+    private var onCancel: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        title.lineBreakMode = .byTruncatingMiddle
+        title.setAccessibilityIdentifier("imageviewer.trim-title")
+        bar.style = .bar
+        bar.isIndeterminate = false
+        bar.minValue = 0
+        bar.maxValue = 1
+        bar.setAccessibilityIdentifier("imageviewer.trim-progress")
+        bar.setAccessibilityLabel(String(localized: "Trim progress"))
+        cancelButton.bezelStyle = .rounded
+        cancelButton.target = self
+        cancelButton.action = #selector(cancelPressed)
+        cancelButton.setAccessibilityIdentifier("imageviewer.trim-cancel")
+        let row = NSStackView(views: [bar, cancelButton])
+        row.orientation = .horizontal
+        row.spacing = 12
+        let stack = NSStackView(views: [title, row])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        glass.contentView = stack
+        glass.cornerRadius = 18
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glass)
+        setAccessibilityElement(false)
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(title text: String, fraction: Double, cancel: @escaping () -> Void) {
+        title.stringValue = text
+        bar.doubleValue = fraction
+        onCancel = cancel
+        isHidden = false
+    }
+
+    func update(_ fraction: Double) { bar.doubleValue = fraction }
+
+    @objc private func cancelPressed() { onCancel?() }
 }
 
 /// The view that knows whether the pointer is over it.

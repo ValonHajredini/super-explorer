@@ -141,7 +141,7 @@ struct X17_ImageViewerTests {
             for name in Self.pictures { #expect(elements.with(identifier: Self.row(fx, name)) != nil, "a filmstrip tile for \(name)") }
             #expect(elements.with(identifier: Self.row(fx, "Doc.pdf")) == nil && elements.with(identifier: Self.row(fx, "notes.txt")) == nil)
             // the toolbar: ‹ › and zoom, by label
-            for label in ["Previous Picture", "Next Picture", "Zoom Out", "Zoom In", "Zoom to Fit"] {
+            for label in ["Previous Item", "Next Item", "Zoom Out", "Zoom In", "Zoom to Fit"] {
                 #expect(elements.contains { $0.label == label }, "a toolbar button \(label)")
             }
         }
@@ -175,13 +175,13 @@ struct X17_ImageViewerTests {
             try await viewer.click(identifier: "toolbar.imageviewer.previous")
             try await Self.waitShowing(app, fx, "d.png")
             #expect(try await app.command("imageviewer.test.make-key"))
-            let line = try await app.menu(["Go", "Previous Picture"])
+            let line = try await app.menu(["Go", "Previous Item"])
             #expect(line.found && line.enabled && line.performed)
             try await Self.waitShowing(app, fx, "c.png")
-            let first = try await app.menu(["Go", "First Picture"])
+            let first = try await app.menu(["Go", "First Item"])
             #expect(first.enabled)
             try await Self.waitShowing(app, fx, "a.png")
-            #expect(try await app.menu(["Go", "Previous Picture"], perform: false).enabled == false)
+            #expect(try await app.menu(["Go", "Previous Item"], perform: false).enabled == false)
         }
     }
 
@@ -615,7 +615,7 @@ struct X17_ImageViewerTests {
             // the menus, with no browser context at all, while the viewer is the key window
             #expect(try await app.command("imageviewer.test.make-key"))
             #expect(try await app.menu(["File", "Close Window"], perform: false).enabled, "the viewer's own Close Window")
-            #expect(try await app.menu(["Go", "Previous Picture"], perform: false).enabled)
+            #expect(try await app.menu(["Go", "Previous Item"], perform: false).enabled)
             #expect(try await app.menu(["Go", "Back"], perform: false).enabled == false)
             #expect(try await app.menu(["File", "Move to Trash"], perform: false).enabled == false)
             // File ▸ New Window brings a browser window back, beside the viewer

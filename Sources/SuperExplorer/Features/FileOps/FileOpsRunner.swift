@@ -189,14 +189,20 @@ enum FileOpsRunner {
     // MARK: trash
 
     static func trash(_ ctx: CommandContext) {
-        let urls = ctx.selection.map(\.url)
+        trash(ctx.selection.map(\.url), on: ctx.window.window)
+    }
+
+    /// Move `urls` to the Trash the app's way (journal, ⌘Z puts them back, the Trash sound, failures as a sheet on `window`). The picture
+    /// viewer (X18) trashes the item on show through this; `completion` gets the items that went.
+    static func trash(_ urls: [URL], on window: NSWindow?, completion: (@MainActor ([JournalItem]) -> Void)? = nil) {
         guard !urls.isEmpty else { return }
         let ops = services.fileOperations
         Task {
             let result = await Task.detached { ops.trash(urls) }.value
             services.journal.record(.trash, items: result.items)
             if !result.items.isEmpty { TrashSound.shared.play() }
-            FileOpAlerts.shared.showFailures(result.failures, action: .trash, on: ctx.window.window)
+            FileOpAlerts.shared.showFailures(result.failures, action: .trash, on: window)
+            completion?(result.items)
         }
     }
 
