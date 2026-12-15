@@ -53,9 +53,16 @@ public sealed class WindowContext(BrowserModel model, AppRegistry registry, AppS
     /// <summary>The context a command runs against (the active pane unless told otherwise).</summary>
     public CommandContext CommandContext(PaneId? pane = null) => new(this, pane ?? Model.ActivePane.Id);
 
+    /// <summary>
+    /// A dialog that owns the window is open (the command palette): no command acts on what is behind it — not by menu, key or
+    /// the test driver. Whoever sets it clears it before it runs the command the user chose.
+    /// </summary>
+    public bool ModalOpen { get; set; }
+
     /// <summary>Runs a command by id if it is enabled.</summary>
     public Task RunAsync(string commandId, PaneId? pane = null)
     {
+        if (ModalOpen) return Task.CompletedTask;
         var context = CommandContext(pane);
         return Registry.Commands[commandId] is { } command && command.IsEnabled(context) ? command.Run(context) : Task.CompletedTask;
     }

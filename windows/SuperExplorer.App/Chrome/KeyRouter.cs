@@ -26,6 +26,7 @@ public static class KeyRouter
             var typing = focused is TextBox or PasswordBox or RichEditBox;
             if (Chord(args.Key) is not { } chord) return;
             var window = current();
+            if (window.ModalOpen) return;
             var context = window.CommandContext();
             foreach (var command in window.Registry.Commands.Items)
             {
