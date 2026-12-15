@@ -76,6 +76,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         Features.TypeSelect.TypeSelector.Attach(List, context.Window, new Features.TypeSelect.TypeSelectHost(
             () => rows.Count, i => rows[i].Name, () => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(shown), SelectOnly));
         List.Loaded += (_, _) => _ = Scroller;
+        List.SizeChanged += (_, _) => NotifyVisible();
         HeaderHost.SizeChanged += (_, args) =>
             HeaderHost.Clip = new RectangleGeometry { Rect = new Rect(0, 0, args.NewSize.Width, args.NewSize.Height) };
         if (context.Window.Services.Environment.IsE2E)
@@ -107,6 +108,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         ListPreferences.FitRequested += OnFitRequested;
         CutMarks.Changed += OnCutChanged;
         Services.PreferencesStore.NamesChanged += OnNamesChanged;
+        ListSizeSeam.CellsChanged += OnSizeCells;
         RenameViews.Register(context, this);
     }
 
@@ -124,6 +126,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         ListPreferences.FitRequested -= OnFitRequested;
         CutMarks.Changed -= OnCutChanged;
         Services.PreferencesStore.NamesChanged -= OnNamesChanged;
+        ListSizeSeam.CellsChanged -= OnSizeCells;
         RenameViews.Unregister(context, this);
     }
 
@@ -238,6 +241,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         else Scroller?.ChangeView(null, 0, null, true);
         if (takeFocus) FocusContent();
         LogShown(clock.ElapsedMilliseconds);
+        NotifyVisible();
     }
 
     /// <summary>The folder changed on disk: only the rows that differ are touched, so scroll, selection and focus stay.</summary>
@@ -259,6 +263,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         applying = false;
         selected = ReadSelection();
         if (unheard) Tell();
+        NotifyVisible();
         if (!diff.IsEmpty)
         {
             if (takeFocus && rows.Count == 0) FocusContent();
@@ -269,6 +274,37 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
                 $"list updated -{diff.Removed.Count} +{diff.Inserted.Count} ~{diff.Changed.Count} in {clock.ElapsedMilliseconds} ms");
         }
         TryRestoreScroll();
+    }
+
+    // MARK: folder sizes (w_27)
+
+    private bool visibleQueued;
+
+    /// <summary>What is on screen changed: told once the layout has settled, so the panel knows its first and last row.</summary>
+    private void NotifyVisible()
+    {
+        if (visibleQueued) return;
+        visibleQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            visibleQueued = false;
+            ListSizeSeam.RaiseVisible(context.PaneId);
+        });
+    }
+
+    private void OnSizeCells()
+    {
+        if (List.ItemsPanelRoot == null) return;
+        foreach (var container in List.ItemsPanelRoot.Children.OfType<SelectorItem>())
+            if (List.ItemFromContainer(container) is RowItem { Entry.IsDirectory: true } row) row.RefreshSize();
+    }
+
+    /// <summary>The rows the pane lists and which of them are on screen (null: no list is up, or it shows search results).</summary>
+    public static (IReadOnlyList<FileEntry> Listed, int First, int Last)? Visible(PaneId pane)
+    {
+        if (!Live.TryGetValue(pane, out var weak) || !weak.TryGetTarget(out var view) || view.search != null) return null;
+        if (view.List.ItemsPanelRoot is not ItemsStackPanel panel || panel.FirstVisibleIndex < 0) return (view.shown, 0, -1);
+        return (view.shown, panel.FirstVisibleIndex, Math.Min(panel.LastVisibleIndex, view.shown.Count - 1));
     }
 
     private RowItem MakeRow(FileEntry entry) =>
@@ -754,6 +790,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
             {
                 Slide.X = -scroller.HorizontalOffset;
                 Scrolled?.Invoke();
+                NotifyVisible();
             };
             return scroller;
         }

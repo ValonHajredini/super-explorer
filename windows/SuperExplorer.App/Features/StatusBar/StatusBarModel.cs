@@ -82,6 +82,7 @@ internal sealed class StatusBarModel
         window.Services.Journal.Recorded += Operated;
         store.Changed += Drives;
         StatusBarVisibility.Changed += Toggled;
+        StatusBarSeams.FolderSizesChanged += SizesChanged;
         if (host != null) host.Activated += Activated;
         window.WhenClosed(() =>
         {
@@ -90,6 +91,7 @@ internal sealed class StatusBarModel
             window.Services.Journal.Recorded -= Operated;
             store.Changed -= Drives;
             StatusBarVisibility.Changed -= Toggled;
+            StatusBarSeams.FolderSizesChanged -= SizesChanged;
             if (host != null) host.Activated -= Activated;
         });
 
@@ -107,6 +109,18 @@ internal sealed class StatusBarModel
             Update();
             ReadVolume();
         });
+    }
+
+    /// <summary>The folder sizes changed (w_27): the selection is added up again, with the new numbers.</summary>
+    private void SizesChanged()
+    {
+        if (Hidden || summedSelection == null || summedEntries == null || selected == 0) return;
+        var (selection, entries) = (summedSelection, summedEntries);
+        // the old sum stays on screen until the new one is in: a number that arrives must not blink the bar
+        var before = summary;
+        Sum(selection, entries);
+        summary ??= before;
+        ScheduleFit();
     }
 
     private void Toggled()
@@ -156,7 +170,7 @@ internal sealed class StatusBarModel
         summing?.Cancel();
         (summedSelection, summedEntries) = (selection, entries);
         summary = null; // one selection's size is never drawn beside another's count
-        if (entries.Count <= InlineLimit) summary = SelectionSize.Summarize(selection, entries);
+        if (entries.Count <= InlineLimit) summary = SelectionSize.Summarize(selection, entries, StatusBarSeams.FolderSizes);
         else _ = SumInBackgroundAsync(selection, entries, (summing = new CancellationTokenSource()).Token);
     }
 
@@ -166,7 +180,7 @@ internal sealed class StatusBarModel
         {
             await Task.Delay(40, cancel); // arrows held down: add up where the user stops
             backgroundSums++;
-            var found = await Task.Run(() => SelectionSize.Summarize(selection, entries, isCancelled: () => cancel.IsCancellationRequested));
+            var found = await Task.Run(() => SelectionSize.Summarize(selection, entries, StatusBarSeams.FolderSizes, () => cancel.IsCancellationRequested));
             if (cancel.IsCancellationRequested || found == null) return;
             summary = found;
             ScheduleFit();

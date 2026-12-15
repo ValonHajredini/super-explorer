@@ -28,6 +28,13 @@ internal sealed class DiskCard
         panel.Children.Add(name);
         panel.Children.Add(bar);
         panel.Children.Add(caption);
+        foreach (var make in DiskCardSeams.Footers)
+        {
+            var footer = make(window);
+            footers.Add(footer);
+            panel.Children.Add(footer.Element);
+            footer.ReplacesBarChanged += UpdateBar;
+        }
         store.Attach(window);
 
         var timer = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
@@ -56,6 +63,11 @@ internal sealed class DiskCard
         _ = store.RefreshAsync();
     }
 
+    private readonly List<IDiskCardFooter> footers = [];
+
+    /// <summary>A footer that draws its own bar (the selected folder's slice) takes the place of the plain one.</summary>
+    private void UpdateBar() => bar.Visibility = footers.Any(f => f.ReplacesBar) ? Visibility.Collapsed : Visibility.Visible;
+
     public FrameworkElement Element => panel;
 
     private async void Show()
@@ -68,12 +80,14 @@ internal sealed class DiskCard
         if (volume == null || room is not { } r || DiskUsage.Caption(r.Free, r.Total) is not { } text)
         {
             panel.Visibility = Visibility.Collapsed;
+            foreach (var footer in footers) footer.VolumeChanged(null, 0, 0);
             return;
         }
         name.Text = volume.Title;
         bar.Value = DiskUsage.UsedShare(r.Free, r.Total);
         caption.Text = text;
         panel.Visibility = Visibility.Visible;
+        foreach (var footer in footers) footer.VolumeChanged(volume, r.Free, r.Total);
     }
 
     private static TextBlock Line(string id, string style)
@@ -88,6 +102,6 @@ internal sealed class DiskCard
 
     public object Describe() => new
     {
-        shown = panel.Visibility == Visibility.Visible, name = name.Text, caption = caption.Text, used = bar.Value,
+        shown = panel.Visibility == Visibility.Visible, name = name.Text, caption = caption.Text, used = bar.Value, folder = footers.Select(f => f.Describe()).ToList(),
     };
 }

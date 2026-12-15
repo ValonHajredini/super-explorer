@@ -17,7 +17,10 @@ public sealed partial class RowItem(FileEntry entry) : INotifyPropertyChanged
     public string Modified => Formatting.DateText(Entry);
     public string Created => Entry.Created is { } utc ? Formatting.FormatDate(utc.ToLocalTime()) : "";
     public string Kind => Entry.Kind;
-    public string Size => Formatting.SizeText(Entry);
+    /// <summary>A folder shows what <see cref="ListSizeSeam"/> says (folder sizes, w_27) — "Calculating…", then the size — a file its own size.</summary>
+    public string Size => SearchRoot == null && Entry.IsDirectory && ListSizeSeam.FolderCell?.Invoke(Entry) is { } folder ? folder : Formatting.SizeText(Entry);
+    /// <summary>The folder size seam has a new answer.</summary>
+    public void RefreshSize() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Size)));
     /// <summary>The folder being searched, while this row is a search result (then <see cref="Where"/> says where the hit lives).</summary>
     public string? SearchRoot { get; init; }
     public SearchScope SearchScope { get; init; }
