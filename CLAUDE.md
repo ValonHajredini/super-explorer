@@ -121,7 +121,7 @@ ours look the same: a full-height glass column) — compare with a first-party a
 | App bundle | `make app` → `dist/Super Explorer.app` (Info.plist, `Resources/icon.icns`, ad-hoc `codesign -s -`, verified) |
 | Run | `make run` (= `make app` + `open`) |
 | Release build | `make release` → `dist/release/Super Explorer.app` (optimised, ad-hoc signed, stamped as an installed app that ignores every `SE_*` variable) — **see "Release builds, the DMG and About (R2)"** |
-| Disk image | `make dmg` → `dist/Super Explorer-<version>.dmg` (the app + an Applications link); `make verify-dmg` (= `scripts/verify-dmg.sh`) mounts it read-only, checks it and unmounts |
+| Disk image | `make dmg` → `dist/Super Explorer-<version>.dmg` (the app + an Applications link; `scripts/make-dmg.sh` refuses a build not stamped `SEDistributionBuild`, H4); `make verify-dmg` (= `scripts/verify-dmg.sh`) mounts it read-only, checks it and unmounts |
 | E2E | `make e2e` (= `make app` + `swift test --filter E2ETests`; the suite launches the **bundle**, so build it first) |
 | One e2e test | after a `make app`: `swift test --filter E2ETests/<TestName>` |
 | Clean | `make clean` (removes `.build` and `dist`) |
