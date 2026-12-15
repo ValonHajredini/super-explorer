@@ -303,7 +303,13 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
             {
                 if (a.Item is not RowItem current) return;
                 if (name != null) MarkMatch(name, current.Name);
-                if (snippet != null) MarkMatch(snippet, current.Snippet);
+                // set here, not x:Bind-ed: a folder's rows (no snippet) then cost nothing for it while scrolling
+                if (snippet != null && (current.Snippet.Length > 0 || snippet.Text.Length > 0 || snippet.Inlines.Count > 0))
+                {
+                    if (snippet.Text != current.Snippet) snippet.Text = current.Snippet;
+                    ToolTipService.SetToolTip(snippet, current.Note == null ? null : current.SnippetTip);
+                    MarkMatch(snippet, current.Snippet);
+                }
             });
         }
         if (row.IconRequested) return;

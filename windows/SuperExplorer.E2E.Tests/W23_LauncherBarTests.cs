@@ -324,10 +324,20 @@ public class W23_LauncherBarTests
             string? previous = null;
             var first = Bar(state).GetProperty("layout").GetProperty("width").GetDouble();
             var scale = frame.Width / first;
+            var barMargin = frame.Width - first; // what the window has beside the bar
             foreach (var width in new[] { 0, 700, 560, 450, 350, 280 })
             {
                 await app.SendAsync("tabs.e2e-window", new Dictionary<string, object?> { ["x"] = frame.X, ["y"] = frame.Y, ["width"] = (width == 0 ? first : width) * scale, ["height"] = frame.Height });
-                await app.WaitUntilStateAsync($"the bar {width} wide", s => Bar(s).GetProperty("layout").GetProperty("width").GetDouble() < (width == 0 ? first : width) + 100);
+                // the window follows asynchronously, and may stop at its minimum: wait until the bar has the room the window now has
+                var want = (width == 0 ? first : width) * scale;
+                double? lastFrame = null;
+                await app.WaitUntilStateAsync($"the bar {width} wide", s =>
+                {
+                    var now = s.Window.Frame!.Width;
+                    var stopped = now <= want + 1 || lastFrame == now;
+                    lastFrame = now;
+                    return stopped && Math.Abs(Bar(s).GetProperty("layout").GetProperty("width").GetDouble() - (now - barMargin)) < 2;
+                });
                 await app.SendAsync("idle");
                 await app.SendAsync("idle");
                 state = await app.StateAsync();

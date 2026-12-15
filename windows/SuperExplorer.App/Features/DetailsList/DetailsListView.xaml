@@ -60,8 +60,7 @@
                         <TextBlock local:ColumnsPanel.Column="folder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Where, Mode=OneWay}" />
                         <TextBlock x:Name="SnippetText" local:ColumnsPanel.Column="match" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Snippet, Mode=OneWay}"
-                                   ToolTipService.ToolTip="{x:Bind SnippetTip, Mode=OneWay}" />
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock local:ColumnsPanel.Column="kind" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Kind, Mode=OneWay}" />
                         <TextBlock local:ColumnsPanel.Column="size" VerticalAlignment="Center" HorizontalAlignment="Right"
