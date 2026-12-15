@@ -12,7 +12,8 @@ final class UpdateCapsuleView: NSGlassEffectView {
     /// The green itself: a fill under the label that stays green in a window that is not the active one, where glass alone goes grey.
     private let fill = GreenFill()
     private var loop: ObservationLoop?
-    private static let height: CGFloat = 22
+    /// 18 pt in the title bar’s 26 pt band: 4 pt above and below, so it never touches the line over the toolbar.
+    private static let height: CGFloat = 18
 
     init() {
         super.init(frame: .zero)

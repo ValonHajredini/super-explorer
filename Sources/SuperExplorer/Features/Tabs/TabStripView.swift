@@ -31,6 +31,8 @@ final class TabStripView: NSView {
     /// no room; one whose size changes sets `superview?.needsLayout = true`.
     private(set) var trailingItems: [NSView] = []
     private static let trailingInset: CGFloat = 12
+    /// The least room above and below a trailing item, inside the title bar's band.
+    private static let trailingMargin: CGFloat = 4
     /// X16: a folder's Quick Look icon arrived — the tabs showing that folder swap it in.
     private let observers = ObserverBag()
 
@@ -111,9 +113,11 @@ final class TabStripView: NSView {
         var taken: CGFloat = 0
         for item in trailingItems.reversed() where !item.isHidden {
             let size = item.fittingSize
-            let height = min(size.height, Self.tabHeight)
+            // centred in the title bar's band (above the toolbar's padding), never touching the line under it
+            let band = bounds.height - Self.toolbarPadding
+            let height = min(size.height, band - 2 * Self.trailingMargin)
             x -= size.width
-            item.frame = NSRect(x: x, y: Self.toolbarPadding + ((Self.tabHeight - height) / 2).rounded(), width: size.width, height: height)
+            item.frame = NSRect(x: x, y: Self.toolbarPadding + ((band - height) / 2).rounded(), width: size.width, height: height)
             x -= Self.spacing
             taken += size.width + Self.spacing
         }
