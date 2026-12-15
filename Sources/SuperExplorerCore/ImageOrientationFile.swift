@@ -52,61 +52,103 @@ public enum ImageOrientationFile {
 
     // MARK: writing
 
-    /// Returns a failure, or `nil` when the file now holds `orientation`.
+    /// A file's identity at one moment: its inode, size and modification time. If it differs between reading the picture and putting the
+    /// result in its place, another app changed the file meanwhile and the turn must not overwrite that.
+    public static func stamp(of url: URL) -> [Int]? {
+        var info = stat()
+        guard stat(url.resolvingSymlinksInPath().path, &info) == 0 else { return nil }
+        return [Int(info.st_ino), Int(info.st_size), Int(info.st_mtimespec.tv_sec), Int(info.st_mtimespec.tv_nsec)]
+    }
+
+    /// The kinds of auxiliary picture a photo can carry (HDR gain maps, depth, mattes…): a turn must keep every one it had.
+    private static var auxiliaryKinds: [CFString] { [
+        kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeISOGainMap, kCGImageAuxiliaryDataTypeDepth, kCGImageAuxiliaryDataTypeDisparity,
+        kCGImageAuxiliaryDataTypePortraitEffectsMatte, kCGImageAuxiliaryDataTypeSemanticSegmentationHairMatte,
+        kCGImageAuxiliaryDataTypeSemanticSegmentationSkinMatte, kCGImageAuxiliaryDataTypeSemanticSegmentationTeethMatte,
+        kCGImageAuxiliaryDataTypeSemanticSegmentationGlassesMatte, kCGImageAuxiliaryDataTypeSemanticSegmentationSkyMatte,
+    ] }
+
+    private static func auxiliary(_ source: CGImageSource, count: Int) -> Set<String> {
+        var kinds: Set<String> = []
+        for index in 0..<count {
+            for kind in auxiliaryKinds where CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kind) != nil { kinds.insert("\(index):\(kind)") }
+        }
+        return kinds
+    }
+
+    /// Returns a failure (or `.screenOnly` when this particular file's structure cannot be copied with a new tag), or `nil` when the file now
+    /// holds `orientation`. Every exit but the last leaves the file as it was and removes what was made beside it.
     private static func write(_ url: URL, orientation: Int) -> PictureTurnResult? {
         let fm = FileManager.default
         let target = url.resolvingSymlinksInPath()
-        guard fm.isWritableFile(atPath: target.path) else {
-            return .failed(message: String(localized: "“\(target.lastPathComponent)” can’t be changed. It may be locked or read-only."))
+        let name = target.lastPathComponent
+        let cannot = String(localized: "“\(name)” couldn’t be changed.")
+        var flags = stat()
+        guard stat(target.path, &flags) == 0 else { return .failed(message: String(localized: "The picture couldn’t be read.")) }
+        // a locked file (the Finder's "Locked" box) or a read-only one: the picture is never replaced under its owner
+        guard flags.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE) == 0, fm.isWritableFile(atPath: target.path) else {
+            return .failed(message: String(localized: "“\(name)” can’t be changed. It may be locked or read-only."))
         }
-        guard let source = CGImageSourceCreateWithURL(target as CFURL, nil), let type = CGImageSourceGetType(source) else {
+        guard let before = stamp(of: target), let source = CGImageSourceCreateWithURL(target as CFURL, nil), let type = CGImageSourceGetType(source) else {
             return .failed(message: String(localized: "The picture couldn’t be read."))
         }
         let count = CGImageSourceGetCount(source)
-        let originalSize = pixelSize(source)
+        let sizes = (0..<count).map { pixelSize(source, at: $0) }
+        let kept = auxiliary(source, count: count)
 
         // the replacement is made on the file's own volume, outside every listing
         guard let holder = try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true) else {
-            return .failed(message: String(localized: "“\(target.lastPathComponent)” couldn’t be changed: there is no room to work beside it."))
+            return .failed(message: String(localized: "“\(name)” couldn’t be changed: there is no room to work beside it."))
         }
         defer { try? fm.removeItem(at: holder) }
-        let temp = holder.appendingPathComponent(target.lastPathComponent)
+        let temp = holder.appendingPathComponent(name)
 
-        guard let destination = CGImageDestinationCreateWithURL(temp as CFURL, type, count, nil) else {
-            return .failed(message: String(localized: "“\(target.lastPathComponent)” couldn’t be changed."))
-        }
+        guard let destination = CGImageDestinationCreateWithURL(temp as CFURL, type, count, nil) else { return .failed(message: cannot) }
         let options: [CFString: Any] = [kCGImageDestinationOrientation: orientation]
         var error: Unmanaged<CFError>?
         guard CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, &error) else {
             error?.release()
-            return .failed(message: String(localized: "“\(target.lastPathComponent)” couldn’t be changed."))
+            // ImageIO cannot rewrite the tag without re-encoding this file (a HEIC with an HDR gain map or depth, for one): the picture is
+            // not touched and is only turned on the screen
+            return .screenOnly(typeIdentifier: type as String)
         }
 
-        // what was written must be the same picture, turned: same size, same count, the new tag (else nothing is replaced)
+        // what was written must be the same picture, turned: same images, same sizes, every auxiliary picture, the new tag (else nothing is replaced)
         guard let written = CGImageSourceCreateWithURL(temp as CFURL, nil), CGImageSourceGetCount(written) == count,
-            pixelSize(written) == originalSize, readOrientation(written) == orientation
-        else {
-            return .failed(message: String(localized: "“\(target.lastPathComponent)” couldn’t be changed."))
-        }
+            (0..<count).map({ pixelSize(written, at: $0) }) == sizes, readOrientation(written) == orientation
+        else { return .failed(message: cannot) }
+        guard auxiliary(written, count: count) == kept else { return .screenOnly(typeIdentifier: type as String) }
 
         // everything the original carried that is not picture data: permissions, owner, ACL, extended attributes (tags, the download
-        // mark), flags and dates — then the modification date is today's
+        // mark) and dates — then the modification date is today's. (Only the hidden and no-dump flags are carried over: a locked file was refused above.)
         let creation = (try? fm.attributesOfItem(atPath: target.path))?[.creationDate] as? Date
-        _ = copyfile(target.path, temp.path, nil, copyfile_flags_t(COPYFILE_METADATA))
+        _ = copyfile(target.path, temp.path, nil, copyfile_flags_t(COPYFILE_SECURITY | COPYFILE_XATTR | COPYFILE_ACL))
+        _ = chmod(temp.path, flags.st_mode & 0o7777)
+        _ = chown(temp.path, flags.st_uid, flags.st_gid)
+        _ = chflags(temp.path, flags.st_flags & UInt32(UF_HIDDEN | UF_NODUMP))  // still hidden if it was hidden
         var attributes: [FileAttributeKey: Any] = [.modificationDate: Date()]
         if let creation { attributes[.creationDate] = creation }
         try? fm.setAttributes(attributes, ofItemAtPath: temp.path)
 
+        // another app wrote the file while the copy was made: its version stays, nothing of ours replaces it
+        guard stamp(of: target) == before else {
+            return .failed(message: String(localized: "“\(name)” was changed by another app, so it was left alone."))
+        }
         // one atomic step, on the same volume: the file is the old one or the new one, never half of either. (`replaceItemAt` would
         // reset the permissions to 0600, which is why this is `rename`.)
         guard rename(temp.path, target.path) == 0 else {
-            return .failed(message: String(localized: "“\(target.lastPathComponent)” couldn’t be changed."))
+            switch errno {
+            case EACCES, EPERM, EROFS:
+                return .failed(message: String(localized: "“\(name)” can’t be changed. Its folder may be read-only, or you may not have permission."))
+            default:
+                return .failed(message: cannot)
+            }
         }
         return nil
     }
 
-    private static func pixelSize(_ source: CGImageSource) -> [Int] {
-        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    private static func pixelSize(_ source: CGImageSource, at index: Int = 0) -> [Int] {
+        let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
         return [(props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0, (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0]
     }
 
