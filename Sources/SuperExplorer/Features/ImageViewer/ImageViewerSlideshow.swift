@@ -44,6 +44,7 @@ extension ImageViewerWindowController {
         slideshow.restoresInspector = isInspectorShown
         if isInspectorShown { inspectorItem.isCollapsed = true }
         clearNotice()
+        liveText.reset()
         content.edgesSuppressed = true
         slideshow.hidToolbar = window.toolbar?.isVisible ?? false
         if slideshow.hidToolbar { window.toolbar?.isVisible = false }
@@ -67,6 +68,7 @@ extension ImageViewerWindowController {
         if slideshow.enteredFullScreen, let window, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
         slideshow.enteredFullScreen = false
         refreshChrome()
+        analyzeShownPicture()  // Live Text is back for the picture the show stopped on
     }
 
     /// The window is closing: the show stops without touching a window that is going away.
@@ -114,8 +116,20 @@ extension ImageViewerWindowController {
                 try? await Task.sleep(for: .seconds(seconds))
             case .videoEnd:
                 slideshow.waiting = "video-end"
-                while !Task.isCancelled, !content.video.hasEnded { try? await Task.sleep(for: .milliseconds(100)) }
+                var wasHidden = false
+                while !Task.isCancelled, !content.video.hasEnded {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    // the player was stopped by the app being hidden: it plays on when the app is back
+                    if NSApp.isHidden {
+                        wasHidden = true
+                    } else if wasHidden {
+                        wasHidden = false
+                        if content.video.phase == "ready" { content.video.resume() }
+                    }
+                }
             }
+            // a hidden app does not run its show
+            while !Task.isCancelled, NSApp.isHidden { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled, slideshow.running, !slideshow.paused, currentURL == shown else { return }
             advanceSlideshow()
         }

@@ -79,7 +79,7 @@ final class ViewerLiveText {
 extension ImageViewerWindowController {
     /// The picture on show is read for text (and what it shows): only a drawn picture of the one on show; a step cancels it.
     func analyzeShownPicture() {
-        guard showsDrawnPicture, let url = currentURL, let input = canvas.analysisInput else {
+        guard showsDrawnPicture, !slideshow.running, let url = currentURL, let input = canvas.analysisInput else {  // (a slideshow is not read)
             liveText.reset()
             return
         }

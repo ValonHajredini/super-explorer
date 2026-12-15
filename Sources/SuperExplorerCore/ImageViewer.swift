@@ -187,7 +187,7 @@ public struct ImageSequence: Equatable, Sendable {
 /// How big the viewer's window opens, and what it remembers. (`SessionFrame`s are in AppKit's coordinates, like the session's.)
 public enum ImageViewerLayout {
     /// The window never opens smaller than this (content size, points).
-    public static let minContentSize = CGSize(width: 980, height: 480)
+    public static let minContentSize = CGSize(width: 640, height: 480)
     /// The window opens at most this part of the screen's visible frame.
     public static let screenShare: Double = 0.8
 

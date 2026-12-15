@@ -6,26 +6,37 @@ import Testing
 @Suite("X18 · The inspector")
 struct ViewerInspectorTests {
     static let utc = TimeZone(secondsFromGMT: 0)!
+    /// The words are the user's language's (decimal comma or point): the tests fix one.
+    static let en = Locale(identifier: "en_US")
 
     @Test("exposure, aperture, focal length, ISO, flash, resolution and depth are worded as a camera app would")
     func theFactsAsWords() {
-        #expect(ViewerInspector.exposureTime(1.0 / 250) == "1/250 s")
-        #expect(ViewerInspector.exposureTime(1.0 / 3) == "1/3 s")
-        #expect(ViewerInspector.exposureTime(0.5) == "0.5 s")
-        #expect(ViewerInspector.exposureTime(2.5) == "2.5 s" && ViewerInspector.exposureTime(30) == "30 s")
-        #expect(ViewerInspector.exposureTime(0) == nil && ViewerInspector.exposureTime(.nan) == nil)
-        #expect(ViewerInspector.fNumber(2.8) == "ƒ/2.8" && ViewerInspector.fNumber(8) == "ƒ/8" && ViewerInspector.fNumber(0) == nil)
-        #expect(ViewerInspector.focalLength(35, in35mm: nil) == "35 mm")
-        #expect(ViewerInspector.focalLength(35, in35mm: 35) == "35 mm")
-        #expect(ViewerInspector.focalLength(6.8, in35mm: 24) == "6.8 mm (24 mm equivalent)")
+        #expect(ViewerInspector.exposureTime(1.0 / 250, locale: Self.en) == "1/250 s")
+        #expect(ViewerInspector.exposureTime(1.0 / 3, locale: Self.en) == "1/3 s")
+        #expect(ViewerInspector.exposureTime(0.5, locale: Self.en) == "0.5 s")
+        #expect(ViewerInspector.exposureTime(2.5, locale: Self.en) == "2.5 s" && ViewerInspector.exposureTime(30, locale: Self.en) == "30 s")
+        #expect(ViewerInspector.exposureTime(0, locale: Self.en) == nil && ViewerInspector.exposureTime(.nan, locale: Self.en) == nil)
+        #expect(ViewerInspector.fNumber(2.8, locale: Self.en) == "ƒ/2.8" && ViewerInspector.fNumber(8, locale: Self.en) == "ƒ/8" && ViewerInspector.fNumber(0, locale: Self.en) == nil)
+        #expect(ViewerInspector.focalLength(35, in35mm: nil, locale: Self.en) == "35 mm")
+        #expect(ViewerInspector.focalLength(35, in35mm: 35, locale: Self.en) == "35 mm")
+        #expect(ViewerInspector.focalLength(6.8, in35mm: 24, locale: Self.en) == "6.8 mm (24 mm equivalent)")
         #expect(ViewerInspector.flash(0) == "Did not fire" && ViewerInspector.flash(1) == "Fired" && ViewerInspector.flash(0x19) == "Fired (auto)")
         #expect(ViewerInspector.flash(0x10) == "Did not fire (suppressed)" && ViewerInspector.flash(0x20) == "No flash function")
-        #expect(ViewerInspector.dpi(width: 72, height: 72) == "72 dpi" && ViewerInspector.dpi(width: 72, height: 144) == "72 × 144 dpi")
-        #expect(ViewerInspector.dpi(width: nil, height: nil) == nil && ViewerInspector.dpi(width: 0, height: 0) == nil)
+        #expect(ViewerInspector.dpi(width: 72, height: 72, locale: Self.en) == "72 dpi" && ViewerInspector.dpi(width: 72, height: 144, locale: Self.en) == "72 × 144 dpi")
+        #expect(ViewerInspector.dpi(width: nil, height: nil, locale: Self.en) == nil && ViewerInspector.dpi(width: 0, height: 0, locale: Self.en) == nil)
         #expect(ViewerInspector.depth(8) == "8 bits per channel")
-        #expect(ViewerInspector.dimensions(width: 4032, height: 3024) == "4032 × 3024 (12.2 MP)")
-        #expect(ViewerInspector.dimensions(width: 800, height: 600) == "800 × 600")
-        #expect(ViewerInspector.dataRate(8_200_000) == "8.2 Mbps" && ViewerInspector.dataRate(640_000) == "640 kbps" && ViewerInspector.dataRate(0) == nil)
+        #expect(ViewerInspector.dimensions(width: 4032, height: 3024, locale: Self.en) == "4032 × 3024 (12.2 MP)")
+        #expect(ViewerInspector.dimensions(width: 800, height: 600, locale: Self.en) == "800 × 600")
+        #expect(ViewerInspector.dataRate(8_200_000, locale: Self.en) == "8.2 Mbps" && ViewerInspector.dataRate(640_000, locale: Self.en) == "640 kbps" && ViewerInspector.dataRate(0, locale: Self.en) == nil)
+    }
+
+    @Test("numbers follow the user's language: a decimal comma where the region writes one")
+    func numbersFollowTheLocale() {
+        let de = Locale(identifier: "de_DE")
+        #expect(ViewerInspector.fNumber(2.8, locale: de) == "ƒ/2,8")
+        #expect(ViewerInspector.dimensions(width: 4032, height: 3024, locale: de) == "4032 × 3024 (12,2 MP)")
+        #expect(ViewerInspector.dataRate(8_200_000, locale: de) == "8,2 Mbps")
+        #expect(ViewerInspector.focalLength(6.8, in35mm: nil, locale: de) == "6,8 mm")
     }
 
     @Test("the place is in words: degrees, minutes, seconds and the direction; altitude above or below the sea")
@@ -72,7 +83,7 @@ struct ViewerInspectorTests {
         meta.longitude = 8.5417
         meta.altitude = 412
         let file = ViewerFileFacts(kind: "JPEG image", size: 2_412_345, created: Date(timeIntervalSince1970: 1_700_000_000), modified: Date(timeIntervalSince1970: 1_700_000_100))
-        let all = ViewerInspector.sections(picture: meta, file: file, now: Date(timeIntervalSince1970: 1_800_000_000), timeZone: Self.utc)
+        let all = ViewerInspector.sections(picture: meta, file: file, now: Date(timeIntervalSince1970: 1_800_000_000), timeZone: Self.utc, locale: Self.en)
         #expect(all.map(\.id) == ["general", "camera", "exposure", "location"])
         let rows = Dictionary(uniqueKeysWithValues: all.flatMap(\.rows).map { ($0.id, $0.value) })
         // the picture is stored 4032 × 3024 and turned a quarter: it is shown 3024 × 4032
@@ -87,7 +98,7 @@ struct ViewerInspectorTests {
         var screenshot = PictureMetadata()
         screenshot.pixelWidth = 1200
         screenshot.pixelHeight = 800
-        let plain = ViewerInspector.sections(picture: screenshot, file: file, now: Date(timeIntervalSince1970: 1_800_000_000))
+        let plain = ViewerInspector.sections(picture: screenshot, file: file, now: Date(timeIntervalSince1970: 1_800_000_000), locale: Self.en)
         #expect(plain.map(\.id) == ["general"])
         // a file ImageIO cannot read still has its file facts
         #expect(ViewerInspector.sections(picture: nil, file: file).first?.rows.map(\.id) == ["kind", "size", "created", "modified"])
@@ -97,7 +108,7 @@ struct ViewerInspectorTests {
     func video() {
         let file = ViewerFileFacts(kind: "MPEG-4 movie", size: 120_000)
         let facts = ViewerVideoFacts(duration: 2, width: 320, height: 240, frameRate: 30, codecs: ["H.264", "AAC"], dataRate: 480_000)
-        let all = ViewerInspector.sections(video: facts, file: file)
+        let all = ViewerInspector.sections(video: facts, file: file, locale: Self.en)
         #expect(all.map(\.id) == ["general", "video"])
         let rows = Dictionary(uniqueKeysWithValues: all.flatMap(\.rows).map { ($0.id, $0.value) })
         #expect(rows["duration"] == "0:02" && rows["dimensions"] == "320 × 240" && rows["frame-rate"] == "30 fps")

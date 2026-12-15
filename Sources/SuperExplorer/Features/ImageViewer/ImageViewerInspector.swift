@@ -102,13 +102,15 @@ final class ViewerInspectorViewController: NSHostingController<ViewerInspectorVi
     }
 }
 
-/// The inspector's content: sections of label / value rows, values selectable.
+/// The inspector's content: sections of label / value rows, values selectable. **One grid for every section**, so the label column is one
+/// column of one width — labels right-aligned against the values, as in Preview's inspector and Finder's Get Info — and not a column
+/// per section.
 struct ViewerInspectorView: View {
     let model: ViewerInspectorModel
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
                 if !model.name.isEmpty {
                     Text(model.name)
                         .font(.headline)
@@ -116,28 +118,31 @@ struct ViewerInspectorView: View {
                         .textSelection(.enabled)
                         .accessibilityIdentifier("inspector.name")
                 }
-                ForEach(model.sections) { section in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(section.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityAddTraits(.isHeader)
-                        Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 6) {
-                            ForEach(section.rows) { row in
-                                GridRow {
-                                    Text(row.label)
-                                        .foregroundStyle(.secondary)
-                                        .gridColumnAlignment(.trailing)
-                                    Text(row.value)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityIdentifier("inspector.row:\(row.id)")
+                Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    ForEach(Array(model.sections.enumerated()), id: \.element.id) { index, section in
+                        GridRow {
+                            Text(section.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, index == 0 ? 0 : 10)
+                                .gridCellColumns(2)
+                                .accessibilityAddTraits(.isHeader)
+                                .accessibilityIdentifier("inspector.section:\(section.id)")
+                        }
+                        ForEach(section.rows) { row in
+                            GridRow {
+                                Text(row.label)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.trailing)
+                                    .gridColumnAlignment(.trailing)
+                                Text(row.value)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("inspector.row:\(row.id)")
                         }
                     }
-                    .accessibilityIdentifier("inspector.section:\(section.id)")
                 }
             }
             .padding(16)

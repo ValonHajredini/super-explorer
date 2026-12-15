@@ -475,6 +475,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
             group.isNavigational = true
             group.label = String(localized: "Pictures and Videos")
             group.paletteLabel = group.label
+            group.visibilityPriority = .high  // when the window is narrow the toolbar folds the rest into its » menu, never ‹ ›
             refreshChrome()
             return group
         case Self.zoom:
@@ -651,6 +652,8 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         window?.backgroundColor = .windowBackgroundColor
         window?.appearance = nil
         filmstrip.isHidden = !memory.showsFilmstrip
+        // left by the green button or ⌃⌘F while the show ran: the show is over too, and the toolbar and inspector come back
+        if slideshow.running { endSlideshow() }
         canvas.takeKeyboard()
     }
 
@@ -694,6 +697,7 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         loader.removeAll()
         content.tearDown()
         canvas.clear()
+        liveText.reset()  // nothing is kept of the last picture's analysis (it holds the decoded bitmap) once the viewer is closed
         sequence = nil
         if KeyWindowCommands.simulated === self { KeyWindowCommands.simulated = nil }
         ViewerMenuKeys.release()

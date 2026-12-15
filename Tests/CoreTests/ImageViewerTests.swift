@@ -160,9 +160,7 @@ struct ImageViewerTests {
     @Test("the window opens at the picture's size when it fits, else cut to the screen; never below the minimum")
     func windowSize() {
         let screen = CGSize(width: 1600, height: 1000)
-        // a picture narrower than the minimum gets the minimum width (X18: the toolbar of tools needs the room)
-        #expect(ImageViewerLayout.contentSize(picture: CGSize(width: 1100, height: 600), screen: screen) == CGSize(width: 1100, height: 600))
-        #expect(ImageViewerLayout.contentSize(picture: CGSize(width: 800, height: 600), screen: screen) == CGSize(width: 980, height: 600))
+        #expect(ImageViewerLayout.contentSize(picture: CGSize(width: 800, height: 600), screen: screen) == CGSize(width: 800, height: 600))
         let big = ImageViewerLayout.contentSize(picture: CGSize(width: 4000, height: 3000), screen: screen)
         #expect(big.width <= 1280 && big.height <= 800 && abs(big.width / big.height - 4.0 / 3.0) < 0.02)
         #expect(ImageViewerLayout.contentSize(picture: CGSize(width: 40, height: 40), screen: screen) == ImageViewerLayout.minContentSize)

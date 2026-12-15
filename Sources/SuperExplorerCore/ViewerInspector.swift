@@ -164,15 +164,15 @@ public enum ViewerInspector {
     // MARK: sections
 
     public static func sections(
-        picture: PictureMetadata?, file: ViewerFileFacts, now: Date = Date(), timeZone: TimeZone = .current
+        picture: PictureMetadata?, file: ViewerFileFacts, now: Date = Date(), timeZone: TimeZone = .current, locale: Locale = .current
     ) -> [InspectorSection] {
         var general: [InspectorRow] = []
         if let picture, let w = picture.displayWidth, let h = picture.displayHeight, w > 0, h > 0 {
-            general.append(InspectorRow("dimensions", String(localized: "Dimensions"), dimensions(width: w, height: h)))
+            general.append(InspectorRow("dimensions", String(localized: "Dimensions"), dimensions(width: w, height: h, locale: locale)))
         }
         general += fileRows(file, now: now)
         if let picture {
-            if let dpi = dpi(width: picture.dpiWidth, height: picture.dpiHeight) { general.append(InspectorRow("dpi", String(localized: "Resolution"), dpi)) }
+            if let dpi = dpi(width: picture.dpiWidth, height: picture.dpiHeight, locale: locale) { general.append(InspectorRow("dpi", String(localized: "Resolution"), dpi)) }
             if let model = colorModel(picture.colorModel) { general.append(InspectorRow("color-model", String(localized: "Color Model"), model)) }
             if let profile = picture.profileName { general.append(InspectorRow("profile", String(localized: "Color Profile"), profile)) }
             if let depth = picture.depth { general.append(InspectorRow("depth", String(localized: "Depth"), self.depth(depth))) }
@@ -193,10 +193,10 @@ public enum ViewerInspector {
         if !camera.isEmpty { result.append(InspectorSection("camera", String(localized: "Camera"), camera)) }
 
         var exposure: [InspectorRow] = []
-        if let time = picture.exposureTime, let text = exposureTime(time) { exposure.append(InspectorRow("exposure", String(localized: "Exposure Time"), text)) }
-        if let f = picture.fNumber, let text = fNumber(f) { exposure.append(InspectorRow("aperture", String(localized: "Aperture"), text)) }
+        if let time = picture.exposureTime, let text = exposureTime(time, locale: locale) { exposure.append(InspectorRow("exposure", String(localized: "Exposure Time"), text)) }
+        if let f = picture.fNumber, let text = fNumber(f, locale: locale) { exposure.append(InspectorRow("aperture", String(localized: "Aperture"), text)) }
         if let iso = picture.iso, iso > 0 { exposure.append(InspectorRow("iso", String(localized: "ISO"), String(iso))) }
-        if let length = picture.focalLength, let text = focalLength(length, in35mm: picture.focalLength35mm) {
+        if let length = picture.focalLength, let text = focalLength(length, in35mm: picture.focalLength35mm, locale: locale) {
             exposure.append(InspectorRow("focal-length", String(localized: "Focal Length"), text))
         }
         if let flash = picture.flash { exposure.append(InspectorRow("flash", String(localized: "Flash"), self.flash(flash))) }
@@ -213,12 +213,12 @@ public enum ViewerInspector {
         return result
     }
 
-    public static func sections(video: ViewerVideoFacts?, file: ViewerFileFacts, now: Date = Date()) -> [InspectorSection] {
+    public static func sections(video: ViewerVideoFacts?, file: ViewerFileFacts, now: Date = Date(), locale: Locale = .current) -> [InspectorSection] {
         var general: [InspectorRow] = []
         if let video {
             if let seconds = video.duration { general.append(InspectorRow("duration", String(localized: "Duration"), PreviewMediaFormat.duration(seconds))) }
             if let w = video.width, let h = video.height, w > 0, h > 0 {
-                general.append(InspectorRow("dimensions", String(localized: "Dimensions"), dimensions(width: w, height: h)))
+                general.append(InspectorRow("dimensions", String(localized: "Dimensions"), dimensions(width: w, height: h, locale: locale)))
             }
         }
         general += fileRows(file, now: now)
@@ -227,7 +227,7 @@ public enum ViewerInspector {
         var details: [InspectorRow] = []
         if let rate = video.frameRate, rate > 0 { details.append(InspectorRow("frame-rate", String(localized: "Frame Rate"), PreviewMediaFormat.frameRate(rate))) }
         if let codecs = PreviewMediaFormat.codecs(video.codecs) { details.append(InspectorRow("codecs", String(localized: "Codecs"), codecs)) }
-        if let bits = video.dataRate, let text = dataRate(bits) { details.append(InspectorRow("data-rate", String(localized: "Data Rate"), text)) }
+        if let bits = video.dataRate, let text = dataRate(bits, locale: locale) { details.append(InspectorRow("data-rate", String(localized: "Data Rate"), text)) }
         if !details.isEmpty { result.append(InspectorSection("video", String(localized: "Video"), details)) }
         return result
     }
@@ -247,34 +247,39 @@ public enum ViewerInspector {
 
     // MARK: the facts as words
 
+    /// A number as the user's language writes it (decimal comma or point): whole when it is whole, else one decimal, unless `fractionDigits` says.
+    static func number(_ value: Double, fractionDigits: ClosedRange<Int>? = nil, locale: Locale = .current) -> String {
+        let digits = fractionDigits ?? (value == value.rounded() ? 0...0 : 1...1)
+        return value.formatted(.number.precision(.fractionLength(digits)).grouping(.never).locale(locale))
+    }
+
     /// "4032 × 3024 (12.2 MP)"; under a megapixel no count.
-    public static func dimensions(width: Int, height: Int) -> String {
+    public static func dimensions(width: Int, height: Int, locale: Locale = .current) -> String {
         let base = ImageZoom.dimensions(width: width, height: height)
         let megapixels = Double(width) * Double(height) / 1_000_000
-        return megapixels >= 1 ? "\(base) (\(String(format: "%.1f", megapixels)) MP)" : base
+        return megapixels >= 1 ? "\(base) (\(String(localized: "\(number(megapixels, fractionDigits: 1...1, locale: locale)) MP")))" : base
     }
 
     /// 1/250 s for a fast shutter, "2.5 s" for a slow one. `nil` for a time that is not a time.
-    public static func exposureTime(_ seconds: Double) -> String? {
+    public static func exposureTime(_ seconds: Double, locale: Locale = .current) -> String? {
         guard seconds.isFinite, seconds > 0 else { return nil }
         if seconds < 0.4 { return "1/\(Int((1 / seconds).rounded())) s" }
         let rounded = (seconds * 10).rounded() / 10
-        return "\(rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)) s"
+        return "\(number(rounded, locale: locale)) s"
     }
 
     /// "ƒ/2.8".
-    public static func fNumber(_ value: Double) -> String? {
+    public static func fNumber(_ value: Double, locale: Locale = .current) -> String? {
         guard value.isFinite, value > 0 else { return nil }
         let rounded = (value * 10).rounded() / 10
-        return "ƒ/\(rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded))"
+        return "ƒ/\(number(rounded, locale: locale))"
     }
 
     /// "35 mm", or "6.8 mm (24 mm equivalent)" when the file says what it is on a 35 mm camera.
-    public static func focalLength(_ millimetres: Double, in35mm: Double?) -> String? {
+    public static func focalLength(_ millimetres: Double, in35mm: Double?, locale: Locale = .current) -> String? {
         guard millimetres.isFinite, millimetres > 0 else { return nil }
         func mm(_ v: Double) -> String {
-            let r = (v * 10).rounded() / 10
-            return r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)
+            number((v * 10).rounded() / 10, locale: locale)
         }
         if let equivalent = in35mm, equivalent > 0, abs(equivalent - millimetres) > 0.5 {
             return String(localized: "\(mm(millimetres)) mm (\(mm(equivalent)) mm equivalent)")
@@ -297,9 +302,9 @@ public enum ViewerInspector {
     }
 
     /// "72 dpi", "72 × 144 dpi"; `nil` for a file with none.
-    public static func dpi(width: Double?, height: Double?) -> String? {
+    public static func dpi(width: Double?, height: Double?, locale: Locale = .current) -> String? {
         guard let width, width > 0 else { return nil }
-        func text(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v) }
+        func text(_ v: Double) -> String { number(v, locale: locale) }
         guard let height, height > 0, abs(height - width) > 0.05 else { return String(localized: "\(text(width)) dpi") }
         return String(localized: "\(text(width)) × \(text(height)) dpi")
     }
@@ -336,9 +341,9 @@ public enum ViewerInspector {
     }
 
     /// "8.2 Mbps", "640 kbps".
-    public static func dataRate(_ bitsPerSecond: Double) -> String? {
+    public static func dataRate(_ bitsPerSecond: Double, locale: Locale = .current) -> String? {
         guard bitsPerSecond.isFinite, bitsPerSecond > 0 else { return nil }
-        if bitsPerSecond >= 1_000_000 { return String(localized: "\(String(format: "%.1f", bitsPerSecond / 1_000_000)) Mbps") }
+        if bitsPerSecond >= 1_000_000 { return String(localized: "\(number(bitsPerSecond / 1_000_000, fractionDigits: 1...1, locale: locale)) Mbps") }
         return String(localized: "\(Int((bitsPerSecond / 1000).rounded())) kbps")
     }
 

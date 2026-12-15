@@ -237,7 +237,8 @@ struct X18_ViewerToolsTests {
                 for section in v["inspector"]["sections"].array { for row in section["rows"].array { all[row["id"].string ?? ""] = row["value"].string ?? "" } }
                 return all
             }
-            let facts = rows(try await Self.viewer(app))
+            // numbers are written the way the Mac's region writes them (2.8 or 2,8): the test reads either
+            let facts = rows(try await Self.viewer(app)).mapValues { $0.replacingOccurrences(of: ",", with: ".") }
             #expect(facts["dimensions"]?.contains("360") == true && facts["dimensions"]?.contains("240") == true)
             #expect(facts["make"] == "Canon" && facts["model"] == "EOS R5")
             #expect(facts["exposure"] == "1/250 s" && facts["aperture"] == "ƒ/2.8" && facts["iso"] == "400")
