@@ -40,6 +40,12 @@ final class SettingsWindowController: NSWindowController {
         return tabs.tabViewItems.indices.contains(index) ? tabs.tabViewItems[index].identifier as? String : nil
     }
 
+    /// Show the window on the pane with this id (the App menu's Check for Updates… opens Updates); an unknown id leaves the pane as it is.
+    func show(paneID: String) {
+        if let index = tabs.tabViewItems.firstIndex(where: { $0.identifier as? String == paneID }) { tabs.selectedTabViewItemIndex = index }
+        show()
+    }
+
     func show() {
         for pane in AppRegistry.shared.settingsPanes.items { pane.willShow?() }
         showWindow(nil)

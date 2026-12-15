@@ -44,6 +44,8 @@
             </array>
         </dict>
     </array>
+    <key>SEUpdateFeedURL</key>
+    <string>https://api.github.com/repos/ValonHajredini/super-explorer/releases/latest</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>

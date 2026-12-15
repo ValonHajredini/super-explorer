@@ -73,6 +73,9 @@ enum MenuBuilder {
         // the system's About panel, filled in by Features/About (name, version + build, credits, copyright)
         let about = menu.addItem(withTitle: String(localized: "About \(appName)"), action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
         about.target = NSApp.delegate
+        // X19: looks for a new version and shows Settings ▸ Updates (`Features/Updates`)
+        let updates = menu.addItem(withTitle: String(localized: "Check for Updates…"), action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
+        updates.target = NSApp.delegate
         menu.addItem(.separator())
         let settings = menu.addItem(withTitle: String(localized: "Settings…"), action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         settings.target = NSApp.delegate

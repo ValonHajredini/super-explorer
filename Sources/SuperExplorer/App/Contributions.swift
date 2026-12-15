@@ -306,6 +306,17 @@ struct FolderActionContribution: Contribution {
     var run: @MainActor (URL, WindowContext) -> Void
 }
 
+// MARK: title bar
+
+/// A view at the right end of the title bar's tab row (the update capsule, X19). Every window's strip makes its own instance; the view
+/// hides itself with `isHidden` when it has nothing to say (it then takes no room) and sets `superview?.needsLayout = true` when its
+/// size changes. Tabs shrink to leave it room; the rest of the row still drags the window.
+struct TitleBarItemContribution: Contribution {
+    let id: String
+    var order: Int = 100
+    var make: @MainActor (WindowContext) -> NSView
+}
+
 // MARK: test driver
 
 /// What a feature adds to the test driver's `state` answer (`features.<id>`). Return JSON-compatible values only:
