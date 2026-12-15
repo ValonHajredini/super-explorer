@@ -4,7 +4,7 @@
 - **Size:** M
 - **Ports Mac story:** P1
 - **Depends on:** w_05
-- **Status:** not started
+- **Status:** done on branch `windows/w_31` (preview pane, cards, images; renderer contract documented in windows/README.md)
 
 ## Goal
 A pane at the right edge that shows the selected item.

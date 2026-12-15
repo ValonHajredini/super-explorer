@@ -58,7 +58,11 @@ public interface IPaneView
 }
 
 /// <summary>A way to show a folder; <see cref="Id"/> is the pane's <c>ViewMode</c>.</summary>
-public sealed record ViewContribution(string Id, int Order, string Label, Func<PaneContext, IPaneView> Create) : IContribution;
+public sealed record ViewContribution(string Id, int Order, string Label, Func<PaneContext, IPaneView> Create) : IContribution
+{
+    /// <summary>The view previews the selection itself (the column view): the preview pane stays away while it is the active pane's view.</summary>
+    public bool HidesPreviewPane { get; init; }
+}
 
 /// <summary>Takes the place of a pane's view while <see cref="Matches"/> (the unreadable folder; later search results). First match wins.</summary>
 public sealed record PaneOverrideContribution(

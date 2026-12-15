@@ -18,11 +18,14 @@ public sealed class FolderSizeFeature : Feature
     private static readonly ConditionalWeakTable<WindowContext, FolderSizeDemand> Demands = [];
     private static readonly ConditionalWeakTable<WindowContext, FolderSizeCard> Cards = [];
 
+    private static Services.AppServices? Services;
+
     public override void Register(AppRegistry app)
     {
         app.Overlays.Add(new OverlayContribution("folder-size.host", 40, window =>
         {
             var store = FolderSizeStore.For(window.Services);
+            Services = window.Services;
             Demands.Add(window, new FolderSizeDemand(window, store));
             // the two numbers' consumers that live outside this folder
             StatusBarSeams.FolderSizes = path => store.Bytes(path);
@@ -32,8 +35,18 @@ public sealed class FolderSizeFeature : Feature
                 ListSizeSeam.RaiseChanged();
             };
             store.ShowChanged += ListSizeSeam.RaiseChanged;
+            store.Changed += Preview.PreviewHub.InvalidateRows;
             ListSizeSeam.FolderCell = entry => Cell(store, entry);
             return null;
+        }));
+        // the preview pane's "Size" row of a folder (w_31): replaces its "--" while the size is known or being measured
+        app.PreviewInfoRows.Add(new Preview.PreviewInfoRowContribution("folder-size.preview-row", 26, "Size", 10, entry =>
+        {
+            if (!entry.HasMeasurableSize || Services is not { } services) return null;
+            var store = FolderSizeStore.For(services);
+            if (store.IsManualOnly(entry.Path)) return null;
+            if (store.Result(entry.Path) is { } result) return new Preview.PreviewRowValue.Text(FolderSizeText.ListCell(result));
+            return new Preview.PreviewRowValue.Text(store.IsWanted(entry.Path) ? FolderSizeText.CalculatingSoFar(store.SoFar(entry.Path)) : FolderSizeText.Calculating);
         }));
         DiskCardSeams.Footers.Add(window =>
         {
