@@ -255,6 +255,46 @@ walk before it). Esc, an emptied box, Back, Up or any navigation end the search 
 - **Limits**: changes made by other programs are not followed (only our own operations re-run the search); the real index query and
   Ctrl+F / Esc with a real keyboard are hand-checked (the latter has an input test).
 
+## Search inside files and filters (w_18)
+
+While a pane searches, a strip under the address bar (`SearchFilterBar`, a `TopBars` contribution, `search.bar`) offers **Search by: Name |
+Name and contents** (`search.match.name|contents`), **Add filter** (`search.filter.add`) and one row per filter: Kind (Folder, Image, PDF,
+Document, Code, Archive, Audio, Video), Date modified (Today, Last 7 / 30 days, This year, Custom with two date pickers) and Size (is
+larger / smaller than N KB / MB / GB). Every control only asks `SearchStore`, which restarts the walk at once; the same changes are
+commands in Edit (Search by ▸ Name / Name and contents, Ctrl+Shift+F for the latter; Add search filter; Clear search filters). The match
+and the filters live in `SearchSpec` (`Match`, `Filters`, compared by value) and in the store's `DefaultMatch` / `DefaultFilters`, so they
+**survive ending a search** (the next one starts with them; memory only, like the scope). The rows scroll sideways in a narrow window and
+never widen it.
+
+- **Pure rules in Core** (`Search/SearchContents.cs`, `SearchFilter.cs`, `SearchFilterLabels.cs`; tests `SearchContentsTests`,
+  `SearchFilterTests`): `TextSniffer` (extension list never opened; a NUL or known header or > 5 % control bytes in the first 8 KB = binary;
+  UTF-8 with / without BOM, UTF-16 LE / BE **with a BOM only**, else **Windows-1252** for bytes that are not valid UTF-8; UTF-32 not
+  read), `ContentScanner` (case, accent and Unicode-form folding through `NameFolding`; count, first line, snippet of about 28 characters
+  before and 90 after, whitespace collapsed, "…" where cut; a line of megabytes is looked at in 16 KB pieces), `ContentReader` (a file over
+  8 MB is not read and counted; one search reads at most 500 MB and says so; filters judge a file before it is opened).
+- **Files are opened read-only with `FileShare.ReadWrite | Delete`** (a file another program has open is still read, and never locked),
+  and a **reparse point (link, junction) or a cloud placeholder is never followed or read** (reading it would download it).
+- **Filters** (`SearchFilterSet`): AND, at most one per attribute (`SearchFilters.Normalized`), a folder passes Kind Folder and a date but
+  never a size, "Last N days" roll from now, dates are local days, a custom range is whole days both ends in (either order). **Sizes use
+  1,024 bytes per KB, like the Size column on Windows** (the Mac's are decimal). Kind is by extension (a table; an unknown extension is no
+  kind, there is no UTI fallback on Windows).
+- **The walk** (`SearchEngine`): the filters run before a file is read; in contents mode a file is a hit by name **or** by text, and a name
+  hit also gets its snippet when the text holds the query. Hits carry their note in `SearchEvent.Notes`; `SearchSummary` carries the
+  too-large count and whether the budget ran out. The list shows a **Found text** column (`ListColumnId.Match`, only while a contents
+  search runs, after Folder, not sortable) with the match in bold and the tooltip "3 matches, the first on line 12"; the pane's notes
+  are `SearchNotes` (Core). The status line adds the filters ("12 results in Downloads and below · Images · last 7 days"); the strip shows
+  the note "1 file over 8 MB was not searched inside." (`search.note`).
+- **This PC** with contents adds `OR CONTAINS('"text"')` to the Windows Search query (`WindowsSearchIndex.Sql`), applies the filters to the
+  answers and reads each readable hit for its snippet; under `SE_E2E=1` the `SE_SEARCH_ROOT` walk does it all.
+- **Test state** `features.search`: `pane` gains `match`, `filters` (`kind:image`, `modified:last7Days`, `modified:custom:2026-01-01:2026-02-01`,
+  `size:largerThan:1:megabytes`), `filterSummary`, `note`, `tooLarge`, `limited`, `withText`, `defaults`; `bar` (`shown`, `match`, `addEnabled`,
+  `rows`, `note`); list rows gain `found`, `foundBold`, `foundTip`. Ids `search.match.name|contents`, `search.filter.add`,
+  `search.filter.attribute|value|operator|amount|unit|from|to|remove:<row>`, `search.note`, `column:match`. A test-only command
+  `search.test.filters` (`filters: [...]`) sets filters in words, because a test cannot pick from a pop-up list.
+- **Measured** (debug build, 20,000 small files in 100 folders, `W18_SearchContentsTests`): all 2,000 hits of a text found in 1.6 s; the
+  longest UI stall 526 ms during the search and 180 ms while filtering / narrowing (budget 700 ms).
+- **Hand checks**: the real index with contents (`CONTAINS`), a very narrow window with three filter rows, the strip with Narrator.
+
 ## Default file manager and Settings (w_16)
 
 Settings (File > Settings…, Ctrl+,) is a window with pages (`SettingsPageContribution`) and sections of controls on them

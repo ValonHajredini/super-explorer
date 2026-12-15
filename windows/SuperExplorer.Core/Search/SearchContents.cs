@@ -382,7 +382,8 @@ public static class SearchNotes
 
     public static void Set(PaneId pane, IReadOnlyDictionary<string, ContentMatch>? notes)
     {
-        if (notes == null || notes.Count == 0) Notes.TryRemove(pane, out _);
+        // the dictionary is the search's own and fills while it runs: it is kept even while it is empty
+        if (notes == null) Notes.TryRemove(pane, out _);
         else Notes[pane] = notes;
     }
 

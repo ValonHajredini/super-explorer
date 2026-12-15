@@ -288,14 +288,16 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         if (args.ItemContainer.ContentTemplateRoot is ColumnsPanel panel)
         {
             panel.Layout = layout;
-            if (panel.FindName("NameText") is TextBlock name)
+            var name = panel.FindName("NameText") as TextBlock;
+            var snippet = panel.FindName("SnippetText") as TextBlock;
+            if (name != null) Watch(name);
+            // after the x:Bind has set the plain text (it would take the bold runs away again); one callback per phase
+            args.RegisterUpdateCallback(1, (_, a) =>
             {
-                Watch(name);
-                // after the x:Bind has set the plain text (it would take the bold runs away again)
-                args.RegisterUpdateCallback(1, (_, a) => { if (a.Item is RowItem current) MarkMatch(name, current.Name); });
-            }
-            if (panel.FindName("SnippetText") is TextBlock snippet)
-                args.RegisterUpdateCallback(1, (_, a) => { if (a.Item is RowItem current) MarkMatch(snippet, current.Snippet); });
+                if (a.Item is not RowItem current) return;
+                if (name != null) MarkMatch(name, current.Name);
+                if (snippet != null) MarkMatch(snippet, current.Snippet);
+            });
         }
         if (row.IconRequested) return;
         row.IconRequested = true;
