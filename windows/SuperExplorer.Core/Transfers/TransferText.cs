@@ -3,7 +3,7 @@ using System.Globalization;
 namespace SuperExplorer.Core;
 
 /// <summary>What a transfer is, for its wording.</summary>
-public enum TransferKind { Copy, Move, Duplicate }
+public enum TransferKind { Copy, Move, Duplicate, Compress, Extract }
 
 /// <summary>The words and numbers of a transfer row: its title, the bar's fraction, the line under it, the time left.</summary>
 public static class TransferText
@@ -22,6 +22,8 @@ public static class TransferText
         {
             TransferKind.Copy => $"Copying {count} to “{destinationName}”",
             TransferKind.Move => $"Moving {count} to “{destinationName}”",
+            TransferKind.Compress => $"Compressing {count}",
+            TransferKind.Extract => $"Extracting {count} to “{destinationName}”",
             _ => $"Duplicating {count}",
         };
     }
@@ -52,7 +54,13 @@ public static class TransferText
         if (s.BytesTotal is not { } total || total <= 0 || s.BytesDone > total)
         {
             if (s.BytesDone == 0) return "Preparing…";
-            return Size(s.BytesDone, culture) + (kind == TransferKind.Move ? " moved" : " copied");
+            return Size(s.BytesDone, culture) + (kind switch
+            {
+                TransferKind.Move => " moved",
+                TransferKind.Compress => " compressed",
+                TransferKind.Extract => " extracted",
+                _ => " copied",
+            });
         }
         var line = $"{Size(s.BytesDone, culture)} of {Size(total, culture)}";
         return timeLeft == null ? line : $"{line} — {timeLeft}";

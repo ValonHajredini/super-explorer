@@ -11,6 +11,10 @@ public enum JournalOp
     /// Sent to the Recycle Bin: <c>To</c> is where the bin put it, what a put-back needs; null when Windows did not say.
     /// </summary>
     Recycle,
+    /// <summary>A ZIP made of items: <c>From</c> is null, <c>To</c> the archive (creating, like a new file).</summary>
+    Compress,
+    /// <summary>An archive unpacked into a new folder: <c>From</c> the archive, <c>To</c> the folder (creating).</summary>
+    Extract,
     /// <summary>Deleted for good: nothing can bring it back, <c>To</c> is null.</summary>
     Delete,
 }

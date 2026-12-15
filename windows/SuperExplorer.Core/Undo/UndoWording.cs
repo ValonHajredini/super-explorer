@@ -13,7 +13,7 @@ public static class UndoWording
             {
                 // the item the user acted on: a duplicate and a copy name their original
                 var item = step.Items[0];
-                var name = step.Op is JournalOp.Copy or JournalOp.Duplicate ? OriginalName(item) : item.Name;
+                var name = step.Op is JournalOp.Copy or JournalOp.Duplicate or JournalOp.Extract ? OriginalName(item) : item.Name;
                 return $"{noun} of “{name}”";
             }
             return $"{noun} of {count} items";
@@ -24,6 +24,8 @@ public static class UndoWording
             JournalOp.Rename => count == 1 ? "Rename" : $"Rename of {count} items",
             JournalOp.Copy => Of("Copy"),
             JournalOp.Duplicate => Of("Duplicate"),
+            JournalOp.Compress => Of("Compress"),
+            JournalOp.Extract => Of("Extract"),
             JournalOp.NewFolder => count == 1 ? "New folder" : $"New folder × {count}",
             JournalOp.NewFile => count == 1 ? "New file" : $"New file × {count}",
             JournalOp.Recycle => count == 1 ? "Delete" : $"Delete of {count} items",
