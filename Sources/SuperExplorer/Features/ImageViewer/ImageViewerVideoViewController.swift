@@ -122,6 +122,57 @@ final class ImageViewerVideoViewController: NSViewController, ExternalMediaPlaye
 
     func pause() { player.pause() }
 
+    /// The player's own trim bar can be shown (a playable local file; not while it is already up).
+    var canTrim: Bool { phase == "ready" && playerView.canBeginTrimming }
+
+    /// Show the system's trim bar; `completion` gets whether the user chose "Trim" (not Cancel).
+    func beginTrimming(_ completion: @escaping @MainActor (Bool) -> Void) {
+        guard canTrim else { return }
+        player.pause()
+        playerView.beginTrimming { result in
+            MainActor.assumeIsolated { completion(result == .okButton) }
+        }
+    }
+
+    /// The part the trim bar chose, in seconds. The bar writes it into the player item's playback end times.
+    var trimRange: (start: Double, end: Double)? {
+        guard let item = player.currentItem else { return nil }
+        let total = item.duration.isNumeric ? item.duration.seconds : 0
+        let start = item.reversePlaybackEndTime.isNumeric ? max(0, item.reversePlaybackEndTime.seconds) : 0
+        let end = item.forwardPlaybackEndTime.isNumeric ? item.forwardPlaybackEndTime.seconds : total
+        guard total > 0 else { return nil }
+        return (start, min(end, total))
+    }
+
+    /// Take the trim bar's bounds off the player: the viewer keeps playing the whole clip, whatever was chosen for the copy.
+    func resetTrimRange() {
+        player.currentItem?.forwardPlaybackEndTime = .invalid
+        player.currentItem?.reversePlaybackEndTime = .invalid
+    }
+
+    /// The video played to its end (and has not been restarted).
+    var hasEnded: Bool { ended }
+
+    /// Play on from where it was paused (the slideshow's resume).
+    func resume() {
+        guard phase == "ready", player.timeControlStatus == .paused else { return }
+        applyMute()
+        MediaPlayback.pausePreviews()
+        player.play()
+    }
+
+    /// Play from the start.
+    func restart() {
+        guard phase == "ready" else { return }
+        ended = false
+        player.seek(to: .zero)
+        applyMute()
+        player.play()
+    }
+
+    /// Where the player is (the frame Copy takes).
+    var currentTime: CMTime { player.currentTime() }
+
     /// Space: play / pause. At the end, play starts over.
     func togglePlayback() {
         guard phase == "ready" else { return }

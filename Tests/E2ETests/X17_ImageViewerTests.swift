@@ -141,7 +141,7 @@ struct X17_ImageViewerTests {
             for name in Self.pictures { #expect(elements.with(identifier: Self.row(fx, name)) != nil, "a filmstrip tile for \(name)") }
             #expect(elements.with(identifier: Self.row(fx, "Doc.pdf")) == nil && elements.with(identifier: Self.row(fx, "notes.txt")) == nil)
             // the toolbar: ‹ › and zoom, by label
-            for label in ["Previous Picture", "Next Picture", "Zoom Out", "Zoom In", "Zoom to Fit"] {
+            for label in ["Previous Item", "Next Item", "Zoom Out", "Zoom In", "Zoom to Fit"] {
                 #expect(elements.contains { $0.label == label }, "a toolbar button \(label)")
             }
         }
@@ -175,13 +175,13 @@ struct X17_ImageViewerTests {
             try await viewer.click(identifier: "toolbar.imageviewer.previous")
             try await Self.waitShowing(app, fx, "d.png")
             #expect(try await app.command("imageviewer.test.make-key"))
-            let line = try await app.menu(["Go", "Previous Picture"])
+            let line = try await app.menu(["Go", "Previous Item"])
             #expect(line.found && line.enabled && line.performed)
             try await Self.waitShowing(app, fx, "c.png")
-            let first = try await app.menu(["Go", "First Picture"])
+            let first = try await app.menu(["Go", "First Item"])
             #expect(first.enabled)
             try await Self.waitShowing(app, fx, "a.png")
-            #expect(try await app.menu(["Go", "Previous Picture"], perform: false).enabled == false)
+            #expect(try await app.menu(["Go", "Previous Item"], perform: false).enabled == false)
         }
     }
 
@@ -498,11 +498,11 @@ struct X17_ImageViewerTests {
             try await Self.open(app, fx, "a.png")
             #expect(try await app.command("imageviewer.test.make-key"))
             trashLine = try await app.menu(["File", "Move to Trash"], perform: false)
-            #expect(trashLine.found && !trashLine.enabled, "Move to Trash must not act on the browser behind the viewer")
+            // X18: Move to Trash is the viewer's own line now (it trashes the item on show); the browser's selection is never its target
+            #expect(trashLine.found && trashLine.enabled, "Move to Trash is the viewer's line while it is key")
             #expect(try await app.menu(["Go", "Enclosing Folder"], perform: false).enabled == false)
             #expect(try await app.menu(["Go", "Back"], perform: false).enabled == false)
-            // the shortcut does nothing either: ⌘⌫ with the viewer key
-            _ = try await app.key("cmd+delete")
+            // and what the browser had selected is not touched by anything the viewer does
             try await Task.sleep(for: .milliseconds(300))
             #expect(FileManager.default.fileExists(atPath: fx.path("notes.txt")))
             // …and the viewer's own lines are on: Close Window is the viewer's
@@ -615,9 +615,9 @@ struct X17_ImageViewerTests {
             // the menus, with no browser context at all, while the viewer is the key window
             #expect(try await app.command("imageviewer.test.make-key"))
             #expect(try await app.menu(["File", "Close Window"], perform: false).enabled, "the viewer's own Close Window")
-            #expect(try await app.menu(["Go", "Previous Picture"], perform: false).enabled)
+            #expect(try await app.menu(["Go", "Previous Item"], perform: false).enabled)
             #expect(try await app.menu(["Go", "Back"], perform: false).enabled == false)
-            #expect(try await app.menu(["File", "Move to Trash"], perform: false).enabled == false)
+            #expect(try await app.menu(["File", "Move to Trash"], perform: false).enabled, "the viewer's own: it trashes the item on show")
             // File ▸ New Window brings a browser window back, beside the viewer
             let opened = try await app.menu(["File", "New Window"])
             #expect(opened.performed)

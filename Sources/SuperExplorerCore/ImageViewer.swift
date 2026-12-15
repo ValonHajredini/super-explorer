@@ -212,15 +212,18 @@ public struct ImageViewerMemory: Codable, Equatable, Sendable {
     public static let namespace = "image-viewer"
 
     public var showsFilmstrip = true
+    /// X18: the inspector (⌘I) is open.
+    public var showsInspector = false
     public var frame: SessionFrame?
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case showsFilmstrip, frame }
+    private enum CodingKeys: String, CodingKey { case showsFilmstrip, showsInspector, frame }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         showsFilmstrip = (try? c.decodeIfPresent(Bool.self, forKey: .showsFilmstrip)) ?? true
+        showsInspector = (try? c.decodeIfPresent(Bool.self, forKey: .showsInspector)) ?? false
         frame = (try? c.decodeIfPresent(SessionFrame.self, forKey: .frame)) ?? nil
     }
 }

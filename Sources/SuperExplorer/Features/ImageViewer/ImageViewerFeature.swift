@@ -9,24 +9,44 @@ final class ImageViewerFeature: Feature {
         // answers them itself (`CommandHandlingWindow`). View ▸ Zoom In / Zoom Out / Zoom to Fit / Actual Size are P1's, the same lines.
         app.commands.add(
             Command(
-                id: "imageviewer.previous", order: 1, title: String(localized: "Previous Picture"), menu: .go(50, order: 1),
+                id: "imageviewer.previous", order: 1, title: String(localized: "Previous Item"), menu: .go(50, order: 1),
                 when: { _ in false }, run: { _ in }))
         app.commands.add(
             Command(
-                id: "imageviewer.next", order: 2, title: String(localized: "Next Picture"), menu: .go(50, order: 2),
+                id: "imageviewer.next", order: 2, title: String(localized: "Next Item"), menu: .go(50, order: 2),
                 when: { _ in false }, run: { _ in }))
         app.commands.add(
             Command(
-                id: "imageviewer.first", order: 3, title: String(localized: "First Picture"), menu: .go(50, order: 3),
+                id: "imageviewer.first", order: 3, title: String(localized: "First Item"), menu: .go(50, order: 3),
                 when: { _ in false }, run: { _ in }))
         app.commands.add(
             Command(
-                id: "imageviewer.last", order: 4, title: String(localized: "Last Picture"), menu: .go(50, order: 4),
+                id: "imageviewer.last", order: 4, title: String(localized: "Last Item"), menu: .go(50, order: 4),
                 when: { _ in false }, run: { _ in }))
         app.commands.add(
             Command(
                 id: "imageviewer.filmstrip", order: 5, title: String(localized: "Show Filmstrip"), menu: .view(31, order: 1),
                 when: { _ in false }, run: { _ in }))
+
+        // X18 · what Preview does with a picture: turn it (the chords are taken from the browser's lines while the viewer is key —
+        // `ViewerMenuKeys`), print it, hand it to another app, trim a video, run the slideshow.
+        func viewerLine(
+            _ id: String, order: Int, _ title: String, keys: String? = nil, symbol: String? = nil, menu: MenuPlacement
+        ) {
+            app.commands.add(
+                Command(
+                    id: id, order: order, title: title, keys: keys.flatMap { KeyChord($0) }, menu: menu, symbol: symbol,
+                    when: { _ in false }, run: { _ in }))
+        }
+        viewerLine("imageviewer.rotate-left", order: 6, String(localized: "Rotate Left"), symbol: "rotate.left", menu: .view(32, order: 1))
+        viewerLine("imageviewer.rotate-right", order: 7, String(localized: "Rotate Right"), symbol: "rotate.right", menu: .view(32, order: 2))
+        viewerLine("imageviewer.slideshow", order: 8, String(localized: "Start Slideshow"), keys: "cmd+shift+f", symbol: "play.rectangle", menu: .view(33, order: 1))
+        viewerLine("imageviewer.trim", order: 9, String(localized: "Trim…"), symbol: "scissors", menu: .edit(60, order: 1))
+        viewerLine("imageviewer.open-editor", order: 10, String(localized: "Open in Preview"), symbol: "pencil.tip.crop.circle", menu: .file(11, order: 1))
+        viewerLine("imageviewer.desktop-picture", order: 11, String(localized: "Set Desktop Picture"), symbol: "photo.on.rectangle", menu: .file(21, order: 1))
+        viewerLine("imageviewer.print", order: 12, String(localized: "Print…"), keys: "cmd+p", symbol: "printer", menu: .file(60, order: 1))
+
+        ViewerRotateUndo.didWrite = { ImageViewerCoordinator.shared.controller?.fileWasTurned($0) }
 
         app.testState.add(
             TestStateContribution(id: "imageviewer") {
@@ -52,12 +72,27 @@ final class ImageViewerFeature: Feature {
                     runWithoutWindow: { if let viewer = ImageViewerCoordinator.shared.controller { run(viewer) } },
                     run: { _ in if let viewer = ImageViewerCoordinator.shared.controller { run(viewer) } }))
         }
-        test("make-key") { KeyWindowCommands.simulated = $0 }
-        test("release-key") { _ in KeyWindowCommands.simulated = nil }
+        test("make-key") { $0.simulateKey(true) }
+        test("release-key") { $0.simulateKey(false) }
+        // X18 seams: the slideshow's clock is `SE_SLIDESHOW_INTERVAL_MS`; these drive what a press would
+        test("slideshow-start") { $0.startSlideshow() }
+        test("slideshow-end") { $0.endSlideshow() }
+        test("reduce-motion-on") { $0.forcedReduceMotion = true }
+        test("reduce-motion-off") { $0.forcedReduceMotion = false }
+        test("inspector-toggle") { $0.toggleInspector() }
+        // Trim without the trim bar: the range comes from the file `SE_TEST_TRIM` names inside the user data (`<start> <end>` seconds)
+        test("trim-export") { $0.exportTrimFromSeam() }
+        test("trim-cancel") { $0.cancelTrim() }
         test("hover-on") { $0.setHovering(true) }
         test("hover-off") { $0.setHovering(false) }
         test("full-screen") { $0.window?.toggleFullScreen(nil) }
         // the user drags and sizes the window
+        // wide enough for every tool (the toolbar folds into its » menu when the window is narrow, as any toolbar does), and as narrow as allowed
+        test("widen") { $0.window?.setFrame(NSRect(x: 80, y: 120, width: 1240, height: 720), display: true) }
+        test("narrow") { viewer in
+            let size = ImageViewerLayout.minContentSize
+            viewer.window?.setContentSize(NSSize(width: size.width, height: size.height))
+        }
         test("resize") { $0.window?.setFrame(NSRect(x: 120, y: 160, width: 760, height: 560), display: true) }
     }
 }

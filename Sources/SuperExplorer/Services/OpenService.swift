@@ -32,6 +32,20 @@ final class OpenService {
         }
     }
 
+    /// The pictures set as a desktop picture (X18's Set Desktop Picture). Recorded, never done, under e2e: a test must not change the
+    /// developer's wallpaper.
+    private(set) var desktopPictures: [String] = []
+
+    /// Make `url` the desktop picture of `screen` (the screen the viewer is on).
+    func setDesktopPicture(_ url: URL, on screen: NSScreen?) throws {
+        if recordOnly {
+            desktopPictures.append(url.path)
+            return
+        }
+        guard let screen else { return }
+        try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: [:])
+    }
+
     func reveal(_ url: URL) { reveal([url]) }
 
     private func isApplicationBundle(_ url: URL) -> Bool { url.pathExtension.lowercased() == "app" }

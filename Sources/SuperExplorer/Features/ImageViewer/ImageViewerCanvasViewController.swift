@@ -19,6 +19,11 @@ final class ImageViewerCanvasViewController: NSViewController {
     private var bitmapSide = 0
     private var loadState = "empty"
     private var showTask: Task<Void, Never>?
+    /// The picture is turned this many quarter turns clockwise **on the screen** (X18): a turn the file cannot store, or one whose write
+    /// is still going. 0…3.
+    private(set) var screenTurns = 0
+    /// The next picture put on screen is the file as it is now: the on-screen turn that stood for the write is dropped with it.
+    private var dropTurnsOnPresent = false
 
     /// The zoom or what is on show changed: the window's toolbar and menu lines follow.
     var onChange: (() -> Void)?
@@ -104,9 +109,12 @@ final class ImageViewerCanvasViewController: NSViewController {
 
     /// Show `url`: at once when its first pass was decoded ahead, else when it arrives (the picture before stays until then). The next
     /// picture always opens fitted.
-    func show(_ url: URL) {
+    func show(_ url: URL, turns: Int = 0) {
         showTask?.cancel()
+        // the same picture drawn again keeps what it was waiting for (a turn written into the file); another picture starts clean
+        if self.url != url { dropTurnsOnPresent = false }
         self.url = url
+        screenTurns = turns
         canvas.setAccessibilityLabel(url.lastPathComponent)
         scrollView.setAccessibilityLabel(url.lastPathComponent)
         loadState = "loading"
@@ -133,12 +141,54 @@ final class ImageViewerCanvasViewController: NSViewController {
         scrollView.setAccessibilityLabel(renamed.lastPathComponent)
     }
 
-    /// A picture on screen that changed on disk is drawn again.
-    func reload() {
+    /// A picture on screen that changed on disk is drawn again. `turns` stays on it until the new pass is on screen; `dropTurns` then drops
+    /// it (the file now holds the turn itself — drawn from disk it is the same picture, so nothing flashes).
+    func reload(dropTurns: Bool = false) {
         guard let url else { return }
+        let turns = screenTurns
         loader.forget(url)
-        show(url)
+        if dropTurns { dropTurnsOnPresent = true }
+        show(url, turns: turns)
     }
+
+    /// Turn the picture on show to `turns` quarter turns clockwise on the screen (what Rotate Left / Right do at once), refitted.
+    func setScreenTurns(_ turns: Int) {
+        let normalized = ((turns % 4) + 4) % 4
+        guard original != nil, normalized != screenTurns else { return }
+        screenTurns = normalized
+        draw()
+        applyFit()
+        centerPicture()
+        onTurned?()
+    }
+
+    /// The quarter turns the screen holds that the file does not (a turn already written is in the file even while the old drawing stays
+    /// up until the file's own pass replaces it).
+    var turnsNotInFile: Int { dropTurnsOnPresent ? 0 : screenTurns }
+
+    /// There is a picture on show that can be turned.
+    var canRotate: Bool { original != nil && loadState == "loaded" }
+
+    /// The picture on show was turned (the Live Text overlay, the inspector's dimensions…).
+    var onTurned: (() -> Void)?
+
+    /// What Live Text reads: the picture as decoded, and how the screen turns it. VisionKit asks the image for its pixels on a queue of
+    /// its own, which the turned drawing (`rotated`, a drawing handler that touches the main actor) must never see.
+    var analysisInput: (image: NSImage, orientation: CGImagePropertyOrientation)? {
+        guard let original, loadState == "loaded" else { return nil }
+        let turns = ((screenTurns % 4) + 4) % 4
+        let orientation: CGImagePropertyOrientation = [.up, .right, .down, .left][turns]
+        return (original, orientation)
+    }
+
+    /// The picture's own view (the Live Text overlay sits on it, so it zooms and pans with the picture).
+    var imageView: NSImageView { canvas }
+
+    /// A better rendering of the same picture was drawn (the second, full-detail pass of a big one).
+    var onDetailed: (() -> Void)?
+
+    /// The bitmap on show, as drawn (turned on the screen): what Copy, Print, Live Text and the desktop picture use.
+    var shownImage: NSImage? { canvas.image }
 
     /// Nothing to show (the viewer was emptied).
     func clear() {
@@ -167,6 +217,7 @@ final class ImageViewerCanvasViewController: NSViewController {
         original = NSImage(cgImage: cg, size: current.size)
         bitmapSide = max(cg.width, cg.height)
         draw()
+        onDetailed?()
     }
 
     private func present(_ prepared: ImageViewerLoader.Prepared) {
@@ -196,6 +247,10 @@ final class ImageViewerCanvasViewController: NSViewController {
         loadState = "loaded"
         message.isHidden = true
         original = image
+        if dropTurnsOnPresent {
+            screenTurns = 0
+            dropTurnsOnPresent = false
+        }
         isFit = true  // the next picture opens fitted again
         draw()
         applyFit()
@@ -212,9 +267,10 @@ final class ImageViewerCanvasViewController: NSViewController {
 
     private func draw() {
         guard let original else { return }
-        natural = original.size
-        canvas.image = original
-        canvas.frame = NSRect(origin: .zero, size: original.size)
+        let shown = ImagePreviewViewController.rotated(original, by: screenTurns * 90)
+        natural = shown.size
+        canvas.image = shown
+        canvas.frame = NSRect(origin: .zero, size: shown.size)
     }
 
     // MARK: zoom
@@ -294,7 +350,7 @@ final class ImageViewerCanvasViewController: NSViewController {
     var testState: [String: Any] {
         var result: [String: Any] = [
             "state": loadState, "path": url?.path ?? "", "fit": isFit, "zoomPercent": (percent * 10).rounded() / 10,
-            "zoomLabel": ImageZoom.label(percent: isFit ? nil : percent), "bitmapSide": bitmapSide,
+            "zoomLabel": ImageZoom.label(percent: isFit ? nil : percent), "bitmapSide": bitmapSide, "screenTurns": screenTurns,
             "message": message.isHidden ? "" : message.stringValue,
         ]
         if isViewLoaded {

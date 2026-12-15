@@ -49,6 +49,17 @@ final class SharePresenter: NSObject, NSSharingServicePickerDelegate {
         if offers.count > 20 { offers.removeFirst(offers.count - 20) }
     }
 
+    /// Share from a window that is not a browser window (X18's picture viewer toolbar): the picker hangs from the toolbar's right side.
+    func share(_ urls: [URL], from window: NSWindow, source: String) {
+        guard !urls.isEmpty, let content = window.contentView else { return }
+        let layout = window.contentLayoutRect
+        let anchor = NSRect(x: layout.maxX - 130, y: layout.maxY - 1, width: 2, height: 2)
+        guard isE2E else { return show(urls, anchor: anchor, in: content) }
+        let flipped = CGRect(x: anchor.minX, y: window.frame.height - anchor.maxY, width: anchor.width, height: anchor.height)
+        offers.append(Offer(source: source, paths: Self.note(urls), anchor: flipped))
+        if offers.count > 20 { offers.removeFirst(offers.count - 20) }
+    }
+
     private func show(_ urls: [URL], anchor: NSRect, in content: NSView) {
         let picker = NSSharingServicePicker(items: urls)
         picker.delegate = self
