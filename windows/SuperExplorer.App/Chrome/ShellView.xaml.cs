@@ -26,7 +26,7 @@ public sealed partial class ShellView : UserControl
     }
 
     /// <summary>Where the panes are (their minimum sizes make the window's).</summary>
-    public FrameworkElement PaneArea => Panes;
+    public FrameworkElement PaneArea => ContentRow;
 
     private void Build()
     {
@@ -34,6 +34,8 @@ public sealed partial class ShellView : UserControl
         foreach (var bar in context.Registry.TopBars.Items) TopBars.Children.Add(bar.Create(context));
         _ = new PaneGrid(Panes, context);
         context.StatusBar = StatusGrid;
+        context.PreviewDock = PreviewDock;
+        context.ContentArea = ContentRow;
         foreach (var item in context.Registry.StatusItems.Items)
             (item.Region switch { StatusRegion.Left => StatusLeft, StatusRegion.Center => (Panel)StatusCenter, _ => StatusRight })
                 .Children.Add(item.Create(context));

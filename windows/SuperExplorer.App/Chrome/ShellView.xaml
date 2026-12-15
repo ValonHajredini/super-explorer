@@ -60,7 +60,15 @@
                     </ResourceDictionary.ThemeDictionaries>
                 </ResourceDictionary>
             </NavigationView.Resources>
-            <Grid x:Name="Panes" />
+            <Grid x:Name="ContentRow">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid x:Name="Panes" />
+                <!-- the preview pane (w_31) docks here; nothing takes room while it is away -->
+                <Grid x:Name="PreviewDock" Grid.Column="1" Visibility="Collapsed" />
+            </Grid>
         </NavigationView>
 
         <Grid x:Name="Overlays" Grid.Row="1" />

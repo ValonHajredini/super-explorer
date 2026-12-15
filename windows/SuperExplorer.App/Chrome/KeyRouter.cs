@@ -69,6 +69,8 @@ public static class KeyRouter
             VirtualKey.PageDown => "pagedown",
             (VirtualKey)0xBF => "/", // the "/?" key (VK_OEM_2)
             (VirtualKey)0xBC => ",", // VK_OEM_COMMA (Settings: Ctrl+,)
+            (VirtualKey)0xBB => "=", // VK_OEM_PLUS, the "+" key (Zoom in: Ctrl+=)
+            (VirtualKey)0xBD => "-", // VK_OEM_MINUS (Zoom out)
             _ => null,
         };
         if (name == null) return null;

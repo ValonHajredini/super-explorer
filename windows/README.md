@@ -370,6 +370,49 @@ Rules are Core (`SuperExplorer.Core/Launcher/`, pure, tested in `LauncherTests`)
 - **Ids**: `launcher.bar`, `launcher.chip:<id>`, `launcher.add`, `launcher.overflow`, `launcher.origin`; sheet: `launcher.source.same|custom`, `launcher.add-app`, `launcher.add-command`, `launcher.row:<id>`, `launcher.when:<id>`, `launcher.pattern:<id>`, `launcher.up|down|remove:<id>`, `launcher.inherit`, `launcher.reset`. State: `features.launcher`.
 - **Hand checks**: a real launch of each app, the real file picker, Visual Studio / Git client detection on another PC.
 
+## The preview pane (w_31) — the renderer contract
+
+Alt+P (View ▸ Preview pane) docks a pane at the right edge of the window (`Features/Preview`, a `PreviewDock` column of `ShellView`).
+It follows the **active pane's** selection: one item → the best renderer for the file, else the pane's own card (shell thumbnail or big
+icon); several → a count, stacked icons and the files' total size (folders not included, said so); nothing → the folder the pane is in.
+Rules are Core (`Preview/PreviewPaneRules.cs`, `ImageZoom.cs`, unit-tested); the pane starts **hidden** (unlike the Mac).
+
+- **One width.** 300 px (260 in a window under 1100 px or with four panes), dragged between 240 and 640 by the pane's left edge
+  (`preview.splitter`, also Left/Right keys, double-click = default), never wider than leaves the panes 320 px. What is selected never
+  changes it. Dragging past the minimum closes the pane (not saved). Settings file `preview.json` = `{visible, width}` (`PreviewStore`).
+- **Room.** Measured against `WindowContext.ContentArea` (everything right of the sidebar): the pane steps aside when the panes would
+  have less than 320 px (the split minimum in a split tab) and comes back 24 px later; the user's wish (`userWants`) is kept. A view with
+  `ViewContribution.HidesPreviewPane`, or a pane whose view a `PaneOverrides` entry replaces (search results), takes it away too.
+  **A pane nobody sees holds no renderer.**
+- **A renderer** = `PreviewRendererContribution(Id, Order, Match, Make)` on `app.PreviewRenderers`. `Match(FileEntry)` is a score
+  (image 20; 0 = not mine; highest wins, the earlier order on a tie; nobody → the card) decided from the entry alone — never touch the
+  disk there. `Make(PreviewRendererContext)` returns an `IPreviewRenderer` (`Element`, `Update(entry)`, `TestState`, `Dispose`).
+  Optional interfaces: `IPreviewZoomable` (View ▸ Zoom commands, Ctrl+= Ctrl+- Ctrl+9 Ctrl+0) and `IPreviewRotatable`.
+- **Lifetime** (`PreviewRendererLifetime`): the controller is kept while the same file stays selected and unchanged; when its size or
+  modified time changes the pane calls `Update(entry)` (refresh in place, keep zoom/scroll, return true; false = replaced by a fresh
+  `Make`); the moment the selection moves on the renderer is **disposed**. Start work in the constructor, cancel it in `Dispose`;
+  never read the disk on the UI thread, bound the work with a `LifoQueue` (newest first, a cancelled waiter leaves the queue unread) —
+  `Features/PreviewImage/ImageDecoding.cs` is the pattern. The pane gives the element exactly the room it has (`ContentHost` clips):
+  wrap or scroll inside; a renderer can never widen the pane. Errors are plain words in the middle of the element, never a throw.
+- **Info rows** `app.PreviewInfoRows` (`Label`, `Priority`, `Value(entry)` → `PreviewRowValue.Text` / `FolderLink`, null = none): rows with
+  the same label collapse to the highest priority that has a value; shown in `Order`. Baseline: Created 10, Modified 20, Size "--" for
+  a folder 25, Where 30 (a link: that folder, item selected). w_27 replaces the folder Size row; images add Dimensions (15).
+  Call `PreviewHub.InvalidateRows()` when a value changes without the file changing.
+- **Sections** `app.PreviewSections` (`When?`, `Create(window, entry)` → `UIElement`) sit under the rows, above the buttons.
+- **Actions** `app.PreviewActions` (`Placement` Button / More / Header, `Title`, `When?`, `Run(PreviewActionContext)`): the bar reads
+  Open · Open with · More… (Add to Drop Stack, Copy as path, Show in File Explorer, Properties); Header = small icon buttons beside the
+  title (never over the content). Run commands or services — not `Process.Start` directly (the baseline ones record under e2e).
+- **Images** (`Features/PreviewImage`): the Windows Imaging Component (`Shell/ImageFile.cs`, scaled decode, EXIF orientation applied
+  in Core) at the size drawn: 1280 px first, then ≤ 4096 px after the picture rested 150 ms; > 64 MP is drawn by the shell thumbnail;
+  never enlarged past 100 % by Fit; Ctrl+wheel and the toolbar zoom in 25 % steps (25–800); double-click toggles Fit / 100 %; Rotate turns the
+  VIEW only. 2 decodes at once, newest first: holding ↓ through 1,000 photos decodes the one you stop on. Not done: crisp pixels from
+  200 %, animated GIF (first frame), SVG (shell thumbnail only), cloud-only files (a message, never downloaded).
+- **Test state**: `features.preview` (`shown`, `userWants`, `width`, `savedWidth`, `target` none/single/multiple/folder, `title`, `subtitle`,
+  `rows`, `renderer`, `rendererState`, `actions`, `hasRoom`, `areaWidth`), `features.preview.recorded` (`revealed`, `openWith`),
+  `features.preview-image` (`requests decoded cancelled failed inFlight peakInFlight liveRenderers`). Ids: `preview.pane`, `preview.title`,
+  `preview.subtitle`, `preview.row:<label>`, `preview.action:<id>`, `preview.more`, `preview.splitter`, `preview.image.*`. Test command
+  `preview.e2e-action` (id) runs an action; env `SE_PREVIEW_DELAY_MS` (only with `SE_E2E=1`) makes every decode wait, cancellably.
+
 ## Dependencies (and why)
 
 | Package | Why |
