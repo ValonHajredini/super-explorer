@@ -24,9 +24,10 @@ nonisolated enum MediaProbe {
         var artwork: CGImage?
     }
 
-    /// The asset of a local file, for the probe, the poster and the player alike. A QuickTime movie can point at media that
-    /// lives somewhere else; one that points at the network is not followed (the preview never goes online for a file). That is
-    /// AVFoundation's default for a local file — said here so it stays the rule if the default ever moves.
+    /// The **only** place an `AVURLAsset` is made (`H1_MediaAssetTests` fails for any other): the probe, the poster, the
+    /// player, the viewer and Get Info. A movie can point at media that lives somewhere else; a reference to the network is
+    /// not followed, so looking at a file never goes online. Said explicitly: an asset made without the option reports that
+    /// it follows everything (`referenceRestrictions == 0`, macOS 27), whatever the SDK header calls the default.
     static func asset(_ url: URL) -> AVURLAsset {
         AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidLocalReferenceToRemote.rawValue])
     }

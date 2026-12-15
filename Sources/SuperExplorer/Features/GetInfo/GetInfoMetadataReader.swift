@@ -44,7 +44,7 @@ nonisolated enum GetInfoMetadataReader {
     // MARK: movies and sound
 
     private static func readMedia(_ url: URL, into metadata: inout GetInfoMetadata) async {
-        let asset = AVURLAsset(url: url)
+        let asset = MediaProbe.asset(url)  // never follows a reference to the network (H1)
         if let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds > 0 {
             metadata.durationSeconds = duration.seconds
         }
