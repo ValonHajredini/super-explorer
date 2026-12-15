@@ -9,21 +9,39 @@ public enum TagStorage {
     public enum Raw: Sendable, Equatable {
         /// The file's tag strings (`[]` = untagged).
         case tags([String])
-        /// The attribute is there but is not a list of strings, or reading it failed: leave the file alone.
+        /// The attribute is there but is not a list of strings, is beyond any real list of tags, or reading it failed:
+        /// leave the file alone.
         case unreadable
     }
 
-    public static func readRaw(_ url: URL) -> Raw {
+    /// The most an attribute of tags may be. A property list can name one long string thousands of times, so a few kilobytes
+    /// from a disk image or a share would otherwise become gigabytes of names when a folder is listed.
+    static let maxAttributeSize = 1 << 20
+    static let maxTags = 500
+    static let maxTagLength = 1_024
+
+    public static func readRaw(_ url: URL) -> Raw { readRaw(url, options: 0) }
+
+    /// Whether the system's own `tagNames` may be asked about this item: it copies every name the attribute lists, so it
+    /// is not asked where `readRaw` refuses — neither for the item nor, if it is a symbolic link, for what it points at.
+    public static func systemMayRead(_ url: URL) -> Bool {
+        readRaw(url, options: 0) != .unreadable && readRaw(url, options: XATTR_NOFOLLOW) != .unreadable
+    }
+
+    private static func readRaw(_ url: URL, options: Int32) -> Raw {
         let path = url.path
-        var size = getxattr(path, attribute, nil, 0, 0, 0)
+        var size = getxattr(path, attribute, nil, 0, 0, options)
         if size < 0 { return errno == ENOATTR ? .tags([]) : .unreadable }
         if size == 0 { return .tags([]) }
+        if size > maxAttributeSize { return .unreadable }
         var buffer = [UInt8](repeating: 0, count: size)
-        size = getxattr(path, attribute, &buffer, buffer.count, 0, 0)
+        size = getxattr(path, attribute, &buffer, buffer.count, 0, options)
         if size < 0 { return errno == ENOATTR ? .tags([]) : .unreadable }
-        guard let list = try? PropertyListSerialization.propertyList(from: Data(buffer.prefix(size)), options: [], format: nil) as? [String]
+        // counted as Foundation objects, which share a repeated name, before any of it is copied into a Swift string
+        guard let list = try? PropertyListSerialization.propertyList(from: Data(buffer.prefix(size)), options: [], format: nil) as? NSArray,
+            list.count <= maxTags, list.allSatisfy({ ($0 as? NSString).map { $0.length <= maxTagLength } ?? false })
         else { return .unreadable }
-        return .tags(list)
+        return .tags(list.compactMap { $0 as? String })
     }
 
     /// The tags of one file as Finder would show them (colours as the file says; the app's `TagColorBook` fills the blanks).

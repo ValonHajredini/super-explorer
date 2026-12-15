@@ -71,12 +71,13 @@ public enum GetInfoReader {
         let name = PathUtil.normalize(path) == "/" ? rootName(url) : url.lastPathComponent
         let isPackage = isDirectoryOnDisk && Packages.isPackageName(name)
 
-        let keys: Set<URLResourceKey> = [
+        var keys: Set<URLResourceKey> = [
             .localizedTypeDescriptionKey, .contentTypeKey, .isApplicationKey, .hasHiddenExtensionKey, .isUserImmutableKey,
-            .tagNamesKey, .volumeNameKey,
+            .volumeNameKey,
         ]
         // a fresh URL: a `URL` caches the resource values it has read, and this is called again for the same item as it changes
         let fresh = URL(fileURLWithPath: path, isDirectory: isDirectoryOnDisk)
+        if TagStorage.systemMayRead(fresh) { keys.insert(.tagNamesKey) }
         let values = try? fresh.resourceValues(forKeys: keys)
         let kind: String = {
             if isDirectoryOnDisk, !isPackage { return values?.localizedTypeDescription ?? Kinds.kind(forName: name, isDirectory: true) }
