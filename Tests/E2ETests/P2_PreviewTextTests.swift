@@ -439,10 +439,10 @@ struct P2_PreviewTextTests {
             try await app.waitUntil("opened") { Self.text($0)["openedLinks"].strings == ["https://example.com/docs"] }
 
             // the right-click menu of a link offers nothing that would open it without the question ("Open With", Quick Look of the
-            // page) and nothing that edits. (Its "Open Link" is sent to the key window's text view, which asks like a click; an e2e
-            // app has no key window, so choosing it here would do nothing.)
+            // page) and nothing that edits. macOS 27.2.1 dropped "Open Link" from a text view's own link menu (seen on a bare
+            // NSTextView); where the system still offers it, it asks like a click.
             let lines = try #require(try await app.contextMenu(x: x + w / 2, y: y + h / 2), "the link has a menu")
-            #expect(lines.contains("Open Link") && lines.contains("Copy Link"), "\(lines)")
+            #expect(lines.contains("Copy Link"), "\(lines)")
             for gone in ["Open With", "Quick Look", "Cut", "Paste", "Font", "Spelling", "Substitutions"] {
                 #expect(!lines.contains { $0.hasPrefix(gone) }, "\(gone) is in the menu: \(lines)")
             }
