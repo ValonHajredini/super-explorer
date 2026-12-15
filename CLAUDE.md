@@ -1178,6 +1178,14 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
   under them, so their top padding comes out of the tab row: the strip's band stops 8 pt short of its row's bottom
   (`TabStripView.toolbarPadding`), which leaves a 24-pt band for 22-pt tabs and the 18-pt Update capsule (3 pt clear, X19).
   A window saved before X21 keeps its frame, so its files lose the 8 pt; new windows are 8 pt taller (`Metrics.windowSize`).
+  **Control size (X22, `ToolbarItems.useFinderSize`).** In the `.expanded` style AppKit builds the toolbar's controls as `.large` (28 pt)
+  and only stretches their glass capsules to the row (X21), so single buttons were upright ovals (31.5–34 pt wide) and a group's
+  highlight was 24 pt tall in a 36-pt capsule, touching its end. Finder's are `.extraLarge`. There is no setting for it: on every
+  toolbar `refresh` (next run-loop turn) the `.large` controls inside the title bar's `NSToolbarItemViewer`s are made `.extraLarge` —
+  a private class NAME is matched, nothing private is called, and if it changes the toolbar just looks as after X21. The search button
+  is as wide as its folded field, so the field gets a least width of 36 (`se.round`). Tried and dropped: redrawing each symbol on a
+  wider canvas (right outer sizes, wrong insets inside, the magnifier off centre; it also needed an own sidebar button).
+  Compare with Finder by pixel, and look INSIDE the capsules too (icon centring, the highlight's inset), not only at their outlines.
 - A tab's switching (⌃Tab, ⇧⌘], ⌃⇧Tab, ⇧⌘[) is `Tabs.select(offset:)`, not `selectNextTab:` — AppKit only honours that for a key window
   whose tabs have all been on screen (a restored window's other tabs have not). All four chords are in the commands' `extraKeys`, so
   the KeyRouter takes them before any view sees the key (the list's type-select, the key-view loop); the Window menu lists them in

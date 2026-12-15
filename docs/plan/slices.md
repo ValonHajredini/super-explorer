@@ -440,3 +440,10 @@ opens Super Explorer over that Finder" — and chose "no Finder window", for one
   files keep their room.
 - Lane: `Features/PathBar` (the height every toolbar button follows), `Features/Tabs` (the padding above the toolbar), `Theme/Metrics`.
 
+### X22 · The toolbar's buttons have Finder's proportions
+*The owner said (15 December 2026), after X21: "padding left and right is wrong — even the one with one icon looks like an oval".*
+- A button that stands alone — the sidebar button, search, the preview button — is a circle, 36 × 36 pt, as in Finder (they were
+  31.5 to 34 pt wide and 36 tall: upright ovals).
+- The icon sits in the middle of its circle, and in a group the highlight keeps the same distance from the capsule's end as from its
+  top and bottom (it used to touch the end).
+- Lane: `Shell/ToolbarController` (`ToolbarItems.useFinderSize`): the toolbar's controls get the control size Finder's have.

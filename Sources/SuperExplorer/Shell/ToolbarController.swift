@@ -63,6 +63,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
             toolbar.removeItem(at: index)
         }
         // the toolbar's own items (AppKit may hand it copies of what `make` returned), not our `created` cache
+        ToolbarItems.useFinderSize(in: context.controller?.window, items: toolbar.items)
         for item in toolbar.items {
             applyEnabled(to: item, ctx: ctx)
             if let contribution = contributions.first(where: { $0.id == item.itemIdentifier.rawValue }) {
@@ -84,6 +85,37 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
 
 /// Builders for the toolbar items most contributions are.
 enum ToolbarItems {
+    // MARK: Finder's button size (X21, X22)
+
+    /// Finder's toolbar buttons: 36 pt, a button that stands alone a circle.
+    static let buttonSize: CGFloat = 36
+
+    /// The toolbar's controls at the size Finder's have. In the `.expanded` style AppKit builds every button, segmented group and the
+    /// search button as a `.large` control (28 pt) and only STRETCHES its glass capsule to the row's height (X21): the highlight inside a
+    /// group then touches the capsule's ends while it has 4 pt above and below, and a single button is an upright oval. As
+    /// `.extraLarge` controls they are what a unified toolbar's are: 36 pt tall, single buttons 37 pt wide, 37 pt for each button of
+    /// a group, the highlight inset alike all round. AppKit offers no setting for it, so the controls are found in the title bar (inside
+    /// its `NSToolbarItemViewer`s, the one class name relied on) each time the toolbar is refreshed; a control that is not `.large` is
+    /// left alone, so nothing happens twice and a system that builds them differently is simply not touched.
+    static func useFinderSize(in window: NSWindow?, items: [NSToolbarItem]) {
+        // the search button is as wide as its folded field (32 pt even at this size): a least width makes it the circle the others are
+        for case let search as NSSearchToolbarItem in items where !search.searchField.constraints.contains(where: { $0.identifier == "se.round" }) {
+            let least = search.searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: buttonSize)
+            least.identifier = "se.round"
+            least.isActive = true
+        }
+        // next turn: the views of an item that has just been added exist only after the toolbar has laid itself out
+        DispatchQueue.main.async { [weak window] in
+            guard let titleBar = window?.standardWindowButton(.closeButton)?.superview else { return }
+            func walk(_ view: NSView, inItem: Bool) {
+                let inItem = inItem || String(describing: type(of: view)) == "NSToolbarItemViewer"
+                if inItem, let control = view as? NSControl, control.controlSize == .large { control.controlSize = .extraLarge }
+                for child in view.subviews { walk(child, inItem: inItem) }
+            }
+            walk(titleBar, inItem: false)
+        }
+    }
+
     /// A button that runs a command. Its identifier IS the command id, which is how it is enabled from the command's `when`.
     static func commandButton(commandID: String, symbol: String, label: String) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier(commandID))
