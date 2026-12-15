@@ -430,3 +430,13 @@ opens Super Explorer over that Finder" — and chose "no Finder window", for one
 - A folder Super Explorer cannot open (gone, no access) opens in Finder after all.
 - Lane: `Features/FinderTakeover` (`DesktopClickTap`, `FinderTakeover+DesktopClicks`), Core `DesktopClick.swift`. Small seams:
   `WindowManager.takePlace` and `ReplacedWindow` (number 0 = no window to replace). No Hap story.
+
+### X21 · The toolbar's buttons are as big as Finder's
+*The owner said (15 December 2026), with a picture of the toolbar: "the padding on this needs to be bigger, just like on the Finder".*
+- The toolbar's buttons — back / forward / up, the sidebar button, the address bar, the view and layout switches, search, the
+  preview button — are 36 pt tall with 8 pt of room above and below, the measures of a Finder window's toolbar on this macOS
+  (they were 28 pt with 6 and 7.5 pt).
+- The tabs above keep their look (2 pt shorter); the green Update capsule keeps its size. A new window is 8 pt taller, so the
+  files keep their room.
+- Lane: `Features/PathBar` (the height every toolbar button follows), `Features/Tabs` (the padding above the toolbar), `Theme/Metrics`.
+

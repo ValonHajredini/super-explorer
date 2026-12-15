@@ -1169,11 +1169,15 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
   deployment target) and AppKit then gives such an accessory both title bar rows, over the toolbar — a prototype built with `swiftc`
   alone (SDK 27) does not show this. Because the toolbar spans the window, the sidebar and the inspectors have
   `allowsFullHeightLayout = false` and the toolbar has no tracking separators. Tests find tabs as `tab:<index>`, `tab.close:<index>`, `tab.new-button`.
-  The two rows make the title bar 68 pt (the single unified one was 52): a new window is 716 pt tall, and the close button's centre is
+  The two rows make the title bar 76 pt (the single unified one was 52): a new window is 724 pt tall, and the close button's centre is
   (16, 16), not (26, 26).
-  The strip's band stops 6 pt short of its row's bottom (`TabStripView.toolbarPadding`): AppKit puts the `.expanded` toolbar's buttons
-  flush against the top of their row and stretches them with it (a taller item gives taller buttons, not padding), so their top
-  padding comes out of the tab row.
+  **The toolbar's buttons are Finder's size (X21: 36 pt tall, 8 pt above and below — measured against a Finder window on macOS 27.2,
+  where a 52-pt unified toolbar is 8 + 36 + 8).** Two facts of the `.expanded` style make that: (1) AppKit stretches every bordered item
+  to the TALLEST item of the row, so `PathBarView.height` (36) is what sets the height of all the capsules (at 28 they were 28-pt
+  capsules; a taller item gives taller buttons, not padding); (2) it puts them flush against the top of their row and leaves 8 pt
+  under them, so their top padding comes out of the tab row: the strip's band stops 8 pt short of its row's bottom
+  (`TabStripView.toolbarPadding`), which leaves a 24-pt band for 22-pt tabs and the 18-pt Update capsule (3 pt clear, X19).
+  A window saved before X21 keeps its frame, so its files lose the 8 pt; new windows are 8 pt taller (`Metrics.windowSize`).
 - A tab's switching (⌃Tab, ⇧⌘], ⌃⇧Tab, ⇧⌘[) is `Tabs.select(offset:)`, not `selectNextTab:` — AppKit only honours that for a key window
   whose tabs have all been on screen (a restored window's other tabs have not). All four chords are in the commands' `extraKeys`, so
   the KeyRouter takes them before any view sees the key (the list's type-select, the key-view loop); the Window menu lists them in

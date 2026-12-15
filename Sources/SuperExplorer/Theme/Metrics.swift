@@ -9,8 +9,9 @@ enum Metrics {
     /// The least the panes keep when an inspector (the preview pane) takes room on the right: one column of the list.
     static let contentMinWidth: CGFloat = 320
     /// The window the list had (1100 wide) plus the preview pane's 300: opening the pane at its default width leaves the list as wide as before.
-    // 716, not 700: the tab strip's row above the toolbar makes the title bar 16 pt taller (TB1), the files keep their room
-    static let windowSize = NSSize(width: 1400, height: 716)
+    // 724, not 700: the tab strip's row above the toolbar (TB1) and the toolbar's Finder-sized buttons (X21) make the title bar 76 pt,
+    // 24 more than a unified one; the files keep their room
+    static let windowSize = NSSize(width: 1400, height: 724)
     static let windowMinSize = NSSize(width: 640, height: 400)
 
     static let statusBarHeight: CGFloat = 26

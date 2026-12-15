@@ -159,3 +159,4 @@ Open:
 - [x] H5 — owner-only settings files; hostile-file pass over the parsers
 - [x] X20 — a folder double-clicked on the Desktop opens here with no Finder window at all (Accessibility permission; the click is
   caught before Finder). Branch `slice/X20-desktop-double-click`: not reviewed, not merged; installed on the owner's Mac from the branch.
+- [x] X21 — the toolbar's buttons are Finder's size: 36 pt tall, 8 pt above and below (were 28 pt with 6 / 7.5)
