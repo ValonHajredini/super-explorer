@@ -14,6 +14,9 @@ public sealed record FileOpFailure(string Path, FailureReason Reason, int Code =
 {
     public string Name => PathUtil.Name(Path);
 
+    /// <summary>A sentence of its own, when the reason has none ready-made (a refused batch rename, a message from Windows).</summary>
+    public string? Text { get; init; }
+
     public static FileOpFailure FromHResult(string path, int hr) => new(path, ReasonOf(hr), hr);
 
     /// <summary>A Win32 or copy-engine HRESULT as a reason.</summary>
@@ -32,7 +35,7 @@ public sealed record FileOpFailure(string Path, FailureReason Reason, int Code =
         _ => FailureReason.Other,
     };
 
-    public string Sentence => Reason switch
+    public string Sentence => Text is { Length: > 0 } own ? own : Reason switch
     {
         FailureReason.IntoItself => "A folder can’t contain itself.",
         FailureReason.AccessDenied => "You don’t have permission to do that.",

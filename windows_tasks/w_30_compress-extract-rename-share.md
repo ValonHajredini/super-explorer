@@ -4,7 +4,7 @@
 - **Size:** M
 - **Ports Mac story:** I2, P4 (extract)
 - **Depends on:** w_10, w_11
-- **Status:** not started
+- **Status:** done (branch windows/w_30). Compress, Extract here / to…, Rename many and Share work; see windows/README.md "Compress, extract, rename many, share (w_30)". Not verified: the real Windows share window and a real folder-picker (e2e records / reads a file instead); archive symlinks need Developer Mode (otherwise skipped and said).
 
 ## Goal
 The batch tools of the File menu.
