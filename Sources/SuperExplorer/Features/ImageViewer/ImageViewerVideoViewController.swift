@@ -144,6 +144,12 @@ final class ImageViewerVideoViewController: NSViewController, ExternalMediaPlaye
         return (start, min(end, total))
     }
 
+    /// Take the trim bar's bounds off the player: the viewer keeps playing the whole clip, whatever was chosen for the copy.
+    func resetTrimRange() {
+        player.currentItem?.forwardPlaybackEndTime = .invalid
+        player.currentItem?.reversePlaybackEndTime = .invalid
+    }
+
     /// The video played to its end (and has not been restarted).
     var hasEnded: Bool { ended }
 

@@ -31,9 +31,12 @@ extension ImageViewerWindowController {
         guard canTrim else { return }
         guard let url = currentURL else { return }
         content.video.beginTrimming { [weak self] chosen in
-            guard let self, chosen, currentURL == url else { return }
+            guard let self else { return }
+            let range = content.video.trimRange
+            content.video.resetTrimRange()  // the bar leaves its bounds on the player item; the clip on show stays whole
+            guard chosen, currentURL == url else { return }
             let duration = content.video.facts?.duration ?? 0
-            guard let range = content.video.trimRange, VideoTrim.isUseful(start: range.start, end: range.end, duration: duration) else {
+            guard let range, VideoTrim.isUseful(start: range.start, end: range.end, duration: duration) else {
                 tell(String(localized: "Drag the ends of the trim bar to choose the part to keep, then press Trim."))
                 return
             }

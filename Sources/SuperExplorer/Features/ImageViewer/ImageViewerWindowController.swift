@@ -442,7 +442,9 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     func stamp(of url: URL) -> ViewerStamp {
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        var fresh = url
+        fresh.removeAllCachedResourceValues()  // a URL object remembers what it was asked once: the file's date and size are read again
+        let values = try? fresh.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         return ViewerStamp(modified: values?.contentModificationDate, size: values?.fileSize.map(Int64.init))
     }
 
@@ -645,15 +647,21 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
 
     func windowDidEnterFullScreen(_ notification: Notification) { isChangingFullScreen = false }
 
-    func windowWillExitFullScreen(_ notification: Notification) { isChangingFullScreen = true }
+    func windowWillExitFullScreen(_ notification: Notification) {
+        isChangingFullScreen = true
+        // left by the green button or ⌃⌘F while the show ran (the show's own end clears `running` first): the show is over too, and the
+        // toolbar and inspector come back — the window is already on its way out of full screen, so the show does not ask for it again
+        if slideshow.running {
+            slideshow.enteredFullScreen = false
+            endSlideshow()
+        }
+    }
 
     func windowDidExitFullScreen(_ notification: Notification) {
         isChangingFullScreen = false
         window?.backgroundColor = .windowBackgroundColor
         window?.appearance = nil
         filmstrip.isHidden = !memory.showsFilmstrip
-        // left by the green button or ⌃⌘F while the show ran: the show is over too, and the toolbar and inspector come back
-        if slideshow.running { endSlideshow() }
         canvas.takeKeyboard()
     }
 

@@ -42,6 +42,8 @@ struct X17_MediaViewerTests {
         try await app.doubleClick(identifier: X17_ImageViewerTests.row(fx, name))
         try await waitPresenting(app, fx, name, presentation)
         let viewer = try await X17_ImageViewerTests.window(app)
+        // (a window wide enough for the whole toolbar: a narrow one folds the filmstrip button, the last one, into its » menu)
+        #expect(try await app.command("imageviewer.test.widen"))
         // (the first click into a never-key window is spent on making it key — see `X17_ImageViewerTests.open`)
         try await viewer.click(identifier: "toolbar.imageviewer.filmstrip-toggle")
         try await viewer.click(identifier: "toolbar.imageviewer.filmstrip-toggle")

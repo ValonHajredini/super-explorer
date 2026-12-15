@@ -111,9 +111,10 @@ final class ImageViewerCanvasViewController: NSViewController {
     /// picture always opens fitted.
     func show(_ url: URL, turns: Int = 0) {
         showTask?.cancel()
+        // the same picture drawn again keeps what it was waiting for (a turn written into the file); another picture starts clean
+        if self.url != url { dropTurnsOnPresent = false }
         self.url = url
         screenTurns = turns
-        dropTurnsOnPresent = false
         canvas.setAccessibilityLabel(url.lastPathComponent)
         scrollView.setAccessibilityLabel(url.lastPathComponent)
         loadState = "loading"
@@ -146,8 +147,8 @@ final class ImageViewerCanvasViewController: NSViewController {
         guard let url else { return }
         let turns = screenTurns
         loader.forget(url)
+        if dropTurns { dropTurnsOnPresent = true }
         show(url, turns: turns)
-        dropTurnsOnPresent = dropTurns
     }
 
     /// Turn the picture on show to `turns` quarter turns clockwise on the screen (what Rotate Left / Right do at once), refitted.

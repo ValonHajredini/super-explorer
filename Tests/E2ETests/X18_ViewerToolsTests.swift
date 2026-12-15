@@ -91,6 +91,8 @@ struct X18_ViewerToolsTests {
     static func open(_ app: SuperExplorerApp, _ fx: Fixture, _ name: String) async throws -> SuperExplorerApp.OverlayWindow {
         let viewer = try await X17_ImageViewerTests.open(app, fx, name)
         #expect(try await app.command("imageviewer.test.make-key"))
+        // a window wide enough for every tool: a narrow one folds the tools it cannot hold into the toolbar's » menu (see `narrowWindow`)
+        #expect(try await app.command("imageviewer.test.widen"))
         return viewer
     }
 
@@ -186,6 +188,71 @@ struct X18_ViewerToolsTests {
         }
     }
 
+    @Test("a read-only picture is not turned: the viewer says why in plain words, the file is untouched, the picture goes back on screen")
+    func rotateAReadOnlyPicture() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let t = try Self.makeEnv()
+        let path = fx.path("b.jpg")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+            fx.delete()
+            t.trash.delete()
+        }
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: path)
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            let viewer = try await Self.open(app, fx, "b.jpg")
+            #expect(try await viewer.key("cmd+r") == "menu")
+            try await app.waitUntil("the viewer says why") { ($0.feature("imageviewer")["notice"].string ?? "").contains("read-only") }
+            let v = try await Self.viewer(app)
+            #expect(v["turnsWritten"].int == 0)
+            #expect(try v["notice"].string?.contains("b.jpg") == true)
+            #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == bytes, "the file is as it was")
+            #expect(Self.names(fx.path).filter { $0.hasPrefix(".") || $0.contains("tmp") }.isEmpty, "nothing was left beside it")
+            let z = v["zoom"]
+            #expect((z["natural"]["width"].double ?? 0) == 360 && (z["natural"]["height"].double ?? 0) == 240, "the picture is back as the file holds it")
+        }
+    }
+
+    @Test("⌘L, ⌘R and ⌘T are the viewer's only while the viewer is key: the browser's lines get them back, and its ⌘T opens a tab again")
+    func chordsFollowTheKeyWindow() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            func keys() async throws -> [String: String] {
+                let menus = try await app.state()
+                return [
+                    "newTab": menus.menu("File")?.item("New Tab")?.key ?? "?", "editPath": menus.menu("Go")?.item("Edit Path")?.key ?? "?",
+                    "rotateLeft": menus.menu("View")?.item("Rotate Left")?.key ?? "?", "rotateRight": menus.menu("View")?.item("Rotate Right")?.key ?? "?",
+                    "trim": menus.menu("Edit")?.item("Trim…")?.key ?? "?",
+                ]
+            }
+            // a browser window is key: the browser's lines hold the chords, the viewer's lines have none
+            _ = try await Self.open(app, fx, "b.jpg")
+            #expect(try await app.command("imageviewer.test.release-key"))
+            var k = try await keys()
+            #expect(k["newTab"] == "cmd+t" && k["editPath"] == "cmd+l", "browser key: \(k)")
+            #expect(k["rotateLeft"] != "cmd+l" && k["rotateRight"] != "cmd+r" && k["trim"] != "cmd+t", "browser key: \(k)")
+            let tabs = try await app.state().tabCount
+            // the viewer is key: its lines hold them and the browser's let go
+            #expect(try await app.command("imageviewer.test.make-key"))
+            k = try await keys()
+            #expect(k["rotateLeft"] == "cmd+l" && k["rotateRight"] == "cmd+r" && k["trim"] == "cmd+t", "viewer key: \(k)")
+            #expect(k["newTab"] != "cmd+t" && k["editPath"] != "cmd+l", "viewer key: \(k)")
+            // ⌘T with the viewer key is Trim (dimmed on a picture), never a new tab in the browser behind it
+            _ = try? await app.key("cmd+t")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try await app.state().tabCount == tabs, "no tab was opened behind the viewer")
+            // the browser is key again: ⌘T opens a tab
+            #expect(try await app.command("imageviewer.test.release-key"))
+            #expect(try await app.key("cmd+t") == "menu")
+            try await app.waitUntil("the browser's ⌘T opened a tab") { $0.tabCount == tabs + 1 }
+            k = try await keys()
+            #expect(k["newTab"] == "cmd+t" && k["editPath"] == "cmd+l", "browser key again: \(k)")
+        }
+    }
+
     // MARK: Move to Trash
 
     @Test("⌘⌫ moves the picture on show to the Trash (the app's own, through the journal), shows the next one; ⌘Z puts it back")
@@ -271,6 +338,7 @@ struct X18_ViewerToolsTests {
         try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
             let viewer = try await X17_MediaViewerTests.open(app, fx, "clip.mp4", as: "video")
             #expect(try await app.command("imageviewer.test.make-key"))
+            #expect(try await app.command("imageviewer.test.widen"))
             #expect(try await app.command("imageviewer.test.inspector-toggle"))
             try await app.waitUntil("the inspector shows the clip's facts") { state in
                 let inspector = state.feature("imageviewer")["inspector"]
@@ -461,6 +529,7 @@ struct X18_ViewerToolsTests {
         try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
             let viewer = try await X17_MediaViewerTests.open(app, fx, "clip.mp4", as: "video")
             #expect(try await app.command("imageviewer.test.make-key"))
+            #expect(try await app.command("imageviewer.test.widen"))
             try await app.waitUntil("the video can be trimmed") { $0.feature("imageviewer")["trim"]["trimmable"].bool == true }
             // the trim button and ⌘T are the viewer's while it is key
             #expect(try await app.menu(["Edit", "Trim…"], perform: false).enabled)
@@ -498,6 +567,7 @@ struct X18_ViewerToolsTests {
         try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
             let viewer = try await X17_MediaViewerTests.open(app, fx, "clip.mp4", as: "video")
             #expect(try await app.command("imageviewer.test.make-key"))
+            #expect(try await app.command("imageviewer.test.widen"))
             let items = try await Self.viewer(app)["toolbarItems"].array
             let labels = Dictionary(uniqueKeysWithValues: items.map { ($0["id"].string ?? "", $0["label"].string ?? "") })
             let enabled = Dictionary(uniqueKeysWithValues: items.map { ($0["id"].string ?? "", $0["enabled"].bool ?? false) })
@@ -552,6 +622,24 @@ struct X18_ViewerToolsTests {
 
     // MARK: screenshots
 
+    @Test("the window opens as narrow as 640 and the toolbar folds natively: ‹ › and the title stay, the rest goes into the » menu and works from there")
+    func narrowWindow() async throws {
+        let fx = try Fixture.make(Self.tree())
+        let t = try Self.makeEnv()
+        defer { fx.delete(); t.trash.delete() }
+        try await SuperExplorerApp.withApp(startPath: fx.path, env: t.env) { app in
+            let viewer = try await X17_ImageViewerTests.open(app, fx, "b.jpg")
+            #expect(try await app.command("imageviewer.test.make-key"))
+            #expect(try await app.command("imageviewer.test.narrow"))
+            try await app.waitUntil("the window is narrow") { (($0.feature("imageviewer")["frame"]["width"].double) ?? 0) <= 700 }
+            let window = try await Self.viewer(app)
+            let width = window["frame"]["width"].double ?? 0
+            #expect(width >= 640 - 1, "never narrower than the minimum: \(width)")
+            let ids = try await viewer.elements().compactMap(\.identifier).filter { $0.hasPrefix("toolbar.imageviewer.") }
+            #expect(ids.contains("toolbar.imageviewer.previous") && ids.contains("toolbar.imageviewer.next"), "‹ › stay in the bar: \(ids)")
+        }
+    }
+
     @Test("the viewer with the inspector open on a photo, and the slideshow on black", .needsAwakeDisplay)
     func screenshots() async throws {
         var tree = Self.tree()
@@ -573,6 +661,12 @@ struct X18_ViewerToolsTests {
             try await app.waitUntil("the slideshow is full screen") { $0.feature("imageviewer")["fullScreen"].bool == true }
             try await Task.sleep(for: .seconds(2))
             try await Self.shoot(app, "X18-slideshow")
+            #expect(try await app.command("imageviewer.test.slideshow-end"))
+            try await app.waitUntil("the slideshow is over") { $0.feature("imageviewer")["fullScreen"].bool == false && $0.feature("imageviewer")["isChangingFullScreen"].bool == false }
+            // the narrowest window the viewer opens at: the toolbar folds what does not fit into its » menu
+            #expect(try await app.command("imageviewer.test.narrow"))
+            try await Task.sleep(for: .seconds(1))
+            try await Self.shoot(app, "X18-narrow-toolbar")
         }
     }
 

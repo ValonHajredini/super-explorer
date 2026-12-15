@@ -87,6 +87,12 @@ final class ImageViewerFeature: Feature {
         test("hover-off") { $0.setHovering(false) }
         test("full-screen") { $0.window?.toggleFullScreen(nil) }
         // the user drags and sizes the window
+        // wide enough for every tool (the toolbar folds into its » menu when the window is narrow, as any toolbar does), and as narrow as allowed
+        test("widen") { $0.window?.setFrame(NSRect(x: 80, y: 120, width: 1240, height: 720), display: true) }
+        test("narrow") { viewer in
+            let size = ImageViewerLayout.minContentSize
+            viewer.window?.setContentSize(NSSize(width: size.width, height: size.height))
+        }
         test("resize") { $0.window?.setFrame(NSRect(x: 120, y: 160, width: 760, height: 560), display: true) }
     }
 }
