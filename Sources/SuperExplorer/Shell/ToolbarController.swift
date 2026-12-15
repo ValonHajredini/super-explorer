@@ -29,7 +29,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         let address = contributions.filter { $0.placement == .address }.map { NSToolbarItem.Identifier($0.id) }
         let trailing = contributions.filter { $0.placement == .trailing }.map { NSToolbarItem.Identifier($0.id) }
         let inspector = contributions.filter { $0.placement == .inspector }.map { NSToolbarItem.Identifier($0.id) }
-        return [ToolbarItems.sidebarID] + navigation + address + [.flexibleSpace] + trailing + inspector
+        return [.toggleSidebar] + navigation + address + [.flexibleSpace] + trailing + inspector
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -40,13 +40,10 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
-        if identifier == ToolbarItems.sidebarID { return ToolbarItems.sidebarButton() }
         guard let contribution = contributions.first(where: { $0.id == identifier.rawValue }) else { return nil }
         // `flag` = the item goes into the toolbar; the customisation palette asks for its own copies
         if flag, let existing = created[contribution.id] { return existing }
         let item = contribution.make(context)
-        // (the search item takes a picture only once it is in the toolbar: `refresh` gives it its own)
-        if !(item is NSSearchToolbarItem) { ToolbarItems.makeRound(item) }
         if contribution.placement == .navigation { item.isNavigational = true }
         item.visibilityPriority = contribution.priority
         if flag { created[contribution.id] = item }
@@ -65,16 +62,9 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         where [.sidebarTrackingSeparator, .inspectorTrackingSeparator].contains(toolbar.items[index].itemIdentifier) {
             toolbar.removeItem(at: index)
         }
-        // …and one saved before X22 has the system's sidebar button, which cannot be made round: ours takes its place
-        if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == .toggleSidebar }) {
-            toolbar.removeItem(at: index)
-            if !toolbar.items.contains(where: { $0.itemIdentifier == ToolbarItems.sidebarID }) {
-                toolbar.insertItem(withItemIdentifier: ToolbarItems.sidebarID, at: index)
-            }
-        }
         // the toolbar's own items (AppKit may hand it copies of what `make` returned), not our `created` cache
+        ToolbarItems.useFinderSize(in: context.controller?.window, items: toolbar.items)
         for item in toolbar.items {
-            ToolbarItems.makeRound(item)   // the search item takes its picture only once it is in the toolbar
             applyEnabled(to: item, ctx: ctx)
             if let contribution = contributions.first(where: { $0.id == item.itemIdentifier.rawValue }) {
                 contribution.refresh?(item, context)
@@ -95,78 +85,35 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
 
 /// Builders for the toolbar items most contributions are.
 enum ToolbarItems {
-    // MARK: single buttons are circles (X22)
-    //
-    // Finder's one-button toolbar items are 36 × 36 (measured on macOS 27.2). In the `.expanded` style AppKit makes the capsule as wide as
-    // the item's picture plus a fixed padding and offers no width of its own: a symbol is drawn 1.3 × its size and gets 10.5 pt (an 18-pt
-    // symbol: 34 pt wide — an upright oval once the buttons are 36 pt tall, X21), a plain picture gets the same padding unscaled, and the
-    // search button's own padding is 9 pt. So each single button gets its symbol, at the size AppKit would draw it, on a canvas that
-    // makes the capsule 36 pt wide.
-    static let capsuleWidth: CGFloat = 36
-    private static let symbolScale: CGFloat = 1.3
+    // MARK: Finder's button size (X21, X22)
 
-    /// A single bordered button (not a group, not a custom view): its symbol on a canvas that makes the capsule a circle.
-    static func makeRound(_ item: NSToolbarItem) {
-        if let group = item as? NSToolbarItemGroup {
-            // a group's buttons get the same room each (a group of one: the sidebar button, a circle)
-            // (a push-button group — back / forward / up — already gets 17 pt around each picture, a choosing one 13)
-            let width = group.subitems.count == 1 ? capsuleWidth - 10.5 : group.selectionMode == .momentary ? pushImageWidth : segmentImageWidth
-            for sub in group.subitems { pad(sub, to: width) }
-            return
+    /// Finder's toolbar buttons: 36 pt, a button that stands alone a circle.
+    static let buttonSize: CGFloat = 36
+
+    /// The toolbar's controls at the size Finder's have. In the `.expanded` style AppKit builds every button, segmented group and the
+    /// search button as a `.large` control (28 pt) and only STRETCHES its glass capsule to the row's height (X21): the highlight inside a
+    /// group then touches the capsule's ends while it has 4 pt above and below, and a single button is an upright oval. As
+    /// `.extraLarge` controls they are what a unified toolbar's are: 36 pt tall, single buttons 37 pt wide, 37 pt for each button of
+    /// a group, the highlight inset alike all round. AppKit offers no setting for it, so the controls are found in the title bar (inside
+    /// its `NSToolbarItemViewer`s, the one class name relied on) each time the toolbar is refreshed; a control that is not `.large` is
+    /// left alone, so nothing happens twice and a system that builds them differently is simply not touched.
+    static func useFinderSize(in window: NSWindow?, items: [NSToolbarItem]) {
+        // the search button is as wide as its folded field (32 pt even at this size): a least width makes it the circle the others are
+        for case let search as NSSearchToolbarItem in items where !search.searchField.constraints.contains(where: { $0.identifier == "se.round" }) {
+            let least = search.searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: buttonSize)
+            least.identifier = "se.round"
+            least.isActive = true
         }
-        let isSearch = item is NSSearchToolbarItem
-        if let search = item as? NSSearchToolbarItem {
-            // its collapsed button is as wide as its (folded) field: a least width on the field is what makes it a circle
-            let field = search.searchField
-            if !field.constraints.contains(where: { $0.identifier == "se.round" }) {
-                let least = field.widthAnchor.constraint(greaterThanOrEqualToConstant: capsuleWidth)
-                least.identifier = "se.round"
-                least.isActive = true
+        // next turn: the views of an item that has just been added exist only after the toolbar has laid itself out
+        DispatchQueue.main.async { [weak window] in
+            guard let titleBar = window?.standardWindowButton(.closeButton)?.superview else { return }
+            func walk(_ view: NSView, inItem: Bool) {
+                let inItem = inItem || String(describing: type(of: view)) == "NSToolbarItemViewer"
+                if inItem, let control = view as? NSControl, control.controlSize == .large { control.controlSize = .extraLarge }
+                for child in view.subviews { walk(child, inItem: inItem) }
             }
-            return
+            walk(titleBar, inItem: false)
         }
-        guard item.view == nil else { return }
-        pad(item, to: capsuleWidth - 10.5)
-    }
-
-    /// The canvas of a button inside a group: Finder gives each about 38 pt.
-    private static let segmentImageWidth: CGFloat = 27.5
-    /// …and its back / forward / up about 37 pt.
-    private static let pushImageWidth: CGFloat = 20
-
-    private static func pad(_ item: NSToolbarItem, to width: CGFloat) {
-        guard let image = item.image, image.size.width > 0, abs(image.size.width - width) > 0.3 else { return }   // (or done before)
-        let drawn = NSSize(width: image.size.width * symbolScale, height: image.size.height * symbolScale)
-        let canvas = NSSize(width: max(width, drawn.width), height: drawn.height)
-        let padded = NSImage(size: canvas, flipped: false) { rect in
-            image.draw(in: NSRect(x: (rect.width - drawn.width) / 2, y: 0, width: drawn.width, height: drawn.height))
-            return true
-        }
-        padded.isTemplate = image.isTemplate
-        padded.accessibilityDescription = image.accessibilityDescription
-        item.image = padded
-    }
-
-    /// The sidebar button. Our own, not `.toggleSidebar`: the system's item takes no other picture. Same action, through the responder
-    /// chain to the split view controller, which also validates it.
-    static let sidebarID = NSToolbarItem.Identifier("sidebar.toggle")
-    static func sidebarButton() -> NSToolbarItem {
-        let label = String(localized: "Sidebar")
-        let button = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier("sidebar.toggle.button"))
-        button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: label)
-        button.label = label
-        button.toolTip = String(localized: "Hide or show the sidebar")
-        button.isBordered = true
-        button.action = #selector(NSSplitViewController.toggleSidebar(_:))
-        // a group of one: a plain button next to the address bar would share its capsule, a group keeps its own
-        let group = NSToolbarItemGroup(itemIdentifier: sidebarID)
-        group.subitems = [button]
-        group.controlRepresentation = .expanded
-        group.selectionMode = .momentary
-        group.label = label
-        group.paletteLabel = label
-        makeRound(group)
-        return group
     }
 
     /// A button that runs a command. Its identifier IS the command id, which is how it is enabled from the command's `when`.
@@ -196,4 +143,3 @@ enum ToolbarItems {
         return group
     }
 }
-
