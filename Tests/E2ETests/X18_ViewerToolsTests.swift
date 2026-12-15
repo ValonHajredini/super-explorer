@@ -519,6 +519,10 @@ struct X18_ViewerToolsTests {
             // Trash: the clip goes, the picture before it shows
             #expect(try await viewer.key("cmd+delete") == "menu")
             try await app.waitUntil("trashed") { _ in !Self.exists(clip) && Self.names(t.trash.path) == ["clip.mp4"] }
+            try await app.waitUntil("the picture that followed is on screen") { state in
+                let v = state.feature("imageviewer")
+                return v["path"].string == fx.path("a.png") && v["zoom"]["state"].string == "loaded"
+            }
             #expect(try await app.menu(["File", "Print…"], perform: false).enabled == true, "the picture that followed can be printed")
         }
     }

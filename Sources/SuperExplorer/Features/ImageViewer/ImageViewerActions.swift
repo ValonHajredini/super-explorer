@@ -224,12 +224,21 @@ enum ViewerClipboard {
         let provider = ImageProvider(url: url, turns: turns, frame: image)
         provider.retainSelf()
         var types: [NSPasteboard.PasteboardType] = [.tiff, .png]
-        if image == nil, turns == 0, let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
+        // (not when the file carries a turn: a paste that ignores the orientation tag would show it unturned, so only the drawn picture is offered)
+        if image == nil, turns == 0, !carriesTurn(url), let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
             types.insert(NSPasteboard.PasteboardType(type.identifier), at: 0)  // the file's own bytes: a JPEG stays a JPEG
         }
         item.setDataProvider(provider, forTypes: types)
         pasteboard.writeObjects([item])
         lastTypes = pasteboard.types?.map(\.rawValue) ?? []
+    }
+
+    private static func carriesTurn(_ url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let orientation = properties[kCGImagePropertyOrientation] as? Int
+        else { return false }
+        return orientation != 1
     }
 
     /// Hands the data out lazily.
