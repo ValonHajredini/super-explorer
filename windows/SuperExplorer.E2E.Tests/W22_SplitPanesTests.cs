@@ -217,7 +217,9 @@ public class W22_SplitPanesTests
 
         await SuperExplorerApp.WithAppAsync(fx.Path, async app =>
         {
-            var state = await app.WaitUntilStateAsync("the panes are back", s => Count(s) == 3 && Layout(s) == "quad");
+            // the model has the panes before the window has laid them out: the frame is {} until then
+            var state = await app.WaitUntilStateAsync("the panes are back and laid out", s => Count(s) == 3 && Layout(s) == "quad"
+                && Pane(s, 1).GetProperty("frame").TryGetProperty("width", out var width) && width.GetDouble() > 0);
             Assert.Equal(2, Active(state));
             Assert.Equal(0.54, Col(state), 3);
             Assert.True(Pane(state, 1).GetProperty("frame").GetProperty("width").GetDouble() > 0);

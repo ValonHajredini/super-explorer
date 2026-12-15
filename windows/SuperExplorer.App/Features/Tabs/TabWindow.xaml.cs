@@ -208,7 +208,9 @@ public sealed partial class TabWindow : Window
     /// </summary>
     private void UpdateMinimum(BrowserTab tab)
     {
-        if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
+        // a window that is closing (or closed: the quit closes every window and a pane's layout changes under it) has no AppWindow any more;
+        // the exception would end the app in XAML's fail-fast
+        if (AppWindow?.Presenter is not OverlappedPresenter presenter) return;
         var model = tab.Context.Model;
         if (model.ActiveTab.Panes.Count <= 1)
         {

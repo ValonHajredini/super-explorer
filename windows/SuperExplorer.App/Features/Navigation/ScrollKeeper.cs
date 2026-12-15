@@ -25,6 +25,7 @@ public sealed class ScrollKeeper
             // after every other follower of the model (the view takes the new rows), and after their layout
             queue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
+                if (model.State.Pane(pane) is null) return; // the pane went (a smaller layout, a closed tab) before this turn came
                 if (restoration.Settle(model.Entries(pane).State == LoadState.Loaded)?.State is { } scroll)
                     view()?.RestoreScrollState(scroll);
             });
