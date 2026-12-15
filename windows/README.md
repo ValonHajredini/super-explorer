@@ -153,14 +153,28 @@ Safety rules, to be kept by whoever adds to this:
 
 For the tasks that follow:
 
-- **Progress and cancel (w_10):** `ShellEngine.Sink` already receives `UpdateProgress` and every item; Windows' own progress
-  window is what shows today. `FileOpsService.Busy` counts what is running.
+- **Progress and cancel (w_10):** see "Transfers" below. New work that copies or moves runs through `TransferCenter`.
 - **Context menu (w_11):** run the commands `edit.cut|copy|paste`, `file.new-folder|new-text-file|new-markdown-file|rename|duplicate|delete|delete-permanently`.
 - **Drag and drop (w_12):** drop through `FileOpsService.TransferAsync(pane, paths, folder, move)`, which journals, selects and
   reports; `DropFiles` builds the `CF_HDROP` block.
 - **Undo, follow moves:** every operation ends in `AppServices.Journal` (`FileJournal.Recorded`), once, with from and to per item;
   `TargetExisted` marks an item that replaced or merged into something.
 - **Another view** (icons): implement `IRenameableView`, register it with `RenameViews`, and draw `CutMarks` faded.
+
+## Transfers (w_10)
+
+Every paste, move and duplicate runs through `App/Features/Transfers/TransferCenter`: `Begin(kind, sources, folder)` the moment
+the user acts (it fixes the order), then `RunAsync(transfer, tracker => …)`, which starts when it is the transfer's turn
+(`Core/Transfers/TransferLanes`: transfers that touch the same folders wait for each other, others run side by side). Record the
+journal inside that callback. The `TransferTracker` goes to `FileOperations.PasteAsync` / `DuplicateAsync`: `Shell`'s
+`ProgressDialog` then stands where Windows' progress window would (`IFileOperation.SetProgressDialog`), so the app gets bytes and
+the current file and can cancel, while Windows' Replace / Skip and elevation questions still appear. Delete and Recycle keep
+Windows' window.
+
+A cancel removes the file being written; finished files stay. Cancelled inside a folder, the folder keeps what was finished (as in
+Explorer) and a copy of it is in the journal. Closing the last window cancels everything, and the process stays until the engine
+has cleaned up. Test state `features.transfers`; `SE_COPY_THROTTLE_MS` (only with `SE_E2E=1`) pauses a copy that long per
+256 KiB. Ids: `toolbar.transfers`, `transfers.title|line|current|cancel:<row>`; command `transfers.show`.
 
 ## Dependencies (and why)
 

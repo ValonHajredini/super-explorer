@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using SuperExplorer.App.Features.Transfers;
 using SuperExplorer.App.Model;
 using SuperExplorer.App.Services;
 using SuperExplorer.Core;
@@ -85,8 +86,15 @@ public sealed class FileOpsService(WindowContext window)
     {
         if (window.Model.State.Pane(pane)?.Path is not { } folder || Clipboard.Read() is not { } files) return;
         var sequence = Clipboard.Sequence;
-        var moved = await TransferAsync(pane, files.Paths, folder, files.Cut);
+        var outcome = await RunTransferAsync(pane, files.Paths, folder, files.Cut);
+        var moved = Moved(outcome, files.Cut);
         var (write, rest) = ClipboardPlan.AfterPaste(files, moved, Clipboard.Sequence == sequence);
+        if (write && outcome.Transferred.Cancelled)
+        {
+            // cancelled part-way: what was neither moved nor refused stays cut
+            var left = TransferPlan.UnfinishedSources(files.Paths, moved, outcome.Transferred.Failures.Select(f => f.Path).ToList());
+            rest = left.Count == 0 ? null : new ClipboardFiles(left, true);
+        }
         if (!write) return;
         try
         {
@@ -103,24 +111,36 @@ public sealed class FileOpsService(WindowContext window)
     /// Copies or moves into a folder, journals it, selects what arrived when <paramref name="pane"/> shows that folder, and tells
     /// of failures. Answers the sources that moved. Paste ends here, and drag and drop should.
     /// </summary>
-    public async Task<IReadOnlyList<string>> TransferAsync(PaneId pane, IReadOnlyList<string> sources, string folder, bool move)
+    public async Task<IReadOnlyList<string>> TransferAsync(PaneId pane, IReadOnlyList<string> sources, string folder, bool move) =>
+        Moved(await RunTransferAsync(pane, sources, folder, move), move);
+
+    private static IReadOnlyList<string> Moved(PasteOutcome outcome, bool move) =>
+        move ? outcome.Transferred.Done.Select(i => i.From!).ToList() : [];
+
+    private async Task<PasteOutcome> RunTransferAsync(PaneId pane, IReadOnlyList<string> sources, string folder, bool move)
     {
-        PasteOutcome outcome;
+        var outcome = new PasteOutcome(new FileOpResult(), new FileOpResult());
+        var center = TransferCenter.For(Services);
+        var transfer = center.Begin(move ? TransferKind.Move : TransferKind.Copy, sources, folder);
         Busy++;
         try
         {
-            using (Services.Directories.ReleaseWatches(move ? sources.ToList() : []))
-                outcome = await Operations().PasteAsync(sources, folder, move);
+            await center.RunAsync(transfer, async tracker =>
+            {
+                using (Services.Directories.ReleaseWatches(move ? sources.ToList() : []))
+                    outcome = await Operations().PasteAsync(sources, folder, move, tracker);
+                // in the transfer's turn, so the journal keeps the order
+                Record(move ? JournalOp.Move : JournalOp.Copy, outcome.Transferred.Done);
+                Record(JournalOp.Duplicate, outcome.Duplicated.Done);
+            });
         }
         finally { Busy--; }
-        Record(move ? JournalOp.Move : JournalOp.Copy, outcome.Transferred.Done);
-        Record(JournalOp.Duplicate, outcome.Duplicated.Done);
         var arrived = outcome.Transferred.Done.Concat(outcome.Duplicated.Done)
             .Select(i => i.To).OfType<string>().Where(p => PathUtil.Same(PathUtil.Parent(p), folder)).ToList();
         await SelectAsync(pane, folder, arrived);
         await TellAsync(outcome.Transferred.Failures.Concat(outcome.Duplicated.Failures).ToList(),
             move ? FileOpAction.Move : FileOpAction.Copy);
-        return move ? outcome.Transferred.Done.Select(i => i.From!).ToList() : [];
+        return outcome;
     }
 
     public async Task DuplicateAsync(PaneId pane)
@@ -128,11 +148,19 @@ public sealed class FileOpsService(WindowContext window)
         if (window.Model.State.Pane(pane) is not { Selection.Count: > 0 } state) return;
         var folder = state.Path;
         var paths = state.Selection.ToList();
-        FileOpResult result;
+        var result = new FileOpResult();
+        var center = TransferCenter.For(Services);
+        var transfer = center.Begin(TransferKind.Duplicate, paths, folder);
         Busy++;
-        try { result = await Operations().DuplicateAsync(paths); }
+        try
+        {
+            await center.RunAsync(transfer, async tracker =>
+            {
+                result = await Operations().DuplicateAsync(paths, tracker);
+                Record(JournalOp.Duplicate, result.Done);
+            });
+        }
         finally { Busy--; }
-        Record(JournalOp.Duplicate, result.Done);
         await SelectAsync(pane, folder, result.Done.Select(i => i.To).OfType<string>().ToList());
         await TellAsync(result.Failures, FileOpAction.Duplicate);
     }

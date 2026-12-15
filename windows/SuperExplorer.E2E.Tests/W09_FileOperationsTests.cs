@@ -175,7 +175,7 @@ public class W09_FileOperationsTests
             await Run(app, "edit.cut");
             await Go(app, fixture.At("To"));
             await Run(app, "edit.paste");
-            await app.PressInDialogAsync("Skip");
+            await app.PressInDialogAsync("Don't move"); // Windows' dialog as it is beside the app's own progress
             await app.WaitUntilStateAsync("done", Quiet);
             Assert.Equal("old", File.ReadAllText(fixture.At("To/same.txt")));
             Assert.Equal("new", File.ReadAllText(fixture.At("From/same.txt")));
@@ -185,7 +185,7 @@ public class W09_FileOperationsTests
 
             // and "replace" is the user's own choice, noted as such in the journal
             await Run(app, "edit.paste");
-            await app.PressInDialogAsync("Replace");
+            await app.PressInDialogAsync("Move and Replace");
             await Journalled(app, 1);
             Assert.Equal("new", File.ReadAllText(fixture.At("To/same.txt")));
             var item = Ops(await app.StateAsync()).GetProperty("journal")[0].GetProperty("items")[0];
@@ -206,7 +206,8 @@ public class W09_FileOperationsTests
             await Run(app, "edit.cut");
             await Go(app, fixture.At("To"));
             await Run(app, "edit.paste");
-            await app.PressInDialogAsync("Skip");
+            await app.PressInDialogAsync("Yes"); // "Do you still want to merge this folder?"
+            await app.PressInDialogAsync("Don't move"); // and then about each file
             await app.WaitUntilStateAsync("done", Quiet);
             Assert.Equal("old", File.ReadAllText(fixture.At("To/Dir/same.txt")));
             Assert.Equal("new", File.ReadAllText(fixture.At("From/Dir/same.txt"))); // skipped, so it stayed
