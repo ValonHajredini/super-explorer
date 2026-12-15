@@ -92,3 +92,6 @@ IsWindowVisible
 PostMessage
 WM_CLOSE
 GetAsyncKeyState
+
+FILE_STANDARD_INFO
+FILE_INFO_BY_HANDLE_CLASS

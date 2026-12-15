@@ -390,6 +390,29 @@ checks the result (version equals `VERSION`, contents, no test seams, signature 
 Help ▸ About Super Explorer shows name, version, build and the licence. Decision, limits and the hand check: `windows_tasks\w_21_installer-and-release.md`.
 **Not done on this machine: the setup.exe was never built or run (Inno Setup absent), nothing was installed, signed or uploaded.**
 
+## Folder sizes (w_27)
+
+View > Show folder sizes (Ctrl+Alt+S, off by default, remembered in `settings\folder-size.json`) fills the details list's Size cell of a folder:
+"Calculating…", then the size. Sizes are measured in the background and kept current; nobody calls "measure this": each window says what it wants.
+
+- **Core, pure and unit-tested** (`SuperExplorer.Core\FolderSize\`): `FolderSizeScheduler` (a value-like type with an explicit `now`: selected folders tier 0 settle 0.3 s,
+  rows on screen tier 1 settle 0.15 s, the rest of a list only while it is sorted by Size; at most 3 walks, a walk nobody wants is cancelled, a running walk is never
+  pre-empted; `Invalidate` marks a folder and every ancestor stale, re-measured after max(0.5 s, 10x its last walk), never later than 30 s after the first change; `Distrust` for a
+  watch that was let go), `FolderSizePolicy` (selection limit 200, a drive root or a mount point is manual only, the disk card's target), `DiskBar` (used / folder slice / free,
+  "too small to show"), `FolderSizeText`, `FolderSizeRanking` (an unmeasured folder is -1 and sorts last in both directions, inside the folders block), `FolderSizeSettings`.
+- **One walker** (`SuperExplorer.Shell\FolderWalker`): `FindFirstFileEx` with `FIND_FIRST_EX_LARGE_FETCH`. Logical bytes from the find data, allocated size from
+  `GetFileInformationByHandleEx(FileStandardInfo)`, a file with several links counted once by (volume serial, file id), junctions and symbolic links not followed,
+  cancellable, with progress ("Calculating… 1.2 GB"). `RecursiveFolderWatcher` is one `ReadDirectoryChangesW` stream per watched root.
+- **App** (`Features\FolderSize`): `FolderSizeStore` (one per app; runs the walks off the UI thread, keeps answers in a thread-safe mirror `Bytes(path)`, 80 ms coalesced
+  `Changed`, watches the demanded roots with a reference count — never a drive root —, batches watcher events 400 ms, follows the file journal at once), `FolderSizeDemand`
+  (per window: the selected folders and the folder the disk card names; with the setting on the folder rows on screen, and all folders while sorted by Size; re-sorts in steps),
+  `FolderSizeCard` (under the sidebar disk card: "Selected folder" / "This folder", its size, its slice in a bar of its own, the legend, and **Calculate** for a drive root).
+- **Seams added to other lanes (all additive):** `ListSizeSeam` (the Size cell of a folder row, redrawn in place; the visible rows of a list), `PaneEntries.FolderSizes` /
+  `BrowserModel.FolderSizes` + `EntryPipeline.Display(..., folderSizes)` (sort by Size with real sizes), `StatusBarSeams.FolderSizes` (the selection total counts measured folders),
+  `DiskCardSeams.Footers`, `FileEntry.HasMeasurableSize` (a link to a folder is not measured).
+- **Test seams:** commands `folder-size.test.hold-walks` / `release-walks` (walks wait at a gate), state `features.folder-size` (`store.running`, `results`, `walks {started, finished,
+  cancelled, peak, peakInFlight, waitingAtGate}`, `watch`, `diskCard`, `cells`). Ids: `folder-size.card.*`.
+- **Hand checks:** a real drive root ("Calculate" on C:), OneDrive placeholders (counted by their logical size, not followed when offline), hard links on a real volume.
 ## Drop Stack (w_25)
 
 A card at the top of the sidebar (a new `SidebarHeaders` contribution point, set as the NavigationView's `PaneHeader`) that collects files from many folders (references only: nothing is ever moved by collecting) and moves, copies or drags them out together. Rules are Core (`SuperExplorer.Core/DropStack`: `DropStack`, `DropStackMoves`, `DropStackSummary`, `DropStackCheck`, `DropStackOutcome`, `DropStackDrag`; ported from the Mac's DS1 with its tests); `Features/DropStack` holds the store (`DropStackStore`, app-wide, `settings\dropstack.json`), the card (`DropStackCard`, built in code from stock controls and system brushes) and the commands.

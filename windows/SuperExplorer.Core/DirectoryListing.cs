@@ -17,9 +17,11 @@ public interface IDirectoryLister
 public static class EntryPipeline
 {
     public static List<FileEntry> Display(
-        IEnumerable<FileEntry> raw, bool showHidden, SortSpec sort, IComparer<string>? names = null, bool foldersFirst = true)
+        IEnumerable<FileEntry> raw, bool showHidden, SortSpec sort, IComparer<string>? names = null, bool foldersFirst = true, Func<string, long?>? folderSizes = null)
     {
         var shown = showHidden ? raw : raw.Where(e => !e.IsHiddenFromList);
+        // w_27: with measured folder sizes on, a list sorted by Size ranks folders by them
+        if (folderSizes != null && sort.Key == SortKey.Size) return FolderSizeRanking.Sorted(shown, sort, folderSizes, foldersFirst, names);
         return ExplorerOrder.Sorted(shown, sort, foldersFirst, names);
     }
 }

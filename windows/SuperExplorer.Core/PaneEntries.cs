@@ -27,6 +27,13 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
     /// <summary>Narrows what the folder's listing shows (the folders a group holds): null = no filter. Not applied to a search's rows.</summary>
     public Func<PaneState, Func<IEnumerable<FileEntry>, IEnumerable<FileEntry>>?>? EntryFilter { get; set; }
 
+    /// <summary>The measured size of a folder (w_27), or null while sizes are off or the folder is not measured: a list sorted by Size ranks folders by it. Asked off the UI thread: must be thread-safe.</summary>
+    public Func<string, long?>? FolderSizes { get; set; }
+
+    /// <summary>The measured sizes changed: a list sorted by Size is shown again in the new order.</summary>
+    public Task ResortBySizeAsync() =>
+        closed || listing == null || listing.Failed || overridden != null || pane.Sort.Key != SortKey.Size ? Task.CompletedTask : ShowAsync(listing);
+
     public IReadOnlyList<FileEntry> Entries { get; private set; } = [];
     public LoadState State { get; private set; } = LoadState.Loading;
     /// <summary>Why the folder cannot be shown; set exactly while <see cref="State"/> is <see cref="LoadState.Failed"/>.</summary>
@@ -146,7 +153,8 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
         var by = sort = pane.Sort;
         if (source.Failed) return;
         var narrow = EntryFilter?.Invoke(pane);
-        var rows = await Task.Run(() => EntryPipeline.Display(narrow == null ? source.Entries : narrow(source.Entries), hidden, by, names));
+        var sizes = by.Key == SortKey.Size ? FolderSizes : null;
+        var rows = await Task.Run(() => EntryPipeline.Display(narrow == null ? source.Entries : narrow(source.Entries), hidden, by, names, true, sizes));
         if (mine != showTicket) return;
         // nothing to tell the views when a change on disk left the rows as they are
         var same = State == LoadState.Loaded && Entries.SequenceEqual(rows);

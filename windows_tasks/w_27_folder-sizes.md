@@ -4,18 +4,18 @@
 - **Size:** M
 - **Ports Mac story:** FS1
 - **Depends on:** w_05, w_14
-- **Status:** not started
+- **Status:** done (hand checks open: a real drive root, OneDrive placeholders, hard links on a real volume)
 
 ## Goal
 Folder sizes measured in the background and kept current.
 
 ## Acceptance criteria
-- [ ] A setting shows folder sizes in the Size column: "Calculating…", then the size.
-- [ ] Sorting by Size uses real folder sizes; unmeasured folders sort last.
-- [ ] The status bar and the disk card show the selected folder's size.
-- [ ] At most three walks at once; walks for folders no longer on screen are cancelled.
-- [ ] Sizes refresh after changes on disk.
-- [ ] A drive root is measured only on request.
+- [x] A setting shows folder sizes in the Size column: "Calculating…", then the size.
+- [x] Sorting by Size uses real folder sizes; unmeasured folders sort last.
+- [x] The status bar and the disk card show the selected folder's size.
+- [x] At most three walks at once; walks for folders no longer on screen are cancelled.
+- [x] Sizes refresh after changes on disk.
+- [x] A drive root is measured only on request.
 
 ## Windows notes
 - Port `FolderSizeScheduler`, `FolderSizeRules`, `FolderSizeRanking` unchanged; one walker over `FindFirstFileEx`, hard links counted once, junctions not followed.

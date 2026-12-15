@@ -17,6 +17,12 @@ public sealed partial class BrowserModel(BrowserState state, DirectoryStore dire
     /// <summary>What a pane's listing is narrowed by (the folders a group holds); null = nothing. Set by a feature; <see cref="RefilterAsync"/> after it changed its answer.</summary>
     public Func<PaneState, Func<IEnumerable<FileEntry>, IEnumerable<FileEntry>>?>? EntryFilter { get; set; }
 
+    /// <summary>The measured size of a folder (w_27); null = sizes are off or it is not measured. Called off the UI thread.</summary>
+    public Func<string, long?>? FolderSizes { get; set; }
+
+    /// <summary>The measured sizes changed: every pane sorted by Size shows its rows again.</summary>
+    public Task ResortBySizeAsync() => Task.WhenAll(entries.Values.Select(e => e.ResortBySizeAsync()).ToList());
+
     /// <summary>The filter's answer changed: every pane shows its listing again.</summary>
     public Task RefilterAsync() => Task.WhenAll(entries.Values.Select(e => e.RefilterAsync()).ToList());
 
@@ -31,7 +37,7 @@ public sealed partial class BrowserModel(BrowserState state, DirectoryStore dire
     {
         if (entries.TryGetValue(id, out var found)) return found;
         var pane = State.Pane(id) ?? throw new ArgumentException($"no pane {id}", nameof(id));
-        var made = new PaneEntries(pane, directories, names) { EntryFilter = p => EntryFilter?.Invoke(p) };
+        var made = new PaneEntries(pane, directories, names) { EntryFilter = p => EntryFilter?.Invoke(p), FolderSizes = path => FolderSizes?.Invoke(path) };
         made.Changed += () => PaneChanged?.Invoke(id);
         return entries[id] = made;
     }

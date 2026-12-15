@@ -37,6 +37,9 @@ public sealed record FileEntry
     /// <summary>Lower-case extension without the dot; "" for a folder and for a name without one.</summary>
     public string Extension => IsDirectory ? "" : Kinds.ExtensionOf(Name);
 
+    /// <summary>A folder whose size is measured (w_27): not a link to one — the link weighs nothing like its target, and measuring through it would count the target twice.</summary>
+    public bool HasMeasurableSize => IsDirectory && !IsLink;
+
     /// <summary>Left out of a list until the user asks for hidden items (Ctrl+H): hidden files and system files.</summary>
     public bool IsHiddenFromList => IsHidden || IsSystem;
 }
