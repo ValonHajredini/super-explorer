@@ -7,3 +7,6 @@ dist/
 *.dmg
 .DS_Store
 /test-artifacts/
+
+# ship-to-prod: per-machine deploy config (hosts, paths, deploy command)
+deployment.env
