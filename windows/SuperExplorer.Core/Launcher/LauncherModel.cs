@@ -132,6 +132,20 @@ public sealed class LauncherSettings
         return new LauncherSettings(map);
     }
 
+    /// <summary>Folders moved or renamed: the sets kept for them (and for the folders inside) follow. The same object when nothing moved.</summary>
+    public LauncherSettings Rebase(IReadOnlyList<PathMove> moves)
+    {
+        var map = new Dictionary<string, LauncherSet>(PathUtil.Comparer);
+        var changed = false;
+        foreach (var (folder, set) in Sets)
+        {
+            var now = LauncherKey.Normalize(PathRebase.Rebase(folder, moves));
+            changed |= !string.Equals(now, folder, StringComparison.Ordinal);
+            map[now] = set;
+        }
+        return changed ? new LauncherSettings(map) : this;
+    }
+
     public LauncherSettings WithAll(IReadOnlyDictionary<string, LauncherSet> sets) => new(sets);
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };

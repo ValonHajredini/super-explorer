@@ -24,6 +24,8 @@ internal sealed class FavoritesStore
     {
         this.services = services;
         path = SettingsText.PathFor(services.Environment.UserData, "favorites");
+        // a pin is found again by its folder id; a rename or move made in the app is looked up at once, not on the next round
+        services.FollowMoves.Register("favorites", onMoves: (_, _) => _ = RefreshAsync(), onTrashed: (_, _) => _ = RefreshAsync());
     }
 
     public PinnedFolders Folders { get; private set; } = PinnedFolders.Empty;

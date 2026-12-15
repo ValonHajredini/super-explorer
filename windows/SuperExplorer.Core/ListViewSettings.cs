@@ -63,6 +63,16 @@ public sealed class ListViewSettings
         foreach (var (path, choice) in moved) folders[PathUtil.Normalize(target + path[old.Length..])] = choice;
     }
 
+    /// <summary>Several folders were moved or renamed together (innermost wins, never a chain). True when anything changed.</summary>
+    public bool Rebase(IReadOnlyList<PathMove> moves)
+    {
+        var moved = folders.Select(f => (Old: f.Key, New: PathUtil.Normalize(PathRebase.Rebase(f.Key, moves)), Choice: f.Value)).ToList();
+        if (moved.All(m => string.Equals(m.Old, m.New, StringComparison.Ordinal))) return false;
+        folders.Clear();
+        foreach (var (_, now, choice) in moved) folders[now] = choice;
+        return true;
+    }
+
     /// <summary>Forget a folder (deleted).</summary>
     public void Forget(string path) => folders.Remove(PathUtil.Normalize(path));
 

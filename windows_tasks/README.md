@@ -63,7 +63,7 @@ Status line when a task is finished.
 | [w_25](w_25_drop-stack.md) | Drop Stack | M | DS1 | ☑ |
 | [w_26](w_26_command-palette.md) | The command palette | S | K1 | ☑ |
 | [w_27](w_27_folder-sizes.md) | Folder sizes | M | FS1 | ☐ |
-| [w_28](w_28_undo-and-follow-moves.md) | Undo and redo every file operation, and follow moved folders | L | U1 | ☐ |
+| [w_28](w_28_undo-and-follow-moves.md) | Undo and redo every file operation, and follow moved folders | L | U1 | ☑ |
 | [w_29](w_29_type-to-select.md) | Type a name to select it, in every view | S | X14 | ◐ (details and icons; columns and gallery when w_36 / w_37 land) |
 | [w_30](w_30_compress-extract-rename-share.md) | Compress, extract, rename many, share | M | I2, P4 (extract) | ☐ |
 

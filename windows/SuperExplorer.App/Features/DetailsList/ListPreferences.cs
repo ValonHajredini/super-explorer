@@ -14,8 +14,18 @@ public static class ListPreferences
     /// <summary>"Size the columns to fit": only the view that shows the pane can measure its names. Column null = all.</summary>
     public static event Action<PaneId, ListColumnId?>? FitRequested;
 
-    public static ListViewSettingsFile File(WindowContext window) =>
-        file ??= new ListViewSettingsFile(window.Services.Environment.UserData);
+    public static ListViewSettingsFile File(WindowContext window)
+    {
+        if (file != null) return file;
+        var made = file = new ListViewSettingsFile(window.Services.Environment.UserData);
+        // the sort and columns a folder was left with follow it when it is renamed or moved
+        window.Services.FollowMoves.Register("list-view", onMoves: (moves, _) =>
+        {
+            if (!made.Settings.Rebase(moves)) return;
+            made.Save();
+        });
+        return made;
+    }
 
     public static ListColumnLayout Columns(WindowContext window, PaneId pane) =>
         File(window).Settings.ColumnsFor(window.Model.State.Pane(pane)!.Path);

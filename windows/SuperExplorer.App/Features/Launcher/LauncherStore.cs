@@ -28,6 +28,18 @@ internal sealed class LauncherStore
         this.services = services;
         file = SettingsFile.PathFor(services.Environment.UserData, LauncherSettings.FileName);
         Settings = LauncherSettings.FromJson(SettingsFile.Read(file));
+        services.FollowMoves.Register("launcher", onMoves: (moves, _) => Followed(moves));
+    }
+
+    /// <summary>A folder that holds a set (or a folder above one) was renamed or moved: the set follows it.</summary>
+    private void Followed(IReadOnlyList<PathMove> moves)
+    {
+        var next = Settings.Rebase(moves);
+        if (ReferenceEquals(next, Settings)) return;
+        Settings = next;
+        Writes++;
+        SettingsFile.Write(file, Settings.ToJson());
+        Changed?.Invoke();
     }
 
     public LauncherSettings Settings { get; private set; }

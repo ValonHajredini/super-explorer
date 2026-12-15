@@ -203,7 +203,7 @@ crumbs and the tab strip (Core `TabDrop`, w_07) take them too. A drag resting 70
   `offered`, `phase` = `drop` | `hover` | `leave`) hands the target what the system hands it; it does not wait for the transfer.
   `SE_SPRING_DELAY_MS` sets the spring delay. State `features.dragdrop`: `log`, `springs`, `hovering`, `lastDrag` (count, image size).
   `DropFilesAsync(paths, id, down:)` is a real OLE drag from another program; `DragAndDropAsync` a real own drag (modal: last act of a test).
-- Not wired yet: undo (w_28 reads the journal: a drop records `Move`, `Copy` and `NewFile`), the status bar's crumbs as drop targets.
+- Undo (w_28) reads what a drop journals. Not wired yet: the status bar's crumbs as drop targets.
 
 ## The right-click menu (w_11)
 
@@ -488,3 +488,37 @@ Ctrl+Shift+P (Go > Command palette…, command `palette.open`): one search box o
 - **Test state** `features.palette`: `open`, `dialog {query, focused, selected, sections[{kind, rows[{kind,id,title,hint,shortcut,tag,checked,marks}]}]}`, `recents`, `ran`, `opened`. Ids: `palette.field`, `palette.list`, `palette.row:<command id | path | tab:W.T>`, `palette.empty`, `palette.section:<kind>`. An inactive e2e window does not give the box the keyboard by itself: a test that sends Esc sets its text first.
 - **Hand checks**: Ctrl+Shift+P on a real keyboard (the key goes through the same router as every shortcut), the box taking the keyboard in an active window, Windows 11 look.
 
+
+## Undo, redo and follow moved folders (w_28)
+
+Ctrl+Z / Edit ▸ Undo takes back any copy, move, rename, new folder or file, duplicate and delete (to the Recycle Bin) made in the
+app; Ctrl+Y and Ctrl+Shift+Z redo. The line names the step ("Undo Move of 3 items", "Undo Rename", "Undo Delete", "Undo Copy of
+“a.txt”", "Undo New folder"). A text box being typed in keeps its own Ctrl+Z. Delete for good is not undoable.
+
+- **Core (`Core/Undo`, pure, unit-tested; the disk behind `IUndoDisk`):** `UndoCapture` turns a `FileJournal` entry into an `UndoStep`
+  (who each item is: volume serial + file id; for created items a `FileStamp`, a hash of the names, sizes and times under it);
+  `UndoEngine.Apply(step, direction, disk)` does it and answers an `UndoOutcome` (done items, `UndoFailure`s in plain words, `IsStale`,
+  `Retry`, the replay entries to journal); `UndoHistory` is the one history (50 levels, memory only; a new step clears Redo; a stale step
+  leaves it; a refusal that may pass — taken name, missing folder — leaves it as it was; nothing runs while a step runs);
+  `UndoWording` is Explorer's wording. Rules: items are found by identity (also when renamed next to where they were left), never by
+  name; nothing is overwritten (exclusive `MoveFileEx`, a taken name refuses); an undone copy / duplicate / new item goes to the
+  Recycle Bin only while its stamp still matches ("has changed since it was made, so it was left alone"), and Redo brings it back
+  from the bin; a delete is put back from the bin; across drives a move is copy, check the stamp, remove; a swap or shifted series of
+  names is done in two phases. A merge into something that was already there (`TargetExisted`) is not undoable.
+- **Shell:** `UndoDisk` (real files; with `SE_TRASH_DIR` the Recycle Bin is a folder). The real bin is the shell's own: the bin
+  path `IFileOperation` reports (`$Recycle.Bin\<SID>\$R…`) is found again by identity and restored with `Shell.Application`'s
+  "undelete" (`RealBin`); `RealRecycleBinTests` (set `SE_REAL_RECYCLE_BIN=1`) checks it against the real bin with one throwaway file.
+- **App (`Features/Undo`):** `UndoCenter` (one per app) listens to `FileJournal.Recorded`, captures off the UI thread in journal
+  order, runs steps off it, journals the undo as replay entries (`isReplay`), selects what was put back in the active pane and tells the
+  user what could not be done in a dialog. Commands `edit.undo` (Ctrl+Z), `edit.redo` (Ctrl+Y), `edit.redo-alt` (Ctrl+Shift+Z; no
+  menu line). Test state `features.undo`: `canUndo`, `canRedo`, `undoTitle`, `redoTitle`, `busy`, `levels`, `redoLevels`, `recorded`,
+  `captured` (wait on it, never sleep), `told`, `log`.
+- **Follow moved folders (`Core/FollowMoves`, `Features/FollowMoves`):** `services.FollowMoves.Register(id, onMoves, onTrashed,
+  immediate)` is the one seam. A move or rename (an undo's and redo's too) calls every `onMoves(moves, entry)`; Recycle and Delete call
+  `onTrashed`. Handlers run on the UI thread in registration order, posted a turn later unless `immediate` (the Drop Stack, which holds
+  back its own transfer's entries). Rebase paths with `PathRebase.Rebase` (innermost move wins, never a chain, whole components
+  only). Wired: panes of every tab (path, history, selection; a pane in a trashed folder goes up), favourites, groups, the Drop Stack,
+  launcher sets, per-folder view, sort and column memories. A new store that keeps paths adds one `Register` call in its own code.
+- **Limits / hand checks:** a restore from the real Recycle Bin on another drive and a localized Windows (the "undelete" verb is
+  found by name) are not tested; the Recycle Bin of a drive Windows refuses (network) has nothing to restore. Batch rename does not
+  exist yet; the engine already undoes one entry with several renames as one step.

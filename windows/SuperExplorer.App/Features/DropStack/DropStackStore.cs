@@ -52,11 +52,9 @@ internal sealed class DropStackStore
         linger = TimeSpan.FromMilliseconds(services.Environment.IsE2E
             && int.TryParse(System.Environment.GetEnvironmentVariable("SE_DROPSTACK_LINGER_MS"), out var ms) && ms >= 0 ? ms : 1800);
         loading = LoadAsync();
-        services.Journal.Recorded += entry =>
-        {
-            if (queue.HasThreadAccess) OnJournal(entry);
-            else queue.TryEnqueue(() => OnJournal(entry));
-        };
+        // immediate: while the stack's own transfer records, it holds the follow-up back (ownRecords) — a turn later would be too late
+        services.FollowMoves.Register("dropstack", onMoves: (_, entry) => OnJournal(entry), onTrashed: (_, entry) => OnJournal(entry),
+            immediate: true);
     }
 
     public IReadOnlyList<string> Paths => stack.Paths;

@@ -4,18 +4,18 @@
 - **Size:** L
 - **Ports Mac story:** U1
 - **Depends on:** w_09, w_10
-- **Status:** not started
+- **Status:** done (real Recycle Bin restore on another drive and a localized Windows are hand checks)
 
 ## Goal
 Ctrl+Z takes back any copy, move, rename, new item or delete made in the app.
 
 ## Acceptance criteria
-- [ ] Edit ▸ Undo names the step ("Undo Move of 3 items").
-- [ ] Items are found by file ID, never by name; nothing is ever overwritten.
-- [ ] Undoing a copy removes it only if it has not changed since.
-- [ ] Undoing a delete restores from the Recycle Bin.
-- [ ] A step that can no longer be undone says why and leaves the history sane.
-- [ ] After a move or rename, panes, favourites, groups, the Drop Stack and launcher sets follow.
+- [x] Edit ▸ Undo names the step ("Undo Move of 3 items").
+- [x] Items are found by file ID, never by name; nothing is ever overwritten.
+- [x] Undoing a copy removes it only if it has not changed since.
+- [x] Undoing a delete restores from the Recycle Bin.
+- [x] A step that can no longer be undone says why and leaves the history sane.
+- [x] After a move or rename, panes, favourites, groups, the Drop Stack and launcher sets follow.
 
 ## Windows notes
 - Port `Undo/` and `FollowMoves/`. Our own history, 50 levels, in memory.
