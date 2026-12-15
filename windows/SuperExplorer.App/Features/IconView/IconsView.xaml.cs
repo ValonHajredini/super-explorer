@@ -66,6 +66,8 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         grid.DoubleTapped += OnDoubleTapped;
         grid.Activated += Open;
         grid.PreviewKeyDown += OnKeyDown;
+        Features.TypeSelect.TypeSelector.Attach(grid, context.Window, new Features.TypeSelect.TypeSelectHost(
+            () => tiles.Count, i => tiles[i].ShownName, () => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(shown), TypeSelectTile));
         // the tiles flow anew: a name being edited follows its tile
         grid.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Scrolled?.Invoke());
         current.AddOrUpdate(context.Window, this);
@@ -569,6 +571,15 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         grid.ScrollIntoView(tiles[target]);
         grid.UpdateLayout();
         (grid.ContainerFromIndex(target) as Control)?.Focus(FocusState.Keyboard);
+    }
+
+    /// <summary>Type to select: this tile alone is selected, in view and with the keyboard.</summary>
+    private void TypeSelectTile(int tile)
+    {
+        SelectOnly(tile);
+        grid.ScrollIntoView(tiles[tile]);
+        grid.UpdateLayout();
+        (grid.ContainerFromIndex(tile) as Control)?.Focus(FocusState.Keyboard);
     }
 
     private void Open(TileItem tile)

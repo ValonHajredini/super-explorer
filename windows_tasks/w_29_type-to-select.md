@@ -4,17 +4,17 @@
 - **Size:** S
 - **Ports Mac story:** X14
 - **Depends on:** w_05, w_08
-- **Status:** not started
+- **Status:** partly done: details list and icon view; columns and gallery attach the engine when w_36 / w_37 are built
 
 ## Goal
 Typing selects the matching name; with no exact start, the nearest name.
 
 ## Acceptance criteria
-- [ ] Works with no click first, in details, icons, columns and gallery.
-- [ ] Ignores case and accents; "hoem" and "homx" still find Home.
-- [ ] A one-second pause starts a new word; a held key types once.
-- [ ] Space inside a word is part of the name; Space alone is peek.
-- [ ] 100,000 names stay instant.
+- [x] Works with no click first, in details and icons. [ ] columns and gallery (not built yet: three-line hookup in windows/README.md).
+- [x] Ignores case and accents; "hoem" and "homx" still find Home.
+- [x] A one-second pause starts a new word; a held key types once.
+- [x] Space inside (peek itself is w_35; `TypeSelector.TypeSelectInProgress(window)` is its question) a word is part of the name; Space alone is peek.
+- [x] 100,000 names stay instant.
 
 ## Windows notes
 - Port `TypeSelect` and `NameFolding+TypeSelect` unchanged; switch the controls' built-in type-ahead off.
