@@ -164,6 +164,27 @@ struct X15_DiskImageTests {
         return try await app.state().feature("fileops")["alert"]["detail"].string ?? ""
     }
 
+    @Test("H3: a window closed while the image is being read answers no question: the installed app stays")
+    func closedWindowReplacesNothing() async throws {
+        let env = try Self.makeEnv()
+        defer { env.delete() }
+        try Self.makeApp(URL(fileURLWithPath: env.applications.path), name: "Sketch Pad", version: "1.0")
+        let image = try Self.makeImage(env, "Sketch Pad", apps: [("Sketch Pad", "2.0")])
+        let installed = env.applications.path("Sketch Pad.app")
+        try await Self.withApp(env) { app in
+            try await app.key("cmd+n")
+            try await app.waitUntil("a second window") { $0.windows.count == 2 && $0.windows[1].isFocused }
+            try await app.doubleClick(identifier: "entry:\(image)", window: 1)
+            try await app.key("cmd+w")  // attaching takes far longer than this
+            try await app.waitUntil("the window is gone") { $0.windows.count == 1 }
+            #expect(try await app.state().feature("diskimage")["busy"].bool == true, "closed before the question")
+            try await app.waitUntil(timeout: 60, "done") { $0.feature("diskimage")["busy"].bool == false }
+            #expect(Self.version(installed) == "1.0")
+            #expect(!FileManager.default.fileExists(atPath: env.trash.path("Sketch Pad.app")))
+            #expect(try !Self.attached(image), "the image is ejected")
+        }
+    }
+
     @Test("H2: an app Gatekeeper rejects, or one with no signature, is not installed; the image is shown only when asked")
     func refusesUnverified() async throws {
         let env = try Self.makeEnv()
