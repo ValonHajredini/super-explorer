@@ -102,6 +102,13 @@ public class W10_TransfersTests
             await app.InvokeAsync("toolbar.transfers"); // the ring itself opens the list
             await app.WaitUntilStateAsync("part of the second file",
                 s => Running(s) is [var r] && Text(r, "current") == "bb.bin" && BytesDone(r) > Size + Size / 4, Long);
+            // a flyout light-dismisses when the window loses focus (anything else using this PC): open it again if it went
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(8);
+            while (app.Element("transfers.cancel:0") == null && DateTime.UtcNow < deadline)
+            {
+                await app.CommandAsync("transfers.show");
+                await Task.Delay(250);
+            }
             await app.InvokeAsync("transfers.cancel:0");
 
             var state = await Over(app);
