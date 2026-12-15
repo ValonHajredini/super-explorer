@@ -31,13 +31,16 @@ struct X15_DiskImageTests {
     }
 
     /// A real app bundle: a Mach-O executable and, unless `signed` is false, an ad-hoc signature over the whole of it.
-    static func makeApp(_ parent: URL, name: String, version: String, identifier: String? = nil, signed: Bool = true) throws {
+    static func makeApp(
+        _ parent: URL, name: String, version: String, identifier: String? = nil, team: String? = "FIXTURE001", signed: Bool = true
+    ) throws {
         let contents = parent.appendingPathComponent("\(name).app/Contents", isDirectory: true)
         try FileManager.default.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
-        let info: [String: Any] = [
+        var info: [String: Any] = [
             "CFBundleIdentifier": identifier ?? "example.fixture.\(name)", "CFBundleShortVersionString": version, "CFBundleExecutable": name,
             "CFBundlePackageType": "APPL",
         ]
+        info["SEFixtureTeam"] = team  // stands for the signer's team (e2e only)
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: contents.appendingPathComponent("Info.plist"))
         let executable = contents.appendingPathComponent("MacOS/\(name)")
@@ -190,6 +193,36 @@ struct X15_DiskImageTests {
             }
         }
         #expect((try? FileManager.default.contentsOfDirectory(atPath: env.applications.path)) == [])
+    }
+
+    @Test("H3: another app under the same name is called another app; Cancel keeps it, Replace Anyway moves it to the Trash")
+    func namesake() async throws {
+        let env = try Self.makeEnv()
+        defer { env.delete() }
+        // same file name and bundle identifier, another developer
+        try Self.makeApp(URL(fileURLWithPath: env.applications.path), name: "Sketch Pad", version: "1.0", team: "OTHERTEAM1")
+        let image = try Self.makeImage(env, "Sketch Pad", apps: [("Sketch Pad", "2.0")])
+        let installed = env.applications.path("Sketch Pad.app")
+        try await Self.withApp(env) { app in
+            try await Self.open(app, image)
+            let detail = try await Self.waitAlert(app, "A different app named “Sketch Pad”")
+            #expect(detail.contains("OTHERTEAM1") && detail.contains("FIXTURE001"), "both developers: \(detail)")
+            let buttons = try await app.state().feature("fileops")["alert"]["buttons"].strings
+            #expect(buttons == ["Cancel", "Replace Anyway"], "Cancel first: Esc cancels, Return does nothing")
+            _ = try await app.screenshot("H3-different-app")
+            #expect(try await app.command("fileops.alert.button-1"))
+            try await app.waitUntil(timeout: 30, "done") { $0.feature("diskimage")["busy"].bool == false }
+            #expect(Self.version(installed) == "1.0")
+
+            try await Self.open(app, image)
+            _ = try await Self.waitAlert(app, "A different app named “Sketch Pad”")
+            #expect(try await app.command("fileops.alert.button-2"))
+            try await app.waitUntil(timeout: 30, "replaced") {
+                $0.pane.selectedNames == ["Sketch Pad.app"] && $0.feature("diskimage")["busy"].bool == false
+            }
+            #expect(Self.version(installed) == "2.0")
+            #expect(Self.version(env.trash.path("Sketch Pad.app")) == "1.0")
+        }
     }
 
     @Test("an image that is not a single app opens as before, and nothing is installed")

@@ -131,16 +131,13 @@ final class DiskImageInstaller {
     /// Nothing is copied: say why, and offer the image itself, where Gatekeeper still checks whatever the person drags out.
     private func explainUntrusted(_ app: URL, in ctx: CommandContext) async -> Bool {
         let title = app.deletingPathExtension().lastPathComponent
-        return await withCheckedContinuation { done in
-            FileOpAlerts.shared.show(
-                title: String(localized: "“\(title)” wasn’t installed."),
-                detail: String(
-                    localized:
-                        "macOS can’t verify it: it isn’t signed and notarized by a developer Apple knows, or it was changed after signing. Nothing in Applications was changed."
-                ),
-                buttons: [String(localized: "Show Disk Image"), String(localized: "Cancel")], on: ctx.window.window
-            ) { done.resume(returning: $0 == 0) }
-        }
+        return await ask(
+            String(localized: "“\(title)” wasn’t installed."),
+            String(
+                localized:
+                    "macOS can’t verify it: it isn’t signed and notarized by a developer Apple knows, or it was changed after signing. Nothing in Applications was changed."
+            ),
+            buttons: [String(localized: "Show Disk Image"), String(localized: "Cancel")], in: ctx) == 0
     }
 
     private func isRunning(_ app: URL) -> Bool {
@@ -148,15 +145,49 @@ final class DiskImageInstaller {
         return NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.resolvingSymlinksInPath().path == path }
     }
 
+    private func identity(_ app: URL) async -> AppIdentity {
+        let e2e = services.environment.isE2E
+        return await Task.detached {
+            var identity = AppTrust.identity(of: app)
+            // e2e only: a fixture can not be signed by a team, so its Info.plist names the one it stands for
+            if e2e, let team = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["SEFixtureTeam"] as? String {
+                (identity.teamID, identity.developer) = (team, team)
+            }
+            return identity
+        }.value
+    }
+
+    /// The same app is replaced on a plain "Replace?". Another one under the same name is said to be another one; there
+    /// Return does nothing (AppKit gives a first button titled Cancel Esc only), so replacing it takes a click.
     private func confirmReplace(_ title: String, old: URL, new: URL, in ctx: CommandContext) async -> Bool {
+        let installed = await identity(old), incoming = await identity(new)
+        guard installed.isSameApp(as: incoming) else {
+            let sides = [(old, installed, String(localized: "Installed")), (new, incoming, String(localized: "On the disk image"))]
+                .map { url, who, label in
+                    let developer =
+                        who.isApple ? "Apple" : who.developer ?? String(localized: "unknown developer")
+                    let facts = [developer, who.bundleID, version(url)].compactMap { $0 }.joined(separator: " · ")
+                    return "\(label): \(facts)"
+                }
+            let detail = (sides + [String(localized: "If you replace it, the installed one is moved to the Trash.")]).joined(separator: "\n")
+            return await ask(
+                String(localized: "A different app named “\(title)” is in Applications."), detail,
+                buttons: [String(localized: "Cancel"), String(localized: "Replace Anyway")], escapeIsLast: false, in: ctx) == 1
+        }
         let versions = [(old, String(localized: "Installed")), (new, String(localized: "On the disk image"))]
             .compactMap { url, label in version(url).map { "\(label): \($0)" } }
         let detail = (versions + [String(localized: "The installed one is moved to the Trash.")]).joined(separator: "\n")
-        return await withCheckedContinuation { done in
+        return await ask(
+            String(localized: "Replace “\(title)” in Applications?"), detail,
+            buttons: [String(localized: "Replace"), String(localized: "Cancel")], in: ctx) == 0
+    }
+
+    /// The pressed button's index.
+    private func ask(_ title: String, _ detail: String, buttons: [String], escapeIsLast: Bool = true, in ctx: CommandContext) async -> Int {
+        await withCheckedContinuation { done in
             FileOpAlerts.shared.show(
-                title: String(localized: "Replace “\(title)” in Applications?"), detail: detail,
-                buttons: [String(localized: "Replace"), String(localized: "Cancel")], on: ctx.window.window
-            ) { done.resume(returning: $0 == 0) }
+                title: title, detail: detail, buttons: buttons, escapeIsLast: escapeIsLast, on: ctx.window.window
+            ) { done.resume(returning: $0) }
         }
     }
 

@@ -151,6 +151,6 @@ Open:
 
 - [x] H1 — Get Info never follows a movie to the network (no leak reproducible on macOS 27.2; hardening)
 - [x] H2 — a disk image auto-installs only an app Gatekeeper accepts, with an intact signature
-- [ ] H3 — same-name replacement compares bundle identifier and developer
+- [x] H3 — same-name replacement compares bundle identifier and developer
 - [ ] H4 — non-distribution builds cannot be packaged
 - [ ] H5 — owner-only settings files; hostile-file pass over the parsers
