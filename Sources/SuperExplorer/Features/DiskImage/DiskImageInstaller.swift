@@ -4,6 +4,7 @@ import SuperExplorerCore
 /// Opening a `.dmg` (X15): the image is attached out of sight; with exactly one app in it, the app is copied to Applications, the
 /// image ejected and the new app selected. Replacing an installed app is asked about first, and the old one goes to the Trash.
 /// Whatever cannot be installed that way (a licence to agree to, a password, several apps, plain files) opens as it always did.
+/// **Only an app macOS can vouch for is copied without a person deciding (H2, `AppTrust`)**; any other is left on the image.
 @MainActor
 final class DiskImageInstaller {
     static let shared = DiskImageInstaller()
@@ -28,17 +29,23 @@ final class DiskImageInstaller {
             }.value
             switch plan {
             case .install(let app):
-                await install(app, from: image, in: ctx)
+                let showImage = await install(app, from: image, in: ctx)
                 await detach(volumes, mounts)
+                if showImage { passOn(image) }
             case .runInstaller(let package):
                 passedOn.append(package.lastPathComponent)
                 services.opener.open(package)  // Installer reads from the image, which stays attached
             case .browse:
                 await detach(volumes, mounts)
-                passedOn.append(image.lastPathComponent)
-                services.opener.open(image)
+                passOn(image)
             }
         }
+    }
+
+    /// The image as macOS shows it: a window in Finder, where the person decides what to do with what is on it.
+    private func passOn(_ image: URL) {
+        passedOn.append(image.lastPathComponent)
+        services.opener.open(image)
     }
 
     private func detach(_ volumes: [URL], _ mounts: URL) async {
@@ -49,7 +56,23 @@ final class DiskImageInstaller {
         }.value
     }
 
-    private func install(_ app: URL, from image: URL, in ctx: CommandContext) async {
+    /// An intact signature and Gatekeeper's yes, both read off the main thread.
+    private func isTrusted(_ app: URL) async -> Bool {
+        // e2e only: the bundle identifiers that stand in for Gatekeeper's yes (a fixture can not be notarized). The seal
+        // is still checked for real.
+        let standIn =
+            services.environment.isE2E ? ProcessInfo.processInfo.environment["SE_GATEKEEPER_ACCEPTS"]?.split(separator: ",").map(String.init) : nil
+        return await Task.detached {
+            guard AppTrust.sealIsIntact(app) else { return false }
+            guard let standIn else { return AppTrust.gatekeeperAccepts(app) }
+            let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+            return standIn.contains(info?["CFBundleIdentifier"] as? String ?? "")
+        }.value
+    }
+
+    /// `true` = the person asked to see the disk image instead.
+    private func install(_ app: URL, from image: URL, in ctx: CommandContext) async -> Bool {
+        guard await isTrusted(app) else { return await explainUntrusted(app, in: ctx) }
         let folder = services.environment.applicationsDirectory
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let name = app.lastPathComponent
@@ -63,13 +86,13 @@ final class DiskImageInstaller {
                 alert(
                     String(localized: "“\(title)” is open, so it can’t be replaced."),
                     String(localized: "Quit it, then open the disk image again."), in: ctx)
-                return
+                return false
             }
-            guard await confirmReplace(title, old: destination, new: app, in: ctx) else { return }
+            guard await confirmReplace(title, old: destination, new: app, in: ctx) else { return false }
             let result = await Task.detached { ops.trash([destination]) }.value
             guard let item = result.items.first else {
                 FileOpAlerts.shared.showFailures(result.failures, action: .trash, on: ctx.window.window)
-                return
+                return false
             }
             replaced = item
         }
@@ -96,12 +119,28 @@ final class DiskImageInstaller {
                     String(localized: "“\(title)” is in the Trash."),
                     String(localized: "The new version couldn’t be installed. Choose Edit ▸ Undo to put the old one back."), in: ctx)
             }
-            return
+            return false
         }
         DiskImage.keepQuarantine(from: image, on: landed)
         installed.append(landed.path)
         services.directories.refresh(folder)
         ctx.model.navigate(ctx.paneID, to: folder, select: [landed])
+        return false
+    }
+
+    /// Nothing is copied: say why, and offer the image itself, where Gatekeeper still checks whatever the person drags out.
+    private func explainUntrusted(_ app: URL, in ctx: CommandContext) async -> Bool {
+        let title = app.deletingPathExtension().lastPathComponent
+        return await withCheckedContinuation { done in
+            FileOpAlerts.shared.show(
+                title: String(localized: "“\(title)” wasn’t installed."),
+                detail: String(
+                    localized:
+                        "macOS can’t verify it: it isn’t signed and notarized by a developer Apple knows, or it was changed after signing. Nothing in Applications was changed."
+                ),
+                buttons: [String(localized: "Show Disk Image"), String(localized: "Cancel")], on: ctx.window.window
+            ) { done.resume(returning: $0 == 0) }
+        }
     }
 
     private func isRunning(_ app: URL) -> Bool {
