@@ -62,7 +62,7 @@ windows/
 
 The same shape as the Mac app. Add a `Feature` subclass in `SuperExplorer.App/Features/<Name>/`; it is found at launch
 and contributes to the `AppRegistry` (`Extensibility/`): `Commands` (menu line, shortcut and test handle from one
-definition), `SidebarSections`, `SidebarFooters`, `Views`, `PaneOverrides`, `StatusItems`, `ToolbarItems`
+definition), `SidebarSections`, `SidebarFooters`, `Views`, `PaneOverrides`, `StatusItems`, `ContextMenuItems` (the app's lines of the right-click menu), `ToolbarItems`
 (controls at the right end of the toolbar). Pure rules go in `SuperExplorer.Core`
 (`BrowserModel` → `PaneEntries` is what views follow).
 
@@ -179,6 +179,23 @@ A cancel removes the file being written; finished files stay. Cancelled inside a
 Explorer) and a copy of it is in the journal. Closing the last window cancels everything, and the process stays until the engine
 has cleaned up. Test state `features.transfers`; `SE_COPY_THROTTLE_MS` (only with `SE_E2E=1`) pauses a copy that long per
 256 KiB. Ids: `toolbar.transfers`, `transfers.title|line|current|cancel:<row>`; command `transfers.show`.
+
+## The right-click menu (w_11)
+
+- **A helper process shows it.** The app's executable started with `--menu-host` (`Shell/ContextMenu/MenuHost`, `App/Program.cs`)
+  hosts Windows' `IContextMenu`, the Open with list and the Properties windows, so other programs' shell extensions are never
+  loaded into the app. One that does not answer within 5 s, or that crashes while the menu is built, costs only the helper: the
+  app ends the process it started, starts another and shows its own lines alone.
+- **What is not guarded:** an extension that hangs while the open menu is on screen (a submenu filling itself) freezes that menu
+  until the next right-click, which ends the helper; an extension can do anything the user can, in the helper as in Explorer.
+- **The app's lines** are `ContextMenuContribution`s: a block (`Core.ContextMenuGroup`), an order in it, a command. Order and
+  separators are `ContextMenuLayout`. In the block `Extras`: New group takes order 10, Add to Drop Stack 20, Set apps 30;
+  Add to Sidebar is 40, Copy as path 50.
+- **Windows' lines** are told by their verb (`ContextMenuRules.Classify`): the app removes the ones it has itself (Open, Open
+  with, Copy as path), does Cut, Copy, Paste, Delete, Rename and Properties itself, and lets Windows run the rest.
+- A name ending in a dot or a space, and a selection of more than 5,000 items, get the app's lines only.
+- **Tests** build the menu without showing it (`contextmenu.build`, `contextmenu.choose`, `contextmenu.sidebar`; state
+  `features.contextmenu`). A test never chooses another program's line.
 
 ## Dependencies (and why)
 

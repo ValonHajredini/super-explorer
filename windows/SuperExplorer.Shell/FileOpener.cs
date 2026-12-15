@@ -100,6 +100,13 @@ public static class FileOpener
         }
     }
 
+    /// <summary>The shell's item ID list for a path, or 0; the caller frees it with <c>CoTaskMemFree</c>.</summary>
+    internal static unsafe nint ItemIdListOf(string path)
+    {
+        ITEMIDLIST* item = null;
+        return ItemIdList(path, &item).Failed ? 0 : (nint)item;
+    }
+
     /// <summary>
     /// The shell's own name for a file at any length: the root is parsed, then one name at a time inside the folder before it.
     /// Parsing the whole path at once fails past the classic limit on a share. None of it takes the <c>\\?\</c> prefix.

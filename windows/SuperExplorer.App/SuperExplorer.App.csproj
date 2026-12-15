@@ -20,6 +20,8 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Program.cs has the Main: the same executable is also the right-click menu's helper process. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
   <!-- Test seams (the SE_* variables and the E2E driver): in a Debug build, never in a release build unless asked for
        (build.ps1 e2e does, so the tests can run against a Release build). The assembly says which one it is. -->
