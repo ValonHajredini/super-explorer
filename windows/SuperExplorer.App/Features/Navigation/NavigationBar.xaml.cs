@@ -35,6 +35,19 @@ public sealed partial class NavigationBar : UserControl
         Back.History = () => HistoryLines(window.Model.ActivePane.BackItems());
         Forward.History = () => HistoryLines(window.Model.ActivePane.ForwardItems());
 
+        // files dropped on a crumb go into that folder; resting on one opens it
+        Features.DragDrop.DropTargets.Attach(window, Crumbs, args =>
+        {
+            foreach (var at in Features.DragDrop.DropTargets.Under(args, Crumbs))
+                if (at is BreadcrumbBarItem item && AutomationProperties.GetAutomationId(item) is { } id && id.StartsWith("crumb:", StringComparison.Ordinal))
+                {
+                    var path = id["crumb:".Length..];
+                    return new Features.DragDrop.DropSite(window.Model.ActivePane.Id, path, id, item,
+                        () => _ = window.Model.NavigateAsync(window.Model.ActivePane.Id, path));
+                }
+            return null;
+        });
+
         Crumbs.ItemClicked += (sender, args) =>
         {
             if (args.Item is not Crumb crumb) return;

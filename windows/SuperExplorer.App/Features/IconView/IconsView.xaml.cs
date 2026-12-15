@@ -60,6 +60,7 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         metrics = new IconGridMetrics(IconViewState.IconSize(context.Window));
         grid.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnShiftClick), true);
         marquee = new Marquee(grid, Band, this);
+        Features.DragDrop.ViewDrops.Attach(context, grid, marquee, item => (item as TileItem)?.Entry);
         grid.ContainerContentChanging += OnContainer;
         grid.SelectionChanged += (_, _) => OnSelectionAsked();
         grid.DoubleTapped += OnDoubleTapped;

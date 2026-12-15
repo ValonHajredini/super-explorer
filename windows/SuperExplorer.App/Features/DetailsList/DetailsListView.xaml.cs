@@ -66,6 +66,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         // before the marquee's own handler (the rectangle still says it is being drawn), and though the row has handled the event
         List.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnShiftClick), true);
         marquee = new Marquee(List, Band, this);
+        Features.DragDrop.ViewDrops.Attach(context, List, marquee, item => (item as RowItem)?.Entry);
 
         List.ContainerContentChanging += OnContainer;
         List.SelectionChanged += OnSelectionChanged;

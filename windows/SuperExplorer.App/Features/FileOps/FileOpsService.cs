@@ -115,6 +115,27 @@ public sealed class FileOpsService(WindowContext window)
     public async Task<IReadOnlyList<string>> TransferAsync(PaneId pane, IReadOnlyList<string> sources, string folder, bool move) =>
         Moved(await RunTransferAsync(pane, sources, folder, move), move);
 
+    /// <summary>Shortcuts to <paramref name="sources"/> in a folder (a drop with Alt), journaled as new files and selected.</summary>
+    public async Task LinkAsync(PaneId pane, IReadOnlyList<string> sources, string folder)
+    {
+        var made = new List<string>();
+        var problems = new List<string>();
+        Busy++;
+        try
+        {
+            foreach (var source in sources)
+            {
+                var (path, problem) = await Task.Run(() => Shortcuts.Create(source, folder));
+                if (path != null) made.Add(path);
+                else if (problem != null) problems.Add(problem);
+            }
+        }
+        finally { Busy--; }
+        if (made.Count > 0) Record(JournalOp.NewFile, made.Select(p => new JournalItem(null, p)).ToList());
+        await SelectAsync(pane, folder, made);
+        if (problems.Count > 0) await window.TellAsync("A shortcut couldn’t be made.", string.Join("\n", problems.Distinct()));
+    }
+
     private static IReadOnlyList<string> Moved(PasteOutcome outcome, bool move) =>
         move ? outcome.Transferred.Done.Select(i => i.From!).ToList() : [];
 
