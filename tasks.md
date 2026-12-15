@@ -149,7 +149,7 @@ Open:
 
 ## Hardening (security review, 15 December 2026)
 
-- [ ] H1 — Get Info never follows a movie to the network
+- [x] H1 — Get Info never follows a movie to the network (no leak reproducible on macOS 27.2; hardening)
 - [ ] H2 — a disk image auto-installs only an app Gatekeeper accepts
 - [ ] H3 — same-name replacement compares bundle identifier and developer
 - [ ] H4 — non-distribution builds cannot be packaged
