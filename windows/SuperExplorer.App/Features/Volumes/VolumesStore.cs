@@ -109,6 +109,7 @@ internal sealed class VolumesStore
             foreach (var window in windows.ToList())
                 foreach (var pane in window.Model.State.Tabs.SelectMany(t => t.Panes).Where(p => volume.Contains(p.Path)).ToList())
                     await window.Model.NavigateAsync(pane.Id, home);
+            await FolderSize.FolderSizeStore.For(services).ReleaseUnderAsync(volume.Path);
             await services.Directories.WhenClosedAsync();
             if (fake != null)
             {
