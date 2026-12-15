@@ -14,9 +14,9 @@ public sealed class TabsFeature : Feature
 
     public override void Register(AppRegistry app)
     {
-        app.Commands.Add(Window("tab.new", 1, "New tab", "ctrl+t", -2, (host, c) => host.OpenTab(c.Path, c.Window)));
+        app.Commands.Add(Window("tab.new", 1, "New tab", "ctrl+t", -2, (host, c) => _ = host.Manager.NewTabAsync(c.Window)));
         app.Commands.Add(Window("window.new", 2, "New window", "ctrl+n", -2,
-            (host, c) => c.Window.Host!.Manager.OpenWindow(c.Path, c.Window)));
+            (host, c) => _ = host.Manager.NewWindowAsync(c.Window)));
 
         app.Commands.Add(new Command("file.open-in-new-tab", 11, "Open in new tab", c => OpenFolders(c, newWindow: false))
         {

@@ -54,7 +54,7 @@ public sealed partial class TabWindow : Window
 
         Strip.AddTabButtonClick += (_, _) =>
         {
-            if (Chosen is { } tab) OpenTab(tab.Context.Model.ActivePane.Path, tab.Context);
+            if (Chosen is { } tab) _ = manager.NewTabAsync(tab.Context);
         };
         Strip.TabCloseRequested += (_, args) =>
         {

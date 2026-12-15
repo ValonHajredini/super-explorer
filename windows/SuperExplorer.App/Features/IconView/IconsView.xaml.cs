@@ -101,7 +101,15 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         context.Window.Model.SelectionChanged += OnModelSelection;
         IconViewState.IconSizeChanged += OnIconSize;
         CutMarks.Changed += OnCutChanged;
+        Services.PreferencesStore.NamesChanged += OnNamesChanged;
         RenameViews.Register(context, this);
+    }
+
+    /// <summary>The way names are written changed: the tiles on screen write theirs again.</summary>
+    private void OnNamesChanged()
+    {
+        foreach (var tile in realized.ToList())
+            if (grid.ContainerFromItem(tile) is SelectorItem container) Configure(container, tile);
     }
 
     private void Unsubscribe()
@@ -112,6 +120,7 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         context.Window.Model.SelectionChanged -= OnModelSelection;
         IconViewState.IconSizeChanged -= OnIconSize;
         CutMarks.Changed -= OnCutChanged;
+        Services.PreferencesStore.NamesChanged -= OnNamesChanged;
         RenameViews.Unregister(context, this);
     }
 
@@ -292,14 +301,14 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         if (cell.FindName("InfoText") is TextBlock info) info.Width = metrics.LabelWidth;
         var width = metrics.LabelWidth;
         if (cell.FindName("NameText") is TextBlock name) name.Width = width;
-        tile.DisplayName = NameFitting.Fit(tile.Name, 2, text =>
+        tile.DisplayName = NameFitting.Fit(tile.ShownName, 2, text =>
         {
             measure.Text = text;
             measure.Measure(new Size(width, double.PositiveInfinity));
             return (int)Math.Round(measure.DesiredSize.Height / measure.LineHeight);
         });
         // the whole name, for one that is cut
-        ToolTipService.SetToolTip(container, tile.DisplayName == tile.Name ? null : tile.Name);
+        ToolTipService.SetToolTip(container, tile.DisplayName == tile.Name ? null : tile.Name); // the whole name, with its extension
         AutomationProperties.SetHelpText(container, tile.Info);
     }
 

@@ -8,6 +8,13 @@ public sealed class AppServices(AppEnvironment environment)
 {
     public AppEnvironment Environment { get; } = environment;
     public AppLog Log { get; } = new(environment.IsE2E ? Path.Combine(environment.UserData, "app.log") : null);
+    /// <summary>The choices made in Settings.</summary>
+    public PreferencesStore Preferences { get; } = new(environment.UserData);
+    /// <summary>"Start at sign-in": the real current-user Run key in a normal run, a file under <c>SE_E2E=1</c> (never the real key in a test).</summary>
+    public IStartupRegistration Startup { get; } =
+        environment.StartupFile is { } file ? new FileStartupRegistration(file)
+        : environment.IsE2E ? new FileStartupRegistration(Path.Combine(environment.UserData, "e2e-startup.json"))
+        : new RunKeyStartup();
     /// <summary>One listing per folder, shared by every pane and followed while one shows it.</summary>
     public DirectoryStore Directories { get; } = new(new DirectoryLister(), new FolderWatcher());
     public IconImages Icons { get; } = new();

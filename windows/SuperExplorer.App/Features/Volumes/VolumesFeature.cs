@@ -15,6 +15,7 @@ public sealed class VolumesFeature : Feature
     {
         app.SidebarSections.Add(new SidebarSectionContribution("sidebar.this-pc", 30, "This PC", ItemsAsync)
         {
+            IsOff = Services.PreferencesStore.SectionOff("sidebar.this-pc"),
             Watch = (window, reload) =>
             {
                 var store = VolumesStore.For(window.Services);

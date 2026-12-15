@@ -268,6 +268,27 @@ carrying `--folder-handler` is decided before the single-instance step (`FolderH
 disk, goes to `explorer.exe`. **The real effect on Windows (double-click, Win+E) is unverified: see the hand check in
 `windows_tasks/w_16_default-file-manager.md`.** Env: `SE_ALT_DOWN=1` (e2e only).
 
+## Settings choices (w_19)
+
+Settings (Ctrl+,) holds the app's choices as `Core/Preferences.cs` `AppPreferences` (`<user data>\settings\preferences.json`; a field that
+cannot be read is its default, and every default is what the app did before the setting existed). `App/Services/PreferencesStore`
+(`AppServices.Preferences`) is the one copy: `Update(change)` writes and raises `Changed`; the code that owns the thing a setting
+changes listens. Controls are in `Features/Preferences` (sections of the General and Sidebar pages, added through the w_16 contribution points).
+
+| Setting | Where it works |
+|---|---|
+| New windows and tabs open: current / home / a chosen folder | `WindowManager.NewTabAsync` / `NewWindowAsync` (Ctrl+T, the + button, Ctrl+N) through `Core/NewWindowRules`; a chosen folder that is gone opens the current folder and says so (a dialog; `features.preferences.lastNotice`). "Open in new tab/window" and drops name their folder and ignore it |
+| New tabs start in: same view / Details / Icons | `WindowManager.StateFor` and `Fresh` (open tabs keep theirs; a folder's remembered view still wins) |
+| Show hidden files | every open pane at once (`WindowManager.OnPreferences`), new windows start with it; Ctrl+H still changes one pane |
+| Show file extensions | `Core/NameDisplay`: the rows and tiles write the name without it (a folder, `.gitignore`, search results always whole); rename, the automation name and the tooltip keep the whole name |
+| Sidebar sections | `SidebarSectionContribution.IsOff` (`PreferencesStore.SectionOff(id)`); Favorites is always there |
+| Start at sign-in | `IStartupRegistration`: the real `HKCU\...\Run` value "Super Explorer" (`Shell/RunKeyStartup`) in a normal run, the file `<user data>\e2e-startup.json` under `SE_E2E=1` and in every test. The box reads the entry every time Settings opens |
+
+The choices out of several are radio buttons (`settings.new-windows:current|home|folder`, `settings.default-view:same|list|icon`), the
+rest check boxes (`settings.show-hidden`, `settings.show-extensions`, `settings.start-at-sign-in`, `settings.sidebar:<section id>`);
+`settings.new-windows.choose` asks for a folder (under `SE_E2E=1` the answer is `<user data>\e2e-settings-pick.json`, `{"path": …}`, none = cancel).
+Test state `features.preferences`.
+
 ## Dependencies (and why)
 
 | Package | Why |

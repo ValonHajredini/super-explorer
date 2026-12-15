@@ -10,7 +10,10 @@ public sealed partial class RowItem(FileEntry entry) : INotifyPropertyChanged
     private ImageSource? icon;
 
     public FileEntry Entry { get; private set; } = entry;
-    public string Name => Entry.Name;
+    /// <summary>The name as written in the list: without its extension when Settings say so (search results always show it whole).</summary>
+    public string Name => SearchRoot == null ? NameDisplay.Shown(Entry) : Entry.Name;
+    /// <summary>The way names are written changed.</summary>
+    public void RefreshName() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name)));
     public string Modified => Formatting.DateText(Entry);
     public string Created => Entry.Created is { } utc ? Formatting.FormatDate(utc.ToLocalTime()) : "";
     public string Kind => Entry.Kind;

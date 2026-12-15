@@ -12,9 +12,15 @@ public sealed class SidebarFeature : Feature
     public override void Register(AppRegistry app)
     {
         app.SidebarSections.Add(new SidebarSectionContribution("sidebar.cloud", 20, "Cloud",
-            window => PlacesAsync(window, () => SidebarSeams.CloudFolders(window.Services))));
+            window => PlacesAsync(window, () => SidebarSeams.CloudFolders(window.Services)))
+        {
+            IsOff = Services.PreferencesStore.SectionOff("sidebar.cloud"),
+        });
         app.SidebarSections.Add(new SidebarSectionContribution("sidebar.network", 40, "Network",
-            window => PlacesAsync(window, () => SidebarSeams.NetworkLocations(window.Services))));
+            window => PlacesAsync(window, () => SidebarSeams.NetworkLocations(window.Services)))
+        {
+            IsOff = Services.PreferencesStore.SectionOff("sidebar.network"),
+        });
         app.TestStates.Add(new TestStateContribution("sidebar", 20, SidebarBuilder.Describe));
     }
 

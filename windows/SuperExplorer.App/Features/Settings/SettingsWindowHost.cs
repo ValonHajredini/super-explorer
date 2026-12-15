@@ -104,6 +104,7 @@ public static class SettingsWindowHost
         };
         opened.Closed += (_, _) =>
         {
+            context?.RaiseClosed();
             window = null;
             context = null;
             root = null;

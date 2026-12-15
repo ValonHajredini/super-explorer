@@ -98,6 +98,18 @@ public sealed class SidebarBuilder
             sidebar.PaneFooter = footer;
         }
         foreach (var section in sections) section.Contribution.Watch?.Invoke(window, () => _ = LoadAsync(section));
+        // Settings ▸ Sidebar switches sections on and off: show them again with what they hold
+        void PreferencesChanged(AppPreferences old, AppPreferences now)
+        {
+            if (old.HiddenSections.SequenceEqual(now.HiddenSections)) return;
+            foreach (var section in sections)
+            {
+                section.Signature = null;
+                _ = LoadAsync(section);
+            }
+        }
+        window.Services.Preferences.Changed += PreferencesChanged;
+        window.WhenClosed(() => window.Services.Preferences.Changed -= PreferencesChanged);
         await Task.WhenAll(sections.Select(LoadAsync));
     }
 
@@ -118,6 +130,8 @@ public sealed class SidebarBuilder
             .FirstOrDefault(row => row.Tag is SidebarItem { IsDimmed: false, Activate: null } item && PathUtil.Same(item.Path, path));
     }
 
+    private bool IsOff(Section section) => section.Contribution.IsOff?.Invoke(window.Services) == true;
+
     private async Task LoadAsync(Section section)
     {
         var ticket = ++section.Ticket;
@@ -129,7 +143,7 @@ public sealed class SidebarBuilder
         if (signature == section.Signature) return;
         section.Signature = signature;
         var shown = sidebar.MenuItems.Contains(section.Header);
-        var wanted = items.Count > 0 || section.Contribution.KeepWhenEmpty;
+        var wanted = (items.Count > 0 || section.Contribution.KeepWhenEmpty) && !IsOff(section);
         section.Header.MenuItems.Clear();
         for (var i = 0; i < items.Count; i++) section.Header.MenuItems.Add(MakeRow(section, items[i], i));
         if (!wanted) sidebar.MenuItems.Remove(section.Header);
