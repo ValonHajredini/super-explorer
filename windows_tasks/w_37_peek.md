@@ -4,17 +4,17 @@
 - **Size:** M
 - **Ports Mac story:** Q1
 - **Depends on:** w_31
-- **Status:** not started
+- **Status:** done
 
 ## Goal
 Windows has no Quick Look, so the app brings its own: Space opens a large preview window.
 
 ## Acceptance criteria
-- [ ] Space opens the selected file large; Space or Esc closes it.
-- [ ] Arrow keys move the selection and the window follows.
-- [ ] Uses the preview pane's renderers; file types they do not cover fall back to Windows' own preview handlers, then to the info card.
-- [ ] Space while a name is being typed is part of the name.
-- [ ] Space is ignored while a text field is edited.
+- [x] Space opens the selected file large; Space or Esc closes it.
+- [x] Arrow keys move the selection and the window follows.
+- [x] Uses the preview pane's renderers; file types they do not cover fall back to Windows' own preview handlers, then to the info card.
+- [x] Space while a name is being typed is part of the name.
+- [x] Space is ignored while a text field is edited.
 
 ## Windows notes
 - Shell preview handlers (`IPreviewHandler`) cover Office and other installed types.
