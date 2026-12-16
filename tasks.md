@@ -161,3 +161,8 @@ Open:
   caught before Finder). Released in 0.9.4 without a separate code review (the owner's call); hand-checked against the real Finder.
 - [x] X21 — the toolbar's buttons are Finder's size: 36 pt tall, 8 pt above and below (were 28 pt with 6 / 7.5)
 - [x] X22 — toolbar buttons are real Finder-size controls: single ones are circles with centred icons, the highlight in a group is inset alike all round
+
+## Onboarding (16 December 2026)
+
+- [ ] ON1 — a Welcome window on the first run: five steps that show where things are and set the app up; Help ▸ Welcome to Super Explorer
+- [ ] ON2 — Getting Started: a checklist in the title bar that ticks itself when the user does the thing; Show Me points at the control
