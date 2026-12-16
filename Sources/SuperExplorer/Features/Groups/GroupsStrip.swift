@@ -210,7 +210,8 @@ struct GroupGlyph: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
-            Grid(horizontalSpacing: 5, verticalSpacing: 3) {
+            // the four folders sit well inside the square: room all round, not a grid that fills it
+            Grid(horizontalSpacing: 7, verticalSpacing: 5) {
                 GridRow { slot(0); slot(1) }
                 GridRow { slot(2); slot(3) }
             }
@@ -222,11 +223,11 @@ struct GroupGlyph: View {
     private func slot(_ index: Int) -> some View {
         if index < group.folders.count {
             Image(systemName: "folder.fill")
-                .font(.system(size: 15))
+                .font(.system(size: 12))
                 .foregroundStyle(group.color.color)
         } else {
             Image(systemName: "folder")
-                .font(.system(size: 15))
+                .font(.system(size: 12))
                 .foregroundStyle(.quaternary)
         }
     }

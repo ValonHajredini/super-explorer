@@ -495,3 +495,35 @@ struct GroupBookmarksTests {
         #expect(folded.group("g")?.paths == [a.path] && folded.group("g")?.folders.first?.bookmark != nil)
     }
 }
+
+@Suite("G2 · the group popover's grid and search")
+struct GroupPopoverLayoutTests {
+    private func folder(_ p: String) -> GroupFolder { GroupFolder(path: p) }
+
+    @Test func atMostFourToARowFewerForSmallGroupsAndNarrowScreens() {
+        #expect(GroupPopoverLayout.columns(tiles: 30, screenWidth: 2560) == 4)
+        #expect(GroupPopoverLayout.columns(tiles: 5, screenWidth: 1440) == 4)
+        #expect(GroupPopoverLayout.columns(tiles: 3, screenWidth: 1440) == 3)
+        #expect(GroupPopoverLayout.columns(tiles: 1, screenWidth: 1440) == 1)
+        #expect(GroupPopoverLayout.columns(tiles: 0, screenWidth: 1440) == 1)
+        // 60 % of a 700-point screen is 420: four tiles (480) do not fit, three (376) do
+        #expect(GroupPopoverLayout.columns(tiles: 30, screenWidth: 700) == 3)
+        #expect(GroupPopoverLayout.columns(tiles: 30, screenWidth: 100) == 1)
+    }
+
+    @Test func widthNeverBelowTheMinimum() {
+        #expect(GroupPopoverLayout.width(columns: 1) == 376)
+        #expect(GroupPopoverLayout.width(columns: 3) == 376)
+        #expect(GroupPopoverLayout.width(columns: 4) == CGFloat(488))
+    }
+
+    @Test func searchFoldsCaseAndAccents() {
+        let all = ["/h/Résumé", "/h/PMS", "/h/MailPlatform", "/h/widgetTx-studio"].map(folder)
+        #expect(GroupPopoverLayout.filter(all, query: "").count == 4)
+        #expect(GroupPopoverLayout.filter(all, query: "   ").count == 4)
+        #expect(GroupPopoverLayout.filter(all, query: "resume").map(\.path) == ["/h/Résumé"])
+        #expect(GroupPopoverLayout.filter(all, query: "PLAT").map(\.path) == ["/h/MailPlatform"])
+        #expect(GroupPopoverLayout.filter(all, query: "m").count == 3)  // Résumé, PMS, MailPlatform
+        #expect(GroupPopoverLayout.filter(all, query: "zzz").isEmpty)
+    }
+}
