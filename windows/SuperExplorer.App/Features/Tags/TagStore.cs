@@ -95,6 +95,7 @@ internal sealed class TagStore
         var budget = 1000;
         foreach (var p in paths)
         {
+            if (result.Count >= 2000) { result.Add(null); continue; } // a huge selection: nobody reads (or normalises) the rest
             var key = Key(p);
             if (cache.TryGetValue(key, out var tags)) result.Add(tags);
             else if (budget-- > 0)
