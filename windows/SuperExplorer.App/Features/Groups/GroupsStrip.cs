@@ -17,7 +17,7 @@ internal sealed class GroupsStrip
     {
         public required Button Button { get; init; }
         public required Border Chip { get; init; }
-        public required FontIcon Glyph { get; init; }
+        public required Image Picture { get; init; }
         public required TextBlock Name { get; init; }
         public required TextBlock Caption { get; init; }
         public required GroupFlyout Flyout { get; init; }
@@ -156,13 +156,21 @@ internal sealed class GroupsStrip
     {
         var c = GroupsUi.Color(color);
         tile.Chip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(46, c.R, c.G, c.B));
-        tile.Glyph.Foreground = new SolidColorBrush(c);
+    }
+
+    private async Task LoadPictureAsync(Image image, string folder)
+    {
+        var icon = await context.Window.Services.Icons.LoadAsync(folder, isDirectory: true);
+        if (icon != null) image.Source = icon;
     }
 
     private Tile Make(FolderGroup group)
     {
-        var glyph = new FontIcon { Glyph = "\uE8B7", FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var chip = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(6), Child = glyph, VerticalAlignment = VerticalAlignment.Center };
+        // the system's own folder picture, as the sidebar and the list draw it, on a square tinted in the group's colour
+        var picture = new Image { Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetAccessibilityView(picture, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        _ = LoadPictureAsync(picture, group.Parent);
+        var chip = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(7), Child = picture, VerticalAlignment = VerticalAlignment.Center };
         var name = new TextBlock { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 160 };
         var caption = new TextBlock
         {
@@ -179,7 +187,7 @@ internal sealed class GroupsStrip
         AutomationProperties.SetAutomationId(button, "groups.tile:" + group.Id);
         var flyout = new GroupFlyout(context.Window, context.PaneId, group.Id);
         button.Click += (_, _) => flyout.Show(button, rename: false);
-        return new Tile { Button = button, Chip = chip, Glyph = glyph, Name = name, Caption = caption, Flyout = flyout };
+        return new Tile { Button = button, Chip = chip, Picture = picture, Name = name, Caption = caption, Flyout = flyout };
     }
 
     /// <summary>What the strip shows, for the tests.</summary>
