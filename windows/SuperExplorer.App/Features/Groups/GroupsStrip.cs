@@ -17,7 +17,8 @@ internal sealed class GroupsStrip
     {
         public required Button Button { get; init; }
         public required Border Chip { get; init; }
-        public required Image Picture { get; init; }
+        public required Grid Preview { get; init; }
+        public string Key { get; set; } = "";
         public required TextBlock Name { get; init; }
         public required TextBlock Caption { get; init; }
         public required GroupFlyout Flyout { get; init; }
@@ -115,6 +116,7 @@ internal sealed class GroupsStrip
             tile.Name.Text = group.Name;
             tile.Caption.Text = GroupText.FolderCount(group.Folders.Count) + (away ? " · away" : "");
             Paint(tile, group.Color);
+            Preview(tile, group);
             tile.Button.Opacity = away ? 0.55 : 1;
             AutomationProperties.SetName(tile.Button, $"{group.Name}, {GroupText.FolderCount(group.Folders.Count)}");
             if (i >= tiles.Children.Count || !ReferenceEquals(tiles.Children[i], tile.Button))
@@ -140,7 +142,7 @@ internal sealed class GroupsStrip
     /// <summary>The look every tile shares: a quiet card (the system's card fill and hairline), rounded, a fixed height.</summary>
     private static void Card(Button button, bool secondary)
     {
-        button.Height = 48;
+        button.Height = 56;
         button.MinWidth = 0;
         button.VerticalAlignment = VerticalAlignment.Center;
         button.CornerRadius = new CornerRadius(8);
@@ -158,19 +160,41 @@ internal sealed class GroupsStrip
         tile.Chip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(46, c.R, c.G, c.B));
     }
 
-    private async Task LoadPictureAsync(Image image, string folder)
+    /// <summary>Up to four of the group's folders as small system folder pictures in a 2 × 2 grid, as on the Mac.</summary>
+    private void Preview(Tile tile, FolderGroup group)
+    {
+        var shown = group.Folders.Take(4).Select(f => f.Path).ToList();
+        var key = string.Join("|", shown);
+        if (key == tile.Key) return;
+        tile.Key = key;
+        tile.Preview.Children.Clear();
+        for (var i = 0; i < shown.Count; i++)
+        {
+            var image = new Image { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetAccessibilityView(image, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+            Grid.SetRow(image, i / 2);
+            Grid.SetColumn(image, i % 2);
+            tile.Preview.Children.Add(image);
+            _ = LoadAsync(image, shown[i], tile, key);
+        }
+    }
+
+    private async Task LoadAsync(Image image, string folder, Tile tile, string key)
     {
         var icon = await context.Window.Services.Icons.LoadAsync(folder, isDirectory: true);
-        if (icon != null) image.Source = icon;
+        if (icon != null && tile.Key == key) image.Source = icon;
     }
 
     private Tile Make(FolderGroup group)
     {
-        // the system's own folder picture, as the sidebar and the list draw it, on a square tinted in the group's colour
-        var picture = new Image { Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetAccessibilityView(picture, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-        _ = LoadPictureAsync(picture, group.Parent);
-        var chip = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(7), Child = picture, VerticalAlignment = VerticalAlignment.Center };
+        // up to four of its folders, small, on a square tinted in the group's colour
+        var preview = new Grid { Margin = new Thickness(3), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        for (var i = 0; i < 2; i++)
+        {
+            preview.RowDefinitions.Add(new RowDefinition { Height = new GridLength(18) });
+            preview.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+        }
+        var chip = new Border { Width = 42, Height = 42, CornerRadius = new CornerRadius(8), Child = preview, VerticalAlignment = VerticalAlignment.Center };
         var name = new TextBlock { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 160 };
         var caption = new TextBlock
         {
@@ -187,7 +211,7 @@ internal sealed class GroupsStrip
         AutomationProperties.SetAutomationId(button, "groups.tile:" + group.Id);
         var flyout = new GroupFlyout(context.Window, context.PaneId, group.Id);
         button.Click += (_, _) => flyout.Show(button, rename: false);
-        return new Tile { Button = button, Chip = chip, Picture = picture, Name = name, Caption = caption, Flyout = flyout };
+        return new Tile { Button = button, Chip = chip, Preview = preview, Name = name, Caption = caption, Flyout = flyout };
     }
 
     /// <summary>What the strip shows, for the tests.</summary>

@@ -21,6 +21,8 @@ internal sealed class GroupFlyout
     private readonly GroupsStore store;
     private readonly Flyout flyout = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
     private bool editing;
+    private string query = "";
+    private const int Columns = 4;
 
     public GroupFlyout(WindowContext window, PaneId pane, string groupId)
     {
@@ -40,6 +42,7 @@ internal sealed class GroupFlyout
             store.Changed -= Changed;
             if (GroupsUi.OpenGroup(window) == groupId) GroupsUi.SetOpen(window, null);
             editing = false;
+            query = "";
         };
         Build();
     }
@@ -79,7 +82,7 @@ internal sealed class GroupFlyout
     {
         if (store.Book.Group(groupId) is not { } group) return;
         var away = store.IsAway(groupId);
-        var panel = new StackPanel { Width = 320, Spacing = 10 };
+        var panel = new StackPanel { Width = 372, Spacing = 10 };
         AutomationProperties.SetAutomationId(panel, "groups.popover");
 
         // name
@@ -150,43 +153,42 @@ internal sealed class GroupFlyout
         AutomationProperties.SetAutomationId(subtitle, "groups.subtitle");
         panel.Children.Add(subtitle);
 
-        // folders
-        var list = new StackPanel { Spacing = 2 };
-        foreach (var folder in group.Folders)
+        // search, then the folders: four to a row
+        var search = new TextBox { PlaceholderText = "Search folders", Text = query };
+        AutomationProperties.SetAutomationId(search, "groups.search");
+        AutomationProperties.SetName(search, "Search folders in this group");
+        var grid = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
+        for (var c = 0; c < Columns; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var none = new TextBlock
         {
-            var row = new Grid { ColumnSpacing = 4 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var open = new Button
+            Text = "No folder matches", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 12),
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        };
+        AutomationProperties.SetAutomationId(none, "groups.no-match");
+        void Fill()
+        {
+            grid.Children.Clear();
+            grid.RowDefinitions.Clear();
+            var shown = group.Folders.Where(f => query.Length == 0 || PathUtil.Name(f.Path).Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToList();
+            none.Visibility = shown.Count == 0 && group.Folders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            for (var i = 0; i < shown.Count; i++)
             {
-                Content = new TextBlock { Text = PathUtil.Name(folder.Path), TextTrimming = TextTrimming.CharacterEllipsis },
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = null, BorderThickness = new Thickness(0),
-            };
-            AutomationProperties.SetAutomationId(open, "groups.folder:" + folder.Path);
-            AutomationProperties.SetName(open, PathUtil.Name(folder.Path));
-            ToolTipService.SetToolTip(open, folder.Path);
-            var path = folder.Path;
-            open.Click += (_, _) =>
-            {
-                flyout.Hide();
-                _ = window.Model.NavigateAsync(pane, path);
-            };
-            row.Children.Add(open);
-            var remove = new Button
-            {
-                Content = new FontIcon { Glyph = "", FontSize = 11 }, Padding = new Thickness(6), Background = null,
-                BorderThickness = new Thickness(0),
-            };
-            AutomationProperties.SetAutomationId(remove, "groups.remove:" + folder.Path);
-            AutomationProperties.SetName(remove, $"Remove {PathUtil.Name(folder.Path)} from group");
-            ToolTipService.SetToolTip(remove, "Remove from group");
-            remove.Click += (_, _) => store.RemoveFolder(groupId, path);
-            Grid.SetColumn(remove, 1);
-            row.Children.Add(remove);
-            list.Children.Add(row);
+                if (i % Columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var tile = FolderTile(shown[i].Path);
+                Grid.SetRow(tile, i / Columns);
+                Grid.SetColumn(tile, i % Columns);
+                grid.Children.Add(tile);
+            }
         }
-        panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 200, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        search.TextChanged += (_, _) =>
+        {
+            query = search.Text;
+            Fill();
+        };
+        panel.Children.Add(search);
+        Fill();
+        panel.Children.Add(none);
+        panel.Children.Add(new ScrollViewer { Content = grid, MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
 
         var add = new Button { Content = "Add folder…", HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(add, "groups.add-folder");
@@ -231,6 +233,56 @@ internal sealed class GroupFlyout
 
         flyout.Content = panel;
         if (rename) panel.Loaded += (_, _) => BeginRename();
+    }
+
+    /// <summary>One folder of the group: its system picture over its name; click opens it, the ✕ at the corner takes it out of the group.</summary>
+    private FrameworkElement FolderTile(string path)
+    {
+        var picture = new Image { Width = 40, Height = 40, HorizontalAlignment = HorizontalAlignment.Center };
+        AutomationProperties.SetAccessibilityView(picture, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        _ = LoadPictureAsync(picture, path);
+        var label = new TextBlock
+        {
+            Text = PathUtil.Name(path), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var open = new Button
+        {
+            Content = new StackPanel { Spacing = 4, Children = { picture, label } },
+            HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Top,
+            Padding = new Thickness(4, 8, 4, 6), Background = null, BorderThickness = new Thickness(0), MinHeight = 84,
+        };
+        AutomationProperties.SetAutomationId(open, "groups.folder:" + path);
+        AutomationProperties.SetName(open, PathUtil.Name(path));
+        ToolTipService.SetToolTip(open, path);
+        open.Click += (_, _) =>
+        {
+            flyout.Hide();
+            _ = window.Model.NavigateAsync(pane, path);
+        };
+        var remove = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 9 }, Width = 22, Height = 22, Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 2, 0),
+            CornerRadius = new CornerRadius(11), Opacity = 0.01, // out of sight until the pointer is over the tile, but still there for a screen reader
+        };
+        AutomationProperties.SetAutomationId(remove, "groups.remove:" + path);
+        AutomationProperties.SetName(remove, $"Remove {PathUtil.Name(path)} from group");
+        ToolTipService.SetToolTip(remove, "Remove from group");
+        remove.Click += (_, _) => store.RemoveFolder(groupId, path);
+        var cell = new Grid { Children = { open, remove } };
+        cell.PointerEntered += (_, _) => remove.Opacity = 1;
+        cell.PointerExited += (_, _) => remove.Opacity = 0.01;
+        remove.GotFocus += (_, _) => remove.Opacity = 1;
+        remove.LostFocus += (_, _) => remove.Opacity = 0.01;
+        return cell;
+    }
+
+    private async Task LoadPictureAsync(Image image, string folder)
+    {
+        var icon = await window.Services.Icons.LoadAsync(folder, isDirectory: true);
+        if (icon != null) image.Source = icon;
     }
 
     /// <summary>What the flyout shows, for the tests.</summary>

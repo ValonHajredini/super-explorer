@@ -76,6 +76,50 @@ public class W24_GroupsTests
     }
 
     [Fact]
+    public async Task AnOpenGroupShowsItsFoldersFourToARowAndASearchNarrowsThem()
+    {
+        var names = new[] { "Apples", "Bananas", "Cherries", "Dates", "Elderberries", "Figs" };
+        using var fixture = Fixture.Make(names.ToDictionary(n => n + "/x.txt", n => (Fixture.Item)"x"));
+        var paths = names.Select(fixture.At).ToArray();
+        await SuperExplorerApp.WithAppAsync(fixture.Path, async app =>
+        {
+            await SelectAsync(app, paths);
+            await app.CommandAsync("groups.new");
+            await app.WaitUntilStateAsync("the group", s => s.Features.ContainsKey("groups") && Groups(s).GetArrayLength() == 1);
+            await app.WaitForElementAsync("groups.search");
+
+            // four to a row: the first four share a line, the fifth starts the next
+            var els = await app.WaitUntilAsync("six folder tiles", e => e.IdsWithPrefix("groups.folder:").Count == 6);
+            double Y(string name) => els.WithId("groups.folder:" + fixture.At(name))!.Bounds.Y;
+            double X(string name) => els.WithId("groups.folder:" + fixture.At(name))!.Bounds.X;
+            Assert.Equal(Y("Apples"), Y("Dates"), 1);
+            Assert.True(Y("Elderberries") > Y("Apples") + 40);
+            Assert.True(X("Apples") < X("Bananas") && X("Bananas") < X("Cherries") && X("Cherries") < X("Dates"));
+            Assert.Equal(X("Apples"), X("Elderberries"), 1);
+            // a click on the tile opens it right under that tile
+            await app.KeyAsync("escape"); // the name being typed
+            await app.KeyAsync("escape");
+            await app.WaitUntilAsync("closed", e => e.WithId("groups.search") == null);
+            var tileId = app.Elements().IdsWithPrefix("groups.tile:").Single();
+            await app.InvokeAsync(tileId);
+            els = await app.WaitUntilAsync("open again", e => e.WithId("groups.search") != null);
+            var tile = els.WithId(tileId)!.Bounds;
+            var search0 = els.WithId("groups.search")!.Bounds;
+            Assert.True(search0.Y > tile.Y + tile.Height - 4, "the flyout opens below its tile");
+            await Task.Delay(500); // the flyout's own opening animation, for the picture only
+            app.Screenshot("w_24-groups-grid");
+
+            // the search narrows the grid; nothing matching says so
+            app.SetText("groups.search", "ber");
+            await app.WaitUntilAsync("only the berries", e => e.IdsWithPrefix("groups.folder:").Count == 1 && e.WithId("groups.folder:" + fixture.At("Elderberries")) != null);
+            app.SetText("groups.search", "zzz");
+            await app.WaitUntilAsync("no match", e => e.IdsWithPrefix("groups.folder:").Count == 0 && e.WithId("groups.no-match") != null);
+            app.SetText("groups.search", "");
+            await app.WaitUntilAsync("all again", e => e.IdsWithPrefix("groups.folder:").Count == 6);
+        });
+    }
+
+    [Fact]
     public async Task AFolderLivesInOneGroupAndTheSidebarAndAddFolderWork()
     {
         using var fixture = Tree();
