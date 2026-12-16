@@ -257,7 +257,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         self.item = item
         self.split = split
         item.minimumThickness = CGFloat(PreviewWidth.minimum)
-        item.maximumThickness = CGFloat(PreviewWidth.maximum)
+        item.maximumThickness = maximumWidth
         item.canCollapse = true
         // a collapsed item's view is not loaded until it is shown: start collapsed when the user hid the pane
         applyVisibility(currentShown(), animated: false)
@@ -334,7 +334,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     }
 
     /// What the window must leave the panes: one list column, or a split tab's columns.
-    private var contentMinimum: CGFloat { max(Metrics.contentMinWidth, CGFloat(panesMinimum ?? 0)) }
+    private var contentMinimum: CGFloat { max(CGFloat(PreviewWidth.narrowestList), CGFloat(panesMinimum ?? 0)) }
 
     private var sidebarWidth: CGFloat {
         split?.splitViewItems.first.map { $0.isCollapsed ? 0 : $0.viewController.view.frame.width } ?? 0
@@ -372,6 +372,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         // — the width it last had, or a fraction of the window); the limits go back to the user's range a moment later.
         let pinned = shown && item.isCollapsed && split != nil && split!.splitView.bounds.width > 0
         if pinned {
+            limitsPinned = true
             let width = wantedWidth()
             item.minimumThickness = width
             item.maximumThickness = width
@@ -383,11 +384,36 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         if animate { item.animator().isCollapsed = !shown } else { item.isCollapsed = !shown }
         suppressCollapseEvents = false
         if shown { widthApplied = false; view.needsLayout = true }
+        refreshLimits()
         if pinned { releaseThicknessSoon() }
         if heldKeyboard { handBackKeyboard() }
     }
 
     private var releaseGeneration = 0
+    /// While the pane opens its limits are pinned to one width; `refreshMaximum` leaves them alone until they are released.
+    private var limitsPinned = false
+
+    /// The widest the pane may be: `PreviewWidth.maximumShare` of the window (the sidebar and the list's minimum column can still
+    /// leave it less: AppKit holds those).
+    private var maximumWidth: CGFloat {
+        let width = split?.splitView.bounds.width ?? 0
+        let share = CGFloat(PreviewWidth.maximum(windowWidth: Double(width > 0 ? width : Metrics.windowSize.width)))
+        // until the pane has its width (the window opening, the first layout) AppKit would collapse an inspector whose limit is
+        // far beyond the room it has: start with a modest ceiling, widen to the share once it is laid out
+        return widthApplied && view.window?.isVisible == true ? share : min(share, Self.openingMaximum)
+    }
+    private static let openingMaximum: CGFloat = 640
+
+    /// The window changed size: the 75 % follows it. And while the pane is open the list may be squeezed to `narrowestList`
+    /// (or a split tab's columns), so the pane can really reach 75 % beside the sidebar; with the pane away the list's normal minimum is back.
+    private func refreshLimits() {
+        if !limitsPinned, let content = split?.splitViewItems.dropFirst().first {
+            let wanted = appliedShown == true && !noRoom && widthApplied ? contentMinimum : Metrics.contentMinWidth
+            if abs(content.minimumThickness - wanted) > 0.5 { content.minimumThickness = wanted }
+        }
+        guard !limitsPinned, let item, abs(item.maximumThickness - maximumWidth) > 0.5 else { return }
+        item.maximumThickness = maximumWidth
+    }
 
     private func releaseThicknessSoon() {
         releaseGeneration += 1
@@ -395,8 +421,10 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(450))
             guard let self, generation == releaseGeneration, let item else { return }
+            limitsPinned = false
             item.minimumThickness = CGFloat(PreviewWidth.minimum)
-            item.maximumThickness = CGFloat(PreviewWidth.maximum)
+            item.maximumThickness = maximumWidth
+            refreshLimits()
             windowResized()  // a window resize while the limits were pinned could not move the pane: now it can
         }
     }
@@ -415,6 +443,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
 
     private func dividersMoved() {
         if userCollapsedOrExpanded() { return }
+        refreshLimits()
         checkRoom()
         subviewsResized()
         windowResized()
@@ -447,9 +476,11 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     /// The width the pane should have right now (the user's, else the default for this window), within what the window leaves.
     private func wantedWidth() -> CGFloat {
         guard let splitView = split?.splitView else { return CGFloat(PreviewWidth.standard) }
-        let available = Double(splitView.bounds.width - restingSidebarWidth - contentMinimum - splitView.dividerThickness)
+        // the sidebar gives way down to its minimum when the pane is wide
+        let sidebar = (split?.splitViewItems.first?.isCollapsed ?? false) ? 0 : Metrics.sidebarMinWidth
+        let available = Double(splitView.bounds.width - sidebar - contentMinimum - splitView.dividerThickness)
         return CGFloat(
-            PreviewWidth.resolved(saved: draggedWidth ?? savedWidth, windowWidth: windowWidth, paneCount: paneCount, available: available))
+            PreviewWidth.resolved(saved: draggedWidth ?? savedWidth, windowWidth: Double(splitView.bounds.width), paneCount: paneCount, available: available))
     }
 
     private func applyWidth() {
@@ -490,7 +521,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         // the event being handled right now must be the user's pointer on the divider (a stale mouse-up from an earlier click is not:
         // the window being resized by something else must not be taken for a chosen width)
         guard let type = NSApp.currentEvent?.type, [.leftMouseDragged, .leftMouseDown].contains(type) else { return }
-        draggedWidth = Double(PreviewWidth.clamp(Double(width)))
+        draggedWidth = Double(PreviewWidth.clamp(Double(width), windowWidth: Double(split?.splitView.bounds.width ?? CGFloat(windowWidth))))
         persistSoon()
     }
 
