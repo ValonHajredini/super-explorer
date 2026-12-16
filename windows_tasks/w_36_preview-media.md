@@ -4,17 +4,17 @@
 - **Size:** S
 - **Ports Mac story:** P6
 - **Depends on:** w_31
-- **Status:** not started
+- **Status:** done on windows/w_36 -- video poster + player, audio cover and tags, stop rules, probe gate, rows and sentences; see windows/README.md ("Video and audio in the preview pane (w_36)") for what was measured and what could not be verified
 
 ## Goal
 Play media in the pane.
 
 ## Acceptance criteria
-- [ ] Video shows a poster frame and plays on request; audio shows cover art and tags.
-- [ ] Nothing autoplays; a new file starts paused.
-- [ ] Playback stops when the selection changes, the pane hides, the tab changes or the window minimises.
-- [ ] Rows: duration, dimensions, frame rate, codecs.
-- [ ] A file that cannot be played shows a sentence.
+- [x] Video shows a poster frame and plays on request; audio shows cover art and tags.
+- [x] Nothing autoplays; a new file starts paused.
+- [x] Playback stops when the selection changes, the pane hides, the tab changes or the window minimises.
+- [x] Rows: duration, dimensions, frame rate, codecs.
+- [x] A file that cannot be played shows a sentence.
 
 ## Windows notes
 - `MediaPlayerElement`. Port `PreviewMedia` rules.
