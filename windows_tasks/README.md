@@ -75,7 +75,7 @@ Status line when a task is finished.
 | [w_32](w_32_preview-text.md) | Preview text, code and Markdown | M | P2 | ☑ |
 | [w_33](w_33_preview-pdf.md) | Preview PDFs | M | P3 | ☑ |
 | [w_34](w_34_preview-html-zip.md) | Preview HTML safely and look inside ZIP archives | L | P4 | ☑ |
-| [w_35](w_35_preview-sheets.md) | Preview spreadsheets without Office | M | P5 | ☐ |
+| [w_35](w_35_preview-sheets.md) | Preview spreadsheets without Office | M | P5 | ☑ |
 | [w_36](w_36_preview-media.md) | Preview video and audio | S | P6 | ☐ |
 | [w_37](w_37_peek.md) | Peek at a file with Space | M | Q1 | ☐ |
 | [w_38](w_38_column-view.md) | Column view | L | V2 | ☐ |

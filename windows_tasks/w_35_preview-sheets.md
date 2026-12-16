@@ -4,17 +4,17 @@
 - **Size:** M
 - **Ports Mac story:** P5
 - **Depends on:** w_31
-- **Status:** not started
+- **Status:** done (branch windows/w_35)
 
 ## Goal
 A read-only grid for CSV, TSV, XLSX and ODS.
 
 ## Acceptance criteria
-- [ ] Column letters, row numbers, sheet tabs, a bold header row, numbers right-aligned.
-- [ ] Formula cells show the cached value; a Values / Formulas switch.
-- [ ] CSV delimiter and encoding are detected.
-- [ ] Limits on cells and bytes with a "Showing the first N rows" note.
-- [ ] Hostile files (XML entity tricks, ZIP bombs) are refused with a sentence.
+- [x] Column letters, row numbers, sheet tabs, a bold header row, numbers right-aligned.
+- [x] Formula cells show the cached value; a Values / Formulas switch.
+- [x] CSV delimiter and encoding are detected.
+- [x] Limits on cells and bytes with a "Showing the first N rows" note.
+- [x] Hostile files (XML entity tricks, ZIP bombs) are refused with a sentence.
 
 ## Windows notes
 - Port the `Sheet*` readers unchanged in behaviour; .NET's `XmlReader` with DTD processing prohibited.
