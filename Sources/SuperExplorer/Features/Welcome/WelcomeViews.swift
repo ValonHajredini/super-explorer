@@ -264,9 +264,9 @@ private struct WelcomeNumberedStep: View {
                     .padding(.bottom, 26)
             }
             .frame(height: WelcomeBand.height)
-            Spacer(minLength: 6)
+            // fixed gaps, top-anchored: the title and the first row are at the same place on steps 2, 3 and 4, only the text changes
             WelcomeHeading(title: title)
-            Spacer(minLength: 12)
+                .padding(.top, 12)
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     WelcomeFeatureRow(
@@ -275,7 +275,7 @@ private struct WelcomeNumberedStep: View {
                 }
             }
             .frame(width: 500)
-            Spacer(minLength: 8)
+            .padding(.top, 16)
         }
     }
 

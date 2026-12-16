@@ -96,7 +96,7 @@ struct ON1_WelcomeTests {
             #expect(abs(frame.midX - browser.midX) < 2 && abs(frame.midY - browser.midY) < 2)
             #expect(state.otherWindows.contains("Welcome to Super Explorer"))
             // it is the KEY window and stays so: the browser window does not take the keyboard back a moment later (Return works at once)
-                        #expect(welcome["isKey"].bool == true)
+            #expect(welcome["isKey"].bool == true)
             try await Task.sleep(for: .seconds(2.5))
             #expect(try await app.state().feature("welcome")["isKey"].bool == true, "still key after the first seconds")
             #expect(try await w.element(identifier: "welcome.icon") == nil, "the hero picture is the picture: no app icon under it")
@@ -112,6 +112,43 @@ struct ON1_WelcomeTests {
             try await Self.waitClosed(app)
             // not a tab, not a window of the session
             #expect(try await app.state().windows.count == 1)
+        }
+    }
+
+    /// The user's own click in the browser window, in the first two seconds of a first launch, ends the key guard for good: from then on
+    /// nothing is taken back and Welcome never comes forward by itself. What this proves is the wiring (the click, as a real mouse event through
+    /// the app's event queue, reaches the guard); the rule itself (also a key press, a menu, leaving the app, the deadline, an inactive app)
+    /// is `WelcomeKeyGuardTests` in CoreTests. Not provable here: a test app's browser windows are ordered front without the keyboard, so
+    /// "a browser window became key and Welcome did not take it back" cannot be provoked; and the driver's key presses go straight to a
+    /// window, past the monitor that sees a real key press.
+    @Test func theUsersFirstClickEndsTheKeyGuard() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        let userData = try Self.makeUserData()
+        defer { try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path, env: Self.firstRun) { app in
+            _ = try await Self.welcome(app)
+            let first = try await app.state().feature("welcome")
+            #expect(first["keyGuardActive"].bool == true, "the click comes while the guard is up (the first two seconds): \(first)")
+            try await app.click(identifier: "entry:" + fx.path("Alpha"))
+            let reclaims = try await app.state().feature("welcome")["keyReclaims"].int ?? -1
+            #expect(try await app.state().feature("welcome")["keyGuardActive"].bool == false, "the click ended the guard")
+            try await Task.sleep(for: .seconds(2.5))
+            let after = try await app.state().feature("welcome")
+            #expect(after["keyReclaims"].int == reclaims, "nothing was asked for after the click: \(after)")
+            #expect(after["isOpen"].bool == true)
+        }
+    }
+
+    @Test func theGuardEndsByItselfAfterTwoSeconds() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        let userData = try Self.makeUserData()
+        defer { try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path, env: Self.firstRun) { app in
+            _ = try await Self.welcome(app)
+            try await app.waitUntil(timeout: 5, "the guard is down") { $0.feature("welcome")["keyGuardActive"].bool == false }
+            #expect(try await app.state().feature("welcome")["isKey"].bool == true)
         }
     }
 
@@ -132,14 +169,28 @@ struct ON1_WelcomeTests {
             let said = rows.map { $0.label + " " + $0.value }.joined(separator: "\n")
             for cap in ["⌘L", "⌘F", "⌘K"] { #expect(said.contains(cap), "\(cap) in \(said)") }
             #expect(try await w.element(identifier: "welcome.picture") != nil)
+            // the title and the first row sit at the same place on steps 2, 3 and 4: only the content changes when Continue is pressed
+            var places: [[CGRect]] = []
+            func place() async throws {
+                let title = try #require(try await w.element(identifier: "welcome.title")).frame
+                let row = try #require(try await w.element(identifier: "welcome.row.1")).frame
+                places.append([title, row])
+            }
+            try await place()
             try await w.click(identifier: "welcome.continue")
             try await Self.waitForStep(app, 3)
+            try await place()
             let step3 = try await w.elements().map { $0.label + " " + $0.value }.joined(separator: "\n")
             for cap in ["⇧⌘P", "Space", "⌘1 – ⌘4"] { #expect(step3.contains(cap), "\(cap) in \(step3)") }
             try await w.click(identifier: "welcome.continue")
             try await Self.waitForStep(app, 4)
             let step4 = try await w.elements().map { $0.label + " " + $0.value }.joined(separator: "\n")
             for cap in ["⌃⌘1 – ⌃⌘4", "⌥1 – ⌥9"] { #expect(step4.contains(cap), "\(cap) in \(step4)") }
+            try await place()
+            for (i, p) in places.enumerated() {
+                #expect(abs(p[0].midY - places[0][0].midY) < 0.5 && abs(p[1].minY - places[0][1].minY) < 0.5,
+                    "step \(i + 2): title \(p[0]) and first row \(p[1]) are where they are on step 2 (\(places[0]))")
+            }
             try await w.click(identifier: "welcome.continue")
             try await Self.waitForStep(app, 5)
             #expect(try await Self.text(w, "welcome.subtitle") == "All of it can be changed later.")

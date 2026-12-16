@@ -3095,9 +3095,17 @@ The first thing a new user sees. **ON1** is a Welcome window with five steps; **
   permission it asks for; Accessibility for Desktop clicks stays Settings' separate button), "Open at login" (`LoginItems`, with the approval line and the system's refusal).
 - **Help menu.** `MenuPlacement.Menu` has a `.help` case (`menu: .help(group, order:)`); `NSApp.helpMenu` and AppKit's search field stay. Commands `welcome.show` "Welcome to
   Super Explorer" and `welcome.getting-started`, both `runWithoutWindow`, so they also show in ⌘K and work with no window open.
-- **Test state** `features.welcome`: `isOpen`, `windowNumber`, `step` (1…5), `frame`, `decision` (`show` / `record-existing-user` / `nothing`), `record` (origin), `firstRunPresentation`,
+- **The key window on a first launch.** AppKit ends every window's key status at an app's first event (`onFirstEvent` → `_NXEndKeyAndMain`), so for the first 2 s the window asks
+  for the keyboard back (`WelcomeWindowController.guardKey`; the rule is Core `WelcomeKeyGuard`, unit-tested): at most 6 asks, only while this app is the active one (checked again
+  when the ask runs), and the guard ends for good at the first mouse-down or key-down of the user in any of our windows (a local event monitor), when a menu opens, when
+  the app resigns active, at the deadline and when the window closes. Nothing is ever taken from the user after that, and the window never orders itself front then. Not provable in
+  e2e: a test app's browser windows are ordered front without the keyboard, and the driver's key presses go straight to a window past the monitor.
+- **The picture and its shadow.** `WelcomePicture` is drawn at 420 × 210 and shown at 386 (scaled); its shadow belongs to a plain shape BEHIND it, never to the drawing: a shadow
+  on the scaled drawing makes SwiftUI flatten it into a 1x bitmap and every round outline came out as an octagon. Steps 2 to 4 are top-anchored with fixed gaps, so the title and
+  the first row sit at the same place on all three (asserted).
+- **Test state** `features.welcome`: `isOpen`, `windowNumber`, `step` (1…5), `frame`, `isKey`, `keyReclaims`, `keyGuardActive`, `decision` (`show` / `record-existing-user` / `nothing`), `record` (origin), `firstRunPresentation`,
   `holdingWalks`, `holds`, `access` (per folder), `asking`, `asksDone`, `accessReads` (the fake's reads, in order). Drive the window with `app.overlay(windowNumber)`; identifiers
-  `welcome.continue|back|skip|start|title|subtitle|dots|picture|allow-access|open-privacy|default-view|switch.file-viewer|switch.finder-takeover|switch.login|access.<Folder>|login.approval`.
+  `welcome.continue|back|skip|start|title|subtitle|dots|picture|allow-access|open-privacy|switch.file-viewer|switch.finder-takeover|switch.login|access.<Folder>|login.approval`.
   E2E: `Tests/E2ETests/ON1_WelcomeTests.swift`; pictures `docs/screenshots/ON1-welcome-1…5[-dark]`, `ON1-welcome-5-refused`.
 - **Getting Started (ON2).** After "Start Exploring" a neutral 18 pt capsule "Getting Started  2 of 6" (`GettingStartedCapsuleView`, a `titleBarItems` contribution with order 90, so it sits left of the
   green Update capsule at 100) and a checklist popover (`GettingStartedListView`, 340 pt, `GettingStartedController`) tell the user six things to try. State = `WelcomeRecord.gettingStarted`

@@ -173,3 +173,58 @@ struct GettingStartedTests {
         #expect(GettingStartedWatch.done(from: quiet, to: .init(isSearching: true, paneCount: 2)) == [.search, .twoPanes])
     }
 }
+
+@Suite("ON1 · the first-seconds key guard")
+struct WelcomeKeyGuardTests {
+    let start = Date(timeIntervalSince1970: 1_000)
+
+    /// Ask at `start + seconds`.
+    func ask(_ rule: inout WelcomeKeyGuard, _ seconds: Double, active: Bool = true) -> Bool {
+        rule.mayReclaim(now: start.addingTimeInterval(seconds), appIsActive: active)
+    }
+
+    @Test func asksWhileUpAndActive() {
+        var guardRule = WelcomeKeyGuard(until: start.addingTimeInterval(2))
+        #expect(ask(&guardRule, 0.1))
+        #expect(guardRule.reclaims == 1 && guardRule.isUp)
+    }
+
+    @Test func neverWhileTheAppIsNotActive() {
+        var guardRule = WelcomeKeyGuard(until: start.addingTimeInterval(2))
+        #expect(!ask(&guardRule, 0.1, active: false))
+        #expect(guardRule.reclaims == 0)
+        #expect(!guardRule.stillAllowed(now: start.addingTimeInterval(0.1), appIsActive: false))
+    }
+
+    @Test func aClickOrAKeyOrAMenuEndsItForGood() {
+        var guardRule = WelcomeKeyGuard(until: start.addingTimeInterval(2))
+        guardRule.userActed()
+        #expect(!guardRule.isUp)
+        #expect(!ask(&guardRule, 0.2))
+        #expect(!guardRule.stillAllowed(now: start.addingTimeInterval(0.2), appIsActive: true), "an ask already on its way is dropped too")
+        #expect(guardRule.reclaims == 0)
+    }
+
+    @Test func leavingTheAppEndsItForGood() {
+        var guardRule = WelcomeKeyGuard(until: start.addingTimeInterval(2))
+        #expect(ask(&guardRule, 0.1))
+        guardRule.appResignedActive()
+        // coming back later does not bring it back
+        #expect(!ask(&guardRule, 0.5))
+    }
+
+    @Test func endsAtTheDeadlineAndAfterSixAsks() {
+        var guardRule = WelcomeKeyGuard(until: start.addingTimeInterval(2))
+        for _ in 0..<WelcomeKeyGuard.maxReclaims { let yes = ask(&guardRule, 0.1); #expect(yes) }
+        #expect(!ask(&guardRule, 0.1), "no more than six")
+        var late = WelcomeKeyGuard(until: start.addingTimeInterval(2))
+        #expect(!ask(&late, 2))
+        #expect(!late.isUp)
+    }
+
+    @Test func closingEndsIt() {
+        var guardRule = WelcomeKeyGuard(until: start.addingTimeInterval(2))
+        guardRule.end()
+        #expect(!ask(&guardRule, 0))
+    }
+}

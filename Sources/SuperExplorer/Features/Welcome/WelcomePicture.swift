@@ -35,7 +35,13 @@ struct WelcomePicture: View {
         // drawn at 420 × 210, shown at 0.92: 386 × 193 points, inside the calm middle of the picture behind it
         .scaleEffect(Self.shown / Self.size.width)
         .frame(width: Self.shown, height: Self.size.height * Self.shown / Self.size.width)
-        .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
+        .background {
+            // the shadow belongs to a plain shape behind, not to the drawing: a shadow on the drawing makes SwiftUI flatten it into a
+            // 1x bitmap first, and its round outlines came out as octagons
+            RoundedRectangle(cornerRadius: 10 * Self.shown / Self.size.width)
+                .fill(Color(nsColor: .windowBackgroundColor))
+                .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description)
         .accessibilityIdentifier("welcome.picture")

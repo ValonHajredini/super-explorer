@@ -62,7 +62,7 @@ final class WelcomeFeature: Feature {
             "record": record?.origin.rawValue ?? NSNull(), "holdingWalks": controller.isHoldingWalks,
             "holds": FolderSizeWalkGate.shared.holds,
             "access": Dictionary(uniqueKeysWithValues: flow.access.map { ($0.key, $0.value.rawValue) }),
-            "isKey": controller.window?.isKeyWindow ?? false, "keyReclaims": controller.keyReclaims, "asking": flow.asking ?? NSNull(), "asksDone": flow.asksDone,
+            "isKey": controller.window?.isKeyWindow ?? false, "keyReclaims": controller.keyReclaims, "keyGuardActive": controller.isGuardingKey, "asking": flow.asking ?? NSNull(), "asksDone": flow.asksDone,
         ]
         if let fake = flow.probe as? FakeFolderAccess { state["accessReads"] = fake.reads }
         if let frame = controller.window?.frame, controller.isOpen {
