@@ -94,11 +94,14 @@ public sealed class SingleInstance : IDisposable
             var data = Encoding.UTF8.GetBytes(message.Encode() + "\n");
             pipe.Write(data, 0, data.Length);
             pipe.Flush();
+            // a synchronous pipe's read ignores a cancellation token: the wait itself is bounded, or a running app that never
+            // answers (busy, stuck closing) would hold the caller — the installer's --quit — for ever
             using var answer = new CancellationTokenSource(ReadLimit);
-            var reply = ReadLineAsync(pipe, answer.Token).GetAwaiter().GetResult();
-            return reply == "ok";
+            var read = Task.Run(() => ReadLineAsync(pipe, answer.Token));
+            if (!read.Wait(ReadLimit)) return false;
+            return read.Result == "ok";
         }
-        catch (Exception error) when (error is TimeoutException or IOException or OperationCanceledException or UnauthorizedAccessException)
+        catch (Exception error) when (error is TimeoutException or IOException or OperationCanceledException or UnauthorizedAccessException or AggregateException)
         {
             return false;
         }

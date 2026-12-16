@@ -50,9 +50,10 @@ Write-Host "Super Explorer $version ($build)"
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
 
+# Self-contained: the .NET runtime ships in the package, so a PC without .NET ("You must install or update .NET") runs it.
 # Release: SETestSeams is false, so the E2E driver is not compiled in and every SE_* variable is ignored.
 & $dotnet publish (Join-Path $windows 'SuperExplorer.App\SuperExplorer.App.csproj') -c Release -p:Platform=x64 `
-    -p:SEBuildNumber=$build -p:SETestSeams=false -o $stage -v minimal
+    -p:SEBuildNumber=$build -p:SETestSeams=false -p:SelfContained=true -o $stage -v minimal
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit code $LASTEXITCODE)." }
 Get-ChildItem $stage -Recurse -Filter *.pdb | Remove-Item -Force
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stage 'LICENSE.txt')

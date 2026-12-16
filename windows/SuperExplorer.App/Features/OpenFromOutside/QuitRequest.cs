@@ -17,14 +17,17 @@ public static class QuitRequest
     /// <summary>The exit code: 0 = no app is running any more (it was not, or it ended), 1 = it did not answer or did not end in time.</summary>
     public static int Run(string key, TimeSpan? wait = null)
     {
-        var limit = DateTime.UtcNow + (wait ?? TimeSpan.FromSeconds(20));
+        var limit = DateTime.UtcNow + (wait ?? TimeSpan.FromSeconds(25));
         if (SingleInstance.TryBecomePrimary(key) is { } nobody)
         {
             nobody.Dispose();
             return 0; // nothing is running
         }
         var others = OtherProcessesOfThisProgram();
-        if (!SingleInstance.Send(key, new HandOver([Argument], ""), TimeSpan.FromSeconds(3))) return 1;
+        // no answer (the app is stuck): fall through to the wait, which ends the app's own processes as a last resort
+        SingleInstance.Send(key, new HandOver([Argument], ""), TimeSpan.FromSeconds(3));
+        var forceAt = DateTime.UtcNow + TimeSpan.FromSeconds(12);
+        var forced = false;
         while (DateTime.UtcNow < limit)
         {
             // the app's mutex is let go when its process ends
@@ -35,6 +38,13 @@ public static class QuitRequest
                 var helpers = DateTime.UtcNow + TimeSpan.FromSeconds(5);
                 while (DateTime.UtcNow < helpers && others.Any(Alive)) Thread.Sleep(100);
                 return 0;
+            }
+            // Setup / the uninstaller cannot go on while the app holds its files: after 12 s an app that did not end is ended
+            // by its process id (only a process of this very program file, found above — never by name alone)
+            if (!forced && DateTime.UtcNow > forceAt)
+            {
+                forced = true;
+                foreach (var id in others) Kill(id);
             }
             Thread.Sleep(100);
         }
@@ -59,6 +69,12 @@ public static class QuitRequest
             }
         }
         return ids;
+    }
+
+    private static void Kill(int id)
+    {
+        try { using var process = System.Diagnostics.Process.GetProcessById(id); process.Kill(true); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 
     private static bool Alive(int id)
