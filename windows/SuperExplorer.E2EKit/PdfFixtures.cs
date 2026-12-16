@@ -22,6 +22,7 @@ public sealed class PdfFixture
     private string? userPassword;
     private bool aes;
     private string? title;
+    private long padding;
 
     public PdfFixture AddPage(string[] lines, Link[]? links = null, double width = 612, double height = 792, int rotate = 0)
     {
@@ -37,6 +38,9 @@ public sealed class PdfFixture
 
     /// <summary>Locks the file: the standard security handler, user password <paramref name="password"/> (RC4-128, or AES-128).</summary>
     public PdfFixture Locked(string password, bool useAes = false) { userPassword = password; aes = useAes; return this; }
+
+    /// <summary>An unused object of about this many bytes (a file over the in-memory limit, a big scan).</summary>
+    public PdfFixture Pad(long bytes) { padding = bytes; return this; }
 
     public PdfFixture Title(string value) { title = value; return this; }
 
@@ -57,6 +61,7 @@ public sealed class PdfFixture
     ];
 
     private byte[]? fileKey;
+    private (int Number, int Blocks, byte[] Junk)? padObject;
 
     public byte[] Build()
     {
@@ -125,6 +130,14 @@ public sealed class PdfFixture
         var openAction = javaScriptOnOpen ? $" /OpenAction << /S /JavaScript /JS {S(1, "app.alert('opened')")} >>" : "";
         Put(1, $"<< /Type /Catalog /Pages 2 0 R{openAction} >>", compressible: true);
         Put(2, $"<< /Type /Pages /Count {pages.Count} /Kids [{string.Join(' ', pageObjects.Select(n => $"{n} 0 R"))}] >>", compressible: true);
+        if (padding > 0)
+        {
+            var junk = new byte[1 << 20];
+            var padNumber = next++;
+            var blocks = (int)Math.Max(1, padding >> 20);
+            // written below as one object: the bytes are produced in the loop that writes the file
+            padObject = (padNumber, blocks, junk);
+        }
         if (userPassword != null) objects[encryptNumber] = Encoding.Latin1.GetBytes(EncryptDictionary());
 
         var info = "";
@@ -139,6 +152,14 @@ public sealed class PdfFixture
         using var output = new MemoryStream();
         output.Write([.. "%PDF-1.7\n%"u8.ToArray(), 0xE2, 0xE3, 0xCF, 0xD3, (byte)10]);
         var offsets = new SortedDictionary<int, (int Type, long A, long B)>();
+        long padOffset = -1;
+        if (padObject is { } pad)
+        {
+            padOffset = output.Length;
+            output.Write(Encoding.Latin1.GetBytes($"{pad.Number} 0 obj\n<< /Length {(long)pad.Blocks << 20} >>\nstream\n"));
+            for (var i = 0; i < pad.Blocks; i++) output.Write(pad.Junk);
+            output.Write("\nendstream\nendobj\n"u8);
+        }
         var trailerExtra = $" /Root 1 0 R{info} /ID [{HexString(id)} {HexString(id)}]" + (userPassword != null ? $" /Encrypt {encryptNumber} 0 R" : "");
 
         if (modern && userPassword == null)
@@ -157,6 +178,7 @@ public sealed class PdfFixture
             objects[objStreamNumber] = Concat(Encoding.Latin1.GetBytes($"<< /Type /ObjStm /N {inObjectStream.Count} /First {first} /Length {data.Length} /Filter /FlateDecode >>\nstream\n"),
                 data, Encoding.Latin1.GetBytes("\nendstream"));
             for (var i = 0; i < inObjectStream.Count; i++) offsets[inObjectStream[i].Number] = (2, objStreamNumber, i);
+            if (padObject is { } padded) offsets[padded.Number] = (1, padOffset, 0);
             foreach (var (number, bytes) in objects)
             {
                 offsets[number] = (1, output.Length, 0);
@@ -184,6 +206,7 @@ public sealed class PdfFixture
 
         foreach (var (number, text) in inObjectStream) objects[number] = Encoding.Latin1.GetBytes(text);
         var table = new SortedDictionary<int, long>();
+        if (padObject is { } padded2) table[padded2.Number] = padOffset;
         foreach (var (number, bytes) in objects)
         {
             table[number] = output.Length;

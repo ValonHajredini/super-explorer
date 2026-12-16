@@ -298,7 +298,7 @@ public class PdfPreviewTests
         using var reader = Open(PdfFixture.Pages(2000));
         Assert.Equal(2000, reader.PageCount);
         Assert.Contains("Page 1999 of 2000", reader.TextOf(1998));
-        Assert.Equal(PdfFind.Count(reader.TextOf(1999), "page 2000 of"), 1);
+        Assert.Equal(1, PdfFind.Count(reader.TextOf(1999), "page 2000 of"));
     }
 
     // MARK: hostile files
