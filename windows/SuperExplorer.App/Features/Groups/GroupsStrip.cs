@@ -1,7 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Shapes;
+using Microsoft.UI.Xaml.Media;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 
@@ -16,7 +16,8 @@ internal sealed class GroupsStrip
     private sealed class Tile
     {
         public required Button Button { get; init; }
-        public required Ellipse Dot { get; init; }
+        public required Border Chip { get; init; }
+        public required FontIcon Glyph { get; init; }
         public required TextBlock Name { get; init; }
         public required TextBlock Caption { get; init; }
         public required GroupFlyout Flyout { get; init; }
@@ -25,8 +26,8 @@ internal sealed class GroupsStrip
     private readonly PaneContext context;
     private readonly GroupsStore store;
     private readonly Border root = new();
-    private readonly TextBlock title = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel tiles = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private readonly TextBlock title = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), Opacity = 0.8 };
+    private readonly StackPanel tiles = new() { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(0, 0, 0, 0) };
     private readonly Button newTile = new();
     private readonly Dictionary<string, Tile> made = [];
     private bool again;
@@ -40,7 +41,7 @@ internal sealed class GroupsStrip
         AutomationProperties.SetAutomationId(root, "groups.strip");
         AutomationProperties.SetName(root, "Groups");
         AutomationProperties.SetAutomationId(title, "groups.strip-title");
-        root.Padding = new Thickness(12, 6, 12, 6);
+        root.Padding = new Thickness(12, 8, 12, 8);
         root.Visibility = Visibility.Collapsed;
         newTile.Content = new StackPanel
         {
@@ -51,7 +52,7 @@ internal sealed class GroupsStrip
         AutomationProperties.SetName(newTile, "New group");
         ToolTipService.SetToolTip(newTile, "New group from the selected folders");
         newTile.Click += (_, _) => NewGroup();
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(title);
         row.Children.Add(new ScrollViewer
         {
@@ -113,7 +114,7 @@ internal sealed class GroupsStrip
             var away = store.IsAway(group.Id);
             tile.Name.Text = group.Name;
             tile.Caption.Text = GroupText.FolderCount(group.Folders.Count) + (away ? " · away" : "");
-            tile.Dot.Fill = GroupsUi.Brush(group.Color);
+            Paint(tile, group.Color);
             tile.Button.Opacity = away ? 0.55 : 1;
             AutomationProperties.SetName(tile.Button, $"{group.Name}, {GroupText.FolderCount(group.Folders.Count)}");
             if (i >= tiles.Children.Count || !ReferenceEquals(tiles.Children[i], tile.Button))
@@ -136,21 +137,49 @@ internal sealed class GroupsStrip
         }
     }
 
+    /// <summary>The look every tile shares: a quiet card (the system's card fill and hairline), rounded, a fixed height.</summary>
+    private static void Card(Button button, bool secondary)
+    {
+        button.Height = 48;
+        button.MinWidth = 0;
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.CornerRadius = new CornerRadius(8);
+        button.Padding = new Thickness(secondary ? 14 : 8, 0, 14, 0);
+        button.BorderThickness = new Thickness(1);
+        button.Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"];
+        button.BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+        if (secondary) button.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+    }
+
+    /// <summary>The group's colour as a soft square behind a folder: tinted, so no colour has to carry the tile on its own.</summary>
+    private static void Paint(Tile tile, GroupColor color)
+    {
+        var c = GroupsUi.Color(color);
+        tile.Chip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(46, c.R, c.G, c.B));
+        tile.Glyph.Foreground = new SolidColorBrush(c);
+    }
+
     private Tile Make(FolderGroup group)
     {
-        var dot = new Ellipse { Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+        var glyph = new FontIcon { Glyph = "\uE8B7", FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var chip = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(6), Child = glyph, VerticalAlignment = VerticalAlignment.Center };
         var name = new TextBlock { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 160 };
-        var caption = new TextBlock { Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Opacity = 0.75 };
-        var text = new StackPanel { Children = { name, caption } };
+        var caption = new TextBlock
+        {
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        };
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, caption } };
         var button = new Button
         {
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { dot, text } },
-            Padding = new Thickness(10, 6, 12, 6),
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center, Children = { chip, text } },
+            HorizontalContentAlignment = HorizontalAlignment.Left,
         };
+        Card(button, secondary: false);
         AutomationProperties.SetAutomationId(button, "groups.tile:" + group.Id);
         var flyout = new GroupFlyout(context.Window, context.PaneId, group.Id);
         button.Click += (_, _) => flyout.Show(button, rename: false);
-        return new Tile { Button = button, Dot = dot, Name = name, Caption = caption, Flyout = flyout };
+        return new Tile { Button = button, Chip = chip, Glyph = glyph, Name = name, Caption = caption, Flyout = flyout };
     }
 
     /// <summary>What the strip shows, for the tests.</summary>
