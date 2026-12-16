@@ -90,6 +90,7 @@ internal static class ContextMenus
             if (element.Name == "HeaderHost") return null; // the column header has a menu of its own
             var id = AutomationProperties.GetAutomationId(element);
             if (id.StartsWith("entry:", StringComparison.Ordinal)) return (id["entry:".Length..], element);
+            if (element.Tag is ItemMenuTarget target && target.Path() is { } targeted) return (targeted, element);
         }
         return first == null ? null : (null, first);
     }
