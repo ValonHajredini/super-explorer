@@ -142,6 +142,21 @@ public class FolderHandlerTests
     }
 
     [Fact]
+    public void OurVerbAloneIsNotTheSwitchBeingOn()
+    {
+        // what the installer's "Open in Super Explorer" right-click task writes: the verb, not the default
+        var registry = new MemoryRegistryStore();
+        registry.SetValue(Dir + @"\shell\SuperExplorer", "", "Open in Super Explorer");
+        registry.SetValue(Dir + @"\shell\SuperExplorer\command", "", $"\"{Exe}\" --folder-handler \"%1\"");
+        var state = FolderHandlerRules.Read(registry);
+        Assert.False(state.IsOn);       // a double-click still opens Explorer, so the box must not read "on"
+        Assert.True(state.HasAnything); // but it is ours to clean up
+        FolderHandlerRules.Enable(registry, Exe);
+        Assert.True(FolderHandlerRules.Read(registry).IsOn);
+        Assert.Equal("SuperExplorer", registry.GetValue(Dir + @"\shell", ""));
+    }
+
+    [Fact]
     public void ADanglingDefaultOfOurNameIsOursToRemove()
     {
         var registry = new MemoryRegistryStore();

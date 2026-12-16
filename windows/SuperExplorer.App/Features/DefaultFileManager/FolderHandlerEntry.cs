@@ -63,7 +63,7 @@ internal static class FolderHandlerEntry
         try
         {
             var registry = FolderHandlerSetting.CreateRegistry(environment);
-            return FolderHandlerRules.Disable(registry).IsOn ? 1 : 0;
+            return FolderHandlerRules.Disable(registry).HasAnything ? 1 : 0;
         }
         catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException or InvalidOperationException)
         {

@@ -34,8 +34,14 @@ public sealed record HandlerSlot(bool VerbIsOurs, bool DefaultIsOurs, string? Ot
 
 public sealed record FolderHandlerState(HandlerSlot Folders, HandlerSlot Drives, HandlerSlot WinE)
 {
-    /// <summary>The switch is on: some part of the handler is there.</summary>
-    public bool IsOn => Folders.HasOurs || Drives.HasOurs || WinE.HasOurs;
+    /// <summary>
+    /// The switch is on: a double-click on a folder (or a drive, or Win+E) really reaches us. Our verb alone is not that: the installer's
+    /// "Open in Super Explorer" right-click line writes the same verb without making it the default, and the box must not read "on"
+    /// while Explorer still opens every folder.
+    /// </summary>
+    public bool IsOn => Folders.DefaultIsOurs || Drives.DefaultIsOurs || WinE.DefaultIsOurs;
+    /// <summary>Anything of ours is there, also what is not the default: what switching off has to clean up.</summary>
+    public bool HasAnything => Folders.HasOurs || Drives.HasOurs || WinE.HasOurs;
     /// <summary>The first program that holds a place we would take, for "Now: …".</summary>
     public string? OtherName => Folders.Other ?? Drives.Other ?? WinE.Other;
     public IEnumerable<HandlerSlot> Slots => [Folders, Drives, WinE];
@@ -90,7 +96,8 @@ public static class FolderHandlerRules
         else if (isOurName && !verbIsOurs && !string.IsNullOrWhiteSpace(verbCommand)) other = ProgramOf(verbCommand!); // someone else's verb under our name
         // our name in the default with no verb at all: what is left of an entry that was half removed — ours to clean up
         var dangling = isOurName && !registry.KeyExists(FolderHandlerKeys.Verb(root));
-        return new HandlerSlot(verbIsOurs, verbIsOurs && isOurName, other, verbIsOurs || dangling);
+        // a dangling default of our name counts as the default being ours: the box shows it, so unticking cleans it up
+        return new HandlerSlot(verbIsOurs, (verbIsOurs || dangling) && isOurName, other, verbIsOurs || dangling);
     }
 
     private static HandlerSlot ReadWinE(IRegistryStore registry)

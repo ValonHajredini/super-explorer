@@ -400,8 +400,9 @@ public class LauncherTests
         var app = LauncherCommand.ForApp(@"C:\x\Code.exe", LauncherStyle.FolderArgument, folder);
         Assert.Equal([folder], app.Arguments);
         Assert.Equal(folder, app.WorkingDirectory);
-        // a terminal gets nothing but the working directory
-        Assert.Empty(LauncherCommand.ForApp(@"C:\x\wt.exe", LauncherStyle.WorkingDirectory, folder).Arguments);
+        // a terminal never gets the folder's name; Windows Terminal is told to use the working directory
+        Assert.Equal(["-d", "."], LauncherCommand.ForApp(@"C:\x\wt.exe", LauncherStyle.WorkingDirectory, folder).Arguments);
+        Assert.Empty(LauncherCommand.ForApp(@"C:\x\pwsh.exe", LauncherStyle.WorkingDirectory, folder).Arguments);
     }
 
     [Fact]

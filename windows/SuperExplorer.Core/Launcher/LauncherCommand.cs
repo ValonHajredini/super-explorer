@@ -34,7 +34,15 @@ public static class LauncherCommand
 
     /// <summary>The app on the folder, the way its kind wants (<see cref="LauncherStyle"/>).</summary>
     public static LaunchPlan ForApp(string program, LauncherStyle style, string folder) =>
-        new(program, style == LauncherStyle.FolderArgument ? [folder] : [], folder);
+        new(program, style == LauncherStyle.FolderArgument ? [folder] : IsWindowsTerminal(program) ? ["-d", "."] : [], folder);
+
+    // Windows Terminal starts in its profile's startingDirectory (%USERPROFILE% by default), not where it was started from;
+    // "-d ." names the working directory without putting the folder's name (and any ';' in it) on the command line.
+    private static bool IsWindowsTerminal(string program)
+    {
+        var file = System.IO.Path.GetFileName(program);
+        return file.Equals("wt.exe", StringComparison.OrdinalIgnoreCase) || file.Equals("WindowsTerminal.exe", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// The user's command in a PowerShell that stays open, started in the folder. <paramref name="shell"/> is <c>pwsh.exe</c> or
