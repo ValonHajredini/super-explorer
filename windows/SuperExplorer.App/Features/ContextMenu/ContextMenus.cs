@@ -94,7 +94,7 @@ internal static class ContextMenus
         return first == null ? null : (null, first);
     }
 
-    private static async Task RightClickAsync(WindowContext window, string? path, bool pointed, FrameworkElement element)
+    internal static async Task RightClickAsync(WindowContext window, string? path, bool pointed, FrameworkElement element)
     {
         var pane = window.Model.ActivePane.Id;
         if (window.Model.Entries(pane).State != LoadState.Loaded || window.Model.State.Pane(pane) is not { } state) return;

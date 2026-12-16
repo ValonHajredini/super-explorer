@@ -93,6 +93,9 @@ public sealed class DragDropFeature : Feature
             var path = target["entry:".Length..];
             var entry = window.Model.Entries(pane.Id).Entries.FirstOrDefault(e => PathUtil.Comparer.Equals(e.Path, path));
             if (entry is { IsDirectory: true }) return new DropSite(pane.Id, entry.Path, target, null, () => Open(entry.Path));
+            // the column view (w_38) lists several folders at once: any folder it shows is a drop target, a column's background included
+            if (entry == null && pane.ViewMode == "column" && Directory.Exists(PathUtil.ForApi(path)))
+                return new DropSite(pane.Id, PathUtil.Normalize(path), target, null, () => Open(path));
         }
         else if (target.StartsWith("sidebar:", StringComparison.Ordinal) || target.StartsWith("crumb:", StringComparison.Ordinal))
         {

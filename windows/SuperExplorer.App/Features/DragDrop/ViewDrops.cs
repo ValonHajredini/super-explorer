@@ -14,7 +14,7 @@ namespace SuperExplorer.App.Features.DragDrop;
 /// </summary>
 internal static class ViewDrops
 {
-    public static void Attach(PaneContext context, ListViewBase list, Marquee marquee, Func<object?, FileEntry?> entryOf)
+    public static void Attach(PaneContext context, ListViewBase list, Marquee? marquee, Func<object?, FileEntry?> entryOf)
     {
         FileDragSource.Attach(context, list, marquee, entryOf);
         DropTargets.Attach(context.Window, list, args => SiteAt(context, list, entryOf, DropTargets.Under(args, list)));
