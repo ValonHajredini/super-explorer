@@ -1,0 +1,60 @@
+# Builds the Windows package (the WinUI app cannot be built on a Mac): unit tests, the installer and the portable zip, the
+# package checks, and a smoke run that installs it and waits for the app's window. Started by hand; it publishes nothing.
+name: Windows package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number is the commit count
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Unit tests
+        run: .\build.ps1 test -Configuration Release
+      - name: Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Package
+        run: .\installer\build-installer.ps1
+      - name: Check the package
+        run: .\installer\verify-package.ps1
+      - name: Install it and start the app
+        run: |
+          $setup = Get-Item installer\out\SuperExplorer-*-setup.exe
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "setup ended with $($p.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Super Explorer\SuperExplorer.exe'
+          if (-not (Test-Path $exe)) { throw "not installed: $exe" }
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 20
+          if ($app.HasExited) { throw "the app ended by itself with $($app.ExitCode)" }
+          $app.Refresh()
+          if ($app.MainWindowHandle -eq 0) { throw 'the app has no window after 20 s' }
+          Write-Host "window: $($app.MainWindowTitle)"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\installer\out\smoke.png")
+          Stop-Process -Id $app.Id
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: |
+            windows/installer/out/*.exe
+            windows/installer/out/*.zip
+            windows/installer/out/smoke.png
