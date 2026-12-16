@@ -1669,7 +1669,8 @@ D2 puts D1's adapters on the views D1 did not reach and gives groups their drops
   without it the narrowing came to nothing and the keys were either ignored (a ⌥⌘ drop of files on a folder MOVED them) or left an empty mask (the gesture got no
   operation) — and `FileDrop.offeredOperations` answers `link` whenever ⌥⌘ is held, whatever the mask says. D1 refuses `link` everywhere (list, icons, columns, gallery,
   sidebar, path bar, a group's tile), so a ⌥⌘ drop that is not a group does nothing; the e2e seam narrows `["opt","cmd"]` to `link` the same way. The popover's footer
-  says "Hold ⌥⌘ while dropping a folder on another to make a group." (`groups.gesture-hint`), the New Group tile's tooltip too. The new group is named
+  is ONE line (G3: "Only shows folders together. Nothing moves." + Ungroup); the sentence "Hold ⌥⌘ while dropping a folder on another to make a group." is its tooltip and
+  accessibility value (`groups.gesture-hint`), the New Group tile's tooltip too. The new group is named
   `GroupDrag.name(target:dropped:)` ("Alpha & Beta") and opens in its popover with the name ready to rename, like File ▸ New Group with Selection.
 - **The seam that keeps `DragDrop` group-agnostic:** `FolderDropGesture` / `FolderGestures.handler` (`FolderDropGesture.swift`). `TableDragDrop` and `GridDragDrop`
   ask the handler first for a folder row / tile under the pointer: an offer lights the folder as the target, answers its operation, is performed by
