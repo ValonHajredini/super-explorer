@@ -86,6 +86,16 @@ public sealed class SingleInstance : IDisposable
     /// </summary>
     public static bool Send(string key, HandOver message, TimeSpan timeout)
     {
+        // Connect, Write, Flush (waits until the other side has read) and the read can each block for good on a running app that
+        // never answers, and none of them takes a token: the whole exchange runs on a pool thread and is given up on after the limit
+        // (the thread is left to end with the process), so a caller — the installer's --quit above all — is never held.
+        var exchange = Task.Run(() => Exchange(key, message, timeout));
+        try { return exchange.Wait(timeout + ReadLimit + TimeSpan.FromSeconds(1)) && exchange.Result; }
+        catch (AggregateException) { return false; }
+    }
+
+    private static bool Exchange(string key, HandOver message, TimeSpan timeout)
+    {
         try
         {
             AllowSetForegroundWindow(-1); // the running app may come to the front for the folder this launch was for
@@ -94,14 +104,10 @@ public sealed class SingleInstance : IDisposable
             var data = Encoding.UTF8.GetBytes(message.Encode() + "\n");
             pipe.Write(data, 0, data.Length);
             pipe.Flush();
-            // a synchronous pipe's read ignores a cancellation token: the wait itself is bounded, or a running app that never
-            // answers (busy, stuck closing) would hold the caller — the installer's --quit — for ever
             using var answer = new CancellationTokenSource(ReadLimit);
-            var read = Task.Run(() => ReadLineAsync(pipe, answer.Token));
-            if (!read.Wait(ReadLimit)) return false;
-            return read.Result == "ok";
+            return ReadLineAsync(pipe, answer.Token).GetAwaiter().GetResult() == "ok";
         }
-        catch (Exception error) when (error is TimeoutException or IOException or OperationCanceledException or UnauthorizedAccessException or AggregateException)
+        catch (Exception error) when (error is TimeoutException or IOException or OperationCanceledException or UnauthorizedAccessException)
         {
             return false;
         }
