@@ -234,12 +234,21 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
         var found = new List<UIElement>();
         RealInput.UsePhysicalPixels();
         PInvoke.GetWindowRect((HWND)window, out var frame);
-        using (request.Activate())
+        // a Chromium tree (the HTML preview's page) may change while it is walked: the managed client then throws; ask again
+        for (var attempt = 0; ; attempt++)
         {
-            var root = AutomationElement.FromHandle(window);
-            Flatten(root, 0, found, new Vector(frame.left, frame.top));
+            try
+            {
+                found.Clear();
+                using (request.Activate())
+                {
+                    var root = AutomationElement.FromHandle(window);
+                    Flatten(root, 0, found, new Vector(frame.left, frame.top));
+                }
+                return found;
+            }
+            catch (IndexOutOfRangeException) when (attempt < 8) { Thread.Sleep(150); }
         }
-        return found;
     }
 
     private static void Flatten(AutomationElement element, int depth, List<UIElement> into, Vector origin)
