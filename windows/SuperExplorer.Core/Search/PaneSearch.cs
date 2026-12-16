@@ -20,11 +20,12 @@ public sealed partial class PaneState
     {
         if (spec == null || string.IsNullOrWhiteSpace(spec.Text)) return CloseSearch();
         if (Equals(Search, spec)) return false;
-        if (Search == null)
+        if (!HasOverlay)
         {
             selectionBeforeSearch = Selection;
             anchorBeforeSearch = Anchor;
         }
+        TaggedFiles = null; // one overlay at a time: a search takes a tag's list's place (w_40)
         Search = spec;
         return true;
     }

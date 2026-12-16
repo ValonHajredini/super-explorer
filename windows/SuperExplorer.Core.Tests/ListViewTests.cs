@@ -137,7 +137,7 @@ public class ListViewSettingsTests
         Assert.Equal(SortSpec.Default, ListViewSettings.FromJson("{nonsense").SortFor(@"C:\a"));
         Assert.Equal(SortSpec.Default, ListViewSettings.FromJson("[1]").SortFor(@"C:\a"));
         var odd = ListViewSettings.FromJson(
-            """{"folders":{"C:\\a":{"sort":{"key":"Colour"},"columns":{"order":["tags","size"],"widths":{"size":"wide"}}},"C:\\b":7}}""");
+            """{"folders":{"C:\\a":{"sort":{"key":"Colour"},"columns":{"order":["bogus","size"],"widths":{"size":"wide"}}},"C:\\b":7}}""");
         Assert.Equal(SortSpec.Default, odd.SortFor(@"C:\a"));
         Assert.Equal(ListColumnId.Size, odd.ColumnsFor(@"C:\a").Order[1]);
     }

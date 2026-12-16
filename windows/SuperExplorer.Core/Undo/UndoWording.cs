@@ -6,6 +6,7 @@ public static class UndoWording
     /// <summary>"Move of “a.txt”", "Copy of 3 items", "Rename", "New folder", "Delete".</summary>
     public static string Action(UndoStep step)
     {
+        if (step.Foreign != null) return step.Foreign.Wording;
         var count = step.Items.Count;
         string Of(string noun)
         {

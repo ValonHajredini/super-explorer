@@ -11,7 +11,7 @@ public sealed partial class BrowserModel
     private void RememberScroll(PaneId id)
     {
         // while a folder is still loading there are no rows to be scrolled: what was remembered before stays
-        if (State.Pane(id)?.Search == null && scrollSavers.TryGetValue(id, out var saver) && Entries(id).State == LoadState.Loaded && saver() is { } scroll)
+        if (State.Pane(id)?.HasOverlay != true && scrollSavers.TryGetValue(id, out var saver) && Entries(id).State == LoadState.Loaded && saver() is { } scroll)
             State.Pane(id)?.RecordScroll(scroll);
     }
 

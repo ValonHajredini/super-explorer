@@ -58,7 +58,7 @@ public sealed partial class PaneState
         ShowHidden = showHidden;
     }
 
-    public bool CanGoBack => HistoryIndex > 0 || Search != null;
+    public bool CanGoBack => HistoryIndex > 0 || HasOverlay;
     public bool CanGoForward => HistoryIndex < history.Count - 1;
     public bool CanGoUp => !PathUtil.IsRoot(Path);
 
@@ -71,6 +71,7 @@ public sealed partial class PaneState
     {
         var target = PathUtil.Normalize(path);
         CloseSearch();
+        CloseTaggedFiles();
         if (!PathUtil.Comparer.Equals(target, Path))
         {
             if (replace)
@@ -100,7 +101,7 @@ public sealed partial class PaneState
     }
 
     /// <summary>Back closes a search first (the folder and the history stay as they were); then it walks the history.</summary>
-    public bool GoBack() => Search != null ? CloseSearch() : Go(HistoryIndex - 1);
+    public bool GoBack() => Search != null ? CloseSearch() : TaggedFiles != null ? CloseTaggedFiles() : Go(HistoryIndex - 1);
     public bool GoForward() => Go(HistoryIndex + 1);
 
     /// <summary>Jump to another entry of the history. The selection comes back as it was left.</summary>
@@ -108,6 +109,7 @@ public sealed partial class PaneState
     {
         if (index < 0 || index >= history.Count || index == HistoryIndex) return false;
         CloseSearch();
+        CloseTaggedFiles();
         RememberLeaving();
         HistoryIndex = index;
         Path = history[index];

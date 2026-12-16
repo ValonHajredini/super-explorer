@@ -43,7 +43,12 @@ public sealed class UndoStep
     public int EntryId { get; init; }
     /// <summary>True: the operation stands (Undo is next). False: it was undone (Redo is next).</summary>
     public bool IsDone { get; set; } = true;
+    /// <summary>A step another feature owns (a tag edit): what it is called in Edit ▸ Undo, and how it is taken back and done again. Null for a file operation.</summary>
+    public ForeignUndo? Foreign { get; init; }
 }
+
+/// <summary>An undo step that is not a file operation (w_40: tags). <see cref="Run"/> blocks: it runs off the UI thread.</summary>
+public sealed record ForeignUndo(string Wording, Func<UndoDirection, UndoOutcome> Run);
 
 public enum UndoFailureReason
 {

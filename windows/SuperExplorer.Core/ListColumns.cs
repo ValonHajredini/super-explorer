@@ -5,20 +5,20 @@ namespace SuperExplorer.Core;
 /// on in a folder's own list, and not a line of the header menu). (The Mac list also has Date Last Opened, Date
 /// Added and Tags; Windows gives no "added" date, and tags are w_40.)
 /// </summary>
-public enum ListColumnId { Name, Date, Created, Kind, Size, Folder, Match }
+public enum ListColumnId { Name, Date, Created, Kind, Size, Folder, Match, Tags }
 
 public static class ListColumns
 {
     /// <summary>The order the columns stand in until the user moves them.</summary>
     public static readonly IReadOnlyList<ListColumnId> All =
-        [ListColumnId.Name, ListColumnId.Date, ListColumnId.Created, ListColumnId.Kind, ListColumnId.Size, ListColumnId.Folder, ListColumnId.Match];
+        [ListColumnId.Name, ListColumnId.Date, ListColumnId.Created, ListColumnId.Kind, ListColumnId.Size, ListColumnId.Folder, ListColumnId.Match, ListColumnId.Tags];
 
     /// <summary>
     /// The lines of the header's right-click menu and of View ▸ Columns, in Explorer's order. Name is not in it: it cannot be
     /// hidden, so it gets no line.
     /// </summary>
     public static readonly IReadOnlyList<ListColumnId> HeaderMenu =
-        [ListColumnId.Date, ListColumnId.Kind, ListColumnId.Size, ListColumnId.Created];
+        [ListColumnId.Date, ListColumnId.Kind, ListColumnId.Size, ListColumnId.Created, ListColumnId.Tags];
 
     /// <summary>Shown the first time anyone opens a folder: Explorer's four.</summary>
     public static readonly IReadOnlySet<ListColumnId> DefaultVisible =
@@ -33,6 +33,7 @@ public static class ListColumns
         ListColumnId.Kind => "kind",
         ListColumnId.Folder => "folder",
         ListColumnId.Match => "match",
+        ListColumnId.Tags => "tags",
         _ => "size",
     };
 
@@ -47,6 +48,7 @@ public static class ListColumns
         ListColumnId.Kind => "Type",
         ListColumnId.Folder => "Folder",
         ListColumnId.Match => "Found text",
+        ListColumnId.Tags => "Tags",
         _ => "Size",
     };
 
@@ -59,6 +61,7 @@ public static class ListColumns
         ListColumnId.Kind => Core.SortKey.Kind,
         ListColumnId.Folder => Core.SortKey.Folder,
         ListColumnId.Match => Core.SortKey.Name, // not sortable: see CanSort
+        ListColumnId.Tags => Core.SortKey.Name, // not sortable either (as on the Mac)
         _ => Core.SortKey.Size,
     };
 
@@ -66,7 +69,7 @@ public static class ListColumns
     public static bool IsSearchOnly(this ListColumnId column) => column is ListColumnId.Folder or ListColumnId.Match;
 
     /// <summary>A click on the header sorts, except on the snippet (there is nothing to order a sentence by).</summary>
-    public static bool CanSort(this ListColumnId column) => column != ListColumnId.Match;
+    public static bool CanSort(this ListColumnId column) => column is not (ListColumnId.Match or ListColumnId.Tags);
 
     /// <summary>Numbers read best against the right edge.</summary>
     public static bool IsRightAligned(this ListColumnId column) => column == ListColumnId.Size;
@@ -80,6 +83,7 @@ public static class ListColumns
         ListColumnId.Kind => 150,
         ListColumnId.Folder => 240,
         ListColumnId.Match => 360,
+        ListColumnId.Tags => 160,
         _ => 90,
     };
 
@@ -90,6 +94,7 @@ public static class ListColumns
         ListColumnId.Kind => 80,
         ListColumnId.Folder => 100,
         ListColumnId.Match => 120,
+        ListColumnId.Tags => 80,
         _ => 60,
     };
 
@@ -112,10 +117,17 @@ public sealed class ListColumnLayout : IEquatable<ListColumnLayout>
         IEnumerable<ListColumnId>? order = null, IEnumerable<ListColumnId>? hidden = null,
         IReadOnlyDictionary<ListColumnId, double>? widths = null)
     {
+        var saved = order?.ToList(); // enumerated once: a caller may pass a lazy sequence
         // the name first, every column exactly once, the name never hidden, no width below a column's minimum
-        this.order = (order ?? ListColumns.All).Concat(ListColumns.All).Distinct().Where(c => c != ListColumnId.Name)
+        this.order = ((IEnumerable<ListColumnId>?)saved ?? ListColumns.All).Concat(ListColumns.All).Distinct().Where(c => c != ListColumnId.Name)
             .Prepend(ListColumnId.Name).ToList();
         this.hidden = [.. hidden ?? ListColumns.All.Where(c => !ListColumns.DefaultVisible.Contains(c))];
+        // a column a saved order does not know yet (added since) starts hidden, as it does for someone who never chose
+        if (saved != null && hidden != null)
+        {
+            var known = saved.ToHashSet();
+            foreach (var added in ListColumns.All.Where(c => !known.Contains(c) && !ListColumns.DefaultVisible.Contains(c))) this.hidden.Add(added);
+        }
         this.hidden.Remove(ListColumnId.Name);
         foreach (var (column, width) in widths ?? new Dictionary<ListColumnId, double>())
             if (double.IsFinite(width)) this.widths[column] = Math.Clamp(width, column.MinWidth(), ListColumns.MaxWidth);
