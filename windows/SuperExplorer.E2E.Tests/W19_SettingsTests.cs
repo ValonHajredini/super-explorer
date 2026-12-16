@@ -167,6 +167,7 @@ public class W19_SettingsTests
             Assert.True(File.Exists(fixture.At("Work/report.pdf")));
             var window = (await app.StateAsync()).Window;
             app.UseWindow(window);
+            await app.InvokeAsync("toolbar.view.menu");
             await app.InvokeAsync("toolbar.view.as-icons");
             await app.WaitUntilStateAsync("icons", s => s.Pane.ViewMode == "icon");
             await WaitFor(async () => (await app.StateAsync()).Feature("icon-view").GetProperty("tiles").EnumerateArray()

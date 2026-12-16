@@ -62,12 +62,12 @@ public class W08_IconViewTests(ITestOutputHelper output)
         await SuperExplorerApp.WithAppAsync(fixture.Path, async app =>
         {
             await ShowsView(app, name, "list");
+            await app.InvokeAsync("toolbar.view.menu");
             await app.InvokeAsync("toolbar.view.as-icons");
             await ShowsView(app, name, "icon");
             await app.WaitForElementAsync("icon-grid");
             var els = await app.WaitUntilAsync("the folders as tiles", e => e.EntryNames().SequenceEqual(["Docs", "Pictures"]));
-            Assert.True(els.WithId("toolbar.view.as-icons")!.IsToggledOn);
-            Assert.False(els.WithId("toolbar.view.as-list")!.IsToggledOn);
+            Assert.Equal("View: Icons", els.WithId("toolbar.view.menu")!.Name);
             var menu = await app.MenuAsync(["View", "Icons"], perform: false);
             Assert.True(menu.Checked);
             Assert.Equal("Ctrl+Shift+2", menu.Key, ignoreCase: true);

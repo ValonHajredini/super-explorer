@@ -148,32 +148,18 @@ public sealed class SplitFeature : Feature
 
     private static FrameworkElement Switch(WindowContext window)
     {
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        var buttons = new List<(ToggleButton Button, TabLayout Layout)>();
-        void Show()
-        {
-            foreach (var (button, wanted) in buttons) button.IsChecked = window.Model.Layout == wanted;
-        }
-        foreach (var (id, layout, title, keys) in Layouts)
-        {
-            var button = new ToggleButton { Width = 36, Height = 32, Padding = new Thickness(0), IsTabStop = false };
-            button.Content = Icon(layout, button);
-            AutomationProperties.SetAutomationId(button, "toolbar." + id);
-            AutomationProperties.SetName(button, title);
-            ToolTipService.SetToolTip(button, $"{title} ({KeyChord.Parse(keys)})");
-            var (command, wanted) = (id, layout);
-            button.Click += async (_, _) =>
-            {
-                await window.RunAsync(command);
-                Show(); // a click on the one already chosen un-checks it: check it again
-                window.FocusActivePane?.Invoke();
-            };
-            buttons.Add((button, layout));
-            bar.Children.Add(button);
-        }
-        window.Model.LayoutChanged += Show;
-        Show();
-        return bar;
+        var options = Layouts.Select(l => new DropdownOption(l.Id, l.Title, l.Keys == "" ? "" : KeyChord.Parse(l.Keys).ToString(),
+            () => PictureOf(l.Layout))).ToList();
+        return ToolbarDropdown.Build(window, "split.menu", "Layout", options,
+            () => Math.Max(0, Array.FindIndex(Layouts, l => l.Layout == window.Model.Layout)),
+            show => window.Model.LayoutChanged += show);
+    }
+
+    private static FrameworkElement PictureOf(TabLayout layout)
+    {
+        var holder = new ContentControl { IsTabStop = false };
+        holder.Content = Icon(layout, holder);
+        return holder;
     }
 
     /// <summary>A small picture of the layout: a frame with the dividers drawn in it, in the button's own colour.</summary>

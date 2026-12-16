@@ -25,7 +25,7 @@ public sealed class SearchFeature : Feature
 
     public override void Register(AppRegistry app)
     {
-        app.ToolbarItems.Add(new ToolbarItemContribution("search.box", 5, window =>
+        app.ToolbarItems.Add(new ToolbarItemContribution("search.box", 1000, window =>
         {
             var box = new SearchBox(window, For(window));
             Boxes.AddOrUpdate(window, box);

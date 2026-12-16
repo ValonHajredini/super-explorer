@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using SuperExplorer.App.Chrome;
 using SuperExplorer.App.Extensibility;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
@@ -64,41 +65,23 @@ public sealed class IconViewFeature : Feature
 
     private static FrameworkElement ViewSwitch(WindowContext window)
     {
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        var buttons = new List<(ToggleButton Button, string Mode)>();
-        void Show()
+        // (command, mode, glyph, name, tip)
+        var views = new[]
         {
-            var mode = window.Model.ActivePane.ViewMode;
-            foreach (var (button, wanted) in buttons) button.IsChecked = mode == wanted;
-        }
-        foreach (var (command, mode, glyph, name, tip) in new[]
-        {
-            ("view.as-list", Details, "", "Details", "Details (Ctrl+Shift+6)"),
-            ("view.as-icons", Icons, "", "Icons", "Icons (Ctrl+Shift+2)"),
-            ("view.as-gallery", "gallery", "\uE8B9", "Gallery", "Gallery (Ctrl+Shift+8)"),
-        })
-        {
-            var button = new ToggleButton
+            ("view.as-list", Details, "\uE8FD", "Details", "Ctrl+Shift+6"),
+            ("view.as-icons", Icons, "\uF0E2", "Icons", "Ctrl+Shift+2"),
+            ("view.as-gallery", "gallery", "\uE8B9", "Gallery", "Ctrl+Shift+8"),
+            ("view.as-columns", "column", "\uE8A9", "Columns", "Ctrl+Shift+3"),
+        };
+        var options = views.Select(v => new DropdownOption(v.Item1, v.Item4, v.Item5,
+            () => new FontIcon { Glyph = v.Item3, FontSize = 14 }, new FontIcon { Glyph = v.Item3 })).ToList();
+        return ToolbarDropdown.Build(window, "view.menu", "View", options,
+            () => Math.Max(0, Array.FindIndex(views, v => v.Item2 == window.Model.ActivePane.ViewMode)),
+            show =>
             {
-                Width = 36, Height = 32, Padding = new Thickness(0), IsTabStop = false,
-                Content = new FontIcon { Glyph = glyph, FontSize = 14 },
-            };
-            AutomationProperties.SetAutomationId(button, "toolbar." + command);
-            AutomationProperties.SetName(button, name);
-            ToolTipService.SetToolTip(button, tip);
-            button.Click += async (_, _) =>
-            {
-                await window.RunAsync(command);
-                Show(); // a click on the one already chosen un-checks it: check it again
-                window.FocusActivePane?.Invoke();
-            };
-            buttons.Add((button, mode));
-            bar.Children.Add(button);
-        }
-        window.Model.PaneChanged += _ => Show();
-        window.Model.ActivePaneChanged += _ => Show();
-        Show();
-        return bar;
+                window.Model.PaneChanged += _ => show();
+                window.Model.ActivePaneChanged += _ => show();
+            });
     }
 
     private static FrameworkElement IconSizeSlider(WindowContext window)

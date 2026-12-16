@@ -56,6 +56,7 @@ public class W22_SplitPanesTests
             Assert.True(Pane(state, 2).GetProperty("frame").GetProperty("x").GetDouble() > Pane(state, 1).GetProperty("frame").GetProperty("x").GetDouble());
 
             // the toolbar's switch
+            await app.InvokeAsync("toolbar.split.menu");
             await app.InvokeAsync("toolbar.split.down");
             state = await app.WaitUntilStateAsync("down", s => Layout(s) == "down" && Pane(s, 2).GetProperty("frame").GetProperty("y").GetDouble() > Pane(s, 1).GetProperty("frame").GetProperty("y").GetDouble());
             Assert.True(Split(state).GetProperty("dividers").GetProperty("row").GetBoolean());

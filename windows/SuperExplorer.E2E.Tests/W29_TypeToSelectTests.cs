@@ -23,7 +23,11 @@ public class W29_TypeToSelectTests
     private static async Task RunIn(SuperExplorerApp app, string folder, string mode)
     {
         var name = Path.GetFileName(folder);
-        if (mode == "icon") await app.InvokeAsync("toolbar.view.as-icons");
+        if (mode == "icon")
+        {
+            await app.InvokeAsync("toolbar.view.menu");
+            await app.InvokeAsync("toolbar.view.as-icons");
+        }
         await app.WaitUntilStateAsync($"{name} as {mode}", s => s.Pane.ViewMode == mode && s.Pane.LoadState == "loaded");
         await app.WaitForElementAsync(mode == "icon" ? "icon-grid" : "list");
     }

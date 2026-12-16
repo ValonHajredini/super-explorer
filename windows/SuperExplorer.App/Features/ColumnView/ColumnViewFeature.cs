@@ -9,7 +9,7 @@ using SuperExplorer.Core;
 namespace SuperExplorer.App.Features.ColumnView;
 
 /// <summary>
-/// The column view (w_38): View ▸ Columns (Ctrl+Shift+3) and a button next to the view switch. It previews the selection in its own
+/// The column view (w_38): View ▸ Columns (Ctrl+Shift+3), and a line of the toolbar's view dropdown (IconViewFeature). It previews the selection in its own
 /// last column, so the preview pane stays away while it is the active pane's view.
 /// </summary>
 public sealed class ColumnViewFeature : Feature
@@ -31,30 +31,6 @@ public sealed class ColumnViewFeature : Feature
             Menu = new MenuPlacement("View", 0),
             Checked = context => context.Pane.ViewMode == Mode,
         });
-        app.ToolbarItems.Add(new ToolbarItemContribution("view.columns", 11, ViewButton));
         app.TestStates.Add(new TestStateContribution("column-view", 10, ColumnsView.TestState));
-    }
-
-    private static FrameworkElement ViewButton(WindowContext window)
-    {
-        var button = new ToggleButton
-        {
-            Width = 36, Height = 32, Padding = new Thickness(0), IsTabStop = false,
-            Content = new FontIcon { Glyph = "", FontSize = 14 },
-        };
-        AutomationProperties.SetAutomationId(button, "toolbar.view.as-columns");
-        AutomationProperties.SetName(button, "Columns");
-        ToolTipService.SetToolTip(button, "Columns (Ctrl+Shift+3)");
-        void Show() => button.IsChecked = window.Model.ActivePane.ViewMode == Mode;
-        button.Click += async (_, _) =>
-        {
-            await window.RunAsync("view.as-columns");
-            Show(); // a click on the one already chosen un-checks it: check it again
-            window.FocusActivePane?.Invoke();
-        };
-        window.Model.PaneChanged += _ => Show();
-        window.Model.ActivePaneChanged += _ => Show();
-        Show();
-        return button;
     }
 }
