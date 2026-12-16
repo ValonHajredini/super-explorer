@@ -66,12 +66,19 @@ public enum FirstRun {
 public enum FolderAccessAnswer: String, Sendable, Equatable {
     case allowed
     case refused
+    /// The folder is not there (a Mac without a Downloads folder) or could not be read for another reason: nothing was allowed or
+    /// refused, so step 5 says nothing about it rather than claim access.
+    case unknown
 
-    /// `EPERM` / `EACCES` while reading the folder is "not allowed"; anything else (it was read, or it is not there) is not a refusal.
+    /// `EPERM` / `EACCES` while reading the folder is "not allowed"; reading it without an error is "allowed"; anything else (`ENOENT`,
+    /// `ENOTDIR`, a busy volume) is neither, and no line is claimed for it.
     public static func from(posixError code: Int32?) -> FolderAccessAnswer {
         guard let code else { return .allowed }
-        return code == EPERM || code == EACCES ? .refused : .allowed
+        return code == EPERM || code == EACCES ? .refused : .unknown
     }
+
+    /// Step 5 shows a line for this answer.
+    public var isShown: Bool { self != .unknown }
 }
 
 /// The folders step 5 asks for, in the order macOS is asked.
@@ -85,6 +92,7 @@ public enum WelcomeFolders {
         switch answer {
         case .allowed: String(localized: "\(name) — Allowed")
         case .refused: String(localized: "\(name) — Not allowed")
+        case .unknown: String(localized: "\(name) — Not available")
         }
     }
 }

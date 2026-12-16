@@ -473,6 +473,25 @@ struct ON1_WelcomeTests {
         }
     }
 
+    @Test func aFolderThatIsNotThereGetsNoLine() async throws {
+        let fx = try Fixture.make(Self.tree)
+        defer { fx.delete() }
+        let userData = try Self.makeUserData()
+        defer { try? FileManager.default.removeItem(at: userData) }
+        try Self.setAccessAnswers(userData, ["Downloads": "missing"])
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: userData.path, env: Self.firstRun) { app in
+            let w = try await Self.welcome(app)
+            try await Self.goToStep(app, w, 5)
+            try await w.click(identifier: "welcome.allow-access")
+            try await app.waitUntil("the three questions are done") { $0.feature("welcome")["asksDone"].int == 1 }
+            #expect(try await Self.text(w, "welcome.access.Desktop") == "Desktop — Allowed")
+            #expect(try await Self.text(w, "welcome.access.Documents") == "Documents — Allowed")
+            let all = try await w.elements()
+            #expect(all.with(identifier: "welcome.access.Downloads") == nil, "nothing is claimed about a folder that is not there")
+            #expect(all.with(identifier: "welcome.open-privacy") == nil, "and it is not a refusal")
+        }
+    }
+
     @Test func panesThatSaidNoAccessListAgain() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }

@@ -56,7 +56,7 @@ struct WelcomeSettingsStep: View {
             if !flow.access.isEmpty || flow.isAsking {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(WelcomeFolders.names, id: \.self) { name in
-                        if let answer = flow.access[name] {
+                        if let answer = flow.access[name], answer.isShown {
                             HStack(spacing: 6) {
                                 Image(systemName: answer == .allowed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                     .foregroundStyle(answer == .allowed ? Color.green : Color.orange)

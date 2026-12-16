@@ -3090,7 +3090,7 @@ The first thing a new user sees. **ON1** is a Welcome window with five steps; **
   button asks the three folders one after the other, off the main thread (`FolderAccessProbe`: `opendir`, which is what makes macOS ask and waits for the answer;
   `EPERM` / `EACCES` = "not allowed"), shows "Desktop — Allowed" / "Documents — Not allowed", offers **Open Privacy Settings…** (`PrivacySettings.open`) when one was
   refused, and then makes every pane that said "no access" list again (`FolderErrorViewController.recheckAccess`). Under e2e the probe is `FakeFolderAccess`
-  (`<SE_USER_DATA>/e2e-welcome-access.json`, `{"Documents": "refused"}`; the real folders are never read).
+  (`<SE_USER_DATA>/e2e-welcome-access.json`, `{"Documents": "refused"}`, `{"Downloads": "missing"}`; the real folders are never read). A folder that is not there (or cannot be read for another reason than a refusal) gets no line in step 5.
 - **The switches are the Settings ones**, bound to the same stores — no second copy of any state: (no Default view: it stays in Settings ▸ General) "Show in
   Finder" (`FileViewerStore`), "Open folders from the Desktop and Finder here" (`takesOverFinderFolders`; ticking asks macOS's Automation question once — that is the only
   permission it asks for; Accessibility for Desktop clicks stays Settings' separate button), "Open at login" (`LoginItems`, with the approval line and the system's refusal).

@@ -19,7 +19,7 @@ nonisolated final class SystemFolderAccess: FolderAccessProbe {
     }
 }
 
-/// Under `SE_E2E=1`: the answers are in `<SE_USER_DATA>/e2e-welcome-access.json` (`{"Documents": "refused"}`; a folder not named — or no file —
+/// Under `SE_E2E=1`: the answers are in `<SE_USER_DATA>/e2e-welcome-access.json` (`{"Documents": "refused"}`, `{"Downloads": "missing"}` for a folder that is not there; a folder not named — or no file —
 /// is allowed). The real folders are never read.
 nonisolated final class FakeFolderAccess: FolderAccessProbe {
     private let file: URL
@@ -32,6 +32,10 @@ nonisolated final class FakeFolderAccess: FolderAccessProbe {
     func read(_ folder: URL) -> FolderAccessAnswer {
         names.withLock { $0.append(folder.lastPathComponent) }
         let answers = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
-        return answers[folder.lastPathComponent] == "refused" ? .refused : .allowed
+        switch answers[folder.lastPathComponent] {
+        case "refused": return .refused
+        case "missing": return .unknown
+        default: return .allowed
+        }
     }
 }

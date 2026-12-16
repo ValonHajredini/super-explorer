@@ -65,12 +65,15 @@ struct WelcomeTests {
         #expect(empty.origin == .existingUser)
     }
 
-    @Test("macOS's refusals are EPERM and EACCES; reading the folder is a yes")
+    @Test("macOS's refusals are EPERM and EACCES; reading the folder is a yes; a folder that is not there is neither")
     func access() {
         #expect(FolderAccessAnswer.from(posixError: nil) == .allowed)
         #expect(FolderAccessAnswer.from(posixError: EPERM) == .refused)
         #expect(FolderAccessAnswer.from(posixError: EACCES) == .refused)
-        #expect(FolderAccessAnswer.from(posixError: ENOENT) == .allowed)
+        #expect(FolderAccessAnswer.from(posixError: ENOENT) == .unknown, "a folder that is not there is not claimed as allowed")
+        #expect(FolderAccessAnswer.from(posixError: ENOTDIR) == .unknown)
+        #expect(FolderAccessAnswer.from(posixError: EIO) == .unknown)
+        #expect(!FolderAccessAnswer.unknown.isShown && FolderAccessAnswer.allowed.isShown && FolderAccessAnswer.refused.isShown)
     }
 
     @Test("the three folders, in the order macOS is asked, and their lines")
