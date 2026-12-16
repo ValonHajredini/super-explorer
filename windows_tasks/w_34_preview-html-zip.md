@@ -4,7 +4,7 @@
 - **Size:** L
 - **Ports Mac story:** P4
 - **Depends on:** w_31, w_30
-- **Status:** not started
+- **Status:** done on windows/w_34 -- HTML preview with the walls re-derived and proven alone on WebView2, ZIP tree with Extract buttons; see windows/README.md ("HTML and ZIP in the preview pane (w_34)") for what was measured and what could not be verified
 
 ## Goal
 Draw a local web page without letting it reach anything, and list an archive without extracting it.
