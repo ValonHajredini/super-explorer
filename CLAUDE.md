@@ -38,8 +38,10 @@ Every story is a **vertical slice**: a user can do something new in the running 
 - **macOS 15+ deployment target** (X23: `platforms: [.macOS(.v15)]` in `Package.swift`, `LSMinimumSystemVersion` 15.0), built with
   the macOS 27 SDK. **The linker stamps the SDK version into the binary, and macOS runs an app linked against an older SDK in
   compatibility mode — no Liquid Glass at all.** SwiftPM stamps the deployment target as the SDK too (`.macOS(.v15)` alone gave `sdk 15.0`),
-  so `Package.swift` passes `-platform_version macos 15.0 27.0` to the linker: `minos` 15.0 (opens on macOS 15) and `sdk` 27.0 (macOS 26+
-  draws Liquid Glass). Check with `otool -l "dist/Super Explorer.app/Contents/MacOS/SuperExplorer" | grep -A5 LC_BUILD_VERSION` —
+  so `Package.swift` passes `-platform_version macos 15.0 26.0` to the linker: `minos` 15.0 (opens on macOS 15) and `sdk` 26.0 (macOS 26+
+  draws Liquid Glass). Keep it at 26.0: that is what the app was stamped and tested with, and stamping 27.x switches macOS 27 to
+  behaviours nothing was built for (measured: the column view's click on a selected row stopped updating the selection model, and
+  selectable `Text` with an accessibility label overflowed SwiftUI's stack). Check with `otool -l "dist/Super Explorer.app/Contents/MacOS/SuperExplorer" | grep -A5 LC_BUILD_VERSION` —
   `minos` 15.0 and `sdk` 26.0 or newer; `scripts/verify-dmg.sh` checks both.
 - **Two looks, one code base (X23).** Anything that exists only on macOS 26 (Liquid Glass: `NSGlassEffectView`, `.glassEffect`,
   `NSSplitViewItemAccessoryViewController`, `scrollEdgeEffectStyle`, `safeAreaBar`, `.extraLarge` controls,

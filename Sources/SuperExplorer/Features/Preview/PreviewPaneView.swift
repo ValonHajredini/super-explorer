@@ -180,7 +180,6 @@ struct PreviewInfoSection: View {
             Text(Self.tagsText(tags))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .ignore)
                 .accessibilityLabel(tags.map(\.name).joined(separator: ", "))
                 .accessibilityIdentifier("preview.row:\(row.label)")
         case .folder(let url):

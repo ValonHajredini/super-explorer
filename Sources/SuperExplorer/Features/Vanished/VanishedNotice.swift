@@ -64,9 +64,9 @@ private struct VanishedNoticeView: View {
             // one line whatever the folder is called: a long name loses its middle, the capsule never grows into a block of text
             .lineLimit(1)
             .truncationMode(.middle)
-            .accessibilityIdentifier("vanished.notice")
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .glassCapsule()
+            .accessibilityIdentifier("vanished.notice")
     }
 }

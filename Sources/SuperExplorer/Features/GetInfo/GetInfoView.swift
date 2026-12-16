@@ -219,9 +219,6 @@ struct GetInfoRowView: View {
                     Text(row.value)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                        // its own accessibility element: a selectable Text that is only given a label recurses in SwiftUI's accessibility
-                        // when the app is built for macOS 15 (the stack overflows while VoiceOver, or a test, reads the window)
-                        .accessibilityElement(children: .ignore)
                         .accessibilityLabel(String(localized: "\(row.title): \(row.value)"))
                         .accessibilityIdentifier("get-info.row.\(row.id)")
                 }

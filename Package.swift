@@ -27,10 +27,11 @@ let package = Package(
             name: "SuperExplorer",
             dependencies: ["SuperExplorerCore", .product(name: "SwiftTerm", package: "SwiftTerm")],
             swiftSettings: [.defaultIsolation(MainActor.self)],
-            // minos 15.0 (the app runs on macOS 15) but sdk 27: SwiftPM would stamp the deployment target as the SDK version too, and a
-            // binary linked against an old SDK runs on macOS 26+ in compatibility mode — no Liquid Glass. The SDK number is the one of
-            // the SDK this is built with; the linker takes the last -platform_version.
-            linkerSettings: [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "15.0", "-Xlinker", "27.0"])]
+            // minos 15.0 (the app runs on macOS 15) but sdk 26.0: SwiftPM would stamp the deployment target as the SDK version too, and a
+            // binary linked against an old SDK runs on macOS 26+ in compatibility mode — no Liquid Glass. 26.0 is exactly what the app
+            // was stamped (and tested) with before macOS 15 support; a higher number switches macOS 27's AppKit/SwiftUI to behaviours
+            // nothing here was built for (NSBrowser selection, SwiftUI accessibility recursion). The linker takes the last -platform_version.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "15.0", "-Xlinker", "26.0"])]
         ),
 
         // The e2e test client (spawns the app, talks to its in-process test driver over a Unix socket).
