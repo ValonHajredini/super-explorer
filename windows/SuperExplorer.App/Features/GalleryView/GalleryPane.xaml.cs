@@ -137,6 +137,7 @@ public sealed partial class GalleryPane : UserControl, IPaneView, IRenameableVie
         context.Window.Model.PaneChanged += OnPaneChanged;
         context.Window.Model.SelectionChanged += OnModelSelection;
         CutMarks.Changed += OnCutChanged;
+        Tags.TagStore.For(context.Window.Services).Changed += OnTagsChanged;
         Services.PreferencesStore.NamesChanged += OnNamesChanged;
         RenameViews.Register(context, this);
     }
@@ -148,6 +149,7 @@ public sealed partial class GalleryPane : UserControl, IPaneView, IRenameableVie
         context.Window.Model.PaneChanged -= OnPaneChanged;
         context.Window.Model.SelectionChanged -= OnModelSelection;
         CutMarks.Changed -= OnCutChanged;
+        Tags.TagStore.For(context.Window.Services).Changed -= OnTagsChanged;
         Services.PreferencesStore.NamesChanged -= OnNamesChanged;
         RenameViews.Unregister(context, this);
     }

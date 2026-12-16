@@ -92,6 +92,7 @@ public sealed partial class GalleryPane
         realized.Add(tile);
         tile.IsCut = CutMarks.Contains(tile.Entry.Path);
         var container = (SelectorItem)args.ItemContainer;
+        ApplyTags(container, tile);
         AutomationProperties.SetAutomationId(container, "entry:" + tile.Entry.Path);
         AutomationProperties.SetName(container, tile.Name);
         if (waiting.Count == 0) DispatcherQueue.TryEnqueue(LoadWaiting);
@@ -152,6 +153,21 @@ public sealed partial class GalleryPane
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { context.Window.Services.Log.Write($"no picture for {tile.Entry.Path}: {error.Message}"); }
+    }
+
+    /// <summary>The tag dots of a tile: what the tag store knows now (it reads the rest and says when it has).</summary>
+    private void ApplyTags(SelectorItem container, TileItem tile)
+    {
+        if (container.ContentTemplateRoot is FrameworkElement root && root.FindName("TagDots") is Tags.TagDotsStrip dots)
+            dots.Show(Tags.TagStore.For(context.Window.Services).Look(tile.Entry.Path));
+    }
+
+    private void OnTagsChanged(IReadOnlyCollection<string> paths)
+    {
+        var some = paths.Count > 0 ? new HashSet<string>(paths, PathUtil.Comparer) : null;
+        foreach (var tile in realized.ToList())
+            if ((some == null || some.Contains(PathUtil.Normalize(tile.Entry.Path))) && strip.ContainerFromItem(tile) is SelectorItem container)
+                ApplyTags(container, tile);
     }
 
     private void OnCutChanged()

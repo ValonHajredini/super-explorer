@@ -4,13 +4,13 @@
 - **Size:** S
 - **Ports Mac story:** X14
 - **Depends on:** w_05, w_08
-- **Status:** partly done: details list and icon view; columns and gallery attach the engine when w_36 / w_37 are built
+- **Status:** done: details list, icon view, columns (w_38) and gallery (w_39) all attach `TypeSelector`
 
 ## Goal
 Typing selects the matching name; with no exact start, the nearest name.
 
 ## Acceptance criteria
-- [x] Works with no click first, in details and icons. [ ] columns and gallery (not built yet: three-line hookup in windows/README.md).
+- [x] Works with no click first, in details and icons. [x] columns (w_38, per column) and gallery (w_39, the strip) attach the same engine.
 - [x] Ignores case and accents; "hoem" and "homx" still find Home.
 - [x] A one-second pause starts a new word; a held key types once.
 - [x] Space inside (peek itself is w_35; `TypeSelector.TypeSelectInProgress(window)` is its question) a word is part of the name; Space alone is peek.

@@ -75,6 +75,7 @@ public sealed partial class ColumnsView : UserControl, IRenameableView
         Window.Model.PaneChanged += OnPaneChanged;
         Window.Model.SelectionChanged += OnModelSelection;
         CutMarks.Changed += OnCutChanged;
+        Tags.TagStore.For(Window.Services).Changed += OnTagsChanged;
         Services.PreferencesStore.NamesChanged += OnNamesChanged;
         RenameViews.Register(context, this);
     }
@@ -86,6 +87,7 @@ public sealed partial class ColumnsView : UserControl, IRenameableView
         Window.Model.PaneChanged -= OnPaneChanged;
         Window.Model.SelectionChanged -= OnModelSelection;
         CutMarks.Changed -= OnCutChanged;
+        Tags.TagStore.For(Window.Services).Changed -= OnTagsChanged;
         Services.PreferencesStore.NamesChanged -= OnNamesChanged;
         RenameViews.Unregister(context, this);
     }
@@ -336,10 +338,28 @@ public sealed partial class ColumnsView : UserControl, IRenameableView
         AutomationProperties.SetAutomationId(args.ItemContainer, "entry:" + item.Entry.Path);
         AutomationProperties.SetName(args.ItemContainer, item.Name);
         item.IsCut = CutMarks.Contains(item.Entry.Path);
+        ApplyTags(args.ItemContainer, item);
         if (item.Picture != null) return;
         item.Loading?.Cancel();
         var loading = item.Loading = new CancellationTokenSource();
         _ = LoadIconAsync(item, loading.Token);
+    }
+
+    /// <summary>The tag dots of a row: what the tag store knows now (it reads the rest and says when it has).</summary>
+    private void ApplyTags(SelectorItem container, ColumnItem item)
+    {
+        var look = Tags.TagStore.For(Window.Services).Look(item.Entry.Path);
+        if (container.ContentTemplateRoot is FrameworkElement root && root.FindName("TagDots") is Tags.TagDotsStrip dots) dots.Show(look);
+        AutomationProperties.SetHelpText(container, Tags.TagLooks.Label(look) ?? "");
+    }
+
+    private void OnTagsChanged(IReadOnlyCollection<string> paths)
+    {
+        var some = paths.Count > 0 ? new HashSet<string>(paths, PathUtil.Comparer) : null;
+        foreach (var column in columns)
+            foreach (var item in column.Items)
+                if ((some == null || some.Contains(PathUtil.Normalize(item.Entry.Path))) && column.List.ContainerFromItem(item) is SelectorItem container)
+                    ApplyTags(container, item);
     }
 
     private async Task LoadIconAsync(ColumnItem item, CancellationToken cancellation)

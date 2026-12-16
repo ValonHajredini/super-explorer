@@ -3,7 +3,8 @@
     x:Class="SuperExplorer.App.Features.GalleryView.GalleryPane"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:icons="using:SuperExplorer.App.Features.IconView">
+    xmlns:icons="using:SuperExplorer.App.Features.IconView"
+    xmlns:tags="using:SuperExplorer.App.Features.Tags">
     <!-- the strip's tiles are selected like the icon view's: a flat grey fill, no outline. High contrast keeps the stock ones. -->
     <UserControl.Resources>
         <ResourceDictionary>
@@ -89,6 +90,7 @@
                         <Image Tag="file" Width="64" Height="64" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
                                Source="{x:Bind Picture, Mode=OneWay}" Opacity="{x:Bind PictureOpacity, Mode=OneWay}"
                                MaxWidth="{x:Bind PictureLimit, Mode=OneWay}" MaxHeight="{x:Bind PictureLimit, Mode=OneWay}" />
+                        <tags:TagDotsStrip x:Name="TagDots" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
                     </Grid>
                 </DataTemplate>
             </icons:TileGridView.ItemTemplate>
