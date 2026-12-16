@@ -77,28 +77,50 @@ Filename: "{app}\SuperExplorer.exe"; Description: "Start Super Explorer"; Flags:
 Filename: "{app}\SuperExplorer.exe"; Parameters: "--remove-folder-handler"; Flags: runhidden waituntilterminated; RunOnceId: "SuperExplorerRemoveFolderHandler"
 
 [Code]
-// An update: the running app is asked to end before any file is replaced (SuperExplorer.exe --quit saves the session and closes
-// the windows itself, then waits until the app is gone). Setup's own "close applications" step stays as the fallback, e.g. for a
-// version too old to understand --quit.
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+// An update or uninstall: the running app is asked to end before any file is replaced or removed (SuperExplorer.exe --quit saves the
+// session and closes the windows itself). Only a build that has the bounded --quit is asked: older installed builds (up to 448) do not
+// understand it — one even hangs — so for those Setup's own "close applications" step does the closing. Whatever happens, Setup never
+// waits for the app for ever: the call is not waited for, and we poll for at most 40 seconds.
+const
+  QuitMinBuild = 449;
+
+function SupportsQuit(const Exe: String): Boolean;
+var
+  Ms, Ls: Cardinal;
+begin
+  Result := GetVersionNumbers(Exe, Ms, Ls) and ((Ls and $FFFF) >= QuitMinBuild);
+end;
+
+procedure AskAppToQuit;
 var
   Exe: String;
-  Code: Integer;
+  Code, Waited: Integer;
 begin
   Exe := ExpandConstant('{app}\SuperExplorer.exe');
-  if FileExists(Exe) then
-    Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if not FileExists(Exe) or not SupportsQuit(Exe) then Exit;
+  if not Exec(Exe, '--quit', '', SW_HIDE, ewNoWait, Code) then Exit;
+  Waited := 0;
+  // the app's files are free once it is gone: a running program's file cannot be renamed
+  while (Waited < 40000) do
+  begin
+    if RenameFile(Exe, Exe + '.chk') then
+    begin
+      RenameFile(Exe + '.chk', Exe);
+      Exit;
+    end;
+    Sleep(250);
+    Waited := Waited + 250;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  AskAppToQuit;
   Result := '';
 end;
 
-// The same for the uninstaller: the app ends itself first.
 function InitializeUninstall(): Boolean;
-var
-  Exe: String;
-  Code: Integer;
 begin
-  Exe := ExpandConstant('{app}\SuperExplorer.exe');
-  if FileExists(Exe) then
-    Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  AskAppToQuit;
   Result := True;
 end;
