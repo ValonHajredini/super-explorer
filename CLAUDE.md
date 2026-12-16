@@ -3094,11 +3094,25 @@ The first thing a new user sees. **ON1** is a Welcome window with five steps; **
   Finder" (`FileViewerStore`), "Open folders from the Desktop and Finder here" (`takesOverFinderFolders`; ticking asks macOS's Automation question once — that is the only
   permission it asks for; Accessibility for Desktop clicks stays Settings' separate button), "Open at login" (`LoginItems`, with the approval line and the system's refusal).
 - **Help menu.** `MenuPlacement.Menu` has a `.help` case (`menu: .help(group, order:)`); `NSApp.helpMenu` and AppKit's search field stay. Commands `welcome.show` "Welcome to
-  Super Explorer" (and, ON2, `welcome.getting-started`), both `runWithoutWindow`, so they also show in ⌘K and work with no window open.
+  Super Explorer" and `welcome.getting-started`, both `runWithoutWindow`, so they also show in ⌘K and work with no window open.
 - **Test state** `features.welcome`: `isOpen`, `windowNumber`, `step` (1…5), `frame`, `decision` (`show` / `record-existing-user` / `nothing`), `record` (origin), `firstRunPresentation`,
   `holdingWalks`, `holds`, `access` (per folder), `asking`, `asksDone`, `accessReads` (the fake's reads, in order). Drive the window with `app.overlay(windowNumber)`; identifiers
   `welcome.continue|back|skip|start|title|subtitle|dots|picture|allow-access|open-privacy|default-view|switch.file-viewer|switch.finder-takeover|switch.login|access.<Folder>|login.approval`.
   E2E: `Tests/E2ETests/ON1_WelcomeTests.swift`; pictures `docs/screenshots/ON1-welcome-1…5[-dark]`, `ON1-welcome-5-refused`.
+- **Getting Started (ON2).** After "Start Exploring" a neutral 18 pt capsule "Getting Started  2 of 6" (`GettingStartedCapsuleView`, a `titleBarItems` contribution with order 90, so it sits left of the
+  green Update capsule at 100) and a checklist popover (`GettingStartedListView`, 340 pt, `GettingStartedController`) tell the user six things to try. State = `WelcomeRecord.gettingStarted`
+  (`GettingStartedState`, Core: phase `not-started` / `active` / `hidden` / `finished`, the ticked lines, `introduced`), written to the `welcome` namespace. **Ticking** is ONE watcher
+  (`GettingStartedController.look`, a 0.1 s timer that exists only while the phase is `active`) that reads the facts the lines are about — an address bar being edited, a pane searching, the
+  Quick Look panel visible, a second pane in any window, the Drop Stack count, `Palette.isOpen` — and ticks on a transition (`GettingStartedWatch.done(from:to:)`), so any route (key, click,
+  menu line, palette) ticks and what was already so at the start (a restored two-pane window) never does. A new line means a new signal in Core plus one read in `currentSignals()`.
+  **Show Me** closes the list and puts a tip (`GettingStartedTipView`: title, one sentence with the real shortcut, "Got It") on the real control, found by `TipAnchors` (the path bar view, the
+  search item's field or its folded button, the layout segmented control, a `TipAnchorMarker` behind the Drop Stack card, the active pane's view); the palette line just opens the palette.
+  A line done while its tip shows closes the tip. The capsule gives way before the tabs (`TabStripView.roomForTrailingItems`: the count goes, then the capsule). Clicking the capsule while the
+  list is up puts the list away (the transient popover has already closed on that mouse-down). Help ▸ Getting Started (`welcome.getting-started`, `runWithoutWindow`) brings a hidden or
+  finished list back with what is ticked. Test state `features.gettingStarted`: `phase`, `ticked`, `ticks`, `watching`, `capsule` (`visible`, `text`, `fit`, `width`), `popover` and `tip`
+  (`windowNumber`, `frame`, the tip's `item` and screen `anchor`); aux windows `gettingstarted-list` / `gettingstarted-tip` for in-process screenshots. A popover is not the key window in an
+  inactive test app: Esc does not reach it, close the list with a click on the capsule. E2E: `Tests/E2ETests/ON2_GettingStartedTests.swift`; pictures `ON2-capsule`, `ON2-checklist[-dark]`,
+  `ON2-checklist-all-done`, `ON2-tip-address-bar`, `ON2-capsule-with-update`.
 
 ### The picture and video viewer (X17: `Features/ImageViewer`, Core `ImageViewer.swift`)
 

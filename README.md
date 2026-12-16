@@ -30,7 +30,7 @@ Everything in this list is on `main` and has an end-to-end test that drives the 
 | **Terminal** (⌃`) | Your own shell in a pane beside the files, started in the folder you are in (or right-click a folder ▸ Open Terminal Here). Files dropped or pasted on it type their quoted paths; ⌘K clears, ⌘C / ⌘V copy and paste as in Terminal. |
 | **Quick Look** | Space opens the system Quick Look panel; ← → step through the files. |
 | **Status bar** | "7 items, 3 groups" · "1 selected (3.2 GB)" · the selection's path as crumbs · free space. |
-| **Welcome** | The first time it opens, five short steps show where the address bar, search, the command palette, the preview pane, panes and the Drop Stack are, and set the app up (folder access, default view, "Show in Finder", open at login). Help ▸ Welcome to Super Explorer brings it back. |
+| **Welcome** | The first time it opens, five short steps show where the address bar, search, the command palette, the preview pane, panes and the Drop Stack are, and set the app up (folder access, default view, "Show in Finder", open at login). A small "Getting Started" checklist in the title bar then ticks itself as you try the address bar, search, Quick Look, two panes, the Drop Stack and the command palette, and "Show Me" points at each control. Help ▸ Welcome to Super Explorer and Help ▸ Getting Started bring them back. |
 | **About** | Super Explorer ▸ About Super Explorer: the system About panel with the version and build number. |
 
 | | |

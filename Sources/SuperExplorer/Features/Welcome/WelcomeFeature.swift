@@ -28,7 +28,20 @@ final class WelcomeFeature: Feature {
                 runWithoutWindow: { WelcomeWindowController.shared.show(firstRun: false) },
                 run: { _ in WelcomeWindowController.shared.show(firstRun: false) }))
 
+        // ON2: Help ▸ Getting Started, the capsule at the right of the tab row (left of the Update capsule, order 100), the state the driver reads
+        app.commands.add(
+            Command(
+                id: GettingStartedController.command, order: 981, title: String(localized: "Getting Started"), menu: .help(10, order: 2),
+                runWithoutWindow: { GettingStartedController.shared.bringBackIfNeeded() },
+                run: { ctx in GettingStartedController.shared.toggleList(in: ctx.window.controller) }))
+        app.titleBarItems.add(TitleBarItemContribution(id: "welcome.getting-started", order: 90) { _ in GettingStartedCapsuleView() })
+        app.testState.add(TestStateContribution(id: "gettingStarted") { GettingStartedController.shared.snapshot() })
+
         app.testState.add(TestStateContribution(id: "welcome") { snapshot() })
+
+        NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { GettingStartedController.shared.activate() }
+        }
 
         // the window comes once the first browser window is there (the delegate makes it in `applicationDidFinishLaunching`)
         NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in

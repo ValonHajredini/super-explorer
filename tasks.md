@@ -165,4 +165,4 @@ Open:
 ## Onboarding (16 December 2026)
 
 - [x] ON1 — a Welcome window on the first run: five steps that show where things are and set the app up; Help ▸ Welcome to Super Explorer
-- [ ] ON2 — Getting Started: a checklist in the title bar that ticks itself when the user does the thing; Show Me points at the control
+- [x] ON2 — Getting Started: a checklist in the title bar that ticks itself when the user does the thing; Show Me points at the control
