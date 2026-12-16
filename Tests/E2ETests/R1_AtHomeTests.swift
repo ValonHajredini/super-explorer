@@ -631,7 +631,8 @@ struct R1_AtHomeTests {
             let sidebar = try #require(try await app.element(identifier: "sidebar")).frame
             let preview = try #require(try await app.element(identifier: "preview.pane")).frame
             let statusText = try #require(try await app.element(identifier: "status.item-count")).frame
-            #expect(notice.frame.height < 22, "one line, the middle of the name cut out: \(notice.frame)")
+            // the capsule (one 15 pt line + 8 pt above and below = 31 pt; a second line would make it 46), not the text inside it
+            #expect(notice.frame.height < 40, "one line, the middle of the name cut out: \(notice.frame)")
             #expect(notice.frame.minX >= sidebar.maxX + 16 && notice.frame.maxX <= preview.minX - 16, "beside the sidebar and the preview pane: \(notice.frame)")
             #expect(abs(notice.frame.midX - (sidebar.maxX + preview.minX) / 2) < 12, "in the middle of the file area: \(notice.frame)")
             #expect(notice.frame.maxY < statusText.minY, "above the status bar: \(notice.frame)")
