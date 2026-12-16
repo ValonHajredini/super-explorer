@@ -49,7 +49,7 @@ public sealed class ContextMenuFeature : Feature
         Line("rename", ContextMenuGroup.Clipboard, 4, items, "file.rename", l => l with { OnlyWithoutShell = true, Title = "Rename\tF2" });
 
         Line("view", ContextMenuGroup.View, 1, background, null,
-            l => l with { Title = "View", Submenu = _ => ["view.as-icons", "view.as-list"] });
+            l => l with { Title = "View", Submenu = _ => ["view.as-icons", "view.as-list", "view.as-gallery"] });
         Line("sort", ContextMenuGroup.View, 2, background, null, l => l with
         {
             Title = "Sort by",

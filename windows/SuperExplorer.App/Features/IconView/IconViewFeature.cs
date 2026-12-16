@@ -75,6 +75,7 @@ public sealed class IconViewFeature : Feature
         {
             ("view.as-list", Details, "", "Details", "Details (Ctrl+Shift+6)"),
             ("view.as-icons", Icons, "", "Icons", "Icons (Ctrl+Shift+2)"),
+            ("view.as-gallery", "gallery", "\uE8B9", "Gallery", "Gallery (Ctrl+Shift+8)"),
         })
         {
             var button = new ToggleButton

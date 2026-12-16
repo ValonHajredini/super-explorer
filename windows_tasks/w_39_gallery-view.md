@@ -4,7 +4,7 @@
 - **Size:** M
 - **Ports Mac story:** V3
 - **Depends on:** w_08, w_31
-- **Status:** not started
+- **Status:** done
 
 ## Goal
 A big preview of the current item with a strip of thumbnails under it.
