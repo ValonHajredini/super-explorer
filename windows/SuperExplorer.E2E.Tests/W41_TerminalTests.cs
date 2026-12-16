@@ -350,4 +350,48 @@ public class W41_TerminalTests
             Assert.NotEqual(shell, Terminals(state)[0].GetProperty("pid").GetInt32());
         }, userData: userData, env: env);
     }
+
+    [Fact]
+    public async Task OpenTerminalHereFromAPathBarCrumbAndFromASidebarRow()
+    {
+        using var fixture = Fixture.Make(new Dictionary<string, Fixture.Item> { ["Work/Sub/inner.txt"] = "i", ["Pinned/x.txt"] = "x", ["data/keep"] = "k" });
+        var work = fixture.At("Work");
+        var sub = fixture.At("Work/Sub");
+        var pinned = fixture.At("Pinned");
+        var userData = fixture.At("data");
+        var env = Profile(fixture, userData);
+        await SuperExplorerApp.WithAppAsync(fixture.Path, async app =>
+        {
+            await app.DoubleClickAsync("entry:" + work);
+            await app.DoubleClickAsync("entry:" + sub);
+            await Until(app, "in Sub", s => s.Window.Tabs[0].Panes[0].Path == sub);
+            // a crumb of a parent folder
+            await app.WaitForElementAsync("crumb:" + work);
+            await app.WithInputAsync(async () =>
+            {
+                await app.RightClickAsync("crumb:" + work);
+                await app.WaitForElementAsync("crumb.menu:open-terminal");
+                await app.ClickAsync("crumb.menu:open-terminal");
+            });
+            var state = await Until(app, "a terminal in Work", s => Terminals(s) is [var t] && t.GetProperty("folder").GetString() == work && Waiting(s));
+            Assert.Equal(sub, state.Window.Tabs[0].Panes[0].Path); // the files stayed where they were
+            await Run(app, "split.close-pane");
+            await Until(app, "no terminal", s => Terminals(s).Count == 0);
+
+            // a pinned folder in the sidebar
+            await app.KeyAsync("alt+up");
+            await app.KeyAsync("alt+up");
+            await Until(app, "in the fixture", s => s.Window.Tabs[0].Panes[0].Path == fixture.Path);
+            await app.SelectAsync("entry:" + pinned);
+            Assert.True(await app.CommandAsync("favorites.add"));
+            await app.WaitForElementAsync("sidebar:" + pinned);
+            await app.WithInputAsync(async () =>
+            {
+                await app.RightClickAsync("sidebar:" + pinned);
+                await app.WaitForElementAsync("sidebar.menu:open-terminal");
+                await app.ClickAsync("sidebar.menu:open-terminal");
+            });
+            await Until(app, "a terminal in Pinned", s => Terminals(s) is [var t] && t.GetProperty("folder").GetString() == pinned && Waiting(s));
+        }, userData: userData, env: env);
+    }
 }
