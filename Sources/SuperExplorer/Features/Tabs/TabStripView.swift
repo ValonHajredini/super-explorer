@@ -125,6 +125,13 @@ final class TabStripView: NSView {
         return taken == 0 ? 0 : taken + Self.trailingInset - Self.spacing
     }
 
+    /// How much width the trailing items together may take while the tabs still have their least width (`minimumWidth` each), "+" and the
+    /// drag room: a capsule that is not a tab (Getting Started, ON2) gives way when its room is less than it wants.
+    var roomForTrailingItems: CGFloat {
+        let count = CGFloat(items.count)
+        return bounds.width - leadingWidth - Self.addWidth - Self.dragRoom - (Self.spacing + Self.minimumWidth) * count - Self.trailingInset
+    }
+
     /// Where the first tab starts: after the traffic lights, which lie over the strip; at the edge when they are away (full screen).
     private var leadingWidth: CGFloat {
         guard let window, !window.styleMask.contains(.fullScreen), let zoom = window.standardWindowButton(.zoomButton) else {

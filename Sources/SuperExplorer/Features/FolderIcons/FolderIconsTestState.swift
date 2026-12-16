@@ -44,7 +44,7 @@ enum FolderIconsTestState {
             "watchers": FolderIconSurfaces.shared.watchedFolders, "watchersStarted": FolderIconSurfaces.shared.watchersStarted,
             "repaints": FolderIconSurfaces.shared.repaints,
             "surfaces": FolderIconSurfaces.shared.surfaces.count,
-            "menu": FolderColorMenu.lastMenu,
+            "menu": FolderColorMenu.lastMenu, "holdsPrivacyGuarded": icons.holdsPrivacyGuarded,
         ]
     }
 }

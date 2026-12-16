@@ -9,7 +9,7 @@ Hajredini, and they stay his.
 - The name **Super Explorer**, and names close enough to be confused with it (for example "Super Explorer Plus" or
   "SuperExplorer X").
 - The app icon and the install-window artwork: `Resources/icon.icns`, `Resources/icon.png`, `Resources/icon.svg` and
-  everything in `Resources/dmg/`. These files are in the repository so the app builds. They are not covered by the MIT
+  everything in `Resources/dmg/` and `Resources/welcome/` (the pictures of the Welcome window, which show the same folder). These files are in the repository so the app builds. They are not covered by the MIT
   licence, all rights reserved.
 
 ## Allowed, no need to ask
@@ -34,7 +34,7 @@ Forks are welcome. Before you publish one:
 
 1. Give it its own name: the app name, `CFBundleName` and `CFBundleDisplayName` in `Resources/Info.plist`, and a
    bundle identifier outside `app.superexplorer.*`.
-2. Replace the icon (`Resources/icon.*`) and the install-window artwork (`Resources/dmg/`).
+2. Replace the icon (`Resources/icon.*`), the install-window artwork (`Resources/dmg/`) and the Welcome pictures (`Resources/welcome/`).
 3. Keep the copyright notice in [LICENSE](LICENSE), as the MIT licence requires.
 
 "Based on Super Explorer" in your README or About window is fine.

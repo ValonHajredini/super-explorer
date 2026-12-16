@@ -177,6 +177,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_E2E_OPEN_ON_LAUNCH` | **only with `SE_E2E=1`**: a JSON array of paths handed to `application(_:open:)` while the app is still launching, before the session is back — what an `open-file` that starts the app does (R1) |
 | `SE_UPDATE_FEED` | **only with `SE_E2E=1`**: the release feed the updater asks instead of the Info.plist's `SEUpdateFeedURL` (GitHub's `releases/latest`); `http://127.0.0.1:<port>/…` is accepted ONLY under e2e (a plain-http address that is not this machine is refused everywhere). The e2e serves a release JSON and a disk image on loopback (`E2EKit.LoopbackServer`) (X19) |
 | `SE_UPDATE_FIRST_CHECK_MS` / `SE_UPDATE_INTERVAL_MS` | **only with `SE_E2E=1`**: the first automatic update check comes this many ms after launch (default 10 s) and the following ones this many ms apart (default 6 h). Under e2e automatic checks run only when `SE_UPDATE_FEED` is set (X19) |
+| `SE_FIRST_RUN` | **only with `SE_E2E=1`**: the first-run rule (ON1) applies under e2e too, so Welcome shows for fresh user data and a user with a session or preferences gets its "existing user" record. Without it an e2e run never shows Welcome by itself and writes no welcome record (every other test starts with fresh user data) |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
 holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
@@ -3060,6 +3061,67 @@ somewhere in green that a new update is released, the user clicks the button and
   `E2EKit.LoopbackServer` (Network.framework, loopback only); the real swap launches a COPY of `dist/Super Explorer.app` in a fixture folder
   (`launch(appBundle:)`), serves a re-signed 99.0.0 image, clicks `updates.button`, waits for the app to quit by itself (`waitForExit`) and reads the disk.
   **A test never touches `/Applications/Super Explorer.app`, the real Trash or the real defaults, and never launches a distribution bundle.**
+
+### Welcome and Getting Started (ON1 / ON2: `Features/Welcome`, Core `Welcome.swift` / `GettingStarted.swift`)
+
+The first thing a new user sees. **ON1** is a Welcome window with five steps; **ON2** (below) is the checklist after it.
+
+- **First run is a pure rule** (`FirstRun.decide`, `WelcomeTests`): no `welcome` record AND no saved session AND no `preferences` file = nobody has used this user
+  data. `WelcomeStore.decideAtLaunch()` runs in `WelcomeFeature.register`, before the first window and before `SessionRecorder` writes its first file. Somebody who
+  already uses the app (an update) gets a record `{origin: existing-user}` at launch and never sees anything by itself. The record `{origin: first-run}` is written
+  when the window SHOWS, not when it is finished, so Skip, a close, a quit and a kill half-way all mean "not again". **Under `SE_E2E=1` the rule applies only
+  with `SE_FIRST_RUN=1`** (`AppEnvironment.firstRun`): every other e2e test starts with fresh user data and must not meet a window.
+- **The window** (`WelcomeWindowController`): a titled window with a transparent title bar, no minimise / zoom, not resizable, `tabbingMode = .disallowed`,
+  `isRestorable = false`, never in the session, 680 × 620 on every step (nothing jumps), centred over the first browser window, in front, not modal. It adopts
+  `CloseableAuxiliaryWindow` (⌘W closes it, not the tab behind it); Esc, ⌘W, the red button and Skip are the same close; Return = Continue (the default button),
+  ← / → step. Stock controls: `.borderedProminent` for the one primary button, a plain "Skip", five small dots. One cross-fade between steps unless Reduce Motion.
+- **Copy and shortcuts.** Every string is `String(localized:)` / a `Text` literal. A shortcut shown in Welcome (and, ON2, in the checklist) is **read from the
+  registered command** (`WelcomeShortcuts`: `go.edit-path`, `search.focus`, `palette.open`, `preview.toggle`, `quicklook.space`, `view.as-icons … view.as-gallery`,
+  `split.single … split.quad`, `launcher.open1 … open9`) and written with `ShortcutGlyphs`, never typed a second time. A new story that changes one of those keys
+  changes the window with it.
+- **The picture of steps 2 to 4** (`WelcomePicture`) is ONE SwiftUI component, a 420 × 210 schematic of this window, shown at 386 pt on the picture band (`WelcomeBand`: `Resources/welcome/<hero|find|look|work>-<light|dark>.jpg`, 680 × 260, lower 40 pt masked into the window background, copied into `Contents/Resources/welcome/` by `make app` before signing, loaded by `WelcomeArtwork` through `Bundle.main`; a missing file is a plain fill, never a hole; step 5 has no band; `done-*.jpg` is Getting Started's all-done picture; they show the app's folder and are in `TRADEMARKS.md` with the icon) (title bar with a tab, toolbar, sidebar with the
+  Drop Stack card, "Open here" bar, rows, preview pane) in system fills; the three things a step explains are in the accent colour with badges 1, 2, 3 that match the
+  rows. System shapes and colours only (light, dark, any accent), one accessibility description per step; a badge sits beside what it names, never on it.
+- **Folders (step 5, "Allow Access…").** While the first-run window is open `FolderSizeStore` starts no walk: `FolderSizeWalkGate` has named holds (`hold(reason:)`,
+  additive; the e2e `hold-walks` is the same gate), taken at launch in `register` (before the first window asks for a size) and let go when the window closes
+  (`features["folder-size"].holds`). A held walk reads nothing. So does Quick Look's folder icon (X16, it reads a folder to draw its paper sheet): while the window is open `FolderIcons.holdsPrivacyGuarded`
+  keeps the plain icon for those three folders and posts `didChange` for them when it is let go. Nothing else touches them at a first launch on Home in the default list
+  view: the icon view's `FolderItemCounts` would (it is not the default) and a selected folder's preview pane counts its items — both only after a user action. The
+  button asks the three folders one after the other, off the main thread (`FolderAccessProbe`: `opendir`, which is what makes macOS ask and waits for the answer;
+  `EPERM` / `EACCES` = "not allowed"), shows "Desktop — Allowed" / "Documents — Not allowed", offers **Open Privacy Settings…** (`PrivacySettings.open`) when one was
+  refused, and then makes every pane that said "no access" list again (`FolderErrorViewController.recheckAccess`). Under e2e the probe is `FakeFolderAccess`
+  (`<SE_USER_DATA>/e2e-welcome-access.json`, `{"Documents": "refused"}`, `{"Downloads": "missing"}`; the real folders are never read). A folder that is not there (or cannot be read for another reason than a refusal) gets no line in step 5.
+- **The switches are the Settings ones**, bound to the same stores — no second copy of any state: (no Default view: it stays in Settings ▸ General) "Show in
+  Finder" (`FileViewerStore`), "Open folders from the Desktop and Finder here" (`takesOverFinderFolders`; ticking asks macOS's Automation question once — that is the only
+  permission it asks for; Accessibility for Desktop clicks stays Settings' separate button), "Open at login" (`LoginItems`, with the approval line and the system's refusal).
+- **Help menu.** `MenuPlacement.Menu` has a `.help` case (`menu: .help(group, order:)`); `NSApp.helpMenu` and AppKit's search field stay. Commands `welcome.show` "Welcome to
+  Super Explorer" and `welcome.getting-started`, both `runWithoutWindow`, so they also show in ⌘K and work with no window open.
+- **The key window on a first launch.** AppKit ends every window's key status at an app's first event (`onFirstEvent` → `_NXEndKeyAndMain`), so for the first 2 s the window asks
+  for the keyboard back (`WelcomeWindowController.guardKey`; the rule is Core `WelcomeKeyGuard`, unit-tested): at most 6 asks, only while this app is the active one (checked again
+  when the ask runs), and the guard ends for good at the first mouse-down or key-down of the user in any of our windows (a local event monitor), when a menu opens, when
+  the app resigns active, at the deadline and when the window closes. Nothing is ever taken from the user after that, and the window never orders itself front then. Not provable in
+  e2e: a test app's browser windows are ordered front without the keyboard, and the driver's key presses go straight to a window past the monitor.
+- **The picture and its shadow.** `WelcomePicture` is drawn at 420 × 210 and shown at 386 (scaled); its shadow belongs to a plain shape BEHIND it, never to the drawing: a shadow
+  on the scaled drawing makes SwiftUI flatten it into a 1x bitmap and every round outline came out as an octagon. Steps 2 to 4 are top-anchored with fixed gaps, so the title and
+  the first row sit at the same place on all three (asserted).
+- **Test state** `features.welcome`: `isOpen`, `windowNumber`, `step` (1…5), `frame`, `isKey`, `keyReclaims`, `keyGuardActive`, `decision` (`show` / `record-existing-user` / `nothing`), `record` (origin), `firstRunPresentation`,
+  `holdingWalks`, `holds`, `access` (per folder), `asking`, `asksDone`, `accessReads` (the fake's reads, in order). Drive the window with `app.overlay(windowNumber)`; identifiers
+  `welcome.continue|back|skip|start|title|subtitle|dots|picture|allow-access|open-privacy|switch.file-viewer|switch.finder-takeover|switch.login|access.<Folder>|login.approval`.
+  E2E: `Tests/E2ETests/ON1_WelcomeTests.swift`; pictures `docs/screenshots/ON1-welcome-1…5[-dark]`, `ON1-welcome-5-refused`.
+- **Getting Started (ON2).** After "Start Exploring" a neutral 18 pt capsule "Getting Started  2 of 6" (`GettingStartedCapsuleView`, a `titleBarItems` contribution with order 90, so it sits left of the
+  green Update capsule at 100) and a checklist popover (`GettingStartedListView`, 340 pt, `GettingStartedController`) tell the user six things to try. State = `WelcomeRecord.gettingStarted`
+  (`GettingStartedState`, Core: phase `not-started` / `active` / `hidden` / `finished`, the ticked lines, `introduced`), written to the `welcome` namespace. **Ticking** is ONE watcher
+  (`GettingStartedController.look`, a 0.1 s timer that exists only while the phase is `active`) that reads the facts the lines are about — an address bar being edited, a pane searching, the
+  Quick Look panel visible, a second pane in any window, the Drop Stack count, `Palette.isOpen` — and ticks on a transition (`GettingStartedWatch.done(from:to:)`), so any route (key, click,
+  menu line, palette) ticks and what was already so at the start (a restored two-pane window) never does. A new line means a new signal in Core plus one read in `currentSignals()`.
+  **Show Me** closes the list and puts a tip (`GettingStartedTipView`: title, one sentence with the real shortcut, "Got It") on the real control, found by `TipAnchors` (the path bar view, the
+  search item's field or its folded button, the layout segmented control, a `TipAnchorMarker` behind the Drop Stack card, the active pane's view); the palette line just opens the palette.
+  A line done while its tip shows closes the tip. The capsule gives way before the tabs (`TabStripView.roomForTrailingItems`: the count goes, then the capsule). Clicking the capsule while the
+  list is up puts the list away (the transient popover has already closed on that mouse-down). Help ▸ Getting Started (`welcome.getting-started`, `runWithoutWindow`) brings a hidden or
+  finished list back with what is ticked. Test state `features.gettingStarted`: `phase`, `ticked`, `ticks`, `watching`, `capsule` (`visible`, `text`, `fit`, `width`), `popover` and `tip`
+  (`windowNumber`, `frame`, the tip's `item` and screen `anchor`); aux windows `gettingstarted-list` / `gettingstarted-tip` for in-process screenshots. A popover is not the key window in an
+  inactive test app: Esc does not reach it, close the list with a click on the capsule. E2E: `Tests/E2ETests/ON2_GettingStartedTests.swift`; pictures `ON2-capsule`, `ON2-checklist[-dark]`,
+  `ON2-checklist-all-done`, `ON2-tip-address-bar`, `ON2-capsule-with-update`.
 
 ### The picture and video viewer (X17: `Features/ImageViewer`, Core `ImageViewer.swift`)
 

@@ -28,6 +28,8 @@ struct DropStackCardView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(targeted ? Color.accentColor.opacity(0.16) : Color(nsColor: .quaternarySystemFill))
         )
+        // the real card, for the Getting Started tip that points at it (ON2)
+        .background(TipAnchorMarker())
         .overlay {
             // a drop is about to be taken: the card says so with the system's accent, nothing else changes
             RoundedRectangle(cornerRadius: 10, style: .continuous)

@@ -447,3 +447,53 @@ opens Super Explorer over that Finder" — and chose "no Finder window", for one
 - The icon sits in the middle of its circle, and in a group the highlight keeps the same distance from the capsule's end as from its
   top and bottom (it used to touch the end).
 - Lane: `Shell/ToolbarController` (`ToolbarItems.useFinderSize`): the toolbar's controls get the control size Finder's have.
+
+---
+
+## Onboarding — asked for on 16 December 2026
+
+*The owner asked for "good onboarding steps" that "explain some features of this file explorer". Until now a new user landed in their
+home folder with nothing said, the Help menu was empty, and measuring the home folder for the disk card made macOS ask about Desktop,
+Documents, Downloads… one after the other before the user had done anything.*
+
+**The idea.** Say little, show where things are, then let people do them. Five short steps the first time (ON1), then a small checklist in
+the title bar that ticks itself when the user really does the thing (ON2). Nothing is ever shown twice unasked, everything can be skipped,
+and the Help menu brings both back.
+
+### ON1 · A welcome that shows you around and sets the app up
+- The first time Super Explorer runs on a Mac, a **Welcome** window stands in front of the first browser window. Five steps, with
+  Back, Continue (Return) and Skip; the dots say where you are:
+  1. **Welcome to Super Explorer** — a picture of the app's open folder and three promises: what you know from Finder still works; more in one window; your
+     files stay on this Mac.
+  2. **Go straight to it** — the address bar (⌘L), search in this folder and below (⌘F), the command palette (⌘K).
+  3. **See a file before you open it** — the preview pane (⇧⌘P), Quick Look (Space), the four views (⌘1 to ⌘4).
+  4. **Do more at once** — up to four panes (⌃⌘1 to ⌃⌘4), the Drop Stack, the "Open here" bar (⌥1 to ⌥9).
+  5. **Make it yours** — allow access to Desktop, Documents and Downloads in one go; "Show in Finder" here; folders
+     from the Desktop and Finder here; open at login. The same switches as Settings, off until the user turns them on. **Start Exploring**.
+- Steps 1 to 4 have a **picture band** at the top (light and dark, fading into the window; step 5 has none): on step 1 it is the app's open
+  folder, on steps 2 to 4 it is the backdrop for the numbered drawing described next. A missing picture never leaves a hole.
+- Steps 2 to 4 have one drawing each: a small drawing of the window in which the three things the step explains are numbered 1, 2, 3 and
+  coloured, so the user sees **where** they are. It is drawn from system shapes and colours (light, dark, accent colour), never a screenshot.
+- **macOS's questions about folders come when the user expects them.** While Welcome is open nothing walks the home folder. **Allow
+  Access…** asks for the three folders one after the other and then says for each whether it was allowed; a refused one offers Open
+  Privacy Settings.
+- It shows **once**: not after Skip, not after a close, a quit or a crash half-way, and **never for someone who already uses the app**
+  (an update shows nothing). Help ▸ **Welcome to Super Explorer** opens it at any time, also with no window open.
+- The Welcome window is the key window from the start, so Return works at once.
+- Keyboard and VoiceOver: Return continues, Esc / ⌘W closes, ← / → step; the step's title is announced; the drawing has a description and the
+  band pictures are decoration.
+- Lane: `Features/Welcome` (new), Core `Welcome*.swift`. Small additive seams: a `.help` menu placement, "hold the walks" in
+  `Features/FolderSize`, `AppEnvironment` (`SE_FIRST_RUN`, e2e only). No Hap story.
+
+### ON2 · Getting Started: a checklist that ticks itself
+- After **Start Exploring** (not after Skip) a quiet capsule **Getting Started** sits at the right end of the title bar and opens its
+  checklist once by itself, so the user knows where it is. A click opens and closes it. Six things to do, in the user's own folders:
+  type a path (⌘L), search this folder (⌘F), look at a file with Quick Look (Space), open two folders side by side (⌃⌘2), collect a
+  file in the Drop Stack, open the command palette (⌘K).
+- **A line ticks when the user does the thing, however they do it** — shortcut, menu, button or mouse. "2 of 6" in the capsule follows.
+  A thing done before the checklist started does not count by itself.
+- **Show Me** beside a line closes the list and points at the real control with a small tip ("This is the address bar. Click its empty
+  part, or press ⌘L, and type a path."). A hidden control is shown first, or the tip names the menu line.
+- When all six are ticked the list says so, with a small picture, and the capsule goes away for good. **Hide Getting Started** does it at any time; Help ▸
+  **Getting Started** brings it back, with what is already ticked. It is remembered over a relaunch and is the same in every window.
+- Lane: `Features/Welcome`, Core `GettingStarted.swift`. Seam: a `titleBarItems` contribution (X19's).

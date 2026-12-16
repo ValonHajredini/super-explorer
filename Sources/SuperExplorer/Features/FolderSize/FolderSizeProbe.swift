@@ -16,7 +16,7 @@ enum FolderSizeProbe {
                 "started": stats.started, "finished": stats.finished, "cancelled": stats.cancelled, "stopped": stats.stopped, "peak": stats.peak,
                 "waitingAtGate": FolderSizeWalkGate.shared.waitingCount,
             ],
-            "held": FolderSizeWalkGate.shared.isHeld,
+            "held": FolderSizeWalkGate.shared.isHeld, "holds": FolderSizeWalkGate.shared.holds,
             "watch": [
                 "roots": store.watchedRoots, "live": store.liveWatchedRoots, "batches": store.watchBatches,
                 "invalidations": store.invalidations,

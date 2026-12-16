@@ -88,7 +88,21 @@ final class FolderIcons {
     /// The screen scale for callers that do not know the window's (`IconProvider`): the main screen's.
     static var defaultScale: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
 
+    /// The first-run Welcome window is open (ON1): Quick Look reads a folder to decide its paper sheet, and Desktop, Documents and Downloads are
+    /// the folders macOS asks about, so until the user has pressed "Allow Access…" (or left) they keep the plain `NSWorkspace` icon.
+    private(set) var holdsPrivacyGuarded = false
+
+    func setHoldsPrivacyGuarded(_ hold: Bool, home: URL) {
+        guard hold != holdsPrivacyGuarded else { return }
+        holdsPrivacyGuarded = hold
+        guard !hold else { return }
+        // let go: the surfaces draw these three again, and they ask Quick Look now
+        let paths = Set(WelcomeFolders.urls(home: home).map(\.path))
+        NotificationCenter.default.post(name: Self.didChange, object: self, userInfo: ["paths": paths])
+    }
+
     private func lookup(path: String, points: CGFloat, scale: CGFloat, stamp: Date?) -> NSImage? {
+        if holdsPrivacyGuarded, FolderErrors.isPrivacyGuarded(path, home: AppServices.shared.environment.home.path, volumes: []) { return nil }
         let pixels = max(1, Int((points * scale).rounded()))
         let key = Key(path: path, pixels: pixels)
         FolderIconSurfaces.shared.demandSeen()
