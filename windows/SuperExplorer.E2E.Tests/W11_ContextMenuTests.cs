@@ -97,7 +97,7 @@ public class W11_ContextMenuTests
             Assert.True(Menu(state).GetProperty("shellLoaded").GetBoolean());
             Assert.Equal([note], Menu(state).GetProperty("paths").EnumerateArray().Select(p => p.GetString()!));
             var lines = Items(state);
-            Assert.Equal(["open", "openwith", "-", "compress", "dropstack.add", "copy-as-path"], Own(lines));
+            Assert.Equal(["open", "openwith", "-", "compress", "dropstack.add", "tags", "copy-as-path"], Own(lines));
             Assert.True(lines[0].IsDefault);
             var verbs = Verbs(lines);
             Assert.Contains("properties", verbs);
@@ -136,7 +136,7 @@ public class W11_ContextMenuTests
             // a folder: Open in new tab / window and Add to Sidebar, in their places
             await Select(app, folder);
             state = await Build(app);
-            Assert.Equal(["open", "open-in-new-tab", "open-in-new-window", "-", "new-group", "compress", "dropstack.add", "add-to-sidebar", "copy-as-path"], Own(Items(state)));
+            Assert.Equal(["open", "open-in-new-tab", "open-in-new-window", "-", "new-group", "compress", "dropstack.add", "add-to-sidebar", "tags", "copy-as-path"], Own(Items(state)));
             await Choose(app, line: "add-to-sidebar");
             await app.WaitForElementAsync("sidebar:" + folder);
 
@@ -377,7 +377,7 @@ public class W11_ContextMenuTests
             // the app's lines, with those Windows would have brought, from a new helper
             Assert.False(Menu(state).GetProperty("shellLoaded").GetBoolean());
             Assert.Equal(1, Menu(state).GetProperty("fallbacks").GetInt32());
-            Assert.Equal(["open", "openwith", "-", "cut", "copy", "delete", "rename", "-", "compress", "dropstack.add", "share", "copy-as-path", "-", "properties"],
+            Assert.Equal(["open", "openwith", "-", "cut", "copy", "delete", "rename", "-", "compress", "dropstack.add", "share", "tags", "copy-as-path", "-", "properties"],
                 Own(Items(state)));
             Assert.NotEqual(first, Menu(state).GetProperty("helper").GetInt32());
 

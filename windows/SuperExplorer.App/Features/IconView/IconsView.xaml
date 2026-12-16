@@ -3,7 +3,8 @@
     x:Class="SuperExplorer.App.Features.IconView.IconsView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:SuperExplorer.App.Features.IconView">
+    xmlns:local="using:SuperExplorer.App.Features.IconView"
+    xmlns:tags="using:SuperExplorer.App.Features.Tags">
     <!-- Explorer's tiles: a flat grey fill for what is selected, no outline, square corners. High contrast keeps the stock ones. -->
     <UserControl.Resources>
         <ResourceDictionary>
@@ -74,9 +75,13 @@
                                        TextWrapping="Wrap" MaxLines="2" TextAlignment="Center"
                                        Text="{x:Bind DisplayName, Mode=OneWay}" Opacity="{x:Bind NameOpacity, Mode=OneWay}" />
                         </Grid>
-                        <TextBlock x:Name="InfoText" Height="16" FontSize="12" LineHeight="16" TextAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   Text="{x:Bind Info, Mode=OneWay}" />
+                        <StackPanel x:Name="InfoRow" Orientation="Horizontal" HorizontalAlignment="Center" Height="16" Spacing="4">
+                            <!-- the file's tag dots in front of the size (tags, w_40) -->
+                            <tags:TagDotsStrip x:Name="TagDots" />
+                            <TextBlock x:Name="InfoText" Height="16" FontSize="12" LineHeight="16" TextAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       Text="{x:Bind Info, Mode=OneWay}" />
+                        </StackPanel>
                     </StackPanel>
                 </DataTemplate>
             </local:TileGridView.ItemTemplate>

@@ -104,6 +104,7 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         IconViewState.IconSizeChanged += OnIconSize;
         CutMarks.Changed += OnCutChanged;
         Services.PreferencesStore.NamesChanged += OnNamesChanged;
+        Tags.TagStore.For(context.Window.Services).Changed += OnTagsChanged;
         RenameViews.Register(context, this);
     }
 
@@ -112,6 +113,15 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
     {
         foreach (var tile in realized.ToList())
             if (grid.ContainerFromItem(tile) is SelectorItem container) Configure(container, tile);
+    }
+
+    /// <summary>Tags were read or written: the tiles on screen draw their dots again.</summary>
+    private void OnTagsChanged(IReadOnlyCollection<string> paths)
+    {
+        var some = paths.Count > 0 ? new HashSet<string>(paths, PathUtil.Comparer) : null;
+        foreach (var tile in realized.ToList())
+            if ((some == null || some.Contains(PathUtil.Normalize(tile.Entry.Path))) && grid.ContainerFromItem(tile) is SelectorItem container)
+                Configure(container, tile);
     }
 
     private void Unsubscribe()
@@ -123,6 +133,7 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         IconViewState.IconSizeChanged -= OnIconSize;
         CutMarks.Changed -= OnCutChanged;
         Services.PreferencesStore.NamesChanged -= OnNamesChanged;
+        Tags.TagStore.For(context.Window.Services).Changed -= OnTagsChanged;
         RenameViews.Unregister(context, this);
     }
 
@@ -159,6 +170,8 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         }
         var entries = context.Entries;
         Empty.Visibility = entries.State == LoadState.Loaded && entries.Entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (pane.TaggedFiles != null) Empty.Text = Tags.TagPanes.For(context.Window).Notice(context.PaneId) ?? "No files are tagged.";
+        else if (pane.Search == null) Empty.Text = "This folder is empty.";
         if (!ReferenceEquals(requested, entries.Entries)) _ = ShowTilesAsync(entries.Entries);
         else TryRestoreScroll();
     }
@@ -300,7 +313,15 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
         cell.Width = metrics.TileWidth;
         cell.Height = metrics.TileHeight;
         if (cell.FindName("Box") is Grid box) box.Width = box.Height = metrics.IconSize;
-        if (cell.FindName("InfoText") is TextBlock info) info.Width = metrics.LabelWidth;
+        if (cell.FindName("InfoText") is TextBlock info)
+        {
+            // the dots take their place from the width of the size
+            var dots = cell.FindName("TagDots") as Tags.TagDotsStrip;
+            dots?.Show(Tags.TagStore.For(context.Window.Services).Look(tile.Entry.Path));
+            var taken = dots is { Visibility: Visibility.Visible } ? dots.Width + 4 : 0;
+            info.Width = Math.Max(16, metrics.LabelWidth - taken);
+            if (cell.FindName("InfoRow") is StackPanel infoRow) infoRow.Width = metrics.LabelWidth;
+        }
         var width = metrics.LabelWidth;
         if (cell.FindName("NameText") is TextBlock name) name.Width = width;
         tile.DisplayName = NameFitting.Fit(tile.ShownName, 2, text =>
@@ -758,6 +779,8 @@ public sealed partial class IconsView : UserControl, IRenameableView, IScrollSta
                     return new
                     {
                         index = t.Index, name = t.Tile.Name, label = t.Tile.DisplayName, info = t.Tile.Info, isCut = t.Tile.IsCut,
+                        dots = cell.ContentTemplateRoot is StackPanel dotsRoot && dotsRoot.FindName("TagDots") is Tags.TagDotsStrip dotStrip
+                            ? dotStrip.Colors.Select(c => c.ToString().ToLowerInvariant()).ToList() : null,
                         hasThumbnail = t.Tile.HasThumbnail, hasPicture = t.Tile.Picture != null,
                         pictureWidth = t.Tile.PicturePixels.Width, pictureHeight = t.Tile.PicturePixels.Height,
                         labelLines = cell.ContentTemplateRoot is StackPanel s && s.FindName("NameText") is TextBlock n

@@ -93,7 +93,7 @@ internal sealed class GroupsStrip
     private void Update()
     {
         var pane = context.Pane;
-        var shows = pane.Search == null && context.Entries.State == LoadState.Loaded;
+        var shows = pane.Search == null && pane.TaggedFiles == null && context.Entries.State == LoadState.Loaded;
         var groups = shows ? store.Book.GroupsIn(pane.Path) : [];
         root.Visibility = groups.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (groups.Count == 0) return;

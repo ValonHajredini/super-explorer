@@ -80,5 +80,5 @@ Status line when a task is finished.
 | [w_37](w_37_peek.md) | Peek at a file with Space | M | Q1 | ☐ |
 | [w_38](w_38_column-view.md) | Column view | L | V2 | ☐ |
 | [w_39](w_39_gallery-view.md) | Gallery view | M | V3 | ☐ |
-| [w_40](w_40_tags.md) | Colour tags | L | T1 | ☐ |
+| [w_40](w_40_tags.md) | Colour tags | L | T1 | ☑ (dots in the details and icon views; w_38 / w_39 add theirs) |
 | [w_41](w_41_terminal.md) | A terminal inside the window | L | TM1, TM2 | ☐ |

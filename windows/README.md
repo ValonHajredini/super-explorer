@@ -725,3 +725,71 @@ One `PreviewRendererContribution` `preview.media` (score 18: below images and pa
 - **Test state**: `features.preview.rendererState` = `phase` (loading / ready / failed), `presentation` (video / audio / message), `playing`, `state`, `position`, `starts`, `ended`, `lastStop` (why it last stopped: user, ended, tab, minimised, other player, changed), `stopsByWatch`, `muted`, `volume`, `silenced`, `autoPlay`, `posterVisible`, `hasCover`, tags, `durationText`, `dimensions`, `frameRate`, `codecs`, `message`; `features.preview-media` = `playing` (players sounding in all windows), `live`, `probe`. e2e-only commands `preview-media.e2e-minimize` / `e2e-restore` (the minimise button's call). Features state is window 0's; drive another window with `"window": n`.
 - **e2e `W36_PreviewMediaTests`** (8): poster + rows + paused + muted; cover and tags (MP3 with an ID3v2.4 tag and a PNG cover, no cover, WAV); another selection and a new file; the pane hidden; another tab and a minimised window; one player at a time across two windows; unplayable / truncated / `.ts`; 25 quick ↓ keys. Fixtures are made in the test: WAV and MP3 are written byte by byte; the one MP4 (2 s, 160 × 96, 10 fps, H.264 + AAC, 6.5 KB) is kept as base64 in `W36_MediaFixtures.cs` because a bare Windows has no video encoder (made once with ffmpeg's test pattern). Screenshots `w_36-video`, `w_36-audio`, `w_36-unplayable`.
 - **Not built**: Mac's "Sound on hover" option (the task does not ask for it). **Not verified**: sound output on real speakers (test mode never makes any), DRM (no fixture can be made; only the rule is unit-tested), Windows 11, MKV / WebM / FLAC playback on a Windows without the codecs (the probe says "can’t be played" then), an MP4 shot upright (rotation is in the rules and tested there, not on a file), the Windows N editions without the Media Feature Pack.
+
+## Colour tags (w_40: `Features/Tags`, Core `Tags/`, Shell `Tags/TagFiles.cs`)
+
+Ported from the Mac story T1 (Finder colour tags): the logic and the words, not the storage. Windows has no tags of its own, so these are
+the app's, and **Explorer does not show them**.
+
+- **Storage decision (made first).** A file's tags live in an **NTFS alternate data stream named `SuperExplorer.Tags` on the file or folder
+  itself** (`TagFiles`, Shell: `CreateFile("<path>:SuperExplorer.Tags")`, `BACKUP_SEMANTICS` so a folder can be tagged too). The stream is
+  UTF-8 text, one tag per line, `N<TAB>name` with N = 0 none, 1 gray, 2 green, 3 purple, 4 blue, 5 yellow, 6 red, 7 orange (`TagCodec`, Core;
+  a bare line is a tag with no colour; **a stream that is not valid UTF-8 is "unreadable" and never rewritten**). Writing it changes neither
+  the file's content nor its modified date. It travels with a rename or move on the same drive and with a copy made by Explorer's own engine
+  (measured: `IFileOperation` copies the stream), and is lost by FAT / exFAT, a ZIP and most uploads — said so in the app, never hidden.
+  **"Files tagged X" needs no walk of the disks**: the app keeps an index (`settings\tags.json`: tag name → paths, plus the colours it learned
+  for named tags) filled as files are tagged or read. The index is only a lead: every path is read again before it is listed, and a file
+  that lost the tag, or is gone, leaves the index. A file tagged by another program, or on a drive the app has never seen, therefore
+  shows up in a list only once something has read it (a folder of it drawn in a list, or a tag edit).
+- **A drive that cannot hold tags says so in a sentence** (`TagWording`): "“Backup (E:)” uses the exFAT file system, which can’t keep tags. Tags
+  need a drive formatted as NTFS or ReFS." as a dialog under "The tags of “a.txt” can’t be changed."; the files that can be tagged still are.
+  The check is the volume's `FILE_NAMED_STREAMS` flag (and the file system name for the wording), not a guess from the drive letter.
+- **Pure rules in Core, tested** (`TagsTests`): `TagCodec`, `TagNames` (NFC + case-insensitive; control characters stripped; 100 chars),
+  `TagEdit` / `TagEditOp` (add, remove, set, clear — a read-modify-write per file, so a tag the editor does not show survives),
+  `TagCoverages` (all / some / none; **never "all" when some files' tags are not known** — a ⌘A of 100,000 files), `TagSuggestions`,
+  `TagSidebar.Rows` (the seven colours, then the named tags in use, most files first, at most 12), `TagIndex`, `TagWriter.Apply` /
+  `Restore` (undo writes back only a file that still holds what the edit left), `TagWording`.
+- **`TagStore` (App, one per app)** is the one seam every view uses: `TagStore.For(services).Look(path)` → the file's tags (colours
+  resolved), or null while the first read is on its way; `Changed(paths)` follows. Reads are batched (≤ 400) off the UI thread and happen
+  **only for rows that are drawn**. `ApplyAsync(window, op, paths)` writes off the thread (one write lane for the whole app), updates the
+  cache and index, registers one undo step and tells the failures. A copy or duplicate made in the app is read again (`Learn`); a rename or
+  move rebases the cache and index through `FollowMoves.Register("tags", …)`; a trashed folder leaves them.
+  **Never keep a `DispatcherQueueTimer` in a local variable** — it can be collected before it ticks (a read that never came was this).
+- **Dots and the Tags column.** `TagDotsStrip` (a `Canvas`, ≤ 3 distinct colours overlapping, collapsed with no height while the file has
+  none) sits at the end of a details row's name and in front of the size line of an icon tile; both views ask the store when a row / tile is
+  drawn and again on `Changed`. The details list has a **Tags** column (`ListColumnId.Tags`, key `tags`, hidden by default, not sortable
+  — as on the Mac; a saved layout from before the column keeps it hidden) that writes the names. A new view needs only those two calls.
+- **Edit and read.** File ▸ Tags ▸ Red … Gray (checked while every selected file has it; choosing it adds, or takes it off when all have it),
+  **Tags…** (`tags.edit`) and **Remove all tags** (`tags.clear`); the same lines are the right-click menu's **Tags** submenu (group `Extras`,
+  order 45). The Tags… editor (`TagEditor`, a `ContentDialog`): a text box (Enter adds the typed name; one that matches a known tag takes
+  its colour), and the list of tags to click with a check / dash / empty box; **a change is applied as it is made** (each one is its own
+  undo step); Done only closes. Named tags in use are in the editor and the sidebar, not in the context submenu (a submenu line is a registered
+  command; named tags are not).
+- **Sidebar ▸ Tags** (order 40): the seven colours in Explorer-neutral order, then named tags in use, each with a coloured dot
+  (`SidebarItem.TintRgb` / `Hollow` for a tag with no colour; `IsCurrent` highlights the row of the list the pane shows — all additive).
+  A click shows **Files tagged X**.
+- **"Files tagged X" is a pane state, not a view.** `PaneState.TaggedFiles` (Core `Tags/PaneTags.cs`) is the second overlay a pane can
+  have besides a search; at most one is open (starting one ends the other). `TagPanes` (per window) puts the checked files into
+  `PaneEntries.SetOverrideAsync`, so the list, icons, selection, Open, Copy, drag and the status bar work on them with no code of their own;
+  a tag edit adds or removes a file at once. **Back, Esc (`tags.close`), the banner's ✕ and any navigation close it first**; the selected
+  files that are directly in the folder stay selected, else the old selection comes back (`closeOverlay` rule shared with the search). The
+  banner "Files tagged “Urgent” · 2 items" is a `PaneTops` strip; the session never saves a list's selection as the folder's.
+- **Ctrl+Z.** A tag edit is no file operation (the journal has no op for it), so it registers a **foreign** step on the app's one history:
+  `UndoStep.Foreign` (`ForeignUndo(wording, run)`, `JournalOp.Tags`), worded "Undo Add tag “Red”", "Undo Remove tag “Red”", "Undo Edit tags",
+  "Undo Remove all tags". `UndoEngine.Apply` hands such a step to its owner; a file whose tags changed since is left alone and said so
+  ("The tags of “a.txt” were changed since, so they were left alone."), and a step none of whose files still holds the edit drops out.
+- **Shared files touched** (all additive): `JournalOp.Tags`, `UndoStep.Foreign` / `ForeignUndo`, `UndoEngine.Apply` (one line),
+  `UndoWording.Action` / `Sentence`; `BrowserState` (`CanGoBack`, `GoBack`, `Navigate`, `Go` close a tag list), `PaneSearch.SetSearch`,
+  `Session` (overlay selection), `BrowserModel` / `.Navigation` (`HasOverlay`); `ListColumns` (`Tags`, and a saved layout keeps new columns
+  hidden); `DetailsListView(.xaml)`, `IconsView(.xaml)`, `SidebarBuilder`, `SidebarItem`, `SearchStore.End`, `GroupsStrip`,
+  `LauncherController` (hidden while a tag's list is shown, as for a search). `W11` expects the new Tags line.
+- **Test state** `features.tags`: `store` (`reads`, `batches`, `writes`, `rereads`, `undoRestores`, `files`, `told`, `failures`, `trace`),
+  `sidebar` (rows with colour and `current`), `inUse`, `pane` (`tag`, `count`, `loading`, `banner`), `editor` (`open`, `title`, `field`, `rows` with
+  `all | some | none`). The details list's `search.list.rows[]` has `dots` and `tags`; the icon view's tiles have `dots`. Test commands (inert
+  without E2E): `tags.test.refuse-drive {prefix}` (every path under it behaves as on a drive that keeps no streams), `tags.test.flush`,
+  `tags.test.forget-all`. Ids: `tags.editor`, `tags.editor.field`, `tags.editor.row:<name>`, `tags.banner`, `tags.banner.close`,
+  `sidebar:tag:<name>`.
+- **Not verified here (hand checks):** a real exFAT / FAT drive (mounting one needs administrator rights; the NTFS path is tested on real
+  files and the "no streams" path through an injected check — `TagFiles.SupportOverride` — and the e2e `refuse-drive` stand-in; what the real
+  volume check answers for FAT is only covered by the file-system-name rule `TagSupport.ForFileSystem`); ReFS; a network share; the tag dots
+  with Windows high-contrast themes; how Explorer's own copy to another NTFS volume treats a stream on a very old Windows 10 build.

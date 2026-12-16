@@ -48,6 +48,9 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
     /// <summary>The pane is showing search results: the Folder column is on and the match is drawn in bold.</summary>
     private SearchSpec? search;
     private string? searchRoot;
+    /// <summary>The pane lists the files wearing a tag (w_40), not its folder.</summary>
+    private bool tagged;
+    private Tags.TagStore TagStore => Tags.TagStore.For(context.Window.Services);
     private readonly ConditionalWeakTable<TextBlock, object> marked = [];
     private static readonly Dictionary<PaneId, WeakReference<DetailsListView>> Live = [];
 
@@ -109,6 +112,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         CutMarks.Changed += OnCutChanged;
         Services.PreferencesStore.NamesChanged += OnNamesChanged;
         ListSizeSeam.CellsChanged += OnSizeCells;
+        TagStore.Changed += OnTagsChanged;
         RenameViews.Register(context, this);
     }
 
@@ -127,6 +131,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         CutMarks.Changed -= OnCutChanged;
         Services.PreferencesStore.NamesChanged -= OnNamesChanged;
         ListSizeSeam.CellsChanged -= OnSizeCells;
+        TagStore.Changed -= OnTagsChanged;
         RenameViews.Unregister(context, this);
     }
 
@@ -156,12 +161,14 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
     private void Show()
     {
         var pane = context.Pane;
-        if (!Equals(search, pane.Search) && (search == null) != (pane.Search == null))
+        var nowTagged = pane.TaggedFiles != null;
+        if ((!Equals(search, pane.Search) && (search == null) != (pane.Search == null)) || nowTagged != tagged)
         {
             // results take the place of the folder's rows, and the folder's take theirs back: a new list, not a few changes
             shownFolder = null;
             pendingScroll = null;
         }
+        tagged = nowTagged;
         search = pane.Search;
         searchRoot = pane.Search == null ? null : pane.Path;
         if (folder == null || !PathUtil.Same(folder, pane.Path))
@@ -174,7 +181,8 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         ApplyLayout(Effective(ListPreferences.Columns(context.Window, context.PaneId)));
 
         var entries = context.Entries;
-        Empty.Text = search != null ? context.Window.PaneNotice?.Invoke(context.PaneId) ?? "No results." : "This folder is empty.";
+        Empty.Text = search != null ? context.Window.PaneNotice?.Invoke(context.PaneId) ?? "No results."
+            : tagged ? Tags.TagPanes.For(context.Window).Notice(context.PaneId) ?? "No files are tagged." : "This folder is empty.";
         Empty.Visibility = entries.State == LoadState.Loaded && entries.Entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!ReferenceEquals(requested, entries.Entries)) _ = ShowRowsAsync(entries.Entries);
         else TryRestoreScroll();
@@ -336,6 +344,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
             var name = panel.FindName("NameText") as TextBlock;
             var snippet = panel.FindName("SnippetText") as TextBlock;
             if (name != null) Watch(name);
+            ApplyTags(panel, row, args.ItemContainer);
             // after the x:Bind has set the plain text (it would take the bold runs away again); one callback per phase
             args.RegisterUpdateCallback(1, (_, a) =>
             {
@@ -355,6 +364,25 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         var icons = context.Window.Services.Icons;
         if (icons.TryCached(row.Entry.Path, row.Entry.IsDirectory, out var image, row.Entry.IsLink)) row.Icon = image;
         else _ = LoadIconAsync(row);
+    }
+
+    /// <summary>The dots and the Tags column of a row: what the tag store knows now (it reads the rest, and says when it has).</summary>
+    private void ApplyTags(ColumnsPanel panel, RowItem row, UIElement container)
+    {
+        var look = TagStore.Look(row.Entry.Path);
+        if (panel.FindName("TagDots") is Tags.TagDotsStrip dots) dots.Show(look);
+        if (panel.FindName("TagsText") is TextBlock text && text.Text != Tags.TagLooks.Names(look)) text.Text = Tags.TagLooks.Names(look);
+        AutomationProperties.SetHelpText(container, Tags.TagLooks.Label(look) ?? "");
+    }
+
+    private void OnTagsChanged(IReadOnlyCollection<string> paths)
+    {
+        if (List.ItemsPanelRoot == null) return;
+        var some = paths.Count > 0 ? new HashSet<string>(paths, PathUtil.Comparer) : null;
+        foreach (var container in List.ItemsPanelRoot.Children.OfType<SelectorItem>())
+            if (container.ContentTemplateRoot is ColumnsPanel panel && List.ItemFromContainer(container) is RowItem row
+                && (some == null || some.Contains(PathUtil.Normalize(row.Entry.Path))))
+                ApplyTags(panel, row, container);
     }
 
     private async Task LoadIconAsync(RowItem row) =>
@@ -430,11 +458,18 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
             var snippetBold = panel.FindName("SnippetText") is TextBlock snippet
                 ? snippet.Inlines.OfType<Microsoft.UI.Xaml.Documents.Run>().Where(r => r.FontWeight.Weight >= 700).Select(r => r.Text).ToList()
                 : [];
-            rows.Add(new { name = row.Name, text = name.Text, bold, where = row.Where, found = row.Snippet, foundBold = snippetBold, foundTip = row.SnippetTip });
+            var dots = panel.FindName("TagDots") as Tags.TagDotsStrip;
+            rows.Add(new
+            {
+                name = row.Name, text = name.Text, bold, where = row.Where, found = row.Snippet, foundBold = snippetBold, foundTip = row.SnippetTip,
+                dots = dots?.Colors.Select(c => c.ToString().ToLowerInvariant()).ToList(),
+                tags = panel.FindName("TagsText") is TextBlock tagsText ? tagsText.Text : "",
+            });
         }
         return new
         {
             searching = view.search != null,
+            tagged = view.tagged,
             folderColumn = view.layout.IsVisible(ListColumnId.Folder),
             order = view.layout.Visible.Select(c => c.Key()).ToList(),
             rows,
@@ -767,6 +802,7 @@ public sealed partial class DetailsListView : UserControl, IRenameableView, IScr
         ListColumnId.Kind => entry.Kind,
         ListColumnId.Match => SearchNotes.For(context.PaneId, entry.Path)?.Snippet ?? "",
         ListColumnId.Folder => searchRoot == null ? "" : SearchText.FolderOf(searchRoot, entry.Path, search?.Scope ?? SearchScope.Subfolders),
+        ListColumnId.Tags => Tags.TagLooks.Names(TagStore.Look(entry.Path)),
         _ => Formatting.SizeText(entry),
     };
 
