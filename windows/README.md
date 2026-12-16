@@ -519,7 +519,7 @@ features", optional "Open in Super Explorer" folder verb, the uninstaller runs `
 checks the result (version equals `VERSION`, contents, no test seams, signature status). Signing only with `SIGN_PFX` /
 `SIGN_PFX_PASSWORD`; unsigned is reported and SmartScreen will warn. Winget manifests are prepared in `installer\winget`, not published.
 Help ▸ About Super Explorer shows name, version, build and the licence. Decision, limits and the hand check: `windows_tasks\w_21_installer-and-release.md`.
-**Not done on this machine: the setup.exe was never built or run (Inno Setup absent), nothing was installed, signed or uploaded.**
+The setup wizard's pictures (side panel on the Welcome and Finish pages, small tile on the others) were drawn by Codex (no words in them) and are cut to the BMP sizes for 100-200 % scaling by `installer\wizard\make-wizard-images.ps1`. The setup.exe is built and its Welcome page looked at (`docs\screenshots\w_21-installer-welcome.png`); **nothing was installed, signed or uploaded.**
 
 ## Folder sizes (w_27)
 

@@ -45,6 +45,10 @@ LicenseFile={#SourceDir}\LICENSE.txt
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+DisableWelcomePage=no
+; the pictures Codex drew (no words in them), cut by wizard\make-wizard-images.ps1 for 100 / 125 / 150 / 200 % display scaling
+WizardImageFile=wizard\side-164x314.bmp,wizard\side-205x392.bmp,wizard\side-246x471.bmp,wizard\side-328x628.bmp
+WizardSmallImageFile=wizard\tile-55x55.bmp,wizard\tile-69x69.bmp,wizard\tile-82x82.bmp,wizard\tile-110x110.bmp
 ; the running app holds its files: ask to close it, never kill it
 CloseApplications=yes
 RestartApplications=no
