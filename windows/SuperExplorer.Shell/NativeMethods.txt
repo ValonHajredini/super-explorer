@@ -95,3 +95,15 @@ GetAsyncKeyState
 
 FILE_STANDARD_INFO
 FILE_INFO_BY_HANDLE_CLASS
+
+// peek hosts Windows' own preview handlers (w_37)
+IPreviewHandler
+IInitializeWithStream
+IInitializeWithFile
+IInitializeWithItem
+SHCreateStreamOnFileEx
+SHCreateItemFromParsingName
+IShellItem
+IStream
+ShowWindow
+FindWindowEx
