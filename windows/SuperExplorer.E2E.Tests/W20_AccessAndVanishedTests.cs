@@ -58,7 +58,8 @@ public class W20_AccessAndVanishedTests
 
                 // still denied: trying again says the same, and the folder is still not shown
                 await app.InvokeAsync("access.retry");
-                Assert.Equal("You don’t have permission to open “Secret”.", app.Elements().Text("pane.message"));
+                var again = await app.WaitUntilAsync("the same sentence again", e => e.Text("pane.message") == "You don’t have permission to open “Secret”.");
+                Assert.Equal("You don’t have permission to open “Secret”.", again.Text("pane.message"));
 
                 restore();
                 restore = () => { };
