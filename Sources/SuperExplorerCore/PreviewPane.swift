@@ -35,9 +35,13 @@ public enum PreviewWidth {
     public static let compact: Double = 260
     /// The user can drag the pane's edge between `minimum` and `maximum(windowWidth:)`.
     public static let minimum: Double = 240
-    /// The widest the pane may be: this share of the window (the sidebar and one list column still keep their own minimums,
-    /// so with the sidebar showing a window may leave the pane less).
+    /// The widest the pane may be: this share of the window (the sidebar at its narrowest and `narrowestList` keep their room,
+    /// so in a small window the pane may get less).
     public static let maximumShare: Double = 0.75
+
+    /// While the pane is open the list may be squeezed down to this (one column of a split tab keeps its own minimum), so the pane
+    /// can reach `maximumShare` of the window with the sidebar showing. With the pane away the list keeps its normal minimum.
+    public static let narrowestList: Double = 160
 
     /// The widest the pane can be in a window this wide.
     public static func maximum(windowWidth: Double) -> Double { max(minimum, (windowWidth * maximumShare).rounded(.down)) }

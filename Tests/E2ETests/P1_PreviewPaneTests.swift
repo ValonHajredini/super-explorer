@@ -542,13 +542,14 @@ struct P1_PreviewPaneTests {
             try await Self.waitForTitle(app, "Photos")
             #expect(abs(Self.preview(try await app.state()).width - saved) < 1)
 
-            // never so wide that the list has less than a column left
+            // as wide as three quarters of the window (1400 pt here), with the sidebar showing: the list gives way to a narrow strip
             try await drag(to: 2000)
-            try await app.waitUntil("the pane stops where the list keeps a column") { Self.preview($0).width > 500 }
+            try await app.waitUntil("the pane reaches three quarters of the window") { Self.preview($0).width > 1000 }
             let widest = Self.preview(try await app.state()).width
             try await app.waitUntil("the widest width is saved") { abs(($0.feature("preview")["savedWidth"].double ?? 0) - widest) < 1.5 }
             let listAtWidest = try await Self.listWidth(app)
-            #expect(widest > 640 && listAtWidest >= 319, "the list keeps its minimum: pane \(widest), list \(listAtWidest)")
+            #expect(abs(widest - 1050) <= 2, "the pane stops at 75% of the 1400 pt window: \(widest)")
+            #expect(listAtWidest >= 159, "the list keeps its narrowest strip: pane \(widest), list \(listAtWidest)")
 
             // dragging the edge shut is the system's way of hiding an inspector: the same as ⇧⌘P, so it is remembered the same way
             try await drag(to: 100)
@@ -575,7 +576,27 @@ struct P1_PreviewPaneTests {
         // the next launch opens the pane at the width the user chose
         try await SuperExplorerApp.withApp(startPath: fx.path, userData: ud) { app in
             let remembered = finalWidth
-            try await app.waitUntil("the saved width is back") { abs(Self.preview($0).width - remembered) < 1.5 }
+            do {
+                try await app.waitUntil("the saved width is back") { abs(Self.preview($0).width - remembered) < 1.5 }
+            } catch {
+                let now = Self.preview(try await app.state())
+                Issue.record("the pane opens \(now.width) wide, expected \(remembered); settings \(Self.settings(ud)) shown \(now.shown)")
+            }
+        }
+    }
+
+    @Test("a pane saved wider than the old 640 pt limit opens at that width,")
+    func widePaneSurvivesRelaunch() async throws {
+        let fx = try Fixture.make(Self.tree())
+        defer { fx.delete() }
+        let ud = try Self.userData()
+        let dir = URL(fileURLWithPath: ud).appendingPathComponent("settings")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(#"{"visible":true,"width":1050}"#.utf8).write(to: dir.appendingPathComponent("preview.json"))
+        try await SuperExplorerApp.withApp(startPath: fx.path, userData: ud) { app in
+            try await app.waitUntil("the pane opens at 1050, three quarters of the window") { Self.preview($0).shown && abs(Self.preview($0).width - 1050) < 2 }
+            #expect(abs(Self.preview(try await app.state()).width - 1050) < 2)
+            _ = try await app.screenshot("P1-preview-pane-wide")
         }
     }
 
