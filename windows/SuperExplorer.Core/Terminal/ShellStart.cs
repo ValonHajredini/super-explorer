@@ -54,6 +54,8 @@ public static class ShellLaunch
     /// <summary>One argument of a Windows command line.</summary>
     public static string Argument(string value)
     {
+        // wsl.exe takes the quotes of an argument that needs none literally ("-d "Ubuntu"" is "no such distribution")
+        if (value.Length > 0 && value.IndexOfAny([' ', '\t', '"']) < 0 && !value.EndsWith('\\')) return value;
         var made = new StringBuilder("\"");
         var backslashes = 0;
         foreach (var c in value)

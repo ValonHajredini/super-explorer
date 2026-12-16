@@ -209,6 +209,7 @@ public sealed class TerminalTests
         Assert.EndsWith("/D", ShellLaunch.Start(new(ShellKind.Cmd), programs, @"C:\a", @"C:\h", "s").CommandLine);
         var wsl = ShellLaunch.Start(new(ShellKind.Wsl, "My Distro"), programs, @"C:\a b", @"C:\h", "s");
         Assert.Contains("-d \"My Distro\" --cd \"C:\\a b\"", wsl.CommandLine);
+        Assert.Contains("-d Ubuntu-24.04 --cd C:\\work", ShellLaunch.Start(new TerminalSettings(ShellKind.Wsl, "Ubuntu-24.04"), programs, @"C:\work", @"C:\", "s").CommandLine);
         Assert.Equal("s", wsl.Environment["SUPEREXPLORER_SECRET"]);
     }
 

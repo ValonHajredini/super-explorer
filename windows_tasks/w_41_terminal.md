@@ -4,14 +4,14 @@
 - **Size:** L
 - **Ports Mac story:** TM1, TM2
 - **Depends on:** w_22
-- **Status:** partial — done except that a WSL distribution was never run (the build machine has none it could use); its command line, quoting and paths are unit-tested only
+- **Status:** done — PowerShell, cmd and WSL (Ubuntu 24.04) run in the real app; `W41_TerminalTests` checks all three
 
 ## Goal
 A shell in a pane beside the files, started in the folder you are in.
 
 ## Acceptance criteria
 - [x] Ctrl+` opens a terminal pane in the current folder; "Open terminal here" on any folder.
-- [ ] The user's default shell: PowerShell, cmd or a WSL distribution (a setting).
+- [x] The user's default shell: PowerShell, cmd or a WSL distribution (a setting).
 - [x] Files dropped or pasted on it type their quoted paths, no Enter.
 - [x] The pane header follows the shell's current folder; the terminal can follow the file pane.
 - [x] Closing a pane, tab, window or the app with a running job asks first.

@@ -31,7 +31,7 @@ public class W41_TerminalTests
         {
             var state = await app.StateAsync();
             var terminals = state.Features.TryGetValue("terminal", out var found) ? found.ToString() : $"none ({state.Windows.Count} windows)";
-            throw new E2EException(e.Message + "\nterminal: " + terminals);
+            throw new E2EException(e.Message + "\nterminal: " + terminals + app.LogTail(25));
         }
     }
 
@@ -201,6 +201,70 @@ public class W41_TerminalTests
             await Until(app, "the terminal is gone", s => Terminals(s).Count == 0 && s.Window.Tabs[0].Panes.Count == 1);
             await Gone(shell, child);
         }, userData: userData, env: env);
+    }
+
+    /// <summary>The distribution a WSL test runs in; the test is skipped on a machine with none that has bash.</summary>
+    private static string? Distro()
+    {
+        try
+        {
+            var info = new ProcessStartInfo("wsl.exe") { RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, StandardOutputEncoding = System.Text.Encoding.Unicode };
+            info.ArgumentList.Add("--list"); info.ArgumentList.Add("--quiet");
+            using var list = Process.Start(info)!;
+            var names = list.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(n => n.StartsWith("Ubuntu", StringComparison.OrdinalIgnoreCase)).ToList();
+            list.WaitForExit(15000);
+            return names.FirstOrDefault();
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
+    }
+
+    [Fact]
+    public async Task WslIsASettingAndItsShellFollowsTheFolders()
+    {
+        var distro = Distro();
+        if (distro == null) return; // no WSL distribution with bash on this machine: the unit tests cover the command line
+        using var fixture = Fixture.Make(new Dictionary<string, Fixture.Item>
+        {
+            ["Work/Sub/inner.txt"] = "i", ["Work/it's $100.txt"] = "q", ["data/keep"] = "k",
+        });
+        var work = fixture.At("Work");
+        var sub = fixture.At("Work/Sub");
+        var odd = fixture.At("Work/it's $100.txt");
+        var userData = fixture.At("data");
+        var settings = Path.Combine(userData, "settings", "terminal.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+        File.WriteAllText(settings, JsonSerializer.Serialize(new { shell = "Wsl", distro, follow = true }));
+        var wslWork = "/mnt/" + char.ToLowerInvariant(work[0]) + work[2..].Replace('\\', '/');
+        await SuperExplorerApp.WithAppAsync(work, async app =>
+        {
+            await app.WaitForElementAsync("entry:" + odd);
+            await app.SelectAsync("entry:" + odd);
+            await Run(app, "edit.copy");
+            await app.KeyAsync("ctrl+`");
+            var state = await Until(app, "a bash prompt", s => Terminals(s) is [var t] && t.GetProperty("atPrompt").GetBoolean() && t.GetProperty("kind").GetString() == "Wsl");
+            var terminal = Assert.Single(Terminals(state));
+            Assert.Equal(work, terminal.GetProperty("folder").GetString());
+
+            await Line(app, "echo \"sum-$((40+2))\"; pwd");
+            await Shows(app, "sum-42" + wslWork);
+
+            // a pasted file is typed quoted for bash, with no Enter
+            await app.KeyAsync("ctrl+v");
+            await Until(app, "the path", s => Flat(s).Contains("it'\\''s \\$100.txt", StringComparison.Ordinal) || Flat(s).Contains("it'\\''s $100.txt", StringComparison.Ordinal));
+            await app.KeyAsync("ctrl+c");
+            await Until(app, "a clean prompt", s => Terminals(s)[0].GetProperty("atPrompt").GetBoolean());
+
+            // the header and the file pane follow the shell's cd
+            await Line(app, "cd Sub");
+            await Until(app, "both panes in Sub", s =>
+                Terminals(s)[0].GetProperty("folder").GetString() == sub && s.Window.Tabs[0].Panes[0].Path == sub);
+            app.Screenshot("w_41-terminal-wsl");
+
+            // and the terminal follows the file pane
+            await app.KeyAsync("ctrl+`");
+            await Run(app, "go.enclosing");
+            await Until(app, "the shell went up", s => Terminals(s)[0].GetProperty("folder").GetString() == work);
+        }, userData: userData);
     }
 
     [Fact]
