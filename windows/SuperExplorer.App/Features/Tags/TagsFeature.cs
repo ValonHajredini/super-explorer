@@ -25,7 +25,7 @@ public sealed class TagsFeature : Feature
         }));
         app.PaneTops.Add(new PaneTopContribution("tags.banner", 15, context => new TagBanner(context).Element));
 
-        static bool Selected(CommandContext c) => c.Window.Model.Entries(c.PaneId).State == LoadState.Loaded && c.Selection.Count > 0;
+        static bool Selected(CommandContext c) => c.Window.Model.Entries(c.PaneId).State == LoadState.Loaded && c.Pane.Selection.Count > 0;
         static IReadOnlyList<string> Paths(CommandContext c) => c.Selection.Select(e => e.Path).ToList();
         static TagCoverage Coverage(CommandContext c, string name) =>
             TagCoverages.OfPartlyKnown(name, TagStore.For(c.Window.Services).LookNow(Paths(c)));
@@ -42,7 +42,7 @@ public sealed class TagsFeature : Feature
             {
                 Menu = new MenuPlacement("File", 7, "Tags"),
                 When = Selected,
-                Checked = context => Coverage(context, tag.Name) == TagCoverage.All,
+                Checked = context => context.Pane.Selection.Count <= 2000 && Coverage(context, tag.Name) == TagCoverage.All,
             });
         }
         app.Commands.Add(new Command("tags.edit", order++, "Tags…", context => TagEditor.ShowAsync(context.Window, Paths(context)))
