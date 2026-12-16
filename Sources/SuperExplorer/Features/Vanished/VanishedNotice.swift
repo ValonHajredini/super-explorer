@@ -66,7 +66,7 @@ private struct VanishedNoticeView: View {
             .truncationMode(.middle)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
+            .glassCapsule()
             .accessibilityIdentifier("vanished.notice")
     }
 }

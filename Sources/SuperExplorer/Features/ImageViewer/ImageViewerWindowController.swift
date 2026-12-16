@@ -120,16 +120,15 @@ final class ImageViewerWindowController: NSWindowController, NSWindowDelegate, N
         window.setAccessibilityIdentifier("imageviewer.window")
         window.identifier = NSUserInterfaceItemIdentifier("image-viewer-window")
 
-        let contentItem = NSSplitViewItem(viewController: content)
-        contentItem.automaticallyAdjustsSafeAreaInsets = true  // the picture runs under the toolbar; its safe area says where the chrome is
+        // the picture runs under the toolbar (macOS 26); its safe area says where the chrome is
+        let contentItem = BottomBars.makeContentItem(content: content, bars: [filmstrip])
         split.addSplitViewItem(contentItem)
-        contentItem.addBottomAlignedAccessoryViewController(filmstrip)
         let inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorViewController)
         inspectorItem.minimumThickness = 260
         inspectorItem.maximumThickness = 420
         inspectorItem.canCollapse = true
         inspectorItem.isCollapsed = !memory.showsInspector
-        inspectorItem.automaticallyAdjustsSafeAreaInsets = true
+        if #available(macOS 26, *) { inspectorItem.automaticallyAdjustsSafeAreaInsets = true }
         split.addSplitViewItem(inspectorItem)
         self.inspectorItem = inspectorItem
         filmstrip.isHidden = !memory.showsFilmstrip

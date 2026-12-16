@@ -82,10 +82,8 @@ struct GetInfoFactsTests {
 
     @Test func theTagNamesOfAFileAreRead() throws {
         let box = try Sandbox()
-        var file = try box.file("tagged.txt")
-        var values = URLResourceValues()
-        values.tagNames = ["Work", "Red"]
-        try file.setResourceValues(values)
+        let file = try box.file("tagged.txt")
+        try file.setTagNamesForTest(["Work", "Red"])
         #expect(Set(try #require(GetInfoReader.read(file)).tagNames) == ["Work", "Red"])
     }
 }

@@ -109,7 +109,7 @@ enum ToolbarItems {
             guard let titleBar = window?.standardWindowButton(.closeButton)?.superview else { return }
             func walk(_ view: NSView, inItem: Bool) {
                 let inItem = inItem || String(describing: type(of: view)) == "NSToolbarItemViewer"
-                if inItem, let control = view as? NSControl, control.controlSize == .large { control.controlSize = .extraLarge }
+                if #available(macOS 26, *), inItem, let control = view as? NSControl, control.controlSize == .large { control.controlSize = .extraLarge }
                 for child in view.subviews { walk(child, inItem: inItem) }
             }
             walk(titleBar, inItem: false)

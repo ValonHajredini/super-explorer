@@ -50,7 +50,7 @@ folder sizes, a command palette, a Settings window, and opening folders handed o
 
 ## Install
 
-Requires a Mac with **Apple silicon** running **macOS 26 (Tahoe) or newer**.
+Requires a Mac with **Apple silicon** running **macOS 15 (Sequoia) or newer** (macOS 26 and later get Liquid Glass; macOS 15 gets the same app with the system's older look).
 
 1. Open `Super Explorer-<version>.dmg`.
 2. Drag **Super Explorer** onto **Applications** in the window that opens, then eject the disk image.
