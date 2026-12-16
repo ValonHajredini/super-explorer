@@ -4,7 +4,7 @@
 - **Size:** M
 - **Ports Mac story:** P3
 - **Depends on:** w_31
-- **Status:** not started
+- **Status:** done on branch `windows/w_33` (Windows.Data.Pdf renders, own Core reader for links and Find; decision in windows/README.md)
 
 ## Goal
 Read a PDF in the pane.

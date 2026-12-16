@@ -450,6 +450,36 @@ may beat it later); `.csv/.tsv/.svg/.rtf` are never claimed; a file with no exte
 - **Known limits.** Text can be selected within one line (or one Markdown block), not across lines: **Copy text** copies the whole file. Find does not search inside rendered Markdown (it
   goes to Source). The rendered Markdown's table counts are of the whole document, built once off screen for the state. The real Ctrl+F in the pane and the look in both themes were not checked by hand.
 
+## PDFs in the preview pane (w_33)
+
+**The choice: `Windows.Data.Pdf` draws the pages, and this app's own reader (Core, `Preview/Pdf`) reads the rest.** The Edge / WebView2 viewer was rejected: its PDF
+engine runs its own script engine and form actions, "nothing in a PDF runs" could only be argued from settings and not proven, it has no match-count API and it
+cannot be driven or inspected from a test. `Windows.Data.Pdf` renders bitmaps and nothing else (no script, no action, no network), so "nothing runs" is true by
+construction; what is left to police is only what this app does itself with a link, and that is one small pure function.
+- **Core (pure, unit-tested, `PdfPreviewTests`):** `PdfPreview.WebLink` (the P3 rule: `http` / `https`, a real host, no `user:password@`, no `@` anywhere in the
+  authority, no backslash, space or control character, at most 8,192 bytes), `PdfLinkPolicy.Decide` (only a URI action that passes opens; Launch, JavaScript, GoToR,
+  Named, GoTo, `file:`, `mailto:`, app schemes are refused), `PdfFindState` (cap 2,000, "1 of 2000+"), page / zoom rules, `PdfGeometry` (a link rectangle to the drawn
+  page, with /Rotate and the page box), and the reader: `PdfReader` (xref tables and streams, object streams, Flate / ASCIIHex / ASCII85, the standard security handler
+  R2-R4 with RC4 and AES-128 for a password, 64 MB stream cap, loops and bombs bounded), `PdfText` (text for Find), `PdfFind`. Fixtures are written byte by byte by
+  `E2EKit/PdfFixtures.cs` (also linked into Core.Tests), hostile ones included.
+- **App (`Features/PreviewPdf`):** renderer `preview.pdf` (score 20) = pages in an `ItemsRepeater` (only pages near the view exist; a 2,000-page file opens in
+  well under a second), a page bar ("Page 2 of 12", previous / next, fit, zoom), a find bar (Ctrl+Alt+F, F3 / Shift+F3, count "3 of 12"), a locked state (password box,
+  "That password isn't right."). Pages are drawn through `PdfLoading` (a `LifoQueue` of 2, newest first, cancelled when the selection moves on). A file up to 48 MB is read
+  into memory once; a bigger one is opened by path and read lazily (`PdfFileSource`). A damaged file: "This PDF can't be shown. It may be damaged or unsupported."
+- **Links are our own transparent buttons over the page.** A click (or Enter) goes to `PdfLinkOpener.Activate` and nowhere else: it asks `PdfLinkPolicy`, hands a passing
+  address to the default browser and counts everything else in `blockedActions`. Under `SE_E2E=1` nothing is launched; the address goes to `openedLinks`. The document's
+  own `/OpenAction` and `/AA` are never read as actions, so nothing happens when a file is opened.
+- **The password** is read from the box, the box is cleared at once, and it goes to the open call and nowhere else: not stored, not logged, not in the test state
+  (the e2e greps state, log and user-data files for it). Choosing another file and coming back asks again.
+- **Limits, said plainly:** AES-256 locked files (R5 / R6) are drawn by Windows but have no Find and no links; no LZW / RunLength / DCT text; composite fonts without a
+  ToUnicode map give no text; scanned PDFs have no text; Find moves to the match's page but does not highlight it; an unreadable cross-reference is not rebuilt (that
+  file shows the damaged sentence for links and Find, though Windows may still draw it).
+- **Test state** `features.preview.rendererState`: `state`, `pageCount`, `page`, `pageLabel`, `fit`, `zoomPercent`, `zoomLabel`, `find {query,label,count,current,currentPage,searching,capped}`,
+  `locked`, `lockError`, `message`, `openMilliseconds`, `inMemory`, `realizedPages`, `renderedPages`, `links`, `openedLinks`, `blockedActions`, `blocked`. `features.preview-pdf` = loader
+  `requests / opened / failed / cancelled / inFlight / peakInFlight / liveRenderers`. Ids: `preview.pdf.page-label`, `.next-page`, `.previous-page`, `.fit`, `.zoom-in`, `.zoom-out`,
+  `.find.field`, `.find.count`, `.find.next`, `.find.previous`, `.password`, `.unlock`, `.link:<page>:<n>`. Commands: `preview.pdf.find`, `.find-next`, `.find-previous`, `.next-page`,
+  `.previous-page`; e2e-only `preview.pdf.e2e-goto`. `SE_PREVIEW_DELAY_MS` also delays PDF opening and drawing under e2e. No dependency was added.
+
 ## Dependencies (and why)
 
 | Package | Why |
