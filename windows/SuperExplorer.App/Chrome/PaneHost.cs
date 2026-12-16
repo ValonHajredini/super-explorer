@@ -21,6 +21,8 @@ public sealed class PaneHost : IDisposable
     private readonly StackPanel tops = new() { Orientation = Orientation.Vertical };
     private readonly Border frame = new() { IsHitTestVisible = false, BorderThickness = new Thickness(2) };
     private readonly PaneContext context;
+    /// <summary>The strips that are about files: a terminal pane has none of them.</summary>
+    private readonly List<Border> fileStrips = [];
     private string? currentId;
     private IPaneView? current;
     private bool disposed;
@@ -40,7 +42,12 @@ public sealed class PaneHost : IDisposable
         Grid.SetRowSpan(frame, 2);
         Element.Children.Add(frame);
         foreach (var strip in window.Registry.PaneTops.Items)
-            if (strip.Create(context) is { } element) tops.Children.Add(element);
+            if (strip.Create(context) is { } element)
+            {
+                var holder = new Border { Child = element };
+                tops.Children.Add(holder);
+                if (strip.Id != "split.header") fileStrips.Add(holder);
+            }
 
         window.Model.PaneChanged += OnPaneChanged;
         window.Model.ActivePaneChanged += OnActiveChanged;
@@ -97,7 +104,9 @@ public sealed class PaneHost : IDisposable
     private void Show()
     {
         var registry = context.Window.Registry;
-        var replaced = registry.PaneOverrides.Items.FirstOrDefault(o => o.Matches(context));
+        var listsFolder = context.Pane.ListsFolder;
+        foreach (var strip in fileStrips) strip.Visibility = listsFolder ? Visibility.Visible : Visibility.Collapsed;
+        var replaced = listsFolder ? registry.PaneOverrides.Items.FirstOrDefault(o => o.Matches(context)) : null;
         var chosen = registry.Views[context.Pane.ViewMode] ?? registry.Views.Items[0];
         var id = replaced?.Id ?? chosen.Id;
         if (id == currentId) return; // the view that is up follows the model itself

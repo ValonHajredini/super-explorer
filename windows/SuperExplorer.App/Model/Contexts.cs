@@ -22,6 +22,8 @@ public sealed class WindowContext(BrowserModel model, AppRegistry registry, AppS
     public Grid? PreviewDock { get; set; }
     /// <summary>The whole file area (the panes and the preview pane): its width is what the preview pane's room is measured against.</summary>
     public FrameworkElement? ContentArea { get; set; }
+    /// <summary>The preview pane was asked for in this tab although it has a terminal (the saved wish is left alone).</summary>
+    public bool PreviewWithTerminal { get; set; }
     /// <summary>Gives the keyboard to the active pane's view (after typing in a bar).</summary>
     public Action? FocusActivePane { get; set; }
     /// <summary>What a pane with no rows says when something other than its folder is why (a search under way, or finding nothing); null = nothing special.</summary>

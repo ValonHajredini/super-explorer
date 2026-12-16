@@ -23,7 +23,8 @@ public sealed partial class BrowserModel
 
     private Task WalkAsync(PaneId id, Func<PaneState, bool> move)
     {
-        if (State.Pane(id) is not { } pane) return Task.CompletedTask;
+        id = FilePane(id);
+        if (State.Pane(id) is not { ListsFolder: true } pane) return Task.CompletedTask;
         RememberScroll(id);
         var from = pane.Path;
         if (!move(pane)) return Task.CompletedTask;
@@ -40,6 +41,7 @@ public sealed partial class BrowserModel
     /// </summary>
     public Task RevealAsync(PaneId id, string folder, string file)
     {
+        id = FilePane(id);
         if (State.Pane(id) is not { } pane) return Task.CompletedTask;
         if (!PathUtil.Same(pane.Path, folder)) return NavigateAsync(id, folder, [file]);
         SetSelection(id, [file]);

@@ -28,7 +28,12 @@ public sealed class PreviewFeature : Feature
         {
             var services = context.Window.Services;
             var settings = PreviewStore.Get(services);
-            PreviewStore.Set(services, settings with { Visible = !settings.Visible });
+            if (context.Window.Model.ActiveTab.HasTerminal)
+            {
+                context.Window.PreviewWithTerminal = !context.Window.PreviewWithTerminal;
+                PreviewPane.For(context.Window)?.Refresh();
+            }
+            else PreviewStore.Set(services, settings with { Visible = !settings.Visible });
             return Task.CompletedTask;
         })
         {

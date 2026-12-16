@@ -91,6 +91,8 @@ internal sealed class PreviewPane
     }
 
     public bool IsShown => shown;
+    /// <summary>Looks again whether the pane is wanted.</summary>
+    public void Refresh() => Request();
     public IPreviewRenderer? Renderer => renderer;
     public string? RendererId => rendererId;
     public FileEntry? Subject => subject;
@@ -205,7 +207,9 @@ internal sealed class PreviewPane
         var room = HasRoom;
         hadRoom = room;
         if (AreaWidth <= 0 && !shown) return false; // not laid out (a tab nobody sees): no work until it is
-        return PreviewPaneRules.IsShown(settings.Visible, hides, overridden, room);
+        // a tab with a terminal: the pane stays away unless it was asked for here
+        var wished = window.Model.ActiveTab.HasTerminal ? window.PreviewWithTerminal : settings.Visible;
+        return PreviewPaneRules.IsShown(wished, hides, overridden, room);
     }
 
     // MARK: the pane follows its selection

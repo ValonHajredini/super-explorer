@@ -32,9 +32,9 @@ public sealed class TabsFeature : Feature
         });
 
         app.Commands.Add(Window("tab.close", 80, "Close tab", "ctrl+w", 8, (host, c) => host.CloseTab(c.Window)));
-        app.Commands.Add(Window("window.close", 81, "Close window", "ctrl+shift+w", 8, (host, _) => host.DispatcherQueue.TryEnqueue(host.Close)));
+        app.Commands.Add(Window("window.close", 81, "Close window", "ctrl+shift+w", 8, (host, c) => host.DispatcherQueue.TryEnqueue(() => _ = host.RequestCloseAsync())));
         app.Commands.Add(Window("app.exit", 82, "Exit", null, 8,
-            (host, _) => host.DispatcherQueue.TryEnqueue(host.Manager.Exit)));
+            (host, c) => host.DispatcherQueue.TryEnqueue(() => _ = host.Manager.ExitAsync())));
 
         app.Commands.Add(Window("tab.next", 70, "Next tab", "ctrl+tab", 9, (host, _) => host.Step(1), "View"));
         app.Commands.Add(Window("tab.previous", 71, "Previous tab", "ctrl+shift+tab", 9, (host, _) => host.Step(-1), "View"));

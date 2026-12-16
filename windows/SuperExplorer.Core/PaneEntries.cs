@@ -46,6 +46,7 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
     public Task UpdateAsync()
     {
         if (closed) return Task.CompletedTask;
+        if (!pane.ListsFolder) return ShowNothing();
         if (folder == null || !PathUtil.Comparer.Equals(folder, pane.Path)) return ListAsync(keepRows: false);
         if (overridden != null) return sort == pane.Sort ? Task.CompletedTask : ShowOverrideAsync();
         if (showHidden == pane.ShowHidden && sort == pane.Sort) return listingTask;
@@ -56,7 +57,24 @@ public sealed class PaneEntries(PaneState pane, DirectoryStore directories, ICom
     public Task RefilterAsync() => closed || listing == null || listing.Failed ? Task.CompletedTask : ShowAsync(listing, prune: true);
 
     /// <summary>Lists the folder again; the rows on screen stay until the new ones are here.</summary>
-    public Task ReloadAsync() => closed ? Task.CompletedTask : ListAsync(keepRows: true);
+    public Task ReloadAsync() => closed ? Task.CompletedTask : !pane.ListsFolder ? ShowNothing() : ListAsync(keepRows: true);
+
+    /// <summary>A terminal pane shows no files: nothing is listed and no folder is watched.</summary>
+    private Task ShowNothing()
+    {
+        folderTicket++;
+        showTicket++;
+        subscription?.Dispose();
+        subscription = null;
+        listing = null;
+        folder = null;
+        overridden = null;
+        Entries = [];
+        Error = null;
+        State = LoadState.Loaded;
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    }
 
     /// <summary>Lets go of the folder (and of its watch): the pane is closed.</summary>
     public void Dispose()

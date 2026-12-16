@@ -45,5 +45,7 @@
     <ProjectReference Include="..\SuperExplorer.Shell\SuperExplorer.Shell.csproj" />
     <Manifest Include="$(ApplicationManifest)" />
     <Content Include="Assets\SuperExplorer.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The terminal: xterm.js (MIT, licences beside it) and our page, served to its WebView2 from here. -->
+    <Content Include="Assets\terminal\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

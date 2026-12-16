@@ -47,6 +47,7 @@ public sealed partial class BrowserModel(BrowserState state, DirectoryStore dire
 
     public Task NavigateAsync(PaneId id, string path, IEnumerable<string>? select = null)
     {
+        id = FilePane(id);
         RememberScroll(id);
         var searching = State.Pane(id)?.HasOverlay == true;
         if (!State.Navigate(id, path, select)) return Task.CompletedTask;
