@@ -1,6 +1,10 @@
 using System.Diagnostics;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using SuperExplorer.App.Extensibility;
 using SuperExplorer.App.Features.ContextMenu;
+using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 
 namespace SuperExplorer.App.Features.Preview;
@@ -42,6 +46,8 @@ public sealed class PreviewFeature : Feature
             Menu = new MenuPlacement("View", 7),
             Checked = context => PreviewStore.Get(context.Window.Services).Visible,
         });
+        // the toolbar's last button, right of the search box: shows / hides the pane (the same command as Alt+P)
+        app.ToolbarItems.Add(new ToolbarItemContribution("preview.toggle", 1100, window => ToggleButton(window)));
         AddZoom(app, "preview.zoom-in", 101, "Zoom in", "ctrl+=", z => z.ZoomIn());
         AddZoom(app, "preview.zoom-out", 102, "Zoom out", "ctrl+-", z => z.ZoomOut());
         AddZoom(app, "preview.zoom-fit", 103, "Zoom to fit", "ctrl+9", z => z.ZoomToFit());
@@ -98,6 +104,29 @@ public sealed class PreviewFeature : Feature
             if (pane != null) await pane.RunActionAsync(id);
             return new { ran = pane != null };
         }));
+    }
+
+    private static ToggleButton ToggleButton(WindowContext window)
+    {
+        var button = new ToggleButton
+        {
+            Width = 36, Height = 32, Padding = new Microsoft.UI.Xaml.Thickness(0), IsTabStop = false,
+            Content = new FontIcon { Glyph = "\uE89F", FontSize = 16 },
+        };
+        AutomationProperties.SetAutomationId(button, "toolbar.preview");
+        AutomationProperties.SetName(button, "Preview pane");
+        void Sync()
+        {
+            var on = PreviewStore.Get(window.Services).Visible;
+            button.IsChecked = on;
+            ToolTipService.SetToolTip(button, on ? "Hide preview pane (Alt+P)" : "Show preview pane (Alt+P)");
+        }
+        // a click runs the command; the state follows the setting, so the keyboard and the menu keep the button right
+        button.Click += (_, _) => { _ = window.RunAsync("preview.toggle"); Sync(); };
+        PreviewStore.Changed += Sync;
+        window.WhenClosed(() => PreviewStore.Changed -= Sync);
+        Sync();
+        return button;
     }
 
     private static void AddZoom(AppRegistry app, string id, int order, string title, string keys, Action<IPreviewZoomable> run) =>
