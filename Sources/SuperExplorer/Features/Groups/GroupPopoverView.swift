@@ -230,26 +230,23 @@ struct GroupPopoverView: View {
     // MARK: footer
 
     private func footer(_ group: FolderGroup) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .center, spacing: 12) {
-                Text(String(localized: "A group only shows folders together. Nothing moves on disk."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Button(String(localized: "Ungroup"), role: .destructive) {
-                    GroupsStore.shared.ungroup(group.id)
-                }
-                .help(String(localized: "Put the folders back in the list; the group goes away"))
-                .accessibilityIdentifier("groups.ungroup")
-            }
-            // D2: the drag gesture is not discoverable otherwise (Finder has none) — one line under the row, the full width, so the
-            // popover grows by a line only (G1 keeps a group of many folders under 560 points)
-            Text(String(localized: "Hold ⌥⌘ while dropping a folder on another to make a group."))
+        // G3: one line. The ⌥⌘ drag gesture (D2; Finder has none, so nothing else teaches it) is the tooltip and the accessibility value of
+        // the sentence, and the New Group tile's tooltip says it too
+        let gesture = String(localized: "Hold ⌥⌘ while dropping a folder on another to make a group.")
+        return HStack(alignment: .center, spacing: 12) {
+            Text(String(localized: "Only shows folders together. Nothing moves."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                .help(gesture)
+                .accessibilityValue(Text(gesture))
                 .accessibilityIdentifier("groups.gesture-hint")
+            Spacer(minLength: 0)
+            Button(String(localized: "Ungroup"), role: .destructive) {
+                GroupsStore.shared.ungroup(group.id)
+            }
+            .help(String(localized: "Put the folders back in the list; the group goes away"))
+            .accessibilityIdentifier("groups.ungroup")
         }
     }
 }
