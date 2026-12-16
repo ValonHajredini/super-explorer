@@ -111,6 +111,8 @@ public sealed class MenuHostClient : IDisposable
             WorkingDirectory = Environment.SystemDirectory,
         };
         start.ArgumentList.Add(MenuHost.Argument);
+        start.ArgumentList.Add(MenuHost.ParentArgument);
+        start.ArgumentList.Add(Environment.ProcessId.ToString());
         if (seams) start.ArgumentList.Add(MenuHost.SeamsArgument);
         var started = Process.Start(start) ?? throw new InvalidOperationException("The menu helper did not start.");
         process = started;

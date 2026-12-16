@@ -17,6 +17,8 @@ public static class MenuHost
     public const string Argument = "--menu-host";
     /// <summary>Tests: allows <see cref="MenuRequest.Fault"/>, and ends at once when the app does.</summary>
     public const string SeamsArgument = "--seams";
+    /// <summary><c>--parent &lt;pid&gt;</c>: the app that started this helper; the helper ends with it (see Session.Read).</summary>
+    public const string ParentArgument = "--parent";
 
     public static int Run(string[] args)
     {
@@ -24,8 +26,14 @@ public static class MenuHost
         SetErrorMode(0x0001 | 0x0002 | 0x8000);
         // the apartment the shell wants (the thread is already STA)
         _ = OleInitialize(0);
-        using var session = new Session(args.Contains(SeamsArgument));
+        using var session = new Session(args.Contains(SeamsArgument), ParentOf(args));
         return session.Run();
+    }
+
+    private static int ParentOf(string[] args)
+    {
+        var at = Array.IndexOf(args, ParentArgument);
+        return at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out var id) ? id : 0;
     }
 
     private sealed class Session : IDisposable
@@ -35,6 +43,7 @@ public static class MenuHost
         private const uint InitMenuPopup = 0x117, DrawItem = 0x2B, MeasureItem = 0x2C, MenuChar = 0x120;
 
         private readonly bool seams;
+        private readonly int parent;
         private readonly ConcurrentQueue<HostRequest> requests = new();
         private readonly TextWriter output;
         private readonly object writing = new();
@@ -61,9 +70,10 @@ public static class MenuHost
             }
         }
 
-        public Session(bool seams)
+        public Session(bool seams, int parent)
         {
             this.seams = seams;
+            this.parent = parent;
             output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
             proc = Handle;
             var type = new WindowClass { Proc = proc, ClassName = ClassName };
@@ -75,6 +85,7 @@ public static class MenuHost
         public int Run()
         {
             new Thread(Read) { IsBackground = true, Name = "requests" }.Start();
+            if (parent != 0) new Thread(WatchParent) { IsBackground = true, Name = "app watch" }.Start();
             while (GetMessageW(out var message, 0, 0, 0) > 0)
             {
                 TranslateMessage(ref message);
@@ -102,6 +113,30 @@ public static class MenuHost
                 }
                 catch (JsonException) { }
             }
+            Ended();
+        }
+
+        /// <summary>
+        /// The pipe to the app closes when the app ends — unless another process still holds its write end (a program the app started
+        /// while the pipe was open can inherit it): so the helper also watches the app's process itself. Without this a helper outlived
+        /// its app, windowless, and kept the installed files in use (Setup could not close it).
+        /// </summary>
+        private void WatchParent()
+        {
+            try
+            {
+                using var app = System.Diagnostics.Process.GetProcessById(parent);
+                app.WaitForExit();
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            Ended();
+        }
+
+        private int endedOnce;
+
+        private void Ended()
+        {
+            if (Interlocked.Exchange(ref endedOnce, 1) != 0) return;
             // the app has gone; its Properties windows stay until they are closed
             while (!seams && OwnWindows().Count > 0) Thread.Sleep(500);
             PostMessageW(window, WmApp + 1, 0, 0);
