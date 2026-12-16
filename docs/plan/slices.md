@@ -463,21 +463,25 @@ and the Help menu brings both back.
 ### ON1 · A welcome that shows you around and sets the app up
 - The first time Super Explorer runs on a Mac, a **Welcome** window stands in front of the first browser window. Five steps, with
   Back, Continue (Return) and Skip; the dots say where you are:
-  1. **Welcome to Super Explorer** — the app icon and three promises: what you know from Finder still works; more in one window; your
+  1. **Welcome to Super Explorer** — a picture of the app's open folder and three promises: what you know from Finder still works; more in one window; your
      files stay on this Mac.
   2. **Go straight to it** — the address bar (⌘L), search in this folder and below (⌘F), the command palette (⌘K).
   3. **See a file before you open it** — the preview pane (⇧⌘P), Quick Look (Space), the four views (⌘1 to ⌘4).
   4. **Do more at once** — up to four panes (⌃⌘1 to ⌃⌘4), the Drop Stack, the "Open here" bar (⌥1 to ⌥9).
-  5. **Make it yours** — allow access to Desktop, Documents and Downloads in one go; the default view; "Show in Finder" here; folders
+  5. **Make it yours** — allow access to Desktop, Documents and Downloads in one go; "Show in Finder" here; folders
      from the Desktop and Finder here; open at login. The same switches as Settings, off until the user turns them on. **Start Exploring**.
-- Steps 2 to 4 have one picture each: a small drawing of the window in which the three things the step explains are numbered 1, 2, 3 and
+- Steps 1 to 4 have a **picture band** at the top (light and dark, fading into the window; step 5 has none): on step 1 it is the app's open
+  folder, on steps 2 to 4 it is the backdrop for the numbered drawing described next. A missing picture never leaves a hole.
+- Steps 2 to 4 have one drawing each: a small drawing of the window in which the three things the step explains are numbered 1, 2, 3 and
   coloured, so the user sees **where** they are. It is drawn from system shapes and colours (light, dark, accent colour), never a screenshot.
 - **macOS's questions about folders come when the user expects them.** While Welcome is open nothing walks the home folder. **Allow
   Access…** asks for the three folders one after the other and then says for each whether it was allowed; a refused one offers Open
   Privacy Settings.
 - It shows **once**: not after Skip, not after a close, a quit or a crash half-way, and **never for someone who already uses the app**
   (an update shows nothing). Help ▸ **Welcome to Super Explorer** opens it at any time, also with no window open.
-- Keyboard and VoiceOver: Return continues, Esc / ⌘W closes, ← / → step; the step's title is announced; the picture has a description.
+- The Welcome window is the key window from the start, so Return works at once.
+- Keyboard and VoiceOver: Return continues, Esc / ⌘W closes, ← / → step; the step's title is announced; the drawing has a description and the
+  band pictures are decoration.
 - Lane: `Features/Welcome` (new), Core `Welcome*.swift`. Small additive seams: a `.help` menu placement, "hold the walks" in
   `Features/FolderSize`, `AppEnvironment` (`SE_FIRST_RUN`, e2e only). No Hap story.
 
@@ -490,6 +494,6 @@ and the Help menu brings both back.
   A thing done before the checklist started does not count by itself.
 - **Show Me** beside a line closes the list and points at the real control with a small tip ("This is the address bar. Click its empty
   part, or press ⌘L, and type a path."). A hidden control is shown first, or the tip names the menu line.
-- When all six are ticked the list says so and the capsule goes away for good. **Hide Getting Started** does it at any time; Help ▸
+- When all six are ticked the list says so, with a small picture, and the capsule goes away for good. **Hide Getting Started** does it at any time; Help ▸
   **Getting Started** brings it back, with what is already ticked. It is remembered over a relaunch and is the same in every window.
 - Lane: `Features/Welcome`, Core `GettingStarted.swift`. Seam: a `titleBarItems` contribution (X19's).

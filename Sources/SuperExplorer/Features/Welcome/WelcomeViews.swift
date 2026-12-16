@@ -32,6 +32,8 @@ struct WelcomeRootView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: flow.step)
         .frame(width: WelcomeWindowController.size.width, height: WelcomeWindowController.size.height)
         .background(.background)
+        // under the transparent title bar: the band starts at the window's very top
+        .ignoresSafeArea()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("welcome.root")
     }
@@ -163,11 +165,13 @@ private struct WelcomeFeatureRow: View {
             leading
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
+                // one height for the title line with and without a key cap, so every row has the same distance between title and text
+                HStack(alignment: .center) {
                     Text(title).font(.body.weight(.semibold))
                     Spacer(minLength: 8)
                     if let shortcut { WelcomeKeyCap(text: shortcut) }
                 }
+                .frame(height: 22)
                 Text(detail)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -211,18 +215,14 @@ struct WelcomeBadge: View {
 private struct WelcomeIntroStep: View {
     var body: some View {
         VStack(spacing: 0) {
-            Spacer().frame(height: 80)
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 96, height: 96)
-                .accessibilityLabel(String(localized: "Super Explorer"))
-                .accessibilityIdentifier("welcome.icon")
-            Spacer().frame(height: 18)
+            // the picture IS the app's open folder: no icon of its own under it
+            WelcomeBand(name: .hero)
+            Spacer(minLength: 8)
             WelcomeHeading(
                 title: String(localized: "Welcome to Super Explorer"),
                 subtitle: String(localized: "A file explorer that feels like Finder and does more in one window."), large: true)
-            Spacer().frame(height: 36)
-            VStack(alignment: .leading, spacing: 26) {
+            Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 20) {
                 WelcomeFeatureRow(
                     lead: .symbol("keyboard"), title: String(localized: "What you know still works"),
                     detail: String(localized: "Finder’s shortcuts, tabs, tags, Quick Look and the Trash work the way you are used to."),
@@ -237,7 +237,7 @@ private struct WelcomeIntroStep: View {
                     identifier: "welcome.promise.3")
             }
             .frame(width: 500)
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
         }
     }
 }
@@ -247,13 +247,26 @@ private struct WelcomeIntroStep: View {
 private struct WelcomeNumberedStep: View {
     let step: WelcomeStep
 
+    private var artwork: WelcomeArtwork.Name {
+        switch step {
+        case .goStraightToIt: .find
+        case .seeAFile: .look
+        default: .work
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            Spacer().frame(height: 48)
+            // the picture is only the backdrop; the numbered drawing of this window sits on it, in the calm middle
+            ZStack {
+                WelcomeBand(name: artwork)
+                WelcomePicture(step: step)
+                    .padding(.bottom, 26)
+            }
+            .frame(height: WelcomeBand.height)
+            Spacer(minLength: 6)
             WelcomeHeading(title: title)
-            Spacer().frame(height: 22)
-            WelcomePicture(step: step)
-            Spacer().frame(height: 26)
+            Spacer(minLength: 12)
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     WelcomeFeatureRow(
@@ -262,7 +275,7 @@ private struct WelcomeNumberedStep: View {
                 }
             }
             .frame(width: 500)
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
         }
     }
 

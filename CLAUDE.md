@@ -3072,14 +3072,14 @@ The first thing a new user sees. **ON1** is a Welcome window with five steps; **
   when the window SHOWS, not when it is finished, so Skip, a close, a quit and a kill half-way all mean "not again". **Under `SE_E2E=1` the rule applies only
   with `SE_FIRST_RUN=1`** (`AppEnvironment.firstRun`): every other e2e test starts with fresh user data and must not meet a window.
 - **The window** (`WelcomeWindowController`): a titled window with a transparent title bar, no minimise / zoom, not resizable, `tabbingMode = .disallowed`,
-  `isRestorable = false`, never in the session, 680 × 600 on every step (nothing jumps), centred over the first browser window, in front, not modal. It adopts
+  `isRestorable = false`, never in the session, 680 × 620 on every step (nothing jumps), centred over the first browser window, in front, not modal. It adopts
   `CloseableAuxiliaryWindow` (⌘W closes it, not the tab behind it); Esc, ⌘W, the red button and Skip are the same close; Return = Continue (the default button),
   ← / → step. Stock controls: `.borderedProminent` for the one primary button, a plain "Skip", five small dots. One cross-fade between steps unless Reduce Motion.
 - **Copy and shortcuts.** Every string is `String(localized:)` / a `Text` literal. A shortcut shown in Welcome (and, ON2, in the checklist) is **read from the
   registered command** (`WelcomeShortcuts`: `go.edit-path`, `search.focus`, `palette.open`, `preview.toggle`, `quicklook.space`, `view.as-icons … view.as-gallery`,
   `split.single … split.quad`, `launcher.open1 … open9`) and written with `ShortcutGlyphs`, never typed a second time. A new story that changes one of those keys
   changes the window with it.
-- **The picture of steps 2 to 4** (`WelcomePicture`) is ONE SwiftUI component, a 420 × 210 schematic of this window (title bar with a tab, toolbar, sidebar with the
+- **The picture of steps 2 to 4** (`WelcomePicture`) is ONE SwiftUI component, a 420 × 210 schematic of this window, shown at 386 pt on the picture band (`WelcomeBand`: `Resources/welcome/<hero|find|look|work>-<light|dark>.jpg`, 680 × 260, lower 40 pt masked into the window background, copied into `Contents/Resources/welcome/` by `make app` before signing, loaded by `WelcomeArtwork` through `Bundle.main`; a missing file is a plain fill, never a hole; step 5 has no band; `done-*.jpg` is Getting Started's all-done picture; they show the app's folder and are in `TRADEMARKS.md` with the icon) (title bar with a tab, toolbar, sidebar with the
   Drop Stack card, "Open here" bar, rows, preview pane) in system fills; the three things a step explains are in the accent colour with badges 1, 2, 3 that match the
   rows. System shapes and colours only (light, dark, any accent), one accessibility description per step; a badge sits beside what it names, never on it.
 - **Folders (step 5, "Allow Access…").** While the first-run window is open `FolderSizeStore` starts no walk: `FolderSizeWalkGate` has named holds (`hold(reason:)`,
@@ -3090,7 +3090,7 @@ The first thing a new user sees. **ON1** is a Welcome window with five steps; **
   `EPERM` / `EACCES` = "not allowed"), shows "Desktop — Allowed" / "Documents — Not allowed", offers **Open Privacy Settings…** (`PrivacySettings.open`) when one was
   refused, and then makes every pane that said "no access" list again (`FolderErrorViewController.recheckAccess`). Under e2e the probe is `FakeFolderAccess`
   (`<SE_USER_DATA>/e2e-welcome-access.json`, `{"Documents": "refused"}`; the real folders are never read).
-- **The switches are the Settings ones**, bound to the same stores — no second copy of any state: Default view (`SettingsPopUp`, `PreferencesStore.defaultView`), "Show in
+- **The switches are the Settings ones**, bound to the same stores — no second copy of any state: (no Default view: it stays in Settings ▸ General) "Show in
   Finder" (`FileViewerStore`), "Open folders from the Desktop and Finder here" (`takesOverFinderFolders`; ticking asks macOS's Automation question once — that is the only
   permission it asks for; Accessibility for Desktop clicks stays Settings' separate button), "Open at login" (`LoginItems`, with the approval line and the system's refusal).
 - **Help menu.** `MenuPlacement.Menu` has a `.help` case (`menu: .help(group, order:)`); `NSApp.helpMenu` and AppKit's search field stay. Commands `welcome.show` "Welcome to

@@ -12,19 +12,19 @@ struct WelcomeSettingsStep: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer().frame(height: 48)
+            Spacer().frame(height: 66)
             VStack(spacing: 6) {
                 Text("Make it yours")
                     .font(.title.bold())
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("welcome.title")
-                Text("You can change all of this later in Settings.")
+                Text("All of it can be changed later.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("welcome.subtitle")
             }
-            Spacer().frame(height: 24)
-            VStack(spacing: 16) {
+            Spacer().frame(height: 30)
+            VStack(spacing: 18) {
                 foldersCard
                 switchesCard
             }
@@ -40,7 +40,7 @@ struct WelcomeSettingsStep: View {
     // MARK: your folders
 
     private var foldersCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Your folders")
                 .font(.headline)
             HStack(alignment: .top, spacing: 16) {
@@ -84,7 +84,8 @@ struct WelcomeSettingsStep: View {
                 }
             }
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
     }
@@ -93,18 +94,6 @@ struct WelcomeSettingsStep: View {
 
     private var switchesCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Default view:")
-                Spacer(minLength: 12)
-                SettingsPopUp(
-                    lines: viewLines, selection: preferences.preferences.defaultView ?? "", identifier: "welcome.default-view",
-                    label: String(localized: "Default view"),
-                    pick: { id in preferences.update { $0.defaultView = id.isEmpty ? nil : id } }
-                )
-                .fixedSize()
-            }
-            .padding(.vertical, 10)
-            divider
             switchRow(
                 title: String(localized: "Use Super Explorer for “Show in Finder”"),
                 note: String(localized: "Other apps show files here instead of in Finder."),
@@ -170,12 +159,7 @@ struct WelcomeSettingsStep: View {
                 .controlSize(.small)
                 .accessibilityIdentifier(identifier)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 12)
     }
 
-    /// The lines Settings ▸ General's "Default view" pop-up has.
-    private var viewLines: [SettingsPopUp.Line] {
-        [.init(title: String(localized: "Same as current"), value: ""), .separator]
-            + PreferencesStore.views.map { .init(title: $0.label, value: $0.id) }
-    }
 }

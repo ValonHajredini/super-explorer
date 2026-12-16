@@ -31,6 +31,12 @@ struct GettingStartedListView: View {
             Divider().padding(.vertical, 12)
 
             if state.isAllDone {
+                // a small picture for the end of the list
+                WelcomeArtworkImage(name: .done)
+                    .frame(width: 300, height: 120)
+                    .clipShape(.rect(cornerRadius: 12))
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 12)
                 HStack {
                     Text(GettingStartedWords.allDone)
                         .font(.callout.weight(.medium))

@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 final class WelcomeWindowController: NSWindowController, NSWindowDelegate, CloseableAuxiliaryWindow {
     static let shared = WelcomeWindowController()
-    static let size = NSSize(width: 680, height: 600)
+    static let size = NSSize(width: 680, height: 620)
     /// Why the walks are held while the first-run window is open.
     static let holdReason = "welcome"
     /// Posted (main thread) when the window has closed: Getting Started opens its list after it.
@@ -58,6 +58,31 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate, Close
         center(window)
         showWindow(nil)
         window.makeKeyAndOrderFront(nil)
+        if firstRun { guardKey(until: Date().addingTimeInterval(2)) }
+    }
+
+    private var keyGuard: NSObjectProtocol?
+    private(set) var keyReclaims = 0
+    private var keyDeadline = Date.distantPast
+
+    /// A real first launch is busy for a moment (the app activates, the first browser window is made key): for the first seconds a browser
+    /// window that becomes key is made to give the keyboard back, so Return works at once and Continue is blue. After that — or after any
+    /// click of the user's — nothing is taken from them.
+    private func guardKey(until deadline: Date) {
+        keyDeadline = deadline
+        if let keyGuard { NotificationCenter.default.removeObserver(keyGuard) }
+        keyGuard = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
+            let other = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let self, let window = self.window, window.isVisible, Date() < deadline,
+                    let other, other !== window, other.windowController is BrowserWindowController
+                else { return }
+                self.keyReclaims += 1
+                DispatchQueue.main.async { window.makeKeyAndOrderFront(nil) }
+            }
+        }
+        // the app may only become active a moment later: then it is this window that comes forward
+        NSApp.activate()
     }
 
     /// Nothing walks the home folder while the first-run window is open. Taken at launch, before the first window asks for a size, and
@@ -84,7 +109,19 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate, Close
         window.setFrameOrigin(origin)
     }
 
+    /// During the first seconds of a first launch the window gives up the keyboard only because AppKit does at its first event (a launch in the
+    /// background ends every window's key status there): ask for it back. Not after that, and not more than a few times.
+    func windowDidResignKey(_ notification: Notification) {
+        guard keyGuard != nil, Date() < keyDeadline, keyReclaims < 6, let window, window.isVisible else { return }
+        keyReclaims += 1
+        DispatchQueue.main.async { window.makeKeyAndOrderFront(nil) }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        if let keyGuard {
+            NotificationCenter.default.removeObserver(keyGuard)
+            self.keyGuard = nil
+        }
         flow.windowClosed()
         if isHoldingWalks {
             isHoldingWalks = false

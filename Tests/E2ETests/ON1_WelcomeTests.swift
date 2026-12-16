@@ -66,7 +66,7 @@ struct ON1_WelcomeTests {
                 let suffix = appearance == .dark ? "-dark" : ""
                 for n in 1...5 {
                     try await Self.waitForStep(app, n)
-                    if appearance == .light || [1, 2, 4].contains(n) { try await w.screenshot("ON1-welcome-\(n)\(suffix)") }
+                    if true { try await w.screenshot("ON1-welcome-\(n)\(suffix)") }
                     if n < 5 { try await w.click(identifier: "welcome.continue") }
                 }
             }
@@ -86,20 +86,25 @@ struct ON1_WelcomeTests {
             #expect(welcome["decision"].string == "show" && welcome["firstRunPresentation"].bool == true)
             // the record is written when the window SHOWS (not when it is finished)
             #expect(Self.settingsFile(userData, "welcome")?["origin"] as? String == "first-run")
-            // a real window of 680 × 600, centred over the first browser window, and not in the session
+            // a real window of 680 × 620, centred over the first browser window, and not in the session
             let state = try await app.state()
             let browser = try #require(state.focusedWindow).frame
             let frame = CGRect(
                 x: welcome["frame"]["x"].double ?? 0, y: welcome["frame"]["y"].double ?? 0, width: welcome["frame"]["width"].double ?? 0,
                 height: welcome["frame"]["height"].double ?? 0)
-            #expect(frame.size == CGSize(width: 680, height: 600))
+            #expect(frame.size == CGSize(width: 680, height: 620))
             #expect(abs(frame.midX - browser.midX) < 2 && abs(frame.midY - browser.midY) < 2)
             #expect(state.otherWindows.contains("Welcome to Super Explorer"))
+            // it is the KEY window and stays so: the browser window does not take the keyboard back a moment later (Return works at once)
+                        #expect(welcome["isKey"].bool == true)
+            try await Task.sleep(for: .seconds(2.5))
+            #expect(try await app.state().feature("welcome")["isKey"].bool == true, "still key after the first seconds")
+            #expect(try await w.element(identifier: "welcome.icon") == nil, "the hero picture is the picture: no app icon under it")
             // the same size on every step: nothing jumps when Continue is pressed
             for n in 1...5 {
                 try await Self.waitForStep(app, n)
                 let size = try await app.state().feature("welcome")["frame"]
-                #expect(size["width"].double == 680 && size["height"].double == 600, "step \(n)")
+                #expect(size["width"].double == 680 && size["height"].double == 620, "step \(n)")
                 #expect(try await Self.text(w, "welcome.title") != nil)
                 if n < 5 { try await w.click(identifier: "welcome.continue") }
             }
@@ -135,6 +140,9 @@ struct ON1_WelcomeTests {
             try await Self.waitForStep(app, 4)
             let step4 = try await w.elements().map { $0.label + " " + $0.value }.joined(separator: "\n")
             for cap in ["⌃⌘1 – ⌃⌘4", "⌥1 – ⌥9"] { #expect(step4.contains(cap), "\(cap) in \(step4)") }
+            try await w.click(identifier: "welcome.continue")
+            try await Self.waitForStep(app, 5)
+            #expect(try await Self.text(w, "welcome.subtitle") == "All of it can be changed later.")
         }
     }
 
@@ -327,13 +335,8 @@ struct ON1_WelcomeTests {
                     && $0.feature("finderTakeover")["loginItem"].string == "off"
             }
 
-            // Default view: the pop-up of Settings, the same preference
-            let lines = try await w.popUp(identifier: "welcome.default-view")
-            #expect(lines.first == "Same as current")
-            let choice = try #require(lines.first { $0 != "Same as current" && $0 != "-" })
-            try await w.popUp(identifier: "welcome.default-view", pick: choice)
-            try await app.waitUntil("the default view is saved") { _ in Self.settingsFile(userData, "preferences")?["defaultView"] != nil }
-            #expect(try await w.element(identifier: "welcome.default-view")?.value == choice)
+            // there is no "Default view" here: it stays in Settings ▸ General
+            #expect(try await w.element(identifier: "welcome.default-view") == nil)
         }
     }
 
@@ -406,7 +409,7 @@ struct ON1_WelcomeTests {
             // nothing is cut off or overlapping at this size: every row of the window sits inside it, above the bar at the bottom
             let all = try await w.elements()
             let bottom = try #require(all.with(identifier: "welcome.start")).frame
-            for id in ["welcome.allow-access", "welcome.open-privacy", "welcome.login.approval", "welcome.switch.login", "welcome.default-view"] {
+            for id in ["welcome.allow-access", "welcome.open-privacy", "welcome.login.approval", "welcome.switch.login"] {
                 let frame = try #require(all.with(identifier: id), "no \(id)").frame
                 #expect(frame.maxY <= bottom.minY - 8 && frame.minX >= 0 && frame.maxX <= 680, "\(id) \(frame) is inside the window")
             }

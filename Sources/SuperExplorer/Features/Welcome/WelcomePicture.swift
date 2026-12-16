@@ -9,6 +9,8 @@ struct WelcomePicture: View {
     let step: WelcomeStep
 
     static let size = CGSize(width: 420, height: 210)
+    /// The width it is shown at (the artwork behind keeps its objects at the far left and right).
+    static let shown: CGFloat = 386
 
     /// What each step points at.
     private enum Part: Hashable { case address, search, palette, preview, file, views, layout, dropStack, openHere }
@@ -30,6 +32,10 @@ struct WelcomePicture: View {
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
+        // drawn at 420 × 210, shown at 0.92: 386 × 193 points, inside the calm middle of the picture behind it
+        .scaleEffect(Self.shown / Self.size.width)
+        .frame(width: Self.shown, height: Self.size.height * Self.shown / Self.size.width)
+        .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description)
         .accessibilityIdentifier("welcome.picture")
@@ -55,7 +61,7 @@ struct WelcomePicture: View {
         case .layout: CGRect(x: 312, y: 26, width: 46, height: 18)
         case .search: CGRect(x: 364, y: 26, width: 18, height: 18)
         case .palette: CGRect(x: 110, y: 74, width: 200, height: 92)
-        case .preview: CGRect(x: 318, y: 52, width: 98, height: 154)
+        case .preview: CGRect(x: 318, y: 52, width: 96, height: 152)
         case .file: CGRect(x: 100, y: 120, width: 212, height: 14)
         case .dropStack: CGRect(x: 6, y: 56, width: 84, height: 44)
         case .openHere: CGRect(x: 100, y: 52, width: 212, height: 15)
@@ -208,7 +214,7 @@ struct WelcomePicture: View {
             // "Open here" bar
             let bar = Self.frame(.openHere)
             ZStack {
-                Rectangle().fill(accent(.openHere) ? Color.accentColor.opacity(0.14) : Color.clear)
+                RoundedRectangle(cornerRadius: 5).fill(accent(.openHere) ? Color.accentColor.opacity(0.14) : Color.clear)
                 HStack(spacing: 5) {
                     Capsule().fill(.quaternary).frame(width: 26, height: 3.5)
                     Capsule().fill(accent(.openHere) ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.18)).frame(width: 40, height: 9)
@@ -217,7 +223,7 @@ struct WelcomePicture: View {
                 }
                 .padding(.horizontal, 6)
                 if accent(.openHere) {
-                    Rectangle().strokeBorder(Color.accentColor, lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 1.5)
                 }
             }
             .frame(width: bar.width, height: bar.height)
@@ -278,9 +284,7 @@ struct WelcomePicture: View {
                         .strokeBorder(accent(.layout) ? Color.accentColor.opacity(0.7) : Color.secondary.opacity(0.3), lineWidth: 1)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 4) {
-                            Text("\(i + 1)").font(.system(size: 6, weight: .semibold)).foregroundStyle(.secondary)
-                                .frame(width: 9, height: 9)
-                                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(.tertiary, lineWidth: 0.6))
+                            RoundedRectangle(cornerRadius: 2).fill(.tertiary).frame(width: 7, height: 7)
                             Capsule().fill(.quaternary).frame(width: 38, height: 3.5)
                         }
                         ForEach(0..<3, id: \.self) { j in
@@ -302,8 +306,8 @@ struct WelcomePicture: View {
         let f = Self.frame(.preview)
         let on = accent(.preview)
         return ZStack(alignment: .top) {
-            Rectangle().fill(on ? Color.accentColor.opacity(0.08) : Color.secondary.opacity(0.06))
-            Rectangle().strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: on ? 1.5 : 0.8)
+            RoundedRectangle(cornerRadius: 5).fill(on ? Color.accentColor.opacity(0.08) : Color.secondary.opacity(0.06))
+            RoundedRectangle(cornerRadius: 5).strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: on ? 1.5 : 0.8)
             VStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 4)
                     .fill(step == .seeAFile ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.18))
