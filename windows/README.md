@@ -413,12 +413,50 @@ Rules are Core (`Preview/PreviewPaneRules.cs`, `ImageZoom.cs`, unit-tested); the
   `preview.subtitle`, `preview.row:<label>`, `preview.action:<id>`, `preview.more`, `preview.splitter`, `preview.image.*`. Test command
   `preview.e2e-action` (id) runs an action; env `SE_PREVIEW_DELAY_MS` (only with `SE_E2E=1`) makes every decode wait, cancellably.
 
+## Text, code and Markdown in the preview (w_32: `Features/PreviewText`, Core `Preview/Text/`)
+
+One renderer, `preview.text` (order 30), for every file `TextKinds` calls text. **Scores** (`TextKinds.ScoreOf`): code 15, Markdown 15, plain text 5, HTML 8 (a web renderer
+may beat it later); `.csv/.tsv/.svg/.rtf` are never claimed; a file with no extension is "guessed" text and the sniff decides. The Mac tables are ported, plus Windows files
+(`.bat .cmd .ps1` shell, `.reg .inf` ini, `.xaml .csproj .props .resx …` xml).
+
+- **Core is pure and unit-tested** (`PreviewTextTests.cs`, 51 tests): `TextKinds` (classify, 28 `SyntaxLanguage`s, fence names), `TextDecoding` (BOM, strict UTF-8, Windows-1252 /
+  Latin-1 fallback, UTF-16 with BOM, binary sniff, line split, the caps), `TextFileReader` (regular files only, `FileShare.ReadWrite | Delete`, cloud-only files are not downloaded),
+  `SyntaxHighlighter` + `SyntaxScanners` + `SyntaxLanguages` (one forward pass over UTF-16, no regex, **linear time**: a scanner that looks ahead for a closer remembers a failed search;
+  `PathologicalInputIsLinear` scans 25 hostile patterns in every language at 100,000 and 25,000 characters), `MarkdownParser` (Markdig → `MarkdownBlock` model, nesting capped at 24,
+  deeper is flattened iteratively), `MarkdownTableBudget` (24 columns, 2,000 cells a table, 10,000 a document; the rest is shown as rows of text), `MarkdownLinks.Offered`.
+- **Caps** (`TextDecoding`): read 1,000,000 bytes (the half last line is dropped), show 20,000 lines, cut a line at 4,000 characters with "…", colour the first 200,000 characters,
+  render Markdown from the first 300,000. The note under the text says which applied ("Showing the first 1 MB" beats "Showing the first 20,000 lines"); the "Lines" row is "18,421+" only
+  when the read was cut. Binary = "Binary file", empty = "This file is empty.", unreadable = "This file can’t be read." (all inside the renderer, id `preview.message`).
+- **The view.** Code and plain text are a virtualized `ItemsRepeater` with a row per line (gutter number + a `TextBlock` of coloured `Run`s, so a wrapped line is numbered once and
+  20,000 lines cost only the screenful that is mounted — `rendererState.mounted`). Plain text and rendered Markdown have no gutter. Colours are in `TextPalette` (a light and a dark
+  table). Rendered Markdown is an `ItemsRepeater` of blocks built by `MarkdownView` from ordinary text elements: headings, paragraphs, lists with ☐ / ☑ tasks, tables as a grid (within the
+  budget), quotes, rules, code blocks coloured as their fence language, raw HTML as monospace text, an image as "[Image: alt]" (**never loaded**), strikethrough by combining marks.
+- **Links are shown, never followed without asking.** Only `http`, `https` and `mailto` (with a host, no control characters, at most 2,000 characters) are links; anything else
+  (`javascript:`, `file:`, `\\server\share`, a relative path) is plain text. A click opens a `ContentDialog` ("Open in browser / Copy link / Cancel"). Under e2e nothing is launched or
+  copied; the answer is in `rendererState.lastLink`.
+- **Rendered / Source** is a `SelectorBar` under the text for Markdown only, plus **View ▸ Show Markdown source** (`preview.text.toggle-markdown`); the choice is remembered for every
+  Markdown file in `settings\previewtext.json` (`{"markdownMode": "rendered|source"}`, `TextStore`).
+- **Find** (`preview.text.find`, Edit ▸ Find in preview, no key — Ctrl+F is Search's — and the magnifier button under the text): a bar with the box, "3 of 12", previous / next (Enter,
+  Shift+Enter), close (Esc). Case-insensitive over the shown lines, off the UI thread, first 5,000 matches, matches highlighted with `TextHighlighter`. In rendered Markdown, Find
+  switches to Source (the text is there).
+- **Copy text** is a line of More… (`preview.text.copy`; under e2e the clipboard is untouched, `features.preview-text.copies` counts). Info rows "Lines" and "Encoding" (only when not UTF-8)
+  arrive once the file is read (`PreviewHub.InvalidateRows`).
+- **Reading** is `TextLoading`: two at a time through a `LifoQueue`, newest first; a renderer that was let go cancels its request. `SE_PREVIEW_DELAY_MS` (e2e only) delays each read.
+- **Test state** `features.preview.rendererState` = `state` (loading / ready / binary / empty / unreadable), `kind`, `language`, `mode` (code / plain / rendered / source), `encoding`,
+  `lines`, `shownLines`, `byteLimited`, `lineLimited`, `linesCut`, `note`, `message`, `string` (first 6,000 characters), `gutter`, `tokens` (runs per kind), `markdown` {headings, tables,
+  tablesCut, tablesAsText, codeBlocks, tasksOpen, tasksDone, quotes, lists, rules, links, inertLinks, images, htmlBlocks}, `find` {open, query, count, current, label, highlighted},
+  `lastLink`, `asked`, `linkQuestionOpen`, `scrollOffset`, `mounted`; `features.preview-text` = loader counters. e2e-only test commands: `preview.text.click-link`, `preview.text.answer-link`
+  (`answer` = open | copy | cancel), `preview.text.e2e-find` (`query`, `step`).
+- **Known limits.** Text can be selected within one line (or one Markdown block), not across lines: **Copy text** copies the whole file. Find does not search inside rendered Markdown (it
+  goes to Source). The rendered Markdown's table counts are of the whole document, built once off screen for the state. The real Ctrl+F in the pane and the look in both themes were not checked by hand.
+
 ## Dependencies (and why)
 
 | Package | Why |
 |---|---|
 | Microsoft.WindowsAppSDK | WinUI 3 — the owner's choice of UI |
 | Microsoft.Windows.CsWin32 | generates the Win32 / shell signatures we call, instead of hand-written P/Invoke (build-time only) |
+| Markdig | reads Markdown (CommonMark plus pipe tables, task lists, strikethrough, bare links) into the block model of the text preview (w_32), in pure Core: it only parses — no HTML is produced, nothing is fetched or run |
 | xunit, xunit.runner.visualstudio, Microsoft.NET.Test.Sdk | the test framework (test projects only) |
 
 Nothing else. A new dependency needs its reason written here.

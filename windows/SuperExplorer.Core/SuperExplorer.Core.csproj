@@ -9,4 +9,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="SuperExplorer.Core.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Markdig" Version="1.6.0" />
+  </ItemGroup>
 </Project>
