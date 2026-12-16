@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="SuperExplorer.App.Features.ColumnView.ColumnsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SuperExplorer.App.Features.ColumnView"
+    xmlns:tags="using:SuperExplorer.App.Features.Tags">
+    <UserControl.Resources>
+        <!-- one row of a column: icon, name, and an arrow after a folder (what opens the next column) -->
+        <DataTemplate x:Key="ColumnItemTemplate" x:DataType="local:ColumnItem">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Image Tag="file" Width="16" Height="16" VerticalAlignment="Center"
+                       Source="{x:Bind Picture, Mode=OneWay}" Opacity="{x:Bind Fade, Mode=OneWay}" />
+                <TextBlock x:Name="NameText" Tag="file" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Text="{x:Bind Name, Mode=OneWay}" Opacity="{x:Bind Fade, Mode=OneWay}" />
+                <tags:TagDotsStrip x:Name="TagDots" Grid.Column="2" />
+                <FontIcon Grid.Column="3" Glyph="&#xE76C;" FontSize="10" VerticalAlignment="Center"
+                          Visibility="{x:Bind ArrowVisibility, Mode=OneWay}"
+                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="ColumnItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="8,0,8,0" />
+            <Setter Property="Margin" Value="4,1,4,1" />
+        </Style>
+    </UserControl.Resources>
+    <Grid x:Name="Root">
+        <!-- the columns side by side; each is a stock ListView, which virtualises, so a big folder costs the rows on screen -->
+        <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                      HorizontalScrollMode="Auto" VerticalScrollMode="Disabled" AutomationProperties.AutomationId="columns.scroll">
+            <StackPanel x:Name="Strip" Orientation="Horizontal" />
+        </ScrollViewer>
+        <!-- where a name is edited (Features/FileOps) -->
+        <Canvas x:Name="Renaming" />
+    </Grid>
+</UserControl>

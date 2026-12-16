@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pure rules: no UI, no Windows API. Everything here is unit-tested in SuperExplorer.Core.Tests. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <RootNamespace>SuperExplorer.Core</RootNamespace>
+    <!-- sorting and comparing big listings: optimised in a debug build too, so that it measures as the released app does -->
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SuperExplorer.Core.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Markdig" Version="1.6.0" />
+  </ItemGroup>
+</Project>

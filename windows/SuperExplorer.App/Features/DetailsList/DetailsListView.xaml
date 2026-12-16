@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="SuperExplorer.App.Features.DetailsList.DetailsListView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SuperExplorer.App.Features.DetailsList"
+    xmlns:tags="using:SuperExplorer.App.Features.Tags">
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- The header's cells are built by ListHeader; it slides sideways with the rows. -->
+        <Grid x:Name="HeaderHost" Height="32"
+              BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <Grid x:Name="HeaderSlide" HorizontalAlignment="Left">
+                <Grid.RenderTransform>
+                    <TranslateTransform x:Name="Slide" />
+                </Grid.RenderTransform>
+                <local:ColumnsPanel x:Name="Header" HorizontalAlignment="Left" />
+                <Border x:Name="Insertion" Width="2" HorizontalAlignment="Left" Visibility="Collapsed"
+                        Background="{ThemeResource AccentFillColorDefaultBrush}" />
+            </Grid>
+        </Grid>
+
+        <!-- A stock ListView: it virtualises and recycles its containers, so there is never an element per entry. -->
+        <local:FileList x:Name="List" Grid.Row="1" SelectionMode="Extended" AutomationProperties.AutomationId="list"
+                  AutomationProperties.Name="Files" IsMultiSelectCheckBoxEnabled="False"
+                  ScrollViewer.HorizontalScrollMode="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+            <local:FileList.ItemContainerTransitions>
+                <TransitionCollection />
+            </local:FileList.ItemContainerTransitions>
+            <local:FileList.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="MinHeight" Value="28" />
+                    <Setter Property="MinWidth" Value="0" />
+                    <Setter Property="Padding" Value="12,0,12,0" />
+                    <Setter Property="HorizontalContentAlignment" Value="Left" />
+                </Style>
+            </local:FileList.ItemContainerStyle>
+            <local:FileList.ItemTemplate>
+                <DataTemplate x:DataType="local:RowItem">
+                    <local:ColumnsPanel Height="28">
+                        <!-- the icon and the name ARE the file (Tag="file"); everywhere else a drag draws the selection rectangle -->
+                        <Grid local:ColumnsPanel.Column="name" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Image Tag="file" Width="16" Height="16" Source="{x:Bind Icon, Mode=OneWay}"
+                                   Opacity="{x:Bind IconOpacity, Mode=OneWay}" />
+                            <TextBlock x:Name="NameText" Tag="file" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" Text="{x:Bind Name, Mode=OneWay}"
+                                       Opacity="{x:Bind NameOpacity, Mode=OneWay}" />
+                            <!-- Finder-style colour dots at the end of the name (tags, w_40): collapsed while the file has none -->
+                            <tags:TagDotsStrip x:Name="TagDots" Grid.Column="2" />
+                        </Grid>
+                        <TextBlock local:ColumnsPanel.Column="date" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Modified, Mode=OneWay}" />
+                        <TextBlock local:ColumnsPanel.Column="created" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Created, Mode=OneWay}" />
+                        <TextBlock local:ColumnsPanel.Column="folder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Where, Mode=OneWay}" />
+                        <TextBlock x:Name="SnippetText" local:ColumnsPanel.Column="match" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="TagsText" local:ColumnsPanel.Column="tags" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock local:ColumnsPanel.Column="kind" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Kind, Mode=OneWay}" />
+                        <TextBlock local:ColumnsPanel.Column="size" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Size, Mode=OneWay}" />
+                    </local:ColumnsPanel>
+                </DataTemplate>
+            </local:FileList.ItemTemplate>
+        </local:FileList>
+
+        <!-- where the text box of a rename is put -->
+        <Canvas x:Name="Renaming" Grid.Row="1" />
+
+        <!-- where the selection rectangle is drawn; it never takes the pointer -->
+        <Grid Grid.Row="1" IsHitTestVisible="False">
+            <Border x:Name="Band" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" BorderThickness="1"
+                    BorderBrush="{ThemeResource SystemControlForegroundAccentBrush}">
+                <Rectangle Fill="{ThemeResource SystemControlForegroundAccentBrush}" Opacity="0.2" />
+            </Border>
+        </Grid>
+
+        <TextBlock x:Name="Empty" Grid.Row="1" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Top"
+                   Visibility="Collapsed" AutomationProperties.AutomationId="list.empty"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="This folder is empty." />
+    </Grid>
+</UserControl>

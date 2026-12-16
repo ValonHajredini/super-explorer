@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The WinUI 3 app. Unpackaged and self-contained for the Windows App SDK: it runs from the build folder, no installer. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(SEWindowsTargetFramework)</TargetFramework>
+    <TargetPlatformMinVersion>$(SEWindowsMinVersion)</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>$(SEWindowsMinVersion)</SupportedOSPlatformVersion>
+    <RootNamespace>SuperExplorer.App</RootNamespace>
+    <AssemblyName>SuperExplorer</AssemblyName>
+    <!-- The Mac app's artwork (windows/scripts/make-icon.py): the .exe's icon, and copied beside it for the windows. -->
+    <ApplicationIcon>Assets\SuperExplorer.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64;ARM64</Platforms>
+    <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'AnyCPU'">x64</Platform>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Program.cs has the Main: the same executable is also the right-click menu's helper process. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+  <!-- Test seams (the SE_* variables and the E2E driver): in a Debug build, never in a release build unless asked for
+       (build.ps1 e2e does, so the tests can run against a Release build). The assembly says which one it is. -->
+  <PropertyGroup>
+    <SETestSeams Condition="'$(SETestSeams)' == '' and '$(Configuration)' == 'Release'">false</SETestSeams>
+    <SETestSeams Condition="'$(SETestSeams)' == ''">true</SETestSeams>
+    <DefineConstants Condition="'$(SETestSeams)' == 'true'">$(DefineConstants);SE_TEST_SEAMS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SETestSeams)' != 'true'">
+    <Compile Remove="E2E\**\*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>SETestSeams</_Parameter1>
+      <_Parameter2>$(SETestSeams)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="$(SEWindowsAppSDKVersion)" />
+    <ProjectReference Include="..\SuperExplorer.Core\SuperExplorer.Core.csproj" />
+    <ProjectReference Include="..\SuperExplorer.Shell\SuperExplorer.Shell.csproj" />
+    <Manifest Include="$(ApplicationManifest)" />
+    <Content Include="Assets\SuperExplorer.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The terminal: xterm.js (MIT, licences beside it) and our page, served to its WebView2 from here. -->
+    <Content Include="Assets\terminal\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

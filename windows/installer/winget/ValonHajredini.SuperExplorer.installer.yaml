@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# PLACEHOLDERS: the URL and the hash are filled in by Prepare-Winget.ps1 once a release exists. Not submitted.
+PackageIdentifier: ValonHajredini.SuperExplorer
+PackageVersion: 0.9.1
+InstallerType: inno
+Scope: user
+MinimumOSVersion: 10.0.17763.0
+InstallModes:
+- interactive
+- silent
+UpgradeBehavior: install
+Installers:
+- Architecture: x64
+  InstallerUrl: https://example.invalid/REPLACE-WITH-THE-RELEASE-URL/SuperExplorer-0.9.1-setup.exe
+  InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+ManifestType: installer
+ManifestVersion: 1.6.0

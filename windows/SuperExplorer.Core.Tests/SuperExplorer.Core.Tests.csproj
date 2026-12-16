@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <RootNamespace>SuperExplorer.Core.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(SETestSdkVersion)" />
+    <PackageReference Include="xunit" Version="$(SEXunitVersion)" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="$(SEXunitRunnerVersion)" PrivateAssets="all" />
+    <ProjectReference Include="..\SuperExplorer.Core\SuperExplorer.Core.csproj" />
+    <Compile Include="..\SuperExplorer.E2EKit\PdfFixtures.cs" Link="PdfFixtures.cs" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>
