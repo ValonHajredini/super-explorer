@@ -10,6 +10,7 @@
     <PackageReference Include="xunit" Version="$(SEXunitVersion)" />
     <PackageReference Include="xunit.runner.visualstudio" Version="$(SEXunitRunnerVersion)" PrivateAssets="all" />
     <ProjectReference Include="..\SuperExplorer.Core\SuperExplorer.Core.csproj" />
+    <Compile Include="..\SuperExplorer.E2EKit\PdfFixtures.cs" Link="PdfFixtures.cs" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>
