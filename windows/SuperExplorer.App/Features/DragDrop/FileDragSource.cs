@@ -25,7 +25,7 @@ internal static class FileDragSource
     /// <summary>What the last drag out of this window carried (the driver's <c>state</c>).</summary>
     public static object? Last { get; private set; }
 
-    public static void Attach(PaneContext context, ListViewBase list, Marquee marquee, Func<object?, FileEntry?> entryOf)
+    public static void Attach(PaneContext context, ListViewBase list, Marquee? marquee, Func<object?, FileEntry?> entryOf)
     {
         Point? pressed = null;
         FileEntry? pressedEntry = null;
@@ -56,7 +56,7 @@ internal static class FileDragSource
         {
             if (pressed is not { } from || pressedEntry is not { } entry || started) return;
             var point = args.GetCurrentPoint(list);
-            if (!point.Properties.IsLeftButtonPressed || marquee.IsActive) { pressed = null; return; }
+            if (!point.Properties.IsLeftButtonPressed || marquee?.IsActive == true) { pressed = null; return; }
             if (Math.Abs(point.Position.X - from.X) < Threshold && Math.Abs(point.Position.Y - from.Y) < Threshold) return;
             pressed = null;
             var selection = context.Pane.Selection;

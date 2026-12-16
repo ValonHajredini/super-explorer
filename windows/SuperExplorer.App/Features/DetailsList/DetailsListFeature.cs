@@ -73,7 +73,7 @@ public sealed class DetailsListFeature : Feature
 
     private static bool IsList(CommandContext context) => context.Pane.ViewMode == "list" && ShowsEntries(context);
 
-    /// <summary>Sorting and Select all are for the details and the icon view alike.</summary>
+    /// <summary>Sorting and Select all are for the details and the icon view alike (and Select all for the columns).</summary>
     private static bool ShowsEntries(CommandContext context) =>
-        context.Pane.ViewMode is "list" or "icon" && context.Window.Model.Entries(context.PaneId).State == LoadState.Loaded;
+        context.Pane.ViewMode is "list" or "icon" or "column" && context.Window.Model.Entries(context.PaneId).State == LoadState.Loaded;
 }
