@@ -131,6 +131,7 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
         // the saved windows are back: what was handed over meanwhile opens now, and everything later at once
         var queue = DispatcherQueue.GetForCurrentThread();
         Features.OpenFromOutside.OutsideRequests.Shared.Ready(targets => queue.TryEnqueue(() => OpenTargets(targets)));
+        Features.OpenFromOutside.OutsideRequests.Shared.QuitRequested = () => queue.TryEnqueue(Exit); // the installer: no question about a busy terminal
     }
 
     /// <summary>

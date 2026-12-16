@@ -109,6 +109,23 @@ public class W15_OpenFromOutsideTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task TheInstallerAsksTheRunningAppToEndAndWaitsUntilItHas()
+    {
+        using var fixture = Folders();
+        await SuperExplorerApp.WithAppAsync(fixture.At("Photos"), async app =>
+        {
+            using var running = System.Diagnostics.Process.GetProcessById(app.ProcessId);
+            var (code, elapsed) = await app.SecondLaunchAsync(["--quit"], TimeSpan.FromSeconds(30));
+            output.WriteLine($"--quit: exit {code} after {elapsed.TotalMilliseconds:0} ms");
+            Assert.Equal(0, code);
+            Assert.True(running.HasExited, "--quit returned while the app was still running");
+            // with nothing running it is a no-op
+            var (again, _) = await app.SecondLaunchAsync(["--quit"], TimeSpan.FromSeconds(30));
+            Assert.Equal(0, again);
+        });
+    }
+
+    [Fact]
     public async Task FoldersGivenAtLaunchOpenAfterTheSavedWindowsAreBackAndTheColdStartIsMeasured()
     {
         using var fixture = Folders();

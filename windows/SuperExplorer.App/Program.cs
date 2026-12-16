@@ -38,9 +38,11 @@ public static class Program
         // one app per user data folder: a later launch hands its folders to the running one and ends
         var hand = new HandOver(args, System.Environment.CurrentDirectory);
         var key = InstanceKey.For(Environment.UserData);
+        // the installer's way of asking the running app to end (it has no other way to a window that may be busy): see QuitRequest
+        if (args.Contains(QuitRequest.Argument)) return QuitRequest.Run(key);
         if (SingleInstance.TryBecomePrimary(key) is not { } instance)
             return SingleInstance.Send(key, hand, TimeSpan.FromSeconds(15)) ? 0 : 1;
-        instance.Listen(OutsideRequests.Shared.Receive);
+        instance.Listen(message => { if (QuitRequest.IsQuit(message)) OutsideRequests.Shared.RequestQuit(); else OutsideRequests.Shared.Receive(message); });
         OutsideRequests.Shared.Receive(hand); // this launch's own folders wait for the saved windows like any other
         XamlCheckProcessRequirements();
         WinRT.ComWrappersSupport.InitializeComWrappers();

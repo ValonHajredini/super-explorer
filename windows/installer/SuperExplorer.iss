@@ -75,3 +75,30 @@ Filename: "{app}\SuperExplorer.exe"; Description: "Start Super Explorer"; Flags:
 [UninstallRun]
 ; takes back what Settings ▸ "Open folders in Super Explorer" wrote (folders, drives, Win+E): only values that are ours
 Filename: "{app}\SuperExplorer.exe"; Parameters: "--remove-folder-handler"; Flags: runhidden waituntilterminated; RunOnceId: "SuperExplorerRemoveFolderHandler"
+
+[Code]
+// An update: the running app is asked to end before any file is replaced (SuperExplorer.exe --quit saves the session and closes
+// the windows itself, then waits until the app is gone). Setup's own "close applications" step stays as the fallback, e.g. for a
+// version too old to understand --quit.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe: String;
+  Code: Integer;
+begin
+  Exe := ExpandConstant('{app}\SuperExplorer.exe');
+  if FileExists(Exe) then
+    Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := '';
+end;
+
+// The same for the uninstaller: the app ends itself first.
+function InitializeUninstall(): Boolean;
+var
+  Exe: String;
+  Code: Integer;
+begin
+  Exe := ExpandConstant('{app}\SuperExplorer.exe');
+  if FileExists(Exe) then
+    Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := True;
+end;

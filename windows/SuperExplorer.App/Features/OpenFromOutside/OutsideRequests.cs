@@ -25,6 +25,19 @@ public sealed class OutsideRequests
 
     public sealed record Batch(IReadOnlyList<string> Arguments, IReadOnlyList<OpenTarget> Targets);
 
+    /// <summary>What ends the app (set by the window manager once it can); a quit asked for before that waits for it.</summary>
+    public Action? QuitRequested { get { lock (gate) return quit; } set { lock (gate) { quit = value; if (value != null && quitAsked) value(); } } }
+    private Action? quit;
+    private bool quitAsked;
+
+    /// <summary>The installer (<c>SuperExplorer.exe --quit</c>) asks the running app to end.</summary>
+    public void RequestQuit()
+    {
+        Action? run;
+        lock (gate) { quitAsked = true; run = quit; }
+        run?.Invoke();
+    }
+
     /// <summary>A hand-over: what it names is read and queued, in the order the hand-overs came.</summary>
     public void Receive(HandOver message)
     {
