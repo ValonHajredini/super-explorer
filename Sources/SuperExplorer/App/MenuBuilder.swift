@@ -55,16 +55,15 @@ enum MenuBuilder {
                 menu.addItem(.separator())
                 menu.addItem(withTitle: String(localized: "Bring All to Front"), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
                 NSApp.windowsMenu = menu
+            case .help:
+                // the system's Help menu: AppKit adds its search field to an (even empty) menu set here
+                NSApp.helpMenu = menu
             default:
                 break
             }
             addTopLevel(main, title: placement.title, menu: menu)
         }
 
-        // an (empty) Help menu is all AppKit needs to add its search field
-        let help = NSMenu(title: String(localized: "Help"))
-        addTopLevel(main, title: String(localized: "Help"), menu: help)
-        NSApp.helpMenu = help
         return main
     }
 
@@ -73,6 +72,9 @@ enum MenuBuilder {
         // the system's About panel, filled in by Features/About (name, version + build, credits, copyright)
         let about = menu.addItem(withTitle: String(localized: "About \(appName)"), action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
         about.target = NSApp.delegate
+        // X19: looks for a new version and shows Settings ▸ Updates (`Features/Updates`)
+        let updates = menu.addItem(withTitle: String(localized: "Check for Updates…"), action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
+        updates.target = NSApp.delegate
         menu.addItem(.separator())
         let settings = menu.addItem(withTitle: String(localized: "Settings…"), action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         settings.target = NSApp.delegate

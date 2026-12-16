@@ -79,7 +79,7 @@ final class TagSidebarModel {
         switch operation {
         case .add(let tag): note(tag.name)
         case .set(let names): names.forEach(note)
-        case .remove: break
+        case .remove, .folderColor: break
         }
         rebuild()
         Task { [weak self] in

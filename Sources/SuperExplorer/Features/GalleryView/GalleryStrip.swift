@@ -136,6 +136,9 @@ final class GalleryTileView: NSView {
 
     func setImage(_ image: NSImage?) { imageView.image = image }
 
+    /// The picture the tile shows right now (the test driver samples it — X16).
+    var shownImage: NSImage? { imageView.image }
+
     /// The look of a folder tile a drag is over (D2): the selection's backdrop and ring in the accent colour — the icon grid's drop look.
     func applyDropTarget() {
         isSelectedLook = false

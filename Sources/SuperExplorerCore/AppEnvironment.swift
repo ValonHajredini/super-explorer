@@ -63,13 +63,29 @@ public struct AppEnvironment: Sendable, Equatable {
     /// (default 15 s, `WindowCapture.defaultTimeoutSeconds`), so a test of that deadline need not wait 15 s. nil otherwise.
     public var screencaptureTimeoutSeconds: TimeInterval?
 
+    /// `SE_UPDATE_FEED` — **only with `SE_E2E=1`**: the address of the release feed the updater asks instead of GitHub's (a test serves one on
+    /// this machine, `http://127.0.0.1:<port>/…` is allowed under e2e only). nil otherwise (X19).
+    public var updateFeed: URL?
+    /// `SE_UPDATE_FIRST_CHECK_MS` / `SE_UPDATE_INTERVAL_MS` — **only with `SE_E2E=1`**: the first automatic update check and the ones after it
+    /// come this many ms after the app started / the check before (default 10 s / 6 h). nil otherwise (X19).
+    public var updateFirstCheckMilliseconds: Int?
+    public var updateIntervalMilliseconds: Int?
+    /// `SE_FIRST_RUN=1` — **only with `SE_E2E=1`**: the first-run rule (ON1) applies under e2e too, so Welcome shows for fresh user data. Without
+    /// it an e2e run never shows Welcome by itself (every other test starts with fresh user data). False otherwise.
+    public var firstRun = false
+
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
         e2eSocketPath: String? = nil, watchStartDelayMilliseconds: Int = 0,
         trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil, suggestDelayMilliseconds: Int = 0,
         spotlightRoot: URL? = nil, copyThrottleMilliseconds: Int = 0, screencaptureExecutable: URL? = nil,
-        screencaptureTimeoutSeconds: TimeInterval? = nil
+        screencaptureTimeoutSeconds: TimeInterval? = nil, updateFeed: URL? = nil, updateFirstCheckMilliseconds: Int? = nil,
+        updateIntervalMilliseconds: Int? = nil, firstRun: Bool = false
     ) {
+        self.firstRun = isE2E && firstRun
+        self.updateFeed = isE2E ? updateFeed : nil
+        self.updateFirstCheckMilliseconds = isE2E ? updateFirstCheckMilliseconds : nil
+        self.updateIntervalMilliseconds = isE2E ? updateIntervalMilliseconds : nil
         self.startPath = startPath
         self.userData = userData
         self.home = home
@@ -127,5 +143,9 @@ public struct AppEnvironment: Sendable, Equatable {
             env["SE_E2E"] == "1" ? nonEmpty("SE_SCREENCAPTURE_PATH").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } : nil
         self.screencaptureTimeoutSeconds =
             env["SE_E2E"] == "1" ? nonEmpty("SE_SCREENCAPTURE_TIMEOUT_MS").flatMap { Double($0) }.map { max(0.05, $0 / 1000) } : nil
+        self.updateFeed = env["SE_E2E"] == "1" ? nonEmpty("SE_UPDATE_FEED").flatMap { URL(string: $0) } : nil
+        self.updateFirstCheckMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_UPDATE_FIRST_CHECK_MS").flatMap { Int($0) }.map { max(0, $0) } : nil
+        self.updateIntervalMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_UPDATE_INTERVAL_MS").flatMap { Int($0) }.map { max(50, $0) } : nil
+        self.firstRun = env["SE_E2E"] == "1" && env["SE_FIRST_RUN"] == "1"
     }
 }

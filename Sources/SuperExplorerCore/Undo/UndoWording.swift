@@ -19,6 +19,7 @@ public enum UndoWording {
         case .newFile: String(localized: "New File")
         case .extract: ofItems(String(localized: "Extract"), op: op, items)
         case .compress: ofItems(String(localized: "Compress"), op: op, items)
+        case .trim: ofItems(String(localized: "Trim"), op: op, items)
         // one item, or one item and what it replaced: the menu says what the user did, as for New Folder
         case .saveAs: String(localized: "Save As")
         }
@@ -44,6 +45,7 @@ public enum UndoWording {
         case .newFile: String(localized: "new file")
         case .extract: String(localized: "extract")
         case .compress: String(localized: "compress")
+        case .trim: String(localized: "trim")
         case .saveAs: String(localized: "Save As")
         case .trash: String(localized: "move to the Trash")
         }

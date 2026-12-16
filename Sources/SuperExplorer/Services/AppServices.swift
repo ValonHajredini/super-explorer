@@ -29,6 +29,8 @@ final class AppServices {
             trasher: env.trashDirectory.map(Trasher.folder) ?? .system,
             protectedFolders: [env.home, FileManager.default.homeDirectoryForCurrentUser.fileNormalized], ledger: ledger)
         Task.detached(priority: .utility) { ledger.sweepLeftovers() }
+        let store = settings
+        Task.detached(priority: .utility) { store.closeToOthers() }  // H5
     }
 }
 

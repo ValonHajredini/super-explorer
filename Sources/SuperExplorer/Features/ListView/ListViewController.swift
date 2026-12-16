@@ -155,6 +155,7 @@ final class ListViewController: NSViewController, NSTableViewDataSource, NSTable
     override func viewDidLoad() {
         super.viewDidLoad()
         ListViews.register(self)
+        FolderIconSurfaces.shared.register(self)  // X16: folder icons arrive after the first paint
         // the visible width changes when the vertical scroller comes and goes (a folder that outgrew the window), without the
         // controller's own view changing size: the filler column has to follow
         scrollView.contentView.postsFrameChangedNotifications = true

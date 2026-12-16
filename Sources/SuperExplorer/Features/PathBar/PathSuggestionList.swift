@@ -23,11 +23,18 @@ final class PathSuggestionList: NSObject, NSTableViewDataSource, NSTableViewDele
     var onPick: (URL) -> Void = { _ in }
     /// A prefix for the cells' accessibility identifiers (`gotofolder.suggestion:` / `pathbar.suggestion:`).
     private let identifierPrefix: String
+    private let observers = ObserverBag()
 
     init(style: Style, identifierPrefix: String, listID: String, icons: IconProvider) {
         self.icons = icons
         self.identifierPrefix = identifierPrefix
         super.init()
+        // X16: a folder's Quick Look icon arrived — the rows that show it are drawn again, in place
+        observers.add(
+            NotificationCenter.default.addObserver(forName: FolderIcons.didChange, object: nil, queue: .main) { [weak self] note in
+                let paths = note.userInfo?["paths"] as? Set<String> ?? []
+                MainActor.assumeIsolated { self?.refreshIcons(of: paths) }
+            })
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
@@ -78,6 +85,11 @@ final class PathSuggestionList: NSObject, NSTableViewDataSource, NSTableViewDele
     @objc private func rowClicked() {
         guard table.clickedRow >= 0, table.clickedRow < items.count else { return }
         onPick(items[table.clickedRow])
+    }
+
+    private func refreshIcons(of paths: Set<String>) {
+        let rows = IndexSet(items.indices.filter { paths.contains(items[$0].path) })
+        if !rows.isEmpty { table.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0)) }
     }
 
     // MARK: table

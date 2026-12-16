@@ -38,7 +38,7 @@ final class TransferToolbarButton: NSButton {
     private(set) var shownRing: Double?
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 36, height: 28))
+        super.init(frame: NSRect(x: 0, y: 0, width: 36, height: PathBarView.height))
         bezelStyle = .toolbar
         imagePosition = .imageOnly
         isBordered = true

@@ -276,3 +276,224 @@ the test driver) — but it ends in something a user can exercise.*
 - Images with a licence, a password or anything but one app open as before. A `.dmg` opened outside Super Explorer keeps
   Finder's drag-to-Applications window.
 - Lane: `Features/DiskImage`, Core `DiskImage.swift`. No Hap story.
+
+### X16 · Folders look like Finder's: the paper sheet and a colour of their own
+- A folder with anything in it shows the white sheet in its icon, as in Finder; an empty folder shows none. This holds in
+  the list, icon, column and gallery views, the search results and the preview pane. Putting the first item into a
+  folder, from the app or from outside, shows the sheet within about a second; emptying the folder takes it away.
+- Right-click one or more folders ▸ Folder Color ▸ offers "No Color" and Finder's seven colours, each with its colour
+  chip; the folder's current colour is ticked (a dash when the selected folders differ). Choosing one recolours the
+  folders at once in every view, and Finder shows the same colour, because on macOS 27 a folder's colour IS its colour
+  tag (the last tag that has a colour wins). Choosing a colour replaces the folder's other standard colour tags; tags
+  with names of their own are kept. "No Color" takes the standard colour tags off. ⌘Z undoes it.
+- Special folders (Downloads, Applications…) keep their glyph, and a folder with a custom icon keeps its icon.
+- Lane: `Features/FolderIcons` (new), Core `FolderColor.swift`; small additive seams in `Services/IconProvider`,
+  `Features/IconView/BakedIcons` and the views that draw rows. No Hap story; the owner asked for it with a picture of
+  Finder's folder.
+
+### X17 · Double-click a picture or a video: a viewer window that steps through the folder
+*The owner asked (14 December 2026): in a folder with pictures, PDFs and other files, double-clicking a picture opens a picture
+viewer in a window of its own, as on Windows, where ← and → go to the folder's other pictures — without losing what macOS's own
+picture preview does (X18 brings those tools in).*
+- **Every kind of picture and every kind of video** (owner, 15 December: "this should work for all kinds of images and videos").
+  Pictures: JPEG, PNG, HEIC / HEIF, AVIF, WebP, JPEG XL, TIFF, BMP, GIF, SVG, PSD, ICO / ICNS, TGA, EXR / HDR and every camera RAW
+  (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 …) — anything the system calls an image; animated GIF / PNG / WebP play; HDR photos show
+  in HDR, as in Preview. What ImageIO cannot decode is drawn by Quick Look (`QLPreviewView`); only what nothing can draw shows its
+  icon and "This picture can't be shown" with Open With…. Videos: MP4, MOV, M4V, HEVC, ProRes, 3GP, MPEG … — anything the system
+  calls a movie (`PreviewMediaKinds`, `.ts` stays text) — in the system's player (`AVPlayerView`, floating controls: play / pause,
+  scrubbing, volume, Picture in Picture, Live Text on a paused frame). A video starts playing when it is shown (as in Quick Look and
+  Windows) and stops when you step away; Space plays / pauses. A video macOS cannot play (MKV, AVI, WebM with a codec it lacks)
+  stays in the sequence and says so in P6's words, with Open With…. Audio files are not part of the viewer.
+- Double-click (or ⌘O / ⌘↓ / Open) on a picture or a video in any view — list, icons, columns, gallery, search results — opens it in
+  Super Explorer's viewer: a separate standard window (not a tab, not inside the browser), titled with the file's name, sized to
+  the picture within the screen. A second double-click on another picture shows it in the same viewer and brings it to the front.
+- ← / → (and the toolbar's ‹ › buttons, and ‹ › glass buttons that appear at the picture's left and right edges on hover, as in
+  Windows Photos) show the previous / next **picture or video** of the same folder, in the order the pane shows (its sort, hidden
+  files, filters); PDFs, text, audio, folders and other files are skipped. Home / End go to the first / last. At either end it stops (no wrap).
+  "3 of 12" is shown in the toolbar. Opened with several pictures / videos selected, the viewer steps through exactly those.
+- A filmstrip of the items' thumbnails (a video's with a play badge and its duration) runs along the bottom; the one on show is highlighted and kept in view; clicking one shows
+  it. View ▸ Hide / Show Filmstrip, remembered.
+- Zoom like Preview: pinch, smart zoom (two-finger double tap), ⌘+ / ⌘− in steps, ⌘0 Actual Size, ⌘9 Zoom to Fit; a zoomed picture
+  pans by scrolling or dragging; the next picture opens fitted again. Animated GIFs play. Stepping feels instant: the neighbours are
+  decoded ahead, a huge camera picture shows a quick pass first, then full detail.
+- Full screen (green button, ⌃⌘F) shows the picture on black with the bars hidden; ← / → keep working. Esc leaves full screen, and
+  closes the viewer when it is not in full screen; ⌘W closes it.
+- The pane follows the viewer: the picture on show is selected in the folder, so closing the viewer leaves you on it. The viewer
+  follows the folder: a picture added, renamed or deleted (here or by another app) joins, renames or leaves the sequence; if the
+  one on show goes away the next one is shown, and the viewer closes when no picture is left.
+- While the viewer is the key window, the browser's menu lines and shortcuts (Back, Move to Trash…) do not act on a browser window
+  behind it; its own lines (View ▸ Zoom In / Zoom Out / Actual Size / Zoom to Fit / Show Filmstrip / Enter Full Screen, Go ▸ Previous /
+  Next Picture) are in the menu bar. The viewer remembers its size and place; it is not part of the saved session.
+- Settings ▸ General ▸ "Open pictures and videos in Super Explorer's viewer" (on by default). Off: they open in their default app
+  (Preview, QuickTime Player) as before. Open With ▸ any app still works either way.
+- Lane: `Features/ImageViewer` (new), Core `ImageViewer.swift` (the sequence: which entries are pictures, stepping, ends, following
+  the folder). Small additive seams: `LinkOpening.apply` (as X15's), the Settings General pane, `CommandDispatcher.currentContext`
+  (no browser context while a viewer is key). No Hap story; reuses `PreviewImage` decoding, Core `ImageZoom` / `ImageDecodePlan`,
+  `ThumbnailService`, and P6's `Features/PreviewMedia` (probe, poster, messages) and Core `PreviewMediaKinds`.
+
+### X18 · The picture viewer keeps what macOS's picture preview does
+*Second slice of the owner's request: nothing that Preview / Quick Look offer for a picture is lost in the viewer.*
+- Rotate Left ⌘L / Rotate Right ⌘R (Preview's keys; toolbar buttons): the turn is saved into the file without re-encoding (the
+  orientation tag, for JPEG / HEIC / TIFF / PNG), so Finder, Photos and Preview see it; ⌘Z turns it back. A format that cannot store
+  a turn is turned on screen only and the viewer says so.
+- Move to Trash ⌘⌫ (toolbar button): the picture goes to the Trash through the app's own trash (journal, ⌘Z puts it back), the next
+  picture is shown.
+- Show Inspector ⌘I: a panel with the picture's facts as Preview's inspector shows them — dimensions, file size, kind, created /
+  modified, colour profile, camera, lens, exposure, ISO, focal length, date taken, and the place it was taken (when the file has it).
+- Share (toolbar, the system's share menu), Open With ▸ (any app that opens pictures), and **Open in Preview** (a toolbar button
+  with the pencil-tip symbol, "Edit, mark up, crop or export in Preview") — hands the file to Preview for Markup, Adjust Color, crop,
+  resize and export, the editing a viewer of our own cannot reach (macOS has no public Markup API).
+- Edit ▸ Copy ⌘C copies the picture; File ▸ Print ⌘P prints it; Set Desktop Picture; Show in Enclosing Folder (selects it in the
+  browser window it came from, opening one if needed).
+- View ▸ Slideshow (⇧⌘F): the folder's pictures full screen, one every 3 s; ← / → step, Space pauses, Esc ends.
+- Live Text and Visual Look Up, as in Preview and Quick Look: text in the picture can be selected and copied, a subject can be
+  lifted (right-click ▸ Copy Subject) and looked up (VisionKit).
+- Videos, as in Quick Look and QuickTime Player: Trim (⌘T, the player's own trim bar; the trimmed clip is saved as a copy next to the
+  original, which is untouched; ⌘Z removes the copy), Share, Open With ▸ / Open in QuickTime Player, Move to Trash, and the Inspector
+  shows duration, dimensions, frame rate and codecs. Edit ▸ Copy copies the frame on show while paused.
+- Lane: `Features/ImageViewer`, Core `ImageViewer*.swift`. No Hap story.
+
+## Hardening — from a security review (15 December 2026)
+*The owner passed on a review with four points: media metadata read without a reference restriction; a disk image's app
+installed without checking who made it, and replaced by file name alone; non-distribution builds that still honour the test
+variables; and folder paths stored in plain text by an unsandboxed app.*
+
+### H1 · Get Info reads a movie without ever following it to the network
+- Get Info on a movie or sound file shows the same size, length and codecs as before, and a file that points at media on
+  the network is not followed. One place builds every `AVURLAsset`, with the restriction set; a test fails if another appears.
+- Lane: `Features/GetInfo`, `Features/PreviewMedia/MediaProbe`.
+
+### H2 · A disk image installs by itself only an app macOS can vouch for
+- Double-clicking a `.dmg` whose one app passes Gatekeeper (notarized Developer ID, the App Store or Apple) with an intact
+  signature installs it as before.
+- Any other app (unsigned, ad hoc, changed after signing, not notarized) is not copied: an alert says that macOS can't check
+  who made it, and offers to show the disk image instead. Nothing in Applications changes.
+
+### H3 · Replacing an installed app looks at who it is, not only at its name
+- Same bundle identifier and same developer: "Replace?" as before.
+- Anything else under the same name: the alert says it is a different app (or from another developer), names both, and
+  replacing it takes a click: Esc cancels and Return does nothing.
+
+### H4 · A build that obeys test variables cannot be packaged
+- `make dmg` / `make notarized-dmg` / `scripts/make-dmg.sh` refuse an app that is not stamped as a distribution build, in
+  plain words, and make no disk image. Release builds are unchanged.
+
+### H5 · Your folder paths are readable only by you, and hostile files do not take the app down
+- The settings folder and its files (session, Favorites, history) are readable by their owner only, including the ones an
+  earlier version wrote.
+- The app's own parsers of files from elsewhere (ZIP, spreadsheets, CSV) are tried against hostile input; what crashes,
+  hangs or writes outside its target is fixed, with a test each. The app stays unsandboxed (it is a file manager).
+
+### X19 · Updates: the app knows when a new version is out, shows it in green, and installs it with one click
+*The owner asked (15 December 2026): "a system that knows when an update is available — checks the releases on GitHub — and shows
+somewhere in green that a new update is released; the user clicks the button and it updates automatically; and in Settings a
+button that says Check for Updates."*
+- **It looks by itself.** An installed copy asks GitHub for the latest release of Super Explorer about 10 s after it starts and then
+  every 6 hours while it runs. A release whose version is higher than the running one (0.9.10 is higher than 0.9.9) and that carries a
+  disk image is an update; drafts and pre-releases are not. No network, GitHub's rate limit or an answer that cannot be read is
+  silent on an automatic check (no alert, no button) and is tried again at the next one.
+- **Green, where you see it.** While an update is available, every browser window shows a green **Update** capsule (an arrow-down
+  icon and the word "Update") at the right end of the title bar's tab row. Its tooltip and VoiceOver label say "Super Explorer 0.9.4
+  is available — click to update". Nothing is shown while the app is up to date.
+- **One click updates.** Clicking the green button downloads the new version; the capsule shows the progress ("Updating… 42%"). The
+  download is checked — the file matches the checksum GitHub publishes for it, the app inside is Super Explorer at the release's
+  version, its signature is valid and made by the same developer as the running copy — then it takes the running app's place and
+  Super Explorer reopens as the new version, with its windows and tabs as they were. The old copy goes to the Trash.
+  If quitting is held back (a busy terminal asks, and the user says Cancel), the new version waits: the capsule reads
+  **Restart to Update**, and the update finishes on the next click or the next quit.
+- **When it cannot update, it says why, in plain words, and changes nothing**: the download failed, the checksum or the signature
+  is wrong, the app's folder cannot be written to (installed by another user, run from the disk image or from Downloads). Where it
+  cannot replace itself it offers to open the downloaded disk image, so the user can drag the new version to Applications.
+- **Settings ▸ Updates** (a pane of its own): "Super Explorer 0.9.3 (369)", a **Check for Updates** button and a status line —
+  "Checking…", "Super Explorer is up to date.", "Super Explorer 0.9.4 is available." in green with **Update Now** and
+  **What's New** (the release page in the browser), or "Couldn't check for updates: <the reason>" — and "Last checked: Today at
+  14:05". The checkbox **Automatically check for updates** (on) turns the automatic checks off; checking by hand always works.
+  App menu ▸ **Check for Updates…** (under About) opens that pane and checks.
+- A development build (`make app`, `make run`) checks only when asked and never replaces itself with a release: it says it is a
+  development build and offers the disk image.
+- Lane: `Features/Updates` (new), Core `Updates*.swift`. Small additive seams: Info.plist (the release feed), the title bar tab row
+  (`Features/Tabs`, a trailing place for the capsule), the App menu line, `AppEnvironment` (test seams). No Hap story.
+
+### X20 · A folder on the Desktop opens here without Finder's window
+*The owner said (15 December 2026): "when I double-click on a folder from the Desktop it opens first a Finder on that folder, then
+opens Super Explorer over that Finder" — and chose "no Finder window", for one permission.*
+- With "Open folders from the Desktop and Finder in Super Explorer" ticked and Super Explorer allowed in System Settings ▸ Privacy &
+  Security ▸ Accessibility, a double-click on a folder of the Desktop opens it in a Super Explorer window at once, in front, on the
+  display that was clicked. No Finder window shows, not even for a moment. A window that already shows the folder comes forward.
+- The folder is not renamed, moved or opened twice by it, wherever the double-click lands (icon or name), and no key is left "held".
+- Everything else is as before, with Finder's window showing for a moment (X8–X10): folders opened from the Dock, from a Finder
+  window or with `open`, a double-click the app was not sure about, and all of it when the permission is not given. ⌥ (and ⌘ ⇧ ⌃)
+  keep the folder in Finder; files, apps, aliases, the Trash, several selected items and installer disks are Finder's.
+- Settings ▸ General says which of the two is in effect and, while the permission is missing, offers **Open Desktop Folders
+  Directly…**, which shows macOS's own question. Nothing is asked unasked. Switching the permission off in System Settings, or
+  unticking the box, gives Finder its clicks back at once.
+- A folder Super Explorer cannot open (gone, no access) opens in Finder after all.
+- Lane: `Features/FinderTakeover` (`DesktopClickTap`, `FinderTakeover+DesktopClicks`), Core `DesktopClick.swift`. Small seams:
+  `WindowManager.takePlace` and `ReplacedWindow` (number 0 = no window to replace). No Hap story.
+
+### X21 · The toolbar's buttons are as big as Finder's
+*The owner said (15 December 2026), with a picture of the toolbar: "the padding on this needs to be bigger, just like on the Finder".*
+- The toolbar's buttons — back / forward / up, the sidebar button, the address bar, the view and layout switches, search, the
+  preview button — are 36 pt tall with 8 pt of room above and below, the measures of a Finder window's toolbar on this macOS
+  (they were 28 pt with 6 and 7.5 pt).
+- The tabs above keep their look (2 pt shorter); the green Update capsule keeps its size. A new window is 8 pt taller, so the
+  files keep their room.
+- Lane: `Features/PathBar` (the height every toolbar button follows), `Features/Tabs` (the padding above the toolbar), `Theme/Metrics`.
+
+### X22 · The toolbar's buttons have Finder's proportions
+*The owner said (15 December 2026), after X21: "padding left and right is wrong — even the one with one icon looks like an oval".*
+- A button that stands alone — the sidebar button, search, the preview button — is a circle, 36 × 36 pt, as in Finder (they were
+  31.5 to 34 pt wide and 36 tall: upright ovals).
+- The icon sits in the middle of its circle, and in a group the highlight keeps the same distance from the capsule's end as from its
+  top and bottom (it used to touch the end).
+- Lane: `Shell/ToolbarController` (`ToolbarItems.useFinderSize`): the toolbar's controls get the control size Finder's have.
+
+---
+
+## Onboarding — asked for on 16 December 2026
+
+*The owner asked for "good onboarding steps" that "explain some features of this file explorer". Until now a new user landed in their
+home folder with nothing said, the Help menu was empty, and measuring the home folder for the disk card made macOS ask about Desktop,
+Documents, Downloads… one after the other before the user had done anything.*
+
+**The idea.** Say little, show where things are, then let people do them. Five short steps the first time (ON1), then a small checklist in
+the title bar that ticks itself when the user really does the thing (ON2). Nothing is ever shown twice unasked, everything can be skipped,
+and the Help menu brings both back.
+
+### ON1 · A welcome that shows you around and sets the app up
+- The first time Super Explorer runs on a Mac, a **Welcome** window stands in front of the first browser window. Five steps, with
+  Back, Continue (Return) and Skip; the dots say where you are:
+  1. **Welcome to Super Explorer** — a picture of the app's open folder and three promises: what you know from Finder still works; more in one window; your
+     files stay on this Mac.
+  2. **Go straight to it** — the address bar (⌘L), search in this folder and below (⌘F), the command palette (⌘K).
+  3. **See a file before you open it** — the preview pane (⇧⌘P), Quick Look (Space), the four views (⌘1 to ⌘4).
+  4. **Do more at once** — up to four panes (⌃⌘1 to ⌃⌘4), the Drop Stack, the "Open here" bar (⌥1 to ⌥9).
+  5. **Make it yours** — allow access to Desktop, Documents and Downloads in one go; "Show in Finder" here; folders
+     from the Desktop and Finder here; open at login. The same switches as Settings, off until the user turns them on. **Start Exploring**.
+- Steps 1 to 4 have a **picture band** at the top (light and dark, fading into the window; step 5 has none): on step 1 it is the app's open
+  folder, on steps 2 to 4 it is the backdrop for the numbered drawing described next. A missing picture never leaves a hole.
+- Steps 2 to 4 have one drawing each: a small drawing of the window in which the three things the step explains are numbered 1, 2, 3 and
+  coloured, so the user sees **where** they are. It is drawn from system shapes and colours (light, dark, accent colour), never a screenshot.
+- **macOS's questions about folders come when the user expects them.** While Welcome is open nothing walks the home folder. **Allow
+  Access…** asks for the three folders one after the other and then says for each whether it was allowed; a refused one offers Open
+  Privacy Settings.
+- It shows **once**: not after Skip, not after a close, a quit or a crash half-way, and **never for someone who already uses the app**
+  (an update shows nothing). Help ▸ **Welcome to Super Explorer** opens it at any time, also with no window open.
+- The Welcome window is the key window from the start, so Return works at once.
+- Keyboard and VoiceOver: Return continues, Esc / ⌘W closes, ← / → step; the step's title is announced; the drawing has a description and the
+  band pictures are decoration.
+- Lane: `Features/Welcome` (new), Core `Welcome*.swift`. Small additive seams: a `.help` menu placement, "hold the walks" in
+  `Features/FolderSize`, `AppEnvironment` (`SE_FIRST_RUN`, e2e only). No Hap story.
+
+### ON2 · Getting Started: a checklist that ticks itself
+- After **Start Exploring** (not after Skip) a quiet capsule **Getting Started** sits at the right end of the title bar and opens its
+  checklist once by itself, so the user knows where it is. A click opens and closes it. Six things to do, in the user's own folders:
+  type a path (⌘L), search this folder (⌘F), look at a file with Quick Look (Space), open two folders side by side (⌃⌘2), collect a
+  file in the Drop Stack, open the command palette (⌘K).
+- **A line ticks when the user does the thing, however they do it** — shortcut, menu, button or mouse. "2 of 6" in the capsule follows.
+  A thing done before the checklist started does not count by itself.
+- **Show Me** beside a line closes the list and points at the real control with a small tip ("This is the address bar. Click its empty
+  part, or press ⌘L, and type a path."). A hidden control is shown first, or the tip names the menu line.
+- When all six are ticked the list says so, with a small picture, and the capsule goes away for good. **Hide Getting Started** does it at any time; Help ▸
+  **Getting Started** brings it back, with what is already ticked. It is remembered over a relaunch and is the same in every window.
+- Lane: `Features/Welcome`, Core `GettingStarted.swift`. Seam: a `titleBarItems` contribution (X19's).

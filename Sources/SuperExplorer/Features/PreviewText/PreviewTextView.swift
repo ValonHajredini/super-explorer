@@ -74,7 +74,8 @@ final class PreviewTextView: NSTextView {
 
     /// The lines of the text view's own context menu that a preview keeps. Everything else is cut: "Open With" hands a link to an
     /// app without asking, Quick Look of a link loads the page inside this app, and Cut / Paste / Font / Spelling / Substitutions
-    /// mean nothing in a read-only text. "Open Link" stays — it goes through `clicked(onLink:)`, so it asks like a click.
+    /// mean nothing in a read-only text. "Open Link" stays where the system offers it (macOS 27.2.1 no longer does) — it goes
+    /// through `clicked(onLink:)`, so it asks like a click.
     private static let keptMenuActions: Set<String> = [
         "_openLinkFromMenu:", "copyLink:", "copy:", "_searchWithGoogleFromMenu:", "_rvMenuItemAction", "_performStandardShareMenuItem:",
         "showWritingTools:",

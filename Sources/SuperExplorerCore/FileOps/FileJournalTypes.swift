@@ -21,6 +21,9 @@ public enum JournalOp: String, Sendable, Equatable, CaseIterable {
     case extract
     /// Items archived into a new ZIP next to them (I2): `from` is nil, `to` the archive. It creates an item, like a duplicate.
     case compress
+    /// A video trimmed into a copy next to it (X18): `from` is the original, `to` the copy. It creates an item, like a duplicate: undoing it
+    /// sends the copy to the Trash.
+    case trim
     /// Save As (SV1): a copy of one item under a chosen name and place. The LAST item is the copy (`from` the original, `to` where it
     /// was saved); an item before it is what the copy replaced (`from` where it was, `to` where the Trash put it), so that one ⌘Z
     /// removes the copy AND puts the replaced item back.

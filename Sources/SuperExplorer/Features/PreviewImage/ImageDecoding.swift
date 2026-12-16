@@ -35,7 +35,7 @@ nonisolated enum ImageDecoding {
     /// `decode(_:)` for the preview pane: bounded and cancellable. `nil` = the calling task was cancelled (the selection moved on).
     /// `maxSide` = the long side to decode at (`ImageDecodePlan`: a big picture is asked for twice, small first).
     @concurrent
-    static func decodeForPreview(_ url: URL, maxSide: Int = maxPixelSize) async -> Decoded? {
+    static func decodeForPreview(_ url: URL, maxSide: Int = maxPixelSize, hdr: Bool = false) async -> Decoded? {
         statistics.withLock { $0.requests += 1 }
         do { try await gate.acquire() } catch {
             statistics.withLock { $0.cancelled += 1 }
@@ -46,7 +46,7 @@ nonisolated enum ImageDecoding {
             $0.peakInFlight = max($0.peakInFlight, $0.inFlight)
         }
         if e2eDelayMilliseconds > 0 { try? await Task.sleep(for: .milliseconds(e2eDelayMilliseconds)) }
-        let result: Decoded? = Task.isCancelled ? nil : await decode(url, maxSide: maxSide)
+        let result: Decoded? = Task.isCancelled ? nil : await decode(url, maxSide: maxSide, hdr: hdr)
         await gate.release()
         let cancelled = result == nil || Task.isCancelled
         statistics.withLock {
@@ -100,7 +100,7 @@ nonisolated enum ImageDecoding {
     }
 
     @concurrent
-    static func decode(_ url: URL, maxSide: Int = maxPixelSize) async -> Decoded {
+    static func decode(_ url: URL, maxSide: Int = maxPixelSize, hdr: Bool = false) async -> Decoded {
         let type = UTType(filenameExtension: url.pathExtension.lowercased())
         // SVG and animated GIFs go through AppKit, which draws one and animates the other
         if type?.conforms(to: .svg) == true { return (try? Data(contentsOf: url)).map(Decoded.data) ?? .failed }
@@ -118,6 +118,13 @@ nonisolated enum ImageDecoding {
             kCGImageSourceShouldCacheImmediately: true,  // decode here, not on the main thread at first draw
             kCGImageSourceThumbnailMaxPixelSize: min(maxPixelSize, max(maxSide, 1), max(width, height, 1)),
         ]
+        // X17's viewer asks for HDR: a photo with a gain map (HEIC / JPEG / AVIF from a phone) keeps its extra range, which the preview
+        // pane's SDR bitmap throws away. Anything that cannot be decoded that way is decoded as before.
+        if hdr, CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil {
+            var hdrOptions = options
+            hdrOptions[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
+            if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, hdrOptions as CFDictionary) { return .bitmap(image) }
+        }
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return .failed }
         return .bitmap(image)
     }

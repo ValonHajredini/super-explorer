@@ -286,6 +286,9 @@ final class TagStore {
         case remove(String)
         /// Make these names the item's tags exactly (the "Tags…" field): existing entries keep their colours.
         case set([String])
+        /// Folder Color (X16): the standard colour tags go, the chosen colour's standard tag is put LAST so it wins (`FolderColor.setting`);
+        /// `nil` = No Color. Every other tag stays.
+        case folderColor(TagColor?)
     }
 
     struct Outcome {
@@ -312,6 +315,8 @@ final class TagStore {
             edit = { TagEdit.removing(name, from: $0) }
         case .set(let names):
             edit = { TagEdit.making($0, hold: names) { book.color(named: $0, standard: standard) } }
+        case .folderColor(let color):
+            edit = { FolderColor.setting(color, in: $0, standard: standard) }
         }
         let results = await writer.perform(targets, edit)
         // what each file held before and holds now: one step of the app's undo history (U1's `UndoManager`), Finder's wording

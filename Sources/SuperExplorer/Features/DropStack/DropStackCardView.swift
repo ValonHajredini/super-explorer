@@ -28,6 +28,8 @@ struct DropStackCardView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(targeted ? Color.accentColor.opacity(0.16) : Color(nsColor: .quaternarySystemFill))
         )
+        // the real card, for the Getting Started tip that points at it (ON2)
+        .background(TipAnchorMarker())
         .overlay {
             // a drop is about to be taken: the card says so with the system's accent, nothing else changes
             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -295,7 +297,10 @@ private struct DropStackRow: View {
 
     @MainActor
     static func icon(_ entry: FileEntry?, path: String) -> NSImage {
-        if let entry { return BakedIcons.shared.icon(for: entry, points: 16, scale: 2) }
+        if let entry {
+            FolderIconsGeneration.shared.touch(entry.url.path)  // X16: drawn again when a folder's Quick Look icon arrives
+            return BakedIcons.shared.icon(for: entry, points: 16, scale: 2)
+        }
         return NSWorkspace.shared.icon(for: UTType.item)
     }
 }

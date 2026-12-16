@@ -40,7 +40,8 @@ final class TagReader {
     }
 
     @concurrent private static func read(_ url: URL) async -> [String] {
-        (try? url.resourceValues(forKeys: [.tagNamesKey]))?.tagNames ?? []
+        guard TagStorage.systemMayRead(url) else { return [] }
+        return (try? url.resourceValues(forKeys: [.tagNamesKey]))?.tagNames ?? []
     }
 
     /// The seven standard tags have system colours; a tag of your own has none (shown grey).

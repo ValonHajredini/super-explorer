@@ -121,7 +121,7 @@ ours look the same: a full-height glass column) — compare with a first-party a
 | App bundle | `make app` → `dist/Super Explorer.app` (Info.plist, `Resources/icon.icns`, ad-hoc `codesign -s -`, verified) |
 | Run | `make run` (= `make app` + `open`) |
 | Release build | `make release` → `dist/release/Super Explorer.app` (optimised, ad-hoc signed, stamped as an installed app that ignores every `SE_*` variable) — **see "Release builds, the DMG and About (R2)"** |
-| Disk image | `make dmg` → `dist/Super Explorer-<version>.dmg` (the app + an Applications link); `make verify-dmg` (= `scripts/verify-dmg.sh`) mounts it read-only, checks it and unmounts |
+| Disk image | `make dmg` → `dist/Super Explorer-<version>.dmg` (the app + an Applications link; `scripts/make-dmg.sh` refuses a build not stamped `SEDistributionBuild`, H4); `make verify-dmg` (= `scripts/verify-dmg.sh`) mounts it read-only, checks it and unmounts |
 | E2E | `make e2e` (= `make app` + `swift test --filter E2ETests`; the suite launches the **bundle**, so build it first) |
 | One e2e test | after a `make app`: `swift test --filter E2ETests/<TestName>` |
 | Clean | `make clean` (removes `.build` and `dist`) |
@@ -151,6 +151,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_GETINFO_MASK_NAMES=1` | **only with `SE_E2E=1`**: Get Info's Sharing & Permissions shows the owner as "demo" and the group as "staff" instead of the account that runs the test, so a screenshot never carries the developer's user name |
 | `SE_COPY_THROTTLE_MS` | **only with `SE_E2E=1`**: a copy or move pauses this many ms after every 256 KiB it writes, and never clones, so a test can watch, cancel and quit a copy of a few megabytes (TR1) |
 | `SE_APPLICATIONS_DIR` | **only with `SE_E2E=1`**: where an app opened from a disk image is installed (default under e2e: `<SE_USER_DATA>/Applications`), so a test never installs into the developer's `/Applications` (X15) |
+| `SE_GATEKEEPER_ACCEPTS` | **only with `SE_E2E=1`**: bundle identifiers (comma-separated) that stand in for Gatekeeper's yes when an app is installed from a disk image — a fixture cannot be notarized. The signature seal is still checked for real; unset = `spctl` answers (H2) |
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
@@ -163,6 +164,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_ICON_BENCH_SPEED` | **only with `SE_E2E=1`**: points per second of the icon view's scripted benchmark scroll (`icon-view.bench-scroll`, default 4000) |
 | `SE_GALLERY_DELAY_MS` | **only with `SE_E2E=1`**: every big-preview request of the gallery view waits this long (cancellably) before it decodes, so a test can step on while requests are still queued and watch them be cancelled (V3) |
 | `SE_PREVIEW_DELAY_MS` | **only with `SE_E2E=1`**: every picture the preview pane's image renderer decodes — and every file its text renderer loads (P2) — waits this long (cancellably) once it has its slot, so a test can arrow on faster than pictures decode and watch the stepped-past ones be cancelled (P1) |
+| `SE_SLIDESHOW_INTERVAL_MS` | **only with `SE_E2E=1`**: the viewer's slideshow waits this many ms per picture instead of 3 s (X18) |
 | `SE_PREVIEW_PROBE=1` | **only with `SE_E2E=1`**: registers a probe `previewRenderers` contribution for `*.seprobe` files — a plain `NSViewController` that asks for 2,000 points of width and counts itself (`features.preview-probe`: `made` / `loaded` / `live`), so a test can pin what every renderer relies on (`P1_PreviewPaneTests.aRendererIsAGuest`) |
 | `SE_SHEET_DELAY_MS` | **only with `SE_E2E=1`**: every spreadsheet the preview pane opens (and every sheet it reads) waits this long (cancellably) once it has its slot, so a test can arrow on faster than workbooks parse and watch the stepped-past ones be cancelled (P5) |
 | `SE_HTML_WALLS_OFF` | **only with `SE_E2E=1`**: comma-separated walls of the HTML preview to take away — `csp` (the Content-Security-Policy header), `rules` (the content rule list), `proxy` (the black-hole proxy), `input` (clicks and keys reach the page), `lockdown` (the preference switches and the guard script: WebRTC, sound, permissions) — so a test can prove each remaining wall holds alone (P4). The scheme handler's folder rule and the navigation delegate have no switch |
@@ -173,6 +175,9 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_FAKE_EPERM` | **only with `SE_E2E=1`**: these folders (`:`-separated, and everything inside them) fail to list with the `EPERM` macOS gives an app the user has not allowed into Documents / Desktop… — a test cannot make the real privacy prompt say no (R1) |
 | `SE_VANISHED_SETTLE_MS` | **only with `SE_E2E=1`**: how long a folder that lists as gone is left alone before its pane steps away (default 600; a long value freezes the "no longer exists" state for a screenshot) — R1 |
 | `SE_E2E_OPEN_ON_LAUNCH` | **only with `SE_E2E=1`**: a JSON array of paths handed to `application(_:open:)` while the app is still launching, before the session is back — what an `open-file` that starts the app does (R1) |
+| `SE_UPDATE_FEED` | **only with `SE_E2E=1`**: the release feed the updater asks instead of the Info.plist's `SEUpdateFeedURL` (GitHub's `releases/latest`); `http://127.0.0.1:<port>/…` is accepted ONLY under e2e (a plain-http address that is not this machine is refused everywhere). The e2e serves a release JSON and a disk image on loopback (`E2EKit.LoopbackServer`) (X19) |
+| `SE_UPDATE_FIRST_CHECK_MS` / `SE_UPDATE_INTERVAL_MS` | **only with `SE_E2E=1`**: the first automatic update check comes this many ms after launch (default 10 s) and the following ones this many ms apart (default 6 h). Under e2e automatic checks run only when `SE_UPDATE_FEED` is set (X19) |
+| `SE_FIRST_RUN` | **only with `SE_E2E=1`**: the first-run rule (ON1) applies under e2e too, so Welcome shows for fresh user data and a user with a session or preferences gets its "existing user" record. Without it an e2e run never shows Welcome by itself and writes no welcome record (every other test starts with fresh user data) |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
 holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
@@ -274,6 +279,7 @@ release — two features picking the same id is a bug; prefix ids with your feat
 | `paneGestures` | `PaneGestureContribution { id, order, wantsScrollEvents(axis), scrollWheel(PaneContext, NSEvent) -> Bool, swipe(PaneContext, NSEvent) -> Bool }` | a trackpad gesture the pane's view did not use itself reaches the pane (`PaneViewController`), which offers it to these in order. Navigation's swipe between pages is the one so far (two-finger via `trackSwipeEvent`, which respects the user's trackpad setting; a `swipe(with:)` event is normally taken before any view sees it — see "The mouse's Back / Forward buttons (MS1)") |
 | `folderActions` | `FolderActionContribution { id, order, title: (URL) -> String, when?(URL, WindowContext), run(URL, WindowContext) }` | a line of a **folder's** menu — what a path-bar crumb's right-click offers (`FolderMenuBuilder.menu(for:in:)`; a sidebar row or folder tile can reuse it). Open (10), Open in New Tab (20), Open in New Window (30) — N2's `WindowManager` —, a divider, Copy Path (90): orders below `FolderActionContribution.openBlockEnd` (50) are the open block |
 | `overlays` | `{ id, order, make: (WindowContext) -> NSViewController }` | sheets / modals / Quick Look over the window; each manages its own visibility |
+| `titleBarItems` | `TitleBarItemContribution { id, order, make: (WindowContext) -> NSView }` | views at the **right end of the title bar's tab row** (`TabStripView.trailingItems`, left to right in `order`); every window's strip makes its own instance, tabs shrink to leave room, the rest of the row still drags the window. A view that has nothing to say sets `isHidden` (it then takes no room) and sets `superview?.needsLayout = true` when its size changes. The update capsule (X19) is the one so far |
 | `testState` | `{ id, order, provide: () -> Any }` | what the feature adds to the driver's `state` answer under `features.<id>` (JSON-compatible values only). Give every feature with visible state one, so its e2e asserts on state, not only on pixels |
 
 **Edit ▸ Cut / Copy / Paste for files are commands too.** Those menu lines are responder-chain actions (`cut:` `copy:`
@@ -299,7 +305,7 @@ Commands that exist now (ids are stable — tests use them): `go.back` ⌘[, `go
 `window.new` ⌘N, `window.close` ⇧⌘W, `file.open-in-new-tab`, `file.open-in-new-window`. F1 added `file.new-folder` ⇧⌘N, `file.new-text-file` ⌥⌘N, `file.new-markdown-file`, `file.rename`
 (**Return / Enter**, no key equivalent — Finder's: Return renames, ⌘O / ⌘↓ open), `file.duplicate` ⌘D, `file.trash` ⌘⌫, `edit.copy` / `edit.cut` / `edit.paste` (no `menu`, no `keys`: reached
 through the Edit menu's standard items, see above) and `file.move-here` ⌥⌘V. SB1 added `favorites.add` ⌃⌘T (File ▸ Add to Sidebar), `favorites.remove` and `volumes.eject` ⌘E
-(File ▸ Eject). P1 added `preview.toggle` ⇧⌘P (View ▸ Show / Hide Preview, titled with `menuTitle`), `preview.zoom-in` ⌘+, `preview.zoom-out` ⌘−, `preview.zoom-fit` ⌘9 and `preview.zoom-actual` ⌘0 (they act on the preview pane's image). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy). P2 added `preview.text.toggle-markdown` (View ▸ Show Markdown Source / Show Rendered Markdown) and `preview.text.find` (find in the previewed text; no menu line and no key). I2 added `file.share` (File ▸ Share…) and `file.compress` (File ▸ Compress “name” / Compress 3 Items).
+(File ▸ Eject). P1 added `preview.toggle` ⇧⌘P (View ▸ Show / Hide Preview, titled with `menuTitle`), `preview.zoom-in` ⌘+, `preview.zoom-out` ⌘−, `preview.zoom-fit` ⌘9 and `preview.zoom-actual` ⌘0 (they act on the preview pane's image; while the X17 viewer is key they act on the viewer). X17 added `imageviewer.previous` / `next` / `first` / `last` (Go ▸ Previous / Next / First / Last Item, viewer only) and `imageviewer.filmstrip` (View ▸ Show / Hide Filmstrip, viewer only). ST1 added `view.toggle-status-bar` ⌘/ (View ▸ Hide / Show Status Bar). V1 added `view.as-icons` ⌘1, `view.icons-bigger` / `view.icons-smaller` and `icon-view.sort.*` (icon view only; the header's sort pull-down). V3 added `view.as-gallery` ⌘4 (View ▸ as Gallery). V2 added `view.as-columns` ⌘3. (`state.app.commands` lists every registered id). S1 added `search.focus` ⌘F (Edit ▸ Find), `search.cancel` Esc (only while searching), `search.scope.subfolders|folder|mac` (Edit), `search.skip-heavy` and `search.reveal` ⌘R (File ▸ Show in Enclosing Folder; also first in the right-click menu of a hit). G1 added `groups.new` ⌃⌘G (File ▸ New Group with Selection; also in the right-click menu). C1 added `file.show-package-contents`, `file.show-original` ⌘R, `file.make-alias` ⌃⌘A and `edit.copy-pathname` ⌥⌘C (the ⌥ alternate of Edit ▸ Copy). P2 added `preview.text.toggle-markdown` (View ▸ Show Markdown Source / Show Rendered Markdown) and `preview.text.find` (find in the previewed text; no menu line and no key). I2 added `file.share` (File ▸ Share…) and `file.compress` (File ▸ Compress “name” / Compress 3 Items).
 
 **A real view and the view switch's placeholder:** features register in class-name order, so a real `views` contribution may arrive
 before `ViewSwitchFeature`'s dimmed placeholder with the same id (`IconViewFeature` < `ViewSwitchFeature`). `AppRegistry.addView`
@@ -608,7 +614,8 @@ Finder's menu, built natively (`NSMenu`) from `contextMenuItems`. Files: `App/Co
 ### Quick Look (Q1)
 
 Space, ⌘Y or File ▸ Quick Look “name” opens **the system's `QLPreviewPanel`** (the one Finder uses: zoom out of the item's icon, full screen,
-share, "Open with …", the ‹ › buttons and the grid when several items are selected) — there is no viewer of our own. Lane `Features/QuickLook`.
+share, "Open with …", the ‹ › buttons and the grid when several items are selected) — **Space is never a viewer of our own**. Since X17 a *double-click* on a
+picture does open one (the viewer window, see "The picture viewer (X17)" below); Quick Look stays the system's. Lane `Features/QuickLook`.
 
 - **Commands.** `quicklook.toggle` (⌘Y, File ▸ Quick Look “a.txt” / Quick Look 3 Items / **Close** Quick Look “a.txt” while it is open) opens the
   panel for the active pane's selection or closes it — *this is what the preview pane's "Open Full Size" button runs*. **Nothing selected = the
@@ -1002,7 +1009,47 @@ tile.image = t?.image ?? icon                                                  /
   puts many file icons on screen should use it (or its idea) rather than `IconProvider.icon` directly. **A folder's or package's own
   icon can change** (a custom icon pasted in Get Info is an `Icon\r` file inside it; an app is updated): the baked icon's key carries the
   item's modification time, and the icon view's `ChildFolderWatcher` calls `BakedIcons.shared.invalidate(path:)` for a child folder
-  something happened in, then redraws that tile — so the new icon shows without a relaunch (`iconBakes` in the icon view's test state).
+  something happened in, then redraws that tile — so the new icon shows without a relaunch (`iconBakes` in the icon view's test state; X16 adds Quick Look's folder-icon arrivals to it, because a real folder's tile is read by Quick Look now).
+
+### Folder icons and colours (X16: `Features/FolderIcons`, Core `FolderColor.swift`)
+
+On macOS 27 `NSWorkspace.icon(forFile:)` / `effectiveIcon` answer the PLAIN generic folder for every folder (no paper sheet, no colour). **Quick Look's icon
+representation is Finder's icon**: `QLThumbnailGenerator.Request(…, representationTypes: .icon)` draws the white sheet between the flaps of a folder that holds
+something (at 16 pt too), the folder's colour, the special folders' glyphs and a customised icon (`com.apple.icon.folder#S` — never written by us). Measured:
+300 folders in 0.04–0.11 s, and it answers FRESH right after a tag or content change (no stale cache). It returns 256 px whatever is asked, so `FolderIcons`
+redraws it into the size asked (a 32 px row would otherwise hold 256 KB).
+**The colour of a folder IS its Finder colour tag** (macOS 27): the LAST tag with a colour wins (`[Red, Blue]` → blue, `[Urgent\n6]` → red, `[Work\n0]` → default blue).
+
+- **`FolderIcons.shared`** (main actor): `icon(for: entry | forPath:, points:, scale:)` → the cached Quick Look icon or `nil`, and on a miss ONE request is queued
+  (deduplicated per path + size, ≤ 12 in flight, newest first, a cost-limited LRU of 48 MB). Real folders only (`applies(to:)`: `isDirectory && !isPackage && !isLink`;
+  by path: an `lstat` that says directory, not a package name, not `/`). **Seams (additive):** `IconProvider.icon(for:size:)` / `pathIcon(_:size:)` and
+  `BakedIcons.icon(for:points:scale:)` ask it first and fall back to `NSWorkspace`'s icon, so nothing ever waits and the first paint is today's icon. When an answer lands
+  `FolderIcons.didChange` (`paths`) is posted and every `FolderIconSurface` redraws those rows / tiles **in place**; a stale icon keeps showing until its replacement comes.
+- **`FolderIconSurface`** (`FolderIconSurfaces.swift`): a view that shows folder icons registers itself (weakly): list (`ListViewController`, `refreshIcons`), icon grid,
+  columns (`columnTable(_:).reloadData(forRowIndexes:)` — a column is a cell-based table), gallery strip + big icon, search results, and the tab strip
+  (`TabItemView.refreshIcon`, its own observer). SwiftUI bodies (preview card, status crumbs, Drop Stack, folder size, groups) draw through `IconProvider.pathIcon`
+  / `BakedIcons`, which `touch` `FolderIconsGeneration` (an `@Observable`): only an arrival for a path some body drew bumps it, so a scroll through a big folder
+  does not redraw them every 30 ms. A new view that draws folder icons implements the protocol
+  (parents to watch, `folderIconsChanged`, `shownFolderIcons` for the test) — no other code.
+- **Staying right.** (1) `TagStore.didChange` → `FolderIcons.tagsChanged`: only a folder whose COLOUR differs from the one its icon was asked for is asked again (a tag
+  "Work" added costs nothing). (2) **Contents**: a folder's FSEvents stream does not report a change INSIDE a child folder, so `FolderIconSurfaces` runs ONE
+  `ChildFolderWatcher` (V1's stream) per folder some surface lists (`folderIconParents`), shared and stopped when no surface lists it — never one per child; the icon
+  grid keeps its own watcher and reports what it hears (`childrenChanged`). A stream is blind until live: 0.6 s after one starts, `verifyChildren` compares the cached
+  folders' mtimes. (3) the entry's `modified` changing marks its icon stale (safety net). Quick Look needs the screen scale: the caller's, else the main screen's.
+  (4) A bare-path lookup (tabs, crumbs: no `modified` to compare) trusts its picture for 15 s, then asks again (the old one keeps showing). A folder Quick Look
+  could not draw is left alone for 30 s (`failedAt`: no retry on every paint); Quick Look in practice answers an icon even for a missing or locked folder.
+- **Folder Color ▸** (`FolderColorMenu`): right-click ▸ Folder Color ▸ (No Color, divider, Red … Gray with `TagImages.chip`; `.on` / `.mixed` per colour; only when
+  every selected item is a real folder; group `tags`, order 0 = just before Tags ▸), File ▸ Folder Color ▸ (a `MenuPlacement` with `submenu:`), commands
+  `folder-color.none|red|orange|yellow|green|blue|purple|gray` (palette + test handle; `when` = all real folders). It goes through T1: `TagStore.apply(.folderColor(c))`
+  → `FolderColor.setting` inside the writer (standard colour tags off, the chosen one LAST, every other tag kept), `TagUndo` ("Undo Folder Color"), `TagAlerts`.
+  Core `FolderColor` (`color(ofRaws:)`, `setting`, `coverage`) is unit-tested (`FolderColorTests`). "No Color" takes only the STANDARD colour tags off: a folder that also
+  wears a coloured tag with a name of its own (`Urgent\n6`) stays that colour, as in Finder.
+- **Test state** `features.folderIcons`: `icons` (every folder icon a view shows [plus `tabIcons`: the key window's tab strip]: `path`, `points`, `source` = `quicklook` when the view holds the very image the service
+  handed out else `fallback`, `sheet`, `sheetScore`, `tint` [r,g,b] of the front flap, read off the pixels the VIEW holds), `requests`, `cacheHits`, `invalidations`,
+  `arrivals`, `failures`, `watchers` (folders with a stream), `repaints`, `menu` (the last right-click's Folder Color ▸ lines). A sheet shows as white (255) at
+  the paper row at every size (16 / 64 px); an empty folder scores ≤ 145 there (`FolderIconSample.sheetThreshold` 200). The column view's state asks its table for the
+  cell it WOULD draw, so it does not prove the redraw — that was checked by hand (disabling `folderIconsChanged` leaves the sheet out of the column).
+  `X16_FolderIconsTests` also checks a 1,000-folder list asks Quick Look for ≈ a screenful (25 shown, 28 requests).
 
 ### Type to select in every view (X14: `Features/TypeSelect/GridTypeSelect.swift`, Core `TypeSelect.swift`)
 
@@ -1123,11 +1170,23 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
   deployment target) and AppKit then gives such an accessory both title bar rows, over the toolbar — a prototype built with `swiftc`
   alone (SDK 27) does not show this. Because the toolbar spans the window, the sidebar and the inspectors have
   `allowsFullHeightLayout = false` and the toolbar has no tracking separators. Tests find tabs as `tab:<index>`, `tab.close:<index>`, `tab.new-button`.
-  The two rows make the title bar 68 pt (the single unified one was 52): a new window is 716 pt tall, and the close button's centre is
+  The two rows make the title bar 76 pt (the single unified one was 52): a new window is 724 pt tall, and the close button's centre is
   (16, 16), not (26, 26).
-  The strip's band stops 6 pt short of its row's bottom (`TabStripView.toolbarPadding`): AppKit puts the `.expanded` toolbar's buttons
-  flush against the top of their row and stretches them with it (a taller item gives taller buttons, not padding), so their top
-  padding comes out of the tab row.
+  **The toolbar's buttons are Finder's size (X21: 36 pt tall, 8 pt above and below — measured against a Finder window on macOS 27.2,
+  where a 52-pt unified toolbar is 8 + 36 + 8).** Two facts of the `.expanded` style make that: (1) AppKit stretches every bordered item
+  to the TALLEST item of the row, so `PathBarView.height` (36) is what sets the height of all the capsules (at 28 they were 28-pt
+  capsules; a taller item gives taller buttons, not padding); (2) it puts them flush against the top of their row and leaves 8 pt
+  under them, so their top padding comes out of the tab row: the strip's band stops 8 pt short of its row's bottom
+  (`TabStripView.toolbarPadding`), which leaves a 24-pt band for 22-pt tabs and the 18-pt Update capsule (3 pt clear, X19).
+  A window saved before X21 keeps its frame, so its files lose the 8 pt; new windows are 8 pt taller (`Metrics.windowSize`).
+  **Control size (X22, `ToolbarItems.useFinderSize`).** In the `.expanded` style AppKit builds the toolbar's controls as `.large` (28 pt)
+  and only stretches their glass capsules to the row (X21), so single buttons were upright ovals (31.5–34 pt wide) and a group's
+  highlight was 24 pt tall in a 36-pt capsule, touching its end. Finder's are `.extraLarge`. There is no setting for it: on every
+  toolbar `refresh` (next run-loop turn) the `.large` controls inside the title bar's `NSToolbarItemViewer`s are made `.extraLarge` —
+  a private class NAME is matched, nothing private is called, and if it changes the toolbar just looks as after X21. The search button
+  is as wide as its folded field, so the field gets a least width of 36 (`se.round`). Tried and dropped: redrawing each symbol on a
+  wider canvas (right outer sizes, wrong insets inside, the magnifier off centre; it also needed an own sidebar button).
+  Compare with Finder by pixel, and look INSIDE the capsules too (icon centring, the highlight's inset), not only at their outlines.
 - A tab's switching (⌃Tab, ⇧⌘], ⌃⇧Tab, ⇧⌘[) is `Tabs.select(offset:)`, not `selectNextTab:` — AppKit only honours that for a key window
   whose tabs have all been on screen (a restored window's other tabs have not). All four chords are in the commands' `extraKeys`, so
   the KeyRouter takes them before any view sees the key (the list's type-select, the key-view loop); the Window menu lists them in
@@ -1844,6 +1903,14 @@ a caller says another), a view takes its own `PaneContext`.
   Info window stays with the items it was opened for; a click on the toolbar or the sidebar never changes the active pane (they are not
   in a pane).
 
+### Hostile files (H5: the parsers that run in this process)
+
+The app is unsandboxed, so what reads a file from elsewhere has a limit and a CoreTests test (`H5_Hostile*Tests`): ZIP entries may
+not share data, a link target is at most `PATH_MAX`; XML parts with endless attributes, nesting or namespace declarations are refused
+before `XMLParser` (libxml2 is quadratic there and cannot be cancelled); cell text is cut by code points as well as characters; padding
+rows count against the workbook's budget; the Finder tag attribute is bounded before any name is copied, and `URLResourceValues.tagNames`
+is only asked after `TagStorage.systemMayRead` (a property list can list one long string thousands of times). Keep these when adding a reader.
+
 ### Release builds, the DMG and About (R2: `scripts/`, `Makefile`, `VERSION`, `Features/About`, Core `DistributionBuild` / `AboutInfo`)
 
 - **One version.** `VERSION` (repo root, `0.1.0`) is the source of truth. `scripts/stamp-version.sh <Info.plist>` writes it into
@@ -1858,7 +1925,9 @@ a caller says another), a view takes its own `PaneContext`.
 - **An installed app never runs test code.** The seams were already gated on `SE_E2E=1` (`AppEnvironment`, `ThumbnailService`, `GalleryPreviewLoader`,
   `SuperExplorerApplication`); on top of that a bundle stamped `SEDistributionBuild = true` (only `make release` / `make dmg` do it)
   has `DistributionBuild.scrubEnvironment(info:)` — the **first statement of `main.swift`** — unset every `SE_*` variable, so a stray
-  `SE_E2E=1` (a shell profile, `launchctl setenv`) can not start the driver or move the Trash, wherever it came from. Not `#if DEBUG`: the e2e
+  `SE_E2E=1` (a shell profile, `launchctl setenv`) can not start the driver or move the Trash, wherever it came from. It does the same when the
+  executable is signed by a developer (a Team ID, H4): started through a link or a copy outside the bundle there is no Info.plist to carry the
+  stamp, but the signature travels with the executable. `scripts/notarize.sh` refuses an unstamped app, as `make-dmg.sh` does. Not `#if DEBUG`: the e2e
   suite also runs against release builds (`make app CONFIG=release`, `SE_APP_PATH=…`; the benchmarks do) and that is **not** a distribution
   build. **A test must never launch a distribution bundle** (it ignores `SE_E2E`: it would run as an ordinary app on the real folders and defaults
   — `SuperExplorerApp.launch` refuses one, and `CFFIXED_USER_HOME` does NOT keep it off the real defaults domain); `scripts/verify-dmg.sh` only
@@ -1891,6 +1960,11 @@ a caller says another), a view takes its own `PaneContext`.
   so). `verify-dmg.sh` checks the flag and the icon (`file-icon check`). The image is finished in the work folder (converted, signed, icon) and
   MOVED into `dist/` last: Finder draws a file's icon when the file appears and not again for a change of extended attributes alone — an icon
   set on the .dmg in place kept showing the generic one in an open Finder window.
+- **A release must be updatable (X19).** The in-app updater finds a release by its tag `v<VERSION>` on `ValonHajredini/super-explorer` and its **one `.dmg`
+  asset**, whose app must be signed by **the same Developer ID team** as the running copy (and chain to Apple), have the same bundle identifier and the
+  release's version, and pass `spctl`. So a release is **never ad-hoc signed** (an ad-hoc app is refused as "not signed by a developer"), the .dmg is
+  uploaded to the release (GitHub then publishes its SHA-256 `digest`, which the updater checks), and the release is published, not a draft or a pre-release.
+  Copies older than the first version that has the updater (0.9.4 or later) cannot update themselves: they are updated by hand once.
 - **`scripts/verify-dmg.sh [dmg]`** attaches the image read-only at `/private/tmp/se-verify-dmg.XXXXXX` (`SE_VERIFY_PREFIX` renames it),
   checks `hdiutil verify`, the contents (app, `Applications` link, layout), `codesign --verify --deep --strict`, the Info.plist (version = `VERSION`,
   numeric build, category, minimum macOS 26.0, copyright, the folder document type, `SEDistributionBuild`), arm64 and `LC_BUILD_VERSION` sdk ≥ 26,
@@ -2092,6 +2166,57 @@ window on the folder, the app notices, asks Finder (Apple events) which folder i
 - **Hand checks** (a test cannot): the real Desktop double-click, the system's Automation question, ⌥ on a real keyboard, Super Explorer really in front. Run a test copy with another bundle id
   (a `cp -R` of `dist/Super Explorer.app` with `CFBundleIdentifier` changed and re-signed), **never** the same id as an installed copy that is running, and a throwaway folder: close only
   windows whose target is inside it. e2e: `Tests/E2ETests/X8_DesktopTakeoverTests.swift`; rules: `Tests/CoreTests/X8_FinderTakeoverTests.swift`; picture `docs/screenshots/X8-desktop-takeover.png`.
+
+### A folder on the Desktop opens without Finder's window (X20: `Features/FinderTakeover/DesktopClickTap.swift`, `FinderTakeover+DesktopClicks.swift`, Core `DesktopClick.swift`)
+
+The takeover above can only act once Finder HAS opened a window (measured on the owner's Mac: Finder's window alone for ~0.5 s). With the
+**Accessibility** permission the app sees the double-click first, so Finder never opens one. It runs exactly while the takeover's box is ticked
+AND `AXIsProcessTrusted()`; without the permission nothing changes (X8–X10). Everything it is not sure about goes to Finder, and the takeover
+handles the window that opens.
+
+- **How.** An event tap on left mouse-down / -up (`CGEvent.tapCreate`, session, `.defaultTap`). The FIRST click passes and is looked up
+  off the tap (`lookUpQueue`): the window server says whether an ordinary window lies under the pointer (then nothing is asked of anybody — a
+  browser switches its whole accessibility tree on when it is queried), else `AXUIElementCopyElementAtPosition` → an element of Finder with an
+  `AXURL` whose `AXWindow` is the Desktop's scroll area (a real Finder window is an `AXWindow`), not one of several selected, a plain folder
+  (`DesktopClickPlanner.opensHere`: no package, no file, no link, not the Trash, no installer disk). Look-up: 1–15 ms warm, ~50 ms the first time.
+  The SECOND click (count 2, within `slop` 6 pt, no ⌘ ⌥ ⇧ ⌃, answer in) is the take: `DesktopClickPlanner` (Core, pure) → `FinderTakeover.openFromDesktop`.
+- **The tap is in the path of every click on the Mac: it never waits.** A thread of its own (a busy main thread holds no click up), the
+  callback only takes a lock; no answer yet = Finder's click. `tapDisabledByTimeout` re-enables it only while still trusted. The distributed
+  notification `com.apple.accessibility.api` (the Accessibility list changed; read again 0.5 s later, the answer lags) and `didBecomeActive` call
+  `syncDesktopClicks()`, which starts / stops the tap. Never asks by itself: only the Settings button does (`AXIsProcessTrustedWithOptions`).
+- **What Finder gets instead of the second click — all measured on macOS 27.2, do not "simplify":**
+  first click ON THE ICON → nothing (down and up are kept); first click ON THE NAME → one plain click (count 1) on the middle of the icon.
+  Why: with no second click Finder takes a click on the name of a selected item for a slow click and **starts renaming the folder**; a click on
+  the icon ends that. Finder's `AXFrame` of a Desktop item IS its icon (64 × 64 for a 64-pt icon, whatever part was hit), so
+  `DesktopFolderHit.make` tells icon from name and knows where to click. What failed: **a click with ⌘** (stops the rename, but an event carrying
+  a modifier nobody holds leaves the WHOLE SESSION believing ⌘ is down — `CGEventSource.flagsState` 0x100000, key 55 "down" — until the key is
+  really pressed; the same from a `.privateState` source; it happened on the owner's Mac during development: **never put a modifier flag on an
+  event**), a count-1 click on the icon after a first click on the icon and a count-3 click (Finder tells a double-click by time and place
+  itself and opens the folder), deselecting through accessibility (`AXSelectedChildren = []` succeeds, the rename starts anyway).
+- **In front.** `NSRunningApplication.current.activate(from: Finder)` as in X8, but only once Finder IS in front (a quick double-click from
+  another app is over before the first click has activated Finder) and the mouse button is up (asked while Finder still handles the click on
+  the icon, Finder kept the front: 2 of 2); asked again, up to 4 times in 1.2 s, while Finder stays in front; dropped once the user is elsewhere.
+- **Where.** No Finder window to copy a frame from: `WindowPlacement.forDesktopClick` — beside our front window if that is on the clicked
+  display, else its size centred on the clicked display. It travels as `ReplacedWindow(number: 0, frame:)`; `WindowManager.takePlace` then
+  `orderFrontRegardless()` instead of ordering above a window number. A window that already shows the folder comes forward (X9's rule).
+  A folder we cannot open goes back to Finder (`NSWorkspace.open` with Finder as the app, on the 10 s expectation list so it is not taken).
+- **Settings.** `FinderTakeoverSettings`: the footnote says "Folders on the Desktop open here directly; for others Finder's window shows for a
+  moment first" when allowed; else a line and the button **Open Desktop Folders Directly…** (`settings.finder-takeover.direct`).
+  **A stale entry:** the owner's list showed Super Explorer switched ON from an older build while `AXIsProcessTrusted()` was false; `tccutil reset
+  Accessibility app.superexplorer.SuperExplorer` and the button's question fixed it. A release build signed with the same Developer ID kept
+  the permission across a replace of the app.
+- **Seam (`SE_E2E=1`).** `DesktopClickSource`: `FakeDesktopClicks` (no tap, no permission). `finder-takeover.e2e` ops `accessibility`
+  (`allowed|denied`) and `desktop-click` (`path`, `option`). Test state `features.finderTakeover`: `seesDesktopClicks`, `catchesDesktopClicks`,
+  `desktopOpened`, `desktopClicks {asks, running, passed}`. e2e `Tests/E2ETests/X20_DesktopDoubleClickTests.swift`, rules
+  `Tests/CoreTests/X20_DesktopClickTests.swift`, picture `docs/screenshots/X20-settings-direct.png`.
+- **Hand check (a test cannot: the real click, Finder, the permission).** A Developer-ID-signed build drops every `SE_*` variable (H), so
+  `SE_FINDER_TAKEOVER_TRACE` is dead there, and an ad-hoc build is not the app macOS trusts: for a trace, a TEMPORARY `tracing = true`, `make app`,
+  sign with the Developer ID, `open -n --stderr <file>`; never commit it. Clicks came from a helper app with its own Accessibility entry posting
+  `CGEvent`s at throwaway Desktop folders, a 3 ms window-list recorder, Finder's focused element (`AXTextField` = renaming) and
+  `CGEventSource.flagsState` after every run. Final build, 5 of 5 (icon and name, Finder or another app in front, 80–250 ms between the
+  clicks): no Finder window, Super Explorer in front, no rename, flags clean; the release build 3 of 3. NOT checked by hand: switching the
+  permission off while OUR tap runs. (A helper's pass-through tap was still listed as enabled 1.5 s after `tccutil reset` took its permission
+  away — macOS does not remove a tap by itself at once, so `syncDesktopClicks` stopping ours matters.)
 
 ### Get Info (I1: `Features/GetInfo`, Core `GetInfo*.swift`)
 
@@ -2877,6 +3002,209 @@ mark, so macOS still checks the app on first launch. A lone `.pkg` goes to Insta
 plain files, **a licence agreement or a password** (never accepted or typed for the user) — opens as before; Open With ▸
 DiskImageMounter still opens any image the old way. The Finder takeover (X8) leaves the window of an installer disk
 image to Finder (`TakeoverLeave.installerDisk`): that window is the one with the arrow to Applications.
+
+### Updates (X19: `Features/Updates`, Core `Updates*.swift`)
+
+The app knows when a new version is out, shows it in green, and installs it with one click. Owner's words: "checks the releases on GitHub, shows
+somewhere in green that a new update is released, the user clicks the button and it updates automatically, and in Settings a Check for Updates button."
+
+- **Where it looks.** Info.plist `SEUpdateFeedURL` = `https://api.github.com/repos/ValonHajredini/super-explorer/releases/latest` (unauthenticated: 60
+  requests an hour per IP; the request sends `User-Agent: SuperExplorer/<version>`, `Accept: application/vnd.github+json` and an `If-None-Match` ETag — a
+  304 costs no rate limit; the last answer is kept in `settings/updates.json`). The feed and the asset must be **https** (`UpdateAddress`): plain
+  `http` is accepted only for this machine's loopback and only under `SE_E2E=1` (ATS does not apply to a raw IP address, so no Info.plist exception is
+  needed). Core `UpdateFeed.parse` skips drafts and pre-releases and picks the first uploaded `.dmg` asset (+ its `digest` `sha256:<hex>`);
+  `UpdateCheckOutcome.decide` compares with `AppVersion` (`v` prefix, 0.9.10 > 0.9.9, a missing part is 0, a pre-release suffix is lower than the plain version).
+  A newer release without a .dmg is "no download yet" (a failure), an older one nothing.
+- **The schedule** (`UpdateSchedule`, `Updater.startSchedule`): first check ~10 s after launch, then every 6 h — **automatic checks run only with the
+  preference on (Settings ▸ Updates ▸ Automatically check for updates, default on, `settings/updates.json`) and only in a distribution build**
+  (or under e2e with `SE_UPDATE_FEED` set). A development build (`make app`) checks only when asked. An automatic check that fails changes nothing
+  (no alert, no capsule, no status — the state is what it was); one by hand shows its error in Settings' status line.
+- **The state** (`@Observable Updater.shared`, Core `UpdateState`): idle · checking · upToDate · available(release) · downloading(progress) · preparing ·
+  readyToRestart · failed(`UpdateFailure`, whose `words` are the plain-language reason). `known` (the newer release) survives a failed check or a
+  failed install, so the capsule keeps offering it. Never block the main thread: the download, `hdiutil`, `ditto` and the signature checks run in
+  `UpdateInstaller` (`@concurrent`).
+- **The green capsule** — contribution point `titleBarItems` (see the table): `UpdateCapsuleView`, system glass (`NSGlassEffectView`) with a `systemGreen`
+  fill (glass alone goes grey in a window that is not the active one) around a plain `NSButton`, identifier **`updates.button`** (the button and its cell):
+  arrow-down icon + "Update" · "Updating… 42%" · "Restart to Update", hidden otherwise. Tooltip and VoiceOver label "Super Explorer 0.9.4 is available —
+  click to update". A click runs the command `updates.install`: **one click = download + verify + stage + quit + swap + relaunch**, no confirmation.
+- **Staging and verification** (`UpdateInstaller.stage`): download to `~/Library/Caches/Super Explorer/Updates/` (under e2e `<SE_USER_DATA>/Updates`; older
+  downloads are removed first), SHA-256 against the release's `digest` when GitHub gives one (a redirect to anything but an https address is not followed); attach the image with X15's `DiskImage`
+  (`canAttachQuietly`, `attach`, `plan` = exactly one app at its top, `detach`) — never re-implement `hdiutil`; `ditto` the app into **the running app's
+  folder under the hidden name `.Super Explorer.updating-<pid>.app`** (same volume → the final rename is atomic); detach; then check **the staged copy**
+  (not the image: nothing can change between check and use): Core `UpdateIdentity.refusal` over facts read by `UpdateCodeCheck` (Security framework:
+  `SecStaticCodeCheckValidityWithErrors` strict + all architectures + nested code, `kSecCodeInfoTeamIdentifier`, and for a signed running app the
+  requirement "anchor apple generic … Developer ID … certificate leaf[subject.OU] = <our team>" — the team text alone proves nothing). Bundle id must equal
+  ours, version = the release's and higher than ours; in a distribution build `spctl --assess --type execute` must pass too. Any failure removes the
+  staged copy, sets `failed(reason)` and shows an alert in plain words ("… Nothing was changed."). A running app with **no team id is a development build**:
+  refused with "development build" — except under `SE_E2E=1`, where an ad-hoc app of the same bundle id may replace an ad-hoc app so the swap can be proven.
+- **Where it cannot replace itself** (`UpdatePlacement`: development build outside e2e, a path under `/AppTranslocation/`, a read-only volume or disk image,
+  a folder or app the user cannot write) the alert says why and offers **Open Disk Image**: the downloaded .dmg is opened by the system
+  (`OpenService.open` = `NSWorkspace`, **not** X15's installer route), nothing is replaced.
+- **The swap happens at quit, never before.** `Updater.install()` stages, then asks the app to quit with `NSApp.terminate(nil)`, so every existing guard runs
+  (TM2's busy-terminal question, TR1 transfers, the session save). If the quit is cancelled the state is `readyToRestart` and the capsule reads "Restart to
+  Update"; the next click asks again, and any later quit swaps too (a Cancel to the quit's question posts `quitWasCancelled`, which takes the reopening back: a quit the user does later swaps WITHOUT reopening). On `NSApplication.willTerminateNotification` (observed by `UpdatesFeature`, no AppDelegate
+  edit) Core `UpdateSwap.perform` (unit-tested with every failure, `UpdatesSwapTests`) moves the running bundle to the Trash (`Trasher.system`; under e2e the `SE_TRASH_DIR` folder), renames the staged copy to the
+  original path (if that fails the old one is moved back and the hidden copy removed; if the Trash did not say where the old one went, the hidden copy is kept), then — only when the quit was asked for by the update — relaunches: a
+  detached `/bin/sh` with the **constant** script in Core `UpdateRelaunch` and the pid and path as **positional arguments** (never interpolated into script
+  text) waits for our pid to end and runs `/usr/bin/open <path>`. **Never relaunch by bundle identifier** (it could hand the launch to another copy).
+  Under `SE_E2E=1` nothing is ever launched: `<SE_USER_DATA>/e2e-relaunch.json` (`{"path", "pid"}`) is written instead (a relaunched app without `SE_E2E`
+  would run on the developer's real folders and defaults). At launch a leftover hidden staging copy of a run that is over is removed (`UpdateStaging.isLeftover`).
+- **Settings ▸ Updates** (`settingsPanes`, order 90; stock `Form`): "Super Explorer 0.9.3 (371)" (`updates.version`), **Check for Updates** (`updates.check`),
+  the status line (`updates.status`: "Checking…", "Super Explorer is up to date.", "Super Explorer 0.9.4 is available." in green, "Couldn't check for
+  updates: …", "Couldn't update: …"), **Update Now** (`updates.install`) and **What's New** (`updates.whats-new`, the release page in the browser) while one
+  is available, "Last checked: Today at 14:05" (`updates.last-checked`), the checkbox **Automatically check for updates** (`updates.automatic`).
+  **App menu ▸ Check for Updates…** (under About; `AppDelegate.checkForUpdates(_:)` is declared in `Features/Updates` like `showAbout`) shows Settings on
+  the Updates pane (`SettingsWindowController.show(paneID:)`) and checks. Commands `updates.check` / `updates.install` run the same.
+- **Test state** `features.updates`: `state`, `status`, `currentVersion`, `availableVersion`, `progress`, `lastChecked` (epoch s) / `lastCheckedText`,
+  `automatic`, `feedURL`, `failure` (words), `buttonVisible`, `buttonTitle`, `capsules` / `capsulesShowing`, `stagedPath`, `relaunchAfterQuit`, `requests`, `automaticChecks`,
+  `swapFailure`, `isDistribution`, `linksOpened` (What's New). E2E: `Tests/E2ETests/X19_UpdatesTests.swift` — feed + image are served by
+  `E2EKit.LoopbackServer` (Network.framework, loopback only); the real swap launches a COPY of `dist/Super Explorer.app` in a fixture folder
+  (`launch(appBundle:)`), serves a re-signed 99.0.0 image, clicks `updates.button`, waits for the app to quit by itself (`waitForExit`) and reads the disk.
+  **A test never touches `/Applications/Super Explorer.app`, the real Trash or the real defaults, and never launches a distribution bundle.**
+
+### Welcome and Getting Started (ON1 / ON2: `Features/Welcome`, Core `Welcome.swift` / `GettingStarted.swift`)
+
+The first thing a new user sees. **ON1** is a Welcome window with five steps; **ON2** (below) is the checklist after it.
+
+- **First run is a pure rule** (`FirstRun.decide`, `WelcomeTests`): no `welcome` record AND no saved session AND no `preferences` file = nobody has used this user
+  data. `WelcomeStore.decideAtLaunch()` runs in `WelcomeFeature.register`, before the first window and before `SessionRecorder` writes its first file. Somebody who
+  already uses the app (an update) gets a record `{origin: existing-user}` at launch and never sees anything by itself. The record `{origin: first-run}` is written
+  when the window SHOWS, not when it is finished, so Skip, a close, a quit and a kill half-way all mean "not again". **Under `SE_E2E=1` the rule applies only
+  with `SE_FIRST_RUN=1`** (`AppEnvironment.firstRun`): every other e2e test starts with fresh user data and must not meet a window.
+- **The window** (`WelcomeWindowController`): a titled window with a transparent title bar, no minimise / zoom, not resizable, `tabbingMode = .disallowed`,
+  `isRestorable = false`, never in the session, 680 × 620 on every step (nothing jumps), centred over the first browser window, in front, not modal. It adopts
+  `CloseableAuxiliaryWindow` (⌘W closes it, not the tab behind it); Esc, ⌘W, the red button and Skip are the same close; Return = Continue (the default button),
+  ← / → step. Stock controls: `.borderedProminent` for the one primary button, a plain "Skip", five small dots. One cross-fade between steps unless Reduce Motion.
+- **Copy and shortcuts.** Every string is `String(localized:)` / a `Text` literal. A shortcut shown in Welcome (and, ON2, in the checklist) is **read from the
+  registered command** (`WelcomeShortcuts`: `go.edit-path`, `search.focus`, `palette.open`, `preview.toggle`, `quicklook.space`, `view.as-icons … view.as-gallery`,
+  `split.single … split.quad`, `launcher.open1 … open9`) and written with `ShortcutGlyphs`, never typed a second time. A new story that changes one of those keys
+  changes the window with it.
+- **The picture of steps 2 to 4** (`WelcomePicture`) is ONE SwiftUI component, a 420 × 210 schematic of this window, shown at 386 pt on the picture band (`WelcomeBand`: `Resources/welcome/<hero|find|look|work>-<light|dark>.jpg`, 680 × 260, lower 40 pt masked into the window background, copied into `Contents/Resources/welcome/` by `make app` before signing, loaded by `WelcomeArtwork` through `Bundle.main`; a missing file is a plain fill, never a hole; step 5 has no band; `done-*.jpg` is Getting Started's all-done picture; they show the app's folder and are in `TRADEMARKS.md` with the icon) (title bar with a tab, toolbar, sidebar with the
+  Drop Stack card, "Open here" bar, rows, preview pane) in system fills; the three things a step explains are in the accent colour with badges 1, 2, 3 that match the
+  rows. System shapes and colours only (light, dark, any accent), one accessibility description per step; a badge sits beside what it names, never on it.
+- **Folders (step 5, "Allow Access…").** While the first-run window is open `FolderSizeStore` starts no walk: `FolderSizeWalkGate` has named holds (`hold(reason:)`,
+  additive; the e2e `hold-walks` is the same gate), taken at launch in `register` (before the first window asks for a size) and let go when the window closes
+  (`features["folder-size"].holds`). A held walk reads nothing. So does Quick Look's folder icon (X16, it reads a folder to draw its paper sheet): while the window is open `FolderIcons.holdsPrivacyGuarded`
+  keeps the plain icon for those three folders and posts `didChange` for them when it is let go. Nothing else touches them at a first launch on Home in the default list
+  view: the icon view's `FolderItemCounts` would (it is not the default) and a selected folder's preview pane counts its items — both only after a user action. The
+  button asks the three folders one after the other, off the main thread (`FolderAccessProbe`: `opendir`, which is what makes macOS ask and waits for the answer;
+  `EPERM` / `EACCES` = "not allowed"), shows "Desktop — Allowed" / "Documents — Not allowed", offers **Open Privacy Settings…** (`PrivacySettings.open`) when one was
+  refused, and then makes every pane that said "no access" list again (`FolderErrorViewController.recheckAccess`). Under e2e the probe is `FakeFolderAccess`
+  (`<SE_USER_DATA>/e2e-welcome-access.json`, `{"Documents": "refused"}`, `{"Downloads": "missing"}`; the real folders are never read). A folder that is not there (or cannot be read for another reason than a refusal) gets no line in step 5.
+- **The switches are the Settings ones**, bound to the same stores — no second copy of any state: (no Default view: it stays in Settings ▸ General) "Show in
+  Finder" (`FileViewerStore`), "Open folders from the Desktop and Finder here" (`takesOverFinderFolders`; ticking asks macOS's Automation question once — that is the only
+  permission it asks for; Accessibility for Desktop clicks stays Settings' separate button), "Open at login" (`LoginItems`, with the approval line and the system's refusal).
+- **Help menu.** `MenuPlacement.Menu` has a `.help` case (`menu: .help(group, order:)`); `NSApp.helpMenu` and AppKit's search field stay. Commands `welcome.show` "Welcome to
+  Super Explorer" and `welcome.getting-started`, both `runWithoutWindow`, so they also show in ⌘K and work with no window open.
+- **The key window on a first launch.** AppKit ends every window's key status at an app's first event (`onFirstEvent` → `_NXEndKeyAndMain`), so for the first 2 s the window asks
+  for the keyboard back (`WelcomeWindowController.guardKey`; the rule is Core `WelcomeKeyGuard`, unit-tested): at most 6 asks, only while this app is the active one (checked again
+  when the ask runs), and the guard ends for good at the first mouse-down or key-down of the user in any of our windows (a local event monitor), when a menu opens, when
+  the app resigns active, at the deadline and when the window closes. Nothing is ever taken from the user after that, and the window never orders itself front then. Not provable in
+  e2e: a test app's browser windows are ordered front without the keyboard, and the driver's key presses go straight to a window past the monitor.
+- **The picture and its shadow.** `WelcomePicture` is drawn at 420 × 210 and shown at 386 (scaled); its shadow belongs to a plain shape BEHIND it, never to the drawing: a shadow
+  on the scaled drawing makes SwiftUI flatten it into a 1x bitmap and every round outline came out as an octagon. Steps 2 to 4 are top-anchored with fixed gaps, so the title and
+  the first row sit at the same place on all three (asserted).
+- **Test state** `features.welcome`: `isOpen`, `windowNumber`, `step` (1…5), `frame`, `isKey`, `keyReclaims`, `keyGuardActive`, `decision` (`show` / `record-existing-user` / `nothing`), `record` (origin), `firstRunPresentation`,
+  `holdingWalks`, `holds`, `access` (per folder), `asking`, `asksDone`, `accessReads` (the fake's reads, in order). Drive the window with `app.overlay(windowNumber)`; identifiers
+  `welcome.continue|back|skip|start|title|subtitle|dots|picture|allow-access|open-privacy|switch.file-viewer|switch.finder-takeover|switch.login|access.<Folder>|login.approval`.
+  E2E: `Tests/E2ETests/ON1_WelcomeTests.swift`; pictures `docs/screenshots/ON1-welcome-1…5[-dark]`, `ON1-welcome-5-refused`.
+- **Getting Started (ON2).** After "Start Exploring" a neutral 18 pt capsule "Getting Started  2 of 6" (`GettingStartedCapsuleView`, a `titleBarItems` contribution with order 90, so it sits left of the
+  green Update capsule at 100) and a checklist popover (`GettingStartedListView`, 340 pt, `GettingStartedController`) tell the user six things to try. State = `WelcomeRecord.gettingStarted`
+  (`GettingStartedState`, Core: phase `not-started` / `active` / `hidden` / `finished`, the ticked lines, `introduced`), written to the `welcome` namespace. **Ticking** is ONE watcher
+  (`GettingStartedController.look`, a 0.1 s timer that exists only while the phase is `active`) that reads the facts the lines are about — an address bar being edited, a pane searching, the
+  Quick Look panel visible, a second pane in any window, the Drop Stack count, `Palette.isOpen` — and ticks on a transition (`GettingStartedWatch.done(from:to:)`), so any route (key, click,
+  menu line, palette) ticks and what was already so at the start (a restored two-pane window) never does. A new line means a new signal in Core plus one read in `currentSignals()`.
+  **Show Me** closes the list and puts a tip (`GettingStartedTipView`: title, one sentence with the real shortcut, "Got It") on the real control, found by `TipAnchors` (the path bar view, the
+  search item's field or its folded button, the layout segmented control, a `TipAnchorMarker` behind the Drop Stack card, the active pane's view); the palette line just opens the palette.
+  A line done while its tip shows closes the tip. The capsule gives way before the tabs (`TabStripView.roomForTrailingItems`: the count goes, then the capsule). Clicking the capsule while the
+  list is up puts the list away (the transient popover has already closed on that mouse-down). Help ▸ Getting Started (`welcome.getting-started`, `runWithoutWindow`) brings a hidden or
+  finished list back with what is ticked. Test state `features.gettingStarted`: `phase`, `ticked`, `ticks`, `watching`, `capsule` (`visible`, `text`, `fit`, `width`), `popover` and `tip`
+  (`windowNumber`, `frame`, the tip's `item` and screen `anchor`); aux windows `gettingstarted-list` / `gettingstarted-tip` for in-process screenshots. A popover is not the key window in an
+  inactive test app: Esc does not reach it, close the list with a click on the capsule. E2E: `Tests/E2ETests/ON2_GettingStartedTests.swift`; pictures `ON2-capsule`, `ON2-checklist[-dark]`,
+  `ON2-checklist-all-done`, `ON2-tip-address-bar`, `ON2-capsule-with-update`.
+
+### The picture and video viewer (X17: `Features/ImageViewer`, Core `ImageViewer.swift`)
+
+Double-click (⌘O, ⌘↓, Open) on a picture **or a video** opens **one reusable viewer window**: a standard titled window with a unified glass toolbar
+(‹ › as a navigational group at the leading side; zoom, turn, trim, share, Open With ▸, Open in Preview / QuickTime Player, inspector, trash and the filmstrip toggle at the trailing side — X18; the toolbar is customizable and **a tool that does not apply is disabled, never hidden**), `window.title` = the file name, `window.subtitle` = "3 of 12". ← → step, Home / End jump, no wrap; ‹ › glass
+buttons appear over the picture's edges on hover (`NSGlassEffectView`); a filmstrip (bottom accessory, `GalleryTileView` tiles and the
+thumbnail cache the gallery fills) keeps the picture on show in the middle; Esc leaves full screen, else closes; ⌘W closes. Full screen is
+black with the bars and the filmstrip hidden. The viewer is **not a browser window**: no tabs (`tabbingMode = .disallowed`), not in
+the session, its own remembered frame. Q1's "no viewer of our own" is about Space / Quick Look, which stays the system panel.
+
+- **Which items** (`ViewerKinds` + `ImageSequence`, Core, pure): a **picture** is `PreviewKinds.isImage` (anything conforming to public.image: every
+  camera RAW, HEIC, AVIF, WebP, JPEG XL, SVG, PSD, EXR …), a **video** is `PreviewMediaKinds.kind(…) == .video` (`.ts` stays text, a small `.mts` is
+  not a video, audio and `.m3u` are neither); they are interleaved in the pane's order. Rules: *one* picture opened = every picture of the folder in the pane's order (sort, hidden
+  files and filters as the pane shows them — `PaneEntries.display`); *several* selected = exactly those; search or tag results (an
+  overlay / override pane) are fixed sets too. `ViewerKinds.kind(of:)` / `kind(url:size:)` decides (`ImageViewerCoordinator.kind(of:)` adds the size for `.mts`). The coordinator
+  (`ImageViewerCoordinator.take(steps, in:)`, called from `LinkOpening.apply` before the open steps run) takes the picture URLs out of
+  the open and hands them to the viewer; the other files of the same Open go their own way as before.
+- **Follows the folder:** a `DirectoryListing` subscription (a fixed set subscribes to at most 16 parent folders). Added / deleted /
+  renamed pictures join / leave / rename in the sequence (`ImageSequence.apply`); the one on show going away shows the next one;
+  nothing left closes the viewer. App-made renames arrive through `FollowMoves` (id `image-viewer`) so the picture stays on show under
+  its new name. **The pane follows the viewer**: the picture on show is the pane's selection (debounced 120 ms after a step).
+- **Presentations** (`ViewerPresentation`, state `presentation`): `image` (ImageIO, the zoomable canvas), `quicklook` (ImageIO cannot decode it but
+  `QLThumbnailGenerator` makes a real thumbnail → the system's `QLPreviewView`; `QuickLookDrawable`), `video` (`ImageViewerVideoViewController`: `AVPlayerView`,
+  `.floating` controls, Picture in Picture, `allowsVideoFrameAnalysis` = Live Text on a paused frame), `message` (`ViewerUnavailableView`: the file's icon, P6's
+  words for a video macOS cannot play / "This picture can't be shown…", and an **Open With…** pop-up with the right-click menu's list), `empty`. An item
+  that cannot be shown stays in the sequence. HDR: `ImageDecoding.decodeForPreview(hdr: true)` keeps a gain-mapped photo's range and the canvas asks
+  `preferredImageDynamicRange = .high` (hand-check on an HDR display).
+- **Video playback:** a video **starts playing when shown** and stops (item released) when the viewer steps away, closes, the app hides or the displays
+  sleep — the viewer's player is `MediaPlayback.external` (`ExternalMediaPlayer`, an additive protocol in P6's `MediaPlayback.swift`), so "one player
+  sounds at a time" and the window / app events cover it. **Space plays / pauses**; ← → Home End Esc are taken in `ImageViewerWindow.sendEvent`
+  before the player or Quick Look see them (a player would seek). Under e2e it is always muted (`MediaPlayback.silenced`: muted, volume 0). The header
+  is read with P6's `MediaProbe.probe` (refuses network references).
+- **Filmstrip:** a video's tile has a play badge and, once its header is read, its duration (`VideoBadgeView`; state `filmstripBadges` path → text, "" while unread).
+- **Decoding** (`ImageViewerLoader`): the current picture's quick pass (`ImageDecodePlan.viewerQuickSide` = 2048 px) is shown at once,
+  full detail follows 150 ms later; the previous and next pictures are decoded ahead *after* the current one's first pass is on screen
+  (the decoder's gate is newest-first, so prefetch must not starve what is on show). Never on the main thread; `ImageDecoding` is the
+  preview pane's. Zoom is the preview pane's renderer idea (`NSScrollView` magnification + `CenteringClipView`, `ImageZoom` steps, smart
+  zoom, drag to pan, GIFs play); the next picture opens fitted.
+- **Menus and keys while the viewer is key** (`App/CommandHandlingWindow.swift`): `CommandDispatcher.currentContext()` is nil while
+  `KeyWindowCommands.current` is a window that conforms to `CommandHandlingWindow`, so **no browser line, shortcut or palette command
+  acts on the browser window behind the viewer**. The viewer `answers` the shared lines `preview.zoom-in/out/fit/actual` (⌘+ ⌘− ⌘9 ⌘0
+  — same ids and chords as the preview pane), `tab.close` (⌘W) and its own `imageviewer.previous/next/first/last` (Go ▸ Previous /
+  Next / First / Last Item) and `imageviewer.filmstrip` (View ▸ Show / Hide Filmstrip), which are registered with `when: { _ in false }`
+  so only the viewer can run them. A new auxiliary window that must own the menus does the same by conforming to the protocol. The Dock icon brings a browser window back when no browser window is open, even while the viewer (or Settings, Get Info) is visible (`applicationShouldHandleReopen`).
+- **Settings:** Settings ▸ General ▸ "Open pictures and videos in Super Explorer's viewer" (`settings.image-viewer`, `AppPreferences.opensPicturesInViewer`,
+  default on). Off = a picture opens in its default app as before. Window frame and filmstrip are in the settings namespace `image-viewer`
+  (`ImageViewerMemory`) — not NSWindow autosave, which would write the real defaults under e2e.
+- **X18 — what Preview does (`ImageViewerActions`, `…Inspector`, `…Slideshow`, `…Trim`, `…LiveText`, `ViewerMenuKeys`, `ViewerRotateUndo`, `ViewerPrint`, `ViewerOpenWithMenu`; Core `ImageOrientation*`, `ViewerInspector`, `ViewerSlideshow`).**
+  - **Rotate Left ⌘L / Right ⌘R** (View ▸, toolbar group). A JPEG, HEIC, TIFF or PNG is turned **in the file without re-encoding**: `ImageOrientationFile.turn` copies the
+    image source with the new `kCGImageDestinationOrientation` (`CGImageDestinationCopyImageSource`; a `tiff:Orientation` merge does not work for HEIC), keeps tags,
+    permissions, xattrs, the hidden flag, dates, and lands by `rename(2)` (refused first when the file is locked (`uchg`) or read-only; refused at the end when another app changed the file meanwhile — `stamp(of:)`; a picture whose auxiliary images (HDR gain map, depth, mattes) cannot be copied — `CopyImageSource` fails on such a HEIC — is **screen-only**, never flattened) — **not** `FileManager.replaceItemAt`, which resets the mode to 0600. Each turn is one `FileUndo` step
+    (`ViewerRotateUndo`, the T1 `TagUndo` pattern, guarded by the orientation the file must still hold). The screen turns at once, writes are serialized, a failed write rolls the
+    screen back. GIF, WebP, AVIF, BMP, RAW, SVG … cannot store a turn: the picture is only turned on screen and `ViewerNoticeView` says so in words. `canvas.turnsNotInFile` is what Copy/Print apply.
+  - **Menu chords while the viewer is key** (`ViewerMenuKeys`): the browser's Edit Path ⌘L, Show in Enclosing Folder / Show Original ⌘R and New Tab ⌘T sit earlier in the menu bar and AppKit
+    stops at the first line with a chord, even a dimmed one — so `claim()` moves the chords to the viewer's lines on `windowDidBecomeKey` (and `imageviewer.test.make-key`) and `release()` restores them.
+    The viewer also answers **`file.trash` ⌘⌫, `file.get-info` ⌘I (Show/Hide Inspector), `file.share`, `search.reveal`** (Show in Enclosing Folder) with the same ids as the browser's lines; Edit ▸ Copy / Undo / Redo are
+    window actions (`ImageViewerWindow.copy/undo/redo`). New: `imageviewer.rotate-left/right`, `imageviewer.print` ⌘P, `imageviewer.desktop-picture`, `imageviewer.open-editor`, `imageviewer.slideshow` ⇧⌘F, `imageviewer.trim` ⌘T.
+    Go ▸ lines read Previous / Next / First / Last **Item**.
+  - **Move to Trash** = `FileOpsRunner.trash([url], on:completion:)` (journal, `SE_TRASH_DIR` under e2e, ⌘Z puts it back); the viewer moves to the next item at once (`removeFromSequence`).
+  - **Inspector ⌘I**: `NSSplitViewItem(inspectorWithViewController:)` with a SwiftUI list (`ViewerInspectorViewController`, remembered in `ImageViewerMemory.showsInspector`); read off the main thread
+    (`PictureMetadata.read`, `MediaProbe` + `estimatedDataRate`) for the item on show; a step cancels the read. One `Grid` for every section (one label column, right-aligned, as Preview's inspector and Get Info). Numbers go through `Locale` (`ViewerInspector.number`, a `locale:` parameter on every worded fact; Core tests pass `en_US`, e2e reads either separator). Rows are Core `ViewerInspector.sections` (ids `dimensions kind size created modified dpi color-model profile depth make model lens date-taken exposure aperture iso focal-length flash latitude longitude altitude`; video: `duration frame-rate codecs data-rate`). No map (it would go online).
+  - **Share** → `SharePresenter.share(_:from:source:)` (recorded in `features.share.offers` with `source: "viewer"`), **Open With ▸** (`ViewerOpenWithMenu`) and **Open in Preview / QuickTime Player** go through `OpenService` (`features.openwith.opened`);
+    **Set Desktop Picture** = `OpenService.setDesktopPicture` (recorded under e2e, never changes the wallpaper); **Show in Enclosing Folder** selects the item in the origin browser window, or opens a window there if it is gone.
+  - **Copy** puts the file URL and a lazily rendered image (turns applied) on `ClipboardState.shared.pasteboard` (`SE_PASTEBOARD` under e2e); a paused video copies the frame on show. **Print** = `NSPrintOperation` over `PrintPictureView`, fitted and centred; under e2e it is not run, `printed` records it.
+  - **Slideshow ⇧⌘F**: full screen on black (toolbar, filmstrip, inspector and edge buttons put away), 3 s per item (`Slideshow.interval`), a playing video until it ends, **loops at the last item**; ← → step, Space pauses (and the video), Esc ends it first and leaves full screen only if the slideshow entered it. Reduce Motion = no cross-fade (`Slideshow.transition`). **`SE_SLIDESHOW_INTERVAL_MS`** (e2e only) shortens the interval.
+  - **Live Text and Visual Look Up**: VisionKit `ImageAnalyzer` + `ImageAnalysisOverlayView` as a subview of the canvas (it zooms and pans with the picture). The analysis gets the **decoded bitmap plus an orientation** — never the turned `NSImage` (its drawing handler touches the main actor; VisionKit draws on its own queue and the app crashed). Under e2e only `.text` is analysed (Look Up would ask Apple). Where VisionKit is unsupported the test state says `supported: false`.
+  - **Trim ⌘T** (videos): `AVPlayerView.beginTrimming`; "Trim" exports **a copy** `name (trimmed).ext` (`VideoTrim.copyName`, first free name through an exclusive rename; passthrough preset when the format allows) with a progress panel and Cancel; **`JournalOp.trim`** (a creating op: ⌘Z trashes the copy); the copy joins the sequence through the folder change. The original is never touched. e2e seam `imageviewer.test.trim-export` trims the middle half.
+  - Toolbar ids (`toolbar.<id>`): `imageviewer.previous/next`, `zoom-out/in/fit`, `rotate-left/right`, `trim`, `share`, `open-with` (menu), `open-editor`, `inspector`, `trash`, `slideshow` (customization palette), `filmstrip-toggle`. The window opens at least 640 pt wide (`ImageViewerLayout.minContentSize`); a narrow window folds the tools it cannot hold into the toolbar's own » menu (‹ › is `visibilityPriority = .high`, so it stays) — never widen the minimum to hide that. e2e: a test that clicks a far toolbar button first runs `imageviewer.test.widen` (`narrow` goes to the minimum; `X18_ViewerToolsTests.narrowWindow`).
+  - Test state adds: `inspectorShown`, `inspector{path, loading, sections[]}`, `turnsWritten`, `screenOnlyTurns`, `notice`, `printed`, `enclosingShown`, `desktopPictures`, `copy`, `slideshow{running, paused, advances, interval, transition, reduceMotion, waiting}`, `trim{phase, progress, copy, finished, trimmable}`, `liveText{supported, analyzing, path, textFound, text, analyses, cancelled}`, `menuKeysClaimed`, `toolbarItems`. Driver commands: `imageviewer.test.slideshow-start/-end`, `reduce-motion-on/-off`, `inspector-toggle`, `trim-export`, `trim-cancel`; `app.toolbarMenu(_, pick:, target: "imageviewer")`. Suite: `X18_ViewerToolsTests`.
+  - **Hand checks on an active Mac:** the real share sheet, Preview / QuickTime opening, the print panel, Live Text selection with a real pointer and Visual Look Up badge, the system trim bar and a long trim's progress / Cancel, Reduce Motion cross-fade, slideshow on a second display, Set Desktop Picture on a spare Space.
+- **Tests**: `state.features.imageviewer` (`kind` `picture` | `video`, `presentation`, `playing`, `message`, `player{phase, playing, muted, volume, seconds, duration, path}`, `filmstripBadges`, `open`, `windowNumber`, `title`, `subtitle`, `path`, `index`, `count`, `items`, `source`
+  `folder` | `fixed`, `folder`, `canStepBack` / `canStepForward`, `filmstrip`, `filmstripPaths` / `filmstripCurrent` / `filmstripVisible`,
+  `fullScreen`, `isChangingFullScreen`, `background` `black` | `default`, `frame` / `rememberedFrame`, `ready` / `running` / `aheadRequests`,
+  `opensInViewer`, `isKeyForCommands`, `requests`, `liveControllers` (viewer controllers alive: 1 while open, 0 a moment after it closed — a leak shows here), `shownCount`, `zoom{state, path, fit, zoomPercent, zoomLabel, natural, shown, …}`,
+  `hover{hovering, previousVisible, nextVisible}`). The viewer is registered as the aux window `imageviewer` (`screenshot {target}`) and is
+  driven through `app.overlay(windowNumber)`: `key("right")`, `click(identifier: "toolbar.imageviewer.next" | "entry:<path>" with role AXCell)`;
+  the hover buttons carry labels "Show Previous / Next Picture" (no identifier reaches the tree). **An e2e app is never active, so no window
+  is key**: driver commands `imageviewer.test.make-key` / `release-key` (the viewer counts as the key window for menus and shortcuts),
+  `hover-on` / `hover-off` (the pointer over the picture), `full-screen`, `resize`. **The first mouse click into a never-key window is
+  spent on making it key** (and a viewer that was clicked IS the key window for ⌘W / Close Tab, as in real use — a test that wants the browser's
+  tab closed with the viewer open must not click into the viewer first) — a test clicks the picture once before clicking a toolbar button (see `X17_ImageViewerTests.open`). Check by hand
+  on an active Mac (the videos' suite is `X17_MediaViewerTests`): sound and the floating controls of a playing video, Picture in Picture, Live Text on a paused frame, an HDR photo on an HDR display, hover arrows under a real pointer, pinch, smart zoom (two-finger double-tap), full screen from the green button, Dock
+  reopen with only the viewer visible.
 
 ## Rules of the road (every feature)
 

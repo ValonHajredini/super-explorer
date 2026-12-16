@@ -73,6 +73,14 @@ final class NameCellView: NSTableCellView, FileNameCell {
         apply(style)
     }
 
+    /// The icon the cell shows right now (the test driver samples it — X16).
+    var shownIcon: NSImage? { iconView.image }
+
+    /// A better icon for the same entry arrived (a folder's Quick Look icon, X16): swapped in place.
+    func setIcon(_ icon: NSImage) {
+        if iconView.image !== icon { iconView.image = icon }
+    }
+
     /// The row style alone (the name and the icon stay: a name that is being edited is not touched).
     func apply(_ style: ListRowStyle) {
         alphaValue = style.dimmed ? ListRowStyle.dimmedAlpha : 1

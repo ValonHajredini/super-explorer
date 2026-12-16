@@ -453,16 +453,17 @@ struct GalleryViewTests {
             // a double-click on a tile opens it (the strip does not move under the pointer between the two clicks)
             try await Self.step(to: "07-notes.md", app, fx)
             try await app.waitForGallery("centred") { abs($0.centerError) <= 1 }
-            try await app.doubleClick(identifier: Self.entry(fx, "05-upright.jpg"))
-            try await app.waitUntil("the picture was opened") { $0.opened == [fx.path("05-upright.jpg")] }
+            // (a picture opens in the viewer window since X17 — the viewer's own suite covers that; here it is a PDF that goes to its app)
+            try await app.doubleClick(identifier: Self.entry(fx, "06-report.pdf"))
+            try await app.waitUntil("the file was opened") { $0.opened == [fx.path("06-report.pdf")] }
             #expect(try await app.state().pane.path == fx.path, "a file does not navigate")
-            #expect(try await app.state().pane.selectedNames == ["05-upright.jpg"])
-            try await app.waitForGallery("and it moved to the middle") { $0.previewPath == fx.path("05-upright.jpg") && abs($0.centerError) <= 1 }
+            #expect(try await app.state().pane.selectedNames == ["06-report.pdf"])
+            try await app.waitForGallery("and it moved to the middle") { $0.previewPath == fx.path("06-report.pdf") && abs($0.centerError) <= 1 }
 
             // ⌘↓ opens the one on show
-            try await Self.show(app, fx, "01-sunrise.png")
+            try await Self.show(app, fx, "07-notes.md")
             try await app.key("cmd+down")
-            try await app.waitUntil("⌘↓ opened the picture") { $0.opened.contains(fx.path("01-sunrise.png")) }
+            try await app.waitUntil("⌘↓ opened the file") { $0.opened.contains(fx.path("07-notes.md")) }
 
             // Return renames: the name under the preview becomes a field with the name (not the extension) selected
             try await Self.show(app, fx, "04-small.png")

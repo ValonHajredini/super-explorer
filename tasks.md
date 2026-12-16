@@ -28,6 +28,30 @@ build 301: "fixed — no resize".
 X10b (13 December): after a takeover macOS's activation + Space switch handed the focus back to an OLDER window of ours (live: 180 ms
 after the taken window became key). For 2 s the taken window wins it back from an older browser window — never from a click or key
 press of the user's, a sheet, an alert, Settings or Quick Look.
+X17 (15 December): double-click a picture or a video and it opens in Super Explorer's own viewer, a window of its own (Windows
+Photos-style): ← / → / Home / End step through the folder's pictures and videos in the pane's order (PDFs, text, audio, folders
+skipped; several selected = only those), ‹ › in the toolbar and on hover, "3 of 12", a filmstrip, Preview's zoom keys, full screen,
+Esc closes; the pane's selection follows, the viewer follows the folder. Every kind of picture (RAW, HEIC, AVIF, WebP, SVG, HDR
+with its gain map; Quick Look draws what ImageIO cannot) and every video macOS plays (AVPlayerView, autoplay, Space, PiP); an
+unplayable one says so with Open With…. Settings ▸ General ▸ "Open pictures and videos in Super Explorer's viewer" (on).
+Review fixed Quick Look never closed, a held Space, a minimised viewer, Dock reopen with only the viewer open. e2e X17 20 + 7.
+X18 (15 December): the viewer keeps Preview's tools: Rotate ⌘L / ⌘R written into the file without re-encoding (JPEG, HEIC, TIFF,
+PNG; a gain-map HEIC, GIF, WebP, RAW turn on screen only), Move to Trash ⌘⌫, Inspector ⌘I (camera, exposure, GPS in words; video
+facts), Share, Open With ▸, Open in Preview / QuickTime Player, Copy, Print, Set Desktop Picture, Show in Enclosing Folder,
+Slideshow ⇧⌘F (loops, Esc ends), Live Text / Look Up, video Trim ⌘T to a copy; ⌘Z undoes turn, trash and trim. Review fixed a
+first turn drawn twice, a file changed by another app being overwritten, the hidden flag, the inspector's columns, a 980 pt
+minimum window (now 640, the toolbar folds natively). 1591 unit tests; on merged main e2e X17 + X18 43/43; F1, U1, I1, I2, P6,
+C1, K2, N2 pass on the branch. Released as 0.9.3 (build 369, notarized, GitHub v0.9.3, website updated) and
+installed. Hand checks left: video sound / PiP / trim bar, share sheet, print panel, Live Text with a pointer, an HDR photo, pinch.
+X16 (14 December): folders look like Finder's. A folder with something in it shows the white paper sheet, an empty one
+does not, in the list, icon, column and gallery views, search results, the preview card, tabs and crumbs; the sheet follows the
+contents within ~1 s, also for changes made outside the app. Right-click / File ▸ Folder Color ▸ (No Color + Finder's 7
+colours) recolours folders; Finder shows the same colour because on macOS 27 a folder's colour IS its colour tag (the last
+coloured tag wins), ⌘Z undoes. Icons come from Quick Look's .icon (the only public API with the sheet and the tint).
+Review fixed tab / Drop Stack / crumb icons that never repainted, a retry loop on failure, stale bare-path icons and
+over-eager SwiftUI redraws. 1539 unit tests; e2e X16 (10) on merged main; related suites pass alone. Left: a hung network
+volume can hold up to 12 Quick Look requests with no timeout; a dropped-event rescan in the icon grid does not re-ask child
+sheets. Released as 0.9.2 (build 343, notarized, GitHub v0.9.2, website updated) and installed.
 X14 (14 December): typing a name selects it with no click first, in icon, list, column and gallery view and in search results:
 "h" selects the first H-name, "home" selects Home. When no name starts with what was typed, the nearest name is selected
 instead of nothing — the longest shared start first, then the fewest typos ("hoem", "homx" → Home), then the alphabetical
@@ -114,8 +138,31 @@ Open:
 - [x] X10 — a Desktop double-click no longer shows a small window that then grows: Super Explorer's window opens in Finder's window's place
 - [x] X10b — the taken window keeps the focus when macOS switches another display's Space
 - [x] X11 — the installer window has a background picture (Codex) and 128-point icons; version 0.9.0
+- [x] X16 — folders show Finder's paper sheet when they hold something; Folder Color ▸ (the colour tag Finder shows)
+- [x] X17 — double-click a picture or a video: a viewer window, ← / → through the folder (0.9.3)
+- [x] X18 — the viewer keeps Preview's tools: rotate, trash, inspector, share, Open in Preview, slideshow, Live Text, trim (0.9.3)
+- [x] X19 — updates: finds new GitHub releases, a green Update capsule in the title bar installs them with one click (download,
+  checksum, same-team Developer ID check, swap at quit, reopen); Settings ▸ Updates with Check for Updates; App menu ▸ Check for
+  Updates…. On local main, not released: live only from the first release that carries it (older copies update by hand once)
 
 ## Not done (1)
 
 - [ ] SV1 — "Save As…" (⇧⌘S, right-click): built on branch slice/SV1-save-as, not merged. To try by hand: press Save,
   "Replace?" and New Folder in the real panel (no test can click it)
+
+## Hardening (security review, 15 December 2026)
+
+- [x] H1 — Get Info never follows a movie to the network (no leak reproducible on macOS 27.2; hardening)
+- [x] H2 — a disk image auto-installs only an app Gatekeeper accepts, with an intact signature
+- [x] H3 — same-name replacement compares bundle identifier and developer
+- [x] H4 — non-distribution builds cannot be packaged
+- [x] H5 — owner-only settings files; hostile-file pass over the parsers
+- [x] X20 — a folder double-clicked on the Desktop opens here with no Finder window at all (Accessibility permission; the click is
+  caught before Finder). Released in 0.9.4 without a separate code review (the owner's call); hand-checked against the real Finder.
+- [x] X21 — the toolbar's buttons are Finder's size: 36 pt tall, 8 pt above and below (were 28 pt with 6 / 7.5)
+- [x] X22 — toolbar buttons are real Finder-size controls: single ones are circles with centred icons, the highlight in a group is inset alike all round
+
+## Onboarding (16 December 2026)
+
+- [x] ON1 — a Welcome window on the first run: five steps that show where things are and set the app up; Help ▸ Welcome to Super Explorer
+- [x] ON2 — Getting Started: a checklist in the title bar that ticks itself when the user does the thing; Show Me points at the control

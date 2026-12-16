@@ -25,10 +25,15 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     /// "Open folders from the Desktop and Finder in Super Explorer" (X8): a Finder window that opens on a folder is closed and the
     /// folder opens here. Off until chosen.
     public var takesOverFinderFolders = false
+    /// "Open pictures and videos in Super Explorer's viewer" (X17): opening a picture or a video shows it in the viewer window, which
+    /// steps through the folder's other pictures and videos. Off: they open in their default app. On until switched off.
+    public var opensPicturesInViewer = true
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case newWindows, folder, defaultView, showHidden, hiddenSections, takesOverFinderFolders }
+    private enum CodingKeys: String, CodingKey {
+        case newWindows, folder, defaultView, showHidden, hiddenSections, takesOverFinderFolders, opensPicturesInViewer
+    }
 
     /// A file that was edited by hand or comes from another version: every field that cannot be read is its default.
     public init(from decoder: any Decoder) throws {
@@ -39,6 +44,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         showHidden = (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false
         hiddenSections = Set((try? c.decodeIfPresent([String].self, forKey: .hiddenSections)) ?? [])
         takesOverFinderFolders = (try? c.decodeIfPresent(Bool.self, forKey: .takesOverFinderFolders)) ?? false
+        opensPicturesInViewer = (try? c.decodeIfPresent(Bool.self, forKey: .opensPicturesInViewer)) ?? true
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -49,6 +55,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         try c.encode(showHidden, forKey: .showHidden)
         try c.encode(hiddenSections.sorted(), forKey: .hiddenSections)
         try c.encode(takesOverFinderFolders, forKey: .takesOverFinderFolders)
+        try c.encode(opensPicturesInViewer, forKey: .opensPicturesInViewer)
     }
 
     /// The choice in effect: "a folder" without a folder is the current one.

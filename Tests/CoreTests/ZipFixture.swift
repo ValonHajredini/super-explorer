@@ -18,6 +18,8 @@ struct ZipBuilder {
         var declaredSize: UInt64?
         var declaredCRC: UInt32?
         var flags: UInt16 = 0
+        /// The index of an earlier item whose bytes this one claims as its own (an overlapping "zip bomb").
+        var sharesDataOf: Int?
     }
 
     var items: [Item] = []
@@ -81,6 +83,13 @@ struct ZipBuilder {
         struct Placed { var item: Item; var offset: UInt64; var packed: UInt64; var size: UInt64; var crc: UInt32; var nameBytes: [UInt8]; var flags: UInt16 }
         var placed: [Placed] = []
         for item in items {
+            if let shared = item.sharesDataOf {
+                var copy = placed[shared]
+                copy.item = item
+                copy.nameBytes = Array(item.name.utf8)
+                placed.append(copy)
+                continue
+            }
             let payload = item.method == 8 ? Self.compress(item.data) : item.data
             let nameBytes = Array(item.name.utf8)
             let nonASCII = nameBytes.contains { $0 >= 0x80 }

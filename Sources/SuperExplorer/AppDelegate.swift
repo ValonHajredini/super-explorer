@@ -65,7 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { WindowManager.newWindow(from: nil) }
+        // no browser window = nothing to come back to: an auxiliary window that is still open (the picture viewer, X17) does not count
+        if !flag || AppServices.shared.windows.controllers.isEmpty { WindowManager.newWindow(from: nil) }
         return true
     }
 

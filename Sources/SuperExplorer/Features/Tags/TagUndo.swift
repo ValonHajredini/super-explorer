@@ -32,6 +32,7 @@ enum TagUndo {
         switch operation {
         case .add(let tag): String(localized: "Add Tag “\(tag.name)”")
         case .remove(let name): String(localized: "Remove Tag “\(name)”")
+        case .folderColor: String(localized: "Folder Color")
         case .set:
             files.allSatisfy(\.after.isEmpty) ? String(localized: "Remove All Tags") : String(localized: "Edit Tags")
         }

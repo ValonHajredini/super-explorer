@@ -26,7 +26,7 @@ extension FileOperations {
         defer { if let holder { Self.removeTree(holder) } }
         do {
             let source = try ZipFileSource(url: archive)
-            let plan = try ZipExtractor.plan(source, archiveName: archive.lastPathComponent)
+            let plan = try ZipExtractor.plan(source, archiveName: archive.lastPathComponent, tracker: transfer)
             try Self.requireRoom(plan.totalBytes, in: destination)
             try transfer?.throwIfCancelled()
 

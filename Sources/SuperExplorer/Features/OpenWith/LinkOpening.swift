@@ -30,8 +30,11 @@ enum LinkOpening {
     }
 
     private static func apply(_ steps: [OpenStep], in ctx: CommandContext) {
+        // X17: pictures go to the picture viewer, all together (the setting is on by default); the rest opens as before
+        let viewed = ImageViewerCoordinator.shared.take(steps, in: ctx)
         for step in steps {
             switch step {
+            case .open(let url) where viewed.contains(url): break
             case .enter(let url): ctx.model.navigate(ctx.paneID, to: url)
             case .open(let url) where DiskImage.isDiskImage(url): DiskImageInstaller.shared.open(url, in: ctx)  // X15
             case .open(let url): ctx.services.opener.open(url)

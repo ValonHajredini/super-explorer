@@ -10,8 +10,8 @@ struct N1_PathBarTests {
     /// The crumb with this name (the sidebar, whose disk card also says "Macintosh HD", starts below the toolbar); a crumb says its name as its value. A hidden path
     /// bar slides out below the window's bottom edge: such a crumb is not on screen (`windowHeight` tells where the edge is).
     /// The crumbs are in the toolbar (the address bar), the strip at the top of the window.
-    /// The title bar: the tab strip's row and the toolbar's under it (TB1).
-    static let toolbarHeight: Double = 68
+    /// The title bar: the tab strip's row and the toolbar's under it (TB1), with Finder-sized buttons (X21).
+    static let toolbarHeight: Double = 76
 
     static func isCrumb(_ e: UIElement, _ name: String) -> Bool {
         e.role == "AXStaticText" && e.text == name && e.frame.maxY <= toolbarHeight

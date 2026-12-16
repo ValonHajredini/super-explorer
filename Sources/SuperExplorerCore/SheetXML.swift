@@ -65,7 +65,7 @@ enum SheetXML {
     ///   an error — what the handler collected before it is good. A part that is NOT cut and does not parse is `damaged`.
     @discardableResult
     static func parse(_ data: Data, with handler: SheetXMLHandler, partial: Bool = false) throws -> Bool {
-        guard prolog(of: data) == .element else { throw SheetError.damaged }
+        guard prolog(of: data) == .element, hasSaneShape(data) else { throw SheetError.damaged }
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.shouldProcessNamespaces = true
@@ -92,6 +92,102 @@ enum SheetXML {
         case unreadable
     }
 
+    /// The most attributes of one tag, levels of elements, and namespace declarations open at once. Office writes tens of
+    /// attributes and declarations, a few levels deep.
+    static let maxAttributes = 1024
+    static let maxDepth = 512
+    static let maxDeclarations = 1024
+
+    /// Checked on the bytes, before the parser: `XMLParser` (libxml2) takes time with the square of a tag's attributes, and looks
+    /// a namespace up along every declaration still open. A few zipped kilobytes of either held the preview for minutes, inside
+    /// one call nothing can cancel. A document that is not well formed is judged only as far as the parser would read it.
+    static func hasSaneShape(_ data: Data) -> Bool {
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            let (start, step, low) = codeUnits(of: bytes)
+            let count = (bytes.count - start) / step
+            /// The ASCII character at `index`; 0 past the end, 0xFF for a UTF-16 unit that is not ASCII.
+            func at(_ index: Int) -> UInt8 {
+                guard index >= 0, index < count else { return 0 }
+                let position = start + index * step
+                if step == 2, bytes[position + 1 - low] != 0 { return 0xFF }
+                return bytes[position + low]
+            }
+            func has(_ text: StaticString, at index: Int) -> Bool {
+                text.withUTF8Buffer { wanted in
+                    for (offset, byte) in wanted.enumerated() where at(index + offset) != byte { return false }
+                    return true
+                }
+            }
+            func skip(past text: StaticString, from index: Int) -> Int {
+                var i = index
+                while i < count {
+                    if has(text, at: i) { return i + text.utf8CodeUnitCount }
+                    i += 1
+                }
+                return count
+            }
+            var open: [Int] = []  // the declarations of every element still open
+            var declarations = 0
+            var i = 0
+            while i < count {
+                if at(i) != 0x3C {  // <
+                    i += 1
+                } else if has("<!--", at: i) {
+                    i = skip(past: "-->", from: i + 4)
+                } else if has("<![CDATA[", at: i) {
+                    i = skip(past: "]]>", from: i + 9)
+                } else if has("<?", at: i) {
+                    i = skip(past: "?>", from: i + 2)
+                } else if at(i + 1) == 0x2F {  // </
+                    declarations -= open.popLast() ?? 0
+                    i += 2
+                } else {
+                    var j = i + 1
+                    var quote: UInt8 = 0
+                    var attributes = 0
+                    var declared = 0
+                    var closesItself = false
+                    while j < count {
+                        let c = at(j)
+                        if quote != 0 {
+                            if c == quote { quote = 0 }
+                        } else if c == 0x22 || c == 0x27 {
+                            quote = c
+                        } else if c == 0x3E {  // >
+                            closesItself = at(j - 1) == 0x2F
+                            break
+                        } else if c == 0x3D {  // =
+                            attributes += 1
+                            if attributes > maxAttributes { return false }
+                        } else if c == 0x78, at(j - 1) <= 0x20, has("xmlns", at: j) {
+                            declared += 1
+                        }
+                        j += 1
+                    }
+                    if !closesItself {
+                        open.append(declared)
+                        declarations += declared
+                        if open.count > maxDepth || declarations > maxDeclarations { return false }
+                    }
+                    i = j + 1
+                }
+            }
+            return true
+        }
+    }
+
+    /// Where the text starts, how many bytes a code unit has and where its ASCII byte sits: UTF-8, or UTF-16 by its byte-order
+    /// mark or the zero byte of its first `<`.
+    private static func codeUnits(of bytes: UnsafeBufferPointer<UInt8>) -> (start: Int, step: Int, low: Int) {
+        if bytes.count >= 3, bytes[0] == 0xEF, bytes[1] == 0xBB, bytes[2] == 0xBF { return (3, 1, 0) }
+        if bytes.count >= 2, bytes[0] == 0xFF, bytes[1] == 0xFE { return (2, 2, 0) }
+        if bytes.count >= 2, bytes[0] == 0xFE, bytes[1] == 0xFF { return (2, 2, 1) }
+        if bytes.count >= 2, bytes[0] == 0x3C, bytes[1] == 0 { return (0, 2, 0) }
+        if bytes.count >= 2, bytes[0] == 0, bytes[1] == 0x3C { return (0, 2, 1) }
+        return (0, 1, 0)
+    }
+
     /// Does the document have a `<!DOCTYPE` before its root element?
     static func declaresDoctype(_ data: Data) -> Bool { prolog(of: data) == .doctype }
 
@@ -102,20 +198,7 @@ enum SheetXML {
     static func prolog(of data: Data) -> Prolog {
         data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Prolog in
             let bytes = raw.bindMemory(to: UInt8.self)
-            var start = 0
-            var step = 1
-            var low = 0  // where the ASCII byte of a UTF-16 unit sits
-            if bytes.count >= 3, bytes[0] == 0xEF, bytes[1] == 0xBB, bytes[2] == 0xBF {
-                start = 3
-            } else if bytes.count >= 2, bytes[0] == 0xFF, bytes[1] == 0xFE {
-                (start, step, low) = (2, 2, 0)
-            } else if bytes.count >= 2, bytes[0] == 0xFE, bytes[1] == 0xFF {
-                (start, step, low) = (2, 2, 1)
-            } else if bytes.count >= 2, bytes[0] == 0x3C, bytes[1] == 0 {
-                (step, low) = (2, 0)
-            } else if bytes.count >= 2, bytes[0] == 0, bytes[1] == 0x3C {
-                (step, low) = (2, 1)
-            }
+            let (start, step, low) = codeUnits(of: bytes)
             let count = (bytes.count - start) / step
             /// The character at `index`; 0 past the end, 0xFF for a UTF-16 unit that is not ASCII.
             func at(_ index: Int) -> UInt8 {
