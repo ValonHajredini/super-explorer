@@ -136,7 +136,7 @@ public class W11_ContextMenuTests
             // a folder: Open in new tab / window and Add to Sidebar, in their places
             await Select(app, folder);
             state = await Build(app);
-            Assert.Equal(["open", "open-in-new-tab", "open-in-new-window", "-", "new-group", "compress", "dropstack.add", "add-to-sidebar", "tags", "copy-as-path"], Own(Items(state)));
+            Assert.Equal(["open", "open-in-new-tab", "open-in-new-window", "-", "new-group", "compress", "dropstack.add", "add-to-sidebar", "terminal-here", "tags", "copy-as-path"], Own(Items(state)));
             await Choose(app, line: "add-to-sidebar");
             await app.WaitForElementAsync("sidebar:" + folder);
 
@@ -147,7 +147,7 @@ public class W11_ContextMenuTests
             state = await Build(app);
             Assert.True(Menu(state).GetProperty("background").GetBoolean());
             lines = Items(state);
-            Assert.Equal(["view", "sort", "refresh", "-", "paste"], Own(lines));
+            Assert.Equal(["view", "sort", "refresh", "-", "paste", "-", "terminal-here-background"], Own(lines));
             Assert.False(lines.Single(l => l.Id == "paste").Enabled);
             Assert.True(lines.Single(l => l.Id == "view").Children.Single(l => l.Id == "view.as-list").Checked);
             Assert.Contains("properties", Verbs(lines));

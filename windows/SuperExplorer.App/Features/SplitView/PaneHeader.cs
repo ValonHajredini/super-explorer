@@ -97,7 +97,7 @@ public sealed class PaneHeader : Grid
         ToolTipService.SetToolTip(crumbs, pane.Path);
 
         var entries = model.Entries(pane.Id);
-        var text = entries.State == LoadState.Loaded ? Formatting.ItemCount(entries.Entries.Count) : "";
+        var text = entries.State == LoadState.Loaded && pane.ListsFolder ? Formatting.ItemCount(entries.Entries.Count) : "";
         if (pane.Selection.Count > 0) text += (text.Length > 0 ? " · " : "") + pane.Selection.Count.ToString("N0") + " selected";
         count.Text = text;
 

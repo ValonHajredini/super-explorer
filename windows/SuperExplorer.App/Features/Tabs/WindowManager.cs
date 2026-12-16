@@ -1,5 +1,6 @@
 using Microsoft.UI.Dispatching;
 using SuperExplorer.App.Extensibility;
+using SuperExplorer.App.Features.Terminal;
 using SuperExplorer.App.Model;
 using SuperExplorer.App.Services;
 using SuperExplorer.Core;
@@ -92,7 +93,8 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
         var pane = from.Model.ActivePane;
         var preferences = from.Services.Preferences.Current;
         // a default view is the view new tabs start in; none = the one of the tab they come from
-        var view = preferences.DefaultView is { } id && from.Registry.Views[id] != null ? id : pane.ViewMode;
+        var view = preferences.DefaultView is { } id && from.Registry.Views[id] != null ? id
+            : pane.ListsFolder ? pane.ViewMode : PaneViewModes.List;
         var state = new BrowserState(path, view, pane.ShowHidden);
         state.SetSort(state.ActivePane.Id, pane.Sort);
         return state;
@@ -223,7 +225,7 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
         var state = tab.Context.Model.State;
         var (x, y) = Monitors.Pointer();
         var frame = WindowPlacement.Place(source.Frame with { X = x - 120, Y = y - 16 }, Screens());
-        source.CloseTab(tab.Context);
+        source.DropTab(tab.Context);
         Open([state], 0, frame, false);
         Changed();
     }
@@ -248,10 +250,19 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
         Changed();
     }
 
+    /// <summary>File ▸ Exit: one question about every busy terminal, then <see cref="Exit"/>.</summary>
+    public async Task ExitAsync()
+    {
+        var busy = windows.SelectMany(w => w.BusyTerminals()).ToList();
+        if (busy.Count > 0 && stacking.Count > 0 && !await TerminalCloseGuard.AllowAsync(stacking[^1].Context, busy)) return;
+        Exit();
+    }
+
     /// <summary>Closes every window; all of them come back next time.</summary>
     public void Exit()
     {
         SaveNow(stop: true);
+        TerminalService.For(services).EndAll();
         foreach (var window in windows.ToList()) window.Close();
     }
 

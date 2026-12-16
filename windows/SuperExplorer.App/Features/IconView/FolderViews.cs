@@ -25,7 +25,7 @@ internal static class FolderViews
         });
         window.Model.PaneChanged += id =>
         {
-            if (window.Model.State.Pane(id) is not { } pane) return;
+            if (window.Model.State.Pane(id) is not { ListsFolder: true } pane) return;
             var mode = tracker.Changed(id, pane.Path, pane.ViewMode, out var remembered);
             if (mode != pane.ViewMode && window.Registry.Views[mode] != null) window.Model.State.SetViewMode(id, mode);
             if (!remembered) return;

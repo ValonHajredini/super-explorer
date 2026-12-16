@@ -208,6 +208,8 @@ public sealed class SidebarBuilder
     private IEnumerable<SidebarAction> OpenElsewhere(SidebarItem item)
     {
         if (window.Host is not { } host || item.IsDimmed || item.Activate != null) yield break;
+        yield return new SidebarAction("open-terminal", "Open terminal here",
+            () => Features.Terminal.TerminalFeature.Open(window, item.Path, window.Model.ActivePane.Id, newPane: false));
         yield return new SidebarAction("open-in-new-tab", "Open in new tab", () =>
         {
             host.OpenTab(item.Path, window);

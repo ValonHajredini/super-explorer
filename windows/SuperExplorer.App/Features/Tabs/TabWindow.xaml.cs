@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SuperExplorer.App.Chrome;
+using SuperExplorer.App.Features.Terminal;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 using SuperExplorer.Shell;
@@ -84,6 +85,13 @@ public sealed partial class TabWindow : Window
             if (args.WindowActivationState != WindowActivationState.Deactivated) manager.CameForward(this);
         };
         Closed += (_, _) => manager.Closed(this);
+        // the X button and Alt+F4: a busy terminal is asked about first
+        AppWindow.Closing += (sender, args) =>
+        {
+            if (closeAllowed || !BusyTerminals().Any() || TerminalCloseGuard.Confirm()) return;
+            args.Cancel = true;
+            DispatcherQueue.TryEnqueue(() => _ = RequestCloseAsync());
+        };
     }
 
     public IReadOnlyList<BrowserTab> Tabs => Strip.TabItems.OfType<TabViewItem>().Select(i => (BrowserTab)i.Tag).ToList();
@@ -152,8 +160,40 @@ public sealed partial class TabWindow : Window
         else Activate();
     }
 
+    private bool closeAllowed;
+
+    internal IReadOnlyList<BusyTerminal> BusyTerminals() =>
+        Tabs.SelectMany(t => TerminalCloseGuard.Busy(t.Context, TerminalCloseGuard.PanesOf(t.Context))).ToList();
+
+    /// <summary>Closes the window (Ctrl+Shift+W, the last tab), after asking about busy terminals.</summary>
+    public async Task RequestCloseAsync()
+    {
+        if (!await TerminalCloseGuard.AllowAsync(Context, BusyTerminals())) return;
+        closeAllowed = true;
+        Close();
+    }
+
     /// <summary>Closes the tab; the last one takes the window with it (and stays in the session if that was the last window).</summary>
     public void CloseTab(WindowContext context)
+    {
+        var busy = TerminalCloseGuard.Busy(context, TerminalCloseGuard.PanesOf(context));
+        if (Tabs.Count > 1 && busy.Count > 0)
+        {
+            _ = CloseBusyTabAsync(context, busy);
+            return;
+        }
+        DropTab(context);
+    }
+
+    private async Task CloseBusyTabAsync(WindowContext context, IReadOnlyList<BusyTerminal> busy)
+    {
+        // the tab is shown, so the question is about what the user sees
+        if (Tabs.FirstOrDefault(t => ReferenceEquals(t.Context, context)) is { } tab) Strip.SelectedItem = tab.Item;
+        if (await TerminalCloseGuard.AllowAsync(context, busy)) DropTab(context);
+    }
+
+    /// <summary>Takes the tab away without asking (a tab dragged out goes on in its new window).</summary>
+    internal void DropTab(WindowContext context)
     {
         var tabs = Tabs.ToList();
         var index = tabs.FindIndex(t => ReferenceEquals(t.Context, context));
@@ -161,7 +201,7 @@ public sealed partial class TabWindow : Window
         if (tabs.Count == 1)
         {
             // later: this may be running inside a click in the very window that goes
-            DispatcherQueue.TryEnqueue(Close);
+            DispatcherQueue.TryEnqueue(() => _ = RequestCloseAsync());
             return;
         }
         if (ReferenceEquals(Strip.SelectedItem, tabs[index].Item)) Strip.SelectedItem = tabs[index + 1 < tabs.Count ? index + 1 : index - 1].Item;

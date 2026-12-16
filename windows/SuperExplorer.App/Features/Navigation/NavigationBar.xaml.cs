@@ -49,6 +49,20 @@ public sealed partial class NavigationBar : UserControl
         });
 
         Crumbs.LayoutUpdated += IdentifyEllipsis;
+        // a crumb's right-click: a terminal in that folder
+        Crumbs.RightTapped += (_, args) =>
+        {
+            var at = args.OriginalSource as DependencyObject;
+            while (at != null && at is not BreadcrumbBarItem) at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at);
+            if (at is not BreadcrumbBarItem item || AutomationProperties.GetAutomationId(item) is not { } id || !id.StartsWith("crumb:", StringComparison.Ordinal)) return;
+            var line = new MenuFlyoutItem { Text = "Open terminal here" };
+            AutomationProperties.SetAutomationId(line, "crumb.menu:open-terminal");
+            line.Click += (_, _) => _ = Features.Terminal.TerminalFeature.Open(window, id["crumb:".Length..], window.Model.ActivePane.Id, newPane: false);
+            var menu = new MenuFlyout();
+            menu.Items.Add(line);
+            menu.ShowAt(item, args.GetPosition(item));
+            args.Handled = true;
+        };
         Crumbs.ItemClicked += (sender, args) =>
         {
             if (args.Item is not Crumb crumb) return;

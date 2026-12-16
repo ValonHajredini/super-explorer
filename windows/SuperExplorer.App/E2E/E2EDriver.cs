@@ -115,7 +115,9 @@ internal sealed partial class E2EDriver(
             var request = document.RootElement.Clone();
             if (request.TryGetProperty("id", out var given)) id = given.Clone();
             var command = request.GetProperty("cmd").GetString()!;
-            if (command == "quit") return (Answer(id, "bye"), manager.Exit);
+            // a test's quit is never held back, unless it asks to be treated as the user
+            if (command == "quit")
+                return (Answer(id, "bye"), Environment.GetEnvironmentVariable("SE_E2E_CONFIRM_QUIT") == "1" ? () => _ = manager.ExitAsync() : manager.Exit);
 
             var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             // "idle" answers after everything that is already waiting for the UI thread

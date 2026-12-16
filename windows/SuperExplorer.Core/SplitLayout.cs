@@ -141,7 +141,10 @@ public sealed partial class TabState
         }
         else if (panes.Count < target)
         {
-            var model = ActivePane;
+            // a new pane is a file pane: a copy of the active one, or of the one beside the terminal
+            var model = ActivePane.ListsFolder ? ActivePane
+                : panes.FirstOrDefault(p => p.Id == FilePaneNear(ActivePaneId))
+                    ?? new PaneState(ActivePane.Path, PaneViewModes.List, ActivePane.Sort, ActivePane.ShowHidden);
             while (panes.Count < target)
             {
                 var pane = new PaneState(model.Path, model.ViewMode, model.Sort, model.ShowHidden);

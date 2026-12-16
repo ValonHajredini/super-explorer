@@ -144,7 +144,7 @@ internal sealed class StatusBarModel
         var clock = Stopwatch.StartNew();
         var pane = window.Model.ActivePane;
         var entries = window.Model.Entries(pane.Id);
-        var loaded = entries.State == LoadState.Loaded;
+        var loaded = entries.State == LoadState.Loaded && pane.ListsFolder; // a terminal has no items to count
         items = loaded ? entries.Entries.Count : null;
         selected = loaded ? pane.Selection.Count : 0;
         if (selected == 0)

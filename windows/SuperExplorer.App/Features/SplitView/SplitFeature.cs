@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using SuperExplorer.App.Chrome;
 using SuperExplorer.App.Extensibility;
+using SuperExplorer.App.Features.Terminal;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core;
 
@@ -34,7 +35,7 @@ public sealed class SplitFeature : Feature
         foreach (var (id, layout, title, keys) in Layouts)
         {
             var wanted = layout;
-            app.Commands.Add(new Command(id, 600 + order++, title, c => c.Window.Model.SetLayoutAsync(wanted))
+            app.Commands.Add(new Command(id, 600 + order++, title, c => SetLayout(c.Window, wanted))
             {
                 Keys = KeyChord.Parse(keys),
                 KeysWorkInText = true,
@@ -42,12 +43,7 @@ public sealed class SplitFeature : Feature
                 Checked = c => c.Window.Model.Layout == wanted,
             });
         }
-        app.Commands.Add(new Command("split.close-pane", 610, "Close pane", c =>
-        {
-            c.Window.Model.ClosePane(c.PaneId);
-            c.Window.FocusActivePane?.Invoke();
-            return Task.CompletedTask;
-        })
+        app.Commands.Add(new Command("split.close-pane", 610, "Close pane", ClosePane)
         {
             Keys = KeyChord.Parse("ctrl+alt+w"),
             Menu = new MenuPlacement("View", 9, "Split"),
@@ -101,6 +97,21 @@ public sealed class SplitFeature : Feature
     }
 
     private static bool Split(CommandContext c) => c.Window.Model.ActiveTab.Panes.Count > 1;
+
+    private static async Task SetLayout(WindowContext window, TabLayout wanted)
+    {
+        var ending = TerminalCloseGuard.Busy(window, window.Model.ActiveTab.TerminalsEndedBy(wanted));
+        if (!await TerminalCloseGuard.AllowAsync(window, ending) || window.IsClosed) return;
+        await window.Model.SetLayoutAsync(wanted);
+    }
+
+    private static async Task ClosePane(CommandContext c)
+    {
+        var ending = TerminalCloseGuard.Busy(c.Window, [c.PaneId]);
+        if (!await TerminalCloseGuard.AllowAsync(c.Window, ending) || c.Window.IsClosed) return;
+        c.Window.Model.ClosePane(c.PaneId);
+        c.Window.FocusActivePane?.Invoke();
+    }
 
     private static Task Go(WindowContext window, int index)
     {
