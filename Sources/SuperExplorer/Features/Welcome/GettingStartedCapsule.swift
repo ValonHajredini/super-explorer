@@ -7,7 +7,7 @@ import SuperExplorerCore
 ///
 /// It gives way before the tabs do: with less room than it wants it drops the count ("Getting Started"), with less than that it takes no room
 /// at all, and the tabs keep their least width. It is there only while the checklist is in use (`GettingStartedState.showsCapsule`).
-final class GettingStartedCapsuleView: NSGlassEffectView {
+final class GettingStartedCapsuleView: GlassSurfaceView {
     private let button = NSButton()
     private var loop: ObservationLoop?
     private static let height: CGFloat = 18

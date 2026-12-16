@@ -74,7 +74,7 @@ struct R2_AboutTests {
     func bundleIdentity() throws {
         let plist = try Self.infoPlist()
         #expect(plist["LSApplicationCategoryType"] as? String == "public.app-category.productivity")
-        #expect(plist["LSMinimumSystemVersion"] as? String == "26.0")
+        #expect(plist["LSMinimumSystemVersion"] as? String == "15.0")
         #expect((plist["NSHumanReadableCopyright"] as? String)?.hasPrefix("Copyright ©") == true)
         #expect(plist["CFBundleIdentifier"] as? String == "app.superexplorer.SuperExplorer")
         let types = try #require(plist["CFBundleDocumentTypes"] as? [[String: Any]])

@@ -35,11 +35,21 @@ Every story is a **vertical slice**: a user can do something new in the running 
 - **AppKit app lifecycle** (`NSApplicationDelegate`, windows are `NSWindowController`s) hosting **SwiftUI** views;
   **AppKit controls** where Finder-grade behaviour or performance needs them (NSTableView/NSOutlineView for the
   list, NSCollectionView for icons, NSBrowser-like columns, drag and drop, the menu bar).
-- **macOS 26+ deployment target** (`platforms: [.macOS(.v26)]` in `Package.swift`, `LSMinimumSystemVersion` 26.0), built with
-  the macOS 27 SDK. This is not a formality: **the linker stamps the SDK version into the binary, and macOS runs an app linked
-  against an older SDK in compatibility mode — no Liquid Glass at all.** (A `.macOS(.v15)` target produced `sdk 15.0` in
-  `LC_BUILD_VERSION` and a window that looked like macOS 15.) Check with
-  `otool -l "dist/Super Explorer.app/Contents/MacOS/SuperExplorer" | grep -A5 LC_BUILD_VERSION` — `sdk` must be 26.0 or newer.
+- **macOS 15+ deployment target** (X23: `platforms: [.macOS(.v15)]` in `Package.swift`, `LSMinimumSystemVersion` 15.0), built with
+  the macOS 27 SDK. **The linker stamps the SDK version into the binary, and macOS runs an app linked against an older SDK in
+  compatibility mode — no Liquid Glass at all.** SwiftPM stamps the deployment target as the SDK too (`.macOS(.v15)` alone gave `sdk 15.0`),
+  so `Package.swift` passes `-platform_version macos 15.0 27.0` to the linker: `minos` 15.0 (opens on macOS 15) and `sdk` 27.0 (macOS 26+
+  draws Liquid Glass). Check with `otool -l "dist/Super Explorer.app/Contents/MacOS/SuperExplorer" | grep -A5 LC_BUILD_VERSION` —
+  `minos` 15.0 and `sdk` 26.0 or newer; `scripts/verify-dmg.sh` checks both.
+- **Two looks, one code base (X23).** Anything that exists only on macOS 26 (Liquid Glass: `NSGlassEffectView`, `.glassEffect`,
+  `NSSplitViewItemAccessoryViewController`, `scrollEdgeEffectStyle`, `safeAreaBar`, `.extraLarge` controls,
+  `automaticallyAdjustsSafeAreaInsets`) goes behind `#available(macOS 26, *)` with a stock macOS 15 fallback — never an imitation of
+  glass. The compiler enforces it (the deployment target is 15): a new 26-only call does not build until it is guarded. The shared pieces:
+  `Shell/BottomBars.swift` (`BottomBarViewController` + `BottomBars.makeContentItem`: the status bar, path bars and the viewer's filmstrip —
+  the system's bottom accessory on 26, a row under the content on 15), `Shell/GlassSurfaceView.swift` (`GlassSurfaceView`: glass on 26,
+  `NSVisualEffectView .popover` on 15; `.glassCapsule()` for SwiftUI) and `TagStorage.write` (macOS 15 writes tags through
+  `NSURL.setResourceValue(forKey: .tagNamesKey)`, the setter on `URLResourceValues.tagNames` is 26+). A story that touches chrome is
+  looked at on macOS 26+ here; the macOS 15 path is proven by the compiler and the shared code, and by hand on a macOS 15 Mac when there is one.
 - No third-party dependency without a strong reason (say why in the commit).
 
 ## Look and feel: Liquid Glass, native first — the APIs and the checklist

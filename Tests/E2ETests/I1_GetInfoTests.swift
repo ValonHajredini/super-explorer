@@ -821,10 +821,7 @@ struct I1_GetInfoTests {
         let env = try Self.makeEnv()
         defer { env.cleanup() }
         let file = env.path("one.txt")
-        var url = URL(fileURLWithPath: file)
-        var tags = URLResourceValues()
-        tags.tagNames = ["Work", "Urgent"]
-        try url.setResourceValues(tags)
+        try URL(fileURLWithPath: file).setTagNamesForTest(["Work", "Urgent"])
         try await Self.launch(env) { app in
             try await Self.select(app, env, ["one.txt"])
             try await app.key("cmd+i")

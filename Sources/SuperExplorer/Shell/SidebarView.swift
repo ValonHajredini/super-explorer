@@ -52,8 +52,7 @@ struct SidebarView: View {
         // sidebar longer than the window: a long Tags section, a Drop Stack with its list open) fade under the scroll-edge effect
         // instead of showing through it, text over text. The hard edge: with the folder's row and its legend (FS1) the card is tall
         // enough that the soft fade left the rows under it readable behind its text
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        .pinnedBottomBar {
             VStack(spacing: 0) {
                 ForEach(bottomSections) { section in
                     if case .view(let make) = section.content { make(context) }
@@ -300,6 +299,18 @@ private struct SidebarKeysStayInTheList: NSViewRepresentable {
             if let outline = view as? NSOutlineView { return outline }
             for child in view.subviews { if let found = outline(in: child) { return found } }
             return nil
+        }
+    }
+}
+
+private extension View {
+    /// `bar` pinned under the list: on macOS 26 a system bar with its own (hard) scroll edge; on macOS 15, which has none, a plain inset
+    /// on the material the sidebar draws.
+    @ViewBuilder func pinnedBottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(macOS 26, *) {
+            scrollEdgeEffectStyle(.hard, for: .bottom).safeAreaBar(edge: .bottom, spacing: 0) { bar() }
+        } else {
+            safeAreaInset(edge: .bottom, spacing: 0) { bar() }
         }
     }
 }

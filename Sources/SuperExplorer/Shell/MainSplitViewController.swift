@@ -13,6 +13,7 @@ final class MainSplitViewController: NSSplitViewController {
     private let contentItem: NSSplitViewItem
     private let contentController: ContentViewController
     private var statusBarLoop: ObservationLoop?
+    private let statusBar: StatusBarViewController
 
     init(context: WindowContext) {
         self.context = context
@@ -20,28 +21,23 @@ final class MainSplitViewController: NSSplitViewController {
         hosting.sizingOptions = []
         sidebarItem = NSSplitViewItem(sidebarWithViewController: hosting)
         contentController = ContentViewController(context: context)
-        contentItem = NSSplitViewItem(viewController: contentController)
+        let status = StatusBarViewController(context: context)
+        statusBar = status
+        // bars above the status bar (the path bar, where Finder has it): first in the list — a later bar sits below an earlier one
+        contentItem = BottomBars.makeContentItem(
+            content: contentController, bars: context.registry.bottomBars.items.map { $0.make(context) } + [status])
         super.init(nibName: nil, bundle: nil)
         sidebarItem.minimumThickness = Metrics.sidebarMinWidth
         sidebarItem.maximumThickness = Metrics.sidebarMaxWidth
         sidebarItem.canCollapse = true
         sidebarItem.allowsFullHeightLayout = false  // below the tabs and the toolbar, which span the window (TB1)
-        // the content runs under the floating sidebar and the toolbar; its safe area tells the views where the chrome is
-        contentItem.automaticallyAdjustsSafeAreaInsets = true
         addSplitViewItem(sidebarItem)
         // an inspector never squeezes the panes below one column of the list (Hap's Q2.2: the panes keep their minimum)
         contentItem.minimumThickness = Metrics.contentMinWidth
         addSplitViewItem(contentItem)
 
-        // bars above the status bar (the path bar, where Finder has it): added before it — a later accessory sits below an earlier one
-        for bar in context.registry.bottomBars.items { contentItem.addBottomAlignedAccessoryViewController(bar.make(context)) }
-        let status = NSSplitViewItemAccessoryViewController()
-        status.view = NSHostingView(rootView: StatusBarView(context: context))
-        status.view.frame.size.height = Metrics.statusBarHeight
-        status.automaticallyAppliesContentInsets = true
-        // View ▸ Hide Status Bar (ST1): the accessory goes, the list gets its room back
+        // View ▸ Hide Status Bar (ST1): the bar goes, the list gets its room back
         statusBarLoop = ObservationLoop { [weak status] in status?.isHidden = StatusBarVisibility.shared.isHidden }
-        contentItem.addBottomAlignedAccessoryViewController(status)
 
         // docked panes on the right (the preview pane); each controller sizes, collapses and remembers itself
         for inspector in context.registry.inspectors.items {
@@ -74,4 +70,24 @@ final class MainSplitViewController: NSSplitViewController {
     var isSidebarCollapsed: Bool { sidebarItem.isCollapsed }
 
     func focusActivePane() { contentController.focusActivePane() }
+}
+
+/// The status bar (ST1): the SwiftUI bar in a bottom bar of the content.
+private final class StatusBarViewController: BottomBarViewController {
+    private let context: WindowContext
+
+    init(context: WindowContext) {
+        self.context = context
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func loadView() {
+        let hosting = NSHostingView(rootView: StatusBarView(context: context))
+        hosting.frame.size.height = Metrics.statusBarHeight
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        hosting.heightAnchor.constraint(equalToConstant: Metrics.statusBarHeight).isActive = true
+        view = hosting
+    }
 }

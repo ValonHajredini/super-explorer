@@ -107,9 +107,16 @@ public enum TagStorage {
     @discardableResult
     public static func write(_ raws: [String], to url: URL) -> Bool {
         var target = url
-        var values = URLResourceValues()
-        values.tagNames = raws.map(TagCodec.name(ofRaw:))
-        let viaSystem = (try? target.setResourceValues(values)) != nil
+        let names = raws.map(TagCodec.name(ofRaw:))
+        let viaSystem: Bool
+        if #available(macOS 26, *) {
+            var values = URLResourceValues()
+            values.tagNames = names
+            viaSystem = (try? target.setResourceValues(values)) != nil
+        } else {
+            // macOS 15: `URLResourceValues.tagNames` has no setter before 26; the Foundation key behind it writes the same tags
+            viaSystem = (try? (target as NSURL).setResourceValue(names as NSArray, forKey: .tagNamesKey)) != nil
+        }
         if raws.isEmpty {
             // the setter follows a symbolic link, so does this (both act on the item the link points to, as every read here does)
             guard viaSystem else { return false }

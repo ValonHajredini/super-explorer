@@ -180,7 +180,7 @@ final class ImageViewerContentViewController: NSViewController {
 /// A short sentence over the top of the picture (X18): "This GIF can’t store a turn, so it is only turned here…". System glass holding a
 /// label; it takes no mouse, so it never gets between the user and the picture.
 final class ViewerNoticeView: NSView {
-    private let glass = NSGlassEffectView()
+    private let glass = GlassSurfaceView()
     private let label = NSTextField(wrappingLabelWithString: "")
 
     var text: String { label.stringValue }
@@ -228,7 +228,7 @@ final class ViewerNoticeView: NSView {
 
 /// The progress of a trim over the picture: a title, a determinate bar and Cancel, on system glass.
 final class ViewerProgressView: NSView {
-    private let glass = NSGlassEffectView()
+    private let glass = GlassSurfaceView()
     private let title = NSTextField(labelWithString: "")
     private let bar = NSProgressIndicator()
     private let cancelButton = NSButton(title: String(localized: "Cancel"), target: nil, action: nil)
@@ -299,7 +299,7 @@ final class HoverView: NSView {
 
 /// A round glass button over the picture's edge.
 final class EdgeStepButton: NSView {
-    private let glass = NSGlassEffectView()
+    private let glass = GlassSurfaceView()
     private let button = NSButton()
     var onPress: (() -> Void)?
 
@@ -320,7 +320,7 @@ final class EdgeStepButton: NSView {
         button.frame = NSRect(x: 0, y: 0, width: Self.side, height: Self.side)
         glass.cornerRadius = Self.side / 2
         glass.contentView = button
-        if #available(macOS 27, *) { glass.effectIsInteractive = true }
+        glass.effectIsInteractive = true
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
         setAccessibilityElement(false)

@@ -102,7 +102,7 @@ case "$DMG" in
   *) fail "the file name does not end in -$VERSION.dmg" ;;
 esac
 [ "$(plist LSApplicationCategoryType)" = "public.app-category.productivity" ] && pass "category: productivity" || fail "LSApplicationCategoryType is not public.app-category.productivity"
-[ "$(plist LSMinimumSystemVersion)" = "26.0" ] && pass "minimum macOS: 26.0" || fail "LSMinimumSystemVersion is not 26.0"
+[ "$(plist LSMinimumSystemVersion)" = "15.0" ] && pass "minimum macOS: 15.0" || fail "LSMinimumSystemVersion is not 15.0"
 [ -n "$(plist NSHumanReadableCopyright)" ] && pass "copyright: $(plist NSHumanReadableCopyright)" || fail "NSHumanReadableCopyright is empty"
 [ "$(plist SEDistributionBuild)" = "true" ] && pass "SEDistributionBuild is true (every SE_* variable is ignored)" || fail "SEDistributionBuild is not true: this is not a distribution build"
 case "$(plist SEUpdateFeedURL)" in
@@ -129,6 +129,8 @@ case "$SDK" in
   2[6-9].*|[3-9][0-9].*) pass "linked against SDK $SDK (Liquid Glass needs 26 or newer)" ;;
   *) fail "linked against SDK '$SDK': macOS would run it in compatibility mode, without Liquid Glass" ;;
 esac
+MINOS="$(otool -l "$BIN" 2>/dev/null | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+[ "$MINOS" = "15.0" ] && pass "runs on macOS $MINOS and newer (LC_BUILD_VERSION minos)" || fail "minos is '$MINOS', not 15.0: the app would not open on macOS 15"
 
 if [ "$FAILED" -eq 0 ]; then echo "all checks passed"; else echo "$FAILED check(s) FAILED"; fi
 exit "$([ "$FAILED" -eq 0 ] && echo 0 || echo 1)"

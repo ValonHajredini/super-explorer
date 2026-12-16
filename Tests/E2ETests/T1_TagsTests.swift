@@ -10,10 +10,7 @@ enum Tagging {
     /// Tag a file the way Finder does (the system's own setter). `colors` restores the digit of a custom tag afterwards: the setter writes
     /// every name that is not one of the seven standard ones with colour 0.
     static func set(_ names: [String], on path: String, colors: [String: Int] = [:]) throws {
-        var url = URL(fileURLWithPath: path)
-        var values = URLResourceValues()
-        values.tagNames = names
-        try url.setResourceValues(values)
+        try URL(fileURLWithPath: path).setTagNamesForTest(names)
         guard !colors.isEmpty else { return }
         let standard = ["Gray": 1, "Green": 2, "Purple": 3, "Blue": 4, "Yellow": 5, "Red": 6, "Orange": 7]
         let raws = names.map { "\($0)\n\(colors[$0] ?? standard[$0] ?? 0)" }

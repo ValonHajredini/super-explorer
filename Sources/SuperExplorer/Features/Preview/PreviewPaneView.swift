@@ -178,7 +178,6 @@ struct PreviewInfoSection: View {
                 .accessibilityIdentifier("preview.row:\(row.label)")
         case .tags(let tags):
             Text(Self.tagsText(tags))
-                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(tags.map(\.name).joined(separator: ", "))
                 .accessibilityIdentifier("preview.row:\(row.label)")

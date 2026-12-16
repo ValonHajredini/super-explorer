@@ -909,10 +909,7 @@ struct P1_PreviewPaneTests {
     func tags() async throws {
         let fx = try Fixture.make(["tagged.txt": "x", "plain.txt": "y"])
         defer { fx.delete() }
-        var values = URLResourceValues()
-        values.tagNames = ["Red", "Work"]
-        var url = URL(fileURLWithPath: fx.path("tagged.txt"))
-        try url.setResourceValues(values)
+        try URL(fileURLWithPath: fx.path("tagged.txt")).setTagNamesForTest(["Red", "Work"])
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             try await app.click(identifier: Self.entry(fx, "plain.txt"))
             try await Self.waitForTitle(app, "plain.txt")

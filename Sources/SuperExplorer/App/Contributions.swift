@@ -170,7 +170,7 @@ struct PaneGestureContribution: Contribution {
 struct BottomBarContribution: Contribution {
     let id: String
     var order: Int
-    var make: @MainActor (WindowContext) -> NSSplitViewItemAccessoryViewController
+    var make: @MainActor (WindowContext) -> BottomBarViewController
 }
 
 // MARK: status bar

@@ -94,10 +94,7 @@ struct K2_SettingsTests {
         let userData = try Self.makeUserData()
         defer { fx.delete(); home.delete(); try? FileManager.default.removeItem(at: userData) }
         // a tagged file, so the Tags section has a row
-        var values = URLResourceValues()
-        values.tagNames = ["Red"]
-        var notes = URL(fileURLWithPath: fx.path("notes.md"))
-        try notes.setResourceValues(values)
+        try URL(fileURLWithPath: fx.path("notes.md")).setTagNamesForTest(["Red"])
         let env = ["SE_SPOTLIGHT_ROOT": fx.path]
         let target = fx.path("Target")
 

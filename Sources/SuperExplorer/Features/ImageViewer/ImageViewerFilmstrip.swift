@@ -3,9 +3,9 @@ import SuperExplorerCore
 
 /// The filmstrip along the bottom of the viewer: one tile per picture of the sequence (the gallery strip's tile and thumbnail size, so
 /// the cache the icon and gallery views fill is reused), the one on show with the selection's ring, kept in the middle. A click shows
-/// that picture. The strip is a bottom accessory of the content (`NSSplitViewItem.addBottomAlignedAccessoryViewController`), so the
-/// system draws its edge — View ▸ Hide Filmstrip just hides the accessory.
-final class FilmstripAccessory: NSSplitViewItemAccessoryViewController, NSCollectionViewDataSource {
+/// that picture. The strip is a bottom accessory of the content (`BottomBars`: the system's accessory on macOS 26, a row under the picture
+/// on macOS 15) — View ▸ Hide Filmstrip just hides the bar.
+final class FilmstripAccessory: BottomBarViewController, NSCollectionViewDataSource {
     private let scroll = GalleryScrollView()
     private let strip = FilmstripView()
     private let layout = NSCollectionViewFlowLayout()
@@ -42,7 +42,6 @@ final class FilmstripAccessory: NSSplitViewItemAccessoryViewController, NSCollec
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.heightAnchor.constraint(equalToConstant: GalleryLayout.stripHeight).isActive = true
         view = scroll
-        automaticallyAppliesContentInsets = true
     }
 
     override func viewDidLayout() {

@@ -7,7 +7,7 @@ import SuperExplorerCore
 /// System glass (`NSGlassEffectView`) tinted `systemGreen` around a plain button — the glass keeps its tint in a window that is not the
 /// active one (a bezel style would go grey there). The title bar's item is the glass; the button inside is what VoiceOver and the test
 /// driver find (`updates.button`).
-final class UpdateCapsuleView: NSGlassEffectView {
+final class UpdateCapsuleView: GlassSurfaceView {
     private let button = NSButton()
     /// The green itself: a fill under the label that stays green in a window that is not the active one, where glass alone goes grey.
     private let fill = GreenFill()

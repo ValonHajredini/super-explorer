@@ -11,7 +11,7 @@ final class PathSuggestionDropdown {
 
     /// Made when the first suggestion is shown, not before: a window that exists but is never shown has no business in the app.
     private var panel: NSPanel?
-    private let glass = NSGlassEffectView()
+    private let glass = GlassSurfaceView()
     private let content = NSView()
     private let errorLabel = NSTextField(labelWithString: "")
     let list: PathSuggestionList
@@ -38,6 +38,7 @@ final class PathSuggestionDropdown {
         panel.isReleasedWhenClosed = false
         panel.tabbingMode = .disallowed  // never a tab of the browser window
         panel.setAccessibilityIdentifier("pathbar.dropdown")
+        glass.blendsBehindWindow()
         panel.contentView = glass
         return panel
     }
