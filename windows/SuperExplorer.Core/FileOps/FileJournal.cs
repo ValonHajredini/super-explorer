@@ -17,6 +17,8 @@ public enum JournalOp
     Extract,
     /// <summary>Deleted for good: nothing can bring it back, <c>To</c> is null.</summary>
     Delete,
+    /// <summary>Only the kind of an undo step made by the tags (w_40): a tag edit is no file operation and is never journaled.</summary>
+    Tags,
 }
 
 /// <summary>

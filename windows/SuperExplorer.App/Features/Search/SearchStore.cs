@@ -181,7 +181,7 @@ public sealed class SearchStore
         if (session.Running) Cancelled++;
         session.Cts?.Cancel();
         SearchNotes.Set(id, null);
-        if (session.Shown) _ = window.Model.Entries(id).SetOverrideAsync(null);
+        if (session.Shown && window.Model.State.Pane(id)?.TaggedFiles == null) _ = window.Model.Entries(id).SetOverrideAsync(null); // a tag's list took the place (w_40)
         Changed?.Invoke();
     }
 

@@ -57,7 +57,7 @@ internal sealed class LauncherController
     public PaneContext Context => context;
 
     public string Folder => context.Pane.Path;
-    public bool IsSearching => context.Pane.Search != null;
+    public bool IsSearching => context.Pane.HasOverlay; // a search, or the files of a tag (w_40)
     public string Target { get; private set; } = "";
     public LauncherResolved Resolved { get; private set; } = new("", [], true, true);
     public LauncherOrigin Origin { get; private set; } = new("", "");

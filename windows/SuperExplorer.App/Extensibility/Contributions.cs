@@ -16,6 +16,11 @@ public sealed record SidebarItem(string Path, string Title)
     public IReadOnlyList<SidebarAction> Menu { get; init; } = [];
     /// <summary>A small button at the end of the row (a drive's eject).</summary>
     public SidebarAction? Button { get; init; }
+    /// <summary>A coloured dot instead of the folder's icon (0xRRGGBB; a tag's colour); <see cref="Hollow"/> draws a ring (a tag with no colour).</summary>
+    public uint? TintRgb { get; init; }
+    public bool Hollow { get; init; }
+    /// <summary>The row is highlighted although it names no folder the pane is in (the tag whose list the pane shows).</summary>
+    public bool IsCurrent { get; init; }
 }
 
 /// <summary>A line of a row's menu, or its button. <see cref="Id"/> is part of the automation id.</summary>

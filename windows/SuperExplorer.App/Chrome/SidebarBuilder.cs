@@ -134,7 +134,8 @@ public sealed class SidebarBuilder
         // never a greyed row (selecting it would run it), never one inside a collapsed section
         sidebar.SelectedItem = sections.Where(s => s.Header.IsExpanded)
             .SelectMany(s => s.Header.MenuItems.OfType<NavigationViewItem>())
-            .FirstOrDefault(row => row.Tag is SidebarItem { IsDimmed: false, Activate: null } item && PathUtil.Same(item.Path, path));
+            .FirstOrDefault(row => row.Tag is SidebarItem { IsDimmed: false } item
+                && (item.IsCurrent || (item.Activate == null && PathUtil.Same(item.Path, path))));
     }
 
     private bool IsOff(Section section) => section.Contribution.IsOff?.Invoke(window.Services) == true;
@@ -145,7 +146,7 @@ public sealed class SidebarBuilder
         var items = await section.Contribution.Items(window);
         if (ticket != section.Ticket) return; // a newer answer is on its way
         var signature = string.Join('\n', items.Select(i =>
-            $"{i.Path}|{i.Title}|{i.IsDimmed}|{i.Button?.Id}|{string.Join(',', i.Menu.Select(m => m.Id))}"));
+            $"{i.Path}|{i.Title}|{i.IsDimmed}|{i.TintRgb}|{i.Hollow}|{i.IsCurrent}|{i.Button?.Id}|{string.Join(',', i.Menu.Select(m => m.Id))}"));
         section.Items = items;
         if (signature == section.Signature) return;
         section.Signature = signature;
@@ -165,9 +166,16 @@ public sealed class SidebarBuilder
     private NavigationViewItem MakeRow(Section section, SidebarItem item, int index)
     {
         var icon = new ImageIcon();
+        var dot = item.TintRgb is { } rgb
+            ? new FontIcon
+            {
+                Glyph = "\uEA3B", FontSize = 12,
+                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)),
+            }
+            : item.Hollow ? new FontIcon { Glyph = "\uEA3A", FontSize = 12 } : null;
         var row = new NavigationViewItem
         {
-            Content = Content(item), Tag = item, Icon = icon, Opacity = item.IsDimmed ? 0.45 : 1, SelectsOnInvoked = !item.IsDimmed,
+            Content = Content(item), Tag = item, Icon = (IconElement?)dot ?? icon, Opacity = item.IsDimmed ? 0.45 : 1, SelectsOnInvoked = !item.IsDimmed,
             MinHeight = RowHeight, FontSize = RowFontSize,
         };
         AutomationProperties.SetAutomationId(row, "sidebar:" + item.Path);
@@ -192,7 +200,7 @@ public sealed class SidebarBuilder
         }
         if (section.Contribution.DragFormat is { } format) MakeDraggable(row, format, item.Path);
         TakeDrops(row, section, () => index);
-        _ = LoadIconAsync(item.Path, icon);
+        if (dot == null) _ = LoadIconAsync(item.Path, icon);
         return row;
     }
 

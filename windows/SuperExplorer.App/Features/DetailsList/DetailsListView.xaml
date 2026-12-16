@@ -3,7 +3,8 @@
     x:Class="SuperExplorer.App.Features.DetailsList.DetailsListView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:SuperExplorer.App.Features.DetailsList">
+    xmlns:local="using:SuperExplorer.App.Features.DetailsList"
+    xmlns:tags="using:SuperExplorer.App.Features.Tags">
     <Grid x:Name="Root">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -46,12 +47,15 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="16" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Image Tag="file" Width="16" Height="16" Source="{x:Bind Icon, Mode=OneWay}"
                                    Opacity="{x:Bind IconOpacity, Mode=OneWay}" />
                             <TextBlock x:Name="NameText" Tag="file" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" Text="{x:Bind Name, Mode=OneWay}"
                                        Opacity="{x:Bind NameOpacity, Mode=OneWay}" />
+                            <!-- Finder-style colour dots at the end of the name (tags, w_40): collapsed while the file has none -->
+                            <tags:TagDotsStrip x:Name="TagDots" Grid.Column="2" />
                         </Grid>
                         <TextBlock local:ColumnsPanel.Column="date" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Modified, Mode=OneWay}" />
@@ -60,6 +64,8 @@
                         <TextBlock local:ColumnsPanel.Column="folder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Where, Mode=OneWay}" />
                         <TextBlock x:Name="SnippetText" local:ColumnsPanel.Column="match" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="TagsText" local:ColumnsPanel.Column="tags" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock local:ColumnsPanel.Column="kind" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Kind, Mode=OneWay}" />

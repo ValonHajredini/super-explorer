@@ -13,6 +13,7 @@ public static class UndoEngine
 {
     public static UndoOutcome Apply(UndoStep step, UndoDirection direction, IUndoDisk disk)
     {
+        if (step.Foreign is { } foreign) return foreign.Run(direction); // a tag edit (w_40): the owner knows how
         var fromDone = direction == UndoDirection.Undo;
         var done = new List<UndoItem>();
         var failures = new List<UndoFailure>();

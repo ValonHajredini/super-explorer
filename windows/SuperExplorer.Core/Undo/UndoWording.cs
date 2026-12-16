@@ -6,6 +6,7 @@ public static class UndoWording
     /// <summary>"Move of “a.txt”", "Copy of 3 items", "Rename", "New folder", "Delete".</summary>
     public static string Action(UndoStep step)
     {
+        if (step.Foreign != null) return step.Foreign.Wording;
         var count = step.Items.Count;
         string Of(string noun)
         {
@@ -47,7 +48,7 @@ public static class UndoWording
         {
             UndoFailureReason.Gone => $"“{name}” is no longer there, so it can’t be put back.",
             UndoFailureReason.Replaced => $"“{name}” has been replaced by another item since, so it was left alone.",
-            UndoFailureReason.ChangedSince => $"“{name}” has changed since it was made, so it was left alone.",
+            UndoFailureReason.ChangedSince => failure.Message.Length > 0 ? failure.Message : $"“{name}” has changed since it was made, so it was left alone.",
             UndoFailureReason.NameTaken => $"There is already an item named “{name}” in “{PathUtil.Name(where)}”.",
             UndoFailureReason.FolderMissing => $"The folder “{PathUtil.Name(where)}” no longer exists.",
             UndoFailureReason.NotInBin => $"“{name}” is no longer in the Recycle Bin.",
