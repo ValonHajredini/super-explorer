@@ -14,6 +14,11 @@ struct GroupPopoverView: View {
     @State private var editing = false
     @State private var draft = ""
     @FocusState private var nameFocused: Bool
+    /// G2: what the search box above the folders holds.
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+    /// False for the first moments of the popover, while the system picks the first field to focus (it must not end a rename that is just starting).
+    @State private var settled = false
 
     private var state: GroupsWindowState { GroupsWindowState.state(for: context.window) }
 
@@ -30,6 +35,7 @@ struct GroupPopoverView: View {
     private func content(_ group: FolderGroup) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             header(group)
+            searchField
             folderGrid(group)
             Divider()
             colourRow(group)
@@ -42,11 +48,14 @@ struct GroupPopoverView: View {
             footer(group)
         }
         .padding(16)
-        .frame(width: 376)
+        .frame(width: GroupPopoverLayout.width(columns: columns(group)))
         .onAppear {
             if state.consumeRenameRequest() { beginRename(group) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settled = true }
         }
-        .onExitCommand { if editing { editing = false } else { state.close() } }
+        .onExitCommand {
+            if searchFocused, !query.isEmpty { query = "" } else if editing { editing = false } else if !query.isEmpty { query = "" } else { state.close() }
+        }
         // a name that is still being typed when the popover goes away (a click outside) is kept, as Finder keeps a name you click away from
         .onDisappear { if editing, let group = GroupsStore.shared.group(groupID) { commitName(group) } }
         .accessibilityElement(children: .contain)
@@ -122,18 +131,66 @@ struct GroupPopoverView: View {
 
     // MARK: folders
 
-    private func folderGrid(_ group: FolderGroup) -> some View {
-        // three rows at most, then it scrolls: a group of thirty folders is not a popover the height of the screen
-        ScrollView(.vertical) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 120), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
-                ForEach(group.folders, id: \.path) { folder in
-                    GroupFolderTile(group: group, folder: folder, context: context)
+    /// G2: four tiles to a row at most, fewer on a narrow screen or for a small group — the same count while a search narrows the list, so
+    /// the popover does not change width under the pointer.
+    private func columns(_ group: FolderGroup) -> Int {
+        let screen = context.window.window?.screen ?? NSScreen.main
+        return GroupPopoverLayout.columns(tiles: group.folders.count + 1, screenWidth: screen?.visibleFrame.width ?? 1440)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(String(localized: "Search folders"), text: $query)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                // going to the search box ends a rename that was still open (the name is kept, as when the popover goes away)
+                .onChange(of: searchFocused) { _, focused in
+                    if focused, settled, editing, let group = GroupsStore.shared.group(groupID) { commitName(group) }
                 }
-                AddFolderTile(group: group, context: context)
+                .accessibilityLabel(Text(String(localized: "Search folders in the group")))
+                .accessibilityIdentifier("groups.search-field")
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "Clear the search"))
+                    .accessibilityLabel(Text(String(localized: "Clear the search")))
+                    .accessibilityIdentifier("groups.search-clear")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("groups.search")
+    }
+
+    private func folderGrid(_ group: FolderGroup) -> some View {
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let shown = GroupPopoverLayout.filter(group.folders, query: query)
+        let grid = Array(
+            repeating: GridItem(.flexible(minimum: 96), spacing: GroupPopoverLayout.tileSpacing, alignment: .top), count: columns(group))
+        // two and a bit rows (four tiles each), then it scrolls: a group of thirty folders is not a popover the height of the screen
+        return ScrollView(.vertical) {
+            if searching && shown.isEmpty {
+                Text(String(localized: "No folders match \u{201C}\(query)\u{201D}"))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 96)
+                    .accessibilityIdentifier("groups.search-empty")
+            } else {
+                LazyVGrid(columns: grid, alignment: .leading, spacing: GroupPopoverLayout.tileSpacing) {
+                    ForEach(shown, id: \.path) { folder in
+                        GroupFolderTile(group: group, folder: folder, context: context)
+                    }
+                    // adding a folder is not part of a search
+                    if !searching { AddFolderTile(group: group, context: context) }
+                }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: 290)
+        .frame(maxHeight: 240)
         .fixedSize(horizontal: false, vertical: true)
     }
 

@@ -1548,6 +1548,12 @@ Packages and files in the selection are left out (the title counts the folders).
   accessibility tree; right-click Open / Remove from Group), **Add Folder** (the system's `NSOpenPanel` as a sheet, starting in the group's folder), the seven
   system tag colours (`GroupColor.nsColor`, a button each with the selection as its accessibility *value*), Show in Sidebar, Ungroup. A popover that is asked for while its tile
   is not on screen yet (the sidebar click from another folder) waits a beat for the tile — the tile presents it, from `GroupsWindowState` (`openGroupID`, per window).
+- **The popover's grid and search (G2):** Core `GroupPopoverLayout` — at most **four tiles to a row** (`columns(tiles:screenWidth:)`: fewer for a small group, and only as many as take 60 % of the
+  window's screen), the popover as wide as its tiles need (never under 376 pt), the column count fixed by the whole group so a search does not resize it. A **search box**
+  (`groups.search-field`, clear button `groups.search-clear`, empty line `groups.search-empty`) above the grid narrows the folders by name (`filter`: `NameMatcher`, case / accents /
+  Unicode form ignored); no Add Folder tile while searching; Esc clears the search before it closes the popover; going to the search ends an open rename (after the first 0.5 s, while the
+  system picks the first field). The grid shows about two and a half rows (240 pt) then scrolls: the popover stays under 560 pt. The strip's tile glyph keeps its four folders
+  small (12 pt, 7 / 5 pt apart) inside the rounded square.
 - **Gotchas:** `.help()` on a container swallowed the clicks of a Button inside it (put it on the leaf); `screencapture -l` of the popover alone fails ("could not create image
   from window") but the popover is inside the compositor picture of its parent window; mutating `GroupBook` members cannot be called inside `#expect`.
 - **Dragging and groups (D2):** done — see "Drag and drop everywhere (D2)" in the D1 section: ⌥⌘ + a folder dropped on a folder makes a group, a group's tile takes drops, the

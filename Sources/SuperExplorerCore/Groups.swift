@@ -404,6 +404,38 @@ public enum GroupText {
     }
 }
 
+/// How the open group's popover lays its folders out (G2): at most four tiles on a row, fewer when the screen is narrow or the group is
+/// small, and the search box above them.
+public enum GroupPopoverLayout {
+    public static let tileWidth: CGFloat = 108
+    public static let tileSpacing: CGFloat = 8
+    public static let padding: CGFloat = 16
+    /// The popover is never narrower than this (the header, the colour row and the footer text need it).
+    public static let minimumWidth: CGFloat = 376
+    public static let maxColumns = 4
+
+    /// Tiles per row: up to `maxColumns`, never more than the tiles there are (the folders and the Add Folder tile), and only as many
+    /// as take at most 60 % of the screen's width (`screenWidth` = the visible width of the window's screen).
+    public static func columns(tiles: Int, screenWidth: CGFloat) -> Int {
+        var n = min(maxColumns, max(1, tiles))
+        while n > 1, width(columns: n) > screenWidth * 0.6 { n -= 1 }
+        return n
+    }
+
+    /// The popover's width for `columns` tiles a row.
+    public static func width(columns: Int) -> CGFloat {
+        let tiles = CGFloat(columns) * tileWidth + CGFloat(max(0, columns - 1)) * tileSpacing + 2 * padding
+        return max(minimumWidth, tiles)
+    }
+
+    /// The folders whose name contains `query` (case, accents and Unicode form ignored, as every search in the app); all of them for a blank query.
+    public static func filter(_ folders: [GroupFolder], query: String) -> [GroupFolder] {
+        let matcher = NameMatcher(query: query.trimmingCharacters(in: .whitespacesAndNewlines))
+        if matcher.isEmpty { return folders }
+        return folders.filter { matcher.matches(PathUtil.url($0.path).lastPathComponent) }
+    }
+}
+
 /// "A folder was renamed or moved: everything at or under it is now at or under its new place" for the paths a group keeps.
 /// (U1's `PathRebase` is the app-wide version; this one is what groups use until it is on main and says the same.)
 public enum GroupMoves {
