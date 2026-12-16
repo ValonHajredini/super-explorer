@@ -480,11 +480,31 @@ construction; what is left to police is only what this app does itself with a li
   `.find.field`, `.find.count`, `.find.next`, `.find.previous`, `.password`, `.unlock`, `.link:<page>:<n>`. Commands: `preview.pdf.find`, `.find-next`, `.find-previous`, `.next-page`,
   `.previous-page`; e2e-only `preview.pdf.e2e-goto`. `SE_PREVIEW_DELAY_MS` also delays PDF opening and drawing under e2e. No dependency was added.
 
+## A terminal inside the window (w_41: `Features/Terminal`, `Assets/terminal`, Core `Terminal/`, Shell `PseudoConsole.cs`)
+
+A terminal is a pane whose view mode is `terminal`; the pane's path is the folder its shell is in, so splits and the session work on it unchanged (a restored terminal pane starts a new shell). The behaviour is the Mac's (CLAUDE.md, "Terminal (TM1)").
+
+- **Open:** Ctrl+` (files to the tab's terminal and back; View menu), "Open terminal here" on a folder's and the background's right-click menu, a path bar crumb, a sidebar row, File and View menus. Where it goes is `TabState.PlaceTerminal` (split right, else the neighbouring file pane, else the tab grows, else the nearest terminal).
+- **Shell:** PowerShell (7 when installed, else Windows PowerShell), Command Prompt or a WSL distribution, in Settings > General; kept in `settings\terminal.json`. A change applies to terminals opened from then on.
+- **The process:** ConPTY (`PseudoConsoleSession`), the shell and everything it starts in one Job Object with kill-on-close. Ending a terminal closes the pseudo console, waits 1.5 s and ends the job; nothing is ever ended by name.
+- **The shell's folder:** a small prompt hook (never written into the user's files) sends a private OSC code with a per-shell secret. It also says when the shell waits for a command, which is what "busy" and "may a `cd` be typed" rest on (`TerminalStatus`): nothing is typed into a running command or a half-typed line.
+- **Text:** dropped or pasted files type their paths quoted for the shell (`TerminalText`), with no Enter.
+- **Keys:** every key is the shell's except `TerminalRules.AppChords`. Ctrl+C copies a selection and interrupts without one; Ctrl+V / Ctrl+Shift+V paste; Ctrl+Shift+A selects all; Ctrl+Shift+K clears; right-click copies the selection, else pastes. Clear also has the shell redraw (Ctrl+L, or `cls` in cmd at an empty prompt), because ConPTY keeps a screen of its own.
+- **Closing** a pane, a smaller layout, a tab, a window (also its X button) or the app while a command runs asks first (`TerminalCloseGuard`). A new way of ending a pane must go through it.
+- **Preview** stays away while the tab has a terminal; "Preview pane" brings it for that tab without changing the saved choice.
+
+**The terminal control is [xterm.js](https://github.com/xtermjs/xterm.js)** (6.0.0 with the fit 0.11.0 and unicode11 0.9.0 add-ons), MIT licence, the files and licences under `SuperExplorer.App/Assets/terminal`, drawn in a WebView2. Why: it is a mature, widely used VT parser and renderer (VS Code's terminal), handles selection, scrollback, wide characters, IME and ConPTY's quirks, and WebView2 is already used by the preview pane, so nothing new has to be installed. Alternatives: Windows Terminal's control is not published as a supported library; writing a VT renderer is a project of its own. Nothing is fetched at run time. The page has a `default-src 'none'` policy, cannot navigate, open windows, download or get any permission, and no clipboard or web-link add-on is loaded, so a program in the terminal cannot read or set the clipboard: copy and paste are done by the app.
+
+One workaround in `terminal.js`: for characters sent as `VK_PACKET` (emoji panel, on-screen and remote keyboards, the tests' typing) Chromium names every key press after the first one; the page takes the character from the key press event instead.
+
+Tests run the shells without profile scripts (`SE_TERMINAL_PROFILE` names a fixture script for PowerShell, cmd gets `/D`), use a private clipboard file, and read the screen from the test state `terminal`. `SE_E2E_CONFIRM_QUIT=1` makes the driver's quit ask like the user's Exit.
+
 ## Dependencies (and why)
 
 | Package | Why |
 |---|---|
 | Microsoft.WindowsAppSDK | WinUI 3 — the owner's choice of UI |
+| xterm.js 6.0.0, addon-fit 0.11.0, addon-unicode11 0.9.0 (MIT; vendored files, not a package) | the terminal's VT parser and renderer (w_41), see "A terminal inside the window" |
 | Microsoft.Windows.CsWin32 | generates the Win32 / shell signatures we call, instead of hand-written P/Invoke (build-time only) |
 | Markdig | reads Markdown (CommonMark plus pipe tables, task lists, strikethrough, bare links) into the block model of the text preview (w_32), in pure Core: it only parses — no HTML is produced, nothing is fetched or run |
 | xunit, xunit.runner.visualstudio, Microsoft.NET.Test.Sdk | the test framework (test projects only) |
