@@ -33,9 +33,14 @@ public enum PreviewWidth {
     public static let standard: Double = 300
     /// Default in a narrow window or with four panes, so the panes stay usable.
     public static let compact: Double = 260
-    /// The user can drag the pane's edge between these two.
+    /// The user can drag the pane's edge between `minimum` and `maximum(windowWidth:)`.
     public static let minimum: Double = 240
-    public static let maximum: Double = 640
+    /// The widest the pane may be: this share of the window (the sidebar and one list column still keep their own minimums,
+    /// so with the sidebar showing a window may leave the pane less).
+    public static let maximumShare: Double = 0.75
+
+    /// The widest the pane can be in a window this wide.
+    public static func maximum(windowWidth: Double) -> Double { max(minimum, (windowWidth * maximumShare).rounded(.down)) }
     /// A window narrower than this (points) gets the compact default.
     public static let narrowWindow: Double = 1100
 
@@ -63,14 +68,14 @@ public enum PreviewWidth {
     }
 
     /// A saved / dragged width brought into its range; `available` is the most the window leaves the pane.
-    public static func clamp(_ width: Double, available: Double = maximum) -> Double {
-        let upper = max(minimum, min(maximum, available))
+    public static func clamp(_ width: Double, windowWidth: Double, available: Double = .infinity) -> Double {
+        let upper = max(minimum, min(maximum(windowWidth: windowWidth), available))
         return min(upper, max(minimum, width)).rounded()
     }
 
     /// What the pane measures right now: the user's width if there is one, else the default for this window.
-    public static func resolved(saved: Double?, windowWidth: Double, paneCount: Int = 1, available: Double = maximum) -> Double {
-        clamp(saved ?? defaultWidth(windowWidth: windowWidth, paneCount: paneCount), available: available)
+    public static func resolved(saved: Double?, windowWidth: Double, paneCount: Int = 1, available: Double = .infinity) -> Double {
+        clamp(saved ?? defaultWidth(windowWidth: windowWidth, paneCount: paneCount), windowWidth: windowWidth, available: available)
     }
 }
 

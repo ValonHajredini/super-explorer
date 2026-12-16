@@ -548,7 +548,7 @@ struct P1_PreviewPaneTests {
             let widest = Self.preview(try await app.state()).width
             try await app.waitUntil("the widest width is saved") { abs(($0.feature("preview")["savedWidth"].double ?? 0) - widest) < 1.5 }
             let listAtWidest = try await Self.listWidth(app)
-            #expect(widest <= 640 && listAtWidest >= 319, "the list keeps its minimum: pane \(widest), list \(listAtWidest)")
+            #expect(widest > 640 && listAtWidest >= 319, "the list keeps its minimum: pane \(widest), list \(listAtWidest)")
 
             // dragging the edge shut is the system's way of hiding an inspector: the same as ⇧⌘P, so it is remembered the same way
             try await drag(to: 100)

@@ -17,12 +17,19 @@ struct PreviewPaneTests {
     }
 
     @Test func aDraggedOrSavedWidthStaysBetweenTheMinimumAndMaximum() {
-        #expect(PreviewWidth.clamp(100) == PreviewWidth.minimum)
-        #expect(PreviewWidth.clamp(5000) == PreviewWidth.maximum)
-        #expect(PreviewWidth.clamp(401.4) == 401)
+        #expect(PreviewWidth.clamp(100, windowWidth: 1400) == PreviewWidth.minimum)
+        #expect(PreviewWidth.clamp(5000, windowWidth: 1400) == 1050)  // 75 % of the window
+        #expect(PreviewWidth.clamp(401.4, windowWidth: 1400) == 401)
         // the window may leave less than the maximum, never less than the minimum
-        #expect(PreviewWidth.clamp(600, available: 500) == 500)
-        #expect(PreviewWidth.clamp(600, available: 100) == PreviewWidth.minimum)
+        #expect(PreviewWidth.clamp(600, windowWidth: 1400, available: 500) == 500)
+        #expect(PreviewWidth.clamp(600, windowWidth: 1400, available: 100) == PreviewWidth.minimum)
+    }
+
+    @Test func theMaximumIsThreeQuartersOfTheWindow() {
+        #expect(PreviewWidth.maximum(windowWidth: 1400) == 1050)
+        #expect(PreviewWidth.maximum(windowWidth: 2000) == 1500)
+        #expect(PreviewWidth.maximum(windowWidth: 801) == 600)  // rounded down
+        #expect(PreviewWidth.maximum(windowWidth: 200) == PreviewWidth.minimum)  // a tiny window still gets the minimum
     }
 
     @Test func theUsersWidthBeatsTheDefault() {
@@ -30,6 +37,7 @@ struct PreviewPaneTests {
         #expect(PreviewWidth.resolved(saved: nil, windowWidth: 900) == PreviewWidth.compact)
         #expect(PreviewWidth.resolved(saved: 500, windowWidth: 900) == 500)
         #expect(PreviewWidth.resolved(saved: 500, windowWidth: 1440, available: 420) == 420)
+        #expect(PreviewWidth.resolved(saved: 1000, windowWidth: 1440) == 1000)
         #expect(PreviewWidth.resolved(saved: 50, windowWidth: 1440) == PreviewWidth.minimum)
     }
 

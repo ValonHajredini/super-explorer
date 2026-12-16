@@ -257,7 +257,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         self.item = item
         self.split = split
         item.minimumThickness = CGFloat(PreviewWidth.minimum)
-        item.maximumThickness = CGFloat(PreviewWidth.maximum)
+        item.maximumThickness = maximumWidth
         item.canCollapse = true
         // a collapsed item's view is not loaded until it is shown: start collapsed when the user hid the pane
         applyVisibility(currentShown(), animated: false)
@@ -372,6 +372,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         // — the width it last had, or a fraction of the window); the limits go back to the user's range a moment later.
         let pinned = shown && item.isCollapsed && split != nil && split!.splitView.bounds.width > 0
         if pinned {
+            limitsPinned = true
             let width = wantedWidth()
             item.minimumThickness = width
             item.maximumThickness = width
@@ -388,6 +389,21 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     }
 
     private var releaseGeneration = 0
+    /// While the pane opens its limits are pinned to one width; `refreshMaximum` leaves them alone until they are released.
+    private var limitsPinned = false
+
+    /// The widest the pane may be: `PreviewWidth.maximumShare` of the window (the sidebar and the list's minimum column can still
+    /// leave it less: AppKit holds those).
+    private var maximumWidth: CGFloat {
+        let width = split?.splitView.bounds.width ?? 0
+        return CGFloat(PreviewWidth.maximum(windowWidth: Double(width > 0 ? width : Metrics.windowSize.width)))
+    }
+
+    /// The window changed size: the 75 % follows it.
+    private func refreshMaximum() {
+        guard !limitsPinned, let item, abs(item.maximumThickness - maximumWidth) > 0.5 else { return }
+        item.maximumThickness = maximumWidth
+    }
 
     private func releaseThicknessSoon() {
         releaseGeneration += 1
@@ -395,8 +411,9 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(450))
             guard let self, generation == releaseGeneration, let item else { return }
+            limitsPinned = false
             item.minimumThickness = CGFloat(PreviewWidth.minimum)
-            item.maximumThickness = CGFloat(PreviewWidth.maximum)
+            item.maximumThickness = maximumWidth
             windowResized()  // a window resize while the limits were pinned could not move the pane: now it can
         }
     }
@@ -415,6 +432,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
 
     private func dividersMoved() {
         if userCollapsedOrExpanded() { return }
+        refreshMaximum()
         checkRoom()
         subviewsResized()
         windowResized()
@@ -449,7 +467,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         guard let splitView = split?.splitView else { return CGFloat(PreviewWidth.standard) }
         let available = Double(splitView.bounds.width - restingSidebarWidth - contentMinimum - splitView.dividerThickness)
         return CGFloat(
-            PreviewWidth.resolved(saved: draggedWidth ?? savedWidth, windowWidth: windowWidth, paneCount: paneCount, available: available))
+            PreviewWidth.resolved(saved: draggedWidth ?? savedWidth, windowWidth: Double(splitView.bounds.width), paneCount: paneCount, available: available))
     }
 
     private func applyWidth() {
@@ -490,7 +508,7 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
         // the event being handled right now must be the user's pointer on the divider (a stale mouse-up from an earlier click is not:
         // the window being resized by something else must not be taken for a chosen width)
         guard let type = NSApp.currentEvent?.type, [.leftMouseDragged, .leftMouseDown].contains(type) else { return }
-        draggedWidth = Double(PreviewWidth.clamp(Double(width)))
+        draggedWidth = Double(PreviewWidth.clamp(Double(width), windowWidth: Double(split?.splitView.bounds.width ?? CGFloat(windowWidth))))
         persistSoon()
     }
 
