@@ -137,6 +137,7 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate, Close
     func holdWalks() {
         guard !isHoldingWalks else { return }
         FolderSizeWalkGate.shared.hold(reason: Self.holdReason)
+        FolderIcons.shared.setHoldsPrivacyGuarded(true, home: AppServices.shared.environment.home)
         isHoldingWalks = true
     }
 
@@ -169,6 +170,7 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate, Close
         if isHoldingWalks {
             isHoldingWalks = false
             FolderSizeWalkGate.shared.release(reason: Self.holdReason)
+            FolderIcons.shared.setHoldsPrivacyGuarded(false, home: AppServices.shared.environment.home)
         }
         NotificationCenter.default.post(name: Self.didClose, object: self)
     }

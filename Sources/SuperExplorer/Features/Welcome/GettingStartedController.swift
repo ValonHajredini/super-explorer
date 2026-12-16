@@ -72,6 +72,7 @@ final class GettingStartedController: NSObject, NSPopoverDelegate {
             // Start Exploring — otherwise at the first look, once a restored window has appeared)
             previous = AppServices.shared.windows.controllers.isEmpty ? nil : currentSignals()
             let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+            timer.tolerance = 0.05  // a checklist can stay up for weeks: let the system batch the wake-ups
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         } else {

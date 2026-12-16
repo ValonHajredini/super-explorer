@@ -93,7 +93,7 @@ struct ON1_WelcomeTests {
                 x: welcome["frame"]["x"].double ?? 0, y: welcome["frame"]["y"].double ?? 0, width: welcome["frame"]["width"].double ?? 0,
                 height: welcome["frame"]["height"].double ?? 0)
             #expect(frame.size == CGSize(width: 680, height: 620))
-            #expect(abs(frame.midX - browser.midX) < 2 && abs(frame.midY - browser.midY) < 2)
+            #expect(abs(frame.midX - browser.midX) < 2 && abs(frame.midY - browser.midY) < 2, "welcome \(frame) browser \(browser)")
             #expect(state.otherWindows.contains("Welcome to Super Explorer"))
             // it is the KEY window and stays so: the browser window does not take the keyboard back a moment later (Return works at once)
             #expect(welcome["isKey"].bool == true)
@@ -516,6 +516,36 @@ struct ON1_WelcomeTests {
             try await Self.waitClosed(app)
             try await app.waitUntil("sizes are measured") { $0.feature("folder-size")["results"].int ?? 0 >= 1 }
             #expect(try await app.state().feature("folder-size")["holds"].strings.isEmpty)
+        }
+    }
+
+    /// A first launch at Home lists Desktop, Documents and Downloads; Quick Look reads a folder to draw its paper sheet, so while Welcome is
+    /// open those three keep the plain icon (nothing asks Quick Look about them), and they get Quick Look's icon once it is closed.
+    @Test func quickLookIsNotAskedAboutTheThreeFoldersWhileItIsOpen() async throws {
+        let home = try Fixture.makeHome(["Desktop/a.txt": "a", "Documents/b.txt": "b", "Downloads/c.txt": "c"])
+        defer { home.delete() }
+        let userData = try Self.makeUserData()
+        defer { try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: home.path, home: home.path, userData: userData.path, env: Self.firstRun) { app in
+            let w = try await Self.welcome(app)
+            try await Task.sleep(for: .milliseconds(1500))
+            @Sendable func rows(_ state: JSONValue) -> [(name: String, source: String)] {
+                state["icons"].array.compactMap { row in
+                    guard let path = row["path"].string, let name = ["Desktop", "Documents", "Downloads"].first(where: { path == home.path + "/" + $0 }) else { return nil }
+                    return (name, row["source"].string ?? "")
+                }
+            }
+            let held = try await app.state().feature("folderIcons")
+            #expect(held["holdsPrivacyGuarded"].bool == true)
+            let before = rows(held)
+            #expect(before.count == 3 && before.allSatisfy { $0.source != "quicklook" }, "plain icons while Welcome is open: \(before)")
+            try await w.click(identifier: "welcome.skip")
+            try await Self.waitClosed(app)
+            #expect(try await app.state().feature("folderIcons")["holdsPrivacyGuarded"].bool == false)
+            try await app.waitUntil("the three folders get Quick Look's icon") { state in
+                let now = rows(state.feature("folderIcons"))
+                return now.count == 3 && now.allSatisfy { $0.source == "quicklook" }
+            }
         }
     }
 }

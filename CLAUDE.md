@@ -3084,7 +3084,8 @@ The first thing a new user sees. **ON1** is a Welcome window with five steps; **
   rows. System shapes and colours only (light, dark, any accent), one accessibility description per step; a badge sits beside what it names, never on it.
 - **Folders (step 5, "Allow Access…").** While the first-run window is open `FolderSizeStore` starts no walk: `FolderSizeWalkGate` has named holds (`hold(reason:)`,
   additive; the e2e `hold-walks` is the same gate), taken at launch in `register` (before the first window asks for a size) and let go when the window closes
-  (`features["folder-size"].holds`). A held walk reads nothing. Nothing else touches Desktop, Documents or Downloads at a first launch on Home in the default list
+  (`features["folder-size"].holds`). A held walk reads nothing. So does Quick Look's folder icon (X16, it reads a folder to draw its paper sheet): while the window is open `FolderIcons.holdsPrivacyGuarded`
+  keeps the plain icon for those three folders and posts `didChange` for them when it is let go. Nothing else touches them at a first launch on Home in the default list
   view: the icon view's `FolderItemCounts` would (it is not the default) and a selected folder's preview pane counts its items — both only after a user action. The
   button asks the three folders one after the other, off the main thread (`FolderAccessProbe`: `opendir`, which is what makes macOS ask and waits for the answer;
   `EPERM` / `EACCES` = "not allowed"), shows "Desktop — Allowed" / "Documents — Not allowed", offers **Open Privacy Settings…** (`PrivacySettings.open`) when one was

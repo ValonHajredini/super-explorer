@@ -83,11 +83,12 @@ struct ON2_GettingStartedTests {
             let suffix = appearance == .dark ? "-dark" : ""
             try await Self.run(appearance: appearance) { app, fx, _ in
                 try await Self.started(app, closeList: false)
+                // the list that opened by itself is put away: the picture is of the capsule in the title bar (the list has its own)
+                try await Self.closeTheList(app)
                 if appearance == .light {
                     try await app.screenshot("ON2-capsule")
                 }
                 // two lines done, so the picture shows both kinds of line
-                try await Self.closeTheList(app)
                 try await app.key("cmd+l")
                 try await Self.waitTicked(app, "type-path")
                 try await app.key("escape")
