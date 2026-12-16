@@ -26,6 +26,8 @@ final class PaletteFeature: Feature {
 /// The one palette that can be open.
 enum Palette {
     private static var open: (panel: PalettePanel, view: PaletteViewController)?
+    /// A palette is on screen (read-only: Getting Started's "Open the command palette" ticks when this turns true).
+    static var isOpen: Bool { open != nil }
     private static var clickMonitor: Any?
 
     static func present(in context: CommandContext) {

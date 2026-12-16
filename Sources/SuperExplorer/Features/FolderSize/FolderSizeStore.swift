@@ -327,16 +327,28 @@ final class FolderSizeStore {
     var liveWatchedRoots: [String] { watcher?.liveRoots ?? [] }
 }
 
-/// e2e only (`SE_E2E=1`): holds every walk before it starts, so a test can look at the "Calculating…" state, scroll a row away while its
-/// walk is still waiting, and count how many walks run at once.
+/// Holds every walk before it starts. Two kinds of hold, either keeps the gate shut:
+/// - e2e only (`SE_E2E=1`): `hold()` / `release()` — a test looks at the "Calculating…" state, scrolls a row away while its walk is still
+///   waiting, and counts how many walks run at once;
+/// - a **reason** (`hold(reason:)` / `release(reason:)`, additive, ON1): the Welcome window holds the walks while it is open, so macOS asks
+///   about Desktop, Documents and Downloads when the user presses "Allow Access…" and not as a side effect of measuring the home folder.
+///   A held walk reads nothing: it waits at the gate before the first file is touched.
 nonisolated final class FolderSizeWalkGate: Sendable {
     static let shared = FolderSizeWalkGate()
-    private let state = Mutex(false)
+    private struct State {
+        var test = false
+        var reasons: Set<String> = []
+    }
+    private let state = Mutex(State())
     private let waiting = Mutex(0)
 
-    func hold() { state.withLock { $0 = true } }
-    func release() { state.withLock { $0 = false } }
-    var isHeld: Bool { state.withLock { $0 } }
+    func hold() { state.withLock { $0.test = true } }
+    func release() { state.withLock { $0.test = false } }
+    func hold(reason: String) { state.withLock { _ = $0.reasons.insert(reason) } }
+    func release(reason: String) { state.withLock { _ = $0.reasons.remove(reason) } }
+    var isHeld: Bool { state.withLock { $0.test || !$0.reasons.isEmpty } }
+    /// Why walks are held, sorted (the test driver): "test" is the e2e hold.
+    var holds: [String] { state.withLock { ($0.test ? ["test"] : []) + $0.reasons.sorted() } }
     /// Walks that have been started and are waiting at the gate.
     var waitingCount: Int { waiting.withLock { $0 } }
 

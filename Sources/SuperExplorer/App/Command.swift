@@ -68,7 +68,7 @@ struct KeyChord: Equatable {
 /// Where a command appears in the menu bar (the bar is built from the commands — see `MenuBuilder`).
 struct MenuPlacement {
     enum Menu: String, CaseIterable {
-        case file = "File", edit = "Edit", view = "View", go = "Go", window = "Window"
+        case file = "File", edit = "Edit", view = "View", go = "Go", window = "Window", help = "Help"
 
         /// The menu's title as the user reads it.
         var title: String {
@@ -78,6 +78,7 @@ struct MenuPlacement {
             case .view: String(localized: "View")
             case .go: String(localized: "Go")
             case .window: String(localized: "Window")
+            case .help: String(localized: "Help")
             }
         }
     }
@@ -100,6 +101,7 @@ struct MenuPlacement {
     }
     static func go(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .go, group: group, order: order) }
     static func window(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .window, group: group, order: order) }
+    static func help(_ group: Int = 50, order: Int = 100) -> MenuPlacement { .init(menu: .help, group: group, order: order) }
 }
 
 /// A user-visible action: it has an id, can have a shortcut and a menu line, runs against a `CommandContext`, and

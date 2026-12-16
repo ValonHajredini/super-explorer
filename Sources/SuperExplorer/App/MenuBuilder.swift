@@ -55,16 +55,15 @@ enum MenuBuilder {
                 menu.addItem(.separator())
                 menu.addItem(withTitle: String(localized: "Bring All to Front"), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
                 NSApp.windowsMenu = menu
+            case .help:
+                // the system's Help menu: AppKit adds its search field to an (even empty) menu set here
+                NSApp.helpMenu = menu
             default:
                 break
             }
             addTopLevel(main, title: placement.title, menu: menu)
         }
 
-        // an (empty) Help menu is all AppKit needs to add its search field
-        let help = NSMenu(title: String(localized: "Help"))
-        addTopLevel(main, title: String(localized: "Help"), menu: help)
-        NSApp.helpMenu = help
         return main
     }
 

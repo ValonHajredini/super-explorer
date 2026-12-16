@@ -70,6 +70,9 @@ public struct AppEnvironment: Sendable, Equatable {
     /// come this many ms after the app started / the check before (default 10 s / 6 h). nil otherwise (X19).
     public var updateFirstCheckMilliseconds: Int?
     public var updateIntervalMilliseconds: Int?
+    /// `SE_FIRST_RUN=1` — **only with `SE_E2E=1`**: the first-run rule (ON1) applies under e2e too, so Welcome shows for fresh user data. Without
+    /// it an e2e run never shows Welcome by itself (every other test starts with fresh user data). False otherwise.
+    public var firstRun = false
 
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
@@ -77,8 +80,9 @@ public struct AppEnvironment: Sendable, Equatable {
         trashDirectory: URL? = nil, pasteboardName: String? = nil, volumesDir: URL? = nil, suggestDelayMilliseconds: Int = 0,
         spotlightRoot: URL? = nil, copyThrottleMilliseconds: Int = 0, screencaptureExecutable: URL? = nil,
         screencaptureTimeoutSeconds: TimeInterval? = nil, updateFeed: URL? = nil, updateFirstCheckMilliseconds: Int? = nil,
-        updateIntervalMilliseconds: Int? = nil
+        updateIntervalMilliseconds: Int? = nil, firstRun: Bool = false
     ) {
+        self.firstRun = isE2E && firstRun
         self.updateFeed = isE2E ? updateFeed : nil
         self.updateFirstCheckMilliseconds = isE2E ? updateFirstCheckMilliseconds : nil
         self.updateIntervalMilliseconds = isE2E ? updateIntervalMilliseconds : nil
@@ -142,5 +146,6 @@ public struct AppEnvironment: Sendable, Equatable {
         self.updateFeed = env["SE_E2E"] == "1" ? nonEmpty("SE_UPDATE_FEED").flatMap { URL(string: $0) } : nil
         self.updateFirstCheckMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_UPDATE_FIRST_CHECK_MS").flatMap { Int($0) }.map { max(0, $0) } : nil
         self.updateIntervalMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_UPDATE_INTERVAL_MS").flatMap { Int($0) }.map { max(50, $0) } : nil
+        self.firstRun = env["SE_E2E"] == "1" && env["SE_FIRST_RUN"] == "1"
     }
 }
