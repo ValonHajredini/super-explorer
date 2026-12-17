@@ -10,7 +10,7 @@ extension PaneState {
     /// Does the pane show a folder's files? A terminal does not.
     public var listsFolder: Bool { viewMode != PaneViewMode.terminal }
 
-    /// A terminal in `folder`, under the id of the pane it takes the place of (or a new one).
+    /// A terminal in `folder` (a new pane's id unless `id` is given).
     public static func terminal(
         in folder: URL, id: PaneID = PaneID(), sort: SortSpec = .default, showHidden: Bool = false, partner: PaneID? = nil
     ) -> PaneState {
@@ -18,6 +18,22 @@ extension PaneState {
         pane.partner = partner
         return pane
     }
+}
+
+/// What asking for a terminal came to (`TabState.placeTerminal`, TM4).
+public struct TerminalPlacement {
+    public enum Outcome: Equatable, Sendable {
+        /// `id` is a terminal pane to show: new (its `change.added`) or an existing one that was activated.
+        case pane
+        /// The tab is full: `id` is the terminal pane (now active) that should get a new shell in the requested folder.
+        case shell
+        /// Four file panes and no terminal: nothing was done and nothing may be replaced.
+        case noRoom
+    }
+
+    public var id: PaneID
+    public var change: TabState.PaneChange
+    public var outcome: Outcome
 }
 
 extension TabState {
@@ -57,38 +73,30 @@ extension TabState {
         return neighbours(of: id).first(where: terminals.contains)
     }
 
-    /// Put a terminal in `folder` for the pane `origin` and make it the active pane. A terminal is never replaced (its shell may
-    /// be running something), nor is a file pane that has a terminal, and the pane the request comes from keeps what it shows:
+    /// Put a terminal in `folder` for the pane `origin` (TM4). **No file pane is ever replaced, moved or given another folder or view:**
     /// 1. one pane → Split Right, the new pane is the terminal;
-    /// 2. else the file pane next to `origin` turns into the terminal (as long as another file pane stays);
-    /// 3. else the tab grows by a pane, while there are fewer than four;
-    /// 4. else the nearest terminal is the answer.
-    /// `newPane` ("Open Terminal in New Pane") grows the tab before it takes a file pane's place.
-    mutating func placeTerminal(in folder: URL, from origin: PaneID, newPane: Bool = false) -> (id: PaneID, change: PaneChange)? {
+    /// 2. fewer than four panes → the tab grows by one pane for the terminal (two panes become the grid of three — the two stay on top in
+    ///    their order, the terminal spans the bottom — three become four), and it becomes the active pane;
+    /// 3. four panes, a terminal among them → no pane is made: the nearest terminal pane (`origin` itself when that is one) becomes the
+    ///    active pane and `.shell` says it should get a new shell started in `folder` (a TM3 split the caller makes, because only the
+    ///    caller knows how much room the focused shell has; when that split is refused the terminal is simply the active pane);
+    /// 4. four file panes, no terminal → `.noRoom`, nothing changes.
+    mutating func placeTerminal(in folder: URL, from origin: PaneID) -> TerminalPlacement? {
         let origin = panes.contains { $0.id == origin } ? origin : activePaneID
         guard let source = panes.first(where: { $0.id == origin }) else { return nil }
-        let partner = partner(forTerminalFrom: origin)
-        if panes.count > 1, !(newPane && panes.count < 4) {
-            let taken = followedPanes.union(partner.map { [$0] } ?? [])
-            let spare = neighbours(of: origin).first { id in
-                panes.contains { $0.id == id && $0.listsFolder } && filePanes.count > 1 && !taken.contains(id)
-            }
-            if let spare, let at = panes.firstIndex(where: { $0.id == spare }) {
-                panes[at] = .terminal(in: folder, id: spare, sort: panes[at].sort, showHidden: panes[at].showHidden, partner: partner)
-                activePaneID = spare
-                return (spare, PaneChange())
-            }
-        }
         if panes.count < 4 {
-            let pane = PaneState.terminal(in: folder, sort: source.sort, showHidden: source.showHidden, partner: partner)
+            let pane = PaneState.terminal(
+                in: folder, sort: source.sort, showHidden: source.showHidden, partner: partner(forTerminalFrom: origin))
             panes.append(pane)
             layout = panes.count == 2 ? .right : .quad
             activePaneID = pane.id
-            return (pane.id, PaneChange(added: [pane.id], removed: []))
+            return TerminalPlacement(id: pane.id, change: PaneChange(added: [pane.id], removed: []), outcome: .pane)
         }
-        guard let nearest = neighbours(of: origin).first(where: { id in terminalPanes.contains { $0.id == id } }) else { return nil }
-        activePaneID = nearest
-        return (nearest, PaneChange())
+        guard let terminal = source.listsFolder ? nearestTerminal(to: origin) : origin else {
+            return TerminalPlacement(id: origin, change: PaneChange(), outcome: .noRoom)
+        }
+        activePaneID = terminal
+        return TerminalPlacement(id: terminal, change: PaneChange(), outcome: .shell)
     }
 
     /// The file pane to show files in when `id` is asked to: `id` itself, else the file pane beside the terminal (made to its
@@ -116,22 +124,23 @@ extension BrowserState {
 
     /// "Open Terminal Here" on `folder`: a terminal that is already there is activated, else one is placed
     /// (`TabState.placeTerminal`).
-    public mutating func openTerminal(in folder: URL, from origin: PaneID) -> (id: PaneID, change: TabState.PaneChange)? {
+    public mutating func openTerminal(in folder: URL, from origin: PaneID) -> TerminalPlacement? {
         guard let tab = tab(containing: origin) else { return nil }
         if let there = terminal(in: folder, near: origin) {
             activatePane(there)
-            return (there, TabState.PaneChange())
+            return TerminalPlacement(id: there, change: TabState.PaneChange(), outcome: .pane)
         }
-        var result: (id: PaneID, change: TabState.PaneChange)?
+        var result: TerminalPlacement?
         mutateTab(tab.id) { result = $0.placeTerminal(in: folder, from: origin) }
         return result
     }
 
-    /// "Open Terminal in New Pane": always another terminal, while the tab has room for one.
-    public mutating func openNewTerminal(in folder: URL, from origin: PaneID) -> (id: PaneID, change: TabState.PaneChange)? {
+    /// "Open Terminal in New Pane": always another terminal, even in a folder that has one: a new pane while the tab has room for
+    /// one, else a new shell in the nearest terminal (`TabState.placeTerminal`).
+    public mutating func openNewTerminal(in folder: URL, from origin: PaneID) -> TerminalPlacement? {
         guard let tab = tab(containing: origin) else { return nil }
-        var result: (id: PaneID, change: TabState.PaneChange)?
-        mutateTab(tab.id) { result = $0.placeTerminal(in: folder, from: origin, newPane: true) }
+        var result: TerminalPlacement?
+        mutateTab(tab.id) { result = $0.placeTerminal(in: folder, from: origin) }
         return result
     }
 

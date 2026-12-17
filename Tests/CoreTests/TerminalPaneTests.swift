@@ -18,6 +18,11 @@ private func kinds(_ state: BrowserState) -> String { state.activeTab.panes.map 
 private func paths(_ state: BrowserState) -> [String] { state.activeTab.panes.map { $0.path.path } }
 private func ids(_ state: BrowserState) -> [PaneID] { state.activeTab.panes.map(\.id) }
 
+private func place(_ s: inout BrowserState, _ folder: URL, from origin: PaneID, newPane: Bool = false) throws -> TerminalPlacement {
+    let placed = newPane ? s.openNewTerminal(in: folder, from: origin) : s.openTerminal(in: folder, from: origin)
+    return try #require(placed)
+}
+
 @Suite("Terminal panes: where Open Terminal Here puts the terminal (TM1)")
 struct TerminalPlacementTests {
     @Test func aSinglePaneSplitsRightAndKeepsItsFolder() throws {
@@ -30,45 +35,98 @@ struct TerminalPlacementTests {
         #expect(s.activePane.id == opened.id && opened.change.added == [opened.id])
     }
 
-    @Test func theSplitKeepsTheOriginAndTurnsItsNeighbourIntoTheTerminal() throws {
-        var s = state("ff")
-        let second = ids(s)[1]
-        let openedMaybe = s.openTerminal(in: u("/work"), from: ids(s)[0])
-        let opened = try #require(openedMaybe)
-        #expect(opened.id == second && kinds(s) == "ft" && paths(s) == ["/p0", "/work"])
+    // TM4: no file pane is ever replaced, moved or given another folder
+
+    @Test(arguments: [0, 1])
+    func twoFilePanesGrowIntoTheGridOfThreeWhateverPaneAsks(origin: Int) throws {
+        var s = state("ff", active: origin)
+        let before = ids(s)
+        let opened = try place(&s, u("/work"), from: before[origin])
+        #expect(opened.outcome == .pane && kinds(s) == "fft" && paths(s) == ["/p0", "/p1", "/work"])
+        #expect(Array(ids(s).prefix(2)) == Array(before), "the two file panes keep their ids and their order")
+        #expect(s.activeTab.layout == .quad && s.activeTab.shape.rows == [[before[0], before[1]], [opened.id]], "the terminal spans the bottom")
+        #expect(s.activePane.id == opened.id && opened.change.added == [opened.id] && opened.change.removed.isEmpty)
+        #expect(s.pane(opened.id)?.partner == before[origin], "the file pane it was opened from is its partner")
+        #expect(s.pane(before[0])?.viewMode == "icons" && s.pane(before[1])?.viewMode == "icons")
+    }
+
+    @Test(arguments: [0, 1, 2])
+    func threeFilePanesGrowToFour(origin: Int) throws {
+        var s = state("fff", active: origin)
+        let before = ids(s)
+        let opened = try place(&s, u("/work"), from: before[origin])
+        #expect(opened.outcome == .pane && kinds(s) == "ffft" && paths(s) == ["/p0", "/p1", "/p2", "/work"])
+        #expect(Array(ids(s).prefix(3)) == before && s.activeTab.layout == .quad && s.activePane.id == opened.id)
+        #expect(opened.change.added == [opened.id] && opened.change.removed.isEmpty)
+    }
+
+    @Test func aTerminalTabGrowsToo() throws {
+        // a terminal does not stop the tab growing: only the count of panes does
+        var s = state("ft")
+        let opened = try place(&s, u("/work"), from: ids(s)[0])
+        #expect(kinds(s) == "ftt" && opened.outcome == .pane && s.activeTab.layout == .quad)
+    }
+
+    @Test func openInNewPaneGrowsTheSameWay() throws {
+        var s = state("ff", active: 1)
+        let before = ids(s)
+        let opened = try place(&s, u("/p1"), from: before[1], newPane: true)
+        #expect(opened.outcome == .pane && kinds(s) == "fft" && Array(ids(s).prefix(2)) == before)
+    }
+
+    @Test(arguments: [0, 1, 2])
+    func aFullTabWithATerminalGetsAShellInTheNearestOne(origin: Int) throws {
+        // f f t f: the nearest terminal is the only one, whichever file pane asks
+        var s = state("fftf", active: 0, layout: .quad)
+        let before = ids(s)
+        let from = [0, 1, 3][origin]
+        let opened = try place(&s, u("/work"), from: before[from])
+        #expect(opened.outcome == .shell && opened.id == before[2] && s.activePane.id == before[2])
+        #expect(ids(s) == before && kinds(s) == "fftf" && paths(s) == ["/p0", "/p1", "/t2", "/p3"], "nothing is replaced, no pane is made")
         #expect(opened.change.added.isEmpty && opened.change.removed.isEmpty)
     }
 
-    @Test func fromTheRightPaneTheLeftOneBecomesTheTerminal() throws {
-        var s = state("ff", active: 1)
-        let openedMaybe = s.openTerminal(in: u("/work"), from: ids(s)[1])
-        let opened = try #require(openedMaybe)
-        #expect(opened.id == ids(s)[0] && kinds(s) == "tf" && paths(s) == ["/work", "/p1"])
-    }
-
-    @Test func theLastFilePaneIsNeverTakenTheTabGrowsInstead() throws {
-        var s = state("ft")
-        let openedMaybe = s.openTerminal(in: u("/work"), from: ids(s)[0])
-        let opened = try #require(openedMaybe)
-        #expect(kinds(s) == "ftt" && paths(s) == ["/p0", "/t1", "/work"])
-        #expect(s.activeTab.layout == .quad && opened.change.added == [opened.id])
-    }
-
-    @Test func aTerminalIsNeverReplaced() throws {
-        var s = state("fttt", active: 0, layout: .quad)
+    @Test func theNearestTerminalIsTheOneNextToTheOrigin() throws {
+        var s = state("ftft", layout: .quad)
         let before = ids(s)
-        let openedMaybe = s.openTerminal(in: u("/work"), from: before[0])
-        let opened = try #require(openedMaybe)
-        #expect(kinds(s) == "fttt" && paths(s) == ["/p0", "/t1", "/t2", "/t3"])
-        #expect(opened.id == before[1] && s.activePane.id == before[1])
+        let first = try place(&s, u("/work"), from: before[0], newPane: true)
+        let second = try place(&s, u("/work"), from: before[2], newPane: true)
+        #expect(first.id == before[1] && second.id == before[3])
+        #expect(s.activePane.id == before[3] && kinds(s) == "ftft")
+    }
+
+    @Test func aTerminalAsksItselfToGetTheShell() throws {
+        var s = state("fttt", active: 2, layout: .quad)
+        let before = ids(s)
+        let opened = try place(&s, u("/work"), from: before[2], newPane: true)
+        #expect(opened.outcome == .shell && opened.id == before[2])
+    }
+
+    @Test func fourFilePanesAndNoTerminalChangeNothing() throws {
+        var s = state("ffff", active: 1, layout: .quad)
+        let before = s.activeTab
+        for newPane in [false, true] {
+            let refused = try place(&s, u("/work"), from: ids(s)[1], newPane: newPane)
+            #expect(refused.outcome == .noRoom && refused.change.added.isEmpty && refused.change.removed.isEmpty)
+            #expect(s.activeTab == before, "no pane, folder, view or active pane changed")
+        }
+    }
+
+    @Test func aShellStartedInAnotherFolderStartsThere() throws {
+        var s = state("fftf", layout: .quad)
+        let terminal = ids(s)[2]
+        let startedMaybe = s.splitTerminalShell(in: terminal, shell: TerminalShellID(pane: terminal), along: .columns, in: u("/work"))
+        let started = try #require(startedMaybe)
+        let pane = try #require(s.pane(terminal))
+        #expect(pane.shells.count == 2 && pane.focusedShell == started && pane.folder(ofShell: started) == u("/work"))
+        #expect(pane.path == u("/t2"), "the primary shell stays where it was")
     }
 
     @Test func aTerminalAlreadyInTheFolderIsUsed() throws {
         var s = state("ftf", layout: .quad)
         let before = ids(s)
-        let openedMaybe = s.openTerminal(in: u("/t1/"), from: before[2])
-        let opened = try #require(openedMaybe)
-        #expect(opened.id == before[1] && ids(s) == before && s.activePane.id == before[1])
+        let opened = try place(&s, u("/t1/"), from: before[2])
+        #expect(opened.outcome == .pane && opened.id == before[1] && ids(s) == before && s.activePane.id == before[1])
     }
 }
 

@@ -123,6 +123,7 @@ Open:
 - [x] TM1 — terminal (⌃`, right-click ▸ Open Terminal Here)
 - [x] TM2 — terminal follows folder, several terminals, asks before closing a busy one
 - [x] TM3 — split the terminal right and down as often as you like (View ▸ Terminal, ⌃⌘\ and ⌃⌘-)
+- [x] TM4 — opening a terminal never turns a file pane into the terminal (the tab grows, a full tab gets a shell, four file panes say so)
 - [x] K1 — command palette (⌘K)
 - [x] K2 — Settings (⌘,)
 - [x] I2 — share, compress, rename many

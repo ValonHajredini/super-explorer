@@ -235,15 +235,16 @@ struct TerminalFollowE2ETests {
         let project = home.path("Projects/app")
         try await SuperExplorerApp.withApp(startPath: project, home: home.path, env: Self.env) { app in
             try await app.setFrame(CGRect(x: 80, y: 80, width: 1300, height: 760))
-            try await app.key("ctrl+cmd+4")
-            try await app.waitUntil("four panes") { $0.feature("split")["paneCount"].int == 4 }
-            // ⌃` from pane 1: its neighbour becomes the terminal
+            try await app.key("ctrl+cmd+2")
+            try await app.waitUntil("two panes") { $0.feature("split")["paneCount"].int == 2 }
+            // ⌃` from pane 1: the terminal is a new pane (TM4: no file pane is ever replaced)
             try await app.key("opt+cmd+1")
             try await app.key("ctrl+`")
             try await T.waitForPrompt(app, "app")
-            #expect(try await app.state().feature("split")["active"].int == 2)
-            // and one more from pane 3 (the tab is full: it takes the pane beside it)
-            try await app.key("opt+cmd+3")
+            #expect(try await app.state().feature("split")["paneCount"].int == 3)
+            #expect(try await app.state().feature("split")["active"].int == 3)
+            // and one more from pane 2: the tab grows to four, the two file panes stay
+            try await app.key("opt+cmd+2")
             #expect(try await app.menu(["View", "Open Terminal in New Pane"]).performed)
             try await app.waitUntil("two shells") { $0.feature("terminal")["terminals"].array.count == 2 }
             try await T.wait(app, "both are up") { $0["atPrompt"].bool == true }
@@ -251,28 +252,28 @@ struct TerminalFollowE2ETests {
             try await app.waitUntil("and a prompt") {
                 $0.feature("terminal")["terminals"].array.contains { $0["focused"].bool == true && $0["atPrompt"].bool == true }
             }
-            let (one, three) = (try await Self.pane(app, 1).id, try await Self.pane(app, 3).id)
+            let (one, two) = (try await Self.pane(app, 1).id, try await Self.pane(app, 2).id)
             let pairs = try await T.terminals(app).map { [$0["pane"].string ?? "", $0["follows"].string ?? ""] }
-            let two = try await Self.pane(app, 2).id
+            let three = try await Self.pane(app, 3).id
             let four = try await Self.pane(app, 4).id
-            #expect(Set(pairs) == [[two, one], [four, three]])
+            #expect(Set(pairs) == [[three, one], [four, two]])
 
             // cd in the second moves only its own file pane
             try await T.run(app, "cd Sources")
-            try await Self.waitForPane(app, 3, at: home.path("Projects/app/Sources"), "pane 3 follows")
+            try await Self.waitForPane(app, 2, at: home.path("Projects/app/Sources"), "pane 2 follows")
             #expect(try await Self.pane(app, 1).path == project)
             // ⌃` goes back to its pane, and from there to its terminal
             try await app.key("ctrl+`")
-            try await app.waitUntil("pane 3") { $0.feature("split")["active"].int == 3 }
+            try await app.waitUntil("pane 2") { $0.feature("split")["active"].int == 2 }
             try await app.key("ctrl+`")
             try await app.waitUntil("its terminal") { $0.feature("split")["active"].int == 4 }
             try await app.key("opt+cmd+1")
             try await app.key("ctrl+`")
-            try await app.waitUntil("pane 1's terminal") { $0.feature("split")["active"].int == 2 }
+            try await app.waitUntil("pane 1's terminal") { $0.feature("split")["active"].int == 3 }
             #expect(try await T.terminals(app).count == 2, "⌃` opens no third one")
 
             // one file pane fewer than terminals: the one left over follows nothing and says so
-            try await app.click(identifier: "split.close:3")
+            try await app.click(identifier: "split.close:2")
             try await app.waitUntil("three panes") { $0.feature("split")["paneCount"].int == 3 }
             try await app.waitUntil("one follows nothing") {
                 $0.feature("terminal")["terminals"].array.filter { $0["follows"].string == "" }.count == 1

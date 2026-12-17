@@ -228,6 +228,17 @@ the test driver) — but it ends in something a user can exercise.*
   every shell is back where it was, each in its folder, with the same dividers.
   Lane: `Features/Terminal`, Core `Terminal/TerminalSplitTree`.
 
+### TM4 · Opening a terminal never turns a file pane into the terminal
+- ⌃` / Open Terminal Here / Open Terminal in New Pane never replace a file pane. With two file panes open (say, two different
+  folders), the terminal appears as a third pane across the bottom and both file panes still show their folders — from the right pane
+  as from the left; with three panes the terminal is the fourth.
+- With four panes and a terminal among them, Open Terminal in New Pane (and Open Terminal Here on a folder no terminal is in) starts
+  a new shell beside the focused one in the nearest terminal, in the folder you asked for, and gives it the keyboard; when that
+  terminal has no room for another shell it just comes to the front, with a quiet beep.
+- With four file panes and no terminal nothing is replaced: a quiet beep and "All four panes are in use. Close one to open a
+  terminal." — close a pane and ⌃` works.
+  Lane: `Features/Terminal`, Core `Terminal/TerminalPane`.
+
 ### I1 · Get Info
 - ⌘I: kind, size (folders counted live), where, dates, dimensions, tags, owner, permissions, default app —
   like Finder's Get Info. Lane: `Features/GetInfo`. Hap reference: E16.2, Q2.9.

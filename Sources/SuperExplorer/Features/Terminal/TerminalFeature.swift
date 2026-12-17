@@ -111,17 +111,44 @@ extension TerminalFeature {
 
 @MainActor
 enum TerminalActions {
-    /// "Open Terminal Here" on a folder: a terminal in that folder, with the keyboard.
+    /// "Open Terminal Here" on a folder: a terminal in that folder, with the keyboard (TM4: never in place of a file pane).
     static func open(_ folder: URL, in ctx: CommandContext) {
         SplitActions.finishEditing(in: ctx.window)
-        if let id = ctx.model.openTerminal(in: folder, from: ctx.paneID) { focus(id, in: ctx.window) }
+        arrive(ctx.model.openTerminal(in: folder, from: ctx.paneID), folder: folder, in: ctx)
     }
 
     /// "Open Terminal in New Pane": one more terminal in this pane's folder.
     static func openNewPane(_ ctx: CommandContext) {
         SplitActions.finishEditing(in: ctx.window)
-        if let id = ctx.model.openNewTerminal(in: ctx.path, from: ctx.paneID) { focus(id, in: ctx.window) }
+        arrive(ctx.model.openNewTerminal(in: ctx.path, from: ctx.paneID), folder: ctx.path, in: ctx)
     }
+
+    /// What the model made of the request (`TerminalPlacement`): a pane gets the keyboard; a full tab with a terminal gets a new shell in
+    /// the nearest terminal (Split Right of its focused shell, in `folder`) — when TM3's minimum size refuses it, that terminal is
+    /// just the active pane, with the same quiet beep; four file panes and no terminal: nothing is replaced, the user is told.
+    private static func arrive(_ placed: TerminalPlacement?, folder: URL, in ctx: CommandContext) {
+        guard let placed else { return }
+        switch placed.outcome {
+        case .pane:
+            focus(placed.id, in: ctx.window)
+        case .shell:
+            guard let shell = ctx.model.pane(placed.id)?.focusedShell else { return }
+            if let new = trySplit(.columns, shell: shell, pane: placed.id, folder: folder, in: ctx) {
+                focus(shell: new, in: placed.id, window: ctx.window)
+            } else {
+                focus(placed.id, in: ctx.window)
+            }
+        case .noRoom:
+            refusedOpens += 1
+            if !AppServices.shared.environment.isE2E { NSSound.beep() }
+            FileOpAlerts.shared.show(
+                title: String(localized: "All four panes are in use."), detail: String(localized: "Close one to open a terminal."),
+                style: .informational, on: ctx.window.window)
+        }
+    }
+
+    /// Terminals not opened because the tab had four file panes (the test driver).
+    private(set) static var refusedOpens = 0
 
     /// ⌃`: from a file pane to its terminal, else the nearest one (opened in this folder when the tab has none); from a terminal
     /// back to the file pane it follows.
@@ -160,16 +187,24 @@ enum TerminalActions {
     /// smaller than `TerminalSplitLimits` in either half is not split: a quiet beep (nothing under e2e) — there is no other limit.
     static func split(_ axis: TerminalSplitAxis, shell: TerminalShellID, in ctx: CommandContext) {
         guard !ctx.pane.listsFolder, ctx.pane.shells.contains(shell) else { return }
-        if let size = controller(for: ctx.paneID, in: ctx.window)?.splitHost.size(of: shell), size.width > 1, size.height > 1,
+        guard let new = trySplit(axis, shell: shell, pane: ctx.paneID, folder: nil, in: ctx) else { return }
+        focus(shell: new, in: ctx.paneID, window: ctx.window)
+    }
+
+    /// The split itself, for `split` and for a terminal asked for in a full tab: the new shell (started in `folder`, else where `shell`
+    /// is), or `nil` when there is not room for it (counted, a quiet beep) or the pane has no such shell.
+    private static func trySplit(
+        _ axis: TerminalSplitAxis, shell: TerminalShellID, pane paneID: PaneID, folder: URL?, in ctx: CommandContext
+    ) -> TerminalShellID? {
+        if let size = controller(for: paneID, in: ctx.window)?.splitHost.size(of: shell), size.width > 1, size.height > 1,
             !TerminalSplitLimits.canSplit(width: Double(size.width), height: Double(size.height), axis: axis)
         {
             refusedSplits += 1
             if !AppServices.shared.environment.isE2E { NSSound.beep() }
-            return
+            return nil
         }
         SplitActions.finishEditing(in: ctx.window)
-        guard let new = ctx.model.splitTerminalShell(in: ctx.paneID, shell: shell, along: axis) else { return }
-        focus(shell: new, in: ctx.paneID, window: ctx.window)
+        return ctx.model.splitTerminalShell(in: paneID, shell: shell, along: axis, in: folder)
     }
 
     /// Splits refused for lack of room (the test driver).
@@ -319,7 +354,7 @@ enum TerminalProbe {
         }
         return [
             "terminals": terminals, "splits": splits, "follow": TerminalSettings.shared.follow,
-            "question": TerminalCloseGuard.shared.state, "refusedSplits": TerminalActions.refusedSplits,
+            "question": TerminalCloseGuard.shared.state, "refusedSplits": TerminalActions.refusedSplits, "refusedOpens": TerminalActions.refusedOpens,
         ]
     }
 
