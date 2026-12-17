@@ -25,6 +25,8 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
 
     private(set) var shape = SplitShape(layout: .single, panes: [])
     private(set) var sizes = SplitSizes.equal
+    /// What each pane needs at the least (SP1's 240 × 160 pt; more for a terminal that holds many shells, TM3).
+    private var paneMinimums: [PaneID: (width: Double, height: Double)] = [:]
     /// How often `apply` asked for a layout (the test driver reads it).
     private(set) var layoutPasses = 0
     private var containers: [PaneID: SplitPaneContainer] = [:]
@@ -63,7 +65,10 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
     // MARK: structure
 
     /// Show these panes in this shape (a pane that is no longer in it is let go, a new one is wrapped).
-    func apply(shape newShape: SplitShape, sizes newSizes: SplitSizes, views: [PaneID: NSView], active: PaneID?) {
+    func apply(
+        shape newShape: SplitShape, sizes newSizes: SplitSizes, views: [PaneID: NSView], active: PaneID?,
+        minimums newMinimums: [PaneID: (width: Double, height: Double)] = [:]
+    ) {
         for id in containers.keys where !newShape.ids.contains(id) {
             containers.removeValue(forKey: id)?.removeFromSuperview()
         }
@@ -83,13 +88,17 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
                 if keyboardWasHere { self?.onRearranged?() }
             }
         }
+        // a terminal that was split needs more room than a list: the dividers and the window's minimum follow
+        let roomChanged = newMinimums.count != paneMinimums.count
+            || newMinimums.contains { id, size in paneMinimums[id].map { $0.width != size.width || $0.height != size.height } ?? true }
+        paneMinimums = newMinimums
         let resized = dragged == nil && sizes != newSizes
         if dragged == nil { sizes = newSizes }
         let marked = newShape.ids.count > 1
         for (id, container) in containers { container.setActive(id == active, marked: marked) }
         // the caller runs on every change of the tab, a selection included: a layout of the grid for each of those doubled
         // what a click costs in a folder of 100,000 items
-        guard structureChanged || resized else { return }
+        guard structureChanged || resized || roomChanged else { return }
         layoutPasses += 1
         needsLayout = true
     }
@@ -175,7 +184,7 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
     /// user's own drag, so a tab that was split and then came forward in a window made small behind another tab, a frame set by
     /// code or a restored one would otherwise show panes under their minimum. Never during a live resize or in full screen.
     private func growIfTooSmall() {
-        guard shape.ids.count > 1, !growScheduled, let window, window.isVisible, !window.inLiveResize,
+        guard needsRoom, !growScheduled, let window, window.isVisible, !window.inLiveResize,
             !window.styleMask.contains(.fullScreen)
         else { return }
         let minimum = window.minSize
@@ -243,7 +252,8 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         guard split.arrangedSubviews.count == 2 else { return false }
         let (lead, available) = extent(of: split)
         guard available > 0 else { return false }
-        let wanted = SplitRatio.clamp(share, available: available, min: minimum(of: split))
+        let (first, second) = minimums(of: split)
+        let wanted = SplitRatio.clamp(share, available: available, first: first, second: second)
         let target = lead + CGFloat(available * wanted).rounded()
         guard abs(firstExtent(of: split) - target) >= 1 else { return false }
         applying = true
@@ -257,15 +267,23 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         return split.isVertical ? first.frame.width : first.frame.height
     }
 
-    private func minimum(of split: NSSplitView) -> Double {
-        split.isVertical ? SplitMetrics.minPaneWidth : SplitMetrics.minPaneHeight
+    private func paneMinimum(_ id: PaneID) -> (width: Double, height: Double) {
+        paneMinimums[id] ?? (SplitMetrics.minPaneWidth, SplitMetrics.minPaneHeight)
     }
+
+    /// What each side of a split needs along its axis: the panes on it keep what they need.
+    func minimums(vertical: Bool) -> (first: Double, second: Double) {
+        SplitMetrics.sides(of: shape, vertical: vertical, pane: paneMinimum)
+    }
+
+    private func minimums(of split: NSSplitView) -> (first: Double, second: Double) { minimums(vertical: split.isVertical) }
 
     /// The share of the first pane a split shows now.
     private func share(of split: NSSplitView) -> Double {
         let (lead, available) = extent(of: split)
         guard available > 0 else { return 0.5 }
-        return SplitRatio.clamp(Double(firstExtent(of: split) - lead) / available, available: available, min: minimum(of: split))
+        let (first, second) = minimums(of: split)
+        return SplitRatio.clamp(Double(firstExtent(of: split) - lead) / available, available: available, first: first, second: second)
     }
 
     /// Double-click on a divider: its axis goes back to 50 / 50.
@@ -317,12 +335,12 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         let insets = splitView.safeAreaInsets
-        return proposedMinimumPosition + (splitView.isVertical ? insets.left : insets.top) + CGFloat(minimum(of: splitView))
+        return proposedMinimumPosition + (splitView.isVertical ? insets.left : insets.top) + CGFloat(minimums(of: splitView).first)
     }
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         let insets = splitView.safeAreaInsets
-        return proposedMaximumPosition - (splitView.isVertical ? insets.right : insets.bottom) - CGFloat(minimum(of: splitView))
+        return proposedMaximumPosition - (splitView.isVertical ? insets.right : insets.bottom) - CGFloat(minimums(of: splitView).second)
     }
 
     func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
@@ -351,6 +369,12 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
 
     /// What the window needs so that every pane keeps its minimum width and height: the grid's own minimum plus whatever of the window
     /// is not grid (the sidebar, the toolbar, the bars). A window never gets a minimum below the app's own.
+    /// Several panes, or one that needs more than the standard minimum (a terminal with many shells): the window's minimum follows.
+    private var needsRoom: Bool {
+        shape.ids.count > 1
+            || shape.ids.contains { paneMinimum($0).width > SplitMetrics.minPaneWidth || paneMinimum($0).height > SplitMetrics.minPaneHeight }
+    }
+
     func updateWindowMinimum() {
         guard let window else { return }
         let base = Metrics.windowMinSize
@@ -360,8 +384,8 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
     }
 
     private func windowMinimum(window: NSWindow) -> NSSize {
-        guard shape.ids.count > 1 else { return .zero }
-        let grid = SplitMetrics.minimumSize(of: shape, dividerThickness: Double(Self.dividerThickness))
+        guard needsRoom else { return .zero }
+        let grid = SplitMetrics.minimumSize(of: shape, dividerThickness: Double(Self.dividerThickness), pane: paneMinimum)
         let insets = safeAreaInsets
         // What lies over the panes' trailing edge is an inspector (the preview pane, P1), and an inspector makes room for the panes —
         // it gets narrower and then steps aside (`PreviewPaneViewController.contentMinimum`) — so it is not part of what the window

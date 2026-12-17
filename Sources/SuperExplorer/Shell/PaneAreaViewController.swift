@@ -44,7 +44,8 @@ final class PaneAreaViewController: NSViewController {
             _ = vc.view
         }
         grid.apply(
-            shape: tab.shape, sizes: tab.split, views: controllers.mapValues(\.view), active: tab.activePaneID)
+            shape: tab.shape, sizes: tab.split, views: controllers.mapValues(\.view), active: tab.activePaneID,
+            minimums: tab.paneMinimums())
         // the keyboard is in a terminal and something made a file pane the active one without a click (the sidebar, ⌘↑): the
         // active pane and the keyboard never part (SP1), so the keyboard follows
         if let typing = grid.keyboardPane, typing != tab.activePaneID, tab.panes.contains(where: { $0.id == typing && !$0.listsFolder }) {

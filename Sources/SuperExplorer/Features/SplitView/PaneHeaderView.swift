@@ -25,7 +25,7 @@ final class PaneHeaderView: NSView {
     /// What `crumbs` was last written for: the folder, and whether it is a terminal's title (TM1).
     private var crumbsKey = ""
 
-    static let height: CGFloat = 28
+    static let height = CGFloat(TerminalSplitLimits.paneStripHeight)
 
     init(context: PaneContext) {
         self.context = context

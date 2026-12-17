@@ -34,6 +34,8 @@ public enum TerminalSplitLimits {
     /// beep), so there is no fixed count of shells: a big window holds as many as fit.
     public static let minimumWidth: Double = 160
     public static let minimumHeight: Double = 80
+    /// The strip above a pane's content (`PaneHeaderView.height`): a terminal pane needs its shells' room below it.
+    public static let paneStripHeight: Double = 28
     /// A divider is a hairline (a stock `.thin` split view).
     public static let dividerThickness: Double = 1
     /// Reading a saved file or a damaged one never builds a tree of more than this many shells, nor deeper than `maxRestoredDepth`.
@@ -215,7 +217,7 @@ public indirect enum TerminalSplitTree: Equatable, Sendable {
     /// split's axis), four decimals like `SplitRatio`. Too little room for both: the middle.
     public static func clampedShare(_ share: Double, available: Double, firstMinimum: Double, secondMinimum: Double) -> Double {
         let places = 10_000.0
-        guard available.isFinite, available > firstMinimum + secondMinimum, share.isFinite else { return 0.5 }
+        guard available.isFinite, available >= firstMinimum + secondMinimum, share.isFinite else { return 0.5 }
         let lo = (firstMinimum / available * places).rounded(.up) / places
         let hi = ((1 - secondMinimum / available) * places).rounded(.down) / places
         return min(hi, max(lo, (share * places).rounded() / places))

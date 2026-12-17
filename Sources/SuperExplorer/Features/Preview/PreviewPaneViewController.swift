@@ -329,8 +329,11 @@ final class PreviewPaneViewController: NSViewController, InspectorHosting {
     /// The width the panes of a split tab need side by side (SP1: 240 pt a column); `nil` with one pane.
     private var panesMinimum: Double? {
         let shape = context.model.activeTab.shape
-        guard shape.ids.count > 1 else { return nil }
-        return SplitMetrics.minimumSize(of: shape, dividerThickness: Double(split?.splitView.dividerThickness ?? 1)).width
+        let tab = context.model.activeTab
+        guard shape.ids.count > 1 || tab.hasRoomyPanes else { return nil }
+        return SplitMetrics.minimumSize(
+            of: shape, dividerThickness: Double(split?.splitView.dividerThickness ?? 1), pane: { tab.minimumSize(ofPane: $0) }
+        ).width
     }
 
     /// What the window must leave the panes: one list column, or a split tab's columns.

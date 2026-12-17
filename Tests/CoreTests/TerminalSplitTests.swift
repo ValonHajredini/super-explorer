@@ -183,6 +183,8 @@ struct TerminalSplitTreeTests {
         #expect(TerminalSplitTree.clampedShare(0.4123456, available: 1000, firstMinimum: 160, secondMinimum: 160) == 0.4123)
         // the first half is a run of three shells: it needs 482 pt
         #expect(TerminalSplitTree.clampedShare(0.1, available: 1000, firstMinimum: 482, secondMinimum: 160) == 0.482)
+        // exactly enough room for both: each gets its minimum, not the middle (a window at its minimum size)
+        #expect(TerminalSplitTree.clampedShare(0.5, available: 481, firstMinimum: 160, secondMinimum: 321) < 0.334)
         // no room for both: the middle
         #expect(TerminalSplitTree.clampedShare(0.1, available: 300, firstMinimum: 160, secondMinimum: 160) == 0.5)
         #expect(TerminalSplitTree.clampedShare(.nan, available: 1000, firstMinimum: 160, secondMinimum: 160) == 0.5)
@@ -222,6 +224,47 @@ struct TerminalSplitTreeTests {
 @Suite("Terminal splits: a terminal pane's shells (TM3)")
 struct TerminalShellsTests {
     private func pane() -> PaneState { PaneState.terminal(in: u("/work")) }
+
+    @Test func aPaneNeedsTheRoomOfItsShells() throws {
+        var p = pane()
+        #expect(p.minimumPaneSize.width == 240 && p.minimumPaneSize.height == 160, "one shell: SP1's own minimum")
+        var last = p.primaryShell
+        for _ in 0..<3 { last = try split(&p, last, .columns) }  // four side by side
+        #expect(p.minimumPaneSize.width == 4 * 160 + 3 && p.minimumPaneSize.height == 160)
+        for _ in 0..<2 { last = try split(&p, last, .rows) }  // the last one split twice, down
+        #expect(p.minimumPaneSize.height == 3 * 80 + 2 + TerminalSplitLimits.paneStripHeight, "a strip above the shells")
+        var files = PaneState(path: u("/f"))
+        files.terminalSplit = p.terminalSplit
+        #expect(files.minimumPaneSize.width == 240 && files.minimumPaneSize.height == 160, "a file pane has no shells")
+    }
+
+    @Test func theGridNeedsWhatItsWidestAndHighestPanesNeed() throws {
+        var terminal = pane()
+        _ = try split(&terminal, terminal.primaryShell, .columns)
+        _ = try split(&terminal, terminal.shells[1], .columns)  // three side by side: 482 pt
+        let files = PaneState(path: u("/f"))
+        let tab = TabState(panes: [files, terminal], activePaneID: files.id, layout: .right)
+        #expect(tab.hasRoomyPanes && tab.minimumSize(ofPane: terminal.id).width == 482 && tab.minimumSize(ofPane: files.id).width == 240)
+        let grid = SplitMetrics.minimumSize(of: tab.shape, dividerThickness: 1, pane: { tab.minimumSize(ofPane: $0) })
+        #expect(grid.width == 240 + 1 + 482 && grid.height == 160)
+        let sides = SplitMetrics.sides(of: tab.shape, vertical: true, pane: { tab.minimumSize(ofPane: $0) })
+        #expect(sides.first == 240 && sides.second == 482, "each side of the divider keeps what its pane needs")
+        // a pane that spans the bottom of a grid needs its own width
+        let ids = (0..<3).map { _ in PaneID() }
+        let wide: (PaneID) -> (width: Double, height: Double) = { $0 == ids[2] ? (700, 300) : (240, 160) }
+        let quad = SplitMetrics.minimumSize(of: SplitShape(layout: .quad, panes: ids), dividerThickness: 1, pane: wide)
+        #expect(quad.width == 700 && quad.height == 160 + 1 + 300)
+        #expect(!TabState(panes: [files], activePaneID: files.id, layout: .single).hasRoomyPanes)
+    }
+
+    @Test func aDividerKeepsEachSideItsOwnRoom() {
+        #expect(SplitRatio.clamp(0.1, available: 1000, first: 482, second: 240) == 0.482)
+        #expect(SplitRatio.clamp(0.9, available: 1000, first: 240, second: 482) == 0.518)
+        #expect(SplitRatio.clamp(0.1, available: 700, first: 482, second: 240) == 0.5, "no room for both: the middle")
+        #expect(SplitRatio.clamp(0.1, available: 1000, min: 240) == SplitRatio.clamp(0.1, available: 1000, first: 240, second: 240))
+        #expect(SplitRatio.stepped(0.5, .smallest, available: 1000, first: 482, second: 240) == 0.482)
+        #expect(SplitRatio.stepped(0.5, .largest, available: 1000, first: 482, second: 240) == 0.76)
+    }
 
     @Test func aPaneThatWasNeverSplitHasOneShellWithItsOwnID() {
         let p = pane()

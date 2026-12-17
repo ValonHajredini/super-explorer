@@ -193,8 +193,37 @@ public enum SplitMetrics {
     /// The content area a layout needs at the least (the window's minimum grows with it): every column / row at its minimum plus
     /// the dividers between them.
     public static func minimumSize(of shape: SplitShape, dividerThickness: Double) -> (width: Double, height: Double) {
-        let columns = Double(max(1, shape.columnCount)), rows = Double(max(1, shape.rowCount))
-        return (columns * minPaneWidth + (columns - 1) * dividerThickness, rows * minPaneHeight + (rows - 1) * dividerThickness)
+        minimumSize(of: shape, dividerThickness: dividerThickness) { _ in (minPaneWidth, minPaneHeight) }
+    }
+
+    /// The same when some panes need more than the standard minimum (a terminal pane that holds many shells, TM3): a column is as wide as
+    /// its widest pane needs, a row as high as its highest, and a pane that spans the grid (the third pane of three) needs its own width.
+    public static func minimumSize(
+        of shape: SplitShape, dividerThickness: Double, pane: (PaneID) -> (width: Double, height: Double)
+    ) -> (width: Double, height: Double) {
+        guard !shape.rows.isEmpty else { return (minPaneWidth, minPaneHeight) }
+        let (firstColumn, secondColumn) = sides(of: shape, vertical: true, pane: pane)
+        var width = shape.columnCount > 1 ? firstColumn + dividerThickness + secondColumn : firstColumn
+        for row in shape.rows where row.count == 1 { width = max(width, pane(row[0]).width) }
+        let heights = shape.rows.map { row in row.map { pane($0).height }.max() ?? minPaneHeight }
+        let height = heights.reduce(0, +) + Double(heights.count - 1) * dividerThickness
+        return (width, height)
+    }
+
+    /// What each side of the grid's vertical divider (`vertical`: the first and the second column) or of its horizontal one (the first
+    /// and the second row) needs: the largest minimum of the panes on that side. Used by the dividers, so a drag, a key and a window
+    /// resize all keep every pane at what it needs.
+    public static func sides(
+        of shape: SplitShape, vertical: Bool, pane: (PaneID) -> (width: Double, height: Double)
+    ) -> (first: Double, second: Double) {
+        if vertical {
+            let pairs = shape.rows.filter { $0.count >= 2 }
+            let first = pairs.map { pane($0[0]).width }.max() ?? shape.rows.first.flatMap { $0.first }.map { pane($0).width } ?? minPaneWidth
+            let second = pairs.map { pane($0[1]).width }.max() ?? minPaneWidth
+            return (first, second)
+        }
+        func height(_ index: Int) -> Double { shape.rows.indices.contains(index) ? (shape.rows[index].map { pane($0).height }.max() ?? minPaneHeight) : minPaneHeight }
+        return (height(0), height(1))
     }
 }
 
@@ -207,12 +236,21 @@ public enum SplitRatio {
     /// The shares the first of two panes may have so that both keep at least `min` of `available`. Shares keep four decimals (a
     /// clean saved file); the bounds round inwards so that stays true. Too little room for two minimum panes: the middle.
     public static func bounds(available: Double, min: Double) -> (lo: Double, hi: Double) {
-        guard available > 2 * min else { return (0.5, 0.5) }
-        return ((min / available * places).rounded(.up) / places, ((1 - min / available) * places).rounded(.down) / places)
+        bounds(available: available, first: min, second: min)
+    }
+
+    /// The same when the two sides need different room (a terminal pane with many shells beside a list).
+    public static func bounds(available: Double, first: Double, second: Double) -> (lo: Double, hi: Double) {
+        guard available >= first + second else { return (0.5, 0.5) }
+        return ((first / available * places).rounded(.up) / places, ((1 - second / available) * places).rounded(.down) / places)
     }
 
     public static func clamp(_ ratio: Double, available: Double, min: Double) -> Double {
-        let (lo, hi) = bounds(available: available, min: min)
+        clamp(ratio, available: available, first: min, second: min)
+    }
+
+    public static func clamp(_ ratio: Double, available: Double, first: Double, second: Double) -> Double {
+        let (lo, hi) = bounds(available: available, first: first, second: second)
         return Swift.min(hi, Swift.max(lo, (ratio * places).rounded() / places))
     }
 
@@ -226,10 +264,14 @@ public enum SplitRatio {
 
     /// The share after a key on a divider (an arrow = 2 %, Home / End = the smallest / largest the minimums allow).
     public static func stepped(_ current: Double, _ step: Step, available: Double, min: Double) -> Double {
-        let (lo, hi) = bounds(available: available, min: min)
+        stepped(current, step, available: available, first: min, second: min)
+    }
+
+    public static func stepped(_ current: Double, _ step: Step, available: Double, first: Double, second: Double) -> Double {
+        let (lo, hi) = bounds(available: available, first: first, second: second)
         switch step {
-        case .less: return clamp(current - keyStep, available: available, min: min)
-        case .more: return clamp(current + keyStep, available: available, min: min)
+        case .less: return clamp(current - keyStep, available: available, first: first, second: second)
+        case .more: return clamp(current + keyStep, available: available, first: first, second: second)
         case .smallest: return lo
         case .largest: return hi
         }

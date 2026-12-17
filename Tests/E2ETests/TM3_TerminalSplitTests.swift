@@ -501,6 +501,16 @@ struct TerminalSplitE2ETests {
             // a split that does fit (down: there is height) still works
             try await app.key("ctrl+cmd+-")
             try await Self.waitForShells(app, count + 1)
+            // the window's minimum grew with the shells (SP1's decision: panes keep a minimum and the window's minimum grows), and a
+            // window made smaller by code is grown back, so no shell is left under 160 pt
+            let minimum = try await app.state().feature("split")["windowMinSize"]["width"].double ?? 0
+            #expect(minimum > 640 && minimum >= Double(count * 160 + count - 1), "the minimum holds \(count) shells: \(minimum)")
+            try await app.setFrame(CGRect(x: 40, y: 40, width: 500, height: 500))
+            let held = count + 1
+            try await app.waitUntil("every shell keeps 160 pt in a narrow window") { state in
+                let all = state.feature("terminal")["terminals"].array
+                return all.count == held && all.allSatisfy { ($0["frame"]["width"].double ?? 0) >= 159.5 && ($0["frame"]["height"].double ?? 0) >= 79.5 }
+            }
         }
     }
 

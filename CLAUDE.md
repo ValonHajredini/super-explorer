@@ -3039,7 +3039,7 @@ beep (nothing under e2e; `state.features.terminal.refusedSplits` counts them) �
   double-click = 50 / 50, VoiceOver's `setPosition` is adopted. Clicking a shell, or anything that gives its screen the keyboard, makes it the focused shell
   (KVO on `firstResponder`, not while the window is being put on screen); a changed focus, or a closed shell, gives the keyboard to the focused shell when it was in this pane.
   The focused shell has a 2 pt frame in the system focus-ring colour (`TerminalShellMarker`, grey while the pane is not the active one), only while there are
-  several. The window's minimum size is not grown for shells (the split is refused instead).
+  several. **The window's minimum size grows with the shells**, SP1's decision: `PaneState.minimumPaneSize` (the tree's `minimumSize` + the 28 pt strip, never under 240 × 160) → `TabState.paneMinimums()` → `SplitGridView.paneMinimums` (`SplitMetrics.minimumSize(of:dividerThickness:pane:)` for `NSWindow.minSize` / `growIfTooSmall`, `SplitMetrics.sides` and `SplitRatio`'s `first:`/`second:` overloads for the dividers and their keys, `PreviewPaneViewController.panesMinimum`); a window made smaller by code is grown back.
 - **Ways to split.** View ▸ **Terminal** ▸ Split Terminal Right **⌃⌘\**, Split Terminal Down **⌃⌘-**, Close Terminal Split **⌃⌘W**, Next / Previous Terminal Split
   **⌃⌘]** / **⌃⌘[**, Go to Terminal Split on the Left / Right / Above / Below **⌃⌘ + arrows**, Equalize Terminal Splits **⌃⌘=**; the same split lines (with their keys)
   in the terminal's right-click menu; two small SF Symbol buttons in the terminal's strip (`terminal.header-split-right:N` / `…-down:N`; the strip is shown for a
@@ -3056,7 +3056,7 @@ beep (nothing under e2e; `state.features.terminal.refusedSplits` counts them) �
   per terminal pane = `{ pane, shells[], count, focused, primary, tree (nested {shell} / {axis, share, first, second}), dividers[{path, axis, share, shown, x, yFromTop}], markVisible, markColor, frames }`;
   `refusedSplits`. Tests: Core `TerminalSplitTests` (tree, shells, session, guard rules); e2e `TM3_TerminalSplitTests` (six shells each with its own output, focus by click and keys, menus, buttons, right-click,
   exit, busy questions, dividers, the minimum, follow / primary, relaunch, screenshots `TM3-terminal-splits[-dark].png`). A test needing many shells makes the terminal the only pane first (`ctrl+cmd+1`): a split needs a shell of ≥ 321 pt (≥ 161 pt high) to share.
-- **Known limits (hand check).** Shrinking the window after splitting can leave a shell under 160 × 80 (dividers keep the minimum only while dragged); a terminal tab's shells in the background keep running as before; the focus colour under Increase Contrast was not looked at by hand.
+- **Known limits (hand check).** A shell can be a half pixel under 160 pt at the window's minimum size (a split of it is then refused); a terminal tab's shells in the background keep running as before; the focus colour under Increase Contrast was not looked at by hand.
 
 ### Opening a disk image installs the app (X15: `Features/DiskImage`, Core `DiskImage.swift`)
 

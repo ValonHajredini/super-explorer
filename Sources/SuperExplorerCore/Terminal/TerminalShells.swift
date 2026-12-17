@@ -112,6 +112,38 @@ extension PaneState {
     }
 }
 
+extension PaneState {
+    /// What the pane needs so that nothing in it is squeezed (SP1's 240 × 160 pt, more for a terminal that holds many shells): the
+    /// tree's minimum (`TerminalSplitTree.minimumSize`: every shell keeps 160 × 80 pt, TM3) and the pane's strip above it. The grid's
+    /// dividers and the window's minimum size are made of these.
+    public var minimumPaneSize: (width: Double, height: Double) {
+        guard !listsFolder else { return (SplitMetrics.minPaneWidth, SplitMetrics.minPaneHeight) }
+        let shells = (terminalSplit?.tree ?? .leaf(primaryShell)).minimumSize
+        return (
+            max(SplitMetrics.minPaneWidth, shells.width),
+            max(SplitMetrics.minPaneHeight, shells.height + TerminalSplitLimits.paneStripHeight)
+        )
+    }
+}
+
+extension TabState {
+    /// The minimum of every pane, for `SplitMetrics`.
+    public func paneMinimums() -> [PaneID: (width: Double, height: Double)] {
+        Dictionary(uniqueKeysWithValues: panes.map { ($0.id, $0.minimumPaneSize) })
+    }
+
+    /// Does some pane need more than SP1's standard minimum (a terminal with many shells)? Then even a single pane makes the window's
+    /// minimum size grow.
+    public var hasRoomyPanes: Bool {
+        panes.contains { $0.minimumPaneSize.width > SplitMetrics.minPaneWidth || $0.minimumPaneSize.height > SplitMetrics.minPaneHeight }
+    }
+
+    /// What pane `id` needs at the least (a pane the tab does not have: the standard minimum).
+    public func minimumSize(ofPane id: PaneID) -> (width: Double, height: Double) {
+        panes.first { $0.id == id }?.minimumPaneSize ?? (SplitMetrics.minPaneWidth, SplitMetrics.minPaneHeight)
+    }
+}
+
 extension BrowserState {
     /// The shells of a terminal pane, in reading order.
     public func shells(ofPane id: PaneID) -> [TerminalShellID] {
