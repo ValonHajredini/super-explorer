@@ -2971,7 +2971,7 @@ A loaded page that is one flat colour says why under the card (`preview-html.bla
 
 ### Terminal (TM1: `Features/Terminal`, Core `Terminal/`, `Vendor/SwiftTerm`)
 
-A terminal is **a pane whose `viewMode` is `"terminal"`** (`PaneViewMode.terminal`, a hidden `ViewContribution`); the pane's `path` is the
+A terminal is **a pane whose `viewMode` is `"terminal"`** (a pane's shells can be split, see TM3 below) (`PaneViewMode.terminal`, a hidden `ViewContribution`); the pane's `path` is the
 folder its shell is in, so splits, the session file and the pane header work on it unchanged. SP1's layouts are the only layout there is.
 
 - **A terminal pane shows no files** (`PaneState.listsFolder`). `BrowserModel.navigate` (not `replace:`), back / forward / up, view mode,
@@ -2985,7 +2985,7 @@ folder its shell is in, so splits, the session file and the pane header work on 
   (right-click, the path bar's crumb) uses a terminal already in that folder, else places one.
 - **The shell** (`ShellProcess`: our own `forkpty`, not SwiftTerm's `LocalProcess`, which only sends SIGTERM — interactive zsh ignores it):
   a login shell (`$SHELL`, else zsh), environment in Core `ShellLaunch`. Ending it sends SIGHUP to **its own process group** (never by
-  name), closes the pty, SIGKILL after 2 s; `exit` closes the pane. `TerminalSession` owns screen + shell **by pane id**, outside the view
+  name), closes the pty, SIGKILL after 2 s; `exit` closes the pane. `TerminalSession` owns screen + shell **by shell id** (TM3; a pane that was never split has one shell, with the pane's id), outside the view
   controller; the `terminal.host` overlay ends those whose pane is gone or whose window closes. The pane follows the shell's `cd`
   (`proc_pidinfo`, after output settles) and tells the header through `BrowserModel.setTerminalFolder`.
 - **Every path that ends a terminal from outside goes through `TerminalCloseGuard`** (TM2): the header's ✕ and View ▸ Split ▸
@@ -3011,6 +3011,52 @@ folder its shell is in, so splits, the session file and the pane header work on 
   selection). Launch with a fixture `home:` holding a `.zshrc` whose `PROMPT` names no user or host, and `env: ["SHELL": "/bin/zsh"]`.
   Under `SE_E2E=1` a quit is never held back, so a test's own `quit()` always works; **`SE_E2E_CONFIRM_QUIT=1`** makes ⌘Q ask
   as it does for the user.
+
+**Split the terminal as often as you like (TM3: `Features/Terminal/TerminalSplitHostView.swift`, Core `Terminal/TerminalSplitTree.swift` + `TerminalShells.swift`).**
+The tab's layout (SP1: one, two or four panes) is untouched; **one terminal pane holds a tree of shells**. A leaf is a shell, a split puts two
+halves side by side (`columns`) or stacked (`rows`) with a `share` (0…1, the first half's); every split is a real login shell in the folder of
+the shell it was split from, and there is **no count limit** — only a size one: a shell keeps at least **160 × 80 pt** (about 22 columns × 5 rows
+of the 12 pt text, the least in which a prompt, a command and its answer still read), so a split that would leave less is refused with a quiet
+beep (nothing under e2e; `state.features.terminal.refusedSplits` counts them) — `TerminalSplitLimits.canSplit`.
+- **Ids.** `TerminalShellID`. The pane's first shell has the pane's id (`TerminalShellID(pane:)`), so TM1 / TM2 (follow, partner, `terminals[]`)
+  read unchanged; the others get new ids. `PaneState.terminalSplit` (`TerminalSplit`: tree, `focused`, `primary`, `folders` of the non-primary
+  shells) is `nil` = one shell, exactly TM1's pane. `PaneState.shells` (reading order) / `primaryShell` / `focusedShell` / `folder(ofShell:)` read it;
+  the changes are `BrowserModel.splitTerminalShell / closeTerminalShell / focusTerminalShell / setTerminalShellFolder / setTerminalSplitShare /
+  equalizeTerminalShells` (a new way to end a shell goes through them). `TerminalSession` is keyed by shell id (`TerminalSession.all[shellID]`,
+  `sessions(inPane:)`); the host overlay ends those whose shell is no longer in any pane.
+- **The tree** (`TerminalSplitTree`, pure, `TerminalSplitTests`): `splitting` (new shell = second half, focused), `closing` (the sibling takes the room;
+  `successor` = the shell that lay next to it gets the keyboard), `next` / `previous` (reading order, wrapping), `neighbour(of:_:)` (left / right / up /
+  down by the shares, no wrapping), `settingShare(at:)` with `clampedShare` (each half keeps what `minimumSize` says it needs; four decimals),
+  `equalized()` (a run of splits along one axis shares by shell count: three side by side get a third each). Everything that walks it is
+  iterative; a damaged saved tree (unknown axis, a shell twice, more than 512 shells, deeper than 128) decodes to **one shell**, never a crash.
+- **The primary shell.** Only the pane's primary shell follows the file pane beside it and reports its folder as the pane's `path` (TM2); every other shell only
+  reports its own folder (`folders`) and is never typed into (zsh is never typed into, as before). **When the primary shell is closed while others live, the first
+  of the others in reading order becomes the primary**: the pane's `path` becomes its folder and it starts following from where it stands
+  (`TerminalSession.primaryChanged`). A pane whose only shell is not the pane-id one keeps a one-leaf `terminalSplit`; a restored session renames
+  the primary back to the pane's (new) id.
+- **The view** (`TerminalSplitHostView`, hosted by `TerminalViewController`): **stock `NSSplitView`s with thin dividers** (SP1's `DividerSplitView`), **the tab
+  owns the positions**: every layout puts each divider back at the tree's share (`place`), a drag writes it back on mouse-up (`onShare` → model → session),
+  double-click = 50 / 50, VoiceOver's `setPosition` is adopted. Clicking a shell, or anything that gives its screen the keyboard, makes it the focused shell
+  (KVO on `firstResponder`, not while the window is being put on screen); a changed focus, or a closed shell, gives the keyboard to the focused shell when it was in this pane.
+  The focused shell has a 2 pt frame in the system focus-ring colour (`TerminalShellMarker`, grey while the pane is not the active one), only while there are
+  several. The window's minimum size is not grown for shells (the split is refused instead).
+- **Ways to split.** View ▸ **Terminal** ▸ Split Terminal Right **⌃⌘\**, Split Terminal Down **⌃⌘-**, Close Terminal Split **⌃⌘W**, Next / Previous Terminal Split
+  **⌃⌘]** / **⌃⌘[**, Go to Terminal Split on the Left / Right / Above / Below **⌃⌘ + arrows**, Equalize Terminal Splits **⌃⌘=**; the same split lines (with their keys)
+  in the terminal's right-click menu; two small SF Symbol buttons in the terminal's strip (`terminal.header-split-right:N` / `…-down:N`; the strip is shown for a
+  lone terminal too). **Why these keys:** none is Finder's and none is in the registry — iTerm's ⌘D / ⇧⌘D are Finder's Duplicate / Go to Desktop, ⌥⌘ ← → are SP1's
+  next / previous PANE, ⌃⌥⌘ arrows move SP1's dividers; ⌃⌘ is the app's own pair (⌃⌘1–4, ⌃⌘T / A / G / I) and the key looks like the divider the split makes (`\` a
+  vertical line, `-` a horizontal one), `]` / `[` walk forward / back as ⌘] / ⌘[ do. Every one has ⌘, so it reaches the menu from the terminal view; plain keys and ⌃-letters stay the shell's.
+- **Closing.** `exit` closes only that shell (the sibling takes its room; the keyboard goes to the shell that lay next to it); the last shell's exit closes the pane as TM1's. Every
+  path that ends shells goes through `TerminalCloseGuard`, which now looks at **every shell of the pane**: the pane's ✕, a smaller layout (`whenAllowed(ending:)`, Core
+  `TabState.shells(ofPanes:)` / `shellsEnded(by:)`), the window, the tab and quitting count all shells; closing one split (`whenAllowed(endingShells:in:)`) asks about that shell
+  only. The question names how many are busy ("2 terminals are still running commands.").
+- **Session.** `SessionPane.terminalSplit` (the tree with its shares, the focused shell, each non-primary shell's folder; the primary's is the pane's `path`; ids are labels —
+  `TerminalSplit.restoring` gives every shell a fresh id and the primary the pane's). Absent = one shell, so older files read unchanged. Shells restart in their folders (a folder that is gone → its nearest parent).
+- **Test state.** `state.features.terminal`: `terminals[]` (one per shell, in reading order per pane) gained `paneID`, `shellID`, `primary`, `modelFocus`, `frame` (window coordinates, top-left); `splits[]`
+  per terminal pane = `{ pane, shells[], count, focused, primary, tree (nested {shell} / {axis, share, first, second}), dividers[{path, axis, share, shown, x, yFromTop}], markVisible, markColor, frames }`;
+  `refusedSplits`. Tests: Core `TerminalSplitTests` (tree, shells, session, guard rules); e2e `TM3_TerminalSplitTests` (six shells each with its own output, focus by click and keys, menus, buttons, right-click,
+  exit, busy questions, dividers, the minimum, follow / primary, relaunch, screenshots `TM3-terminal-splits[-dark].png`). A test needing many shells makes the terminal the only pane first (`ctrl+cmd+1`): a split needs a shell of ≥ 321 pt (≥ 161 pt high) to share.
+- **Known limits (hand check).** Shrinking the window after splitting can leave a shell under 160 × 80 (dividers keep the minimum only while dragged); a terminal tab's shells in the background keep running as before; the focus colour under Increase Contrast was not looked at by hand.
 
 ### Opening a disk image installs the app (X15: `Features/DiskImage`, Core `DiskImage.swift`)
 

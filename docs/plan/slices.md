@@ -214,6 +214,20 @@ the test driver) — but it ends in something a user can exercise.*
   window, ⌃` toggles; closing a pane / tab / window / ⌘Q while a command runs asks "Close the terminal?".
   Lane: `Features/Terminal`. Hap reference: E19.2, E19.3, E19.4.
 
+### TM3 · Split the terminal right and down, as often as you like
+- In a terminal, View ▸ Terminal ▸ Split Terminal Right (⌃⌘\) / Split Terminal Down (⌃⌘-), the two buttons in the terminal's strip, or
+  right-click ▸ Split Terminal Right / Down: a new real shell starts beside / below the one you are in, in the same folder, and has
+  the keyboard. Split any shell again, as many times as the window has room for (a shell keeps at least 160 × 80 pt; a split that
+  would leave less just beeps). Every shell runs its own commands and shows only its own output.
+- Click a shell, or ⌃⌘] / ⌃⌘[ (next / previous) and ⌃⌘ + arrows (the shell beside it) to move; the shell that has the keyboard has a quiet
+  frame in the system's focus colour. Drag a divider, double-click it for 50 / 50, ⌃⌘= makes every shell the same size.
+- `exit` closes only that shell and its neighbour takes the room; ⌃⌘W closes the one you are in. The last shell's exit closes the pane as
+  before. A busy shell asks first — closing a split asks about that shell only; closing the pane, a smaller layout, the tab, the window or
+  quitting ask about every busy shell, naming how many.
+- Only the pane's first shell follows the files beside it ("Follow folder"); if it is closed the next one takes over. After a relaunch
+  every shell is back where it was, each in its folder, with the same dividers.
+  Lane: `Features/Terminal`, Core `Terminal/TerminalSplitTree`.
+
 ### I1 · Get Info
 - ⌘I: kind, size (folders counted live), where, dates, dimensions, tags, owner, permissions, default app —
   like Finder's Get Info. Lane: `Features/GetInfo`. Hap reference: E16.2, Q2.9.
