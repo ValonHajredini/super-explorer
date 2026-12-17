@@ -180,6 +180,8 @@ enum TerminalActions {
         guard ctx.pane.hasSplitShells, ctx.pane.shells.contains(shell) else { return }
         let window = ctx.window, paneID = ctx.paneID
         TerminalCloseGuard.shared.whenAllowed(endingShells: [shell], in: paneID, on: window.window) {
+            // the question was up for a while: a sibling that exited meanwhile must not turn "close this split" into "close the pane"
+            guard window.model.pane(paneID)?.hasSplitShells == true else { return }
             SplitActions.finishEditing(in: window)
             window.model.closeTerminalShell(in: paneID, shell: shell)
         }

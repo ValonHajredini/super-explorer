@@ -34,11 +34,14 @@ final class TerminalCloseGuard {
 
     /// Every shell of the window's terminals — a split pane's too (TM3): busy = any one of them is busy.
     private func sessions(of model: BrowserModel) -> [TerminalSession] {
-        TerminalSession.all.values.filter { $0.model === model }.sorted { a, b in
-            if a.paneID.raw != b.paneID.raw { return a.paneID.raw < b.paneID.raw }
-            let order = model.pane(a.paneID)?.shells ?? []
-            return (order.firstIndex(of: a.shellID) ?? 0) < (order.firstIndex(of: b.shellID) ?? 0)
-        }
+        TerminalSession.all.values.filter { $0.model === model }.sorted(by: Self.readingOrder)
+    }
+
+    /// Pane by pane, each pane's shells in reading order: the order the question lists them in.
+    private static func readingOrder(_ a: TerminalSession, _ b: TerminalSession) -> Bool {
+        if a.paneID.raw != b.paneID.raw { return a.paneID.raw < b.paneID.raw }
+        let order = a.model?.pane(a.paneID)?.shells ?? []
+        return (order.firstIndex(of: a.shellID) ?? 0) < (order.firstIndex(of: b.shellID) ?? 0)
     }
 
     private func busy(_ sessions: [TerminalSession]) -> [BusyTerminal] {
@@ -56,7 +59,7 @@ final class TerminalCloseGuard {
     /// Do `proceed` now when none of these terminal panes is running anything — in ANY of its shells (TM3) — else after "Close". The
     /// question names every busy shell.
     func whenAllowed(ending panes: [PaneID], on window: NSWindow?, proceed: @escaping @MainActor () -> Void) {
-        let ended = TerminalSession.all.values.filter { panes.contains($0.paneID) }.sorted { $0.shellID.raw < $1.shellID.raw }
+        let ended = TerminalSession.all.values.filter { panes.contains($0.paneID) }.sorted(by: Self.readingOrder)
         ask(ifBusy: ended, on: window, proceed: proceed)
     }
 
