@@ -32,14 +32,19 @@ final class TerminalCloseGuard {
 
     // MARK: what is running
 
+    /// Every shell of the window's terminals — a split pane's too (TM3): busy = any one of them is busy.
     private func sessions(of model: BrowserModel) -> [TerminalSession] {
-        TerminalSession.all.values.filter { $0.model === model }.sorted { $0.paneID.raw < $1.paneID.raw }
+        TerminalSession.all.values.filter { $0.model === model }.sorted { a, b in
+            if a.paneID.raw != b.paneID.raw { return a.paneID.raw < b.paneID.raw }
+            let order = model.pane(a.paneID)?.shells ?? []
+            return (order.firstIndex(of: a.shellID) ?? 0) < (order.firstIndex(of: b.shellID) ?? 0)
+        }
     }
 
     private func busy(_ sessions: [TerminalSession]) -> [BusyTerminal] {
         let home = AppServices.shared.environment.home
         return sessions.compactMap { session in
-            guard let command = session.runningCommand, let path = session.model?.pane(session.paneID)?.path else { return nil }
+            guard let command = session.runningCommand, let path = session.folder else { return nil }
             let folder =
                 path == home ? String(localized: "your home folder") : FileManager.default.displayName(atPath: path.path)
             return BusyTerminal(command: command, folder: folder)
@@ -48,9 +53,20 @@ final class TerminalCloseGuard {
 
     // MARK: panes
 
-    /// Do `proceed` now when none of these terminal panes is running anything, else after "Close".
+    /// Do `proceed` now when none of these terminal panes is running anything — in ANY of its shells (TM3) — else after "Close". The
+    /// question names every busy shell.
     func whenAllowed(ending panes: [PaneID], on window: NSWindow?, proceed: @escaping @MainActor () -> Void) {
-        let running = busy(panes.compactMap { TerminalSession.all[$0] })
+        let ended = TerminalSession.all.values.filter { panes.contains($0.paneID) }.sorted { $0.shellID.raw < $1.shellID.raw }
+        ask(ifBusy: ended, on: window, proceed: proceed)
+    }
+
+    /// The same for single shells of a pane: closing one split asks about that shell only.
+    func whenAllowed(endingShells shells: [TerminalShellID], in pane: PaneID, on window: NSWindow?, proceed: @escaping @MainActor () -> Void) {
+        ask(ifBusy: shells.compactMap { TerminalSession.all[$0] }.filter { $0.paneID == pane }, on: window, proceed: proceed)
+    }
+
+    private func ask(ifBusy ended: [TerminalSession], on window: NSWindow?, proceed: @escaping @MainActor () -> Void) {
+        let running = busy(ended)
         guard !running.isEmpty, let window else { return proceed() }
         guard window.attachedSheet == nil else { return }  // one question at a time
         ask(running, on: window) { proceed() }

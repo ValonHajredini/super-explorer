@@ -148,7 +148,10 @@ extension BrowserState {
     public mutating func closeTerminal(_ id: PaneID) -> TabState.PaneChange? {
         guard let pane = pane(id), !pane.listsFolder, let tab = tab(containing: id) else { return nil }
         if tab.panes.count > 1 { return closePane(id) }
-        mutatePane(id) { $0.viewMode = "list" }
+        mutatePane(id) {
+            $0.viewMode = "list"
+            $0.terminalSplit = nil  // its shells end with it
+        }
         return TabState.PaneChange()
     }
 

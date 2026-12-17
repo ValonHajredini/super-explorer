@@ -9,6 +9,15 @@ extension TabState {
         let kept = Set(Self.keptPanes(panes.map(\.id), active: activePaneID, target: layout.paneCount))
         return terminalPanes.map(\.id).filter { !kept.contains($0) }
     }
+
+    /// Every shell of these panes (the terminal ones among them), in reading order — what closing the panes ends (TM3): a pane that was
+    /// split has several, and the question asks about all of them.
+    public func shells(ofPanes ids: [PaneID]) -> [TerminalShellID] {
+        ids.flatMap { id in panes.first { $0.id == id && !$0.listsFolder }?.shells ?? [] }
+    }
+
+    /// The shells a change to `layout` would end.
+    public func shellsEnded(by layout: TabLayout) -> [TerminalShellID] { shells(ofPanes: terminalsEnded(by: layout)) }
 }
 
 /// A terminal with something running in it: what, and where.

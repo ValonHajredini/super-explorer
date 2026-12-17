@@ -2,10 +2,11 @@ import AppKit
 import SuperExplorerCore
 import SwiftTerm
 
-/// One terminal pane's screen and shell. It lives **outside the pane's view controller**, keyed by the pane: a pane that is
-/// rebuilt or moved keeps its shell; the shell ends when its pane is closed or stops being a terminal, its tab or window closes,
-/// or the app quits.
+/// One shell's screen and process. It lives **outside the pane's view controller**, keyed by the shell (TM3): a pane that is rebuilt
+/// or moved keeps its shells; a shell ends when it is closed, its pane is closed or stops being a terminal, its tab or window closes,
+/// or the app quits. A terminal pane that was never split has one shell, and that shell's id is the pane's id (`init(pane:)`).
 final class TerminalSession {
+    let shellID: TerminalShellID
     let paneID: PaneID
     let view = TerminalPaneView()
     /// The window's model the pane lives in.
@@ -33,49 +34,91 @@ final class TerminalSession {
     /// The command line the shell said it is running.
     private var runningLine: String?
 
-    /// Every session, by pane.
-    private(set) static var all: [PaneID: TerminalSession] = [:]
+    /// Every session, by shell.
+    private(set) static var all: [TerminalShellID: TerminalSession] = [:]
 
-    static func session(for paneID: PaneID, model: BrowserModel) -> TerminalSession {
-        if let existing = all[paneID], existing.model === model { return existing }
-        all[paneID]?.end()
-        let session = TerminalSession(paneID: paneID, model: model)
-        all[paneID] = session
+    static func session(for shellID: TerminalShellID, in paneID: PaneID, model: BrowserModel) -> TerminalSession {
+        if let existing = all[shellID], existing.model === model { return existing }
+        all[shellID]?.end()
+        let session = TerminalSession(shellID: shellID, paneID: paneID, model: model)
+        all[shellID] = session
         return session
     }
 
-    static func end(_ paneID: PaneID) { all[paneID]?.end() }
+    /// The sessions of a pane's shells, in reading order (a shell whose screen is not made yet has none).
+    static func sessions(inPane pane: PaneState) -> [TerminalSession] { pane.shells.compactMap { all[$0] } }
+
+    static func end(_ shellID: TerminalShellID) { all[shellID]?.end() }
 
     private static var environment: [String: String] { ProcessInfo.processInfo.environment }
 
     static var userShellName: String { ShellLaunch.name(of: ShellLaunch.shell(environment: environment)) }
 
-    private init(paneID: PaneID, model: BrowserModel) {
+    private init(shellID: TerminalShellID, paneID: PaneID, model: BrowserModel) {
+        self.shellID = shellID
         self.paneID = paneID
         self.model = model
         shell = ShellLaunch.shell(environment: Self.environment)
         shellName = ShellLaunch.name(of: shell)
-        let folder = model.pane(paneID)?.path
+        let folder = model.pane(paneID)?.folder(ofShell: shellID)
         follow = TerminalFollow(shellFolder: folder?.realPath ?? "")
         // where the pane beside it is now: only what it does from here on is a move
-        let target = model.activeTab.followTarget(of: paneID)
+        let target = followTarget
         _ = follow.paneShows(target, folder: target.flatMap { model.pane($0)?.path.realPath }, follow: false)
         view.terminalDelegate = self
         view.setAccessibilityIdentifier("terminal.screen")
         view.onLayout = { [weak self] in self?.start() }
+        view.onMenuAction = { [weak self] action in self?.menuAction(action) }
+        view.canCloseSplit = { [weak self] in self?.model?.pane(self?.paneID ?? PaneID())?.hasSplitShells == true }
     }
+
+    // MARK: which shell of the pane this is (TM3)
+
+    /// Only the pane's primary shell (the one with the pane's id until it is closed) follows the file pane beside the terminal and tells
+    /// the header where it is (TM2); the others never move a file pane and are never typed into.
+    var isPrimary: Bool { model?.pane(paneID)?.primaryShell == shellID }
+
+    /// The file pane the primary shell follows; `nil` for the others.
+    private var followTarget: PaneID? { isPrimary ? model?.activeTab.followTarget(of: paneID) : nil }
+
+    /// The folder this shell is in as the model knows it: the pane's for the primary shell.
+    var folder: URL? { model?.pane(paneID)?.folder(ofShell: shellID) }
+
+    /// A line of the right-click menu that is about the shells (TM3).
+    private func menuAction(_ action: TerminalPaneView.MenuAction) {
+        guard let model, let window = AppServices.shared.windows.controllers.first(where: { $0.context.model === model })?.context
+        else { return }
+        let context = window.commandContext(paneID: paneID)
+        switch action {
+        case .splitRight: TerminalActions.split(.columns, shell: shellID, in: context)
+        case .splitDown: TerminalActions.split(.rows, shell: shellID, in: context)
+        case .closeSplit: TerminalActions.closeSplit(shell: shellID, in: context)
+        }
+    }
+
+    /// The pane's primary shell is another one now (the primary was closed): this one starts following from where it stands.
+    func primaryChanged(to primary: Bool, target: PaneID?, folder: URL?) {
+        guard primary != wasPrimary else { return }
+        wasPrimary = primary
+        guard primary else { return }
+        follow = TerminalFollow(shellFolder: (self.folder ?? folder)?.realPath ?? "")
+        _ = follow.paneShows(target, folder: folder?.realPath, follow: false)
+    }
+
+    private var wasPrimary = true
 
     var pid: pid_t? { process?.pid }
     var isRunning: Bool { process != nil && process?.exitStatus == nil }
 
     /// Start the shell in the pane's folder, once, as soon as the screen knows its size.
     private func start() {
-        guard !started, let pane = model?.pane(paneID), !pane.listsFolder else { return }
+        guard !started, let pane = model?.pane(paneID), !pane.listsFolder, let shellFolder = pane.folder(ofShell: shellID) else { return }
         started = true
         startedAt = .now
+        wasPrimary = pane.primaryShell == shellID
         let services = AppServices.shared.environment
         // a folder that is gone (a session from before) opens at its nearest parent, as the file panes do
-        let folder = SessionSanitizer.reopenFolder(pane.path, home: services.home) { url in
+        let folder = SessionSanitizer.reopenFolder(shellFolder, home: services.home) { url in
             var isFolder: ObjCBool = false
             return FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
         }.path
@@ -90,7 +133,7 @@ final class TerminalSession {
             environment.merge(setup.environment) { _, ours in ours }
         }
         follow = TerminalFollow(shellFolder: URL(fileURLWithPath: folder, isDirectory: true).realPath)
-        let target = model?.activeTab.followTarget(of: paneID)
+        let target = followTarget
         _ = follow.paneShows(target, folder: target.flatMap { model?.pane($0)?.path.realPath }, follow: false)
         terminal.registerOscHandler(code: ShellIntegration.osc) { [weak self] data in
             MainActor.assumeIsolated { self?.marked(String(decoding: data, as: UTF8.self)) }
@@ -157,22 +200,25 @@ final class TerminalSession {
     private func promptShown() {
         followShellFolder()
         // the pane moved again while a `cd` was on its way
-        guard follow.takePending() != nil, let target = model?.activeTab.followTarget(of: paneID),
-            let folder = model?.pane(target)?.path
+        guard isPrimary, follow.takePending() != nil, let target = followTarget, let folder = model?.pane(target)?.path
         else { return }
         ask(folder, real: folder.realPath)
     }
 
     /// Where the shell is now: the pane's title says so, and — when the user's own `cd` moved it — the file pane goes too.
     private func followShellFolder() {
-        guard let model, let pane = model.pane(paneID), !pane.listsFolder, let cwd = process?.workingDirectory else { return }
+        guard let model, let pane = model.pane(paneID), !pane.listsFolder, let cwd = process?.workingDirectory,
+            let here = pane.folder(ofShell: shellID)
+        else { return }
         let real = URL(fileURLWithPath: cwd, isDirectory: true).realPath
-        let target = model.activeTab.followTarget(of: paneID)
+        let target = followTarget
         let beside = target.flatMap { model.pane($0)?.path }
         // the system names the real path (/private/tmp/…): name it as the app already spells it
         let folder = TerminalFolder.spelled(
-            cwd: cwd, known: [beside, pane.path, AppServices.shared.environment.home].compactMap { $0 }, realPath: \.realPath)
-        if real != pane.path.realPath { model.setTerminalFolder(paneID, folder) }
+            cwd: cwd, known: [beside, here, pane.path, AppServices.shared.environment.home].compactMap { $0 }, realPath: \.realPath)
+        if real != here.realPath { model.setTerminalShellFolder(in: paneID, shell: shellID, folder) }
+        // a shell that is not the pane's own only says where it is: it never moves a file pane
+        guard isPrimary else { return }
         if follow.shellMoved(to: real, paneIsAt: beside?.realPath, follow: TerminalSettings.shared.follow, userActed: userActed),
             let target
         {
@@ -182,6 +228,7 @@ final class TerminalSession {
 
     /// The pane this terminal follows is `target`, showing `folder` (the window's observation says so after every change).
     func paneShows(_ target: PaneID?, folder: URL?) {
+        guard isPrimary else { return }
         let real = folder?.realPath
         guard let wanted = follow.paneShows(target, folder: real, follow: TerminalSettings.shared.follow), let folder else { return }
         ask(folder, real: wanted)
@@ -189,7 +236,7 @@ final class TerminalSession {
 
     /// Ask the shell to go to `folder` — only while it waits for a command; a move it cannot be told now is not made up for later.
     private func ask(_ folder: URL, real: String, retries: Int = 4) {
-        guard let integration, let process, isRunning else { return }
+        guard isPrimary, let integration, let process, isRunning else { return }
         if follow.requested != nil, !atPrompt {
             follow.askLater(real)
             return
@@ -204,7 +251,7 @@ final class TerminalSession {
             guard retries > 0 else { return }
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(50))
-                guard let self, let model, let target = model.activeTab.followTarget(of: paneID), model.pane(target)?.path == folder
+                guard let self, let model, let target = followTarget, model.pane(target)?.path == folder
                 else { return }
                 ask(folder, real: real, retries: retries - 1)
             }
@@ -241,13 +288,14 @@ final class TerminalSession {
             return
         }
         let model = model
-        let id = paneID
+        let id = paneID, shell = shellID
         end()
         // the panes are rearranged under the user: a name being typed in one of them is kept first, as SP1's ✕ keeps it
-        if let window = AppServices.shared.windows.controllers.first(where: { $0.context.model === model })?.context {
-            SplitActions.finishEditing(in: window)
-        }
-        model?.closeTerminal(id)
+        let window = AppServices.shared.windows.controllers.first(where: { $0.context.model === model })?.context
+        if let window { SplitActions.finishEditing(in: window) }
+        // `exit` closes THIS shell: its sibling takes the room, and the last shell closes the pane as TM1's does
+        // (the pane's view takes the keyboard to the shell that took its place: `TerminalViewController`)
+        model?.closeTerminalShell(in: id, shell: shell)
     }
 
     func end() {
@@ -257,7 +305,8 @@ final class TerminalSession {
         process = nil
         view.terminalDelegate = nil
         view.onLayout = nil
-        if Self.all[paneID] === self { Self.all[paneID] = nil }
+        view.onMenuAction = nil
+        if Self.all[shellID] === self { Self.all[shellID] = nil }
     }
 
     /// The buffer as text, history included (the test driver).

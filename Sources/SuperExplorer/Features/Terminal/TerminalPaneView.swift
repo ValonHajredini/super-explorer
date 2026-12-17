@@ -9,6 +9,12 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
     var onLayout: (() -> Void)?
     /// What the last drop or paste typed (the test driver).
     private(set) var lastInsertion = ""
+    /// A line of the right-click menu that splits or closes a shell (TM3).
+    var onMenuAction: ((MenuAction) -> Void)?
+    /// Is there another shell in this pane to close a split of? (the menu line is only there then)
+    var canCloseSplit: (() -> Bool)?
+
+    enum MenuAction { case splitRight, splitDown, closeSplit }
 
     static let textFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 
@@ -140,9 +146,26 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
         menu.addItem(withTitle: String(localized: "Select All"), action: #selector(selectAll(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: String(localized: "Clear"), action: #selector(clearScreen), keyEquivalent: "")
+        menu.addItem(.separator())
+        // the same lines as View ▸ Terminal Splits, with the same keys (a menu line shows the key it is run by)
+        let splits: [(String, String, Selector)] = [
+            (String(localized: "Split Terminal Right"), "terminal.split-right", #selector(menuSplitRight)),
+            (String(localized: "Split Terminal Down"), "terminal.split-down", #selector(menuSplitDown)),
+        ]
+        for (title, command, action) in splits { menu.addItem(withTitle: title, action: action, keyEquivalent: "").setCommandKey(command) }
+        if canCloseSplit?() == true {
+            menu.addItem(withTitle: String(localized: "Close Terminal Split"), action: #selector(menuCloseSplit), keyEquivalent: "")
+                .setCommandKey("terminal.close-split")
+        }
         for item in menu.items { item.target = self }
+        // a right-click is in this shell: the keys and the split go to it
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
         return menu
     }
+
+    @objc private func menuSplitRight() { onMenuAction?(.splitRight) }
+    @objc private func menuSplitDown() { onMenuAction?(.splitDown) }
+    @objc private func menuCloseSplit() { onMenuAction?(.closeSplit) }
 
     // MARK: files dropped on it
 
@@ -167,5 +190,17 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
         window?.makeFirstResponder(self)  // the pane the files landed in is the one you are in
         insert(TerminalText.paths(paths))
         return true
+    }
+}
+
+private extension NSMenuItem {
+    /// Show the key the command of this id is run by (the menu bar's line has it; so does the right-click menu's).
+    @discardableResult
+    func setCommandKey(_ commandID: String) -> NSMenuItem {
+        if let keys = AppRegistry.shared.commands.items.first(where: { $0.id == commandID })?.keys {
+            keyEquivalent = keys.key
+            keyEquivalentModifierMask = keys.modifiers
+        }
+        return self
     }
 }

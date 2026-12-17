@@ -16,6 +16,10 @@ final class PaneHeaderView: NSView {
     private let closeButton = PaneCloseButton()
     /// A terminal's "Follow folder" (TM2): it and the file pane beside it go to the same folder.
     private let followBox = NSButton(checkboxWithTitle: String(localized: "Follow folder"), target: nil, action: nil)
+    /// A terminal's "Split Terminal Right / Down" (TM3): the pane's focused shell is split. A lone terminal pane has no other place for
+    /// them than the menu and the right-click menu, so the strip — which a terminal shows even alone — carries two small buttons.
+    private let splitRightButton = NSButton()
+    private let splitDownButton = NSButton()
     private let tint = NSView()
     private var loop: ObservationLoop?
     /// What `crumbs` was last written for: the folder, and whether it is a terminal's title (TM1).
@@ -69,7 +73,18 @@ final class PaneHeaderView: NSView {
         followBox.setContentHuggingPriority(.required, for: .horizontal)
         followBox.isHidden = true
 
-        let stack = NSStackView(views: [badge, backButton, crumbs, count, followBox, closeButton])
+        configure(button: splitRightButton, symbol: "rectangle.split.2x1", action: #selector(splitRight))
+        configure(button: splitDownButton, symbol: "rectangle.split.1x2", action: #selector(splitDown))
+        splitRightButton.toolTip = String(localized: "Split Terminal Right")
+        splitRightButton.setAccessibilityLabel(String(localized: "Split Terminal Right"))
+        splitDownButton.toolTip = String(localized: "Split Terminal Down")
+        splitDownButton.setAccessibilityLabel(String(localized: "Split Terminal Down"))
+        for button in [splitRightButton, splitDownButton] {
+            button.isHidden = true
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
+
+        let stack = NSStackView(views: [badge, backButton, crumbs, count, followBox, splitRightButton, splitDownButton, closeButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 6
@@ -101,6 +116,8 @@ final class PaneHeaderView: NSView {
             badge.heightAnchor.constraint(equalToConstant: 18),
             backButton.widthAnchor.constraint(equalToConstant: 18),
             closeButton.widthAnchor.constraint(equalToConstant: 18),
+            splitRightButton.widthAnchor.constraint(equalToConstant: 18),
+            splitDownButton.widthAnchor.constraint(equalToConstant: 18),
         ])
         loop = ObservationLoop { [weak self] in self?.update() }
         // the accent colour was changed in System Settings: the tint is made of it
@@ -158,6 +175,8 @@ final class PaneHeaderView: NSView {
         backButton.isHidden = terminal
         count.isHidden = terminal
         followBox.isHidden = !terminal
+        splitRightButton.isHidden = !terminal
+        splitDownButton.isHidden = !terminal
         let number = SplitPaneNumbering.number(of: context.paneID, in: tab)
         let active = tab.activePaneID == context.paneID
 
@@ -194,6 +213,8 @@ final class PaneHeaderView: NSView {
                 follows
                 ? String(localized: "The terminal and the file list beside it go to the same folder")
                 : String(localized: "There is no file list for this terminal to follow")
+            splitRightButton.setAccessibilityIdentifier("terminal.header-split-right:\(number)")
+            splitDownButton.setAccessibilityIdentifier("terminal.header-split-down:\(number)")
             followBox.setAccessibilityIdentifier("terminal.follow:\(number)")
             followBox.cell?.setAccessibilityIdentifier("terminal.follow:\(number)")
         }
@@ -216,6 +237,15 @@ final class PaneHeaderView: NSView {
 
     @objc private func toggleFollow() {
         CommandDispatcher.shared.run(commandID: "terminal.follow", in: context.window.commandContext(paneID: context.paneID))
+    }
+
+    /// Split the pane's focused shell (the pane need not be the active one: the new shell activates it).
+    @objc private func splitRight() { split(.columns) }
+    @objc private func splitDown() { split(.rows) }
+
+    private func split(_ axis: TerminalSplitAxis) {
+        guard let pane = context.model.pane(context.paneID), !pane.listsFolder else { return }
+        TerminalActions.split(axis, shell: pane.focusedShell, in: context.window.commandContext(paneID: context.paneID))
     }
 
     @objc private func back() {
