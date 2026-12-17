@@ -1,7 +1,8 @@
 # Super Explorer — native file explorer for macOS
 
-Super Explorer is the native (Swift, SwiftUI + AppKit) successor of **Hap**, the Electron file explorer in
-`/Users/valonhajredini/Documents/Projects/Home/FileExplorer` (GitLab `hap-file-explorer`, frozen). Hap is the
+Super Explorer is the native (Swift, SwiftUI + AppKit) successor of **Hap**, the Electron file explorer, now
+only in the **archived** private GitLab repo `ValonHajredini/hap-file-explorer` (read-only; the local copy was removed on
+2026-12-17 — `glab repo clone ValonHajredini/hap-file-explorer /private/tmp/hap` to read it). Hap is the
 **specification**: every story in `docs/plan/slices.md` names the Hap story it ports — read that story in Hap's
 `docs/plan/slices.md`, its code and its e2e spec for the behaviour, copy and edge cases, then build it the native
 way (where macOS gives something for free — Quick Look, NSWorkspace, Finder tags, real drag images, PDFKit, AVKit,

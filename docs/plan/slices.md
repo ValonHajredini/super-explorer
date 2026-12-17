@@ -1,7 +1,7 @@
 # Super Explorer — vertical slices
 
 Super Explorer is the native macOS successor of **Hap** (the Electron app in
-`/Users/valonhajredini/Documents/Projects/Home/FileExplorer`, GitLab `hap-file-explorer`, now frozen). It gets
+GitLab `hap-file-explorer`, frozen and archived since 2026-12-17). It gets
 **every feature Hap has** — the logic and the UX, never the code: read the Hap stories named under each slice
 (Hap's `docs/plan/slices.md`, `docs/plan/status.md`, its code and e2e specs) for what the user sees, the copy,
 the edge cases and the decisions already taken, then build it the native way. Never translate TypeScript line
