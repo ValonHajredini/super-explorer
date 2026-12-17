@@ -26,7 +26,7 @@ struct StatusBarLayout: View {
         let centre = items.filter { $0.region == .center }
         let right = items.filter { $0.region == .right }
 
-        let centerUsed = model.crumbTarget(context.model.activePane) != nil
+        let centerUsed = model.crumbTarget(context.model.activePane) != nil || (StatusBarSeams.shared.centerContent?(context) ?? false)
         let widths = fitWidths
         let wording = widths.map { StatusFit.choose(bar: barWidth, gap: Self.gap, widths: $0, centerUsed: centerUsed) } ?? .full
         let report = StatusLayoutReport(wording: wording, barWidth: barWidth, widths: widths, centerUsed: centerUsed)

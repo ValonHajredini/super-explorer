@@ -191,9 +191,13 @@ public struct TabState: Sendable, Equatable, Identifiable {
     public var layout: TabLayout
     /// Where the dividers of a split tab sit (SP1): the shares of the first column and the first row. Kept per tab and saved with the session.
     public var split: SplitSizes
+    /// The saved terminal setup (TM5) this tab was saved as or opened from; `nil` = none. Kept with the session. A setup that has since
+    /// been removed leaves a stale id here — ask `TerminalSetups`, never assume the id names a setup that exists.
+    public var setupID: String?
 
     public init(
-        id: TabID = TabID(), panes: [PaneState], activePaneID: PaneID? = nil, layout: TabLayout = .single, split: SplitSizes = .equal
+        id: TabID = TabID(), panes: [PaneState], activePaneID: PaneID? = nil, layout: TabLayout = .single, split: SplitSizes = .equal,
+        setupID: String? = nil
     ) {
         precondition(!panes.isEmpty, "a tab has at least one pane")
         self.id = id
@@ -201,6 +205,7 @@ public struct TabState: Sendable, Equatable, Identifiable {
         self.activePaneID = activePaneID ?? panes[0].id
         self.layout = layout
         self.split = split
+        self.setupID = setupID
     }
 
     public var activePane: PaneState {

@@ -229,4 +229,6 @@ final class TerminalCloseGuard {
 extension Notification.Name {
     /// The user answered a quit's question (a terminal that is busy) with Cancel: the app keeps running.
     static let quitWasCancelled = Notification.Name("SuperExplorer.quitWasCancelled")
+    /// Some shell's busy / idle state may have changed (TM5's chips look again).
+    static let terminalActivityDidSettle = Notification.Name("SuperExplorer.terminalActivityDidSettle")
 }

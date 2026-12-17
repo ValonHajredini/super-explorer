@@ -246,6 +246,26 @@ final class BrowserModel {
         }
     }
 
+    // MARK: saved terminal setups (TM5: `Features/TerminalSetups`; the rules are Core's `TerminalSetups`)
+
+    /// This tab is (`nil`: no longer is) the saved setup `id`.
+    func setSetupID(_ id: String?) {
+        guard state.activeTab.setupID != id else { return }
+        state.setSetupID(id)
+    }
+
+    /// "Open Here": this tab turns into `setup` — its file panes navigate to the setup's folders (keeping their history), its terminals
+    /// are the setup's, new. The caller has asked about busy shells first (`TerminalCloseGuard`); the shells of the panes that go end when
+    /// the terminal host sees them gone. `nil` when the setup holds nothing to open.
+    @discardableResult
+    func becomeSetup(_ setup: TerminalSetup) -> TabState? {
+        guard let next = state.activeTab.becoming(setup) else { return nil }
+        let change = state.replaceActiveTab(with: next)
+        release(change)
+        for pane in next.panes { sync(pane.id) }  // a file pane that stayed shows its new folder, view and sort
+        return next
+    }
+
     /// A restored pane whose folder (or history) turned out to be gone: swap in the sanitized one — unless the user has
     /// already gone somewhere else in the few milliseconds the check took. The selection they may have made stays.
     func applyRestoredPane(_ id: PaneID, from original: SessionPane, sanitized: SessionPane) {

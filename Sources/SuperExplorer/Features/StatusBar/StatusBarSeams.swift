@@ -21,6 +21,11 @@ final class StatusBarSeams {
     /// object `Sendable` and `measuredSize` a lookup in memory.
     var folderSizes: (any FolderSizeSource)?
 
+    /// Does a feature put something of its own in the centre (TM5's setup chips)? Then the centre is "used" even while no path is shown
+    /// there, and the two sides give way to it before it is squeezed out (`StatusFit`). Read inside the SwiftUI body, so `@Observable`
+    /// state keeps it live.
+    var centerContent: ((WindowContext) -> Bool)?
+
     /// Post this (any thread) whenever `folderSizes` has new numbers: the status bar adds the selection up again.
     nonisolated static let folderSizesDidChange = Notification.Name("SuperExplorer.StatusBar.folderSizesDidChange")
 }
