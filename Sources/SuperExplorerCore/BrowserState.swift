@@ -40,6 +40,8 @@ public struct PaneState: Sendable, Equatable, Identifiable {
     /// The pane lists every file tagged with this Finder tag instead of its folder (T1, Hap's "Files tagged Red"); `nil` = its folder.
     /// Navigating anywhere ends it, Back closes it first and stays in the folder (Hap's Q2.9), and it is never restored with a session.
     public internal(set) var taggedFiles: String?
+    /// A terminal pane that has been split (TM3): the shells it holds. `nil` = one shell, the pane's own (`TerminalShells.swift`).
+    public internal(set) var terminalSplit: TerminalSplit?
 
     public init(
         id: PaneID = PaneID(), path: URL, viewMode: String = "list", sort: SortSpec = .default,
@@ -58,6 +60,7 @@ public struct PaneState: Sendable, Equatable, Identifiable {
         self.showHidden = showHidden
         self.search = nil
         self.taggedFiles = nil
+        self.terminalSplit = nil
     }
 
     /// A search is open in this pane (S1).

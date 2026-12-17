@@ -28,6 +28,8 @@ final class TerminalFeature: Feature {
                 when: { $0.model.activeTab.hasTerminal }, checked: { _ in TerminalSettings.shared.follow },
                 run: { _ in TerminalSettings.shared.setFollow(!TerminalSettings.shared.follow) }))
 
+        Self.registerSplitCommands(in: app)
+
         app.contextMenuItems.add(
             ContextMenuContribution(
                 id: "terminal.context-open", order: 1, group: ContextMenuGroup.extras,
@@ -46,6 +48,64 @@ final class TerminalFeature: Feature {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { ShellProcess.hangUpAll() }
         }
+    }
+}
+
+extension TerminalFeature {
+    /// Split the terminal as often as you like (TM3): View ▸ Terminal ▸ …. **Keys — none is Finder's, none collides with another command
+    /// here** (checked against the registry): the app's own pair ⌃⌘ (⌃⌘1–4 are SP1's layouts) with the key that looks like the
+    /// divider the split makes — ⌃⌘\ a vertical line (Split Right), ⌃⌘- a horizontal one (Split Down) — ⌃⌘W closes the split (⌘W
+    /// keeps closing the tab), ⌃⌘] / ⌃⌘[ go to the next / previous shell (as ⌘] / ⌘[ walk Back / Forward), ⌃⌘ + arrows to the shell
+    /// beside, ⌃⌘= makes them equal (SP1's equalize is ⌃⌥⌘=). ⌘D / ⇧⌘D (iTerm's) are Finder's Duplicate / Go to Desktop, ⌥⌘ arrows are
+    /// SP1's next / previous PANE. Every one has ⌘, so it reaches the menu from the terminal view too: plain keys and ⌃-letters stay
+    /// the shell's.
+    static func registerSplitCommands(in app: AppRegistry) {
+        let submenu = String(localized: "Terminal")
+        let inTerminal: @MainActor (CommandContext) -> Bool = { !$0.pane.listsFolder && !$0.isEditingText }
+        let several: @MainActor (CommandContext) -> Bool = { inTerminal($0) && $0.pane.hasSplitShells }
+        func add(
+            _ id: String, order: Int, _ title: String, _ keys: String, placement: MenuPlacement, symbol: String? = nil,
+            when: @escaping @MainActor (CommandContext) -> Bool, run: @escaping @MainActor (CommandContext) -> Void
+        ) {
+            app.commands.add(
+                Command(id: id, order: order, title: title, keys: KeyChord(keys), menu: placement, symbol: symbol, when: when, run: run))
+        }
+        add(
+            "terminal.split-right", order: 470, String(localized: "Split Terminal Right"), "ctrl+cmd+\\",
+            placement: .view(41, order: 1, submenu: submenu), symbol: "rectangle.split.2x1", when: inTerminal,
+            run: { TerminalActions.split(.columns, shell: $0.pane.focusedShell, in: $0) })
+        add(
+            "terminal.split-down", order: 471, String(localized: "Split Terminal Down"), "ctrl+cmd+-",
+            placement: .view(41, order: 2, submenu: submenu), symbol: "rectangle.split.1x2", when: inTerminal,
+            run: { TerminalActions.split(.rows, shell: $0.pane.focusedShell, in: $0) })
+        add(
+            "terminal.close-split", order: 472, String(localized: "Close Terminal Split"), "ctrl+cmd+w",
+            placement: .view(41, order: 3, submenu: submenu), when: several,
+            run: { TerminalActions.closeSplit(shell: $0.pane.focusedShell, in: $0) })
+        add(
+            "terminal.next-split", order: 473, String(localized: "Next Terminal Split"), "ctrl+cmd+]",
+            placement: .view(42, order: 1, submenu: submenu), when: several,
+            run: { TerminalActions.go(in: $0) { $0.next(after: $1) } })
+        add(
+            "terminal.previous-split", order: 474, String(localized: "Previous Terminal Split"), "ctrl+cmd+[",
+            placement: .view(42, order: 2, submenu: submenu), when: several,
+            run: { TerminalActions.go(in: $0) { $0.previous(before: $1) } })
+        let directions: [(TerminalDirection, String, String, String)] = [
+            (.left, String(localized: "Go to Terminal Split on the Left"), "left", "terminal.split-left"),
+            (.right, String(localized: "Go to Terminal Split on the Right"), "right", "terminal.split-right-of"),
+            (.up, String(localized: "Go to Terminal Split Above"), "up", "terminal.split-above"),
+            (.down, String(localized: "Go to Terminal Split Below"), "down", "terminal.split-below"),
+        ]
+        for (index, entry) in directions.enumerated() {
+            add(
+                entry.3, order: 475 + index, entry.1, "ctrl+cmd+\(entry.2)", placement: .view(42, order: 3 + index, submenu: submenu),
+                when: { several($0) && TerminalActions.neighbour($0, entry.0) != nil },
+                run: { ctx in TerminalActions.go(in: ctx) { $0.neighbour(of: $1, entry.0) } })
+        }
+        add(
+            "terminal.equalize-splits", order: 480, String(localized: "Equalize Terminal Splits"), "ctrl+cmd+=",
+            placement: .view(43, order: 1, submenu: submenu), when: several,
+            run: { $0.model.equalizeTerminalShells(in: $0.paneID) })
     }
 }
 
@@ -69,7 +129,7 @@ enum TerminalActions {
         let tab = ctx.model.activeTab
         let pane = ctx.pane
         if !pane.listsFolder {
-            if let session = TerminalSession.all[pane.id], ctx.window.window?.firstResponder === session.view {
+            if TerminalSession.sessions(inPane: pane).contains(where: { ctx.window.window?.firstResponder === $0.view }) {
                 // `filePane(near:)` is the one it follows, else the nearest
                 if let files = ctx.model.revealFilePane(near: pane.id) { focus(files, in: ctx.window) }
             } else {
@@ -80,6 +140,63 @@ enum TerminalActions {
         } else {
             open(pane.path, in: ctx)
         }
+    }
+
+    // MARK: the shells of a split terminal (TM3)
+
+    /// The view controller of a terminal pane, if it is shown.
+    static func controller(for paneID: PaneID, in window: WindowContext) -> TerminalViewController? {
+        window.window?.contentViewController?.paneController(paneID)?.children.compactMap { $0 as? TerminalViewController }.first
+    }
+
+    /// Make `shell` the pane's focused one, the pane the active one, and give the shell the keyboard — as soon as its screen is there.
+    static func focus(shell: TerminalShellID, in paneID: PaneID, window: WindowContext) {
+        window.model.activatePane(paneID)
+        window.model.focusTerminalShell(in: paneID, shell: shell)
+        controller(for: paneID, in: window)?.focus(shell: shell)
+    }
+
+    /// Split `shell` of the pane in `ctx` along `axis`: the new shell, in the same folder, has the keyboard. A shell that would be left
+    /// smaller than `TerminalSplitLimits` in either half is not split: a quiet beep (nothing under e2e) — there is no other limit.
+    static func split(_ axis: TerminalSplitAxis, shell: TerminalShellID, in ctx: CommandContext) {
+        guard !ctx.pane.listsFolder, ctx.pane.shells.contains(shell) else { return }
+        if let size = controller(for: ctx.paneID, in: ctx.window)?.splitHost.size(of: shell), size.width > 1, size.height > 1,
+            !TerminalSplitLimits.canSplit(width: Double(size.width), height: Double(size.height), axis: axis)
+        {
+            refusedSplits += 1
+            if !AppServices.shared.environment.isE2E { NSSound.beep() }
+            return
+        }
+        SplitActions.finishEditing(in: ctx.window)
+        guard let new = ctx.model.splitTerminalShell(in: ctx.paneID, shell: shell, along: axis) else { return }
+        focus(shell: new, in: ctx.paneID, window: ctx.window)
+    }
+
+    /// Splits refused for lack of room (the test driver).
+    private(set) static var refusedSplits = 0
+
+    /// Close one split: only that shell ends — asking first when it is busy (the others are not asked about) — and its sibling takes its room.
+    static func closeSplit(shell: TerminalShellID, in ctx: CommandContext) {
+        guard ctx.pane.hasSplitShells, ctx.pane.shells.contains(shell) else { return }
+        let window = ctx.window, paneID = ctx.paneID
+        TerminalCloseGuard.shared.whenAllowed(endingShells: [shell], in: paneID, on: window.window) {
+            // the question was up for a while: a sibling that exited meanwhile must not turn "close this split" into "close the pane"
+            guard window.model.pane(paneID)?.hasSplitShells == true else { return }
+            SplitActions.finishEditing(in: window)
+            window.model.closeTerminalShell(in: paneID, shell: shell)
+        }
+    }
+
+    /// The shell beside the pane's focused one.
+    static func neighbour(_ ctx: CommandContext, _ direction: TerminalDirection) -> TerminalShellID? {
+        guard let split = ctx.pane.terminalSplit else { return nil }
+        return split.tree.neighbour(of: split.focused, direction)
+    }
+
+    /// Go to another shell of the pane: `pick` says which, from the tree and the focused one.
+    static func go(in ctx: CommandContext, _ pick: (TerminalSplitTree, TerminalShellID) -> TerminalShellID?) {
+        guard let split = ctx.pane.terminalSplit, let target = pick(split.tree, split.focused) else { return }
+        focus(shell: target, in: ctx.paneID, window: ctx.window)
     }
 
     /// Make the pane active and give it the keyboard — now, and once more when its view has just been made.
@@ -111,15 +228,19 @@ final class TerminalHostController: NSViewController {
     }
 
     private func look() {
-        let terminals = Set(context.model.state.tabs.flatMap(\.terminalPanes).map(\.id))
+        let live = Set(context.model.state.tabs.flatMap(\.terminalPanes).flatMap(\.shells))
         let tab = context.model.activeTab
         for (id, session) in TerminalSession.all where session.model === context.model {
-            guard terminals.contains(id) else {
+            guard live.contains(id), let pane = context.model.pane(session.paneID) else {
                 session.end()
                 continue
             }
-            let target = tab.followTarget(of: id)
-            session.paneShows(target, folder: target.flatMap { context.model.pane($0)?.path })
+            // only the pane's primary shell follows the file pane beside it (TM2); the others never move one
+            let primary = pane.primaryShell == id
+            let target = primary ? tab.followTarget(of: pane.id) : nil
+            let folder = target.flatMap { context.model.pane($0)?.path }
+            session.primaryChanged(to: primary, target: target, folder: folder)
+            if primary { session.paneShows(target, folder: folder) }
         }
     }
 
@@ -137,29 +258,76 @@ enum TerminalProbe {
     @MainActor
     static func snapshot() -> [String: Any] {
         let focused = AppServices.shared.windows.focused
-        let terminals = TerminalSession.all.values.sorted { $0.paneID.raw < $1.paneID.raw }.map { session -> [String: Any] in
+        func context(of session: TerminalSession) -> WindowContext? {
+            AppServices.shared.windows.controllers.first { $0.context.model === session.model }?.context
+        }
+        // the shells of every pane, pane by pane, each pane's in reading order
+        let sessions = TerminalSession.all.values.sorted { a, b in
+            if a.paneID.raw != b.paneID.raw { return a.paneID.raw < b.paneID.raw }
+            let order = a.model?.pane(a.paneID)?.shells ?? []
+            return (order.firstIndex(of: a.shellID) ?? 0) < (order.firstIndex(of: b.shellID) ?? 0)
+        }
+        let terminals = sessions.map { session -> [String: Any] in
             let pane = session.model?.pane(session.paneID)
             let terminal = session.view.getTerminal()
+            let folder = session.folder?.path ?? ""
+            let frame = context(of: session).flatMap { TerminalActions.controller(for: session.paneID, in: $0)?.splitHost.shellFrames()[session.shellID] }
             return [
                 "pane": session.paneID.raw,
+                "paneID": session.paneID.raw,
+                "shellID": session.shellID.raw,
+                "primary": session.isPrimary,
                 "pid": Int(session.pid ?? 0),
                 "running": session.isRunning,
                 "columns": terminal.cols,
                 "rows": terminal.rows,
-                "folder": pane?.path.path ?? "",
-                "title": pane.map {
-                    TerminalTitle.make(shell: session.shellName, folder: $0.path.path, home: AppServices.shared.environment.home.path)
+                "folder": folder,
+                "title": pane.map { _ in
+                    TerminalTitle.make(shell: session.shellName, folder: folder, home: AppServices.shared.environment.home.path)
                 } ?? "",
                 "focused": focused?.window?.firstResponder === session.view,
+                "modelFocus": pane?.focusedShell == session.shellID,
+                "frame": ["x": frame?.minX ?? 0, "y": frame?.minY ?? 0, "width": frame?.width ?? 0, "height": frame?.height ?? 0],
                 "text": session.text,
                 "screen": session.screen,
                 "insertion": session.view.lastInsertion,
-                "follows": session.model?.activeTab.followTarget(of: session.paneID)?.raw ?? "",
+                "follows": session.isPrimary ? session.model?.activeTab.followTarget(of: session.paneID)?.raw ?? "" : "",
                 "atPrompt": session.atPrompt,
                 "busy": session.runningCommand ?? "",
                 "selection": session.view.getSelection() ?? "",
             ]
         }
-        return ["terminals": terminals, "follow": TerminalSettings.shared.follow, "question": TerminalCloseGuard.shared.state]
+        // the split of each terminal pane: the tree, where its dividers are, which shell has the focus
+        var splits: [[String: Any]] = []
+        for controller in AppServices.shared.windows.controllers {
+            for pane in controller.context.model.state.tabs.flatMap(\.terminalPanes) {
+                let host = TerminalActions.controller(for: pane.id, in: controller.context)?.splitHost
+                let frames = host?.shellFrames() ?? [:]
+                splits.append([
+                    "pane": pane.id.raw,
+                    "shells": pane.shells.map(\.raw),
+                    "count": pane.shells.count,
+                    "focused": pane.focusedShell.raw,
+                    "primary": pane.primaryShell.raw,
+                    "tree": tree(pane.terminalSplit?.tree ?? .leaf(pane.primaryShell)),
+                    "dividers": host?.dividerReport() ?? [],
+                    "markVisible": pane.shells.contains { host?.container(of: $0)?.isMarked == true },
+                    "markColor": host?.container(of: pane.focusedShell)?.markColor ?? "",
+                    "frames": Dictionary(uniqueKeysWithValues: frames.map { ($0.key.raw, ["x": $0.value.minX, "y": $0.value.minY, "width": $0.value.width, "height": $0.value.height]) }),
+                ])
+            }
+        }
+        return [
+            "terminals": terminals, "splits": splits, "follow": TerminalSettings.shared.follow,
+            "question": TerminalCloseGuard.shared.state, "refusedSplits": TerminalActions.refusedSplits,
+        ]
+    }
+
+    private static func tree(_ node: TerminalSplitTree) -> [String: Any] {
+        switch node {
+        case .leaf(let id): ["shell": id.raw]
+        case .split(let axis, let share, let first, let second):
+            ["axis": axis.rawValue, "share": share, "first": tree(first), "second": tree(second)]
+        }
     }
 }

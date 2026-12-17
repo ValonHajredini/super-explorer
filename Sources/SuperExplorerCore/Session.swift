@@ -114,10 +114,14 @@ public struct SessionPane: Codable, Equatable, Sendable {
     public var showHidden: Bool
     /// A terminal's file pane, by its place in the tab (TM2).
     public var partner: Int?
+    /// A terminal pane's split shells (TM3): the tree, each shell's folder and which one has the keyboard. Absent = one shell, which is
+    /// how every older file reads. The shells' ids in it are labels: restoring gives every shell an id of its own again.
+    public var terminalSplit: TerminalSplit?
 
     public init(
         path: String, history: [String]? = nil, historyIndex: Int = 0, selection: [String] = [], anchor: String? = nil,
-        viewMode: String = "list", sort: SortSpec = .default, showHidden: Bool = false, partner: Int? = nil
+        viewMode: String = "list", sort: SortSpec = .default, showHidden: Bool = false, partner: Int? = nil,
+        terminalSplit: TerminalSplit? = nil
     ) {
         self.path = path
         self.history = history ?? [path]
@@ -128,6 +132,7 @@ public struct SessionPane: Codable, Equatable, Sendable {
         self.sort = sort
         self.showHidden = showHidden
         self.partner = partner
+        self.terminalSplit = terminalSplit
     }
 
     public init(from decoder: any Decoder) throws {
@@ -141,7 +146,8 @@ public struct SessionPane: Codable, Equatable, Sendable {
             viewMode: (try? c.decodeIfPresent(String.self, forKey: .viewMode)) ?? "list",
             sort: (try? c.decodeIfPresent(SortSpec.self, forKey: .sort)) ?? .default,
             showHidden: (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false,
-            partner: try? c.decodeIfPresent(Int.self, forKey: .partner))
+            partner: try? c.decodeIfPresent(Int.self, forKey: .partner),
+            terminalSplit: try? c.decodeIfPresent(TerminalSplit.self, forKey: .terminalSplit))
     }
 }
 
@@ -192,7 +198,7 @@ extension PaneState {
         return SessionPane(
             path: path.path, history: kept.map(\.path), historyIndex: historyIndex - lower,
             selection: storeSelection ? selection.map(\.path) : [], anchor: storeSelection ? anchor?.path : nil,
-            viewMode: viewMode, sort: sort, showHidden: showHidden)
+            viewMode: viewMode, sort: sort, showHidden: showHidden, terminalSplit: listsFolder ? nil : terminalSplit)
     }
 
     /// A pane as the session left it. A history that does not make sense (empty, an index off the end, a current entry
@@ -208,6 +214,8 @@ extension PaneState {
         }
         selection = saved.selection.map(PathUtil.url)
         anchor = saved.anchor.map(PathUtil.url)
+        // the shells of a split terminal come back as they were laid out, each in its folder (TM3); a file that holds none reads as one shell
+        if !listsFolder, let split = saved.terminalSplit { terminalSplit = TerminalSplit.restoring(split, paneID: id) }
     }
 }
 

@@ -97,11 +97,11 @@ enum SplitActions {
         let available = grid.available(vertical: vertical)
         guard available > 0 else { return }
         var next = grid.sizes
-        let minimum = vertical ? SplitMetrics.minPaneWidth : SplitMetrics.minPaneHeight
+        let (first, second) = grid.minimums(vertical: vertical)
         if vertical {
-            next.col = SplitRatio.stepped(grid.sizes.col, step, available: available, min: minimum)
+            next.col = SplitRatio.stepped(grid.sizes.col, step, available: available, first: first, second: second)
         } else {
-            next.row = SplitRatio.stepped(grid.sizes.row, step, available: available, min: minimum)
+            next.row = SplitRatio.stepped(grid.sizes.row, step, available: available, first: first, second: second)
         }
         grid.change(to: next)
     }

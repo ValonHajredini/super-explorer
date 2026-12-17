@@ -131,6 +131,51 @@ final class BrowserModel {
         sync(id)
     }
 
+    // MARK: the shells of a split terminal (TM3: `Features/Terminal`; the rules are Core's `TerminalSplitTree` / `TerminalShells`)
+
+    /// Split `shell` of terminal pane `id` along `axis`: the new shell (in the same folder) has the keyboard.
+    @discardableResult
+    func splitTerminalShell(in id: PaneID, shell: TerminalShellID, along axis: TerminalSplitAxis) -> TerminalShellID? {
+        state.splitTerminalShell(in: id, shell: shell, along: axis)
+    }
+
+    /// One shell of a terminal pane ended or its split was closed: only it goes, its sibling takes its room; the pane's last shell
+    /// closes the pane as `closeTerminal` does. When the primary shell went, the pane's folder is the new primary's.
+    @discardableResult
+    func closeTerminalShell(in id: PaneID, shell: TerminalShellID) -> TerminalShellClosed {
+        let outcome = state.closeTerminalShell(in: id, shell: shell)
+        switch outcome {
+        case .pane(let change):
+            release(change)
+            sync(id)
+        case .shell(let promoted):
+            if promoted != nil { sync(id) }
+        case .none:
+            break
+        }
+        return outcome
+    }
+
+    func focusTerminalShell(in id: PaneID, shell: TerminalShellID) {
+        guard let pane = state.pane(id), pane.hasSplitShells, pane.focusedShell != shell else { return }
+        state.focusTerminalShell(in: id, shell: shell)
+    }
+
+    /// A shell other than the primary one went to another folder (the primary's is the pane's, `setTerminalFolder`).
+    func setTerminalShellFolder(in id: PaneID, shell: TerminalShellID, _ folder: URL) {
+        guard let pane = state.pane(id), pane.folder(ofShell: shell)?.realPath != folder.realPath || shell == pane.primaryShell else { return }
+        state.setTerminalShellFolder(in: id, shell: shell, folder)
+        if shell == pane.primaryShell { sync(id) }
+    }
+
+    /// A divider of the pane's shells was dragged, double-clicked or moved by a key: the new share, kept with the tab and the session.
+    func setTerminalSplitShare(in id: PaneID, at path: TerminalSplitPath, to share: Double) {
+        guard let pane = state.pane(id), let split = pane.terminalSplit, split.tree.share(at: path) != TerminalSplitTree.sane(share) else { return }
+        state.setTerminalSplitShare(in: id, at: path, to: share)
+    }
+
+    func equalizeTerminalShells(in id: PaneID) { state.equalizeTerminalShells(in: id) }
+
     /// The pane that answers when `id` is asked to show files: `id`, or — a terminal shows none — the file pane beside it.
     private func filePane(for id: PaneID, at folder: URL? = nil) -> PaneID? {
         guard let pane = state.pane(id) else { return nil }
@@ -207,6 +252,7 @@ final class BrowserModel {
         guard let pane = state.pane(id), pane.path == PathUtil.url(original.path), sanitized != original else { return }
         var restored = PaneState(restoring: sanitized, id: id)
         restored.partner = pane.partner
+        restored.keepShells(of: pane)
         if restored.path == pane.path {
             restored.selection = pane.selection
             restored.anchor = pane.anchor

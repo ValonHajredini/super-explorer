@@ -122,6 +122,7 @@ Open:
 - [x] MS1 — mouse back/forward buttons + easier selection rectangle (try with the MX Master)
 - [x] TM1 — terminal (⌃`, right-click ▸ Open Terminal Here)
 - [x] TM2 — terminal follows folder, several terminals, asks before closing a busy one
+- [x] TM3 — split the terminal right and down as often as you like (View ▸ Terminal, ⌃⌘\ and ⌃⌘-)
 - [x] K1 — command palette (⌘K)
 - [x] K2 — Settings (⌘,)
 - [x] I2 — share, compress, rename many
