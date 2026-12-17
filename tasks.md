@@ -123,6 +123,7 @@ Open:
 - [x] TM1 — terminal (⌃`, right-click ▸ Open Terminal Here)
 - [x] TM2 — terminal follows folder, several terminals, asks before closing a busy one
 - [x] TM3 — split the terminal right and down as often as you like (View ▸ Terminal, ⌃⌘\ and ⌃⌘-)
+- [x] TM5 — save a window's panes and terminals as a setup: chips in the footer, Open in New Tab / Open Here, a spinner while one is busy
 - [x] K1 — command palette (⌘K)
 - [x] K2 — Settings (⌘,)
 - [x] I2 — share, compress, rename many

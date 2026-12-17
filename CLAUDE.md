@@ -3058,6 +3058,33 @@ beep (nothing under e2e; `state.features.terminal.refusedSplits` counts them) �
   exit, busy questions, dividers, the minimum, follow / primary, relaunch, screenshots `TM3-terminal-splits[-dark].png`). A test needing many shells makes the terminal the only pane first (`ctrl+cmd+1`): a split needs a shell of ≥ 321 pt (≥ 161 pt high) to share.
 - **Known limits (hand check).** A shell can be a half pixel under 160 pt at the window's minimum size (a split of it is then refused); a terminal tab's shells in the background keep running as before; the focus colour under Increase Contrast was not looked at by hand.
 
+### Saved terminal setups in the footer (TM5: `Features/TerminalSetups`, Core `Terminal/TerminalSetups.swift`)
+
+A **setup** is a tab's layout and folders saved by name: the layout and divider shares, each file pane's folder / view mode / sort / hidden flag, and each terminal pane
+with its TM3 split tree, shares and each shell's folder. **No command is ever re-run or typed**; shells start fresh as login shells (zsh is never typed into, TM2).
+
+- **Store.** Core `TerminalSetups` (`{version, items[{id, name, tab: SessionTab}]}`) in `<settings>/terminal-setups.json` (settings key `terminal-setups`), via `AppServices.settings`.
+  It reuses Session.swift's tab encoding; a damaged file, another version or a bad item reads as no setups / skips that item; max 100 setups, names ≤ 60 characters, whitespace
+  collapsed, a blank name is refused. `TabState.setupSnapshot` (no history or selection), `TabState.init?(restoringSetup:)` (fresh pane and shell ids, sets `setupID`), `TabState.becoming(_:)`
+  (Open Here: keeps the tab id and the i-th file pane with its history, navigates it, replaces the terminals), `TabState.panesEnded(becoming:)`.
+- **The tab remembers its setup.** `TabState.setupID` / `SessionTab.setupID` (absent in old session files = no setup). Open in New Tab / Open Here set it; Save and Update set it on the tab.
+- **The footer.** One AppKit strip (`TerminalSetupStripView`: stock recessed `NSButton`s, SF Symbols, a mini `NSProgressIndicator` for busy) as the status item `status.terminal-setups`
+  (centre, order 5, before the crumbs). It takes at most its natural width (`sizeThatFits`), so the left and right items keep theirs; `StatusBarSeams.centerContent` tells `StatusFit`
+  the centre is used. Core `TerminalSetupChipFit.visible` picks which chips fit (the tab's own chip always stays); the rest are in the » menu. The Save Setup button is shown while the
+  active tab has a terminal and no setup. No shortcut is bound (View ▸ Terminal ▸ Save Setup…, group 44).
+- **Live.** `TerminalSetupsModel` (@Observable singleton) refreshes on `.terminalActivityDidSettle` (posted by `TerminalSession` when output settles, a prompt / command mark arrives or a
+  shell ends; coalesced 150 ms) and, only while some tab has a live setup open, a 1 s timer. Busy = `TerminalSession.isBusy` = `runningCommand != nil`, the same test as `TerminalCloseGuard`.
+- **Clicks.** Open in this tab: only `TerminalActions.focus` of its terminal. Open in another tab / window: sheet Go to It / Open in New Tab / Cancel. Open nowhere: Open in New Tab / Open Here /
+  Cancel. Open Here asks `TerminalCloseGuard.shared.whenAllowed(ending:)` first (it silently returns while a sheet is attached, so the follow-up runs in a `Task` after the sheet is ordered out).
+  `WindowManager.openSetup(_:from:)` makes the tab; vanished folders fall back like a session restore (`resolveVanishedFolders`).
+- **Test state.** `state.features.terminalSetups`: `items[{id, name, openIn{window, tab, windowNumber}|null, openCount, busy, selected, panes, terminals, shells}]`, `saveButtonVisible`,
+  `strip{chips[{id, spinner, pressed, frame}], visible, overflow, ...}`, `lastQuestion{kind, title, message, buttons}`, `file`, `busyIDs`; the tab dict has `setupID`. Ids: `terminal-setup.save`,
+  `terminal-setup:<id>`, `terminal-setup.overflow`; sheet `terminal-setup.sheet.{name,confirm,cancel}`, `terminal-setup.{go-to,open-tab,open-here,cancel}`.
+- **E2E notes.** Click NSAlert sheet buttons with `app.click(identifier:)` — `app.sheetClick` does not dismiss them. The » menu is never popped up under e2e (`contextMenu(identifier:)` reads it).
+  Tests: Core `TerminalSetupsTests` (15: store, damaged / old files, snapshot, fresh ids, session, Open Here, chip fit); e2e `TM5_TerminalSetupsTests` (save, menu line, names, Open in New Tab, Open Here with a
+  busy shell, spinner, Go to It, chip menu, relaunch, damaged file, vanished folders, overflow, screenshots `TM5-terminal-setups[-dark].png`).
+- **Known limits (hand check).** Busy is polled (≤ 1 s late); a setup open in several tabs spins when any of them is busy; Go to It across macOS Spaces was not tried by hand.
+
 ### Opening a disk image installs the app (X15: `Features/DiskImage`, Core `DiskImage.swift`)
 
 "Open" on a `.dmg` (`LinkOpening`) attaches it out of sight and, with exactly one app at its top, copies the app to

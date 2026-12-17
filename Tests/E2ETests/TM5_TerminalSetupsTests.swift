@@ -335,4 +335,317 @@ struct TerminalSetupsE2ETests {
             #expect(try await app.state().windows[0].activeTab?.panes.first?.path == project)
         }
     }
+
+    // MARK: seeded files
+
+    /// Write `<userData>/settings/terminal-setups.json` with these names, each a file pane + a terminal on `folder`.
+    static func seed(_ userData: URL, names: [String], folder: String) throws {
+        let items: [[String: Any]] = names.enumerated().map { index, name in
+            [
+                "id": "seed-\(index)", "name": name,
+                "tab": [
+                    "layout": "right", "activePane": 1,
+                    "panes": [["path": folder, "viewMode": "list"], ["path": folder, "viewMode": "terminal", "partner": 0]],
+                ] as [String: Any],
+            ]
+        }
+        let directory = userData.appendingPathComponent("settings", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["version": 1, "items": items]).write(to: directory.appendingPathComponent("terminal-setups.json"))
+    }
+
+    static func stripReport(_ app: SuperExplorerApp) async throws -> JSONValue { try await setups(app)["strip"] }
+
+    // MARK: TM5.2 — live chips
+
+    @Test("A chip spins while a shell of a tab that has the setup open is busy — in every window — and stops when it is done")
+    func aBusyShellSpinsItsChip() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        let project = home.path("Projects/mybenpapi")
+        try await SuperExplorerApp.withApp(startPath: project, home: home.path, env: Self.env) { app in
+            try await Self.arrange(app)
+            let id = try await Self.save(app)
+            #expect(try await Self.item(app, named: "mybenpapi")["busy"].bool == false)
+            #expect(try await Self.stripReport(app)["chips"][0]["spinner"].bool == false)
+
+            try await T.run(app, "sleep 60")
+            try await Self.waitForBusyShell(app, "sleep 60")
+            try await app.waitUntil("the setup is busy") { $0.feature("terminalSetups")["items"].array.first?["busy"].bool == true }
+            try await app.waitUntil("the chip spins") { $0.feature("terminalSetups")["strip"]["chips"][0]["spinner"].bool == true }
+            let chip = try #require(try await app.element(identifier: "terminal-setup:\(id)"))
+            #expect(chip.label == "mybenpapi, running a command", "VoiceOver hears that it is busy")
+
+            // another window shows the same chip spinning
+            try await app.key("cmd+n")
+            try await app.waitUntil("a second window") { $0.windows.count == 2 }
+            try await app.waitUntil("the chip spins in the second window too") { state in
+                state.focusedWindow?.index == 1 && state.feature("terminalSetups")["strip"]["chips"][0]["spinner"].bool == true
+            }
+            try await app.key("cmd+w")
+            try await app.waitUntil("back in the first window") { $0.windows.count == 1 }
+
+            // Ctrl-C ends it
+            try await app.key("ctrl+c")
+            try await app.waitUntil("the setup is idle again") { $0.feature("terminalSetups")["items"].array.first?["busy"].bool == false }
+            try await app.waitUntil("the spinner is gone") { $0.feature("terminalSetups")["strip"]["chips"][0]["spinner"].bool == false }
+            #expect(try await app.element(identifier: "terminal-setup:\(id)")?.label == "mybenpapi")
+        }
+    }
+
+    @Test("A setup whose tab has no busy shell never spins, however much its shells print")
+    func outputAloneIsNotBusy() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/mybenpapi"), home: home.path, env: Self.env) { app in
+            try await Self.arrange(app)
+            try await Self.save(app)
+            try await T.run(app, "ls -G; echo done-$((6*7))")
+            try await app.waitUntil("done-42 shows") { $0.feature("terminal")["terminals"].array.contains { $0["text"].string?.contains("done-42") == true } }
+            #expect(try await Self.item(app, named: "mybenpapi")["busy"].bool == false)
+        }
+    }
+
+    @Test("A chip of a setup open in another tab or window asks: Go to It selects that tab, Open in New Tab opens it again")
+    func goToIt() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        let project = home.path("Projects/mybenpapi")
+        try await SuperExplorerApp.withApp(startPath: project, home: home.path, env: Self.env) { app in
+            try await Self.arrange(app)
+            let id = try await Self.save(app)
+            // another tab shows in the first window, so the setup's tab is behind it
+            try await app.key("cmd+t")
+            try await app.waitUntil("a second tab showing") { $0.windows[0].tabs.count == 2 && $0.windows[0].tabs[1].isActive }
+            // and a window of its own
+            try await app.key("cmd+n")
+            try await app.waitUntil("a second window") { $0.windows.count == 2 && $0.focusedWindow?.index == 1 }
+            let location = try await Self.item(app, named: "mybenpapi")["openIn"]
+            #expect(location["window"].int == 0 && location["tab"].int == 0)
+
+            try await app.click(identifier: "terminal-setup:\(id)")
+            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.go-to" }
+            let question = try await Self.question(app)
+            #expect(question["kind"].string == "open-elsewhere" && question["title"].string == "“mybenpapi” is open in another tab.")
+            #expect(question["buttons"].array.compactMap(\.string) == ["Go to It", "Open in New Tab", "Cancel"])
+            try await app.click(identifier: "terminal-setup.cancel")
+            try await app.waitForNoSheet()
+            let afterCancel = try await app.state()
+            #expect(afterCancel.windows[0].tabs[1].isActive && afterCancel.tabCount == 3, "Cancel does nothing")
+
+            try await app.click(identifier: "terminal-setup:\(id)")
+            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.go-to" }
+            try await app.click(identifier: "terminal-setup.go-to")
+            try await app.waitForNoSheet()
+            try await app.waitUntil("the setup's tab is showing in the first window") { state in
+                state.focusedWindow?.index == 0 && state.windows[0].tabs[0].isActive && state.windows[0].tabs[0].json["setupID"].string == id
+            }
+            #expect(try await app.state().tabCount == 3)
+
+            // from the plain tab of the first window: Open in New Tab makes the setup a second time
+            try await app.click(identifier: "tab:1")
+            try await app.waitUntil("the plain tab shows") { $0.windows[0].tabs[1].isActive }
+            try await app.click(identifier: "terminal-setup:\(id)")
+            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.open-tab" }
+            try await app.click(identifier: "terminal-setup.open-tab")
+            try await app.waitForNoSheet()
+            try await app.waitUntil("a fourth tab") { $0.tabCount == 4 }
+            #expect(try await Self.item(app, named: "mybenpapi")["openCount"].int == 2)
+        }
+    }
+
+    // MARK: TM5.1 — the chip's menu
+
+    @Test("Right-click a chip: Rename…, Update with This Tab, Remove — Remove closes nothing that is open")
+    func chipMenu() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        let project = home.path("Projects/mybenpapi")
+        try await SuperExplorerApp.withApp(startPath: project, home: home.path, env: Self.env) { app in
+            try await Self.arrange(app)
+            let id = try await Self.save(app)
+            let chip = "terminal-setup:\(id)"
+            #expect(try await app.contextMenu(identifier: chip) == ["Rename…", "Update with This Tab", "Remove"])
+
+            // Rename…
+            try await app.contextMenu(identifier: chip, pick: 0)
+            let field = try await app.waitForSheetElement(timeout: 8, "the name field") { $0.identifier == "terminal-setup.sheet.name" }
+            let renameQuestion = try await Self.question(app)
+            #expect(field.text == "mybenpapi" && renameQuestion["kind"].string == "rename")
+            try await app.key("cmd+a")
+            try await app.sheetType("api server")
+            try await app.click(identifier: "terminal-setup.sheet.confirm")
+            try await app.waitForNoSheet()
+            try await app.waitUntil("renamed") { $0.feature("terminalSetups")["items"].array.first?["name"].string == "api server" }
+            #expect(try await app.element(identifier: chip)?.label == "api server")
+
+            // Update with This Tab: close the third shell's split, the setup now has two
+            #expect(try await Self.item(app, named: "api server")["shells"].int == 3)
+            try await app.key("ctrl+cmd+w")
+            try await Self.waitForShells(app, 2)
+            try await app.contextMenu(identifier: chip, pick: 1)
+            try await app.waitUntil("the setup holds two shells") { $0.feature("terminalSetups")["items"].array.first?["shells"].int == 2 }
+            #expect(try await Self.items(app).count == 1, "updated, not added")
+
+            // Remove: the chip goes, the tab and its shells stay, and the tab offers to save itself again
+            try await app.contextMenu(identifier: chip, pick: 2)
+            try await app.waitUntil("the chip is gone") { $0.feature("terminalSetups")["items"].array.isEmpty }
+            #expect(try await app.element(identifier: chip) == nil)
+            let remaining = try await Self.shells(app)
+            #expect(remaining.count == 2 && remaining.allSatisfy { $0["running"].bool == true }, "nothing was closed")
+            try await app.waitUntil("Save Setup is back") { $0.feature("terminalSetups")["saveButtonVisible"].bool == true }
+        }
+    }
+
+    // MARK: files and relaunch
+
+    @Test("Setups and the tab's setup id survive a relaunch; the tab comes back as the setup")
+    func relaunch() async throws {
+        let home = try Self.makeHome()
+        let userData = try N2_TabsAndWindowsTests.makeUserData()
+        defer { home.delete(); try? FileManager.default.removeItem(at: userData) }
+        let project = home.path("Projects/mybenpapi")
+        let first = try await SuperExplorerApp.launch(startPath: project, home: home.path, userData: userData.path, env: Self.env)
+        var id = ""
+        var pids: [Int] = []
+        do {
+            try await Self.arrange(first)
+            id = try await Self.save(first, as: "my project")
+            pids = try await Self.shells(first).compactMap { $0["pid"].int }
+            try await N2_TabsAndWindowsTests.waitForSession(userData, "the setup id is saved") { file in
+                let tab = N2_TabsAndWindowsTests.sessionWindows(file).first.flatMap { N2_TabsAndWindowsTests.sessionTabs($0).first }
+                return tab?["setupID"] as? String == id
+            }
+        } catch {
+            await first.quit()
+            throw error
+        }
+        await first.quit()
+        for pid in pids { try await T.waitForExit(pid, "a shell of the app that quit") }
+        let file = userData.appendingPathComponent("settings/terminal-setups.json")
+        #expect(FileManager.default.fileExists(atPath: file.path))
+
+        try await SuperExplorerApp.withApp(startPath: home.path, home: home.path, userData: userData.path, env: Self.env) { app in
+            try await Self.waitForShells(app, 3)
+            let item = try await Self.item(app, named: "my project")
+            #expect(item["id"].string == id && item["selected"].bool == true && item["shells"].int == 3)
+            #expect(try await app.state().windows[0].tabs[0].json["setupID"].string == id)
+            #expect(try await Self.setups(app)["saveButtonVisible"].bool == false)
+            #expect(try await app.element(identifier: "terminal-setup:\(id)")?.label == "my project")
+        }
+    }
+
+    @Test("A damaged file reads as no setups; the app starts and a new setup replaces it")
+    func damagedFile() async throws {
+        let home = try Self.makeHome()
+        let userData = try N2_TabsAndWindowsTests.makeUserData()
+        defer { home.delete(); try? FileManager.default.removeItem(at: userData) }
+        let directory = userData.appendingPathComponent("settings", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("{ this is not json".utf8).write(to: directory.appendingPathComponent("terminal-setups.json"))
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/mybenpapi"), home: home.path, userData: userData.path, env: Self.env) { app in
+            #expect(try await Self.items(app).isEmpty)
+            try await app.setFrame(Self.big)
+            try await app.key("ctrl+`")
+            try await T.waitForPrompt(app, "mybenpapi")
+            try await Self.save(app)
+            let text = try String(contentsOf: directory.appendingPathComponent("terminal-setups.json"), encoding: .utf8)
+            #expect(text.contains("\"mybenpapi\""))
+        }
+    }
+
+    @Test("A setup whose folders are gone opens at the nearest folder that exists")
+    func vanishedFolders() async throws {
+        let home = try Self.makeHome()
+        let userData = try N2_TabsAndWindowsTests.makeUserData()
+        defer { home.delete(); try? FileManager.default.removeItem(at: userData) }
+        try Self.seed(userData, names: ["gone"], folder: home.path("Projects/other/deep/er"))
+        try await SuperExplorerApp.withApp(startPath: home.path, home: home.path, userData: userData.path, env: Self.env) { app in
+            try await app.setFrame(Self.big)
+            try await app.click(identifier: "terminal-setup:seed-0")
+            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.open-tab" }
+            try await app.click(identifier: "terminal-setup.open-tab")
+            try await app.waitForNoSheet()
+            try await app.waitUntil("the tab is open and its folders fell back") { state in
+                guard let tab = state.windows.first?.tabs.last, tab.panes.count == 2 else { return false }
+                return tab.panes[0].path == home.path("Projects/other")
+            }
+            try await Self.waitForShells(app, 1, tab: 1)
+            #expect(try await Self.shells(app, tab: 1)[0]["folder"].string?.hasSuffix("Projects/other") == true)
+        }
+    }
+
+    // MARK: the footer's room
+
+    @Test("Many chips: they overflow into a » menu, the tab's own chip stays in sight, and the footer's other items keep their place")
+    func overflow() async throws {
+        let home = try Self.makeHome()
+        let userData = try N2_TabsAndWindowsTests.makeUserData()
+        defer { home.delete(); try? FileManager.default.removeItem(at: userData) }
+        let names = (1...8).map { "Project number \($0)" }
+        try Self.seed(userData, names: names, folder: home.path("Projects/mybenpapi"))
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/mybenpapi"), home: home.path, userData: userData.path, env: Self.env) { app in
+            try await app.setFrame(CGRect(x: 40, y: 40, width: 1100, height: 800))
+            try await app.key("ctrl+`")
+            try await T.waitForPrompt(app, "mybenpapi")
+            try await app.key("ctrl+cmd+1")  // one pane: the status bar's left text is short
+            try await app.key("ctrl+cmd+2")
+            try await app.waitUntil("two panes") { $0.feature("split")["paneCount"].int == 2 }
+            let id = try await Self.save(app, as: "this one")
+            try await app.waitUntil("the strip is laid out") { $0.feature("terminalSetups")["strip"]["overflow"].array.count > 0 }
+            let strip = try await Self.stripReport(app)
+            let visible = strip["visible"].strings, overflow = strip["overflow"].strings
+            #expect(visible.count + overflow.count == 9 && visible.contains(id), "the tab's own chip stays in sight")
+            #expect(strip["chips"].array.first { $0["id"].string == id }?["pressed"].bool == true)
+            #expect(try await app.element(identifier: "terminal-setup.overflow") != nil)
+            // the » menu lists what is left out; choosing a line is clicking that chip
+            let titles = try #require(try await app.contextMenu(identifier: "terminal-setup.overflow"))
+            #expect(titles.count == overflow.count && titles.allSatisfy { names.contains($0) })
+            try await app.contextMenu(identifier: "terminal-setup.overflow", pick: 0)
+            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.open-tab" }
+            try await app.click(identifier: "terminal-setup.cancel")
+            try await app.waitForNoSheet()
+
+            // nothing the bar already had is pushed out or overlapped
+            let els = try await app.elements()
+            let left = try #require(els.with(identifier: "status.left"))
+            let shown = visible.compactMap { v in strip["chips"].array.first { $0["id"].string == v } }
+            let firstX = shown.map { $0["frame"]["x"].double ?? 0 }.min() ?? 0
+            let lastX = shown.map { ($0["frame"]["x"].double ?? 0) + ($0["frame"]["width"].double ?? 0) }.max() ?? 0
+            #expect(firstX >= left.frame.maxX - 1, "the strip starts after the left region (\(firstX) vs \(left.frame.maxX))")
+            if let right = els.with(identifier: "status.right") {
+                #expect(lastX <= right.frame.minX + 1, "and ends before the right region (\(lastX) vs \(right.frame.minX))")
+            }
+            #expect(els.with(identifier: "status.panes") != nil || els.with(identifier: "status.item-count") != nil, "the left items are still there")
+        }
+    }
+
+    // MARK: screenshots
+
+    @Test("screenshots", arguments: [E2EKit.Appearance.light, .dark])
+    func screenshots(_ appearance: E2EKit.Appearance) async throws {
+        let home = try Self.makeHome()
+        let userData = try N2_TabsAndWindowsTests.makeUserData()
+        defer { home.delete(); try? FileManager.default.removeItem(at: userData) }
+        try Self.seed(userData, names: ["api", "docs"], folder: home.path("Projects/other"))
+        try await SuperExplorerApp.withApp(
+            startPath: home.path("Projects/mybenpapi"), home: home.path, userData: userData.path, appearance: appearance, env: Self.env
+        ) { app in
+            try await Self.arrange(app)
+            try await Self.save(app)
+            try await T.run(app, "sleep 60")
+            try await Self.waitForBusyShell(app, "sleep 60")
+            try await app.waitUntil("three chips, one spinning") { state in
+                let chips = state.feature("terminalSetups")["strip"]["chips"].array
+                return chips.count == 3 && chips.filter { $0["spinner"].bool == true }.count == 1
+            }
+            try await SplitViewTests.shot(app, appearance == .light ? "TM5-terminal-setups" : "TM5-terminal-setups-dark")
+            // a click on a chip asks; Cancel leaves the spinning chip as it was
+            try await app.click(identifier: "terminal-setup:seed-0")
+            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.open-tab" }
+            try await app.click(identifier: "terminal-setup.cancel")
+            try await app.waitForNoSheet()
+            try await app.key("ctrl+c")
+        }
+    }
 }
