@@ -1,0 +1,217 @@
+import AppKit
+import SuperExplorerCore
+
+/// What the Save Setup button, the chips and View ▸ Terminal ▸ Save Setup… do (TM5). The sheets are `NSAlert`s; the rules are Core's.
+@MainActor
+enum TerminalSetupActions {
+    private static var model: TerminalSetupsModel { .shared }
+
+    // MARK: saving
+
+    /// The tab has a terminal and is not a saved setup (any more): the footer offers to save it.
+    static func canSave(_ tab: TabState, setups: TerminalSetups) -> Bool {
+        tab.hasTerminal && setups.live(tab.setupID) == nil
+    }
+
+    static func canSave(in context: WindowContext) -> Bool { canSave(context.model.activeTab, setups: model.setups) }
+
+    /// "Save Setup…": ask for a name (the first file pane's folder, by default), then keep the tab as a setup and remember it is one.
+    static func save(in context: WindowContext) {
+        guard canSave(in: context), let window = context.window else { return }
+        let tab = context.model.activeTab
+        let folder = (tab.filePanes.first ?? tab.activePane).path
+        let suggested = model.setups.suggestedName(for: FileManager.default.displayName(atPath: folder.path))
+        askName(
+            kind: "save", title: String(localized: "Save terminal setup"),
+            message: String(localized: "Name this arrangement of panes and terminals. Opening it brings back the layout and the folders; nothing is run."),
+            initial: suggested, confirm: String(localized: "Save"), on: window
+        ) { name in
+            // the tab may have changed while the sheet was up: what it is now is what is saved — if it still can be
+            guard canSave(in: context) else { return }
+            var made: TerminalSetup?
+            model.change { made = $0.add(name: name, tab: context.model.activeTab); return made != nil }
+            if let made { context.model.setSetupID(made.id) }
+            model.refresh()
+        }
+    }
+
+    // MARK: the chips
+
+    /// A click on a chip.
+    static func choose(_ id: String, in context: WindowContext) {
+        guard let setup = model.setups.setup(id: id), let window = context.window else { return }
+        // open in THIS tab: only the keyboard goes to its terminal
+        if context.model.activeTab.setupID == id {
+            giveKeyboardToTerminal(of: context)
+            return
+        }
+        let name = setup.name
+        let elsewhere = model.tabs(of: id).filter { $0 !== context.controller }
+        if let target = elsewhere.first {
+            ask(
+                kind: "open-elsewhere", title: String(localized: "“\(name)” is open in another tab."),
+                message: String(localized: "Go to it, or open it again in a new tab. Nothing is run when a setup opens."),
+                buttons: [
+                    (String(localized: "Go to It"), "terminal-setup.go-to"),
+                    (String(localized: "Open in New Tab"), "terminal-setup.open-tab"),
+                    (String(localized: "Cancel"), "terminal-setup.cancel"),
+                ], on: window
+            ) { answer in
+                switch answer {
+                case 0: goTo(target)
+                case 1: openInNewTab(setup, from: context)
+                default: break
+                }
+            }
+        } else {
+            ask(
+                kind: "open", title: String(localized: "Open “\(name)”?"),
+                message: String(localized: "It brings back its panes and its terminals in their folders. Nothing is run."),
+                buttons: [
+                    (String(localized: "Open in New Tab"), "terminal-setup.open-tab"),
+                    (String(localized: "Open Here"), "terminal-setup.open-here"),
+                    (String(localized: "Cancel"), "terminal-setup.cancel"),
+                ], on: window
+            ) { answer in
+                switch answer {
+                case 0: openInNewTab(setup, from: context)
+                case 1: openHere(setup, in: context)
+                default: break
+                }
+            }
+        }
+    }
+
+    /// Bring the window of `target` forward and make its tab the one that shows.
+    static func goTo(_ target: BrowserWindowController) { WindowManager.show(target) }
+
+    static func openInNewTab(_ setup: TerminalSetup, from context: WindowContext) {
+        guard WindowManager.openSetup(setup, from: context.controller) != nil else { return }
+        model.refresh()
+    }
+
+    /// "Open Here": this tab turns into the setup. Any shell that would end goes through `TerminalCloseGuard` first, which asks when one is busy.
+    static func openHere(_ setup: TerminalSetup, in context: WindowContext) {
+        guard let next = context.model.activeTab.becoming(setup) else { return }
+        let ended = context.model.activeTab.panesEnded(becoming: next)
+        SplitActions.finishEditing(in: context)
+        TerminalCloseGuard.shared.whenAllowed(ending: ended, on: context.window) {
+            // the question was up for a while: the setup may have been removed, or the tab may be another one now
+            guard let fresh = context.model.activeTab.becoming(setup), model.setups.contains(id: setup.id) else { return }
+            // a terminal that came into the tab while the question was up was not asked about: ask again, about all of them
+            guard Set(context.model.activeTab.panesEnded(becoming: fresh)).isSubset(of: Set(ended)) else { return openHere(setup, in: context) }
+            guard context.model.becomeSetup(setup) != nil else { return }
+            if let controller = context.controller { WindowManager.resolveVanishedFolders(of: controller, saved: setup.tab) }
+            model.refresh()
+            Task { SplitActions.focusActivePane(in: context) }
+        }
+    }
+
+    static func giveKeyboardToTerminal(of context: WindowContext) {
+        let tab = context.model.activeTab
+        guard let pane = tab.terminalPanes.first(where: { $0.id == tab.activePaneID }) ?? tab.terminalPanes.first else { return }
+        TerminalActions.focus(shell: pane.focusedShell, in: pane.id, window: context)
+    }
+
+    // MARK: the chip's menu
+
+    static func rename(_ id: String, in context: WindowContext) {
+        guard let setup = model.setups.setup(id: id), let window = context.window else { return }
+        askName(
+            kind: "rename", title: String(localized: "Rename “\(setup.name)”"), message: String(localized: "Choose a new name for this setup."),
+            initial: setup.name, confirm: String(localized: "Rename"), on: window
+        ) { name in model.change { $0.rename(id: id, to: name) } }
+    }
+
+    /// "Update with This Tab": the setup now holds this tab's arrangement, and this tab is the setup.
+    static func update(_ id: String, from context: WindowContext) {
+        let tab = context.model.activeTab
+        guard tab.hasTerminal, model.setups.contains(id: id) else { return }
+        model.change { $0.update(id: id, from: tab) }
+        context.model.setSetupID(id)
+        model.refresh()
+    }
+
+    /// "Remove": the setup is gone from every footer. Nothing that is open is closed; the tabs that were it are plain tabs again (and offer
+    /// to save themselves).
+    static func remove(_ id: String) { model.change { $0.remove(id: id) } }
+
+    // MARK: sheets
+
+    /// A sheet with a text field, the name being asked for. `done` gets the name as typed (Core cleans it); not called on Cancel.
+    private static func askName(
+        kind: String, title: String, message: String, initial: String, confirm: String, on window: NSWindow,
+        done: @escaping @MainActor (String) -> Void
+    ) {
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        let field = NSTextField(string: initial)
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        field.placeholderString = String(localized: "Name")
+        field.setAccessibilityIdentifier("terminal-setup.sheet.name")
+        field.cell?.setAccessibilityIdentifier("terminal-setup.sheet.name")
+        field.setAccessibilityLabel(String(localized: "Name"))
+        alert.accessoryView = field
+        let ok = alert.addButton(withTitle: confirm)
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        identify(ok, "terminal-setup.sheet.confirm")
+        identify(cancel, "terminal-setup.sheet.cancel")
+        // a blank name cannot be saved
+        let watcher = NameWatcher(field: field, button: ok)
+        alert.window.initialFirstResponder = field
+        model.lastQuestion = ["kind": kind, "title": title, "message": message, "buttons": [confirm, cancel.title], "name": initial]
+        alert.beginSheetModal(for: window) { response in
+            withExtendedLifetime(watcher) {}
+            alert.window.orderOut(nil)  // the window can take its next sheet only once this one is gone
+            guard response == .alertFirstButtonReturn else { return }
+            let name = field.stringValue
+            Task { done(name) }
+        }
+        DispatchQueue.main.async {
+            alert.window.makeFirstResponder(field)
+            field.selectText(nil)
+        }
+    }
+
+    /// A question with buttons; `answer` gets the index of the one pressed (the last one is Cancel and is not an answer).
+    private static func ask(
+        kind: String, title: String, message: String, buttons: [(title: String, id: String)], on window: NSWindow,
+        answer: @escaping @MainActor (Int) -> Void
+    ) {
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        for button in buttons { identify(alert.addButton(withTitle: button.title), button.id) }
+        model.lastQuestion = ["kind": kind, "title": title, "message": message, "buttons": buttons.map(\.title)]
+        alert.beginSheetModal(for: window) { response in
+            alert.window.orderOut(nil)
+            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            guard index >= 0, index < buttons.count - 1 else { return }  // Cancel (the last button) answers nothing
+            Task { answer(index) }
+        }
+    }
+
+    private static func identify(_ button: NSButton, _ identifier: String) {
+        button.setAccessibilityIdentifier(identifier)
+        button.cell?.setAccessibilityIdentifier(identifier)
+    }
+}
+
+/// Keeps a sheet's default button disabled while its name field is blank.
+private final class NameWatcher: NSObject {
+    private let field: NSTextField
+    private let button: NSButton
+
+    init(field: NSTextField, button: NSButton) {
+        self.field = field
+        self.button = button
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSControl.textDidChangeNotification, object: field)
+        changed()
+    }
+
+    @objc private func changed() { button.isEnabled = TerminalSetups.cleaned(field.stringValue) != nil }
+}

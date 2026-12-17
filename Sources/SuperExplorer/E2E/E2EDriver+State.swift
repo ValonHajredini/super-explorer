@@ -52,6 +52,7 @@ extension E2EDriver {
                         "title": controller.window?.title ?? "",
                         "windowNumber": controller.window?.windowNumber ?? 0,
                         "layout": tab.layout.rawValue,
+                        "setupID": tab.setupID as Any? ?? NSNull(),
                         "panes": tab.panes.map { pane -> [String: Any] in
                             let entries = model.paneEntries(pane.id)
                             return [

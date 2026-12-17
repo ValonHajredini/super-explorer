@@ -30,10 +30,15 @@ enum WindowManager {
     static func openTab(
         at url: URL, from source: BrowserWindowController?, select: [URL] = [], activate: Bool = true
     ) -> BrowserWindowController {
+        openTab(model: model(at: url, like: source?.context.model.activePane, select: select), from: source, activate: activate)
+    }
+
+    /// A native tab right after `source`'s showing `model`'s state (a new folder, or a saved terminal setup's tab, TM5).
+    @discardableResult
+    static func openTab(model: BrowserModel, from source: BrowserWindowController?, activate: Bool = true) -> BrowserWindowController {
         guard let host = source?.window, host.tabbingMode != .disallowed else {
-            return openWindow(at: url, from: source, select: select)
+            return openWindow(model: model, from: source)
         }
-        let model = model(at: url, like: source?.context.model.activePane, select: select)
         let controller = BrowserWindowController(model: model, services: AppServices.shared)
         guard let tab = controller.window else { return controller }
         // a tab opened in the background leaves the tab that shows showing — which need not be `host` (several folders opened
@@ -45,6 +50,16 @@ enum WindowManager {
         return controller
     }
 
+    /// A saved terminal setup (TM5) in a tab of its own right after `source`'s: its panes and terminals in their folders, new shells
+    /// (nothing is run). `nil` when the setup holds nothing to open.
+    @discardableResult
+    static func openSetup(_ setup: TerminalSetup, from source: BrowserWindowController?) -> BrowserWindowController? {
+        guard let tab = TabState(restoringSetup: setup) else { return nil }
+        let controller = openTab(model: BrowserModel(state: BrowserState(tab: tab)), from: source)
+        resolveVanishedFolders(of: controller, saved: setup.tab)
+        return controller
+    }
+
     /// A window of its own on `url`: the size of `source`'s window and cascaded down and to the right from it — or, when that window
     /// fills the screen, a new window's size centred over it (`WindowPlacement.newWindow`). `replacing`: another app's window this one
     /// takes the place of (X10, Finder's for a taken folder) — the new window gets its frame and goes right above it, see `takePlace`.
@@ -52,8 +67,13 @@ enum WindowManager {
     static func openWindow(
         at url: URL, from source: BrowserWindowController?, select: [URL] = [], replacing: ReplacedWindow? = nil
     ) -> BrowserWindowController {
+        openWindow(model: model(at: url, like: source?.context.model.activePane, select: select), from: source, replacing: replacing)
+    }
+
+    /// A window of its own showing `model`'s state (see `openWindow(at:…)`).
+    @discardableResult
+    static func openWindow(model: BrowserModel, from source: BrowserWindowController?, replacing: ReplacedWindow? = nil) -> BrowserWindowController {
         let services = AppServices.shared
-        let model = model(at: url, like: source?.context.model.activePane, select: select)
         let controller = BrowserWindowController(model: model, services: services)
         if let window = controller.window {
             if let frame = replacing?.frame {
@@ -212,7 +232,7 @@ enum WindowManager {
 
     /// Check (off the main thread) that the folders a restored tab names still exist; a pane whose folder is gone is moved to the
     /// nearest existing parent and loses history entries that are gone too.
-    private static func resolveVanishedFolders(of controller: BrowserWindowController, saved: SessionTab) {
+    static func resolveVanishedFolders(of controller: BrowserWindowController, saved: SessionTab) {
         let model = controller.context.model
         let paneIDs = model.state.activeTab.panes.map(\.id)
         guard paneIDs.count == saved.panes.count else { return }

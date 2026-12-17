@@ -239,6 +239,25 @@ the test driver) — but it ends in something a user can exercise.*
   terminal." — close a pane and ⌃` works.
   Lane: `Features/Terminal`, Core `Terminal/TerminalPane`.
 
+### TM5.1 · Save a window as a setup and bring it back from the footer
+- With a terminal in the tab, the footer shows a small "Save Setup" button (also View ▸ Terminal ▸ Save Setup…). The user clicks it, names
+  the setup (the first file pane's folder is suggested) and sees a chip with that name and a terminal glyph in the footer — in every window.
+  The tab's own chip is shown selected, and the button is gone for that tab.
+- Clicking a chip of a setup that is open nowhere asks "Open “mybenpapi”?": Open in New Tab brings back the layout, each file pane's folder
+  and view, and every terminal with its splits and each shell's folder; Open Here turns this tab into the setup (a shell that would end asks
+  first when it is busy). Shells are fresh login shells; nothing is run or typed.
+- Right-click a chip: Rename…, Update with This Tab, Remove (nothing that is open is closed). Many chips scroll into a » menu; the
+  footer's other items keep their place. After a relaunch the chips are there and the tab is still its setup.
+  Lane: `Features/TerminalSetups`, Core `Terminal/TerminalSetups`.
+
+### TM5.2 · Live chips: a spinner while a setup is working, and Go to It
+- The user starts `php artisan serve` in a shell of a saved setup and sees the setup's chip spin — in every window — until the
+  command ends (Ctrl-C) and the spinner goes.
+- Clicking the chip of a setup that is open in another tab or window asks "“mybenpapi” is open in another tab.": Go to It brings that
+  window forward and selects that tab; Open in New Tab opens it once more; Cancel does nothing. Clicking the chip of the tab you are in
+  only gives its terminal the keyboard.
+  Lane: `Features/TerminalSetups`.
+
 ### I1 · Get Info
 - ⌘I: kind, size (folders counted live), where, dates, dimensions, tags, owner, permissions, default app —
   like Finder's Get Info. Lane: `Features/GetInfo`. Hap reference: E16.2, Q2.9.

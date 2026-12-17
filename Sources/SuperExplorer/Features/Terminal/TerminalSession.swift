@@ -158,6 +158,7 @@ final class TerminalSession {
             guard !Task.isCancelled, let self else { return }
             folderCheck = nil
             followShellFolder()
+            Self.activityDidSettle()
         }
     }
 
@@ -184,11 +185,13 @@ final class TerminalSession {
         case .prompt:
             atPrompt = true
             runningLine = nil
+            Self.activityDidSettle()
             // after the screen has taken the output in: a `cd` has happened by now
             Task { [weak self] in self?.promptShown() }
         case .command(let line):
             atPrompt = false
             runningLine = line
+            Self.activityDidSettle()
         case .refused:
             atPrompt = true
             follow.refused()
@@ -271,6 +274,14 @@ final class TerminalSession {
         lineClean = data.last == 13 || data.last == 10 || (data.count == 1 && data.first == 3)
     }
 
+    /// A shell's state may have changed (a prompt or a command line was marked, its output settled, it ended): whoever shows what is
+    /// busy (the footer's setup chips, TM5) looks again. Rare — never per byte of output.
+    static func activityDidSettle() { NotificationCenter.default.post(name: .terminalActivityDidSettle, object: nil) }
+
+    /// Is something running in this shell? Exactly what the question before closing asks (`runningCommand`): a foreground job, or a
+    /// zsh command line that runs while no line editor has the terminal (`read`, a loop); background and stopped jobs do not count.
+    var isBusy: Bool { runningCommand != nil }
+
     /// What is running in the terminal, for the question before it is closed; `nil` = nothing.
     var runningCommand: String? {
         let line = runningLine.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
@@ -307,6 +318,7 @@ final class TerminalSession {
         view.onLayout = nil
         view.onMenuAction = nil
         if Self.all[shellID] === self { Self.all[shellID] = nil }
+        Self.activityDidSettle()
     }
 
     /// The buffer as text, history included (the test driver).
