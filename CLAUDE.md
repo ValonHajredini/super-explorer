@@ -2980,9 +2980,16 @@ folder its shell is in, so splits, the session file and the pane header work on 
   new feature treats the active pane as a folder view** (New Folder, Paste, the launcher bar and the folder view / sort memories do).
   A feature that keeps something under a pane id **before** it calls the model (the sidebar's tags and groups) asks
   `BrowserModel.revealFilePane(near:)` for the pane first: the model's own redirect comes too late for what was filed under a terminal.
-- **Where it opens** (`TabState.placeTerminal`): one pane → Split Right; else the neighbouring file pane turns into it (never the last one);
-  else the tab grows; else the nearest terminal. ⌃` goes between the files and the tab's terminal; "Open Terminal Here" on a folder
-  (right-click, the path bar's crumb) uses a terminal already in that folder, else places one.
+- **Where it opens** (TM4, `TabState.placeTerminal` → `TerminalPlacement`): **no file pane is ever replaced, moved or given another folder or view.**
+  One pane → Split Right, the new pane is the terminal; **fewer than four panes → the tab grows by one pane** for it (two panes become the grid of
+  three — `.quad` with 3 panes: the two stay on top in their order, the terminal spans the bottom — three become four); four panes with a terminal →
+  no pane is made: the nearest terminal pane (the origin itself when it is one) becomes active and `TerminalActions.arrive` splits **a new shell** into
+  it (Split Right of its focused shell, started in the requested folder, TM3's 160 × 80 pt minimum applies — refused = just the active terminal, the
+  quiet beep, `refusedSplits`); **four file panes and no terminal → `.noRoom`**: nothing changes, a quiet beep (not under e2e), a stock
+  `FileOpAlerts` sheet "All four panes are in use. Close one to open a terminal." (the app has no toast; `features.fileops.alert`,
+  `fileops.alert.button-1` dismisses it) and `features.terminal.refusedOpens` counts it. The terminal's partner is the file pane it was opened from
+  (TM2). ⌃` goes between the files and the tab's terminal; "Open Terminal Here" on a folder (right-click, the path bar's crumb) uses a terminal already
+  in that folder, else places one. Tests: Core `TerminalPlacementTests`, e2e `TM4_TerminalPlacementTests`.
 - **The shell** (`ShellProcess`: our own `forkpty`, not SwiftTerm's `LocalProcess`, which only sends SIGTERM — interactive zsh ignores it):
   a login shell (`$SHELL`, else zsh), environment in Core `ShellLaunch`. Ending it sends SIGHUP to **its own process group** (never by
   name), closes the pty, SIGKILL after 2 s; `exit` closes the pane. `TerminalSession` owns screen + shell **by shell id** (TM3; a pane that was never split has one shell, with the pane's id), outside the view

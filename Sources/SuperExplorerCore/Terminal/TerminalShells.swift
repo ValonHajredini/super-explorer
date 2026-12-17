@@ -40,17 +40,17 @@ extension PaneState {
     /// ids are the ones the running shells are known by.
     public mutating func keepShells(of live: PaneState) { terminalSplit = live.terminalSplit }
 
-    /// Split `shell` along `axis`: a new shell, in the folder `shell` is in, becomes its second half and gets the keyboard. Returns it;
-    /// `nil` when this is no terminal or has no such shell.
+    /// Split `shell` along `axis`: a new shell, in `folder` (default: the folder `shell` is in), becomes its second half and gets the
+    /// keyboard. Returns it; `nil` when this is no terminal or has no such shell.
     @discardableResult
-    mutating func splitShell(_ shell: TerminalShellID, along axis: TerminalSplitAxis) -> TerminalShellID? {
+    mutating func splitShell(_ shell: TerminalShellID, along axis: TerminalSplitAxis, in startFolder: URL? = nil) -> TerminalShellID? {
         guard !listsFolder, let folder = folder(ofShell: shell) else { return nil }
         var split = terminalSplit ?? TerminalSplit(tree: .leaf(primaryShell), focused: primaryShell, primary: primaryShell)
         let new = TerminalShellID()
         guard let tree = split.tree.splitting(shell, along: axis, new: new) else { return nil }
         split.tree = tree
         split.focused = new
-        split.folders[new.raw] = folder.path
+        split.folders[new.raw] = (startFolder?.fileNormalized ?? folder).path
         terminalSplit = split
         return new
     }
@@ -153,9 +153,11 @@ extension BrowserState {
 
     /// "Split Terminal Right / Down": the new shell, which has the keyboard.
     @discardableResult
-    public mutating func splitTerminalShell(in id: PaneID, shell: TerminalShellID, along axis: TerminalSplitAxis) -> TerminalShellID? {
+    public mutating func splitTerminalShell(
+        in id: PaneID, shell: TerminalShellID, along axis: TerminalSplitAxis, in folder: URL? = nil
+    ) -> TerminalShellID? {
         var made: TerminalShellID?
-        mutatePane(id) { made = $0.splitShell(shell, along: axis) }
+        mutatePane(id) { made = $0.splitShell(shell, along: axis, in: folder) }
         return made
     }
 

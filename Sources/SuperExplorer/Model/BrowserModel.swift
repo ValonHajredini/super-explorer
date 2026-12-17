@@ -96,22 +96,25 @@ final class BrowserModel {
 
     // MARK: terminals (TM1: `Features/Terminal`; the rules are Core's `TerminalPane`)
 
-    /// "Open Terminal Here": the terminal pane for `folder`, made active (`BrowserState.openTerminal`).
+    /// "Open Terminal Here": the terminal for `folder`, made active (`BrowserState.openTerminal`, TM4: no file pane is ever replaced).
+    /// `.shell` = the tab is full and the nearest terminal pane (now active) should get a new shell: the caller makes that split, as
+    /// it knows how much room the shell has.
     @discardableResult
-    func openTerminal(in folder: URL, from origin: PaneID) -> PaneID? {
-        guard let opened = state.openTerminal(in: folder, from: origin) else { return nil }
-        release(opened.change)
-        sync(opened.id)
-        return opened.id
+    func openTerminal(in folder: URL, from origin: PaneID) -> TerminalPlacement? {
+        arrive(state.openTerminal(in: folder, from: origin))
     }
 
-    /// "Open Terminal in New Pane" (TM2): another terminal for `folder`, made active.
+    /// "Open Terminal in New Pane" (TM2, TM4): another terminal for `folder`, made active.
     @discardableResult
-    func openNewTerminal(in folder: URL, from origin: PaneID) -> PaneID? {
-        guard let opened = state.openNewTerminal(in: folder, from: origin) else { return nil }
-        release(opened.change)
-        sync(opened.id)
-        return opened.id
+    func openNewTerminal(in folder: URL, from origin: PaneID) -> TerminalPlacement? {
+        arrive(state.openNewTerminal(in: folder, from: origin))
+    }
+
+    private func arrive(_ placed: TerminalPlacement?) -> TerminalPlacement? {
+        guard let placed, placed.outcome != .noRoom else { return placed }
+        release(placed.change)
+        sync(placed.id)
+        return placed
     }
 
     /// The file pane beside `id` (itself when it lists files), made active; made when the tab has only terminals.
@@ -135,8 +138,8 @@ final class BrowserModel {
 
     /// Split `shell` of terminal pane `id` along `axis`: the new shell (in the same folder) has the keyboard.
     @discardableResult
-    func splitTerminalShell(in id: PaneID, shell: TerminalShellID, along axis: TerminalSplitAxis) -> TerminalShellID? {
-        state.splitTerminalShell(in: id, shell: shell, along: axis)
+    func splitTerminalShell(in id: PaneID, shell: TerminalShellID, along axis: TerminalSplitAxis, in folder: URL? = nil) -> TerminalShellID? {
+        state.splitTerminalShell(in: id, shell: shell, along: axis, in: folder)
     }
 
     /// One shell of a terminal pane ended or its split was closed: only it goes, its sibling takes its room; the pane's last shell
