@@ -26,7 +26,8 @@ enum TerminalSetupActions {
             message: String(localized: "Name this arrangement of panes and terminals. Opening it brings back the layout and the folders; nothing is run."),
             initial: suggested, confirm: String(localized: "Save"), on: window
         ) { name in
-            // the tab may have changed while the sheet was up: what it is now is what is saved
+            // the tab may have changed while the sheet was up: what it is now is what is saved — if it still can be
+            guard canSave(in: context) else { return }
             var made: TerminalSetup?
             model.change { made = $0.add(name: name, tab: context.model.activeTab); return made != nil }
             if let made { context.model.setSetupID(made.id) }
@@ -96,7 +97,10 @@ enum TerminalSetupActions {
         SplitActions.finishEditing(in: context)
         TerminalCloseGuard.shared.whenAllowed(ending: ended, on: context.window) {
             // the question was up for a while: the setup may have been removed, or the tab may be another one now
-            guard model.setups.contains(id: setup.id), context.model.becomeSetup(setup) != nil else { return }
+            guard let fresh = context.model.activeTab.becoming(setup), model.setups.contains(id: setup.id) else { return }
+            // a terminal that came into the tab while the question was up was not asked about: ask again, about all of them
+            guard Set(context.model.activeTab.panesEnded(becoming: fresh)).isSubset(of: Set(ended)) else { return openHere(setup, in: context) }
+            guard context.model.becomeSetup(setup) != nil else { return }
             if let controller = context.controller { WindowManager.resolveVanishedFolders(of: controller, saved: setup.tab) }
             model.refresh()
             Task { SplitActions.focusActivePane(in: context) }

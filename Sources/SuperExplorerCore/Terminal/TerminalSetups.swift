@@ -50,7 +50,8 @@ public struct TerminalSetups: Codable, Equatable, Sendable {
         }
         var items: [TerminalSetup] = []
         if var list = try? c.nestedUnkeyedContainer(forKey: .items) {
-            while !list.isAtEnd {
+            // the first `maxItems` good ones are kept, so a hostile list of a million entries is not decoded (nor compared) to the end
+            while !list.isAtEnd, items.count < Self.maxItems {
                 if let item = try? list.decode(TerminalSetup.self) {
                     if Self.isUsable(item), !items.contains(where: { $0.id == item.id }) { items.append(item) }
                 } else {
