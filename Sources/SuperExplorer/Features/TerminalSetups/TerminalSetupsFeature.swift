@@ -7,7 +7,8 @@ import SwiftUI
 /// A window set up the way the user likes — files on a project, a terminal split into the shells that serve it — is saved from the footer's
 /// "Save Setup" button (or View ▸ Terminal ▸ Save Setup…) and from then on is a chip in the footer of EVERY window: click it to come back to
 /// it. A setup holds layout and folders only; opening one starts fresh login shells in their folders and never runs or types a command.
-/// A chip spins while a shell of a tab that has that setup open is busy (`TerminalSession.isBusy`, what the question before closing asks).
+/// A chip shows what the shells of a tab that has that setup open are doing (TM6, `TerminalActivity`): it spins while something works, is
+/// yellow while a program waits for the user's answer, and green when work ended in a tab nobody was looking at — until that tab is in front.
 ///
 /// The strip sits in the status bar's CENTRE (order 5, before the selected item's path), where it takes what it needs of the room and the
 /// two sides keep theirs (`StatusBarSeams.centerContent`).
@@ -28,6 +29,8 @@ final class TerminalSetupsFeature: Feature {
                 when: { TerminalSetupActions.canSave(in: $0.window) && !$0.isEditingText },
                 run: { TerminalSetupActions.save(in: $0.window) }))
 
+        // the tabs in the title bar say what their terminals do, saved setup or not (TM6)
+        TabStripSeams.activity = { TerminalSetupsModel.shared.activity(ofTab: $0) }
         app.testState.add(TestStateContribution(id: "terminalSetups") { TerminalSetupsProbe.snapshot() })
     }
 }
@@ -40,7 +43,9 @@ struct StatusTerminalSetupsView: View {
         let model = TerminalSetupsModel.shared
         let tab = context.model.activeTab
         let chips = model.setups.items.map {
-            TerminalSetupStripView.Chip(id: $0.id, name: $0.name, busy: model.busy.contains($0.id), selected: tab.setupID == $0.id)
+            TerminalSetupStripView.Chip(
+                id: $0.id, name: $0.name, activity: model.activity[$0.id] ?? .idle, note: model.notes[$0.id] ?? "",
+                selected: tab.setupID == $0.id)
         }
         let showsSave = TerminalSetupActions.canSave(tab, setups: model.setups)
         if !chips.isEmpty || showsSave {
@@ -80,7 +85,7 @@ private struct TerminalSetupStrip: NSViewRepresentable {
 }
 
 enum TerminalSetupsProbe {
-    /// `features.terminalSetups`: `items[{id, name, openIn {window, tab, windowNumber} | null, openCount, busy, selected, panes, terminals}]`,
+    /// `features.terminalSetups`: `items[{id, name, openIn {window, tab, windowNumber} | null, openCount, busy, activity, note, selected, panes, terminals}]`,
     /// `saveButtonVisible` (the focused window's strip), `strip` (what it shows and where), `lastQuestion`.
     @MainActor
     static func snapshot() -> [String: Any] {
@@ -99,6 +104,7 @@ enum TerminalSetupsProbe {
             }
             return [
                 "id": setup.id, "name": setup.name, "openIn": openIn, "openCount": open.count, "busy": model.busy.contains(setup.id),
+                "activity": (model.activity[setup.id] ?? .idle).rawValue, "note": model.notes[setup.id] ?? "",
                 "selected": focusedTab?.setupID == setup.id, "panes": setup.tab.panes.count,
                 "terminals": setup.tab.panes.filter { $0.viewMode == PaneViewMode.terminal }.count,
                 "shells": setup.tab.panes.filter { $0.viewMode == PaneViewMode.terminal }.map { $0.terminalSplit?.tree.leafCount ?? 1 }.reduce(0, +),
@@ -109,6 +115,8 @@ enum TerminalSetupsProbe {
             "items": items,
             "saveButtonVisible": strip?.report["saveShown"] as? Bool ?? false,
             "strip": strip?.report ?? [:],
+            // the focused window's tabs in the title bar, in tab order
+            "tabs": AppServices.shared.windows.focused?.tabStrip?.items.map(\.activityReport) ?? [],
             "lastQuestion": model.lastQuestion,
             "file": AppServices.shared.settings.directory.appendingPathComponent("\(TerminalSetups.namespace).json").path,
             "busyIDs": Array(model.busy).sorted(),

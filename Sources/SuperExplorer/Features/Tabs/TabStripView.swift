@@ -190,7 +190,15 @@ final class TabStripView: NSView {
     }
 }
 
-/// One tab: folder icon, folder name, and a close button while the pointer is over it.
+/// What a tab says about the work inside it (TM6). The tabs feature knows nothing of terminals: the terminal side sets `activity`
+/// and calls `TabStrips.setNeedsReload()` when its answer changes.
+enum TabStripSeams {
+    /// What the tab's terminals are doing, and what the program that waits there asks (one plain line, may be empty).
+    static var activity: ((BrowserWindowController) -> (state: TerminalActivity, note: String))?
+}
+
+/// One tab: folder icon, folder name, and a close button while the pointer is over it. A tab whose terminal works shows a spinner in
+/// the icon's place; one that waits for an answer is yellow, one that finished while another tab was in front is green (TM6).
 final class TabItemView: NSView, NSSpringLoadingDestination {
     private weak var strip: TabStripView?
     private(set) weak var tab: BrowserWindowController?
@@ -203,6 +211,9 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
     private var iconPath = ""
     private let label = NSTextField(labelWithString: "")
     private let closeButton = NSButton()
+    private var spinner: NSProgressIndicator?
+    private(set) var activity: TerminalActivity = .idle
+    private var activityNote = ""
     private var isHovered = false { didSet { if isHovered != oldValue { refreshLook() } } }
     private var isDropTarget = false { didSet { if isDropTarget != oldValue { needsDisplay = true } } }
     private var pressedAt: NSPoint?
@@ -239,8 +250,11 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
         let path = tab.context.model.activePane.path.path
         label.stringValue = tab.window?.title ?? ""
         iconPath = path
-        icon.image = AppServices.shared.icons.pathIcon(path, size: 16)
-        toolTip = path
+        let said = TabStripSeams.activity?(tab) ?? (.idle, "")
+        activity = said.state
+        activityNote = said.note
+        showActivity()
+        toolTip = [path, activityWords(note: true)].filter { !$0.isEmpty }.joined(separator: "\n")
         setAccessibilityIdentifier("tab:\(index)")
         closeButton.cell?.setAccessibilityIdentifier("tab.close:\(index)")
         refreshLook()
@@ -251,8 +265,79 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
 
     /// A better icon for the folder this tab shows arrived (X16).
     func refreshIcon(ifIn paths: Set<String>) {
-        guard paths.contains(iconPath) else { return }
+        guard paths.contains(iconPath), stateSymbol == nil else { return }
         icon.image = AppServices.shared.icons.pathIcon(iconPath, size: 16)
+    }
+
+    // MARK: what the tab's terminal is doing (TM6)
+
+    /// Yellow while a program waits for an answer, green once it finished unseen; nothing otherwise. System colours.
+    private var tint: NSColor? {
+        switch activity {
+        case .waiting: .systemYellow
+        case .finished: .systemGreen
+        case .idle, .working: nil
+        }
+    }
+
+    private var stateSymbol: String? {
+        switch activity {
+        case .waiting: "questionmark.circle.fill"
+        case .finished: "checkmark.circle.fill"
+        case .idle, .working: nil
+        }
+    }
+
+    private func activityWords(note: Bool) -> String {
+        switch activity {
+        case .idle: ""
+        case .working: String(localized: "A terminal is running a command")
+        case .waiting:
+            note && !activityNote.isEmpty
+                ? String(localized: "A terminal is waiting for your answer: \(activityNote)") : String(localized: "A terminal is waiting for your answer")
+        case .finished: String(localized: "A terminal has finished")
+        }
+    }
+
+    /// The icon's place says it: the folder, a spinner while a terminal works, the state's mark on a disc in its colour.
+    private func showActivity() {
+        if let stateSymbol, let tint {
+            let mark: NSColor = activity == .waiting ? NSColor.black.withAlphaComponent(0.8) : .white
+            let configuration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [mark, tint]))
+            icon.image = NSImage(systemSymbolName: stateSymbol, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+        } else {
+            icon.image = AppServices.shared.icons.pathIcon(iconPath, size: 16)
+        }
+        if activity == .working {
+            let spinner = self.spinner ?? makeSpinner()
+            spinner.isHidden = false
+            spinner.startAnimation(nil)
+        } else if let spinner {
+            spinner.stopAnimation(nil)
+            spinner.isHidden = true
+        }
+        icon.isHidden = activity == .working
+    }
+
+    private func makeSpinner() -> NSProgressIndicator {
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        spinner.setAccessibilityElement(false)
+        addSubview(spinner)
+        self.spinner = spinner
+        needsLayout = true
+        return spinner
+    }
+
+    /// What the tab shows of its terminal (the test driver).
+    var activityReport: [String: Any] {
+        [
+            "activity": activity.rawValue, "tint": activity == .waiting ? "yellow" : activity == .finished ? "green" : "",
+            "glyph": stateSymbol ?? "", "spinner": spinner.map { !$0.isHidden } ?? false, "tooltip": toolTip ?? "",
+            "label": accessibilityLabel() ?? "", "active": isActive,
+        ]
     }
 
     private func refreshLook() {
@@ -268,6 +353,7 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
         if !isDragging { frameInOrder = frame }
         let iconX = min(12, max(4, (bounds.width - 16) / 2))
         icon.frame = NSRect(x: iconX, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        spinner?.frame = icon.frame
         closeButton.frame = NSRect(x: bounds.width - 22, y: (bounds.height - 16) / 2, width: 16, height: 16)
         let labelX = iconX + 16 + 8
         let labelEnd = bounds.width - (closeButton.isHidden ? 10 : 24)
@@ -282,6 +368,12 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
             isDropTarget ? NSColor.controlAccentColor.withAlphaComponent(0.25)
             : isDragging ? .windowBackgroundColor
             : isHovered && !isActive ? .quaternarySystemFill : nil
+        // a terminal that waits or has finished colours its tab, the showing one too (the hover and drag fills go over it)
+        if let tint, !isDragging {
+            let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            tint.withAlphaComponent(contrast ? 0.55 : 0.3).setFill()
+            TabStripView.card(bounds).fill()
+        }
         guard let fill else { return }
         fill.setFill()
         TabStripView.card(bounds).fill()
@@ -427,7 +519,10 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
     override func accessibilitySubrole() -> NSAccessibility.Subrole? { .tabButtonSubrole }
-    override func accessibilityLabel() -> String? { label.stringValue }
+    override func accessibilityLabel() -> String? {
+        let words = activityWords(note: false)
+        return words.isEmpty ? label.stringValue : "\(label.stringValue), \(words)"
+    }
     override func accessibilityValue() -> Any? { NSNumber(value: isActive) }
     override func accessibilityPerformPress() -> Bool {
         guard let tab else { return false }

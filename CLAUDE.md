@@ -1143,6 +1143,17 @@ grey while the window is inactive).
   e2e-only commands: `icon-view.bench-scroll` (a scripted top-to-bottom scroll on the display link, falling back to a 60 Hz timer when the
   display is asleep, recording frame intervals into `bench`), `icon-view.scroll-to-end` / `icon-view.scroll-to-start`. Never ask the app for `state`
   *while* measuring — a state answer lists every name and costs the main thread real time.
+- **The grid never sits sideways (X24).** While the window's chrome moves (a terminal opens as the preview pane slides away, a pane is taken out
+  of one split and put into another) a pane can for a moment have safe-area insets WIDER than itself — the owner's log: a pane 766 pt wide with
+  insets of 210 and 1,236. `NSCollectionView` then gives itself a frame thousands of points to the left and **stays there** when the insets are
+  sane again: the right height (so the scroll bar looks fine), no tile on screen, none in the accessibility tree ("165 items" and an empty pane)
+  until the view is made anew. The list, the columns and the gallery come back by themselves; the grid does not. So `IconViewController.watchAxis`
+  follows the grid's frame, the clip view's bounds / frame and `contentInsets`, and one main-queue turn after a change (never inside the layout
+  pass) `putBackOnAxis` puts the grid at x 0 and the clip at `-contentInsets.left`, and invalidates the layout — only when it is off
+  (`isOffAxis`; nothing while the insets still leave no room). Anything that scrolls the grid by code keeps that x (`-contentInsets.left`, never 0:
+  the content runs under the sidebar). Test state `gridX`, `scrollX`, `insetLeft` / `insetRight`, `axisRecoveries` (0 in ordinary use); the e2e
+  command `split.e2e-impossible-insets` gives every pane such insets, and takes them away again (`X24_GridOffAxisTests`, all four views).
+  The cause in AppKit was not removed (the transient insets are its own); a new pane view built on `NSCollectionView` needs the same guard.
 - **Measured** (`V1_IconViewTests/fiveThousandImagesScrollSmoothly`, 5,000 PNGs, a scripted scroll top to bottom on the display link, on a Mac with load ≈ 8; "late" = a
   frame more than 1.5 display intervals after the one before): release build at 60 Hz — first screen with thumbnails after 0.2 s; at 4,000 pt/s 1,211 frames,
   **8 late (0.7 %)**, worst gap 33 ms (one missed frame); at 8,000 pt/s 583 frames, 27 late (4.6 %), worst gap 33 ms. An idle Mac at 50 Hz: 0 late at 4,000 and 4 late
@@ -3088,8 +3099,9 @@ with its TM3 split tree, shares and each shell's folder. **No command is ever re
   (centre, order 5, before the crumbs). It takes at most its natural width (`sizeThatFits`), so the left and right items keep theirs; `StatusBarSeams.centerContent` tells `StatusFit`
   the centre is used. Core `TerminalSetupChipFit.visible` picks which chips fit (the tab's own chip always stays); the rest are in the » menu. The Save Setup button is shown while the
   active tab has a terminal and no setup. No shortcut is bound (View ▸ Terminal ▸ Save Setup…, group 44).
-- **Live.** `TerminalSetupsModel` (@Observable singleton) refreshes on `.terminalActivityDidSettle` (posted by `TerminalSession` when output settles, a prompt / command mark arrives or a
-  shell ends; coalesced 150 ms) and, only while some tab has a live setup open, a 1 s timer. Busy = `TerminalSession.isBusy` = `runningCommand != nil`, the same test as `TerminalCloseGuard`.
+- **Live.** `TerminalSetupsModel` (@Observable singleton) refreshes on `.terminalActivityDidSettle` (posted by `TerminalSession` when output settles, a prompt / command mark or a status
+  report arrives or a shell ends; coalesced 150 ms), when another window or tab comes to the front, and, only while some tab has a terminal, a 1 s timer. What a chip shows is TM6's
+  `TerminalActivity` (below) — **not** `TerminalSession.isBusy` / `runningCommand`, which stay the question before closing (a program resting at its own prompt still runs).
 - **Clicks.** Open in this tab: only `TerminalActions.focus` of its terminal. Open in another tab / window: sheet Go to It / Open in New Tab / Cancel. Open nowhere: Open in New Tab / Open Here /
   Cancel. Open Here asks `TerminalCloseGuard.shared.whenAllowed(ending:)` first (it silently returns while a sheet is attached, so the follow-up runs in a `Task` after the sheet is ordered out).
   `WindowManager.openSetup(_:from:)` makes the tab; vanished folders fall back like a session restore (`resolveVanishedFolders`).
@@ -3100,6 +3112,46 @@ with its TM3 split tree, shares and each shell's folder. **No command is ever re
   Tests: Core `TerminalSetupsTests` (15: store, damaged / old files, snapshot, fresh ids, session, Open Here, chip fit); e2e `TM5_TerminalSetupsTests` (save, menu line, names, Open in New Tab, Open Here with a
   busy shell, spinner, Go to It, chip menu, relaunch, damaged file, vanished folders, overflow, screenshots `TM5-terminal-setups[-dark].png`).
 - **Known limits (hand check).** Busy is polled (≤ 1 s late); a setup open in several tabs spins when any of them is busy; Go to It across macOS Spaces was not tried by hand.
+
+### What a chip says: working, waiting, finished (TM6: Core `Terminal/TerminalActivity.swift`, `TerminalSession`, `Features/TerminalSetups`)
+
+Owner's words: "the loading should show only if something is running … if Claude is waiting for an answer the terminal tab should be yellow, and if it is finished
+turn green till I open this tab." A chip shows the strongest `TerminalActivity` of the shells of the tabs that are its setup: `waiting` (yellow, `questionmark.circle.fill`)
+> `working` (the spinner) > `finished` (green, `checkmark.circle.fill`) > `idle` (the terminal glyph).
+
+- **Who says what a shell does** (`ShellActivity`, Core, pure, the clock handed in; `TerminalActivityTests`), most trusted first:
+  1. **The program itself — OSC 7501, Claude Code's status reports** (measured on Claude Code 2.1.352 with a pseudo-terminal; undocumented, so re-measure when it stops working):
+     at start it asks `ESC ] 7501 ; ? ESC \`; a terminal that sends the query back gets `7501;state=idle:app=claude-code`, `state=working[:msg=<base64>]`,
+     `state=blocked:kind=question|permission:msg=<base64>`, `state=done`, and `state=clear` when it leaves (fields parted by `:`). It then also drops the "✳ / ◐" glyph from the
+     window title. `TerminalSession.statusSaid` answers the query (`AgentStatus.reply`, a fixed text) **only while a program has the terminal** (`foregroundJob != nil`: a file
+     that is merely printed at the prompt gets nothing typed onto the command line) and at most four times a second, and hands reports to the tracker. `blocked` = waiting,
+     `done` = finished-if-unseen, `idle` (start, or the user interrupted) = idle. It works through `ssh` too (the query and the answer pass).
+  2. **The window title's first glyph** (`setTerminalTitle` → `titled`): Claude Code without the reports puts "✳" before the title while it rests and "◐ ◑" while it works
+     (older builds a braille cell). It cannot say "blocked": the end of work counts as finished.
+  3. **What runs** (`observe(job:)`, asked whenever somebody looks): `.command` = a foreground job with the terminal as the shell set it up (`readsWholeLines`: a build, `sleep`) —
+     working for as long as it runs, however quiet; `.interactive` = a program that reads its own keys (raw mode: an editor, a pager, `ssh`, an agent that reports nothing) —
+     working only while it has printed **on its own** for 1.5 s without a 1 s pause (never for the echo of a key, 0.4 s, nor for one redraw), done after 1.5 s of quiet.
+- **Finished** is a moment (`doneAt`) shown until the tab is looked at after it (`seen`): `TerminalSetupsModel.refresh` marks the shells of the tab in front as seen
+  (`tabInFront`: the app is active and the tab shows in the focused window) BEFORE it reads their activity, so work that ends under the user's eyes is never green. A plain
+  command shorter than 1 s leaves nothing behind; a program that was resting when it ended neither.
+- **A program's words are untrusted**: a report over 4,096 bytes is not read, unknown states are ignored, `app` / `kind` are cut to plain letters, and `msg` becomes one plain
+  line (no control or invisible characters, 160 characters) shown only in the chip's tooltip ("… is waiting for your answer: <msg>"). Any program can paint its own chip yellow; nothing else.
+- **The look** (`SetupStripButton.setActivity`): the tint is the button's layer background (`systemYellow` / `systemGreen` at 30 %, 55 % under Increase Contrast, re-read when the
+  appearance changes), the glyph a palette-coloured SF Symbol; the "»" button takes the tint of the chips behind it and their menu lines a badge (Running / Waiting / Finished).
+  VoiceOver: "<name>, running a command" / ", waiting for your answer" / ", finished".
+- **Test state.** `features.terminalSetups.items[]`: `activity` (`idle|working|waiting|finished`), `note`, `busy` (= working); `strip.chips[]`: `activity`, `tint` (`yellow|green|""`),
+  `glyph`, `tooltip`, `spinner`; `overflowTint`. `features.terminal.terminals[]`: `activity`, `status {state, app, kind, message, reports, replies}`.
+  E2E `TM6_TerminalActivityTests`: a stand-in agent (a zsh script in the fixture home that speaks OSC 7501, one key per state) and `quiet.zsh` (a raw-mode program that reports
+  nothing); pictures `TM6-chip-waiting`, `TM6-chip-finished`. A negative ("never spins") is asserted with `holds(for:)`, which polls for a few seconds.
+- **The tabs in the title bar say it too** (`TabItemView`, TB1's strip): a small spinner in the folder icon's place while a terminal of the tab works, the tab's card
+  filled yellow (`questionmark.circle.fill`) while one waits for an answer — the showing tab too — and green (`checkmark.circle.fill`) once one finished unseen, until the
+  tab is in front. It is per TAB and needs no saved setup: `TerminalSetupsModel.tabActivity` (the same look at every shell that feeds the chips; its 1 s timer runs while any
+  tab has a terminal) reaches the strip through the seam **`TabStripSeams.activity: (BrowserWindowController) -> (state, note)`** (`Features/Tabs/TabStripView.swift`; the
+  tabs feature knows nothing of terminals) and `TabStrips.setNeedsReload()` when an answer changes. Tooltip = the folder + "A terminal is waiting for your answer: <msg>";
+  VoiceOver label "<title>, A terminal is running a command" / "…waiting for your answer" / "…has finished". Test state `features.terminalSetups.tabs[]` (the focused
+  window's tabs in order: `activity`, `tint`, `glyph`, `spinner`, `tooltip`, `label`, `active`); pictures `TM6-tab-waiting`, `TM6-tab-finished`.
+- **Not built.** OSC 9;4 progress and OSC 9 / 777 notifications are not
+  read (Claude Code sends neither to an unknown terminal). Hand check: the real Claude Code in a real window (the e2e uses the stand-in; the protocol was recorded from the real one).
 
 ### Opening a disk image installs the app (X15: `Features/DiskImage`, Core `DiskImage.swift`)
 

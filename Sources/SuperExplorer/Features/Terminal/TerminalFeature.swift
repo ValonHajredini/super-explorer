@@ -330,6 +330,8 @@ enum TerminalProbe {
                 "follows": session.isPrimary ? session.model?.activeTab.followTarget(of: session.paneID)?.raw ?? "" : "",
                 "atPrompt": session.atPrompt,
                 "busy": session.runningCommand ?? "",
+                "activity": session.lookAtActivity(seen: false).rawValue,
+                "status": session.statusReport,
                 "selection": session.view.getSelection() ?? "",
             ]
         }
