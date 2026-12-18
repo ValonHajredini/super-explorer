@@ -9,6 +9,8 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
     var onLayout: (() -> Void)?
     /// What the last drop or paste typed (the test driver).
     private(set) var lastInsertion = ""
+    /// How often a paste of a picture was announced to the program (the test driver).
+    private(set) var picturePastes = 0
     /// A line of the right-click menu that splits or closes a shell (TM3).
     var onMenuAction: ((MenuAction) -> Void)?
     /// Is there another shell in this pane to close a split of? (the menu line is only there then)
@@ -117,8 +119,13 @@ final class TerminalPaneView: TerminalView, RawKeyResponder {
     override func paste(_ sender: Any) {
         let pasteboard = ClipboardState.shared.pasteboard
         let files = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []).map(\.path)
-        guard let text = TerminalText.pasted(files: files, string: pasteboard.string(forType: .string)), !text.isEmpty else { return }
-        insert(text)
+        if let text = TerminalText.pasted(files: files, string: pasteboard.string(forType: .string)), !text.isEmpty {
+            insert(text)
+        } else if NSImage.canInit(with: pasteboard), let marks = TerminalText.picturePaste(bracketed: getTerminal().bracketedPasteMode) {
+            // only a picture is there: the program hears "a paste" and takes the picture from the clipboard itself
+            picturePastes += 1
+            send(txt: marks)
+        }
     }
 
     /// Put `text` on the command line, as a paste.

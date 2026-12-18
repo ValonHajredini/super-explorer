@@ -326,6 +326,7 @@ enum TerminalProbe {
                 "text": session.text,
                 "screen": session.screen,
                 "insertion": session.view.lastInsertion,
+                "picturePastes": session.view.picturePastes,
                 "follows": session.isPrimary ? session.model?.activeTab.followTarget(of: session.paneID)?.raw ?? "" : "",
                 "atPrompt": session.atPrompt,
                 "busy": session.runningCommand ?? "",

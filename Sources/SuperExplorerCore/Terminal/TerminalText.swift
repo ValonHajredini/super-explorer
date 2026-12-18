@@ -42,6 +42,14 @@ public enum TerminalText {
         return lines.allSatisfy(names.contains) ? paths(files) : string
     }
 
+    /// ⌘V with nothing to type on the pasteboard but a picture (a screenshot, an image copied in an app): a terminal cannot type
+    /// a picture, so the program is told that a paste happened — an EMPTY bracketed paste, as iTerm2 sends — and reads the
+    /// picture off the clipboard itself (Claude Code does: its ⌃V does the same without the paste). Only for a program that
+    /// asked for bracketed pastes; anybody else is sent nothing.
+    public static func picturePaste(bracketed: Bool) -> String? {
+        bracketed ? paste("", bracketed: true) : nil
+    }
+
     /// What is sent for pasted `text`: wrapped in bracketed-paste marks when the program asked for them (the closing mark is
     /// taken out of the text, so it cannot end the paste early), else with line ends as Return.
     public static func paste(_ text: String, bracketed: Bool) -> String {

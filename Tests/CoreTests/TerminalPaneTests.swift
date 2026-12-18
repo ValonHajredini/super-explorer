@@ -304,6 +304,12 @@ struct TerminalTextTests {
         #expect(TerminalText.paste("a\nb\r\nc", bracketed: false) == "a\rb\rc")
         #expect(TerminalText.paste("a\n\u{1B}[201~rm", bracketed: true) == "\u{1B}[200~a\nrm\u{1B}[201~")
     }
+
+    @Test func aPictureIsAnnouncedAsAnEmptyPaste() {
+        // a program that takes bracketed pastes hears "a paste, of nothing" and reads the picture itself; nobody else hears anything
+        #expect(TerminalText.picturePaste(bracketed: true) == "\u{1B}[200~\u{1B}[201~")
+        #expect(TerminalText.picturePaste(bracketed: false) == nil)
+    }
 }
 
 @Suite("Terminal: the keys it answers itself (TM1)")

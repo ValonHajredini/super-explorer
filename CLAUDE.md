@@ -1182,7 +1182,12 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
   false. The strip is a **subview of the title bar view**, not a `.left` accessory: the binary is stamped SDK 26.0 (SwiftPM stamps the
   deployment target) and AppKit then gives such an accessory both title bar rows, over the toolbar — a prototype built with `swiftc`
   alone (SDK 27) does not show this. Because the toolbar spans the window, the sidebar and the inspectors have
-  `allowsFullHeightLayout = false` and the toolbar has no tracking separators. Tests find tabs as `tab:<index>`, `tab.close:<index>`, `tab.new-button`.
+  `allowsFullHeightLayout = false` and the toolbar has no tracking separators. **Their glass still runs up behind the see-through
+  title bar to the window's top** (their wrappers are full height whatever that flag says), so the bar over them took their tint and
+  a tab across the sidebar's edge was two colours: `installTitleBarBackdrop` puts the window's background material
+  (`.contentBackground`, within-window, takes no click) at the bottom of the system's title bar BACKGROUND view — the bottom-most
+  sibling below the title bar view; inside the title bar view it covers the system's light tint (the bar goes as dark as the list),
+  and in a sibling above it, it covers the tabs. macOS 26+ only. Check by pixel: the same colour left and right of the sidebar's edge. Tests find tabs as `tab:<index>`, `tab.close:<index>`, `tab.new-button`.
   The two rows make the title bar 76 pt (the single unified one was 52): a new window is 724 pt tall, and the close button's centre is
   (16, 16), not (26, 26).
   **The toolbar's buttons are Finder's size (X21: 36 pt tall, 8 pt above and below — measured against a Finder window on macOS 27.2,
@@ -3012,6 +3017,9 @@ folder its shell is in, so splits, the session file and the pane header work on 
 - **Keys**: the view is a `RawKeyResponder` — `KeyRouter` routes only ⌘ chords and ⌃Tab past it, so Space, Tab and ⌃C are the shell's.
   ⌘K / ⌘← / ⌘→ / ⌘⌫ / ⌥← / ⌥→ / ⌥⌦ are Core `TerminalKeys`; ⌘C ⌘V ⌘A are the Edit menu's. A drop or a paste of files types Core
   `TerminalText.paths` (quoted, no Return). Copy / paste use `ClipboardState`'s pasteboard. A program cannot read or set the clipboard.
+  **⌘V with only a picture on the clipboard** (a screenshot) types nothing: a program that asked for bracketed pastes is sent an EMPTY
+  one (`TerminalText.picturePaste`, what iTerm2 sends) and reads the picture itself — Claude Code attaches it, as for its own ⌃V
+  (measured: an empty paste gives "[Image #1]"); anybody else is sent nothing. Text beside the picture is a paste of text. State `picturePastes`.
 - **Preview** stays away while the tab has a terminal; ⇧⌘P brings it for that tab without changing the saved wish.
 - **SwiftTerm 1.21.0 is vendored** (`Vendor/SwiftTerm/Package.swift` says why: its Metal shader needs the separately downloaded Metal
   toolchain). Its sources are upstream's: do not edit or format them. Licence in `Resources/ThirdPartyNotices.txt`, copied by `make app`.
