@@ -47,6 +47,8 @@ public sealed class OpeningFeature : Feature
             else await context.Window.Model.NavigateAsync(context.PaneId, folder);
             return;
         }
+        // pictures and videos open in the viewer (← → step through the folder); anything else goes to its default app
+        if (plan.Files.Count > 0 && links.Broken.Count == 0 && MediaViewer.MediaViewerFeature.TryOpen(context)) return;
         foreach (var file in plan.Files)
         {
             if (await context.Window.Services.OpenFileAsync(file) is { } why)
