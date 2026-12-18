@@ -561,3 +561,12 @@ and the Help menu brings both back.
 - When all six are ticked the list says so, with a small picture, and the capsule goes away for good. **Hide Getting Started** does it at any time; Help ▸
   **Getting Started** brings it back, with what is already ticked. It is remembered over a relaunch and is the same in every window.
 - Lane: `Features/Welcome`, Core `GettingStarted.swift`. Seam: a `titleBarItems` contribution (X19's).
+
+### TB2 · Tabs start after the sidebar
+- With the sidebar shown, the first tab starts at the sidebar's right edge, lined up with where the content area begins, instead of
+  right beside the window's close / minimise / zoom buttons. Dragging the sidebar's divider moves the start of the tabs with it.
+- Hiding the sidebar (⌃⌘S) slides the tabs left with it, as far as the window's buttons and no further; showing it brings them back. In full screen the
+  tabs start at the left edge as before.
+- "+", dragging tabs, files dropped on a tab, the Update and Getting Started capsules and the empty part of the row (it still drags the
+  window) work as before. In a narrow window the tabs shrink first; the capsules give way as before.
+- Lane: `Features/Tabs`. Follows the split view (`NSSplitView.didResizeSubviewsNotification` + the sidebar view's frame), no polling.

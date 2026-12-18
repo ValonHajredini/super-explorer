@@ -1216,6 +1216,14 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
   is as wide as its folded field, so the field gets a least width of 36 (`se.round`). Tried and dropped: redrawing each symbol on a
   wider canvas (right outer sizes, wrong insets inside, the magnifier off centre; it also needed an own sidebar button).
   Compare with Finder by pixel, and look INSIDE the capsules too (icon centring, the highlight's inset), not only at their outlines.
+- **The first tab starts where the sidebar ends (TB2, `TabStripView.leadingWidth`).** With the sidebar shown (window not in full screen) the first tab's
+  left edge is the sidebar's right edge (`sidebarEdge`: the sidebar split item's view, converted into the strip), never less than `clearOfWindowButtons`
+  (the zoom button's right edge + 12) — which is also where it starts with the sidebar hidden, and in full screen. It follows live through
+  `NSSplitView.didResizeSubviewsNotification` and the sidebar view's frame notification (`watchSidebar()`, called from `installTabStrip`): a divider drag,
+  ⌃⌘S and its slide (210 → 81 in ~8 layout passes), a window resize. **Measured (macOS 27): a collapsed sidebar's view rests at its full size at x 0, so
+  `isCollapsed` alone says nothing about its edge — it counts only while its view is left of x 0 (sliding)**; the capacity cap keeps the tabs' least width,
+  "+" and the drag room inside a narrow window. Test state `features.tabs.strip` = `{leading, clearOfWindowButtons, sidebarEdge, firstTabX, trailingRoom,
+  trail (the places the first tab started at, each once), emptyLeadDragsWindow, registeredForDrops}`; e2e `TB2_TabsAfterSidebarTests`.
 - A tab's switching (⌃Tab, ⇧⌘], ⌃⇧Tab, ⇧⌘[) is `Tabs.select(offset:)`, not `selectNextTab:` — AppKit only honours that for a key window
   whose tabs have all been on screen (a restored window's other tabs have not). All four chords are in the commands' `extraKeys`, so
   the KeyRouter takes them before any view sees the key (the list's type-select, the key-view loop); the Window menu lists them in

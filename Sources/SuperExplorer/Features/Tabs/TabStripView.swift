@@ -36,6 +36,9 @@ final class TabStripView: NSView {
     private static let trailingMargin: CGFloat = 3
     /// X16: a folder's Quick Look icon arrived — the tabs showing that folder swap it in.
     private let observers = ObserverBag()
+    private let sidebarObservers = ObserverBag()
+    /// The places the first tab started at, in order, each once (the last 200): a test reads that it followed the sidebar's animation.
+    private var leadingTrail: [CGFloat] = []
 
     init(controller: BrowserWindowController) {
         self.controller = controller
@@ -95,6 +98,7 @@ final class TabStripView: NSView {
         super.layout()
         let count = CGFloat(items.count)
         let leading = leadingWidth
+        if leadingTrail.last != leading { leadingTrail = Array((leadingTrail + [leading]).suffix(200)) }
         let trailing = layoutTrailingItems()
         let room = bounds.width - leading - Self.addWidth - Self.dragRoom - Self.spacing * count - trailing
         let width = count == 0 ? 0 : min(Self.preferredWidth, max(Self.minimumWidth, (room / count).rounded(.down)))
@@ -132,12 +136,67 @@ final class TabStripView: NSView {
         return bounds.width - leadingWidth - Self.addWidth - Self.dragRoom - (Self.spacing + Self.minimumWidth) * count - Self.trailingInset
     }
 
-    /// Where the first tab starts: after the traffic lights, which lie over the strip; at the edge when they are away (full screen).
-    private var leadingWidth: CGFloat {
+    /// Where the first tab starts (TB2): at the sidebar's right edge — where the content area begins — and never nearer the window's
+    /// edge than `clearOfWindowButtons`. With the sidebar hidden or collapsing (its edge is then left of the buttons), in full screen and
+    /// in a window too narrow to give the tabs their least width beside the sidebar, it is `clearOfWindowButtons`.
+    var leadingWidth: CGFloat {
+        let clear = clearOfWindowButtons
+        guard let edge = sidebarEdge, !(window?.styleMask.contains(.fullScreen) ?? false) else { return clear }
+        // never more than leaves the tabs their least width, "+" and the drag room (the capsules give way before the tabs do)
+        let capacity = bounds.width - Self.addWidth - Self.dragRoom - (Self.spacing + Self.minimumWidth) * CGFloat(items.count)
+        return max(clear, min(edge, capacity))
+    }
+
+    /// After the traffic lights, which lie over the strip; at the edge when they are away (full screen).
+    var clearOfWindowButtons: CGFloat {
         guard let window, !window.styleMask.contains(.fullScreen), let zoom = window.standardWindowButton(.zoomButton) else {
             return Self.leadingInset
         }
         return convert(zoom.bounds, from: zoom).maxX + Self.leadingInset
+    }
+
+    /// The sidebar's right edge in the strip's coordinates (the edge the user sees: where the content area begins); nil while there
+    /// is no sidebar to look at.
+    var sidebarEdge: CGFloat? {
+        guard let item = sidebarItem, let view = item.viewController.viewIfLoaded, view.window === window, !view.isHidden else { return nil }
+        let frame = convert(view.bounds, from: view)
+        // A collapsed sidebar's view rests at its full size in its old place (measured), so "collapsed" alone says nothing about where
+        // its edge is; while it slides (to or from the window's left edge) its view is left of that place.
+        if item.isCollapsed && frame.minX >= -0.5 { return nil }
+        return frame.maxX
+    }
+
+    private var sidebarItem: NSSplitViewItem? {
+        (window?.contentViewController as? NSSplitViewController)?.splitViewItems.first { $0.behavior == .sidebar }
+    }
+
+    /// Follow the sidebar live (TB2): a divider drag, ⌃⌘S and its animation, a window resize all change the sidebar view's frame and
+    /// the split view posts `didResizeSubviews` for each step. No polling.
+    func watchSidebar() {
+        guard let split = window?.contentViewController as? NSSplitViewController else { return }
+        sidebarObservers.removeAll()
+        let relayout: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.needsLayout = true }
+        }
+        sidebarObservers.add(
+            NotificationCenter.default.addObserver(
+                forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView, queue: .main, using: relayout))
+        if let view = sidebarItem?.viewController.viewIfLoaded {
+            view.postsFrameChangedNotifications = true
+            sidebarObservers.add(
+                NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main, using: relayout))
+        }
+    }
+
+    /// What the test driver reports (TB2).
+    var leadingReport: [String: Any] {
+        [
+            "leading": leadingWidth, "clearOfWindowButtons": clearOfWindowButtons, "sidebarEdge": sidebarEdge.map { $0 as Any } ?? NSNull(),
+            "firstTabX": items.first?.frame.minX ?? 0, "trailingRoom": roomForTrailingItems,
+            // the empty row left of the first tab is the title bar's: a press there is the strip's own (it moves the window), no drop lands
+            "emptyLeadDragsWindow": mouseDownCanMoveWindow && hitTest(convert(NSPoint(x: leadingWidth / 2, y: 12), to: superview)) === self,
+            "trail": leadingTrail, "registeredForDrops": !registeredDraggedTypes.isEmpty,
+        ]
     }
 
     /// The band behind the tabs: everything except the showing tab's card, which stays the toolbar's own colour and so runs into it.
