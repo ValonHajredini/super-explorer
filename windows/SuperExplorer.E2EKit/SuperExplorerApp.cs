@@ -339,6 +339,9 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
     /// </summary>
     public string Screenshot(string name) => Save(name, () => Capture((HWND)window));
 
+    /// <summary>A picture of another window of the app (the viewer), by its handle.</summary>
+    public string Screenshot(string name, nint handle) => Save(name, () => Capture((HWND)handle));
+
     private string Save(string name, Func<(byte[] Pixels, int Width, int Height)> capture)
     {
         var clock = Stopwatch.StartNew();

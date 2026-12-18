@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing;
 using Windows.Win32.Foundation;
+using Windows.Win32;
 
 namespace SuperExplorer.E2EKit;
 
@@ -195,10 +196,14 @@ public sealed partial class SuperExplorerApp
             throw new E2EException($"Not clicking at {point}: another window is there (or the point is outside the app). In front: {RealInput.FrontOwner()}; the app under test is process {process.Id}.");
     }
 
+    /// <summary>The window the keys go to when the app has to be brought forward (a window of its own, such as the viewer); null = the main window.</summary>
+    public nint? KeyTarget { get; set; }
+
     private void GuardKeyboard()
     {
         // another program may have taken the keyboard since this input session began: ask for it back once, never type elsewhere
-        if (!RealInput.HasKeyboard(process.Id)) RealInput.Activate((HWND)window);
+        var wanted = (HWND)(KeyTarget ?? window);
+        if (!RealInput.HasKeyboard(process.Id) || (KeyTarget != null && PInvoke.GetForegroundWindow() != wanted)) RealInput.Activate(wanted);
         if (!RealInput.HasKeyboard(process.Id))
             throw new E2EException($"Not typing: another window took the keyboard ({RealInput.FrontOwner()}; the app is {process.Id}).");
     }

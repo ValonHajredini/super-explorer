@@ -5,7 +5,7 @@ using SuperExplorer.Core;
 namespace SuperExplorer.App.Features.MediaViewer;
 
 /// <summary>
-/// The picture and video viewer (the Mac's X17): Enter or a double-click on a picture or a video opens it over the file area; ← → step
+/// The picture and video viewer (the Mac's X17): Enter or a double-click on a picture or a video opens it in a window of its own (F11 = full screen); ← → step
 /// through the folder's pictures and videos (no wrap), Home / End jump, Space plays or pauses a video, Esc closes. A filmstrip keeps the
 /// item on show in the middle. See <see cref="MediaSequence"/> for the list's rules.
 /// </summary>
@@ -13,31 +13,41 @@ public sealed class MediaViewerFeature : Feature
 {
     public override void Register(AppRegistry app)
     {
-        app.Overlays.Add(new OverlayContribution("viewer.host", 47, window => window.ContentArea == null ? null : new MediaViewerPanel(window).Element));
+        app.Overlays.Add(new OverlayContribution("viewer.host", 47, window =>
+        {
+            // the viewer is a window of its own; this only makes its controller for the tab
+            if (window.ContentArea != null) _ = new MediaViewerPanel(window);
+            return null;
+        }));
 
         app.Commands.Add(new Command("viewer.previous", 120, "Previous Item", Do(p => p.Step(-1)))
         {
-            Keys = KeyChord.Parse("left"), Menu = new MenuPlacement("Go", 20), When = Open,
+            Menu = new MenuPlacement("Go", 20), When = Open,
         });
         app.Commands.Add(new Command("viewer.next", 121, "Next Item", Do(p => p.Step(1)))
         {
-            Keys = KeyChord.Parse("right"), Menu = new MenuPlacement("Go", 20), When = Open,
+            Menu = new MenuPlacement("Go", 20), When = Open,
         });
         app.Commands.Add(new Command("viewer.first", 122, "First Item", Do(p => p.JumpFirst()))
         {
-            Keys = KeyChord.Parse("home"), Menu = new MenuPlacement("Go", 20), When = Open,
+            Menu = new MenuPlacement("Go", 20), When = Open,
         });
         app.Commands.Add(new Command("viewer.last", 123, "Last Item", Do(p => p.JumpLast()))
         {
-            Keys = KeyChord.Parse("end"), Menu = new MenuPlacement("Go", 20), When = Open,
+            Menu = new MenuPlacement("Go", 20), When = Open,
         });
         app.Commands.Add(new Command("viewer.play-pause", 100, "Play or Pause", Do(p => p.TogglePlay()))
         {
-            Keys = KeyChord.Parse("space"), When = context => MediaViewerPanel.For(context.Window) is { IsOpen: true, VideoOnShow: true },
+            When = context => MediaViewerPanel.For(context.Window) is { IsOpen: true, VideoOnShow: true },
+        });
+        app.Commands.Add(new Command("viewer.fullscreen", 126, "Full Screen Viewer", Do(p => p.ToggleFullScreen()))
+        {
+            Menu = new MenuPlacement("View", 9), When = Open,
+            Checked = context => MediaViewerPanel.For(context.Window)?.IsFullScreen == true,
         });
         app.Commands.Add(new Command("viewer.close", 27, "Close Viewer", Do(p => p.Close()))
         {
-            Keys = KeyChord.Parse("escape"), When = Open,
+            When = Open,
         });
 
         // View ▸ Open in Viewer: the selected pictures and videos (also what Enter does for them)

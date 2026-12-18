@@ -24,8 +24,11 @@ internal sealed class MediaViewerPanel
     private const double TileWidth = 74, TileSpacing = 8, StripHeight = 90;
 
     private readonly WindowContext window;
-    private readonly Grid overlay = new() { Visibility = Visibility.Collapsed };
-    private readonly Grid panel = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+    private readonly Grid panel = new();
+    private ViewerWindow? viewerWindow;
+    private FrameworkElement? headerBar;
+    private Button? fullScreenButton;
+    private bool fullScreen, closing;
     private readonly TextBlock title = new();
     private readonly TextBlock subtitle = new();
     private readonly ContentHost content = new();
@@ -50,11 +53,19 @@ internal sealed class MediaViewerPanel
         this.window = window;
         All.Add(window, this);
         Build();
-        window.WhenClosed(() => { disposed = true; lifetime.Cancel(); StopFollowing(); Release(); });
-        window.ContentArea!.SizeChanged += (_, _) => { if (open) Layout(); };
+        window.WhenClosed(() => { disposed = true; lifetime.Cancel(); StopFollowing(); Release(); CloseWindow(); });
     }
 
-    public FrameworkElement Element => overlay;
+    public bool IsFullScreen => fullScreen;
+    internal FrameworkElement Root => panel;
+
+    /// <summary>The user closed the window itself (its X): the viewer is over.</summary>
+    internal void WindowClosedByUser()
+    {
+        if (closing) return;
+        viewerWindow = null;
+        if (open) Close();
+    }
     public bool IsOpen => open;
     public MediaSequence Sequence => sequence;
 
@@ -75,7 +86,6 @@ internal sealed class MediaViewerPanel
 
     private void Build()
     {
-        AutomationProperties.SetAutomationId(overlay, "viewer.overlay");
         panel.Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];
         AutomationProperties.SetAutomationId(panel, "viewer.window");
         AutomationProperties.SetName(panel, "Viewer");
@@ -93,6 +103,15 @@ internal sealed class MediaViewerPanel
         AutomationProperties.SetAutomationId(title, "viewer.title");
         AutomationProperties.SetAutomationId(subtitle, "viewer.subtitle");
         header.Children.Add(new StackPanel { Children = { title, subtitle } });
+        fullScreenButton = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE740", FontSize = 12 }, IsTabStop = false,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+        };
+        AutomationProperties.SetAutomationId(fullScreenButton, "viewer.fullscreen");
+        AutomationProperties.SetName(fullScreenButton, "Full screen");
+        ToolTipService.SetToolTip(fullScreenButton, "Full screen (F11)");
+        fullScreenButton.Click += (_, _) => ToggleFullScreen();
         var close = new Button
         {
             Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, IsTabStop = false,
@@ -102,8 +121,12 @@ internal sealed class MediaViewerPanel
         AutomationProperties.SetName(close, "Close viewer");
         ToolTipService.SetToolTip(close, "Close (Esc)");
         close.Click += (_, _) => Close();
-        Grid.SetColumn(close, 1);
+        header.ColumnDefinitions.Insert(1, new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(fullScreenButton, 1);
+        header.Children.Add(fullScreenButton);
+        Grid.SetColumn(close, 2);
         header.Children.Add(close);
+        headerBar = header;
         panel.Children.Add(header);
 
         var stage = new Grid();
@@ -139,7 +162,56 @@ internal sealed class MediaViewerPanel
         AutomationProperties.SetAutomationId(strip, "viewer.filmstrip");
         Grid.SetRow(strip, 2);
         panel.Children.Add(strip);
-        overlay.Children.Add(panel);
+        panel.IsTabStop = true;
+        panel.PreviewKeyDown += OnKey;
+    }
+
+    internal void TakeKeyboard() => panel.Focus(FocusState.Programmatic);
+
+    /// <summary>The viewer's own keys (its window is not the file window, so the app's key router never sees them).</summary>
+    private void OnKey(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (ctrl) return;
+        switch (e.Key)
+        {
+            case Windows.System.VirtualKey.Left: Step(-1); break;
+            case Windows.System.VirtualKey.Right: Step(1); break;
+            case Windows.System.VirtualKey.Home: JumpFirst(); break;
+            case Windows.System.VirtualKey.End: JumpLast(); break;
+            case Windows.System.VirtualKey.Space: if (VideoOnShow) TogglePlay(); else return; break;
+            case Windows.System.VirtualKey.F11: ToggleFullScreen(); break;
+            case Windows.System.VirtualKey.Escape: if (fullScreen) SetFullScreen(false); else Close(); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    public void ToggleFullScreen() => SetFullScreen(!fullScreen);
+
+    /// <summary>Full screen is black with the header and the filmstrip put away (the Mac's viewer does the same).</summary>
+    public void SetFullScreen(bool on)
+    {
+        if (!open || viewerWindow == null || on == fullScreen) return;
+        fullScreen = on;
+        viewerWindow.AppWindow.SetPresenter(on ? Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen : Microsoft.UI.Windowing.AppWindowPresenterKind.Default);
+        panel.Background = on ? new SolidColorBrush(Microsoft.UI.Colors.Black) : (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];
+        panel.RequestedTheme = on ? ElementTheme.Dark : ElementTheme.Default;
+        if (headerBar != null) headerBar.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        strip.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        if (fullScreenButton != null) ((FontIcon)fullScreenButton.Content).Glyph = on ? "\uE73F" : "\uE740";
+        panel.Focus(FocusState.Programmatic);
+    }
+
+    private void CloseWindow()
+    {
+        var w = viewerWindow;
+        viewerWindow = null;
+        if (w == null) return;
+        closing = true;
+        try { w.Close(); } catch (Exception) { }
+        closing = false;
     }
 
     // MARK: opening, closing
@@ -159,10 +231,12 @@ internal sealed class MediaViewerPanel
         if (!open)
         {
             open = true;
-            overlay.Visibility = Visibility.Visible;
-            Layout();
+            fullScreen = false;
+            viewerWindow = new ViewerWindow(this, window);
+            viewerWindow.Show();
             Follow();
         }
+        else viewerWindow?.Activate();
         strip.ItemsSource = sequence.Paths.ToList();
         Show();
     }
@@ -175,8 +249,9 @@ internal sealed class MediaViewerPanel
         StopFollowing();
         Release();
         shownPath = null;
-        overlay.Visibility = Visibility.Collapsed;
+        fullScreen = false;
         strip.ItemsSource = null;
+        CloseWindow();
         window.FocusActivePane?.Invoke();
     }
 
@@ -197,22 +272,13 @@ internal sealed class MediaViewerPanel
         Show();
     }
 
-    private void Layout()
-    {
-        var area = window.ContentArea!;
-        if (area.ActualWidth <= 0 || area.ActualHeight <= 0) return;
-        var origin = area.TransformToVisual(overlay).TransformPoint(new Point(0, 0));
-        panel.Width = area.ActualWidth;
-        panel.Height = area.ActualHeight;
-        panel.Margin = new Thickness(origin.X, origin.Y, 0, 0);
-    }
-
     // MARK: what is shown
 
     private void Show()
     {
         if (sequence.Current is not { } path) { Close(); return; }
         title.Text = Path.GetFileName(path);
+        if (viewerWindow != null) viewerWindow.Title = Path.GetFileName(path) + " — " + sequence.Position;
         subtitle.Text = sequence.Position;
         previous.IsEnabled = sequence.CanStepBack;
         next.IsEnabled = sequence.CanStepForward;
@@ -305,7 +371,7 @@ internal sealed class MediaViewerPanel
         try
         {
             var entry = entries.TryGetValue(path, out var known) ? known : Stand(path);
-            var scale = overlay.XamlRoot?.RasterizationScale ?? 1;
+            var scale = panel.XamlRoot?.RasterizationScale ?? 1;
             var pixels = (int)Math.Round(64 * scale);
             var service = IconViewState.Thumbnails(window);
             var made = await service.ThumbnailAsync(entry, pixels, lifetime.Token);
@@ -381,6 +447,8 @@ internal sealed class MediaViewerPanel
         title = open ? title.Text : null,
         canStepBack = open && sequence.CanStepBack,
         canStepForward = open && sequence.CanStepForward,
+        fullScreen,
+        windowHandle = (long)(viewerWindow?.Handle ?? 0),
         video = open && renderer is MediaRenderer,
         playing = open && renderer is MediaRenderer { IsPlaying: true },
         paths = open ? sequence.Paths.Take(200).ToList() : null,
@@ -388,4 +456,28 @@ internal sealed class MediaViewerPanel
         steps,
         rendererState = open ? renderer?.TestState : null,
     };
+}
+
+/// <summary>The viewer's own window: a normal window the user can move, resize and make full screen.</summary>
+internal sealed class ViewerWindow : Window
+{
+    public nint Handle { get; }
+
+    public ViewerWindow(MediaViewerPanel viewer, WindowContext owner)
+    {
+        Handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        Content = viewer.Root;
+        Title = "Viewer";
+        AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "SuperExplorer.ico"));
+        var width = 1100; var height = 760;
+        if (owner.Host?.AppWindow is { } main)
+        {
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
+            AppWindow.Move(new Windows.Graphics.PointInt32(main.Position.X + Math.Max(0, (main.Size.Width - width) / 2), main.Position.Y + Math.Max(0, (main.Size.Height - height) / 2)));
+        }
+        Activated += (_, args) => { if (args.WindowActivationState != WindowActivationState.Deactivated) viewer.TakeKeyboard(); };
+        AppWindow.Closing += (_, _) => viewer.WindowClosedByUser();
+    }
+
+    public void Show() => Activate();
 }
