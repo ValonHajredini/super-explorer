@@ -790,14 +790,13 @@ struct SplitViewTests {
             try await app.waitUntil("two selected in pane 1") { $0.feature("split")["active"].int == 1 && $0.pane.selectionCount == 2 }
             try await app.waitForText(identifier: "status.item-count", equals: "5 items")
             try await app.waitForText(identifier: "status.selection", equals: "2 selected")
-            try await app.waitForText(identifier: "status.panes", equals: "2 panes · active: 1 (\(fx.name))")
+            #expect(try await app.element(identifier: "status.panes") == nil, "the bar has no line about the panes (the owner had it removed): the frame and the header mark the active one")
 
             // the other pane, with the keyboard: the bar tells about it (3 items, nothing selected)
             try await app.key("tab")
             try await Self.waitForActive(app, 2)
             try await app.waitForText(identifier: "status.item-count", equals: "3 items")
             #expect(try await app.element(identifier: "status.selection") == nil, "pane 2 has nothing selected")
-            try await app.waitForText(identifier: "status.panes", equals: "2 panes · active: 2 (Beta)")
             // …while each strip keeps saying its own: "5 items · 2 selected" / "3 items"
             let counts = try await app.elements().filter { $0.identifier == "split.count" }.sorted { $0.frame.minX < $1.frame.minX }.map(\.text)
             #expect(counts == ["5 items · 2 selected", "3 items"], "\(counts)")

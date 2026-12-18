@@ -3,8 +3,8 @@ import SuperExplorerCore
 import SwiftUI
 
 /// Split panes (SP1, Hap's E9.1–E9.3): the tab shows one, two (right or down) or four panes, each a full browser with its own folder,
-/// view, selection and history. This feature adds the toolbar's layout switch, View ▸ Split ▸ …, the strip on top of each pane,
-/// the status line "4 panes · active: 1 (Projects)" and the click-to-activate monitor; the grid itself is `SplitGridView`, hosted by
+/// view, selection and history. This feature adds the toolbar's layout switch, View ▸ Split ▸ …, the strip on top of each pane
+/// and the click-to-activate monitor; the grid itself is `SplitGridView`, hosted by
 /// `PaneAreaViewController`; the rules are Core's `SplitLayout`.
 ///
 /// **Keys** (none of them is Finder's, none is used elsewhere in the app):
@@ -125,10 +125,8 @@ final class SplitViewFeature: Feature {
                     group.selectedIndex = index
                 }))
 
-        // MARK: the pane strip, the status line, the test state, the click monitor
+        // MARK: the pane strip, the test state, the click monitor
         app.paneTops.add(PaneTopContribution(id: "split.header", order: 0) { PaneHeaderView(context: $0) })
-        app.statusItems.add(
-            StatusItemContribution(id: "status.panes", order: 30, region: .left) { ctx in AnyView(StatusPanesView(context: ctx)) })
         app.testState.add(TestStateContribution(id: "split") { SplitProbe.snapshot() })
         // test handle: Full Keyboard Access is a system setting no launch argument reaches — this says it is on (or off again)
         if AppServices.shared.environment.isE2E {
@@ -171,26 +169,6 @@ final class SplitSwitchTarget: NSObject {
         SplitActions.setLayout(Self.layouts[sender.selectedIndex], in: controller.context)
         // not changed yet (a busy terminal is being asked about, TM2): the control keeps showing what the tab shows
         sender.selectedIndex = Self.layouts.firstIndex(of: controller.context.model.activeTab.layout) ?? sender.selectedIndex
-    }
-}
-
-/// "4 panes · active: 1 (Projects)" — the status bar's line about the tab's layout (the SplitView artboard's footer). Short: "4 panes".
-/// Not there while the tab has one pane. The bar's other items (count, selection) are about the ACTIVE pane.
-struct StatusPanesView: View {
-    let context: WindowContext
-    @Environment(\.statusWording) private var wording
-
-    var body: some View {
-        let tab = context.model.activeTab
-        if tab.panes.count > 1 {
-            let number = SplitPaneNumbering.number(of: tab.activePaneID, in: tab)
-            let folder = FileManager.default.displayName(atPath: context.model.activePane.path.path)
-            let text =
-                wording.left == .short
-                ? String(localized: "\(tab.panes.count) panes")
-                : String(localized: "\(tab.panes.count) panes · active: \(number) (\(folder))")
-            Text(text).accessibilityIdentifier("status.panes")
-        }
     }
 }
 

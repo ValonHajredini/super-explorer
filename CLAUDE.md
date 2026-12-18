@@ -1895,8 +1895,8 @@ a caller says another), a view takes its own `PaneContext`.
   would be; groups inside it are separated by dividers; a submenu line is an ordinary command line with a key equivalent). The toolbar
   has the same four layouts as a segmented `NSToolbarItemGroup` (`split-switch`, order 15, `.selectOne`, SF Symbols
   `rectangle` / `rectangle.split.2x1` / `rectangle.split.1x2` / `rectangle.split.2x2`; its value follows the tab's layout, the keyboard too).
-- **The status bar** says which pane the bar is about: `status.panes` (left region, order 30) "4 panes · active: 1 (Projects)", short
-  "4 panes", absent with one pane. The count and selection items are the active pane's (the header strip says each pane's own).
+- **The status bar says nothing about the panes** (the owner had "2 panes · active: 2 (Projects)" removed on 18 December 2026: "is not needed"). Its count and
+  selection items are the active pane's (the header strip says each pane's own); the frame and the tinted header are what mark the active pane.
 - **Files between panes** are D1's, unchanged: a pane's list is a `DropSurface` (a drop on its background = its folder, on a folder row = in
   it; move by default, ⌥ copies; a TR1 transfer). Copy in one pane, activate the other, Paste: `ctx.path` is the active pane's folder.
   An e2e drop names the pane (`"pane": "<id>"` in the `dragdrop.e2e-drop` job; `state.features.split.panes[].id`).
