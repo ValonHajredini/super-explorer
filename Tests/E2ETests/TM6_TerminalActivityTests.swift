@@ -206,10 +206,8 @@ struct TerminalActivityE2ETests {
             try await Self.holds(app, for: 3, "it stays green while its tab is not opened") { Self.chip($0)["tint"].string == "green" }
             try await app.screenshot("TM6-chip-finished")
 
-            // the chip leads to its tab; there the green is over
+            // the chip leads to its tab (TM7: with no question); there the green is over
             try await app.click(identifier: "terminal-setup:\(id)")
-            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.go-to" }
-            try await app.click(identifier: "terminal-setup.go-to")
             try await app.waitForNoSheet()
             try await app.waitUntil("the setup's tab is showing") { $0.windows[0].tabs[0].isActive }
             try await app.waitUntil("the green is gone") { Self.chip($0)["tint"].string == "" && Self.item($0)["activity"].string == "idle" }

@@ -582,3 +582,18 @@ and the Help menu brings both back.
 - AC: same-window and other-window switches with no question and the terminal focused; the not-open chip still asks; the menu line opens a second copy.
 - Lane: `Features/TerminalSetups` only (`TerminalSetupActions.choose` / `openTab(of:preferring:)` / `goTo`, the strip's menu). Tests
   `TM7_SetupChipSwitchTests`; `TM5_TerminalSetupsTests` follow the new behaviour. Pictures `docs/screenshots/TM7-chip-switches[-dark].png`.
+
+### TM8 · A saved setup remembers its splits, and "Update Setup" saves a changed tab again
+- A tab with a split terminal (shells in folders of their own, dividers moved) saved as a setup comes back from its chip — in a new tab, with
+  Open Here, and after a quit and relaunch — with the same shells, the same divider positions and each shell in its folder. (Reproduced first in
+  an e2e: the save, the chip and the relaunch already kept all of it; what was missing was a way to save a tab that is already a setup again.)
+- While the tab IS a saved setup and its arrangement differs from what was saved (a new split, a closed shell, a `cd`, a moved divider, another
+  layout), the footer shows **Update Setup** where Save Setup sits (VoiceOver: "Update “name” with this tab"); one click saves the tab over the
+  setup — no sheet — and the button goes. View ▸ Terminal ▸ **Update Setup** (no shortcut) does the same. While nothing differs there is no
+  button, and nothing is ever saved automatically. A tab just opened from its setup, or restored by the session, is exactly the setup.
+- Core: `SetupArrangement` / `TerminalSetup.differs(from:)` compares what a setup saves (layout, shares to the thousandth, each pane's folder / view /
+  sort / hidden flag, each terminal's shells with tree, shares and folders) and ignores ids, the focused shell and the file panes' history and
+  selection. CoreTests `TerminalSetupDifferenceTests`.
+- Lane: `Features/TerminalSetups` (the strip's second leading button, `TerminalSetupActions.pendingUpdate` / `updateThisTab`), Core `Terminal/TerminalSetups.swift`.
+  Tests `TM8_SetupSplitsTests`; pictures `docs/screenshots/TM8-setup-with-splits[-dark].png`, `TM8-update-setup-button.png`.
+

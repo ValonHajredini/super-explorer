@@ -270,3 +270,86 @@ struct TerminalSetupsTests {
         #expect(TerminalSetupChipFit.visible(widths: widths, available: 70, overflow: 20, gap: 4, selected: 2).isEmpty, "not even one next to the »")
     }
 }
+
+@Suite("Terminal setups: has the tab moved away from its setup (TM8)")
+struct TerminalSetupDifferenceTests {
+    @Test func aTabOpenedFromItsSetupDoesNotDifferEvenThoughEveryIdIsNew() throws {
+        var setups = TerminalSetups()
+        let setup = try added(&setups, "project", try projectTab())
+        let opened = try #require(TabState(restoringSetup: setup))
+        #expect(!setup.differs(from: opened))
+        // the same tab again, with the keyboard somewhere else and some history of the file pane
+        var other = try #require(TabState(restoringSetup: setup))
+        let terminalIndex = try #require(other.panes.firstIndex { !$0.listsFolder })
+        let leaves = other.panes[terminalIndex].shells
+        other.panes[terminalIndex].focusShell(leaves[0])
+        other.panes[0].selection = [u("/work/mybenpapi/app/y.php")]
+        #expect(!setup.differs(from: other), "the focus and the selection are about this moment")
+    }
+
+    @Test func aTabThatWasSavedDoesNotDifferFromItsOwnSnapshotAfterJSON() throws {
+        var setups = TerminalSetups()
+        let tab = try projectTab()
+        let setup = try added(&setups, "project", tab)
+        let data = try JSONEncoder().encode(setups)
+        let back = try JSONDecoder().decode(TerminalSetups.self, from: data)
+        #expect(!back.items[0].differs(from: tab))
+    }
+
+    @Test func aSplitAShellsFolderADividerAndTheLayoutAreChanges() throws {
+        var setups = TerminalSetups()
+        let setup = try added(&setups, "project", try projectTab())
+        func fresh() throws -> TabState { try #require(TabState(restoringSetup: setup)) }
+
+        var split = try fresh()
+        let t = try #require(split.panes.firstIndex { !$0.listsFolder })
+        let last = try #require(split.panes[t].shells.last)
+        _ = split.panes[t].splitShell(last, along: .columns)
+        #expect(setup.differs(from: split), "a new shell")
+
+        var closed = try fresh()
+        let shells = closed.panes[t].shells
+        _ = closed.panes[t].closeShell(shells[1])
+        #expect(setup.differs(from: closed), "a closed shell")
+
+        var cd = try fresh()
+        let second = cd.panes[t].shells[1]
+        cd.panes[t].setShellFolder(second, u("/work/elsewhere"))
+        #expect(setup.differs(from: cd), "another shell's folder")
+
+        var primary = try fresh()
+        primary.panes[t].path = u("/work/elsewhere")
+        #expect(setup.differs(from: primary), "the primary shell's folder")
+
+        var divider = try fresh()
+        divider.panes[t].setSplitShare(at: [], to: 0.6)
+        #expect(setup.differs(from: divider), "a divider")
+
+        var tiny = try fresh()
+        tiny.panes[t].setSplitShare(at: [], to: 0.3004)
+        #expect(!setup.differs(from: tiny), "less than a thousandth is no move")
+
+        var panes = try fresh()
+        panes.split = SplitSizes(col: 0.6, row: 0.5)
+        #expect(setup.differs(from: panes), "the pane divider")
+
+        var layout = try fresh()
+        layout.layout = .down
+        #expect(setup.differs(from: layout), "the layout")
+    }
+
+    @Test func aTerminalThatWasNeverSplitAndOneThatIsOneShellAreTheSame() throws {
+        let terminal = PaneState.terminal(in: u("/work/a"))
+        let tab = TabState(panes: [terminal], activePaneID: terminal.id, layout: .single)
+        var setups = TerminalSetups()
+        let setup = try added(&setups, "plain", tab)
+        var again = try #require(TabState(restoringSetup: setup))
+        #expect(!setup.differs(from: again))
+        // split and closed again: back to the same arrangement
+        let first = again.panes[0].primaryShell
+        let made = again.panes[0].splitShell(first, along: .rows)
+        #expect(setup.differs(from: again))
+        _ = again.panes[0].closeShell(try #require(made))
+        #expect(!setup.differs(from: again))
+    }
+}

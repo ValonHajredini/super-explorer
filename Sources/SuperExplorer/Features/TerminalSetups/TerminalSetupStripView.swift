@@ -22,6 +22,8 @@ final class TerminalSetupStripView: NSView {
     /// What the strip's buttons ask for; the window's `TerminalSetupActions` answer.
     struct Handlers {
         var save: () -> Void = {}
+        /// The footer's "Update Setup": save this tab's arrangement over the setup it is (TM8).
+        var updateThisTab: () -> Void = {}
         var choose: (String) -> Void = { _ in }
         var openInNewTab: (String) -> Void = { _ in }
         var rename: (String) -> Void = { _ in }
@@ -37,6 +39,8 @@ final class TerminalSetupStripView: NSView {
     var canUpdate = true { didSet { if canUpdate != oldValue { refreshMenus() } } }
     private(set) var chips: [Chip] = []
     private(set) var showsSave = false
+    /// The name of the setup this tab is while it has moved away from what was saved: the footer then offers "Update Setup" where "Save Setup" sits (TM8).
+    private(set) var updatesName: String?
     /// The chips shown, in order; the ones left out are behind the "»" menu (`overflow`).
     private(set) var visibleIDs: [String] = []
     private(set) var overflowIDs: [String] = []
@@ -45,6 +49,7 @@ final class TerminalSetupStripView: NSView {
 
     private var buttons: [String: SetupChipButton] = [:]
     private let save = SetupStripButton(toggle: false)
+    private let updateButton = SetupStripButton(toggle: false)
     private let overflow = SetupStripButton(toggle: false)
 
     override init(frame: NSRect) {
@@ -61,6 +66,13 @@ final class TerminalSetupStripView: NSView {
         save.target = self
         save.action = #selector(saveClicked)
 
+        updateButton.title = String(localized: "Update Setup")
+        updateButton.setSymbol("arrow.triangle.2.circlepath")
+        updateButton.toolTip = String(localized: "Save this tab's panes, terminals, splits and folders over the setup it is")
+        updateButton.identify("terminal-setup.update", label: String(localized: "Update Setup"))
+        updateButton.target = self
+        updateButton.action = #selector(updateClicked)
+
         overflow.title = ""
         overflow.setSymbol("chevron.forward.2")
         overflow.toolTip = String(localized: "More setups")
@@ -69,8 +81,10 @@ final class TerminalSetupStripView: NSView {
         overflow.action = #selector(overflowClicked)
 
         addSubview(save)
+        addSubview(updateButton)
         addSubview(overflow)
         save.isHidden = true
+        updateButton.isHidden = true
         overflow.isHidden = true
     }
 
@@ -80,11 +94,16 @@ final class TerminalSetupStripView: NSView {
 
     // MARK: content
 
-    func update(chips newChips: [Chip], showsSave newShowsSave: Bool) {
+    /// The button at the strip's start: "Save Setup" for a tab that is no setup, "Update Setup" for one that moved away from its own.
+    private var leading: SetupStripButton? { showsSave ? save : (updatesName != nil ? updateButton : nil) }
+
+    func update(chips newChips: [Chip], showsSave newShowsSave: Bool, updatesName newUpdatesName: String? = nil) {
         let changedSet = newChips.map(\.id) != chips.map(\.id) || newChips.map(\.name) != chips.map(\.name)
-        guard changedSet || newChips != chips || newShowsSave != showsSave else { return }
+        guard changedSet || newChips != chips || newShowsSave != showsSave || newUpdatesName != updatesName else { return }
         chips = newChips
         showsSave = newShowsSave
+        updatesName = newShowsSave ? nil : newUpdatesName
+        updateButton.identify("terminal-setup.update", label: String(localized: "Update “\(updatesName ?? "")” with this tab"))
         let ids = Set(newChips.map(\.id))
         for (id, button) in buttons where !ids.contains(id) {
             button.removeFromSuperview()
@@ -96,6 +115,7 @@ final class TerminalSetupStripView: NSView {
             button.menu = menu(for: chip.id)
         }
         save.isHidden = !newShowsSave
+        updateButton.isHidden = updatesName == nil
         invalidateIntrinsicContentSize()
         needsLayout = true
         // the tooltip of "»" and the menu behind it name what is in them now
@@ -117,9 +137,9 @@ final class TerminalSetupStripView: NSView {
     /// The width the strip would like: the save button, every chip, no "»".
     var naturalWidth: CGFloat {
         var width: CGFloat = 0
-        if showsSave { width += save.naturalWidth(compact: false) }
+        if let leading { width += leading.naturalWidth(compact: false) }
         let chipWidths = chips.map { buttons[$0.id]?.naturalWidth ?? 0 }
-        if showsSave, !chipWidths.isEmpty { width += Self.gap }
+        if leading != nil, !chipWidths.isEmpty { width += Self.gap }
         return width + chipWidths.reduce(0, +) + Self.gap * CGFloat(max(chipWidths.count - 1, 0))
     }
 
@@ -130,13 +150,13 @@ final class TerminalSetupStripView: NSView {
         var x: CGFloat = 0
         // the save button gives up its words before a chip gives up its place
         saveIsCompact = false
-        if showsSave {
-            let full = save.naturalWidth(compact: false)
+        if let leading {
+            let full = leading.naturalWidth(compact: false)
             let chipsNeed = chips.isEmpty ? 0 : Self.gap + (chips.map { buttons[$0.id]?.naturalWidth ?? 0 }.min() ?? 0)
             saveIsCompact = bounds.width < full + chipsNeed
-            let width = min(save.naturalWidth(compact: saveIsCompact), bounds.width)
-            save.setCompact(saveIsCompact)
-            save.frame = NSRect(x: 0, y: 0, width: width, height: Self.height)
+            let width = min(leading.naturalWidth(compact: saveIsCompact), bounds.width)
+            leading.setCompact(saveIsCompact)
+            leading.frame = NSRect(x: 0, y: 0, width: width, height: Self.height)
             x = width + Self.gap
         }
         let widths = chips.map { Double(buttons[$0.id]?.naturalWidth ?? 0) }
@@ -170,6 +190,7 @@ final class TerminalSetupStripView: NSView {
     // MARK: clicks
 
     @objc private func saveClicked() { handlers.save() }
+    @objc private func updateClicked() { handlers.updateThisTab() }
 
     @objc private func chipClicked(_ sender: SetupChipButton) {
         // a chip is a button, not a switch: what it shows (pressed = this tab's setup) is the model's to say, never the click's
@@ -262,6 +283,8 @@ final class TerminalSetupStripView: NSView {
             },
             "visible": visibleIDs, "overflow": overflowIDs, "overflowBusy": overflow.spinnerIsShown, "overflowTint": overflow.tintName,
             "saveShown": showsSave && !save.isHidden, "saveCompact": saveIsCompact, "saveFrame": frame(save),
+            "updateShown": updatesName != nil && !updateButton.isHidden, "updateTitle": updateButton.title, "updateLabel": updateButton.accessibilityLabel() ?? "",
+            "updateFrame": frame(updateButton),
             "width": bounds.width, "naturalWidth": naturalWidth,
         ]
     }

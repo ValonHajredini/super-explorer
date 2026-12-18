@@ -251,3 +251,91 @@ public enum TerminalSetupChipFit {
         return shown
     }
 }
+
+// MARK: has the tab moved away from its setup? (TM8)
+
+/// What makes a tab the arrangement a setup saved — and nothing else: the layout and divider shares, each pane's folder, view, sort and
+/// hidden flag, and each terminal's shells with their tree, shares and folders. Ids are labels (a setup opened twice has other ids), the
+/// keyboard's place (active pane, focused shell), history and selection are about this moment: none of them is in it.
+public struct SetupArrangement: Equatable, Sendable {
+    public struct Pane: Equatable, Sendable {
+        var path: String
+        var viewMode: String
+        var sort: SortSpec
+        var showHidden: Bool
+        var partner: Int?
+        var split: TerminalSplit?
+    }
+
+    var layout: String
+    var col: Int
+    var row: Int
+    var panes: [Pane]
+
+    /// Shares are compared by the thousandth: the screen never shows more, and a float that went through JSON must not look like a change.
+    static func thousandths(_ share: Double) -> Int { Int((share * 1000).rounded()) }
+
+    init(layout: String, split: SplitSizes, panes: [Pane]) {
+        self.layout = layout
+        col = Self.thousandths(split.col)
+        row = Self.thousandths(split.row)
+        self.panes = panes
+    }
+}
+
+extension TerminalSplit {
+    /// The same arrangement under ids that depend only on reading order, with the focus put on the primary shell and the shares rounded
+    /// to the thousandth. `nil` for a split that is only the pane's single shell.
+    func canonical() -> TerminalSplit? {
+        let leaves = tree.leaves
+        var names: [TerminalShellID: TerminalShellID] = [:]
+        for (index, id) in leaves.enumerated() { names[id] = TerminalShellID("shell-\(index)") }
+        func rename(_ node: TerminalSplitTree) -> TerminalSplitTree {
+            switch node {
+            case .leaf(let id): return .leaf(names[id] ?? id)
+            case .split(let axis, let share, let first, let second):
+                let rounded = Double(SetupArrangement.thousandths(share)) / 1000
+                return .split(axis: axis, share: rounded, first: rename(first), second: rename(second))
+            }
+        }
+        let primary = names[self.primary] ?? TerminalShellID("shell-0")
+        var folders: [String: String] = [:]
+        for (id, folder) in self.folders {
+            if let new = names[TerminalShellID(id)], new != primary { folders[new.raw] = folder }
+        }
+        if leaves.count == 1, folders.isEmpty { return nil }
+        return TerminalSplit(tree: rename(tree), focused: primary, primary: primary, folders: folders)
+    }
+}
+
+extension TabState {
+    /// The arrangement of this tab, cheaply (no history, no selection): `setupArrangement == setup.tab.setupArrangement` says it is the setup.
+    public var setupArrangement: SetupArrangement {
+        SetupArrangement(
+            layout: layout.rawValue, split: split,
+            panes: panes.map { pane in
+                SetupArrangement.Pane(
+                    path: pane.path.path, viewMode: pane.viewMode, sort: pane.sort, showHidden: pane.showHidden,
+                    partner: pane.partner.flatMap { id in panes.firstIndex { $0.id == id } },
+                    split: pane.listsFolder ? nil : pane.terminalSplit?.canonical())
+            })
+    }
+}
+
+extension SessionTab {
+    /// The arrangement a saved tab holds, as `TabState.setupArrangement` would read it from the tab it opens as.
+    public var setupArrangement: SetupArrangement {
+        SetupArrangement(
+            layout: layout, split: split,
+            panes: panes.map { pane in
+                SetupArrangement.Pane(
+                    path: pane.path, viewMode: pane.viewMode, sort: pane.sort, showHidden: pane.showHidden, partner: pane.partner,
+                    split: pane.viewMode == PaneViewMode.terminal ? pane.terminalSplit?.canonical() : nil)
+            })
+    }
+}
+
+extension TerminalSetup {
+    /// Has `tab` — which is this setup, or was opened from it — moved away from what was saved? Cheap: it is asked on every look at the footer.
+    public func differs(from tab: TabState) -> Bool { tab.setupArrangement != self.tab.setupArrangement }
+}

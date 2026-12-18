@@ -35,6 +35,23 @@ enum TerminalSetupActions {
         }
     }
 
+    // MARK: updating (TM8)
+
+    /// The saved setup this tab is, when it has a terminal and has moved away from what was saved (a split, a closed shell, a `cd`, a
+    /// divider): the footer then offers "Update Setup". `nil` while the tab is no setup or is exactly it.
+    static func pendingUpdate(_ tab: TabState, setups: TerminalSetups) -> TerminalSetup? {
+        guard tab.hasTerminal, let id = setups.live(tab.setupID), let setup = setups.setup(id: id), setup.differs(from: tab) else { return nil }
+        return setup
+    }
+
+    static func pendingUpdate(in context: WindowContext) -> TerminalSetup? { pendingUpdate(context.model.activeTab, setups: model.setups) }
+
+    /// "Update Setup": the setup now holds this tab's arrangement — no sheet, nothing else is touched.
+    static func updateThisTab(in context: WindowContext) {
+        guard let setup = pendingUpdate(in: context) else { return }
+        update(setup.id, from: context)
+    }
+
     // MARK: the chips
 
     /// A click on a chip.

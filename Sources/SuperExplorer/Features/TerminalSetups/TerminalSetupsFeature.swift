@@ -19,6 +19,7 @@ final class TerminalSetupsFeature: Feature {
         StatusBarSeams.shared.centerContent = { ctx in
             let model = TerminalSetupsModel.shared
             return !model.setups.items.isEmpty || TerminalSetupActions.canSave(ctx.model.activeTab, setups: model.setups)
+                || TerminalSetupActions.pendingUpdate(ctx.model.activeTab, setups: model.setups) != nil
         }
 
         // View ▸ Terminal ▸ Save Setup…: no shortcut — every ⌘ / ⌃⌘ chord worth having is taken (⌘S Save, ⌃⌘S the sidebar, TM3's ⌃⌘ keys)
@@ -28,6 +29,14 @@ final class TerminalSetupsFeature: Feature {
                 menu: .view(44, order: 1, submenu: String(localized: "Terminal")), symbol: "square.and.arrow.down",
                 when: { TerminalSetupActions.canSave(in: $0.window) && !$0.isEditingText },
                 run: { TerminalSetupActions.save(in: $0.window) }))
+
+        // View ▸ Terminal ▸ Update Setup: the tab is a saved setup and has moved away from it — saves it over the setup, no sheet (TM8)
+        app.commands.add(
+            Command(
+                id: "terminal.update-setup", order: 491, title: String(localized: "Update Setup"),
+                menu: .view(44, order: 2, submenu: String(localized: "Terminal")), symbol: "arrow.triangle.2.circlepath",
+                when: { TerminalSetupActions.pendingUpdate(in: $0.window) != nil && !$0.isEditingText },
+                run: { TerminalSetupActions.updateThisTab(in: $0.window) }))
 
         // the tabs in the title bar say what their terminals do, saved setup or not (TM6)
         TabStripSeams.activity = { TerminalSetupsModel.shared.activity(ofTab: $0) }
@@ -48,8 +57,9 @@ struct StatusTerminalSetupsView: View {
                 selected: tab.setupID == $0.id)
         }
         let showsSave = TerminalSetupActions.canSave(tab, setups: model.setups)
+        let updates = TerminalSetupActions.pendingUpdate(tab, setups: model.setups)
         if !chips.isEmpty || showsSave {
-            TerminalSetupStrip(context: context, chips: chips, showsSave: showsSave, canUpdate: tab.hasTerminal)
+            TerminalSetupStrip(context: context, chips: chips, showsSave: showsSave, updatesName: updates?.name, canUpdate: tab.hasTerminal)
                 .frame(height: TerminalSetupStripView.height)
                 .layoutPriority(1)
         }
@@ -60,6 +70,7 @@ private struct TerminalSetupStrip: NSViewRepresentable {
     let context: WindowContext
     let chips: [TerminalSetupStripView.Chip]
     let showsSave: Bool
+    let updatesName: String?
     let canUpdate: Bool
 
     func makeNSView(context: Context) -> TerminalSetupStripView { TerminalSetupStripView() }
@@ -68,13 +79,14 @@ private struct TerminalSetupStrip: NSViewRepresentable {
         let window = context
         strip.handlers = TerminalSetupStripView.Handlers(
             save: { [weak window] in if let window { TerminalSetupActions.save(in: window) } },
+            updateThisTab: { [weak window] in if let window { TerminalSetupActions.updateThisTab(in: window) } },
             choose: { [weak window] id in if let window { TerminalSetupActions.choose(id, in: window) } },
             openInNewTab: { [weak window] id in if let window { TerminalSetupActions.openInNewTab(id, from: window) } },
             rename: { [weak window] id in if let window { TerminalSetupActions.rename(id, in: window) } },
             update: { [weak window] id in if let window { TerminalSetupActions.update(id, from: window) } },
             remove: { id in TerminalSetupActions.remove(id) })
         strip.canUpdate = canUpdate
-        strip.update(chips: chips, showsSave: showsSave)
+        strip.update(chips: chips, showsSave: showsSave, updatesName: updatesName)
     }
 
     /// Anything from nothing to every chip: the strip takes the room it is offered, up to its natural width.
@@ -115,6 +127,7 @@ enum TerminalSetupsProbe {
         return [
             "items": items,
             "saveButtonVisible": strip?.report["saveShown"] as? Bool ?? false,
+            "updateButtonVisible": strip?.report["updateShown"] as? Bool ?? false,
             "strip": strip?.report ?? [:],
             // the focused window's tabs in the title bar, in tab order
             "tabs": AppServices.shared.windows.focused?.tabStrip?.items.map(\.activityReport) ?? [],
