@@ -125,7 +125,7 @@ final class SessionRecorder {
     /// What is on screen now: windows back to front (the one the user was in last), each with its tabs in tab-bar order.
     func currentSnapshot() -> SessionSnapshot {
         let registry = AppServices.shared.windows
-        let groups = registry.tabGroups.filter { !$0.isEmpty }
+        let groups = registry.allTabGroups.filter { !$0.isEmpty }  // put-away windows (TM9) are open windows too
         // least recently in front first; windows never focused keep their creation order
         let backToFront = groups.enumerated().sorted { a, b in
             let (ra, rb) = (registry.recency(of: a.element), registry.recency(of: b.element))

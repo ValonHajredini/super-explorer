@@ -512,6 +512,23 @@ pane in icons beside a terminal that said "165 items", had its scroll bar, and s
 - List, columns and gallery keep showing theirs through the same moment (they already did; now a test says so).
 - Lane: `Features/IconView` (`IconViewController.putBackOnAxis`); the test seam `split.e2e-impossible-insets` in `Features/SplitView`.
 
+### TM9 · A running session survives closing the window
+*The owner said (19 December 2026): when Claude Code is working in a terminal pane and takes a while, and the window is closed with the
+red button, opening the window again should bring back that same Claude session, still running, instead of ending it.*
+- The red button, File ▸ Close Window (⇧⌘W) and ⌘W on a window's only tab **put the window away** when a program runs in one of its
+  terminals (Claude Code, a dev server, a build): the window goes off screen, nothing is asked and nothing ends.
+- The Dock icon brings it back, in front, with the same terminal: screen and scrollback intact, what the program printed while the window
+  was away already on screen, the session carrying on (or finished) as if the window had stayed open. The Dock icon's menu also lists each
+  put-away window by its title above New Window.
+- The tab and the footer chip show the session's real state after it comes back (working, waiting for an answer, finished). A window whose
+  terminals only rest at their prompts closes as before.
+- Explicit ends still ask: ⌘W or a tab's ✕ on one tab of several, a pane's ✕ and Close Pane, a smaller layout. Quitting asks too, and the
+  question names the put-away windows' programs; Close quits and ends them.
+- A put-away window stays in the saved session; ⌘N with only put-away windows opens a new window. A window in full screen leaves full
+  screen before it is put away and comes back windowed.
+- Lane: `Features/WindowKeeper`, Core `WindowKeeper.swift`; small additive hooks in `TerminalCloseGuard`, `BrowserWindowController`,
+  `AppDelegate`, `WindowManager`, `WindowRegistry` and `SessionRecorder`.
+
 ---
 
 ## Onboarding — asked for on 16 December 2026

@@ -3171,6 +3171,31 @@ turn green till I open this tab." A chip shows the strongest `TerminalActivity` 
 - **Not built.** OSC 9;4 progress and OSC 9 / 777 notifications are not
   read (Claude Code sends neither to an unknown terminal). Hand check: the real Claude Code in a real window (the e2e uses the stand-in; the protocol was recorded from the real one).
 
+### A running program outlives its window (TM9: `Features/WindowKeeper`, Core `WindowKeeper.swift`)
+
+Closing a window (red button, ⇧⌘W, ⌘W on a window's only tab) where a terminal shell has a foreground program (`TerminalSession.isBusy`) **puts
+the window away** instead: every tab is ordered out and never closed, so no `windowWillClose` runs and `TerminalHostController` keeps the shells,
+screens and scrollback alive. No question on this path; a window with no program closes as before. `WindowKeeperRules` (Core, pure) decides
+(`closeDecision`, `reopenAction`) and `PutAwayList` orders the Dock menu.
+- **State.** `BrowserWindowController.putAwayRecord` (`isPutAway`) on every tab of the group. **AppKit dissolves a tab group whose windows are ordered
+  out**, so `PutAwayRecord` keeps the tabs in order, the showing tab and the frame, and `WindowKeeper.reassemble` builds the group again (as
+  `WindowManager.restore` does) when the window comes back. `WindowRegistry.tabGroups` / `focused` leave put-away windows out (the driver's
+  `state.windows`, R1 / X8's front window, ⌘N, `applicationShouldHandleReopen`); `allTabGroups` / `controllers` have them (session file, Dock menu,
+  quit question, TM6 activity). A new "any window open?" test must say which it means.
+- **Coming back.** The Dock icon (`applicationShouldHandleReopen` → `bringBackAll`, oldest first so the one that was in front is in front), the Dock
+  menu's lines (`addPutAwayLines`), and `WindowManager.show(controller)` (which calls `WindowKeeper.release`). Full screen: `toggleFullScreen` first,
+  ordered out when `windowDidExitFullScreen` arrives; it comes back windowed.
+- **Still asks (TM2, unchanged):** ⌘W / a tab's ✕ on one tab of several, a pane's ✕ / Close Pane, a smaller layout, Open Here, and Quit — whose
+  question also names put-away windows' programs (`TerminalCloseGuard.shouldTerminate`; the window comes back to show it and stays back on Cancel).
+- **Session.** A put-away window stays in `SessionRecorder.currentSnapshot` (`allTabGroups`); the last visible window closing never writes an empty file.
+- **TM6.** `TerminalSetupsModel` reads put-away windows too (chip and tab state while away); `tabInFront` is false while ordered out, so "finished" stays
+  green until the tab is seen.
+- **Test seams (`SE_E2E=1`).** `windows.e2e-dock-reopen` (calls `applicationShouldHandleReopen` with no visible window), `windows.e2e-dock-pick-1…3`
+  (the Nth line of the Dock menu), state `features.windowkeeper` (`putAway[]` with title, dockTitle, tabs, running, activity, tabActivity, `count`, `puts`,
+  `reopened`, `dockMenu`, `waitingForFullScreen`). The driver's `menu` now performs Quit with no window on screen. Tests: Core `TM9_WindowKeeperTests`,
+  e2e `TM9_TerminalsOutliveWindowTests` (a stand-in agent that prints a line every 0.2 s and speaks OSC 7501; pictures `TM9-session-back[-dark]`).
+- **Hand check:** a real Dock click and Dock menu, and Claude Code itself in a real window.
+
 ### Opening a disk image installs the app (X15: `Features/DiskImage`, Core `DiskImage.swift`)
 
 "Open" on a `.dmg` (`LinkOpening`) attaches it out of sight and, with exactly one app at its top, copies the app to

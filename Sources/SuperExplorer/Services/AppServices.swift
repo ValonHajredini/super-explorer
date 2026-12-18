@@ -44,8 +44,9 @@ final class WindowRegistry {
     var focused: BrowserWindowController? {
         if let key = NSApp.keyWindow?.windowController as? BrowserWindowController { return key }
         if let main = NSApp.mainWindow?.windowController as? BrowserWindowController { return main }
-        if let last = lastFocused { return selectedTab(of: last) }
-        return controllers.first
+        // a put-away window (TM9) is not on screen: it is never "the window" a command means
+        if let last = lastFocused, !last.isPutAway { return selectedTab(of: last) }
+        return controllers.first { !$0.isPutAway }
     }
 
     // MARK: native window tabs
@@ -54,24 +55,32 @@ final class WindowRegistry {
 
     /// The tab that is showing in the window `controller` belongs to (the controller itself when it is not in a group).
     func selectedTab(of controller: BrowserWindowController) -> BrowserWindowController {
+        if let record = controller.putAwayRecord { return record.selected }  // TM9: a put-away window has no tab group
         let shown = controller.window?.tabGroup?.selectedWindow?.windowController as? BrowserWindowController
         return shown.flatMap { controllers.contains($0) ? $0 : nil } ?? controller
     }
 
     /// The tabs of the window `controller` belongs to, in tab-bar order (just itself when it has no tab group).
     func tabs(of controller: BrowserWindowController) -> [BrowserWindowController] {
+        if let record = controller.putAwayRecord { return record.tabs.filter { controllers.contains($0) } }  // TM9
         guard let group = controller.window?.tabGroup else { return [controller] }
         let tabs = group.windows.compactMap { $0.windowController as? BrowserWindowController }.filter { controllers.contains($0) }
         return tabs.isEmpty ? [controller] : tabs
     }
 
     /// The visible windows: one entry per tab group, its tabs in tab-bar order. Windows are ordered by when their oldest
-    /// tab was created, so the order does not jump around when the user clicks between windows.
-    var tabGroups: [[BrowserWindowController]] {
+    /// tab was created, so the order does not jump around when the user clicks between windows. A window that is put away (TM9) is
+    /// not visible and not listed; `allTabGroups` has it too (the session file, the Dock menu).
+    var tabGroups: [[BrowserWindowController]] { allTabGroups.filter { $0.first?.isPutAway != true } }
+
+    /// Every open window, put-away ones included.
+    var allTabGroups: [[BrowserWindowController]] {
         var seen = Set<ObjectIdentifier>()
         var groups: [[BrowserWindowController]] = []
         for controller in controllers {
-            if let group = controller.window?.tabGroup {
+            if let record = controller.putAwayRecord {
+                guard seen.insert(ObjectIdentifier(record)).inserted else { continue }
+            } else if let group = controller.window?.tabGroup {
                 guard seen.insert(ObjectIdentifier(group)).inserted else { continue }
             }
             groups.append(tabs(of: controller))

@@ -23,6 +23,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Between `willEnter/ExitFullScreen` and `didEnter/ExitFullScreen`: AppKit ignores another toggle meanwhile (the test driver
     /// reports it so a test waits for the end of the animation instead of sleeping).
     private(set) var isChangingFullScreen = false
+    /// TM9: the window (every tab of it at once) is ordered out, not closed, because a program still runs in one of its terminals
+    /// (`Features/WindowKeeper`). It is still an open window — in the registry and the session — but not on screen.
+    var isPutAway: Bool { putAwayRecord != nil }
+    /// What was put away together: AppKit dissolves a tab group whose windows are ordered out, so the tabs, the one that showed and the
+    /// frame are kept here and the group is made again when the window comes back (`WindowKeeper`).
+    var putAwayRecord: PutAwayRecord?
 
     convenience init(startPath: URL, services: AppServices = .shared) {
         self.init(model: BrowserModel(startPath: startPath), services: services)
@@ -169,6 +175,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         isChangingFullScreen = false
         for tab in AppServices.shared.windows.tabs(of: self) { tab.frameBeforeFullScreen = nil }
         SessionRecorder.shared.scheduleSave()
+        WindowKeeper.shared.didExitFullScreen(self)  // TM9: a window being put away leaves full screen first
     }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         isChangingFullScreen = false
