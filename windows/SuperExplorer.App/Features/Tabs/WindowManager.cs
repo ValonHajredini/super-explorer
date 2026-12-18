@@ -159,8 +159,14 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
             var index = front.Tabs.ToList().FindIndex(t => ReferenceEquals(t.Context, from)) + 1;
             for (var i = 0; i < targets.Count; i++)
                 front.Add(StateOf(targets[i], from), activate: i == targets.Count - 1, index + i);
-            if (!services.Environment.IsE2E) front.Activate();
+            if (!services.Environment.IsE2E)
+            {
+                front.Activate();
+                Features.OpenFromOutside.ForegroundWindow.Bring(front.Handle); // in front of other apps too, restored if minimised
+            }
         }
+        if (front == null && !services.Environment.IsE2E && stacking.Count > 0)
+            Features.OpenFromOutside.ForegroundWindow.Bring(stacking[^1].Handle);
         Changed();
     }
 
