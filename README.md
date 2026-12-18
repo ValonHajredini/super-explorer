@@ -9,7 +9,12 @@ power user want: search scoped to the folder you are in, groups of folders, big 
 
 It is the native successor of Hap, the Electron prototype this started as; Hap's behaviour is the specification.
 
-![Super Explorer, list view](docs/screenshots/L1-list.png)
+![Super Explorer: files in the list view, with tabs in the title bar, the path bar and the "Open here" bar](docs/screenshots/README-files.png)
+
+| | |
+|---|---|
+| ![A terminal beside the files, split into three shells](docs/screenshots/README-terminal.png) | ![A spreadsheet previewed beside the files](docs/screenshots/README-spreadsheet.png) |
+| **A terminal beside your files**, split right and down as often as you like (dark mode) | **Every kind of file previewed** — here a spreadsheet, with its sheets, values and formulas |
 
 ## What it does today
 
@@ -27,7 +32,7 @@ Everything in this list is on `main` and has an end-to-end test that drives the 
 | **Groups** | Put folders into a group (like an Android home-screen folder), see the strip above the list and the sidebar's Groups section, open, rename and colour a group. |
 | **Drag and drop** | Drag files out to Finder, Mail or the Desktop and back in; drop on a folder, the list background, a sidebar row or a column. Moves on the same disk, copies across disks or from other apps (⌥ copies, ⌘ moves); folders spring open while you hover. |
 | **"Open here" launcher bar** | A bar of apps above the list (Terminal, Xcode, VS Code…, ⌥1–⌥9) that open the folder you are in. Each folder can have its own set, and its subfolders use it too; apps show only where they fit (Xcode beside a project); your own commands run in the folder. |
-| **Terminal** (⌃`) | Your own shell in a pane beside the files, started in the folder you are in (or right-click a folder ▸ Open Terminal Here). Files dropped or pasted on it type their quoted paths; ⌘K clears, ⌘C / ⌘V copy and paste as in Terminal. |
+| **Terminal** (⌃`) | Your own shell in a pane beside the files, started in the folder you are in (or right-click a folder ▸ Open Terminal Here). Files dropped or pasted on it type their quoted paths; ⌘K clears, ⌘C / ⌘V copy and paste as in Terminal. Split it right (⌃⌘\\) and down (⌃⌘-) as often as you like; opening it never takes a file pane's place. **Save Setup** keeps a window's panes, splits and folders as a chip in the footer that spins while a command runs. |
 | **Quick Look** | Space opens the system Quick Look panel; ← → step through the files. |
 | **Status bar** | "7 items, 3 groups" · "1 selected (3.2 GB)" · the selection's path as crumbs · free space. |
 | **Welcome** | The first time it opens, five short steps show where the address bar, search, the command palette, the preview pane, panes and the Drop Stack are, and set the app up (folder access, default view, "Show in Finder", open at login). A small "Getting Started" checklist in the title bar then ticks itself as you try the address bar, search, Quick Look, two panes, the Drop Stack and the command palette, and "Show Me" points at each control. Help ▸ Welcome to Super Explorer and Help ▸ Getting Started bring them back. |
