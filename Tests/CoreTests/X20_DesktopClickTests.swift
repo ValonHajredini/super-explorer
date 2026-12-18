@@ -81,6 +81,16 @@ struct DesktopClickTests {
         #expect(planner.mouseDown(clickCount: 2, x: 500, y: 500, plain: true) == .pass)
     }
 
+    @Test func anAnswerFromBeforeARestartIsIgnored() {
+        var planner = DesktopClickPlanner()
+        guard case .passAndLookUp(let old) = planner.mouseDown(clickCount: 1, x: 100, y: 100, plain: true) else { Issue.record("no look-up"); return }
+        planner.reset()   // the tap was stopped and started again while that look-up was on its way
+        guard case .passAndLookUp(let new) = planner.mouseDown(clickCount: 1, x: 500, y: 500, plain: true) else { Issue.record("no look-up"); return }
+        #expect(new != old)
+        planner.found(DesktopFolderHit(path: "/d/Old", icon: icon, firstClickOnIcon: true), token: old)
+        #expect(planner.mouseDown(clickCount: 2, x: 500, y: 500, plain: true) == .pass)
+    }
+
     @Test func aThirdClickOpensNothingMore() {
         var planner = afterFirstClick("/d/Work")
         _ = planner.mouseDown(clickCount: 2, x: 100, y: 100, plain: true)

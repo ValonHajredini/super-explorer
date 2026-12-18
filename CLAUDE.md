@@ -2224,7 +2224,7 @@ handles the window that opens.
   other tabs' windows are off screen) and the hit test still lands in our process — measured with a probe, 83 of 3,460 look-ups in one minimize,
   none for a window without tabs. So Finder is asked alone, and because Finder cannot know what lies on top of its Desktop, the main thread
   then asks the window server (`finderIsOnTop`: `NSWindow.windowNumber(at:belowWindowWithWindowNumber:)` → its owner must be Finder; it skips
-  click-through overlays and sees floating panels the layer-0 list misses; 0.2 ms, no app is asked). A busy main thread = no answer = Finder's click.
+  click-through overlays and sees floating panels the layer-0 list misses; 0.2 ms, no app is asked). A busy main thread = no answer = Finder's click. (Measured on the owner's three displays: a bare Desktop point answers Finder's window at layer −2147483603, a point in a window of ours answers ours; the AppKit → window-server y flip uses the primary screen's height, so secondary displays at negative coordinates convert the same way.) The planner's look-up token never goes back on a restart (`DesktopClickPlanner.reset()`): a late answer from before a stop / start cannot match a click after it.
 - **The tap is in the path of every click on the Mac: it never waits.** A thread of its own (a busy main thread holds no click up), the
   callback only takes a lock; no answer yet = Finder's click. `tapDisabledByTimeout` re-enables it only while still trusted. The distributed
   notification `com.apple.accessibility.api` (the Accessibility list changed; read again 0.5 s later, the answer lags) and `didBecomeActive` call

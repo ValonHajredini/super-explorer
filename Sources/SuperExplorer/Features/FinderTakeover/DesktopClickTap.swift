@@ -58,7 +58,7 @@ nonisolated final class DesktopClickTap: DesktopClickSource, @unchecked Sendable
         lock.withLock {
             self.port = port
             self.onFolder = onFolder
-            planner = DesktopClickPlanner()
+            planner.reset()   // the token goes on: a look-up of the run before may still answer
         }
         let box = TapParts(port: port, source: source)
         let ready = DispatchSemaphore(value: 0)
