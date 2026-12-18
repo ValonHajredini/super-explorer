@@ -258,6 +258,18 @@ the test driver) — but it ends in something a user can exercise.*
   only gives its terminal the keyboard.
   Lane: `Features/TerminalSetups`.
 
+### TM6 · A chip says what its terminal is doing: working, waiting for an answer, finished
+- An agent (Claude Code) that sits at its own prompt in a setup's terminal no longer makes the chip spin: the chip spins only while
+  something works — the agent, or a plain command such as a build. An editor, a pager or `ssh` that waits for keys does not spin.
+- While the agent has stopped to ask (a question, a permission) the chip is yellow with a question mark — in every window — and its
+  tooltip says what is asked. It stays yellow until the question is answered.
+- When work ends in a tab the user is not looking at, the chip turns green with a check mark and stays green until that tab is in
+  front (clicking the chip ▸ Go to It, or selecting the tab). Work that ends under the user's eyes is never announced.
+- The tab itself, in the title bar, says the same for its terminals — whether the tab is a saved setup or not: a spinner in the
+  folder icon's place while something works, a yellow tab with a question mark while a program waits for an answer, a green tab with a
+  check mark when it finished while another tab was in front, until the tab is opened.
+  Lane: `Features/TerminalSetups`, `Features/Terminal`, Core `Terminal/TerminalActivity`; the seam `TabStripSeams.activity` in `Features/Tabs`.
+
 ### I1 · Get Info
 - ⌘I: kind, size (folders counted live), where, dates, dimensions, tags, owner, permissions, default app —
   like Finder's Get Info. Lane: `Features/GetInfo`. Hap reference: E16.2, Q2.9.
@@ -491,6 +503,14 @@ opens Super Explorer over that Finder" — and chose "no Finder window", for one
 - The icon sits in the middle of its circle, and in a group the highlight keeps the same distance from the capsule's end as from its
   top and bottom (it used to touch the end).
 - Lane: `Shell/ToolbarController` (`ToolbarItems.useFinderSize`): the toolbar's controls get the control size Finder's have.
+
+### X24 · The files stay on screen beside a terminal
+*The owner said (18 December 2026), with a picture: "sometimes is not showing the files, it has to do something with terminal" — a file
+pane in icons beside a terminal that said "165 items", had its scroll bar, and showed no file.*
+- A pane in icon view always shows its files: when a terminal opens beside it, when the preview pane slides away, when panes are
+  rearranged — whatever the window does around it for a moment, the tiles are there afterwards without leaving the folder and coming back.
+- List, columns and gallery keep showing theirs through the same moment (they already did; now a test says so).
+- Lane: `Features/IconView` (`IconViewController.putBackOnAxis`); the test seam `split.e2e-impossible-insets` in `Features/SplitView`.
 
 ---
 

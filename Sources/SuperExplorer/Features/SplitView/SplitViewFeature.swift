@@ -148,6 +148,13 @@ final class SplitViewFeature: Feature {
                 Command(id: "split.e2e-accessibility-divider", order: 913, title: "E2E Accessibility Divider") { ctx in
                     ctx.window.splitGrid?.e2eMoveDividerByAccessibility(by: 100)
                 })
+            // …and this is the moment AppKit can put a pane through while the window's chrome moves (a terminal opens as the preview
+            // pane slides away): safe-area insets wider than the pane itself. Run it again and they are back to normal. A pane's
+            // view must come out of it showing its files (the icon grid: `IconViewController.putBackOnAxis`)
+            app.commands.add(
+                Command(id: "split.e2e-impossible-insets", order: 914, title: "E2E Impossible Insets") { ctx in
+                    ctx.window.splitGrid?.e2eToggleImpossibleInsets()
+                })
         }
         PaneActivation.install()
     }
