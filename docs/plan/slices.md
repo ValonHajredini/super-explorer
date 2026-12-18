@@ -570,3 +570,15 @@ and the Help menu brings both back.
 - "+", dragging tabs, files dropped on a tab, the Update and Getting Started capsules and the empty part of the row (it still drags the
   window) work as before. In a narrow window the tabs shrink first; the capsules give way as before.
 - Lane: `Features/Tabs`. Follows the split view (`NSSplitView.didResizeSubviewsNotification` + the sidebar view's frame), no polling.
+
+### TM7 · A saved setup that is already open: the chip just switches to it
+- Clicking a chip in the footer whose setup is **open in another tab** shows that tab at once — no question. If that tab is in another window,
+  the window comes to the front with the setup's tab showing. Afterwards the setup's terminal has the keyboard.
+- A setup open in several tabs goes to the one in the clicked window (the one shown most recently), else to the one in the window that was in
+  front most recently. A chip whose setup is open **nowhere** still asks (Open in New Tab / Open Here / Cancel); a click on the chip of
+  the tab you are in only gives its terminal the keyboard. The » menu's lines click like chips.
+- **Open in New Tab** is now the first line of every chip's right-click menu (Open in New Tab · Rename… · Update with This Tab · Remove): the way to
+  open a second copy of a setup that is open already.
+- AC: same-window and other-window switches with no question and the terminal focused; the not-open chip still asks; the menu line opens a second copy.
+- Lane: `Features/TerminalSetups` only (`TerminalSetupActions.choose` / `openTab(of:preferring:)` / `goTo`, the strip's menu). Tests
+  `TM7_SetupChipSwitchTests`; `TM5_TerminalSetupsTests` follow the new behaviour. Pictures `docs/screenshots/TM7-chip-switches[-dark].png`.

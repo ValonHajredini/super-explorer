@@ -23,6 +23,7 @@ final class TerminalSetupStripView: NSView {
     struct Handlers {
         var save: () -> Void = {}
         var choose: (String) -> Void = { _ in }
+        var openInNewTab: (String) -> Void = { _ in }
         var rename: (String) -> Void = { _ in }
         var update: (String) -> Void = { _ in }
         var remove: (String) -> Void = { _ in }
@@ -188,6 +189,7 @@ final class TerminalSetupStripView: NSView {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for (title, action, enabled) in [
+            (String(localized: "Open in New Tab"), #selector(menuOpenInNewTab(_:)), true),
             (String(localized: "Rename…"), #selector(menuRename(_:)), true),
             (String(localized: "Update with This Tab"), #selector(menuUpdate(_:)), canUpdate),
             (String(localized: "Remove"), #selector(menuRemove(_:)), true),
@@ -227,6 +229,7 @@ final class TerminalSetupStripView: NSView {
     }
 
     @objc private func menuChoose(_ item: NSMenuItem) { if let id = item.representedObject as? String { handlers.choose(id) } }
+    @objc private func menuOpenInNewTab(_ item: NSMenuItem) { if let id = item.representedObject as? String { handlers.openInNewTab(id) } }
     @objc private func menuRename(_ item: NSMenuItem) { if let id = item.representedObject as? String { handlers.rename(id) } }
     @objc private func menuUpdate(_ item: NSMenuItem) { if let id = item.representedObject as? String { handlers.update(id) } }
     @objc private func menuRemove(_ item: NSMenuItem) { if let id = item.representedObject as? String { handlers.remove(id) } }

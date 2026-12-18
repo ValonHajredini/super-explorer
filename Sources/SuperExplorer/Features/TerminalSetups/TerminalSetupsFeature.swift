@@ -69,6 +69,7 @@ private struct TerminalSetupStrip: NSViewRepresentable {
         strip.handlers = TerminalSetupStripView.Handlers(
             save: { [weak window] in if let window { TerminalSetupActions.save(in: window) } },
             choose: { [weak window] id in if let window { TerminalSetupActions.choose(id, in: window) } },
+            openInNewTab: { [weak window] id in if let window { TerminalSetupActions.openInNewTab(id, from: window) } },
             rename: { [weak window] id in if let window { TerminalSetupActions.rename(id, in: window) } },
             update: { [weak window] id in if let window { TerminalSetupActions.update(id, from: window) } },
             remove: { id in TerminalSetupActions.remove(id) })
