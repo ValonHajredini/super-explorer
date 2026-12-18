@@ -606,17 +606,23 @@ struct TerminalSetupsE2ETests {
             try await app.click(identifier: "terminal-setup.cancel")
             try await app.waitForNoSheet()
 
-            // nothing the bar already had is pushed out or overlapped
+            // nothing the bar already had is pushed out or overlapped: with the files' pane active the left region says "3 items"
+            let panes = try await app.state().windows[0].tabs[0].panes
+            let files = try #require(panes.firstIndex { $0.json["viewMode"].string != "terminal" }, "the tab has a pane that lists files")
+            #expect(try await app.command("split.pane-\(files + 1)"))
+            _ = try await app.waitForElement(timeout: 5, "the item count") { $0.identifier == "status.item-count" }
+            try await app.waitUntil("the strip is laid out beside it") { $0.feature("terminalSetups")["strip"]["visible"].array.count > 0 }
+            let beside = try await Self.stripReport(app)
             let els = try await app.elements()
             let left = try #require(els.with(identifier: "status.left"))
-            let shown = visible.compactMap { v in strip["chips"].array.first { $0["id"].string == v } }
+            let shown = beside["visible"].strings.compactMap { v in beside["chips"].array.first { $0["id"].string == v } }
             let firstX = shown.map { $0["frame"]["x"].double ?? 0 }.min() ?? 0
             let lastX = shown.map { ($0["frame"]["x"].double ?? 0) + ($0["frame"]["width"].double ?? 0) }.max() ?? 0
             #expect(firstX >= left.frame.maxX - 1, "the strip starts after the left region (\(firstX) vs \(left.frame.maxX))")
             if let right = els.with(identifier: "status.right") {
                 #expect(lastX <= right.frame.minX + 1, "and ends before the right region (\(lastX) vs \(right.frame.minX))")
             }
-            #expect(els.with(identifier: "status.panes") != nil || els.with(identifier: "status.item-count") != nil, "the left items are still there")
+            #expect(els.with(identifier: "status.item-count") != nil, "the left items are still there")
         }
     }
 
