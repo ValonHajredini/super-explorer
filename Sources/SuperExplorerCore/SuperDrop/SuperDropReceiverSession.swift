@@ -27,6 +27,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     private let freeBytes: @Sendable () -> Int64?
     private let answerSeconds: Double
     private let helloSeconds: Double
+    private let idleSeconds: Double
     private var machine: SuperDropReceiveMachine
     private var peer: SuperDropID?
     private var peerName = ""
@@ -37,6 +38,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     private var saved: URL?
     private var helloTimer: DispatchWorkItem?
     private var answerTimer: DispatchWorkItem?
+    private var idleTimer: DispatchWorkItem?
     private var ended = false
 
     /// Asked when a question is ready: `.busy` when another question from the same computer is open.
@@ -54,7 +56,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     public init(
         line: SuperDropLine, helloName: String, os: String, destination: URL, ops: FileOperations,
         freeBytes: @escaping @Sendable () -> Int64? = { nil }, answerSeconds: Double = Double(SuperDropReceiving.answerSeconds),
-        helloSeconds: Double = Double(SuperDropReceiving.helloSeconds)
+        helloSeconds: Double = Double(SuperDropReceiving.helloSeconds), idleSeconds: Double = Double(SuperDropReceiving.idleSeconds)
     ) {
         self.line = line
         self.destination = destination
@@ -64,13 +66,14 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         self.freeBytes = freeBytes
         self.answerSeconds = answerSeconds
         self.helloSeconds = helloSeconds
+        self.idleSeconds = idleSeconds
         machine = SuperDropReceiveMachine(helloName: helloName, os: os, freeBytes: nil)
     }
 
     /// Begin: the line comes up (the sender's certificate is checked there) and the hello is said.
     public func start() {
         // a line that never finishes its handshake or never says hello is let go too
-        helloTimer = after(helloSeconds) { [self] in run(machine.handle(.helloTimeout)) }
+        helloTimer = after(helloSeconds) { [weak self] in self?.run { $0.handle(.helloTimeout) } }
         line.onReady = { [self] peer in ready(peer) }
         line.onFrame = { [self] frame in received(frame) }
         line.onBadFrame = { [self] in run(machine.handle(.malformed)) }
@@ -99,6 +102,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     }
 
     private func received(_ frame: SuperDropFrame) {
+        if machine.phase == .receiving { armIdleTimer() }
         switch frame {
         case .control(let json):
             switch SuperDropMessages.decode(json) {
@@ -136,8 +140,12 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         }
         answerTimer?.cancel()
         run(machine.handle(.userAccepted))
+        armIdleTimer()
         onAccepted?()
     }
+
+    /// Feed the machine one event (for the timers, which hold the session weakly).
+    private func run(_ event: (inout SuperDropReceiveMachine) -> [SuperDropAction]) { run(event(&machine)) }
 
     private func run(_ actions: [SuperDropAction]) {
         for action in actions {
@@ -152,7 +160,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                 if verdict == .busy {
                     run(machine.handle(.busy))
                 } else if hasRoom {
-                    answerTimer = after(answerSeconds) { [self] in run(machine.handle(.answerTimeout)) }
+                    answerTimer = after(answerSeconds) { [weak self] in self?.run { $0.handle(.answerTimeout) } }
                 }
             case .beginWriting, .beginSending:
                 break  // the file was opened when the person said yes
@@ -162,6 +170,12 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                 finish(outcome)
             }
         }
+    }
+
+    /// A transfer that was accepted must keep moving (rule book §9.3 rule 8): every frame starts the wait again.
+    private func armIdleTimer() {
+        idleTimer?.cancel()
+        idleTimer = after(idleSeconds) { [weak self] in self?.run { $0.handle(.idleTimeout) } }
     }
 
     private func verify() {
@@ -185,6 +199,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         ended = true
         helloTimer?.cancel()
         answerTimer?.cancel()
+        idleTimer?.cancel()
         try? handle?.close()
         handle = nil
         // whatever is left of the hidden working place goes: a half file is never kept (and after landing it is an empty folder)
@@ -192,6 +207,11 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         holder = nil
         line.finish()
         onEnd?(outcome, outcome == .done ? saved : nil)
+        // let go of everything the app hung on this session (they point back at it): it is released with its line
+        onQuestion = nil
+        onBytes = nil
+        onAccepted = nil
+        onEnd = nil
     }
 
     private func after(_ seconds: Double, _ work: @escaping @Sendable () -> Void) -> DispatchWorkItem {

@@ -2,13 +2,16 @@ import Foundation
 
 /// The rules for what a computer does with a file somebody sends it (NB2, rule book §10).
 public enum SuperDropReceiving {
+    /// The longest name kept (leaves room for the number a taken name gets).
+    public static let maxNameBytes = 240
+
     /// The name a received file is saved under: **the minimum every app does** (NB5 adds the full Windows / Mac name rules).
     /// 1. Only the last path component counts: the text is cut at the last `/` or `\` (a sender's folder path never makes a folder).
     /// 2. `:` becomes `-` (Finder shows the file system's `/` as `:`), NUL and the other control characters and the bidirectional overrides
     ///    are removed, white space is trimmed from both ends.
     /// 3. **Leading dots are removed** (no hidden file, no `.se-copy-…` working name, no `..`).
     /// 4. A name that is empty after that becomes `File`.
-    /// 5. At most 255 UTF-8 bytes, cut on a character boundary; a short extension (a final `.` and at most 16 bytes) is kept.
+    /// 5. At most 240 UTF-8 bytes (a taken name gets " 2", " 12"… added and must still fit 255), cut on a character boundary; a short extension (a final `.` and at most 16 bytes) is kept.
     public static func safeName(_ raw: String) -> String {
         var text = raw
         if let slash = text.lastIndex(where: { $0 == "/" || $0 == "\\" }) { text = String(text[text.index(after: slash)...]) }
@@ -17,7 +20,7 @@ public enum SuperDropReceiving {
         while text.hasPrefix(".") { text.removeFirst() }
         text = SuperDropName.clean(text)
         if text.isEmpty { return "File" }
-        return cut(text, toBytes: 255)
+        return cut(text, toBytes: maxNameBytes)
     }
 
     static func cut(_ text: String, toBytes limit: Int) -> String {
@@ -65,6 +68,10 @@ public enum SuperDropReceiving {
     public static let answerSeconds = 120
     /// How long a connection has to say hello and offer.
     public static let helloSeconds = 10
+    /// How long a transfer that was accepted may stand still (no frame from the sender; on the sender: no piece taken by the network, no
+    /// `saved`) before the line is closed. Without it a sender that stops sending after `accept` keeps a connection, a working file and
+    /// one of the four places for ever.
+    public static let idleSeconds = 60
     /// The most incoming connections open at once; the rest are closed at once.
     public static let maxIncomingConnections = 4
 }

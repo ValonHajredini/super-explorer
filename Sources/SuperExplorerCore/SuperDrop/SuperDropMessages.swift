@@ -54,7 +54,7 @@ public enum SuperDropMessage: Equatable, Sendable {
     case done(id: String)
     /// The receiver has the whole file, checked and in place.
     case saved(id: String)
-    /// A failure. `code`: `version` · `checksum` · `size` · `protocol` · `busy` · `space` · `internal`; the connection is closed after it.
+    /// A failure. `code`: `version` · `checksum` · `size` · `protocol` · `busy` · `space` · `disk` · `internal`; the connection is closed after it.
     case error(code: String, id: String?)
 }
 

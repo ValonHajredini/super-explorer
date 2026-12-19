@@ -75,6 +75,8 @@ public struct SuperDropReceiveMachine: Sendable {
         /// The app has a question from this sender open already: answer `decline` with the reason `busy` (§9.5).
         case busy
         case answerTimeout, helloTimeout
+        /// Nothing came for `SuperDropReceiving.idleSeconds` while the file was being received.
+        case idleTimeout
         case verified(Bool)
         /// This computer could not write the file (disk full, folder gone…): tell the sender and end.
         case diskFailed
@@ -111,10 +113,15 @@ public struct SuperDropReceiveMachine: Sendable {
             }
         case .answerTimeout:
             return phase == .asking ? end(.noAnswer) : []
+        case .idleTimeout:
+            return phase == .receiving ? [.send(.error(code: "internal", id: offer?.id))] + end(.failed(.timedOut)) : []
         case .received(let message):
             return received(message)
         case .dataReceived(let offset, let count):
-            guard phase == .receiving, let offer, Int64(offset) == bytesReceived, bytesReceived + Int64(count) <= offer.size else {
+            // `Int64(exactly:)`: an offset of 2^63 or more is just "out of order", never a trap
+            guard phase == .receiving, let offer, let start = Int64(exactly: offset), start == bytesReceived,
+                bytesReceived + Int64(count) <= offer.size
+            else {
                 return end(.failed(.protocolViolation))  // bytes before accept, out of order or past the end
             }
             bytesReceived += Int64(count)
@@ -192,6 +199,8 @@ public struct SuperDropSendMachine: Sendable {
         case userCancelled
         case answerTimeout
         case helloTimeout
+        /// The other computer has taken nothing for `SuperDropReceiving.idleSeconds` while the pieces went out or the `saved` was awaited.
+        case idleTimeout
         case connectionClosed
         /// The key the line showed is not the ID the person picked (the TLS check said no).
         case wrongComputer
@@ -225,6 +234,8 @@ public struct SuperDropSendMachine: Sendable {
             return phase == .awaitHello ? end(.failed(.timedOut)) : []
         case .answerTimeout:
             return phase == .awaitAnswer ? end(.noAnswer) : []
+        case .idleTimeout:
+            return phase == .sending || phase == .awaitSaved ? [.send(.cancel(id: offer.id))] + end(.failed(.timedOut)) : []
         case .connectionClosed:
             // the receiver closes the line when its question runs out (§9.6): to the sender that is "no answer"
             return phase == .awaitAnswer ? end(.noAnswer) : end(.failed(.connectionLost))

@@ -52,10 +52,12 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     private let throttleMilliseconds: Int
     private let helloSeconds: Double
     private let answerSeconds: Double
+    private let idleSeconds: Double
     private var handle: FileHandle?
     private var sent: Int64 = 0
     private var helloTimer: DispatchWorkItem?
     private var answerTimer: DispatchWorkItem?
+    private var idleTimer: DispatchWorkItem?
     private var ended = false
     public let offer: SuperDropOffer
 
@@ -72,7 +74,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     public init(
         file: URL, offer: SuperDropOffer, peer: SuperDropID, endpoint: NWEndpoint, tls: SuperDropTLS, helloName: String, os: String,
         answerSeconds: Double = Double(SuperDropReceiving.answerSeconds) + 10, helloSeconds: Double = Double(SuperDropReceiving.helloSeconds),
-        pieceBytes: Int = SuperDropFrame.maxPieceBytes, throttleMilliseconds: Int = 0
+        pieceBytes: Int = SuperDropFrame.maxPieceBytes, throttleMilliseconds: Int = 0, idleSeconds: Double = Double(SuperDropReceiving.idleSeconds)
     ) {
         queue = DispatchQueue(label: "app.superexplorer.superdrop.send")
         let refusal = SuperDropRefusal()
@@ -86,6 +88,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         self.throttleMilliseconds = throttleMilliseconds
         self.helloSeconds = helloSeconds
         self.answerSeconds = answerSeconds
+        self.idleSeconds = idleSeconds
     }
 
     public func start() {
@@ -100,7 +103,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
                 run(machine.handle(refusal.isWrongComputer ? .wrongComputer : .connectionClosed))
             }
             onPhase?(.connecting)
-            helloTimer = after(helloSeconds) { [self] in run(machine.handle(.helloTimeout)) }
+            helloTimer = after(helloSeconds) { [weak self] in self?.run(.helloTimeout) }
             line.start()
         }
     }
@@ -117,6 +120,8 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         }
     }
 
+    private func run(_ event: SuperDropSendMachine.Event) { run(machine.handle(event)) }
+
     private func run(_ actions: [SuperDropAction]) {
         for action in actions {
             switch action {
@@ -124,7 +129,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
                 if !ended { line.send(.control(SuperDropMessages.encode(message))) }
                 if case .offer = message {
                     helloTimer?.cancel()
-                    answerTimer = after(answerSeconds) { [self] in run(machine.handle(.answerTimeout)) }
+                    answerTimer = after(answerSeconds) { [weak self] in self?.run(.answerTimeout) }
                     onPhase?(.waiting)
                 }
             case .beginSending:
@@ -132,6 +137,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
                 guard let opened = try? FileHandle(forReadingFrom: file) else { return run(machine.handle(.diskFailed)) }
                 handle = opened
                 onPhase?(.sending)
+                armIdleTimer()
                 sendNextPiece()
             case .ask, .beginWriting, .verify:
                 break
@@ -147,6 +153,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         do { chunk = try handle.read(upToCount: pieceBytes) ?? Data() } catch { return run(machine.handle(.diskFailed)) }
         if chunk.isEmpty {
             // everything is out: the file must be as long as it was offered
+            armIdleTimer()  // now the wait is for `saved`
             return run(sent == offer.size ? machine.handle(.allSent) : machine.handle(.diskFailed))
         }
         guard sent + Int64(chunk.count) <= offer.size else { return run(machine.handle(.diskFailed)) }  // it grew since it was hashed
@@ -155,6 +162,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
             queue.async { [self] in
                 guard ok else { return }  // the line is down: its end reports it
                 sent += Int64(chunk.count)
+                armIdleTimer()
                 onBytes?(sent)
                 if throttleMilliseconds > 0 {
                     queue.asyncAfter(deadline: .now() + .milliseconds(throttleMilliseconds)) { [self] in sendNextPiece() }
@@ -165,15 +173,25 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         }
     }
 
+    /// An accepted transfer must keep moving (rule book §9.3 rule 8): each piece the network takes, and the `done`, start the wait again.
+    private func armIdleTimer() {
+        idleTimer?.cancel()
+        idleTimer = after(idleSeconds) { [weak self] in self?.run(.idleTimeout) }
+    }
+
     private func finish(_ outcome: SuperDropOutcome) {
         guard !ended else { return }
         ended = true
         helloTimer?.cancel()
         answerTimer?.cancel()
+        idleTimer?.cancel()
         try? handle?.close()
         handle = nil
         line.finish()
         onEnd?(outcome)
+        onPhase = nil
+        onBytes = nil
+        onEnd = nil
     }
 
     /// Bytes handed over so far (for a test; read on the queue).

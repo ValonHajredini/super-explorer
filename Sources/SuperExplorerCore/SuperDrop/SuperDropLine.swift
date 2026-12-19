@@ -123,5 +123,10 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
         guard !finished else { return }
         finished = true
         onEnd?(how)
+        // the callbacks point at the session that owns this line: let them go so the two are released together
+        onReady = nil
+        onFrame = nil
+        onBadFrame = nil
+        onEnd = nil
     }
 }

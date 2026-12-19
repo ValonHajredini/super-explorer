@@ -21,6 +21,9 @@ final class SessionHarness: @unchecked Sendable {
     let receiverEnds = SyncList<SuperDropOutcome>()
     let savedFiles = SyncList<URL?>()
     let sessions = SyncList<SuperDropReceiverSession>()
+    let weakSessions = SyncList<WeakSession>()
+    let keepSessions: Bool
+    let idleSeconds: Double
     let receivedBytes = Box<Int64>(0)
     let answerSeconds: Double
     let freeBytes: Int64?
@@ -29,7 +32,9 @@ final class SessionHarness: @unchecked Sendable {
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var receiverID: SuperDropID { receiverTLS.id }
 
-    init(answerSeconds: Double = 120, freeBytes: Int64? = nil) async throws {
+    init(answerSeconds: Double = 120, freeBytes: Int64? = nil, idleSeconds: Double = 60, keepSessions: Bool = true) async throws {
+        self.keepSessions = keepSessions
+        self.idleSeconds = idleSeconds
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("se-nb2-\(UUID().uuidString.prefix(8))")
         downloads = folder.appendingPathComponent("Downloads")
         source = folder.appendingPathComponent("source")
@@ -45,17 +50,18 @@ final class SessionHarness: @unchecked Sendable {
             let line = SuperDropLine(connection: connection, queue: DispatchQueue(label: "test.harness.line"))
             let session = SuperDropReceiverSession(
                 line: line, helloName: "Receiver", os: "mac", destination: downloads, ops: ops,
-                freeBytes: { [freeBytes] in freeBytes }, answerSeconds: answerSeconds)
+                freeBytes: { [freeBytes] in freeBytes }, answerSeconds: answerSeconds, idleSeconds: idleSeconds)
             session.onQuestion = { [self] question in
                 questions.add(question)
                 return .show
             }
             session.onBytes = { [self] bytes in receivedBytes.set(bytes) }
             session.onEnd = { [self] outcome, url in
+                _ = session.peerID  // like the app: the hook holds its session, so the session must let the hook go when it is over
                 receiverEnds.add(outcome)
                 savedFiles.add(url)
             }
-            sessions.add(session)
+            if keepSessions { sessions.add(session) } else { weakSessions.add(WeakSession(session)) }
             session.start()
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -114,6 +120,11 @@ final class SessionHarness: @unchecked Sendable {
         listener.cancel()
         try? FileManager.default.removeItem(at: folder)
     }
+}
+
+final class WeakSession: @unchecked Sendable {
+    weak var value: AnyObject?
+    init(_ value: AnyObject) { self.value = value }
 }
 
 final class SenderLog: Sendable {
@@ -273,6 +284,39 @@ struct NB2_SuperDropSessionTests {
         #expect(await h.until { log.end.get != nil })
         #expect(log.end.get == .failed(.wrongComputer))
         #expect(h.questions.isEmpty)
+    }
+
+    @Test func aSenderThatStopsAfterAcceptIsLetGoAndNothingStays() async throws {
+        let h = try await SessionHarness(idleSeconds: 0.6)
+        defer { h.stop() }
+        let file = try h.makeFile("stuck.bin", bytes: 3_000_000)
+        // one piece, then nothing for seconds: a sender that accepted and then stalled
+        let (sender, log) = try h.sender(for: file, pieceBytes: 100_000, throttle: 4000)
+        sender.start()
+        #expect(await h.until { h.questions.count == 1 })
+        h.sessions.all[0].accept()
+        #expect(await h.until({ h.receiverEnds.count == 1 }, seconds: 6))
+        #expect(h.receiverEnds.all == [.failed(.timedOut)])
+        #expect(h.allNames == [])
+        #expect(await h.until { log.end.get != nil })
+        sender.cancel()
+    }
+
+    @Test func sessionsAreReleasedWhenTheyAreOver() async throws {
+        let h = try await SessionHarness(answerSeconds: 0.4, keepSessions: false)
+        defer { h.stop() }
+        let file = try h.makeFile("x.bin", bytes: 1000)
+        var weakSender: WeakSession?
+        do {
+            let (sender, log) = try h.sender(for: file)
+            weakSender = WeakSession(sender)
+            sender.start()
+            #expect(await h.until { log.end.get != nil })
+            #expect(log.end.get == .noAnswer)
+        }
+        #expect(await h.until { h.receiverEnds.count == 1 })
+        let senderRef = weakSender!
+        #expect(await h.until { senderRef.value == nil && h.weakSessions.all.allSatisfy { $0.value == nil } }, "sender and receiver sessions must be released")
     }
 
     @Test func aFileOf50MegabytesArrivesIntact() async throws {

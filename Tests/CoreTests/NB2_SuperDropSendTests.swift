@@ -261,7 +261,9 @@ struct NB2_SuperDropReceivingTests {
         for (raw, expected) in cases { #expect(SuperDropReceiving.safeName(raw) == expected, "\(raw.debugDescription)") }
         let long = String(repeating: "é", count: 300) + ".pdf"
         let cut = SuperDropReceiving.safeName(long)
-        #expect(cut.utf8.count <= 255 && cut.hasSuffix(".pdf"))
+        #expect(cut.utf8.count <= 240 && cut.hasSuffix(".pdf"))
+        // a taken name still fits after numbering
+        #expect(SuperDropReceiving.numbered(cut, 12).utf8.count <= 255)
         #expect(!SuperDropReceiving.safeName("x\u{202E}txt.exe").contains("\u{202E}"))
     }
 
@@ -336,6 +338,25 @@ struct NB2_SuperDropMachineTests {
         _ = short.handle(.userAccepted)
         _ = short.handle(.dataReceived(offset: 0, count: 4))
         #expect(short.handle(.received(.done(id: Self.offer.id))) == [.send(.error(code: "size", id: Self.offer.id)), .finish(.failed(.checksum))])
+    }
+
+    @Test func anOffsetOfTwoToThe63IsAViolationNotACrash() {
+        for offset in [UInt64(1) << 63, UInt64.max, UInt64(Int64.max) + 2] {
+            var m = receiver()
+            asking(&m)
+            _ = m.handle(.userAccepted)
+            #expect(m.handle(.dataReceived(offset: offset, count: 1)) == [.finish(.failed(.protocolViolation))])
+        }
+    }
+
+    @Test func aStandstillAfterAcceptEndsTheTransfer() {
+        var m = receiver()
+        asking(&m)
+        #expect(m.handle(.idleTimeout).isEmpty)  // still asking: the question has its own clock
+        _ = m.handle(.userAccepted)
+        _ = m.handle(.dataReceived(offset: 0, count: 4))
+        #expect(m.handle(.idleTimeout) == [.send(.error(code: "internal", id: Self.offer.id)), .finish(.failed(.timedOut))])
+        #expect(m.handle(.idleTimeout).isEmpty)
     }
 
     @Test func wrongChecksum() {

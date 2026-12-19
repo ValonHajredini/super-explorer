@@ -308,14 +308,21 @@ Rules:
 3. On `done` the receiver checks that it has exactly `size` bytes and that their SHA-256 is `sha256` (§10.2), then answers `saved`,
    or `{"t":"error","code":"checksum","id":…}` (or `size`) and removes what it wrote.
 4. A message with a wrong `id` (not the offer's) closes the connection.
-5. **One question at a time per sender.** A second `offer` from a sender that has a question open is answered `decline` with reason
-   `busy`. **At most 4 incoming connections are open at once**; the others are closed at once, without a message.
+5. **One question at a time per sender.** A second *connection* whose peer ID (§8.3) already has a question open gets its `offer`
+   answered `decline` with reason `busy`. A second `offer` **on the same connection** (there is one file per connection) is a protocol
+   violation: the receiver closes the connection without an answer. **At most 4 incoming connections are open at once**; the others
+   are closed at once, without a message.
 6. **Two minutes.** A receiver whose person has not answered 120 seconds after the offer withdraws the question, **closes the
    connection** and treats it as "no answer". The sender, whose connection is closed while it waits for an answer, shows
    "No answer". (A sender stops waiting at the same moment, 130 s after its own offer, if the connection is somehow still open.)
 7. `cancel` may come at any time from either side after the offer. The receiver that cancels or gets a `cancel` removes the partial
    file at once; the sender stops reading the file. Each side shows "Cancelled".
-8. After `saved`, `error`, `decline` or `cancel` the connection is closed by the side that sent or read it last; there is **one file
+8. **A transfer that stands still is ended.** After `accept` each side restarts a **60 second** clock whenever the other side shows
+   life: the receiver on every frame it gets; the sender whenever the network took a piece it wrote, and again when it sent `done`
+   (now it waits for `saved`). When the clock runs out the receiver sends `{"t":"error","code":"internal","id":…}`, the sender sends
+   `{"t":"cancel","id":…}`; each then removes what it holds, closes the connection and shows the "NAME can’t be reached." sentence of §9.4.
+   Without this a peer that goes silent after `accept` would hold one of the 4 places for ever.
+9. After `saved`, `error`, `decline` or `cancel` the connection is closed by the side that sent or read it last; there is **one file
    per connection** in this version.
 
 ### 9.4 What each side tells its person
@@ -367,7 +374,8 @@ An unknown `t` closes the connection (§9.1). An unknown member is ignored. An u
    on the Mac; NB5 adds Windows' own rules and both apps will then share a vector file) to this minimum:
    cut at the last `/` or `\` (only the last component counts); `:` becomes `-`; control characters and bidirectional overrides are
    removed; white space at both ends is trimmed; leading dots are removed (no hidden file, no `..`); an empty result is `File`; at most
-   255 UTF-8 bytes, cut on a character boundary with a short extension (a final `.` and at most 16 bytes) kept.
+   **240** UTF-8 bytes (not 255: a taken name becomes "name 2.ext", "name 12.ext"… and must still fit a file system's 255), cut on a
+   character boundary with a short extension (a final `.` and at most 16 bytes) kept.
 5. **Marked as downloaded from outside.** Each system marks the file the way it marks a download: the Mac sets the `com.apple.quarantine`
    attribute (`0081;<time>;Super Explorer;`, so Gatekeeper asks before a program opens); Windows writes the `Zone.Identifier`
    stream with `ZoneId=3` (the Mark of the Web). The file keeps no other attribute of the sender.

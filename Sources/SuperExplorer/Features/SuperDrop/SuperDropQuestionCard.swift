@@ -44,11 +44,11 @@ struct SuperDropQuestionCard: View {
                 }
             }
             HStack(spacing: 10) {
-                Image(nsImage: Self.icon(for: question.offer))
+                Image(nsImage: Self.icon(forName: question.displayName))
                     .resizable()
                     .frame(width: 32, height: 32)
                     .accessibilityHidden(true)
-                Text(Self.detail(question.offer))
+                Text(Self.detail(name: question.displayName, size: question.offer.size))
                     .font(.body)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -80,13 +80,13 @@ struct SuperDropQuestionCard: View {
     }
 
     /// "Report.pdf · 2.4 MB"
-    static func detail(_ offer: SuperDropOffer) -> String {
-        offer.name + " · " + ByteCountFormatter.string(fromByteCount: offer.size, countStyle: .file)
+    static func detail(name: String, size: Int64) -> String {
+        name + " · " + ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
     }
 
     /// The icon of the file's kind (by its extension): the system's, as Finder draws it.
-    static func icon(for offer: SuperDropOffer) -> NSImage {
-        let ext = (offer.name as NSString).pathExtension
+    static func icon(forName name: String) -> NSImage {
+        let ext = (name as NSString).pathExtension
         let type = UTType(filenameExtension: ext) ?? .data
         return NSWorkspace.shared.icon(for: type)
     }

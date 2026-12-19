@@ -48,6 +48,10 @@ final class SuperDropIncoming: TransferQuestionCard {
         transferID = offer.id
     }
 
+    /// The file's name as the person sees it and as it will be saved: the sender's text reduced to a plain name (rule book §10.4), so a
+    /// name with a bidirectional override or a path in it cannot look like another file on the card.
+    var displayName: String { SuperDropReceiving.safeName(offer.name) }
+
     /// Does the person still owe an answer, or a "got it" for a card that only informs?
     var isOpen: Bool { state == .asking || (!hasRoom && !dismissed) }
 
@@ -255,9 +259,9 @@ final class SuperDropExchanges {
 
     fileprivate func accept(_ model: SuperDropIncoming) {
         guard model.state == .asking, model.hasRoom else { return }
-        let title = TransferText.receiveTitle(file: model.offer.name, computer: model.from.name)
+        let title = TransferText.receiveTitle(file: model.displayName, computer: model.from.name)
         let transfer = TransferCenter.shared.beginNetwork(kind: .receive, title: title, total: model.offer.size, window: nil)
-        transfer.tracker.setCurrent(model.offer.name)
+        transfer.tracker.setCurrent(model.displayName)
         let session = model.session
         _ = transfer.tracker.onCancel { session.cancel() }
         model.transfer = transfer
@@ -299,7 +303,7 @@ final class SuperDropExchanges {
         case .busy, .senderGaveUp, .cancelledByPeer: model.finish(.cancelled, reason: String(localized: "“\(sender)” cancelled."))
         case .cancelledByUser: model.finish(.cancelled)
         case .failed(let failure):
-            model.finish(.failed, reason: Self.words(failure, computer: sender, file: model.offer.name))
+            model.finish(.failed, reason: Self.words(failure, computer: sender, file: model.displayName))
         }
         questionsChanged()
     }
