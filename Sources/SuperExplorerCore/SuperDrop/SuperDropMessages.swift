@@ -73,6 +73,8 @@ public enum SuperDropMessages {
         guard json.count <= SuperDropFrame.maxControlBytes,
             let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any]
         else { return .failure(.notJSON) }
+        // readers disagree about a member that appears twice (first wins, last wins): so it is refused (rule book §9.1)
+        if SuperDropJSON.hasDuplicateMember(json) { return .failure(.invalid("duplicate member")) }
         guard let type = object["t"] as? String else { return .failure(.missing("t")) }
 
         func string(_ key: String, maxBytes: Int = 4096) -> Result<String, SuperDropMessageError> {
@@ -186,6 +188,41 @@ public enum SuperDropMessages {
 }
 
 public enum SuperDropJSON {
+    /// Does the object (already known to be valid JSON) have the same member name twice at its top level? Names are compared after
+    /// their escapes are read (`"\u0074"` is `t`). Only the top level matters: nothing nested is read by name.
+    public static func hasDuplicateMember(_ json: Data) -> Bool {
+        let bytes = [UInt8](json)
+        var seen = Set<String>()
+        var depth = 0
+        var i = 0
+        while i < bytes.count {
+            let byte = bytes[i]
+            switch byte {
+            case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
+            case UInt8(ascii: "\""):
+                var j = i + 1
+                while j < bytes.count, bytes[j] != UInt8(ascii: "\"") { j += bytes[j] == UInt8(ascii: "\\") ? 2 : 1 }
+                guard j < bytes.count else { return false }
+                if depth == 1 {
+                    var k = j + 1
+                    while k < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[k]) { k += 1 }
+                    if k < bytes.count, bytes[k] == UInt8(ascii: ":") {
+                        let literal = Data(bytes[i...j])
+                        guard let wrapped = try? JSONSerialization.jsonObject(with: Data("[".utf8) + literal + Data("]".utf8)) as? [String],
+                            let name = wrapped.first
+                        else { return false }
+                        if !seen.insert(name).inserted { return true }
+                    }
+                }
+                i = j
+            default: break
+            }
+            i += 1
+        }
+        return false
+    }
+
     /// A JSON string literal: `"` and `\` and the control characters escaped, everything else as UTF-8.
     public static func quote(_ text: String) -> String {
         var out = "\""

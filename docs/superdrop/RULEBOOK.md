@@ -263,6 +263,12 @@ Everything after the handshake is a sequence of **frames** in each direction:
 - A frame that is longer than these limits, or has a type other than 1 or 2, or a control payload that is not a JSON object, or a message
   that lacks a required member, or whose member has the wrong type or value, or an unknown `t`: the reader **closes the connection and
   sends no answer** (no error message: an attacker learns nothing). Unknown **members** of a known message are ignored (§9.8).
+- **Member order never matters.** A reader accepts the members of a message in any order. **A member name that appears twice** in one
+  control message (compared after JSON escapes are read: `"\u0074"` is `t`), whatever its value, is a bad message: the reader closes the
+  connection with no answer (readers disagree about "first wins" and "last wins", so neither is allowed to decide). The order in the
+  samples is only what a writer SHOULD produce (the Mac app writes `t` first, then the members in the order of the table in §9.3);
+  `encodes: true` in `samples/frames.json` means a writer that uses that order MUST produce those very bytes, and a test of a reader
+  compares the **decoded** message, never the bytes.
 - JSON numbers that are sizes and offsets are integers (no fraction, no exponent) and at most 2^53 − 1.
 - `samples/frames.json` has the bytes of every message of §9.3 as a frame, and the bad frames that must close the connection.
 

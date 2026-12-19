@@ -269,6 +269,16 @@
    "name": "accept without id",
    "json": "{\"t\":\"accept\"}",
    "error": "missing"
+  },
+  {
+   "name": "a member name twice (even with the same value)",
+   "json": "{\"t\":\"accept\",\"id\":\"0123456789abcdef0123456789abcdef\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "a member name twice, once spelled with an escape",
+   "json": "{\"t\":\"accept\",\"\\u0074\":\"cancel\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "error": "invalid"
   }
  ],
  "limits": {

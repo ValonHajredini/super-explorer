@@ -526,3 +526,22 @@ struct NB2_SuperDropLandingTests {
         #expect(left.isEmpty, "\(left)")
     }
 }
+
+@Suite("NB2 · a member named twice")
+struct NB2_SuperDropDuplicateMemberTests {
+    @Test func duplicatesAreFoundAtTheTopLevelOnly() {
+        func dup(_ text: String) -> Bool { SuperDropJSON.hasDuplicateMember(Data(text.utf8)) }
+        #expect(dup(#"{"t":"x","t":"y"}"#))
+        #expect(dup(#"{"t":"x","\u0074":"y"}"#))
+        #expect(dup(#"{"a":1, "b" : 2, "a" :3}"#))
+        #expect(!dup(#"{"t":"x","v":[1,2],"n":{"t":1,"t":2}}"#))  // nothing nested is read by name
+        #expect(!dup(#"{"t":"a \"t\":", "id":"t"}"#))  // a value that looks like a member
+        #expect(!dup(#"{"t":"hello","v":[1],"name":"x","os":"mac"}"#))
+    }
+
+    @Test func aMessageWithADuplicateIsRefusedWhoseverValue() {
+        let id = "0123456789abcdef0123456789abcdef"
+        let json = #"{"t":"accept","id":"\#(id)","id":"\#(id)"}"#
+        #expect(SuperDropMessages.decode(Data(json.utf8)) == .failure(.invalid("duplicate member")))
+    }
+}

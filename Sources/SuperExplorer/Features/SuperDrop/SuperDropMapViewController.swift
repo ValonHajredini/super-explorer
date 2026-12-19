@@ -103,6 +103,19 @@ struct SuperDropMapView: View {
     private var ringCount: Int { max(1, (service.peers.map { SuperDropMapSlots.position(of: $0.slot).ring }.max() ?? 0) + 1) }
 
     var body: some View {
+        // a question card is a bar under the map, never over it: the map's area ends above the card and the map centres in what is left
+        VStack(spacing: 0) {
+            mapArea
+            if let question = exchanges.asking.first {
+                SuperDropQuestionCard(question: question, style: .map)
+                    .padding(.vertical, 16)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.default, value: exchanges.asking.first?.transferID)
+    }
+
+    private var mapArea: some View {
         let need = Plan.need(rings: ringCount)
         return ScrollView([.horizontal, .vertical]) {
             // the map fills the pane and grows past it only when the pane is smaller than `need`: then the pane scrolls
@@ -121,25 +134,21 @@ struct SuperDropMapView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Super Drop map"))
         .animation(.default, value: service.peers.map(\.id))
-        // a file is offered to this computer: the same card as in the transfers popover, on glass over the map
-        .overlay(alignment: .bottom) {
-            if let question = exchanges.asking.first {
-                SuperDropQuestionCard(question: question, style: .map)
-                    .padding(.bottom, 24)
-                    .transition(.opacity)
-            }
-        }
     }
 
     private func map(_ plan: Plan) -> some View {
         // where each node's block (disc + words) is, so the ring strokes can stop short of it
-        func block(at disc: CGPoint, diameter: CGFloat) -> CGRect {
-            let height = diameter + Self.labelHeight
-            return CGRect(x: disc.x - Self.blockWidth / 2, y: disc.y - diameter / 2, width: Self.blockWidth, height: height)
+        func block(at disc: CGPoint, diameter: CGFloat, actions: CGFloat = 0) -> CGRect {
+            let width = actions > 0 ? max(Self.blockWidth, Self.actionsWidth) : Self.blockWidth
+            let height = diameter + Self.labelHeight + (actions > 0 ? Self.actionsGap + actions : 0)
+            return CGRect(x: disc.x - width / 2, y: disc.y - diameter / 2, width: width, height: height)
         }
         var blocks: [CGRect] = []
         if service.me != nil { blocks.append(block(at: plan.center, diameter: meSize)) }
-        for peer in service.peers { blocks.append(block(at: plan.point(slot: peer.slot), diameter: nodeSize)) }
+        // the words and the button under a computer are part of its block: no ring stroke runs through them either
+        for peer in service.peers {
+            blocks.append(block(at: plan.point(slot: peer.slot), diameter: nodeSize, actions: actionsHeight(for: peer)))
+        }
         return ZStack {
             rings(plan: plan, avoiding: blocks)
             if let me = service.me {
@@ -157,8 +166,13 @@ struct SuperDropMapView: View {
                 }
                 // under each computer: what became of the file sent to it, and the button that sends one
                 ForEach(service.peers) { peer in
-                    actions(for: peer)
-                        .position(x: plan.point(slot: peer.slot).x, y: plan.point(slot: peer.slot).y + nodeSize / 2 + Self.labelHeight + 34)
+                    let height = actionsHeight(for: peer)
+                    if height > 0 {
+                        actions(for: peer)
+                            .position(
+                                x: plan.point(slot: peer.slot).x,
+                                y: plan.point(slot: peer.slot).y + nodeSize / 2 + Self.labelHeight + Self.actionsGap + height / 2)
+                    }
                 }
             }
             if service.peers.isEmpty {
@@ -191,7 +205,21 @@ struct SuperDropMapView: View {
                     .accessibilityIdentifier("superdrop.send:\(peer.id.string)")
             }
         }
-        .frame(width: 190, alignment: .top)
+        .frame(width: Self.actionsWidth, height: actionsHeight(for: peer), alignment: .top)
+    }
+
+    /// Under a node: the answer to the file sent (up to two lines) and the button. The height is fixed from what is shown, so the
+    /// rings can give way to exactly this room (0 = nothing under the node).
+    private static let actionsWidth: CGFloat = 190
+    private static let actionsGap: CGFloat = 4
+    private static let statusHeight: CGFloat = 34
+    private static let buttonHeight: CGFloat = 28
+    private func actionsHeight(for peer: SuperDropPeer) -> CGFloat {
+        let outgoing = exchanges.outgoing(for: peer.id)
+        let hasButton = outgoing?.isActive == true || service.selected == peer.id
+        let status = outgoing == nil ? 0 : Self.statusHeight
+        let button = hasButton ? Self.buttonHeight : 0
+        return status + button + (status > 0 && button > 0 ? 4 : 0)
     }
 
     /// The node is placed by its disc's centre (that is what sits on the ring); the words hang below.
