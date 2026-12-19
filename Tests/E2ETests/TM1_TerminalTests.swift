@@ -383,6 +383,7 @@ struct TerminalPaneE2ETests {
 
             try await app.key("ctrl+`")
             try await Self.wait(app, "in the terminal") { $0["focused"].bool == true }
+            _ = try await app.setWindowHeight(1000)  // NB1's Super Drop row pushed the first tags below a default-sized window's sidebar
             try await app.click(identifier: "sidebar.tag:Red")
             try await app.waitUntil("the tagged file is listed in the file pane") {
                 $0.feature("split")["active"].int == 1 && $0.pane.visibleNames == ["README.md"]

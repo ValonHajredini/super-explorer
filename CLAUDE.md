@@ -2808,7 +2808,7 @@ truncates every `Text` to one line unless it has an explicit `lineLimit` — set
   e2e — use `click`.** An e2e run rewrites every story's screenshots flat while the screen is locked: `git checkout -- docs/screenshots` the ones that are not yours.
   **The card makes the sidebar longer than a default-sized window** (card, Favorites, Locations, Tags): the list scrolls, as Finder's does, and a row that is
   scrolled out of view is not drawn — so it is not there for `click` / `element` either. A test that needs a row far down the sidebar (T1's last tags) first makes
-  the window taller: `try await app.setWindowHeight(940)` (E2EKit; `TagsTests.showEveryTag`). Never count on a sidebar row being on screen without it.
+  the window taller: `try await app.setWindowHeight(1000)` (E2EKit; `TagsTests.showEveryTag`). Never count on a sidebar row being on screen without it.
 - **Not done here (hand checks)**: the real `NSOpenPanel`, a real drag from the fan into Finder / the Dock / Mail, VoiceOver activation of the card's buttons
   (AXPress). The screenshots `docs/screenshots/DS1-*.png` are compositor captures (review, unlocked screen).
 
