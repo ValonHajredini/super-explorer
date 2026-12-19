@@ -277,6 +277,43 @@ struct TerminalsOutliveWindowE2ETests {
         }
     }
 
+    @Test("A chip in another window whose setup is in a put-away window brings that window back (TM7's switch), same shell, no question")
+    func aChipBringsAPutAwayWindowBack() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/mybenpapi"), home: home.path, env: Self.env) { app in
+            try await app.setFrame(Setups.big)
+            try await app.key("ctrl+`")
+            try await app.waitUntil("split right with a terminal") { $0.feature("split")["layout"].string == "right" }
+            try await T.waitForPrompt(app, "mybenpapi")
+            let id = try await Setups.save(app)
+            try await app.waitUntil("the shell has the keyboard back") { Self.shell($0)["focused"].bool == true }
+            try await Self.launchAgent(app)
+            let pid = try #require(Self.shell(try await app.state())["pid"].int)
+
+            // a second window; the first (the setup's) is put away with its red button
+            #expect(try await app.command("window.new"))
+            try await app.waitUntil(timeout: 15, "a second window") { $0.windows.count == 2 }
+            try await app.click(x: 16, y: 16, window: 0)
+            try await app.waitUntil("the setup's window is away, the second one stays") { state in
+                Self.putAway(state).count == 1 && state.windows.count == 1
+            }
+            try await app.waitUntil("the chip in the visible window") { state in
+                state.feature("terminalSetups")["strip"]["chips"].array.contains { $0["id"].string == id }
+            }
+
+            try await app.click(identifier: "terminal-setup:\(id)", window: 0)
+            try await app.waitUntil(timeout: 15, "the put-away window is back") { state in
+                Self.putAway(state).isEmpty && state.windows.count == 2
+            }
+            try await app.waitForNoSheet()
+            let back = try await app.state()
+            #expect(T.alive(pid) && back.feature("terminal")["terminals"].array.contains { $0["pid"].int == pid && $0["running"].bool == true })
+            #expect(back.feature("terminalSetups")["lastQuestion"]["kind"].string != "open", "nothing was asked")
+            try await app.waitUntil(timeout: 10, "it keeps printing") { Self.lastLine($0) > 10 }
+        }
+    }
+
     @Test("A put-away window of two tabs keeps the tab that showed in the session; Merge All Windows leaves it away; the Dock brings it back whole")
     func tabsAndMerge() async throws {
         let home = try Self.makeHome()
