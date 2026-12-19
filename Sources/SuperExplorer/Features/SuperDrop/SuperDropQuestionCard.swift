@@ -64,7 +64,18 @@ struct SuperDropQuestionCard: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("\(prefix).links")
             }
-            if !question.hasRoom {
+            if let names = question.names {
+                SuperDropNamesLine(
+                    report: names, computer: nil, future: question.state == .asking, identifier: "\(prefix).names")
+            }
+            if let limit = question.tooLargeLimit {
+                let size = ByteCountFormatter.string(fromByteCount: limit, countStyle: .binary)
+                Text("A file is bigger than this Mac’s disk can store (over \(size)).")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("\(prefix).too-large")
+            } else if !question.hasRoom {
                 Text(question.offer.isOneFile ? "There isn’t enough space on this Mac for this file." : "There isn’t enough space on this Mac for these files.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

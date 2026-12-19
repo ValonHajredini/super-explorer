@@ -1,3 +1,4 @@
+import SuperExplorerCore
 import SwiftUI
 
 /// What the transfers popover shows: one row per transfer that is old enough to be shown — a title ("Copying 3 items to Downloads"), a
@@ -49,6 +50,9 @@ struct TransferRowView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .accessibilityIdentifier("transfers.row.\(index).line")
+                if let names = transfer.changedNames {
+                    SuperDropNamesLine(report: names, computer: nil, future: false, identifier: "transfers.row.\(index).names")
+                }
                 // the file being written; the line keeps its height while there is none so the row does not jump
                 Text(transfer.currentName.isEmpty ? " " : transfer.currentName)
                     .font(.caption)

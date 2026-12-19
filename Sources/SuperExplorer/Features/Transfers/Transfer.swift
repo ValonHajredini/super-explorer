@@ -29,6 +29,9 @@ final class Transfer: Identifiable {
     private(set) var speed: String?
     /// A send that stands in line behind another one to the same computer (NB4): its row says so until it starts.
     var waitsInLine = false
+    /// Super Drop (NB5): the names the receiving system changed, and the computer's name for the row's line ("2 names were changed on OFFICE-PC" + Show).
+    var changedNames: SuperDropNamesReport?
+    var changedNamesComputer = ""
 
     @ObservationIgnored let startedAt: TimeInterval
     @ObservationIgnored private var rate = TransferRate()

@@ -2,61 +2,23 @@ import Foundation
 
 /// The rules for what a computer does with a file somebody sends it (NB2, rule book §10).
 public enum SuperDropReceiving {
-    /// The longest name kept (leaves room for the number a taken name gets).
-    public static let maxNameBytes = 240
+    /// The longest name kept (rule book §11: 255 UTF-8 bytes on a Mac).
+    public static let maxNameBytes = SuperDropNameRules.maxComponent
 
-    /// The name a received file is saved under: **the minimum every app does** (NB5 adds the full Windows / Mac name rules).
-    /// 1. Only the last path component counts: the text is cut at the last `/` or `\` (a sender's folder path never makes a folder).
-    /// 2. `:` becomes `-` (Finder shows the file system's `/` as `:`), NUL and the other control characters and the bidirectional overrides
-    ///    are removed, white space is trimmed from both ends.
-    /// 3. **Leading dots are removed** (no hidden file, no `.se-copy-…` working name, no `..`).
-    /// 4. A name that is empty after that becomes `File`.
-    /// 5. At most 240 UTF-8 bytes (a taken name gets " 2", " 12"… added and must still fit 255), cut on a character boundary; a short extension (a final `.` and at most 16 bytes) is kept.
+    /// The name a top-level item is written under on this Mac, for a card or a notification to show: **the Mac's receiving rules** (rule book §11.2)
+    /// applied to the last `/` component of the text — controls and bidirectional overrides removed, leading dots removed, `File` for nothing, at most 255 bytes.
+    /// A `:` stays (Finder shows the file system's `/` as `:`), white space stays.
     public static func safeName(_ raw: String) -> String {
         var text = raw
-        if let slash = text.lastIndex(where: { $0 == "/" || $0 == "\\" }) { text = String(text[text.index(after: slash)...]) }
-        text = text.replacingOccurrences(of: ":", with: "-")
-        text = SuperDropName.clean(text)
-        while text.hasPrefix(".") { text.removeFirst() }
-        text = SuperDropName.clean(text)
-        if text.isEmpty { return "File" }
-        return cut(text, toBytes: maxNameBytes)
+        if let slash = text.lastIndex(of: "/") { text = String(text[text.index(after: slash)...]) }
+        return SuperDropNameRules.mac.component(text, topLevel: true).name
     }
 
-    static func cut(_ text: String, toBytes limit: Int) -> String {
-        guard text.utf8.count > limit else { return text }
-        var base = text
-        var ext = ""
-        if let dot = text.lastIndex(of: "."), dot != text.startIndex {
-            let candidate = String(text[dot...])
-            if candidate.utf8.count <= 17 {
-                ext = candidate
-                base = String(text[..<dot])
-            }
-        }
-        var scalars = String.UnicodeScalarView()
-        var bytes = ext.utf8.count
-        for scalar in base.unicodeScalars {
-            let size = String(scalar).utf8.count
-            if bytes + size > limit { break }
-            scalars.append(scalar)
-            bytes += size
-        }
-        let result = String(scalars) + ext
-        return result.isEmpty ? "File" : result
-    }
-
-    /// "myfile 2.pdf", "myfile 3.pdf" … (`n` ≥ 1: the n-th name tried; 1 is the name itself). The same numbering as every paste.
-    public static func numbered(_ name: String, _ n: Int) -> String {
-        guard n > 1 else { return name }
-        let ns = name as NSString
-        let ext = ns.pathExtension
-        let stem = ext.isEmpty ? name : ns.deletingPathExtension
-        return ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
-    }
+    /// "myfile 2.pdf", "myfile 3.pdf" … (`n` ≥ 1: the n-th name tried; 1 is the name itself). The numbering of rule book §11.7.
+    public static func numbered(_ name: String, _ n: Int) -> String { SuperDropNameRules.mac.numbered(name, n, isFolder: false) }
 
     /// "Photos 2", "Photos 3" … for a folder or a package (its dots are no extension). `n` ≥ 1 as in `numbered`.
-    public static func numberedFolder(_ name: String, _ n: Int) -> String { n > 1 ? "\(name) \(n)" : name }
+    public static func numberedFolder(_ name: String, _ n: Int) -> String { SuperDropNameRules.mac.numbered(name, n, isFolder: true) }
 
     /// Is there room for a file of `size` bytes when `available` bytes are free? A file must leave a little behind it (64 MiB) so
     /// the Mac is not filled to the last byte by a sender.
@@ -95,5 +57,12 @@ extension SuperDropReceiving {
     public static func freeBytes(in folder: URL) -> Int64? {
         let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage
+    }
+
+    /// The biggest file the volume `folder` is on can hold, as the volume itself says (`volumeMaximumFileSizeKey`: 4 GiB − 1 on FAT32, 16 EiB on APFS). Asked,
+    /// never guessed from the name of the format. `nil` when the volume does not say.
+    public static func maxFileSize(in folder: URL) -> Int64? {
+        let values = try? folder.resourceValues(forKeys: [.volumeMaximumFileSizeKey])
+        return values?.volumeMaximumFileSize.map { Int64($0) }
     }
 }

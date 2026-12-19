@@ -8,6 +8,8 @@ public enum SuperDropOutcome: Equatable, Sendable {
     case declined
     /// The receiving computer has no room.
     case noSpace
+    /// A file of the transfer is bigger than the receiving volume can hold (`max`: how big a file may be there, if it said).
+    case tooLarge(max: Int64?)
     /// The receiving computer had too many questions or connections open.
     case busy
     /// Nobody answered the question (sender: the line closed or 2 minutes passed with no answer; receiver: the 2 minutes ran out).
@@ -39,8 +41,8 @@ public enum SuperDropFailure: Equatable, Sendable {
 /// What a machine asks the app to do.
 public enum SuperDropAction: Equatable, Sendable {
     case send(SuperDropMessage)
-    /// Receiver: show the question (`hasRoom` false: Accept is off).
-    case ask(SuperDropOffer, hasRoom: Bool)
+    /// Receiver: show the question (`hasRoom` false: Accept is off). `limit`: the question is shown because a file is over what the volume can hold (§10.3).
+    case ask(SuperDropOffer, hasRoom: Bool, limit: Int64? = nil)
     /// Receiver: the person said yes and the list is complete and good — make the working tree (the app opens its working place).
     case beginWriting(SuperDropOffer)
     /// Receiver: file entry `index` of the list begins — open it (size from the list).
@@ -106,13 +108,29 @@ public struct SuperDropReceiveMachine: Sendable {
     public private(set) var outcome: SuperDropOutcome?
     private let hello: SuperDropMessage
     private let freeBytes: Int64?
+    private let maxFileSize: Int64?
+    private let rules: SuperDropNameRules
+    private let destinationLength: Int
     private var acceptedByPerson = false
     /// Where in `list.entries` the search for the next file entry goes on.
     private var cursor = 0
 
-    public init(helloName: String, os: String, freeBytes: Int64?) {
+    /// `maxFileSize`: the biggest file the volume it writes to can hold (`nil` = not known: the write itself will say). `rules`, `destinationLength`: the name rules
+    /// of the system it runs on and the length of the destination folder's path, in that system's units (§11).
+    public init(
+        helloName: String, os: String, freeBytes: Int64?, maxFileSize: Int64? = nil, rules: SuperDropNameRules = .mac, destinationLength: Int = 0
+    ) {
         hello = .hello(versions: SuperDropVersions.supported, name: helloName, os: os)
         self.freeBytes = freeBytes
+        self.maxFileSize = maxFileSize
+        self.rules = rules
+        self.destinationLength = destinationLength
+    }
+
+    /// What the list changed in the names (nil: nothing, or no list yet) — what `saved` tells the sender.
+    public var namesReport: SuperDropNamesReport? {
+        guard let list, list.changedCount > 0 else { return nil }
+        return SuperDropNamesReport(count: list.changedCount, changes: list.changes)
     }
 
     /// The person said yes and it is waiting for the rest of the list.
@@ -171,7 +189,7 @@ public struct SuperDropReceiveMachine: Sendable {
             return []
         case .verified(let good):
             guard phase == .verifying, let offer else { return [] }
-            if good { return [.send(.saved(id: offer.id))] + end(.done) }
+            if good { return [.send(.saved(id: offer.id, names: namesReport))] + end(.done) }
             return [.send(.error(code: "disk", id: offer.id))] + end(.failed(.disk))
         }
     }
@@ -192,10 +210,14 @@ public struct SuperDropReceiveMachine: Sendable {
             return []
         case (.awaitOffer, .offer(let offer)):
             self.offer = offer
+            // a file the volume can never hold is the more specific reason, so it is said before "not enough space"
+            if let maxFileSize, offer.largest > maxFileSize {
+                return [.ask(offer, hasRoom: false, limit: maxFileSize), .send(.decline(id: offer.id, reason: .size, max: maxFileSize))] + end(.tooLarge(max: maxFileSize))
+            }
             guard SuperDropReceiving.hasRoom(size: offer.size, available: freeBytes) else {
                 return [.ask(offer, hasRoom: false), .send(.decline(id: offer.id, reason: .space))] + end(.noSpace)
             }
-            list = SuperDropList(offer: offer)
+            list = SuperDropList(offer: offer, rules: rules, destinationLength: destinationLength)
             phase = .asking
             return [.ask(offer, hasRoom: true)]
         case (.asking, .list(let id, let part, let entries, let last)) where id == offer?.id:
@@ -203,6 +225,10 @@ public struct SuperDropReceiveMachine: Sendable {
             list = nil
             if current.add(part: part, entries: entries, last: last) != nil { return end(.failed(.protocolViolation)) }
             list = current
+            // a sender may have said nothing (or less) about its biggest file: the list itself is the proof
+            if last, let maxFileSize, current.largestFile > maxFileSize, let offer {
+                return [.send(.decline(id: offer.id, reason: .size, max: maxFileSize))] + end(.tooLarge(max: maxFileSize))
+            }
             if last, acceptedByPerson, let offer { return beginReceiving(offer) }
             return []
         case (.asking, .cancel(let id, _)) where id == offer?.id, (.receiving, .cancel(let id, _)) where id == offer?.id:
@@ -272,6 +298,8 @@ public struct SuperDropSendMachine: Sendable {
     public let offer: SuperDropOffer
     public private(set) var outcome: SuperDropOutcome?
     public private(set) var peerVersion: Int?
+    /// What the receiver said it changed in the names (from its `saved`; nil = nothing, or it did not say).
+    public private(set) var peerNames: SuperDropNamesReport?
     private let hello: SuperDropMessage
 
     public init(offer: SuperDropOffer, helloName: String, os: String) {
@@ -325,16 +353,18 @@ public struct SuperDropSendMachine: Sendable {
         case (.awaitAnswer, .accept(let id)) where id == offer.id:
             phase = .sending
             return [.beginSending]
-        case (.awaitAnswer, .decline(let id, let reason)) where id == offer.id:
+        case (.awaitAnswer, .decline(let id, let reason, let max)) where id == offer.id:
             switch reason {
             case .space: return end(.noSpace)
             case .busy: return end(.busy)
+            case .size: return end(.tooLarge(max: max))
             case nil: return end(.declined)
             }
         case (.awaitAnswer, .cancel(let id, _)) where id == offer.id, (.sending, .cancel(let id, _)) where id == offer.id,
             (.awaitSaved, .cancel(let id, _)) where id == offer.id:
             return end(.cancelledByPeer)
-        case (.awaitSaved, .saved(let id)) where id == offer.id:
+        case (.awaitSaved, .saved(let id, let names)) where id == offer.id:
+            peerNames = names
             return end(.done)
         case (_, .error(let code, _, _)):
             switch code {

@@ -28,6 +28,12 @@ final class SuperDropIncoming: TransferQuestionCard {
     let offer: SuperDropOffer
     /// False: the file does not fit. The sender has been told; the card says so and has no Accept.
     let hasRoom: Bool
+    /// Not nil: a file of the transfer is bigger than this Mac's volume can hold (the most a file may be there). The card says so and has no Accept (NB5).
+    let tooLargeLimit: Int64?
+    /// The names this Mac changes (or changed) to be able to write the transfer (NB5); nil = none.
+    private(set) var names: SuperDropNamesReport?
+    /// This computer's name, for "N names were changed on …".
+    let computerName: String
     private(set) var state = State.asking
     private(set) var bytes: Int64 = 0
     private(set) var savedPath: String?
@@ -47,10 +53,15 @@ final class SuperDropIncoming: TransferQuestionCard {
     @ObservationIgnored fileprivate var lastFiles = 0
     @ObservationIgnored fileprivate var awake: (any NSObjectProtocol)?
 
-    init(from: SuperDropPerson, offer: SuperDropOffer, hasRoom: Bool, session: SuperDropReceiverSession) {
+    init(
+        from: SuperDropPerson, offer: SuperDropOffer, hasRoom: Bool, session: SuperDropReceiverSession, tooLargeLimit: Int64? = nil,
+        computerName: String = ""
+    ) {
         self.from = from
         self.offer = offer
         self.hasRoom = hasRoom
+        self.tooLargeLimit = tooLargeLimit
+        self.computerName = computerName
         self.session = session
         transferID = offer.id
         questionState = SuperDropQuestionState(hasRoom: hasRoom)
@@ -78,6 +89,7 @@ final class SuperDropIncoming: TransferQuestionCard {
     }
 
     fileprivate func setBytes(_ value: Int64) { bytes = value }
+    fileprivate func setNames(_ report: SuperDropNamesReport?) { names = report }
     fileprivate func setFile(_ path: String, done: Int) {
         current = path
         filesDone = done
@@ -119,6 +131,8 @@ final class SuperDropOutgoing: Identifiable {
     private(set) var current = ""
     private(set) var filesDone = 0
     private(set) var reason: String?
+    /// What the receiving computer said it changed in the names (its `saved`, NB5); nil = none.
+    private(set) var names: SuperDropNamesReport?
     @ObservationIgnored fileprivate var session: SuperDropSenderSession?
     @ObservationIgnored fileprivate var transfer: Transfer?
     @ObservationIgnored fileprivate var lastBytes: Int64 = 0
@@ -161,6 +175,7 @@ final class SuperDropOutgoing: Identifiable {
         state = new
         self.reason = reason
     }
+    fileprivate func setNames(_ report: SuperDropNamesReport?) { names = report }
     fileprivate func setOffer(_ offer: SuperDropOffer, manifest: SuperDropManifest) {
         size = offer.size
         transferID = offer.id
@@ -257,10 +272,13 @@ final class SuperDropExchanges {
         let destination = Self.downloads()
         let line = SuperDropLine(connection: connection, queue: DispatchQueue(label: "app.superexplorer.superdrop.receive"))
         let forced = environment.superDropFreeBytes
+        let forcedMax = environment.superDropMaxFileBytes
         let answer = Double(environment.superDropAnswerTimeoutMilliseconds ?? SuperDropReceiving.answerSeconds * 1000) / 1000
         let session = SuperDropReceiverSession(
             line: line, helloName: me.name, os: me.os.token, destination: destination, ops: AppServices.shared.fileOperations,
-            freeBytes: { forced ?? Self.freeBytes(in: destination) }, answerSeconds: answer)
+            freeBytes: { forced ?? Self.freeBytes(in: destination) },
+            maxFileSize: { forcedMax ?? SuperDropReceiving.maxFileSize(in: destination) },
+            rules: SuperDropNameRules(system: environment.superDropReceiverRules ?? .mac), answerSeconds: answer)
         let gate = self.gate
         let key = ObjectIdentifier(session)
         session.onQuestion = { [weak self] question in
@@ -271,6 +289,7 @@ final class SuperDropExchanges {
         }
         // the question is answered: the same sender may ask the next one while this transfer runs (rule book §9.6)
         session.onAccepted = { gate.answered(peer: session.peerID, key: key) }
+        session.onNames = { [weak self] report in Self.onMain { self?.namesKnown(report, session: session) } }
         session.onBytes = { [weak self] bytes in Self.onMain { self?.received(bytes, session: session) } }
         session.onFile = { [weak self] path, done in Self.onMain { self?.receivedFile(path, done: done, session: session) } }
         session.onEnd = { [weak self] outcome, urls in
@@ -290,7 +309,7 @@ final class SuperDropExchanges {
         let name = question.peerName.isEmpty ? SuperDropName.fallback(for: question.peer) : question.peerName
         let model = SuperDropIncoming(
             from: SuperDropPerson(id: question.peer, name: name, os: question.peerOS), offer: question.offer, hasRoom: question.hasRoom,
-            session: session)
+            session: session, tooLargeLimit: question.tooLargeLimit, computerName: me?.name ?? "")
         models[ObjectIdentifier(session)] = model
         incoming.append(model)
         if incoming.count > 24 { incoming.removeAll { !$0.isOpen && $0.state != .receiving && incoming.count > 24 } }
@@ -350,10 +369,24 @@ final class SuperDropExchanges {
         let session = model.session
         _ = transfer.tracker.onCancel { session.cancel() }
         model.transfer = transfer
+        if let names = model.names { Self.showNames(names, computer: model.computerName, on: transfer) }
         model.awake = Self.stayAwake(String(localized: "Receiving files with Super Drop"))
         awakeStarted += 1
         model.finish(.receiving)
         session.accept()
+    }
+
+    /// The list is in and the receiving system changes some names (NB5): the card says so before the person answers, the row while it runs.
+    private func namesKnown(_ report: SuperDropNamesReport, session: SuperDropReceiverSession) {
+        guard let model = models[ObjectIdentifier(session)] else { return }
+        model.setNames(report)
+        if let transfer = model.transfer { Self.showNames(report, computer: model.computerName, on: transfer) }
+        questionsChanged()
+    }
+
+    private static func showNames(_ report: SuperDropNamesReport, computer: String, on transfer: Transfer) {
+        transfer.changedNames = report
+        transfer.changedNamesComputer = computer
     }
 
     private func received(_ bytes: Int64, session: SuperDropReceiverSession) {
@@ -412,6 +445,7 @@ final class SuperDropExchanges {
         case .done:
             let quarantined = files.first.map { SuperDropQuarantine.attribute(of: $0) != nil } ?? false
             model.finish(.saved, saved: files, quarantined: quarantined)
+            if let report = session.names { model.setNames(report) }
             if let first = files.first {
                 // ONE journal entry for the whole transfer, with every top-level item: ⌘Z sends all of them to the Trash (U1's stamps apply)
                 _ = AppServices.shared.journal.record(.receive, items: files.map { JournalItem(from: nil, to: $0) })
@@ -422,6 +456,7 @@ final class SuperDropExchanges {
         case .declined: model.finish(.declined)
         case .noAnswer: model.finish(.timedOut)
         case .noSpace: model.finish(.failed, reason: String(localized: "There isn’t enough space on this Mac."))
+        case .tooLarge: model.finish(.failed, reason: String(localized: "A file is bigger than this Mac’s disk can hold."))
         case .busy, .senderGaveUp, .cancelledByPeer: model.finish(.cancelled, reason: String(localized: "Cancelled by \(sender)"))
         case .cancelledByUser: model.finish(.cancelled)
         case .failed(let failure):
@@ -429,7 +464,7 @@ final class SuperDropExchanges {
         }
         if wasAccepted {
             switch outcome {
-            case .noSpace, .failed:
+            case .noSpace, .tooLarge, .failed:
                 notifications.announce(
                     .notSaved(name: model.displayName, sender: line, peer: peerID, reason: model.reason ?? String(localized: "Something went wrong.")),
                     transferID: model.transferID)
@@ -574,10 +609,20 @@ final class SuperDropExchanges {
         switch outcome {
         case .done:
             model.setBytes(model.size)
+            model.setNames(model.session?.names)
             model.set(.sent)
         case .declined: model.set(.declined)
         case .noAnswer: model.set(.noAnswer)
-        case .noSpace: model.set(.failed, reason: String(localized: "Not enough space on \(computer)"))
+        case .noSpace:
+            let size = ByteCountFormatter.string(fromByteCount: model.size, countStyle: .file)
+            model.set(.failed, reason: String(localized: "Not enough space on \(computer) for \(size)"))
+        case .tooLarge(let max):
+            if let max {
+                let limit = ByteCountFormatter.string(fromByteCount: max, countStyle: .binary)
+                model.set(.failed, reason: String(localized: "\(computer) can’t store files over \(limit)"))
+            } else {
+                model.set(.failed, reason: String(localized: "\(computer) can’t store a file this big"))
+            }
         case .busy: model.set(.failed, reason: String(localized: "\(computer) is busy. Try again in a moment."))
         case .cancelledByUser: model.set(.cancelled)
         case .cancelledByPeer, .senderGaveUp: model.set(.cancelled, reason: String(localized: "Cancelled by \(computer)"))
@@ -636,6 +681,12 @@ final class SuperDropExchanges {
 
     // MARK: for the test state
 
+    /// The report as the driver reads it: the count and every listed change.
+    static func namesState(_ report: SuperDropNamesReport?) -> Any {
+        guard let report else { return NSNull() }
+        return ["count": report.count, "list": report.changes.map { ["from": $0.from, "to": $0.to] }]
+    }
+
     var refusedState: [[String: Any]] { refused.map { ["reason": $0] } }
 
     var testState: [String: Any] {
@@ -649,7 +700,8 @@ final class SuperDropExchanges {
                     "reason": model.reason ?? NSNull(), "title": model.questionTitle, "items": model.offer.itemCount,
                     "files": model.offer.count, "folders": model.offer.folders, "top": model.offer.top, "links": model.offer.links,
                     "topNames": model.offer.items.map { ["name": $0.name, "folder": $0.isFolder] }, "current": model.current,
-                    "filesDone": model.filesDone, "savedPaths": model.savedPaths,
+                    "filesDone": model.filesDone, "savedPaths": model.savedPaths, "tooLargeLimit": model.tooLargeLimit ?? NSNull(),
+                    "names": Self.namesState(model.names),
                 ]
             },
             "outgoing": outgoing.map { model -> [String: Any] in
@@ -658,7 +710,7 @@ final class SuperDropExchanges {
                     "size": model.size, "state": model.state.rawValue, "bytes": model.bytes, "reason": model.reason ?? NSNull(),
                     "status": model.statusText, "items": model.items, "files": model.files, "links": model.links,
                     "current": model.current, "filesDone": model.filesDone, "sequence": model.sequence,
-                    "queued": model.state == .queued,
+                    "queued": model.state == .queued, "names": Self.namesState(model.names),
                 ]
             },
             "connections": gate.live, "awake": ["started": awakeStarted, "ended": awakeEnded, "active": awakeStarted - awakeEnded],

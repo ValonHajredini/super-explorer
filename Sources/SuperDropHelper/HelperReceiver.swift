@@ -100,10 +100,13 @@ final class HelperReceiver {
         let destination = SuperDropReceiving.downloadsFolder(environment: environment)
         let line = SuperDropLine(connection: connection, queue: DispatchQueue(label: "app.superexplorer.superdrop.helper.receive"))
         let forced = environment.superDropFreeBytes
+        let forcedMax = environment.superDropMaxFileBytes
         let answer = Double(environment.superDropAnswerTimeoutMilliseconds ?? SuperDropReceiving.answerSeconds * 1000) / 1000
         let session = SuperDropReceiverSession(
             line: line, helloName: me.name, os: me.os.token, destination: destination, ops: ops,
-            freeBytes: { forced ?? SuperDropReceiving.freeBytes(in: destination) }, answerSeconds: answer)
+            freeBytes: { forced ?? SuperDropReceiving.freeBytes(in: destination) },
+            maxFileSize: { forcedMax ?? SuperDropReceiving.maxFileSize(in: destination) }, rules: SuperDropNameRules(system: environment.superDropReceiverRules ?? .mac),
+            answerSeconds: answer)
         let gate = self.gate
         let key = ObjectIdentifier(session)
         session.onQuestion = { [weak self] question in
@@ -175,6 +178,9 @@ final class HelperReceiver {
         case .noSpace:
             model.state = .failed
             model.reason = String(localized: "There isn’t enough space on this Mac.")
+        case .tooLarge:
+            model.state = .failed
+            model.reason = String(localized: "A file is bigger than this Mac’s disk can hold.")
         case .busy, .senderGaveUp, .cancelledByPeer:
             model.state = .cancelled
             model.reason = String(localized: "“\(sender)” cancelled.")

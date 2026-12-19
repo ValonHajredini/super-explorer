@@ -15,6 +15,8 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         public var peerOS: SuperDropOS
         /// False: there is no room for the transfer; the question is only shown, Accept is off, and the sender has been told.
         public var hasRoom: Bool
+        /// Not nil: the question is shown only because a file is bigger than the volume can hold (the number is the most a file may be there); Accept is off.
+        public var tooLargeLimit: Int64?
     }
 
     public enum Verdict: Sendable { case show, busy }
@@ -25,6 +27,8 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     private let helloName: String
     private let os: String
     private let freeBytes: @Sendable () -> Int64?
+    private let maxFileSize: @Sendable () -> Int64?
+    private let rules: SuperDropNameRules
     private let answerSeconds: Double
     private let helloSeconds: Double
     private let idleSeconds: Double
@@ -40,6 +44,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     private var answerTimer: DispatchWorkItem?
     private var idleTimer: DispatchWorkItem?
     private var ended = false
+    private var namesTold = false
 
     /// Asked when a question is ready: `.busy` when another question from the same computer is open.
     public var onQuestion: (@Sendable (Question) -> Verdict)?
@@ -47,17 +52,22 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     public var onBytes: (@Sendable (Int64) -> Void)?
     /// The file now being received (its path in the list) and how many files are finished.
     public var onFile: (@Sendable (String, Int) -> Void)?
+    /// The whole list is in and some of its names are not what the sender wrote (§11): what will be changed, before anything is written.
+    public var onNames: (@Sendable (SuperDropNamesReport) -> Void)?
     /// The person said yes (the list may still be arriving; the files follow).
     public var onAccepted: (@Sendable () -> Void)?
     /// The line is closed: how it ended and, for `.done`, where each top-level item landed (in the list's order).
     public var onEnd: (@Sendable (SuperDropOutcome, [URL]) -> Void)?
     public private(set) var offer: SuperDropOffer?
+    /// What was changed in the names when the transfer was saved (set before `onEnd` is called on a saved transfer).
+    public private(set) var names: SuperDropNamesReport?
     /// The ID the other end's certificate showed (read on the line's queue).
     public var peerID: SuperDropID? { peer }
 
     public init(
         line: SuperDropLine, helloName: String, os: String, destination: URL, ops: FileOperations,
-        freeBytes: @escaping @Sendable () -> Int64? = { nil }, answerSeconds: Double = Double(SuperDropReceiving.answerSeconds),
+        freeBytes: @escaping @Sendable () -> Int64? = { nil }, maxFileSize: @escaping @Sendable () -> Int64? = { nil },
+        rules: SuperDropNameRules = .mac, answerSeconds: Double = Double(SuperDropReceiving.answerSeconds),
         helloSeconds: Double = Double(SuperDropReceiving.helloSeconds), idleSeconds: Double = Double(SuperDropReceiving.idleSeconds)
     ) {
         self.line = line
@@ -66,6 +76,8 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         self.helloName = helloName
         self.os = os
         self.freeBytes = freeBytes
+        self.maxFileSize = maxFileSize
+        self.rules = rules
         self.answerSeconds = answerSeconds
         self.helloSeconds = helloSeconds
         self.idleSeconds = idleSeconds
@@ -99,7 +111,9 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         }
         peer = certificatePeer
         // the free space is looked at when the offer comes (the machine is made with it then)
-        machine = SuperDropReceiveMachine(helloName: helloName, os: os, freeBytes: freeBytes())
+        machine = SuperDropReceiveMachine(
+            helloName: helloName, os: os, freeBytes: freeBytes(), maxFileSize: maxFileSize(), rules: rules,
+            destinationLength: rules.length(destination.path))
         run(machine.handle(.start))
     }
 
@@ -117,6 +131,10 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                 }
                 if case .offer(let offer) = message { self.offer = offer }
                 run(machine.handle(.received(message)))
+                if !namesTold, !ended, machine.list?.isComplete == true, let report = machine.namesReport {
+                    namesTold = true
+                    onNames?(report)
+                }
             }
         case .data(let offset, let bytes):
             let actions = machine.handle(.dataReceived(offset: offset, count: bytes.count))
@@ -147,10 +165,10 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             switch action {
             case .send(let message):
                 if !ended { line.send(.control(SuperDropMessages.encode(message))) }
-            case .ask(let offer, let hasRoom):
+            case .ask(let offer, let hasRoom, let limit):
                 helloTimer?.cancel()
                 guard let peer else { break }
-                let question = Question(offer: offer, peer: peer, peerName: peerName, peerOS: peerOS, hasRoom: hasRoom)
+                let question = Question(offer: offer, peer: peer, peerName: peerName, peerOS: peerOS, hasRoom: hasRoom, tooLargeLimit: limit)
                 let verdict = onQuestion?(question) ?? .show
                 if verdict == .busy {
                     run(machine.handle(.busy))
@@ -234,6 +252,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         // whatever is left of the hidden working place goes: nothing of a transfer that did not finish is kept (after landing it is an empty tree)
         if let holder { ops.endReceive(holder) }
         holder = nil
+        if outcome == .done { names = machine.namesReport }
         line.finish()
         onEnd?(outcome, outcome == .done ? saved : [])
         // let go of everything the app hung on this session (they point back at it): it is released with its line
@@ -241,6 +260,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         onBytes = nil
         onFile = nil
         onAccepted = nil
+        onNames = nil
         onEnd = nil
     }
 

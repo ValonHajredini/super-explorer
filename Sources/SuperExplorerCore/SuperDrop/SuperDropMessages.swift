@@ -29,11 +29,13 @@ public struct SuperDropOffer: Equatable, Sendable {
     public var items: [SuperDropOfferItem]
     /// How many links the sender left out (§9.9).
     public var links: Int
+    /// The size of the biggest file of the transfer (0 = the sender did not say): a receiver whose file system cannot hold it says no before the person is asked (§10.3).
+    public var largest: Int64
     /// A type identifier (a UTI such as `com.adobe.pdf`, or a file extension) for the card's picture; only for one file; may be empty.
     public var kind: String
 
     public init(
-        id: String, count: Int, folders: Int, size: Int64, top: Int, items: [SuperDropOfferItem], links: Int = 0, kind: String = ""
+        id: String, count: Int, folders: Int, size: Int64, top: Int, items: [SuperDropOfferItem], links: Int = 0, largest: Int64 = 0, kind: String = ""
     ) {
         self.id = id
         self.count = count
@@ -42,6 +44,7 @@ public struct SuperDropOffer: Equatable, Sendable {
         self.top = top
         self.items = items
         self.links = links
+        self.largest = largest
         self.kind = kind
     }
 
@@ -92,6 +95,19 @@ public enum SuperDropDeclineReason: String, Equatable, Sendable {
     case space
     /// The receiving computer is busy with another question (one at a time per sender) or has too many connections.
     case busy
+    /// A file of the transfer is bigger than the receiving volume can hold (`max` says how big a file may be there, §10.3).
+    case size
+}
+
+/// What the receiver tells the sender in `saved` about the names it had to change (rule book §9.3, §11.5). Both members are the receiver's own words: a sender that
+/// ignores them still has its `saved`. At most `SuperDropList.maxReported` changes are listed; `count` is how many there were.
+public struct SuperDropNamesReport: Equatable, Sendable {
+    public var count: Int
+    public var changes: [SuperDropNameChange]
+    public init(count: Int, changes: [SuperDropNameChange]) {
+        self.count = count
+        self.changes = changes
+    }
 }
 
 /// Why a side cancelled (the `reason` of a `cancel`, §9.3). An unknown word is read as no reason.
@@ -110,7 +126,8 @@ public enum SuperDropMessage: Equatable, Sendable {
     /// A part of the list of everything that is sent (§9.10).
     case list(id: String, part: Int, entries: [SuperDropEntry], last: Bool)
     case accept(id: String)
-    case decline(id: String, reason: SuperDropDeclineReason?)
+    /// `max`: with the reason `size`, the largest file the receiving volume can hold, in bytes.
+    case decline(id: String, reason: SuperDropDeclineReason?, max: Int64? = nil)
     /// Either side stops the transfer.
     case cancel(id: String, reason: SuperDropCancelReason? = nil)
     /// The bytes of file entry `index` follow.
@@ -120,7 +137,8 @@ public enum SuperDropMessage: Equatable, Sendable {
     /// The sender has sent every file.
     case done(id: String)
     /// The receiver has everything, every file checked, every item in place.
-    case saved(id: String)
+    /// `names`: what the receiver changed in the names (absent when it changed none).
+    case saved(id: String, names: SuperDropNamesReport? = nil)
     /// A failure. `code`: `version` · `checksum` · `size` · `protocol` · `busy` · `space` · `disk` · `internal`; the connection is closed after it.
     /// `index`: the list index of the file it concerns, if any.
     case error(code: String, id: String?, index: Int? = nil)
@@ -138,6 +156,8 @@ public enum SuperDropMessages {
     /// How much of a `list` part a sender fills (a control message may hold 64 KiB), and how many entries it holds at most.
     public static let listPartBytes = 60_000
     public static let listPartEntries = 2_000
+    /// How much of the `names` report of a `saved` is written (the rest of the frame is the message itself).
+    public static let reportBytes = 56_000
 
     // MARK: reading
 
@@ -228,7 +248,7 @@ public enum SuperDropMessages {
                 switch type {
                 case "accept": return .success(.accept(id: id))
                 case "done": return .success(.done(id: id))
-                default: return .success(.saved(id: id))
+                default: return .success(.saved(id: id, names: decodeNames(object["names"])))
                 }
             }
         case "cancel":
@@ -245,7 +265,9 @@ public enum SuperDropMessages {
             case .success(let id):
                 // an unknown reason is read as no reason: a later app may have more of them
                 let reason = (object["reason"] as? String).flatMap { SuperDropDeclineReason(rawValue: $0) }
-                return .success(.decline(id: id, reason: reason))
+                var max: Int64?
+                if reason == .size, let raw = object["max"], let value = SuperDropJSON.integer(raw), (0...SuperDropOffer.maxSize).contains(value) { max = value }
+                return .success(.decline(id: id, reason: reason, max: max))
             }
         case "error":
             switch string("code", maxBytes: 32) {
@@ -295,8 +317,28 @@ public enum SuperDropMessages {
             guard let text = rawKind as? String, !(rawKind is NSNumber), text.utf8.count <= SuperDropOffer.maxKindBytes else { return .failure(.invalid("kind")) }
             kind = text
         }
+        var largest: Int64 = 0
+        if let raw = object["largest"] {
+            guard let value = SuperDropJSON.integer(raw), (0...SuperDropOffer.maxSize).contains(value) else { return .failure(.invalid("largest")) }
+            largest = value
+        }
         return .success(
-            .offer(SuperDropOffer(id: id, count: Int(count), folders: Int(folders), size: size, top: Int(top), items: items, links: links, kind: kind)))
+            .offer(SuperDropOffer(id: id, count: Int(count), folders: Int(folders), size: size, top: Int(top), items: items, links: links, largest: largest, kind: kind)))
+    }
+
+    /// The `names` member of `saved`, read leniently: a report that is not well formed is no report (the transfer is saved either way, §9.8).
+    private static func decodeNames(_ raw: Any?) -> SuperDropNamesReport? {
+        guard let object = raw as? [String: Any], let rawCount = object["n"], let count = SuperDropJSON.integer(rawCount),
+            (1...Int64(SuperDropPaths.maxEntries)).contains(count)
+        else { return nil }
+        var changes: [SuperDropNameChange] = []
+        for element in (object["list"] as? [Any] ?? []).prefix(SuperDropList.maxReported) {
+            guard let item = element as? [String: Any], let from = item["from"] as? String, let to = item["to"] as? String,
+                from.utf8.count <= SuperDropPaths.maxPathBytes, to.utf8.count <= SuperDropPaths.maxPathBytes
+            else { continue }
+            changes.append(SuperDropNameChange(from: from, to: to))
+        }
+        return SuperDropNamesReport(count: Int(count), changes: changes)
     }
 
     private static func failure<T>(_ result: Result<T, SuperDropMessageError>) -> SuperDropMessageError {
@@ -322,6 +364,7 @@ public enum SuperDropMessages {
                 ("size", String(offer.size)), ("top", String(offer.top)), ("items", "[" + items.joined(separator: ",") + "]"),
             ]
             if offer.links > 0 { fields.append(("links", String(offer.links))) }
+            if offer.largest > 0 { fields.append(("largest", String(offer.largest))) }
             if !offer.kind.isEmpty { fields.append(("kind", text(offer.kind))) }
         case .list(let id, let part, let entries, let last):
             let rows = entries.map { entry in
@@ -330,9 +373,10 @@ public enum SuperDropMessages {
             fields = [("t", text("list")), ("id", text(id)), ("part", String(part)), ("entries", "[" + rows.joined(separator: ",") + "]")]
             if last { fields.append(("last", "true")) }
         case .accept(let id): fields = [("t", text("accept")), ("id", text(id))]
-        case .decline(let id, let reason):
+        case .decline(let id, let reason, let max):
             fields = [("t", text("decline")), ("id", text(id))]
             if let reason { fields.append(("reason", text(reason.rawValue))) }
+            if reason == .size, let max { fields.append(("max", String(max))) }
         case .cancel(let id, let reason):
             fields = [("t", text("cancel")), ("id", text(id))]
             if let reason { fields.append(("reason", text(reason.rawValue))) }
@@ -340,7 +384,20 @@ public enum SuperDropMessages {
         case .fileEnd(let id, let index, let sha256):
             fields = [("t", text("fileend")), ("id", text(id)), ("i", String(index)), ("sha256", text(sha256))]
         case .done(let id): fields = [("t", text("done")), ("id", text(id))]
-        case .saved(let id): fields = [("t", text("saved")), ("id", text(id))]
+        case .saved(let id, let names):
+            fields = [("t", text("saved")), ("id", text(id))]
+            if let names, names.count > 0 {
+                // the frame holds 64 KiB: the list stops before it would not fit (the count still says how many there were)
+                var rows: [String] = []
+                var bytes = 0
+                for change in names.changes.prefix(SuperDropList.maxReported) {
+                    let row = "{\"from\":\(text(change.from)),\"to\":\(text(change.to))}"
+                    if bytes + row.utf8.count > reportBytes { break }
+                    bytes += row.utf8.count + 1
+                    rows.append(row)
+                }
+                fields.append(("names", "{\"n\":\(names.count),\"list\":[" + rows.joined(separator: ",") + "]}"))
+            }
         case .error(let code, let id, let index):
             fields = [("t", text("error")), ("code", text(code))]
             if let id { fields.append(("id", text(id))) }
