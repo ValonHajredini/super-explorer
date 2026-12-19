@@ -686,13 +686,22 @@ the stream of the file is its data, then the first big attribute, then the secon
 |---|---|
 | `com.apple.quarantine` | The receiver's own mark is the only one (§10.5). The sender's would be the sender's claim about where the file came from. |
 | `com.apple.provenance`, `com.apple.macl`, `com.apple.rootless`, anything under `com.apple.system.` | System bookkeeping: what the system itself decides about a file on that disk, never something to import (it can grant or deny access). |
-| `com.apple.lastuseddate#PS`, `com.apple.metadata:kMDItemWhereFroms`, `com.apple.metadata:kMDItemResumableCopy`, `com.apple.application-instance`, `com.apple.metadata:kMDLabel_…` | Personal or machine-local (where the sender downloaded it from, what it opened last, the sender's Spotlight index). |
+| `com.apple.lastuseddate#PS`, `com.apple.metadata:kMDItemWhereFroms`, `com.apple.metadata:kMDItemDownloadedDate`, `com.apple.metadata:kMDItemResumableCopy`, `com.apple.application-instance`, `com.apple.metadata:kMDLabel_…` | Personal or machine-local (where and when the sender downloaded it, what it opened last, the sender's Spotlight index). |
 | `com.apple.finder.copy.…`, `com.apple.fileprovider.…`, `com.apple.diskimages.…`, `com.apple.appstore.…` | Tied to a particular copy, cloud provider, disk image or store receipt. |
 | access control lists | Never read, never sent, never applied. |
+
+**The privacy decision.** A transfer sends a file's *own* properties and never the *sender's history*. The Where-From address (a browsing history: every site the sender downloaded from, often with the page and
+the account in the URL), the download date, the last-opened date and the sender's Spotlight labels say what the **sender** did, not what the file is, so they are left out on **both** sides: the sender never reads
+them, a receiver never applies them. What stays is what the person made the file with or said about it: Finder tags and their colours, the Finder comment, the label and custom-icon flags in `FinderInfo`, the
+resource fork, the text encoding, a code signature's attributes, and the screenshot marks (`kMDItemIsScreenCapture`, …), which describe the file. Any other attribute (including one of an app of the user's own,
+`user.…`) is sent, because it is the user's data on that file; a person who does not want an attribute to travel removes it first. This list is a rule of the protocol, so the Windows app applies the same names.
 
 Names are compared without regard to case. **Everything else is sent** — in particular `com.apple.metadata:_kMDItemUserTags` (Finder tags with their colour digits, as the raw bytes),
 `com.apple.FinderInfo`, `com.apple.metadata:kMDItemFinderComment`, `com.apple.ResourceFork`, custom icons — and **the receiver applies only the names it accepts** (a valid name that is not denied);
 an attribute the volume refuses is **skipped, never a failure**. The receiver sets attributes on the open file / folder (`fsetxattr`), never by path.
+`com.apple.FinderInfo` is applied as sent: the system itself refuses any length but 32 bytes, and what its bits can do is only change how Finder draws the item (the alias, bundle, invisible,
+label and custom-icon flags) — nothing opens, runs or is reached through them (an alias flag on a folder, or a custom-icon flag with no `Icon\r`, shows a plain item); a receiver MAY clear bits it does not
+want but does not have to.
 
 **The limits** (measured on real Mac data — a typical file has 0 to 6 attributes under 300 bytes in all; a tagged, commented file with FinderInfo is ~400 bytes; a custom folder icon is ~100 KiB to 1 MiB; a Photos
 library item has a few; the biggest honest value seen was a 14 MiB resource fork — and they are the receiver's check **before it writes a byte**; breaking one closes the connection):

@@ -317,6 +317,10 @@ struct NB5b_WalkerTests {
         setXattr(tagged.path, "com.apple.metadata:_kMDItemUserTags", tagsValue(["Red\n6"]))
         setXattr(tagged.path, "com.apple.quarantine", Data("0081;00000000;Safari;".utf8))
         setXattr(tagged.path, "com.apple.provenance", Data(count: 11))
+        // the sender's history (rule book §12.5, the privacy decision): where and when it was downloaded, when it was last opened
+        setXattr(tagged.path, "com.apple.metadata:kMDItemWhereFroms", tagsValue(["https://example.invalid/private?account=1"]))
+        setXattr(tagged.path, "com.apple.metadata:kMDItemDownloadedDate", tagsValue(["2026-12-19"]))
+        setXattr(tagged.path, "com.apple.lastuseddate#PS", Data(count: 16))
         setCreated(plain.path, milliseconds: 1_600_000_000_000)
         chflags(tagged.path, UInt32(UF_HIDDEN))
         let manifest = try SuperDropWalker.walk([p.path("d")])
@@ -326,7 +330,7 @@ struct NB5b_WalkerTests {
         #expect(plainMac.created == 1_600_000_000_000)
         #expect(by["d/run.sh"]?.mac?.mode == 0o755)
         let taggedMac = try #require(by["d/tagged.txt"]?.mac)
-        #expect(taggedMac.attributes.map(\.name) == ["com.apple.metadata:_kMDItemUserTags"], "the sender's quarantine and provenance are never sent")
+        #expect(taggedMac.attributes.map(\.name) == ["com.apple.metadata:_kMDItemUserTags"], "the sender's quarantine, provenance and download history are never sent")
         #expect(taggedMac.isHidden)
         // a plain file's entry on the wire is small
         let wire = SuperDropMessages.encode(.list(id: "0123456789abcdef0123456789abcdef", part: 0, entries: [by["d/plain.txt"]!.wire], last: true))

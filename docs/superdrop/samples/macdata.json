@@ -1050,6 +1050,7 @@
    "com.apple.rootless",
    "com.apple.lastuseddate#ps",
    "com.apple.metadata:kMDItemWhereFroms",
+   "com.apple.metadata:kMDItemDownloadedDate",
    "com.apple.metadata:kMDItemResumableCopy",
    "com.apple.application-instance",
    "com.apple.system.Security",
@@ -1070,7 +1071,6 @@
    "com.apple.cs.CodeDirectory",
    "com.apple.cs.CodeRequirements",
    "com.apple.cs.CodeEntitlements",
-   "com.apple.metadata:kMDItemDownloadedDate",
    "com.apple.backup.excludeItem",
    "user.x",
    "public.note"
