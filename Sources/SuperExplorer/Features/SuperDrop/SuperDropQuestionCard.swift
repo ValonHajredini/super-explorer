@@ -66,7 +66,7 @@ struct SuperDropQuestionCard: View {
             }
             if let names = question.names {
                 SuperDropNamesLine(
-                    report: names, computer: question.computerName, future: question.state == .asking, identifier: "\(prefix).names")
+                    report: names, computer: nil, future: question.state == .asking, identifier: "\(prefix).names")
             }
             if let limit = question.tooLargeLimit {
                 let size = ByteCountFormatter.string(fromByteCount: limit, countStyle: .binary)

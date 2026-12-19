@@ -130,7 +130,7 @@ struct NB5_SuperDropNamesTests {
             try await office.app.waitUntil(timeout: 20, "the card says names will change") { Many.incoming($0)["names"]["count"].int == 5 }
             let els = try await office.app.elements()
             let line = try #require(els.first { $0.identifier == "superdrop.question.map.names.line" })
-            #expect((line.label + " " + line.value).contains("5 names will be changed on OFFICE-PC"), "\(line.label) / \(line.value)")
+            #expect((line.label + " " + line.value).contains("5 names will be changed to fit this computer"), "\(line.label) / \(line.value)")
             #expect(els.contains { $0.identifier == "superdrop.question.map.names.show" })
             _ = try await office.app.command("superdrop.test.accept")
 
@@ -146,7 +146,7 @@ struct NB5_SuperDropNamesTests {
             #expect(rowState.count == 1 && rowState[0]["visible"].bool == true, "early: \(early) now: \(rowState)")
             let rowEls = try await office.app.elements(target: "transfers")
             let rowLine = try #require(rowEls.first { $0.identifier == "transfers.row.0.names.line" }, "\(rowEls.map(\.identifier))")
-            #expect((rowLine.label + " " + rowLine.value).contains("5 names were changed on OFFICE-PC"))
+            #expect((rowLine.label + " " + rowLine.value).contains("5 names were changed to fit this computer"))
             #expect(rowState.count == 1, "\(rowState)")
             // in-process on purpose: the compositor's retries take longer than the copy, and the popover closes when the last transfer is over
             try await office.app.screenshot("NB5-names-changed\(suffix)", method: .inProcess, target: "transfers")

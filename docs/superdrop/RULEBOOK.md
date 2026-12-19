@@ -573,7 +573,7 @@ The receiver counts **how many entries were written under a name that is not the
 in list order, each `{"from": <the path the sender wrote>, "to": <the path as written>}` (whole paths, components joined by `/`, **the `to` of a nested entry is below its parent as that was written**; a folder that
 was renamed has its own pair and everything inside it has `to` below the new name, but only entries whose own component changed have a pair).
 
-- It tells **its own person** once it knows the whole list (the question card shows "N names will be changed" while it asks, and its row "N names were changed on THIS-COMPUTER" while and after it receives).
+- It tells **its own person** once it knows the whole list (the question card shows "N names will be changed to fit this computer" while it asks, and its row "N names were changed to fit this computer" while and after it receives: a person never reads the name of the computer they are sitting at).
 - It tells **the sender** with the `saved` message's `names` member (§9.3): `{"n":N,"list":[…]}`; `n` is the true number, `list` is at most 100 pairs and at most 56,000 bytes of JSON (so the control frame
   of 64 KiB always fits). With no change, `names` is left out. The sender shows "N names were changed on NAME" (1: "1 name was changed on NAME") with **Show**, which lists `from → to`, the first 100 and "and M more".
 - The list is shown in plain words, as text the person can read and VoiceOver can speak: "Report: 3?.pdf became Report_ 3_.pdf".

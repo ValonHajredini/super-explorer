@@ -201,11 +201,22 @@ struct NB4_SuperDropWalkerTests {
     @Test func twoNamesThatAreOneOnTheOtherSideAreSentAsTheyAre() throws {
         let s = try Scratch()
         try s.dir("d")
-        try s.file("d/Straße.txt")
-        try s.file("d/Strasse.txt")
-        // the sender does not judge: the receiving system numbers what its own rules make one (rule book §11.7)
+        // two names a Mac holds apart and Windows makes one (`?` becomes `_`). (Straße / Strasse would not do here: this APFS already holds them as ONE file.)
+        try s.file("d/a?b.txt")
+        try s.file("d/a_b.txt")
+        // the sender does not judge: both go, under their own names
         let manifest = try SuperDropWalker.walk([s.path("d")])
-        #expect(manifest.fileCount == 2 || manifest.fileCount == 1)  // one when this volume already holds them as one file
+        #expect(manifest.fileCount == 2)
+        #expect(Set(manifest.entries.map(\.path)) == ["d", "d/a?b.txt", "d/a_b.txt"])
+        let all = manifest.entries.map { SuperDropEntry(path: $0.path, size: $0.size, isFolder: $0.isFolder) }
+        // a Mac writes both as they are; a Windows computer numbers the second one and counts it as changed (the `?` too)
+        var mac = SuperDropList(offer: manifest.offer(), rules: .mac)
+        #expect(mac.add(part: 0, entries: all, last: true) == nil)
+        #expect(Set(mac.entries.map(\.path)) == ["d", "d/a?b.txt", "d/a_b.txt"] && mac.changedCount == 0)
+        var windows = SuperDropList(offer: manifest.offer(), rules: .windows)
+        #expect(windows.add(part: 0, entries: all, last: true) == nil)
+        #expect(Set(windows.entries.map(\.path)) == ["d", "d/a_b.txt", "d/a_b 2.txt"])
+        #expect(windows.changedCount == 2)
     }
 
     @Test func theListTheWalkMakesIsExactlyWhatTheReceiverAccepts() throws {
