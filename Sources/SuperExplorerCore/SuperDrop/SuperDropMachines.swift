@@ -72,8 +72,12 @@ public struct SuperDropReceiveMachine: Sendable {
         /// A frame or message that is not one (§9.1, §9.2): bad length, unknown type, bad JSON, a missing field, an unknown `t`.
         case malformed
         case userAccepted, userDeclined, userCancelled
+        /// The app has a question from this sender open already: answer `decline` with the reason `busy` (§9.5).
+        case busy
         case answerTimeout, helloTimeout
         case verified(Bool)
+        /// This computer could not write the file (disk full, folder gone…): tell the sender and end.
+        case diskFailed
         case connectionClosed
     }
 
@@ -119,6 +123,11 @@ public struct SuperDropReceiveMachine: Sendable {
             guard phase == .asking, let offer else { return [] }
             phase = .receiving
             return [.send(.accept(id: offer.id)), .beginWriting(offer)]
+        case .diskFailed:
+            return [.send(.error(code: "disk", id: offer?.id))] + end(.failed(.disk))
+        case .busy:
+            guard phase == .asking, let offer else { return [] }
+            return [.send(.decline(id: offer.id, reason: .busy))] + end(.busy)
         case .userDeclined:
             guard phase == .asking, let offer else { return [] }
             return [.send(.decline(id: offer.id, reason: nil))] + end(.declined)
@@ -186,6 +195,8 @@ public struct SuperDropSendMachine: Sendable {
         case connectionClosed
         /// The key the line showed is not the ID the person picked (the TLS check said no).
         case wrongComputer
+        /// The file could not be read to the end (gone, shorter than offered).
+        case diskFailed
     }
 
     public private(set) var phase = Phase.awaitHello
@@ -206,6 +217,8 @@ public struct SuperDropSendMachine: Sendable {
             return [.send(hello)]
         case .wrongComputer:
             return end(.failed(.wrongComputer))
+        case .diskFailed:
+            return phase == .sending ? [.send(.cancel(id: offer.id))] + end(.failed(.disk)) : end(.failed(.disk))
         case .malformed:
             return end(.failed(.protocolViolation))
         case .helloTimeout:

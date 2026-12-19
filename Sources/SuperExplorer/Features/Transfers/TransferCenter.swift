@@ -63,6 +63,25 @@ final class TransferCenter {
         return transfer
     }
 
+    /// A transfer over the network (Super Drop, NB2): no folders to take turns over, no pre-walk, and its bytes are counted by the line itself.
+    /// The caller writes the tracker (`add(bytes:)`, `setTotals`) and ends it with `endNetwork`; Cancel reaches `tracker.onCancel`.
+    func beginNetwork(kind: TransferKind, title: String, total: Int64, window: NSWindow?) -> Transfer {
+        let throttle = AppServices.shared.environment.copyThrottleMilliseconds
+        let transfer = Transfer(
+            kind: kind, itemCount: 1, destination: FileManager.default.homeDirectoryForCurrentUser,
+            tracker: TransferTracker(throttleMilliseconds: throttle), arrival: nil, window: window, titleOverride: title)
+        transfer.tracker.setTotals(bytes: total, files: 1)
+        transfers.append(transfer)
+        startHeartbeat()
+        return transfer
+    }
+
+    /// The network transfer is over, whatever way.
+    func endNetwork(_ transfer: Transfer) {
+        transfer.finish()
+        transfers.removeAll { $0 === transfer }
+    }
+
     /// Run `work` (a blocking call of `FileOperations` that takes the tracker) as `transfer`, once it is its turn. `finished` runs on the
     /// main thread with what the work answered — record the journal and show failures there: the transfers waiting for this one start
     /// only after it, so the journal keeps their order. A transfer cancelled while it waited runs its work with a tracker that says
@@ -73,7 +92,8 @@ final class TransferCenter {
         work: @escaping @Sendable (FileOperations, TransferTracker) -> Result, finished: (Result) -> Void
     ) async -> Result {
         let tracker = transfer.tracker
-        let ticket = await transfer.arrival.ticket()
+        guard let arrival = transfer.arrival else { fatalError("a network transfer is not run by run(_:)") }
+        let ticket = await arrival.ticket()
         if ticket.isWaiting { tracker.setWaiting(true) }
         await lanes.ready(ticket, cancel: tracker)
         tracker.setWaiting(false)

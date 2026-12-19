@@ -347,6 +347,12 @@ struct NB2_SuperDropMachineTests {
         #expect(m.handle(.verified(false)) == [.send(.error(code: "checksum", id: Self.offer.id)), .finish(.failed(.checksum))])
     }
 
+    @Test func receiverBusy() {
+        var m = receiver()
+        asking(&m)
+        #expect(m.handle(.busy) == [.send(.decline(id: Self.offer.id, reason: .busy)), .finish(.busy)])
+    }
+
     @Test func receiverTimesOutAndSenderGivesUp() {
         var m = receiver()
         asking(&m)
@@ -461,5 +467,41 @@ struct NB2_SuperDropMachineTests {
         var answer = sender()
         waiting(&answer)
         #expect(answer.handle(.answerTimeout) == [.finish(.noAnswer)])
+    }
+}
+
+@Suite("NB2 · the working folder of a received file")
+struct NB2_SuperDropLandingTests {
+    @Test func landsOnTheFirstFreeNameAndLeavesNothing() throws {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("nb2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ledgerFile = folder.appendingPathComponent("ledger.json")
+        let ops = FileOperations(ledger: StagingLedger(file: ledgerFile))
+        let downloads = folder.appendingPathComponent("Downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: downloads.appendingPathComponent("a.txt"))
+
+        let holder = try ops.beginReceive(in: downloads)
+        #expect(StagingLedger.isHolderName(holder.folder.lastPathComponent))
+        try Data("new".utf8).write(to: holder.file)
+        let landed = try ops.landReceived(holder, name: "a.txt", in: downloads)
+        #expect(landed.lastPathComponent == "a 2.txt")
+        #expect(try String(contentsOf: downloads.appendingPathComponent("a.txt"), encoding: .utf8) == "old")
+        #expect(try String(contentsOf: landed, encoding: .utf8) == "new")
+        ops.endReceive(holder)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: downloads.path).sorted() == ["a 2.txt", "a.txt"])
+    }
+
+    @Test func aCancelledReceiveLeavesNothing() throws {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("nb2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ops = FileOperations(ledger: StagingLedger(file: folder.appendingPathComponent("ledger.json")))
+        let holder = try ops.beginReceive(in: folder)
+        try Data("half".utf8).write(to: holder.file)
+        ops.endReceive(holder)
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != "ledger.json" }
+        #expect(left.isEmpty, "\(left)")
     }
 }
