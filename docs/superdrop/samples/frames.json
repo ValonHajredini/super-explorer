@@ -1,0 +1,279 @@
+{
+ "about": "Frames and messages of a Super Drop connection (rule book §9). `frame_hex` is the whole frame: 4-byte big-endian length of the rest, 1 type byte (1 control, 2 data), the payload. A reader MUST decode every good frame to the given message, MUST encode the message to the same JSON text only if it writes keys in this order (a reader MUST NOT depend on the order), and MUST close the connection with no answer on every bad one. Written by a separate Python script, not by the Mac app.",
+ "control": [
+  {
+   "name": "hello",
+   "json": "{\"t\":\"hello\",\"v\":[1],\"name\":\"Maya’s MacBook Pro\",\"os\":\"mac\"}",
+   "frame_hex": "0000003f017b2274223a2268656c6c6f222c2276223a5b315d2c226e616d65223a224d617961e2809973204d6163426f6f6b2050726f222c226f73223a226d6163227d",
+   "message": {
+    "t": "hello",
+    "v": [
+     1
+    ],
+    "name": "Maya’s MacBook Pro",
+    "os": "mac"
+   },
+   "encodes": true
+  },
+  {
+   "name": "hello, a newer app",
+   "json": "{\"t\":\"hello\",\"v\":[1,2,7],\"name\":\"OFFICE-PC\",\"os\":\"windows\",\"future\":true}",
+   "frame_hex": "0000004a017b2274223a2268656c6c6f222c2276223a5b312c322c375d2c226e616d65223a224f46464943452d5043222c226f73223a2277696e646f7773222c22667574757265223a747275657d",
+   "message": {
+    "t": "hello",
+    "v": [
+     1,
+     2,
+     7
+    ],
+    "name": "OFFICE-PC",
+    "os": "windows"
+   },
+   "encodes": false
+  },
+  {
+   "name": "offer",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"Report.pdf\",\"size\":2516582,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"kind\":\"com.adobe.pdf\"}",
+   "frame_hex": "000000bc017b2274223a226f66666572222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e616d65223a225265706f72742e706466222c2273697a65223a323531363538322c22736861323536223a2265336230633434323938666331633134396166626634633839393666623932343237616534316534363439623933346361343935393931623738353262383535222c226b696e64223a22636f6d2e61646f62652e706466227d",
+   "message": {
+    "t": "offer",
+    "id": "0123456789abcdef0123456789abcdef",
+    "name": "Report.pdf",
+    "size": 2516582,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "kind": "com.adobe.pdf"
+   },
+   "encodes": true
+  },
+  {
+   "name": "offer without kind, name with quotes and an accent",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"Café \\\"menu\\\".txt\",\"size\":0,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}",
+   "frame_hex": "000000a7017b2274223a226f66666572222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e616d65223a22436166c3a9205c226d656e755c222e747874222c2273697a65223a302c22736861323536223a2265336230633434323938666331633134396166626634633839393666623932343237616534316534363439623933346361343935393931623738353262383535227d",
+   "message": {
+    "t": "offer",
+    "id": "0123456789abcdef0123456789abcdef",
+    "name": "Café \"menu\".txt",
+    "size": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "kind": ""
+   },
+   "encodes": true
+  },
+  {
+   "name": "accept",
+   "json": "{\"t\":\"accept\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000037017b2274223a22616363657074222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "accept",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "decline",
+   "json": "{\"t\":\"decline\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000038017b2274223a226465636c696e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "decline",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "decline, no room",
+   "json": "{\"t\":\"decline\",\"id\":\"0123456789abcdef0123456789abcdef\",\"reason\":\"space\"}",
+   "frame_hex": "00000049017b2274223a226465636c696e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22726561736f6e223a227370616365227d",
+   "message": {
+    "t": "decline",
+    "id": "0123456789abcdef0123456789abcdef",
+    "reason": "space"
+   },
+   "encodes": true
+  },
+  {
+   "name": "cancel",
+   "json": "{\"t\":\"cancel\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000037017b2274223a2263616e63656c222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "cancel",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "done",
+   "json": "{\"t\":\"done\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000035017b2274223a22646f6e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "done",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "saved",
+   "json": "{\"t\":\"saved\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000036017b2274223a227361766564222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "saved",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "error, no common version",
+   "json": "{\"t\":\"error\",\"code\":\"version\"}",
+   "frame_hex": "0000001f017b2274223a226572726f72222c22636f6465223a2276657273696f6e227d",
+   "message": {
+    "t": "error",
+    "code": "version"
+   },
+   "encodes": true
+  },
+  {
+   "name": "error, checksum",
+   "json": "{\"t\":\"error\",\"code\":\"checksum\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000048017b2274223a226572726f72222c22636f6465223a22636865636b73756d222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "error",
+    "code": "checksum",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  }
+ ],
+ "data": [
+  {
+   "name": "first piece",
+   "offset": 0,
+   "payload_hex": "68656c6c6f",
+   "frame_hex": "0000000e02000000000000000068656c6c6f"
+  },
+  {
+   "name": "a later piece",
+   "offset": 8388608,
+   "payload_hex": "00ff",
+   "frame_hex": "0000000b02000000000080000000ff"
+  },
+  {
+   "name": "offset above 2^32",
+   "offset": 4294967296,
+   "payload_hex": "41",
+   "frame_hex": "0000000a02000000010000000041"
+  }
+ ],
+ "bad_frames": [
+  {
+   "name": "length zero",
+   "bytes_hex": "00000000",
+   "error": "badLength"
+  },
+  {
+   "name": "unknown type 3",
+   "bytes_hex": "000000020301",
+   "error": "unknownType"
+  },
+  {
+   "name": "unknown type 0",
+   "bytes_hex": "00000002007b",
+   "error": "unknownType"
+  },
+  {
+   "name": "control frame over 64 KiB (length says 65538, nothing else needed)",
+   "bytes_hex": "0001000201",
+   "error": "badLength"
+  },
+  {
+   "name": "frame over 8 MiB + 9 (length says 8388619)",
+   "bytes_hex": "0080000b02",
+   "error": "badLength"
+  },
+  {
+   "name": "length 0xFFFFFFFF",
+   "bytes_hex": "ffffffff01",
+   "error": "badLength"
+  },
+  {
+   "name": "data frame with no bytes",
+   "bytes_hex": "00000009020000000000000000",
+   "error": "badData"
+  },
+  {
+   "name": "data frame too short for an offset",
+   "bytes_hex": "0000000402010203",
+   "error": "badData"
+  }
+ ],
+ "bad_messages": [
+  {
+   "name": "not JSON",
+   "json": "hello",
+   "error": "notJSON"
+  },
+  {
+   "name": "JSON but not an object",
+   "json": "[1,2]",
+   "error": "notJSON"
+  },
+  {
+   "name": "no t",
+   "json": "{\"v\":[1]}",
+   "error": "missing"
+  },
+  {
+   "name": "unknown t",
+   "json": "{\"t\":\"teleport\"}",
+   "error": "unknownType"
+  },
+  {
+   "name": "hello without v",
+   "json": "{\"t\":\"hello\",\"name\":\"x\",\"os\":\"mac\"}",
+   "error": "missing"
+  },
+  {
+   "name": "hello with empty v",
+   "json": "{\"t\":\"hello\",\"v\":[],\"name\":\"x\",\"os\":\"mac\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer without sha256",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"a\",\"size\":1}",
+   "error": "missing"
+  },
+  {
+   "name": "offer with a size that is not a whole number",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"a\",\"size\":1.5,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with a negative size",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"a\",\"size\":-1,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with an upper-case hash",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"a\",\"size\":1,\"sha256\":\"E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with a short id",
+   "json": "{\"t\":\"offer\",\"id\":\"abc\",\"name\":\"a\",\"size\":1,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with an empty name",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"\",\"size\":1,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "accept without id",
+   "json": "{\"t\":\"accept\"}",
+   "error": "missing"
+  }
+ ],
+ "limits": {
+  "max_control_bytes": 65536,
+  "max_piece_bytes": 8388608,
+  "max_length": 8388617
+ }
+}
