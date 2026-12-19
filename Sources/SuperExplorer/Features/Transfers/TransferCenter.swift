@@ -21,6 +21,9 @@ final class TransferCenter {
 
     /// Running and waiting transfers, in the order they started.
     private(set) var transfers: [Transfer] = []
+    /// Questions that wait for an answer (Super Drop's incoming files): the ring shows while there is one, the popover draws them above
+    /// the transfers. Set by whoever asks; never opened by themselves (see `TransferUIController`).
+    var questions: [any TransferQuestionCard] = []
     /// The ones old enough to be shown.
     var visible: [Transfer] { transfers.filter(\.isVisible) }
 

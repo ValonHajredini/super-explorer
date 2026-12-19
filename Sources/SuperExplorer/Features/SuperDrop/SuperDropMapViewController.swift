@@ -50,6 +50,7 @@ final class SuperDropMapViewController: NSViewController, FocusableContent {
 
 struct SuperDropMapView: View {
     let service: SuperDropService
+    let exchanges = SuperDropExchanges.shared
 
     private let nodeSize: CGFloat = 76
     private let meSize: CGFloat = 96
@@ -120,6 +121,14 @@ struct SuperDropMapView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Super Drop map"))
         .animation(.default, value: service.peers.map(\.id))
+        // a file is offered to this computer: the same card as in the transfers popover, on glass over the map
+        .overlay(alignment: .bottom) {
+            if let question = exchanges.asking.first {
+                SuperDropQuestionCard(question: question, style: .map)
+                    .padding(.bottom, 24)
+                    .transition(.opacity)
+            }
+        }
     }
 
     private func map(_ plan: Plan) -> some View {
@@ -146,11 +155,43 @@ struct SuperDropMapView: View {
                     )
                     .position(Self.blockCenter(disc: plan.point(slot: peer.slot), diameter: nodeSize))
                 }
+                // under each computer: what became of the file sent to it, and the button that sends one
+                ForEach(service.peers) { peer in
+                    actions(for: peer)
+                        .position(x: plan.point(slot: peer.slot).x, y: plan.point(slot: peer.slot).y + nodeSize / 2 + Self.labelHeight + 34)
+                }
             }
             if service.peers.isEmpty {
                 emptyState.position(x: plan.canvas.width / 2, y: plan.center.y + meSize / 2 + Self.labelHeight + 70)
             }
         }
+    }
+
+    /// The words under a computer's node (the answer to the file sent to it) and, for the one picked, **Send File…** or Cancel.
+    @ViewBuilder private func actions(for peer: SuperDropPeer) -> some View {
+        let outgoing = exchanges.outgoing(for: peer.id)
+        let selected = service.selected == peer.id
+        VStack(spacing: 4) {
+            if let outgoing {
+                Text(outgoing.statusText)
+                    .font(.subheadline)
+                    .foregroundStyle(outgoing.state == .failed ? Color.red : outgoing.state == .sent ? Color.green : Color.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("superdrop.status:\(peer.id.string)")
+            }
+            if let outgoing, outgoing.isActive {
+                Button(String(localized: "Cancel")) { exchanges.cancel(outgoing) }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("superdrop.cancel:\(peer.id.string)")
+            } else if selected {
+                Button(String(localized: "Send File…")) { SuperDropSend.choose(for: peer.id) }
+                    .controlSize(.regular)
+                    .accessibilityIdentifier("superdrop.send:\(peer.id.string)")
+            }
+        }
+        .frame(width: 190, alignment: .top)
     }
 
     /// The node is placed by its disc's centre (that is what sits on the ring); the words hang below.
@@ -216,6 +257,11 @@ struct SuperDropMapView: View {
                 : String(localized: "\(name), \(system), ID \(id.shortString)")
         )
         .accessibilityIdentifier(isMe ? "superdrop.me" : "superdrop.peer:\(id.string)")
+        .contextMenu {
+            if !isMe {
+                Button(String(localized: "Send File…")) { SuperDropSend.choose(for: id) }
+            }
+        }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(String(localized: "ID \(id.string)"))
     }

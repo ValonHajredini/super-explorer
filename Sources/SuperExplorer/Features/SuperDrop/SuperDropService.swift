@@ -1,4 +1,5 @@
 import AppKit
+import Network
 import Observation
 import SuperExplorerCore
 
@@ -35,6 +36,10 @@ final class SuperDropService {
 
     /// The computer the user clicked on the map (no action yet in NB1: it only shows which one is meant).
     private(set) var selected: SuperDropID?
+    /// Where each computer on the map can be reached (Bonjour's service endpoint, or loopback in a test).
+    @ObservationIgnored private var endpoints: [SuperDropID: NWEndpoint] = [:]
+    /// The port of this computer's own line (NB2), once it is listening.
+    var linePort: UInt16? { transport?.listeningPort }
     @ObservationIgnored private var book: SuperDropPeerBook?
     @ObservationIgnored private var transport: (any SuperDropTransport)?
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
@@ -92,8 +97,12 @@ final class SuperDropService {
         }
         self.transport = transport
         transportName = transport.name
+        let tls = try? SuperDropTLS(key: identity.key)
+        SuperDropExchanges.shared.configure(tls: tls, me: me)
         transport.start(
             hello: hello,
+            parameters: { SuperDropExchanges.shared.listenerParameters() },
+            onConnection: { SuperDropExchanges.shared.accept(connection: $0) },
             onResults: { [weak self] records in self?.found(records) },
             onStatus: { [weak self] status in
                 guard let self else { return }
@@ -107,6 +116,11 @@ final class SuperDropService {
         ) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
     }
 
+    /// Where to connect to a computer on the map (nil: it announced no way in).
+    func endpoint(of id: SuperDropID) -> NWEndpoint? { endpoints[id] }
+    /// For the test state: where each computer on the map is reached, as text.
+    var endpointTexts: [String: String] { Dictionary(uniqueKeysWithValues: endpoints.map { ($0.key.string, "\($0.value)") }) }
+
     func stop() {
         transport?.stop()
         transport = nil
@@ -119,16 +133,18 @@ final class SuperDropService {
 
     /// The whole set of records the network shows now: everything that is a Super Drop computer other than me is on the map, everything
     /// that was and is not any more is off it.
-    private func found(_ records: [Data]) {
+    private func found(_ records: [SuperDropFound]) {
         guard var book else { return }
         var hellos: [SuperDropHello] = []
         var seen = Set<SuperDropID>()
         var notSuperDrop = 0
+        var reach: [SuperDropID: NWEndpoint] = [:]
         for record in records {
-            switch SuperDropHello.decode(txt: record) {
+            switch SuperDropHello.decode(txt: record.txt) {
             case .success(let hello):
                 guard hello.id != book.me, seen.insert(hello.id).inserted else { continue }  // two services of one ID: the first one counts
                 hellos.append(hello)
+                if let endpoint = record.endpoint { reach[hello.id] = endpoint }
             case .failure: notSuperDrop += 1
             }
         }
@@ -138,6 +154,7 @@ final class SuperDropService {
         }
         for hello in hellos where book.upsert(hello) != .unchanged { changes += 1 }
         rejected = notSuperDrop
+        endpoints = reach
         self.book = book
         let ordered = book.ordered
         if let selected, book.peers[selected] == nil { self.selected = nil }

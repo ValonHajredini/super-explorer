@@ -48,6 +48,8 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     /// The line is closed: how it ended and, for `.done`, where the file is.
     public var onEnd: (@Sendable (SuperDropOutcome, URL?) -> Void)?
     public private(set) var offer: SuperDropOffer?
+    /// The ID the other end's certificate showed (read on the line's queue).
+    public var peerID: SuperDropID? { peer }
 
     public init(
         line: SuperDropLine, helloName: String, os: String, destination: URL, ops: FileOperations,
@@ -67,6 +69,8 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
 
     /// Begin: the line comes up (the sender's certificate is checked there) and the hello is said.
     public func start() {
+        // a line that never finishes its handshake or never says hello is let go too
+        helloTimer = after(helloSeconds) { [self] in run(machine.handle(.helloTimeout)) }
         line.onReady = { [self] peer in ready(peer) }
         line.onFrame = { [self] frame in received(frame) }
         line.onBadFrame = { [self] in run(machine.handle(.malformed)) }
@@ -91,7 +95,6 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         peer = certificatePeer
         // the free space is looked at when the offer comes (the machine is made with it then)
         machine = SuperDropReceiveMachine(helloName: helloName, os: os, freeBytes: freeBytes())
-        helloTimer = after(helloSeconds) { [self] in run(machine.handle(.helloTimeout)) }
         run(machine.handle(.start))
     }
 

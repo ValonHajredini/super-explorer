@@ -9,10 +9,21 @@ import SuperExplorerCore
 protocol SuperDropTransport: AnyObject {
     /// "bonjour" | "directory" | "none" — what `features.superdrop.transport` says.
     var name: String { get }
-    /// Announce `hello` and keep telling `onResults` the TXT records of every Super Drop service that is there now (the whole set, each time).
+    /// Announce `hello` and keep telling `onResults` the services that are there now (the whole set, each time). The port announced is
+    /// the one of a TLS listener made from `parameters()`; every connection it takes comes to `onConnection` (NB2, rule book §8).
     func start(
-        hello: SuperDropHello, onResults: @escaping @MainActor ([Data]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void)
+        hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
+        onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void)
     func stop()
+    /// The port the line listens on (once it is ready).
+    var listeningPort: UInt16? { get }
+}
+
+/// One Super Drop service the network shows: its TXT record as it came and where to connect (a Bonjour service endpoint, or loopback
+/// host and port in a test).
+struct SuperDropFound: Equatable {
+    var txt: Data
+    var endpoint: NWEndpoint?
 }
 
 struct SuperDropTransportStatus: Equatable {
@@ -48,12 +59,18 @@ final class SuperDropBonjourTransport: SuperDropTransport {
     private var listenerRetry: Task<Void, Never>?
     private var browserRetry: Task<Void, Never>?
     private var onStatus: (@MainActor (SuperDropTransportStatus) -> Void)?
-    private var onResults: (@MainActor ([Data]) -> Void)?
+    private var onResults: (@MainActor ([SuperDropFound]) -> Void)?
+    private var makeParameters: (@MainActor () -> NWParameters)?
+    private var onConnection: (@MainActor (NWConnection) -> Void)?
+    var listeningPort: UInt16? { listener?.port?.rawValue }
 
     func start(
-        hello: SuperDropHello, onResults: @escaping @MainActor ([Data]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+        hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
+        onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
     ) {
         self.hello = hello
+        self.makeParameters = parameters
+        self.onConnection = onConnection
         self.onResults = onResults
         self.onStatus = onStatus
         running = true
@@ -97,14 +114,19 @@ final class SuperDropBonjourTransport: SuperDropTransport {
     private func startListener() {
         guard running, listener == nil, let hello else { return }
         do {
-            let parameters = NWParameters.tcp
+            guard let makeParameters else { return }
+            let parameters = makeParameters()
             parameters.includePeerToPeer = false
             let listener = try NWListener(using: parameters)
             listener.service = NWListener.Service(
                 name: hello.id.instanceName, type: SuperDropHello.serviceType, domain: SuperDropHello.domain,
                 txtRecord: NWTXTRecord(hello.txtData()))
-            // NB1 only announces: whoever connects is let go at once (NB2 answers with TLS here)
-            listener.newConnectionHandler = { $0.cancel() }
+            // NB2: whoever connects gets the TLS handshake (rule book §8); the session decides what happens next
+            listener.newConnectionHandler = { [weak self] connection in
+                Task { @MainActor [weak self] in
+                    if let self, self.running { self.onConnection?(connection) } else { connection.cancel() }
+                }
+            }
             let identity = ObjectIdentifier(listener)
             listener.stateUpdateHandler = { [weak self] state in
                 // the system calls this on the main queue; hop through the main actor like every other handler
@@ -171,9 +193,9 @@ final class SuperDropBonjourTransport: SuperDropTransport {
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             // `NWTXTRecord.data` is the record's wire form as it came (measured: duplicates, order and case are kept), which is what the
             // Core decoder reads — never `.dictionary`, which would let the LAST of a repeated key win where the rule book says the first
-            var records: [Data] = []
+            var records: [SuperDropFound] = []
             for result in results {
-                if case .bonjour(let txt) = result.metadata { records.append(txt.data) }
+                if case .bonjour(let txt) = result.metadata { records.append(SuperDropFound(txt: txt.data, endpoint: result.endpoint)) }
             }
             Task { @MainActor [weak self] in
                 // a browser that was replaced or stopped has nothing to say
@@ -234,8 +256,14 @@ final class SuperDropDirectoryTransport: SuperDropTransport {
     private var file: URL?
     private var token: DirectoryWatcher.Token?
     private var timer: Timer?
-    private var onResults: (@MainActor ([Data]) -> Void)?
-    private var last: [Data] = []
+    private var onResults: (@MainActor ([SuperDropFound]) -> Void)?
+    private var last: [SuperDropFound] = []
+    private var listener: NWListener?
+    private var hello: SuperDropHello?
+    private var onStatus: (@MainActor (SuperDropTransportStatus) -> Void)?
+    private var onConnection: (@MainActor (NWConnection) -> Void)?
+    private var running = false
+    var listeningPort: UInt16? { listener?.port?.rawValue }
 
     init(folder: URL) { self.folder = folder }
 
@@ -246,25 +274,64 @@ final class SuperDropDirectoryTransport: SuperDropTransport {
     }
 
     func start(
-        hello: SuperDropHello, onResults: @escaping @MainActor ([Data]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+        hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
+        onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
     ) {
         self.onResults = onResults
+        self.hello = hello
+        self.onStatus = onStatus
+        self.onConnection = onConnection
+        running = true
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent(hello.id.compact + ".json")
-        self.file = file
-        let record = Record(txt: hello.txtData(), port: 0, pid: ProcessInfo.processInfo.processIdentifier)
+        file = folder.appendingPathComponent(hello.id.compact + ".json")
+        // the real line: a TLS listener on a port of its own, found through the file instead of Bonjour
         do {
-            try JSONEncoder().encode(record).write(to: file, options: .atomic)
-            onStatus(SuperDropTransportStatus(advertising: true, browsing: true, problem: nil))
+            let listener = try NWListener(using: parameters(), on: .any)
+            listener.newConnectionHandler = { [weak self] connection in
+                Task { @MainActor [weak self] in
+                    if let self, self.running { self.onConnection?(connection) } else { connection.cancel() }
+                }
+            }
+            listener.stateUpdateHandler = { [weak self] state in
+                Task { @MainActor [weak self] in
+                    guard let self, running else { return }
+                    switch state {
+                    case .ready: announce(problem: nil)
+                    case .failed(let error): announce(problem: "The line could not open: \(error)")
+                    default: break
+                    }
+                }
+            }
+            listener.start(queue: .main)
+            self.listener = listener
         } catch {
-            onStatus(SuperDropTransportStatus(advertising: false, browsing: true, problem: "The announcement could not be written: \(error)"))
+            announce(problem: "The line could not open: \(error)")
         }
         token = AppServices.shared.directories.watcher.watch(folder) { [weak self] in self?.read() }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
         read()
     }
 
+    /// Write this computer's file: its TXT and the port of its listener.
+    private func announce(problem: String?) {
+        guard let hello, let file else { return }
+        let record = Record(txt: hello.txtData(), port: Int(listeningPort ?? 0), pid: ProcessInfo.processInfo.processIdentifier)
+        if let problem {
+            onStatus?(SuperDropTransportStatus(advertising: false, browsing: true, problem: problem))
+            return
+        }
+        do {
+            try JSONEncoder().encode(record).write(to: file, options: .atomic)
+            onStatus?(SuperDropTransportStatus(advertising: true, browsing: true, problem: nil))
+        } catch {
+            onStatus?(SuperDropTransportStatus(advertising: false, browsing: true, problem: "The announcement could not be written: \(error)"))
+        }
+    }
+
     func stop() {
+        running = false
+        listener?.cancel()
+        listener = nil
         token?.cancel()
         token = nil
         timer?.invalidate()
@@ -276,13 +343,15 @@ final class SuperDropDirectoryTransport: SuperDropTransport {
 
     private func read() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        var records: [Data] = []
+        var records: [SuperDropFound] = []
         for name in names.sorted() where name.hasSuffix(".json") {
             let url = folder.appendingPathComponent(name)
             guard let data = try? Data(contentsOf: url), let record = try? JSONDecoder().decode(Record.self, from: data) else { continue }
             // a killed app leaves its file: its process says whether it is still there
             if record.pid > 0, kill(record.pid, 0) != 0, errno == ESRCH { continue }
-            records.append(record.txt)
+            // a record with a port is a computer to connect to (on this machine); one without is only seen
+            let endpoint = record.port > 0 ? NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(truncatingIfNeeded: record.port)) ?? .any) : nil
+            records.append(SuperDropFound(txt: record.txt, endpoint: endpoint))
         }
         guard records != last else { return }
         last = records
@@ -294,8 +363,10 @@ final class SuperDropDirectoryTransport: SuperDropTransport {
 @MainActor
 final class SuperDropSilentTransport: SuperDropTransport {
     let name = "none"
+    var listeningPort: UInt16? { nil }
     func start(
-        hello: SuperDropHello, onResults: @escaping @MainActor ([Data]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+        hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
+        onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
     ) {
         onResults([])
         onStatus(SuperDropTransportStatus())
