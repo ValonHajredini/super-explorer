@@ -44,7 +44,7 @@ extension PaneState {
     /// keyboard. Returns it; `nil` when this is no terminal or has no such shell.
     @discardableResult
     mutating func splitShell(_ shell: TerminalShellID, along axis: TerminalSplitAxis, in startFolder: URL? = nil) -> TerminalShellID? {
-        guard !listsFolder, let folder = folder(ofShell: shell) else { return nil }
+        guard isTerminal, let folder = folder(ofShell: shell) else { return nil }
         var split = terminalSplit ?? TerminalSplit(tree: .leaf(primaryShell), focused: primaryShell, primary: primaryShell)
         let new = TerminalShellID()
         guard let tree = split.tree.splitting(shell, along: axis, new: new) else { return nil }
@@ -59,7 +59,7 @@ extension PaneState {
     /// is not closed here (the pane is: `.pane`'s caller does it). Closing the primary shell makes the first of the others, in reading
     /// order, the primary: the pane's `path` becomes its folder.
     mutating func closeShell(_ shell: TerminalShellID) -> TerminalShellClosed {
-        guard !listsFolder, shells.contains(shell) else { return .none }
+        guard isTerminal, shells.contains(shell) else { return .none }
         guard var split = terminalSplit, let closed = split.tree.closing(shell) else { return .pane(TabState.PaneChange()) }
         let wasPrimary = shell == split.primary
         let folderOfClosed = folder(ofShell: shell)
@@ -86,7 +86,7 @@ extension PaneState {
 
     /// The shell went to another folder.
     mutating func setShellFolder(_ shell: TerminalShellID, _ folder: URL) {
-        guard !listsFolder else { return }
+        guard isTerminal else { return }
         if shell == primaryShell {
             navigate(to: folder, replace: true)
             return
@@ -117,7 +117,7 @@ extension PaneState {
     /// tree's minimum (`TerminalSplitTree.minimumSize`: every shell keeps 160 × 80 pt, TM3) and the pane's strip above it. The grid's
     /// dividers and the window's minimum size are made of these.
     public var minimumPaneSize: (width: Double, height: Double) {
-        guard !listsFolder else { return (SplitMetrics.minPaneWidth, SplitMetrics.minPaneHeight) }
+        guard isTerminal else { return (SplitMetrics.minPaneWidth, SplitMetrics.minPaneHeight) }
         let shells = (terminalSplit?.tree ?? .leaf(primaryShell)).minimumSize
         return (
             max(SplitMetrics.minPaneWidth, shells.width),
@@ -147,7 +147,7 @@ extension TabState {
 extension BrowserState {
     /// The shells of a terminal pane, in reading order.
     public func shells(ofPane id: PaneID) -> [TerminalShellID] {
-        guard let pane = pane(id), !pane.listsFolder else { return [] }
+        guard let pane = pane(id), pane.isTerminal else { return [] }
         return pane.shells
     }
 

@@ -167,13 +167,14 @@ final class PaneHeaderView: NSView {
         guard let pane = model.pane(context.paneID) else { return }
         let split = tab.panes.count > 1
         // a terminal says which shell it is and where, and can be closed, also when it is the only pane
-        let terminal = !pane.listsFolder
+        let terminal = pane.isTerminal
+        let map = pane.isSuperDrop  // NB1: the Super Drop map has no folder to go back in and no items to count
         let shown = split || terminal
         if isHidden == shown { isHidden = !shown }
         guard shown else { return }
         badge.isHidden = !split
-        backButton.isHidden = terminal
-        count.isHidden = terminal
+        backButton.isHidden = terminal || map
+        count.isHidden = terminal || map
         followBox.isHidden = !terminal
         splitRightButton.isHidden = !terminal
         splitDownButton.isHidden = !terminal
@@ -186,7 +187,7 @@ final class PaneHeaderView: NSView {
         badge.setAccessibilityLabel(String(localized: "Pane \(number)"))
 
         // the names are asked of the file system: once per folder, not with every selection change of any pane
-        let key = "\(terminal) \(pane.path.path)"
+        let key = "\(terminal) \(map) \(pane.path.path)"
         if crumbsKey != key {
             crumbsKey = key
             let title =
@@ -194,9 +195,10 @@ final class PaneHeaderView: NSView {
                 ? TerminalTitle.make(
                     shell: TerminalSession.userShellName, folder: pane.path.path, home: AppServices.shared.environment.home.path)
                 : nil
-            crumbs.stringValue = title ?? SplitPaneNumbering.crumbs(of: pane.path)
-            crumbs.toolTip = pane.path.path
-            crumbs.setAccessibilityLabel(title ?? pane.path.path)
+            let name = map ? String(localized: "Super Drop") : nil
+            crumbs.stringValue = name ?? title ?? SplitPaneNumbering.crumbs(of: pane.path)
+            crumbs.toolTip = map ? nil : pane.path.path
+            crumbs.setAccessibilityLabel(name ?? title ?? pane.path.path)
         }
         crumbs.textColor = active ? .labelColor : .secondaryLabelColor
 
@@ -244,7 +246,7 @@ final class PaneHeaderView: NSView {
     @objc private func splitDown() { split(.rows) }
 
     private func split(_ axis: TerminalSplitAxis) {
-        guard let pane = context.model.pane(context.paneID), !pane.listsFolder else { return }
+        guard let pane = context.model.pane(context.paneID), pane.isTerminal else { return }
         TerminalActions.split(axis, shell: pane.focusedShell, in: context.window.commandContext(paneID: context.paneID))
     }
 
@@ -253,7 +255,7 @@ final class PaneHeaderView: NSView {
     }
 
     @objc private func close() {
-        if context.model.pane(context.paneID)?.listsFolder == false {
+        if context.model.pane(context.paneID)?.isTerminal == true {
             let context = context
             TerminalCloseGuard.shared.whenAllowed(ending: [context.paneID], on: context.window.window) {
                 SplitActions.finishEditing(in: context.window)

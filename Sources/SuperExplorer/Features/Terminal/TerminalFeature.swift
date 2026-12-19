@@ -61,7 +61,7 @@ extension TerminalFeature {
     /// the shell's.
     static func registerSplitCommands(in app: AppRegistry) {
         let submenu = String(localized: "Terminal")
-        let inTerminal: @MainActor (CommandContext) -> Bool = { !$0.pane.listsFolder && !$0.isEditingText }
+        let inTerminal: @MainActor (CommandContext) -> Bool = { $0.pane.isTerminal && !$0.isEditingText }
         let several: @MainActor (CommandContext) -> Bool = { inTerminal($0) && $0.pane.hasSplitShells }
         func add(
             _ id: String, order: Int, _ title: String, _ keys: String, placement: MenuPlacement, symbol: String? = nil,
@@ -155,7 +155,7 @@ enum TerminalActions {
     static func toggle(_ ctx: CommandContext) {
         let tab = ctx.model.activeTab
         let pane = ctx.pane
-        if !pane.listsFolder {
+        if pane.isTerminal {
             if TerminalSession.sessions(inPane: pane).contains(where: { ctx.window.window?.firstResponder === $0.view }) {
                 // `filePane(near:)` is the one it follows, else the nearest
                 if let files = ctx.model.revealFilePane(near: pane.id) { focus(files, in: ctx.window) }
@@ -186,7 +186,7 @@ enum TerminalActions {
     /// Split `shell` of the pane in `ctx` along `axis`: the new shell, in the same folder, has the keyboard. A shell that would be left
     /// smaller than `TerminalSplitLimits` in either half is not split: a quiet beep (nothing under e2e) — there is no other limit.
     static func split(_ axis: TerminalSplitAxis, shell: TerminalShellID, in ctx: CommandContext) {
-        guard !ctx.pane.listsFolder, ctx.pane.shells.contains(shell) else { return }
+        guard ctx.pane.isTerminal, ctx.pane.shells.contains(shell) else { return }
         guard let new = trySplit(axis, shell: shell, pane: ctx.paneID, folder: nil, in: ctx) else { return }
         focus(shell: new, in: ctx.paneID, window: ctx.window)
     }

@@ -4,11 +4,19 @@ import Foundation
 /// shell is in. Such a pane shows no files, so whatever asks "the pane" to show files means a file pane beside it.
 public enum PaneViewMode {
     public static let terminal = "terminal"
+    /// NB1: the Super Drop map. The pane's `path` is only a folder to fall back to; the pane shows computers, not files.
+    public static let superDrop = "superdrop"
 }
 
 extension PaneState {
-    /// Does the pane show a folder's files? A terminal does not.
-    public var listsFolder: Bool { viewMode != PaneViewMode.terminal }
+    /// Is the pane a terminal (TM1)?
+    public var isTerminal: Bool { viewMode == PaneViewMode.terminal }
+
+    /// Does the pane show the Super Drop map (NB1)?
+    public var isSuperDrop: Bool { viewMode == PaneViewMode.superDrop }
+
+    /// Does the pane show a folder's files? A terminal and the Super Drop map do not.
+    public var listsFolder: Bool { !isTerminal && !isSuperDrop }
 
     /// A terminal in `folder` (a new pane's id unless `id` is given).
     public static func terminal(
@@ -37,9 +45,9 @@ public struct TerminalPlacement {
 }
 
 extension TabState {
-    public var terminalPanes: [PaneState] { panes.filter { !$0.listsFolder } }
+    public var terminalPanes: [PaneState] { panes.filter { $0.isTerminal } }
     public var filePanes: [PaneState] { panes.filter(\.listsFolder) }
-    public var hasTerminal: Bool { panes.contains { !$0.listsFolder } }
+    public var hasTerminal: Bool { panes.contains { $0.isTerminal } }
 
     /// The file pane that belongs to `id`: itself when it lists files, else the one a terminal follows (`followTarget`), else the
     /// nearest one before it (left / above), else the first one after. `nil` when the tab has no file pane.
@@ -92,7 +100,7 @@ extension TabState {
             activePaneID = pane.id
             return TerminalPlacement(id: pane.id, change: PaneChange(added: [pane.id], removed: []), outcome: .pane)
         }
-        guard let terminal = source.listsFolder ? nearestTerminal(to: origin) : origin else {
+        guard let terminal = source.isTerminal ? origin : nearestTerminal(to: origin) else {
             return TerminalPlacement(id: origin, change: PaneChange(), outcome: .noRoom)
         }
         activePaneID = terminal
@@ -155,7 +163,7 @@ extension BrowserState {
     /// The terminal's shell ended or its ✕ was pressed: the pane goes away; a terminal that is the only pane turns back into
     /// the list of its folder.
     public mutating func closeTerminal(_ id: PaneID) -> TabState.PaneChange? {
-        guard let pane = pane(id), !pane.listsFolder, let tab = tab(containing: id) else { return nil }
+        guard let pane = pane(id), pane.isTerminal, let tab = tab(containing: id) else { return nil }
         if tab.panes.count > 1 { return closePane(id) }
         mutatePane(id) {
             $0.viewMode = "list"
@@ -167,7 +175,7 @@ extension BrowserState {
     /// The shell went to another folder: the terminal pane says so. No history — a terminal has none.
     public mutating func setTerminalFolder(_ id: PaneID, _ folder: URL) {
         mutatePane(id) { pane in
-            guard !pane.listsFolder else { return }
+            guard pane.isTerminal else { return }
             pane.navigate(to: folder, replace: true)
         }
     }

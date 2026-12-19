@@ -86,9 +86,12 @@ struct R2_AboutTests {
         for key in [
             "NSDesktopFolderUsageDescription", "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription",
             "NSRemovableVolumesUsageDescription", "NSNetworkVolumesUsageDescription", "NSFileProviderDomainUsageDescription",
+            "NSLocalNetworkUsageDescription",
         ] {
             #expect((plist[key] as? String)?.hasPrefix("Super Explorer ") == true, "\(key) is a sentence that names the app")
         }
+        // NB1: Super Drop's service is declared, or macOS answers its browse with "no authorization" instead of asking
+        #expect(plist["NSBonjourServices"] as? [String] == ["_sxnearby._tcp"], "Super Drop's Bonjour service type")
         // X19: where the updater looks for a release (https only)
         #expect(
             plist["SEUpdateFeedURL"] as? String == "https://api.github.com/repos/ValonHajredini/super-explorer/releases/latest",

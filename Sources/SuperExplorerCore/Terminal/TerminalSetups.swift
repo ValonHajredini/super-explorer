@@ -305,7 +305,7 @@ extension TabState {
     public var setupArrangement: SetupArrangement {
         SetupArrangement(
             layout: layout.rawValue, split: split,
-            panes: panes.map { SetupArrangement.Pane(isTerminal: !$0.listsFolder, tree: $0.listsFolder ? nil : $0.terminalSplit?.structure()) })
+            panes: panes.map { SetupArrangement.Pane(isTerminal: $0.isTerminal, tree: $0.isTerminal ? $0.terminalSplit?.structure() : nil) })
     }
 }
 

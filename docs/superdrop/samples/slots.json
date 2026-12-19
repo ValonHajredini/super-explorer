@@ -1,0 +1,108 @@
+{
+  "about": "Places on the map. Slot numbers are given out in order, the lowest free one first. Ring 0 has 8 places (slots 0-7), ring 1 has 16 (slots 8-23), ring 2 has 24 (24-47) and so on: ring r has 8*(r+1). A place that was given up is free again and is the next one given out. Events: 'add <id>' and 'remove <id>' (ids here are one letter standing for any ID).",
+  "scenarios": [
+    {
+      "name": "first computers fill the first ring in order",
+      "events": [
+        "add A",
+        "add B",
+        "add C"
+      ],
+      "slots": {
+        "A": 0,
+        "B": 1,
+        "C": 2
+      }
+    },
+    {
+      "name": "a computer keeps its place when another leaves",
+      "events": [
+        "add A",
+        "add B",
+        "add C",
+        "remove B"
+      ],
+      "slots": {
+        "A": 0,
+        "C": 2
+      }
+    },
+    {
+      "name": "a freed place is the next one given out",
+      "events": [
+        "add A",
+        "add B",
+        "add C",
+        "remove B",
+        "add D"
+      ],
+      "slots": {
+        "A": 0,
+        "C": 2,
+        "D": 1
+      }
+    },
+    {
+      "name": "a computer that comes back after leaving gets the lowest free place, not its old one",
+      "events": [
+        "add A",
+        "add B",
+        "add C",
+        "remove A",
+        "remove B",
+        "add B"
+      ],
+      "slots": {
+        "C": 2,
+        "B": 0
+      }
+    },
+    {
+      "name": "an announcement of a known computer changes nothing",
+      "events": [
+        "add A",
+        "add B",
+        "add A"
+      ],
+      "slots": {
+        "A": 0,
+        "B": 1
+      }
+    },
+    {
+      "name": "the ninth computer is on the second ring",
+      "events": [
+        "add A",
+        "add B",
+        "add C",
+        "add D",
+        "add E",
+        "add F",
+        "add G",
+        "add H",
+        "add I"
+      ],
+      "slots": {
+        "A": 0,
+        "B": 1,
+        "C": 2,
+        "D": 3,
+        "E": 4,
+        "F": 5,
+        "G": 6,
+        "H": 7,
+        "I": 8
+      },
+      "rings": {
+        "H": [
+          0,
+          7
+        ],
+        "I": [
+          1,
+          0
+        ]
+      }
+    }
+  ]
+}

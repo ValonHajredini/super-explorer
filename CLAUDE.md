@@ -191,6 +191,10 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_UPDATE_FEED` | **only with `SE_E2E=1`**: the release feed the updater asks instead of the Info.plist's `SEUpdateFeedURL` (GitHub's `releases/latest`); `http://127.0.0.1:<port>/…` is accepted ONLY under e2e (a plain-http address that is not this machine is refused everywhere). The e2e serves a release JSON and a disk image on loopback (`E2EKit.LoopbackServer`) (X19) |
 | `SE_UPDATE_FIRST_CHECK_MS` / `SE_UPDATE_INTERVAL_MS` | **only with `SE_E2E=1`**: the first automatic update check comes this many ms after launch (default 10 s) and the following ones this many ms apart (default 6 h). Under e2e automatic checks run only when `SE_UPDATE_FEED` is set (X19) |
 | `SE_FIRST_RUN` | **only with `SE_E2E=1`**: the first-run rule (ON1) applies under e2e too, so Welcome shows for fresh user data and a user with a session or preferences gets its "existing user" record. Without it an e2e run never shows Welcome by itself and writes no welcome record (every other test starts with fresh user data) |
+| `SE_SUPERDROP_NETWORK_DIR` | **only with `SE_E2E=1`**: Super Drop (NB1) announces and finds computers through this shared folder (one file per computer: the hello's TXT bytes, a port, the pid) instead of Bonjour, so a test never raises the Local Network question (`SuperDropDirectoryTransport`) |
+| `SE_SUPERDROP_HARDWARE_ID` | **only with `SE_E2E=1`**: what the key store takes as this machine's hardware identity (default `IOPlatformUUID`); two launches that share one identity file and differ here are a clone (a new key) |
+| `SE_SUPERDROP_NAME` | **only with `SE_E2E=1`**: the computer name Super Drop announces, so several apps on one Mac look like several computers |
+| `SE_E2E_REAL_BONJOUR` | **only with `SE_E2E=1`**: Super Drop uses the real Network.framework Bonjour (it may raise the Local Network question); without it and without `SE_SUPERDROP_NETWORK_DIR` an e2e app uses no network at all (`silent`) |
 
 E2EKit (the test side) also reads `SE_APP_PATH` (bundle to launch; default `dist/Super Explorer.app` of the repo that
 holds the test source) and `SE_REPO_ROOT` (where `docs/screenshots/` is; default found from `#filePath`).
@@ -3296,6 +3300,26 @@ somewhere in green that a new update is released, the user clicks the button and
   `E2EKit.LoopbackServer` (Network.framework, loopback only); the real swap launches a COPY of `dist/Super Explorer.app` in a fixture folder
   (`launch(appBundle:)`), serves a re-signed 99.0.0 image, clicks `updates.button`, waits for the app to quit by itself (`waitForExit`) and reads the disk.
   **A test never touches `/Applications/Super Explorer.app`, the real Trash or the real defaults, and never launches a distribution bundle.**
+
+### Super Drop (NB1: `Features/SuperDrop`, Core `SuperDrop/`, rule book `docs/superdrop/RULEBOOK.md`)
+
+The other computers on the network, on a map with this one in the middle. **The wire rules are the rule book's** (DNS-SD `_sxnearby._tcp`, the hello's TXT keys,
+ID = first 20 bytes of SHA-256 of the P-256 public key, the picture, the places, clone detection) and the vectors in `docs/superdrop/samples/` — the Windows app runs the
+same ones; change a rule there first. A hello is not proof of identity (NB2's TLS is).
+
+- **The tab is a pane** whose `viewMode` is `superdrop` (`PaneViewMode.superDrop`; a hidden `ViewContribution`, `hidesPreviewPane`): `pane.isSuperDrop`, and `listsFolder` is false
+  for it and for terminals — **ask `isTerminal` where the question is about shells, `listsFolder` where it is about a folder listing**. A navigation in a lone map pane makes it a list again
+  (`BrowserState.leaveSuperDrop`). Opening (`SuperDropActions.open`): the map already in the window is shown, else a NEW tab right after the current one. Sidebar row `sidebar.superdrop`
+  (order 11), command `superdrop.open` (Go ▸ Super Drop, ⇧⌘R, `runWithoutWindow`).
+- **`SuperDropService.shared`** (one per app, `@Observable`): key store, announces (`NWListener` + TXT) and browses (`NWBrowser`, `includePeerToPeer = false`) through a `SuperDropTransport`, filters its own ID out,
+  holds `peers` with their places (`SuperDropPeerBook`). **It starts the first time the map is opened and at every launch after that** (`settings/superdrop.json` `used`): a user who never opens Super Drop
+  announces nothing and is never asked for Local Network access. The key store is the Keychain (login keychain generic password, service `app.superexplorer.superdrop.identity`) in the real app and
+  `<SE_USER_DATA>/superdrop/identity.json` under e2e (never the developer's Keychain). **Measured:** a differently signed ad-hoc build (every rebuild) that reads an item made by an earlier build blocks on a Keychain
+  access question (`kSecUseAuthenticationUIFail` does not stop it for the file keychain); the same binary reads silently, a Developer-ID release keeps its access.
+- **Transports.** Real app: Bonjour. Under e2e: `SE_SUPERDROP_NETWORK_DIR` = the directory transport (same hello bytes, same decoder; the folder is the "network"), else `silent`; `SE_E2E_REAL_BONJOUR=1` = real Bonjour
+  (opt-in suite `NB1_SuperDropRealBonjourTests`, skipped without the variable). `features.superdrop` = `{ me, peers [{id, shortID, name, os, slot}], advertising, browsing, started, transport, keyStore, identityCreated, selected, changes, problem }`.
+- **The view** (`SuperDropMapViewController`, SwiftUI in an `NSHostingView`): `superdrop.map`, `superdrop.me`, `superdrop.peer:<ID text>`, `superdrop.empty`; nodes are glass discs on macOS 26 and a material before (X23); arrows walk the nodes.
+- Tests `NB1_SuperDropMapTests` (several real apps on one folder: `Net` in the suite), Core `NB1_SuperDropTests` (every sample file).
 
 ### Welcome and Getting Started (ON1 / ON2: `Features/Welcome`, Core `Welcome.swift` / `GettingStarted.swift`)
 

@@ -59,7 +59,7 @@ final class TerminalViewController: NSViewController, FocusableContent {
     /// Show the pane's shells as the model has them. Also called by whoever just changed them and needs the screens now (a split's
     /// new shell takes the keyboard in the same turn).
     func refresh() {
-        guard let pane, !pane.listsFolder else { return }
+        guard let pane, pane.isTerminal else { return }
         let focused = pane.focusedShell
         let tree = pane.terminalSplit?.tree ?? .leaf(pane.primaryShell)
         let active = context.isActivePane

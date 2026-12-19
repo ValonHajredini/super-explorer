@@ -73,6 +73,15 @@ public struct AppEnvironment: Sendable, Equatable {
     /// `SE_FIRST_RUN=1` — **only with `SE_E2E=1`**: the first-run rule (ON1) applies under e2e too, so Welcome shows for fresh user data. Without
     /// it an e2e run never shows Welcome by itself (every other test starts with fresh user data). False otherwise.
     public var firstRun = false
+    /// `SE_SUPERDROP_NETWORK_DIR` — **only with `SE_E2E=1`**: Super Drop announces itself by writing `<folder>/<id>.json` and finds other
+    /// computers by watching the folder, instead of Bonjour (so a test never raises the Local Network question). nil otherwise (NB1).
+    public var superDropNetworkDir: URL?
+    /// `SE_SUPERDROP_HARDWARE_ID` — **only with `SE_E2E=1`**: what Super Drop takes for this machine's hardware ID (the clone rule). nil otherwise (NB1).
+    public var superDropHardwareID: String?
+    /// `SE_SUPERDROP_NAME` — **only with `SE_E2E=1`**: the computer name Super Drop announces, so two test apps on one Mac tell each other apart. nil otherwise (NB1).
+    public var superDropName: String?
+    /// `SE_E2E_REAL_BONJOUR=1` — **only with `SE_E2E=1`**: use Bonjour even under e2e (the opt-in test of the real transport). False otherwise (NB1).
+    public var superDropRealBonjour = false
 
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
@@ -131,6 +140,10 @@ public struct AppEnvironment: Sendable, Equatable {
             self.trashDirectory = nil
             self.pasteboardName = nil
         }
+        self.superDropNetworkDir = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NETWORK_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
+        self.superDropHardwareID = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_HARDWARE_ID") : nil
+        self.superDropName = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NAME") : nil
+        self.superDropRealBonjour = env["SE_E2E"] == "1" && env["SE_E2E_REAL_BONJOUR"] == "1"
         self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.spotlightRoot = env["SE_E2E"] == "1" ? nonEmpty("SE_SPOTLIGHT_ROOT").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         if env["SE_E2E"] == "1", let raw = nonEmpty("SE_LAUNCHER_DEFAULTS"), raw != "installed" {

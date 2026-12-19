@@ -1,0 +1,434 @@
+{
+  "about": "TXT records: wire form as hex (RFC 6763 section 6: each entry = one length byte, then key=value). 'decode' cases are what a receiver must read; 'encode' cases are what a sender must write (same bytes, same key order v, id, n, os, md).",
+  "decode": [
+    {
+      "name": "minimal record",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "with a model hint",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0d6d643d4d6163426f6f6b50726f",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": "MacBookPro"
+      }
+    },
+    {
+      "name": "a Mac",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c146e3d416e6e612773204d6163426f6f6b2050726f066f733d6d61630d6d643d4d6163426f6f6b50726f",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Anna's MacBook Pro",
+        "os": "mac",
+        "md": "MacBookPro"
+      }
+    },
+    {
+      "name": "unknown keys, a key with no value and an empty entry are ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e086675747572653d7804666c616700",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "keys are case-insensitive",
+      "txt_hex": "03563d312649443d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b4e3d4f46464943452d5043064f533d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "a repeated key: the first one wins",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e086e3d5345434f4e44066f733d6d6163",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "keys in another order",
+      "txt_hex": "066f733d77696e0b6e3d4f46464943452d50432669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c03763d31",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "name of exactly 63 bytes is kept",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c416e3d616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "name of 64 bytes is cut to 63",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c426e3d61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "name of 70 bytes of two-byte letters is cut on a character boundary (62 bytes)",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c486e3dc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "control characters and bidi marks are removed, outer white space trimmed",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c136e3d20204f66e280ae66696365072d50430a20066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Office-PC",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "name with a space inside and an emoji",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d416e6e6120f09f92bb066f733d6d6163",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Anna \ud83d\udcbb",
+        "os": "mac",
+        "md": null
+      }
+    },
+    {
+      "name": "a name that is not UTF-8 becomes 'Computer ' + the short ID",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c056e3dfffefd066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Computer NGF6UY64",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "a missing name becomes 'Computer ' + the short ID",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Computer NGF6UY64",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "an empty name becomes 'Computer ' + the short ID",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c026e3d066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Computer NGF6UY64",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "a name of only control characters becomes 'Computer ' + the short ID",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c056e3d010220066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Computer NGF6UY64",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "an unknown system is kept as it is",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c046e3d5069086f733d6c696e7578",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Pi",
+        "os": "linux",
+        "md": null
+      }
+    },
+    {
+      "name": "a missing system is the unknown system ''",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c046e3d5069",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Pi",
+        "os": "",
+        "md": null
+      }
+    },
+    {
+      "name": "a model hint with a non-ASCII byte is left out",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e086d643d4d6163c3a9",
+      "expect": {
+        "result": "ok",
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "a later protocol version is still a hello (the map shows it; NB2 decides whether to talk)",
+      "txt_hex": "03763d322669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 2,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "version 65535 is the highest",
+      "txt_hex": "07763d36353533352669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "v": 65535,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null
+      }
+    },
+    {
+      "name": "no entries at all",
+      "txt_hex": "",
+      "expect": {
+        "result": "rejected",
+        "reason": "not-super-drop"
+      }
+    },
+    {
+      "name": "another service's record",
+      "txt_hex": "09747874766572733d31096d6f64656c3d466f6f",
+      "expect": {
+        "result": "rejected",
+        "reason": "not-super-drop"
+      }
+    },
+    {
+      "name": "no version",
+      "txt_hex": "2669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "not-super-drop"
+      }
+    },
+    {
+      "name": "no id",
+      "txt_hex": "03763d31036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "not-super-drop"
+      }
+    },
+    {
+      "name": "version 0",
+      "txt_hex": "03763d302669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "bad-version"
+      }
+    },
+    {
+      "name": "version not a number",
+      "txt_hex": "05763d6f6e652669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "bad-version"
+      }
+    },
+    {
+      "name": "version with a sign",
+      "txt_hex": "04763d2b312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "bad-version"
+      }
+    },
+    {
+      "name": "version too big",
+      "txt_hex": "07763d36353533362669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "bad-version"
+      }
+    },
+    {
+      "name": "empty version",
+      "txt_hex": "02763d2669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "bad-version"
+      }
+    },
+    {
+      "name": "id in lower case",
+      "txt_hex": "03763d312669643d6e676636757936342d69737275697a72372d3666626a763271712d717177376536336c036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "bad-id"
+      }
+    },
+    {
+      "name": "id without dashes",
+      "txt_hex": "03763d312369643d4e4746365559363449535255495a52373646424a56325151515157374536334c036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "bad-id"
+      }
+    },
+    {
+      "name": "id too short",
+      "txt_hex": "03763d312469643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "bad-id"
+      }
+    },
+    {
+      "name": "id with a space",
+      "txt_hex": "03763d312769643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c20036e3d78066f733d77696e",
+      "expect": {
+        "result": "rejected",
+        "reason": "bad-id"
+      }
+    },
+    {
+      "name": "an entry that runs past the end of the record",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e206e3d61",
+      "expect": {
+        "result": "rejected",
+        "reason": "malformed"
+      }
+    },
+    {
+      "name": "a record of more than 1300 bytes",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696efe7061643d78787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878ff706164323d78787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878ff706164333d78787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878ff706164343d78787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878ff706164353d7878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787869706164363d78787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878",
+      "expect": {
+        "result": "rejected",
+        "reason": "malformed"
+      }
+    }
+  ],
+  "encode": [
+    {
+      "name": "plain",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e"
+    },
+    {
+      "name": "with a model",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Anna's MacBook Pro",
+        "os": "mac",
+        "md": "MacBookPro"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c146e3d416e6e612773204d6163426f6f6b2050726f066f733d6d61630d6d643d4d6163426f6f6b50726f"
+    },
+    {
+      "name": "long name is cut at a character boundary",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+        "os": "mac",
+        "md": null
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c406e3dc3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9c3a9066f733d6d6163"
+    },
+    {
+      "name": "control characters are removed",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "A\u0007B ",
+        "os": "mac",
+        "md": null
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c046e3d4142066f733d6d6163"
+    },
+    {
+      "name": "an empty name is announced as 'Computer'",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "  ",
+        "os": "win",
+        "md": null
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0a6e3d436f6d7075746572066f733d77696e"
+    }
+  ]
+}

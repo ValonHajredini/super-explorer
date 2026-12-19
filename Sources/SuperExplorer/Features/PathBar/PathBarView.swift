@@ -127,11 +127,28 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
     /// Show the active pane's folder.
     private func update() {
-        let path = context.model.activePane.path
-        if path != shownURL {
+        let pane = context.model.activePane
+        let path = pane.path
+        let map = pane.isSuperDrop
+        if path != shownURL || map != showsSuperDrop {
             shownURL = path
-            showCrumbs(of: path)
+            showsSuperDrop = map
+            if map { showSuperDropCrumb() } else { showCrumbs(of: path) }
         }
+    }
+
+    /// The Super Drop map (NB1) is no folder: its bar says "Super Drop", with the tab's own symbol, and goes nowhere when clicked.
+    private var showsSuperDrop = false
+    private func showSuperDropCrumb() {
+        guard let cell = control.cell as? NSPathCell else { return }
+        let component = NSPathComponentCell()
+        component.image = NSImage(systemSymbolName: SuperDropFeature.symbol, accessibilityDescription: nil)
+        component.attributedStringValue = NSAttributedString(
+            string: String(localized: "Super Drop"),
+            attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        cell.pathComponentCells = [component]
+        control.needsDisplay = true
+        needsLayout = true
     }
 
     /// The whole path from the disk down, as the artboard draws it: the disk's symbol only, the folder you are in bold, the ones

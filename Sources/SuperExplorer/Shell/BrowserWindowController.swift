@@ -88,9 +88,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func installChromeLoop() {
         chromeLoop = ObservationLoop { [weak self] in
             guard let self, let window else { return }
-            let path = context.model.activePane.path
-            window.title = FileManager.default.displayName(atPath: path.path)
-            window.representedURL = path
+            let pane = context.model.activePane
+            let path = pane.path
+            // the Super Drop map (NB1) is no folder: its title is its name and it has no proxy icon
+            window.title = pane.isSuperDrop ? String(localized: "Super Drop") : FileManager.default.displayName(atPath: path.path)
+            window.representedURL = pane.isSuperDrop ? nil : path
             updateTabToolTip()
             toolbarController.refresh()
             TabStrips.setNeedsReload()
@@ -125,7 +127,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// The full path as the tab's tooltip (the bar itself is the system's).
-    func updateTabToolTip() { window?.tab.toolTip = context.model.activePane.path.path }
+    func updateTabToolTip() {
+        let pane = context.model.activePane
+        window?.tab.toolTip = pane.isSuperDrop ? String(localized: "Super Drop") : pane.path.path
+    }
 
     /// The "+" button of the tab bar (and anything else that sends `newWindowForTab:` down the responder chain): the same as ⌘T.
     override func newWindowForTab(_ sender: Any?) {

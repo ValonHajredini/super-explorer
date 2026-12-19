@@ -205,7 +205,7 @@ extension PaneState {
         return SessionPane(
             path: path.path, history: kept.map(\.path), historyIndex: historyIndex - lower,
             selection: storeSelection ? selection.map(\.path) : [], anchor: storeSelection ? anchor?.path : nil,
-            viewMode: viewMode, sort: sort, showHidden: showHidden, terminalSplit: listsFolder ? nil : terminalSplit)
+            viewMode: viewMode, sort: sort, showHidden: showHidden, terminalSplit: isTerminal ? terminalSplit : nil)
     }
 
     /// A pane as the session left it. A history that does not make sense (empty, an index off the end, a current entry
@@ -222,7 +222,7 @@ extension PaneState {
         selection = saved.selection.map(PathUtil.url)
         anchor = saved.anchor.map(PathUtil.url)
         // the shells of a split terminal come back as they were laid out, each in its folder (TM3); a file that holds none reads as one shell
-        if !listsFolder, let split = saved.terminalSplit { terminalSplit = TerminalSplit.restoring(split, paneID: id) }
+        if isTerminal, let split = saved.terminalSplit { terminalSplit = TerminalSplit.restoring(split, paneID: id) }
     }
 }
 

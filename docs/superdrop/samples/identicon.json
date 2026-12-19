@@ -1,0 +1,113 @@
+{
+  "about": "ID picture. rows[r][c]: r = 0 is the top row, '#' = filled. hue_index indexes the eight named system colours: red, orange, yellow, green, teal, blue, purple, pink.",
+  "vectors": [
+    {
+      "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+      "id_bytes_hex": "698bea63dc44a344663ff1429aea10842df27b6b",
+      "rows": [
+        ".###.",
+        ".#.#.",
+        ".###.",
+        ".....",
+        "#.#.#"
+      ],
+      "hue_index": 2,
+      "hue_name": "yellow"
+    },
+    {
+      "id": "FOWQ7VQQ-3GPK4RB6-SMVCMFBL-ZIPF7KMV",
+      "id_bytes_hex": "2bad0fd610d99eae443e932a26142bca1e5fa995",
+      "rows": [
+        "..#..",
+        ".#.#.",
+        "#####",
+        ".#.#.",
+        "##.##"
+      ],
+      "hue_index": 7,
+      "hue_name": "pink"
+    },
+    {
+      "id": "WGFYNTQT-RHSG32D2-USSRGHHI-HQIWB6RT",
+      "id_bytes_hex": "b18b86ce1389e46de87aa4a5131ce83c1160fa33",
+      "rows": [
+        "#.#.#",
+        "#...#",
+        ".###.",
+        ".....",
+        "#.#.#"
+      ],
+      "hue_index": 6,
+      "hue_name": "purple"
+    },
+    {
+      "id": "PCJ24VFG-LN32ZA4I-IVTLDKOL-DARMKRLU",
+      "id_bytes_hex": "7893ae54a65b77ac83884566b1a9cb1822c54574",
+      "rows": [
+        ".###.",
+        "##.##",
+        "..#..",
+        "..#..",
+        "..#.."
+      ],
+      "hue_index": 6,
+      "hue_name": "purple"
+    },
+    {
+      "id": "AAAAAAAA-AAAAAAAA-AAAAAAAA-AAAAAAAA",
+      "id_bytes_hex": "0000000000000000000000000000000000000000",
+      "rows": [
+        ".....",
+        ".....",
+        "..#..",
+        ".....",
+        "....."
+      ],
+      "hue_index": 0,
+      "hue_name": "red",
+      "note": "all zero bits: the empty pattern gets its centre cell"
+    },
+    {
+      "id": "77777777-77777777-77777777-77777777",
+      "id_bytes_hex": "ffffffffffffffffffffffffffffffffffffffff",
+      "rows": [
+        "#####",
+        "#####",
+        "#####",
+        "#####",
+        "#####"
+      ],
+      "hue_index": 7,
+      "hue_name": "pink",
+      "note": "all bits set, hue 7"
+    },
+    {
+      "id": "AAAP6AAA-AAAAAAAA-AAAAAAAA-AAAAAAAA",
+      "id_bytes_hex": "0000ff0000000000000000000000000000000000",
+      "rows": [
+        ".....",
+        ".....",
+        "..#..",
+        ".....",
+        "....."
+      ],
+      "hue_index": 7,
+      "hue_name": "pink",
+      "note": "pattern empty but hue from byte 2 (255 mod 8 = 7)"
+    },
+    {
+      "id": "UXBROFYX-C4LROFYX-C4LROFYX-C4LROFYX",
+      "id_bytes_hex": "a5c3171717171717171717171717171717171717",
+      "rows": [
+        "#.#.#",
+        "..#..",
+        ".###.",
+        "#...#",
+        "..#.."
+      ],
+      "hue_index": 7,
+      "hue_name": "pink",
+      "note": "mixed bits"
+    }
+  ]
+}
