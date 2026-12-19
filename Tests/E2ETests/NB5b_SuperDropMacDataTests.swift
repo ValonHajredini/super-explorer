@@ -1,3 +1,4 @@
+import AppKit
 import E2EKit
 import Foundation
 import Testing
@@ -203,7 +204,32 @@ struct NB5b_SuperDropMacDataTests {
 
     static let created = Date(timeIntervalSince1970: 1_577_966_400)  // 2020-01-02
     static let modified = Date(timeIntervalSince1970: 1_614_859_200)  // 2021-03-04
-    static let iconFork = Data((0..<100_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
+    /// A real resource fork with one `icns` resource (a 128-point PNG of a yellow disc on purple), the way a custom folder icon is stored: with the folder's FinderInfo flag
+    /// the system draws it, so the picture of the receiver's list shows the icon that arrived and not a plain folder. (Quick Look's icon of the folder was compared with a plain one by hand.)
+    static let iconFork: Data = {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 128, pixelsHigh: 128, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.systemPurple.setFill()
+        NSRect(x: 0, y: 0, width: 128, height: 128).fill()
+        NSColor.systemYellow.setFill()
+        NSBezierPath(ovalIn: NSRect(x: 24, y: 24, width: 80, height: 80)).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let png = rep.representation(using: .png, properties: [:])!
+        func be32(_ v: Int) -> [UInt8] { [UInt8(v >> 24 & 255), UInt8(v >> 16 & 255), UInt8(v >> 8 & 255), UInt8(v & 255)] }
+        func be16(_ v: Int) -> [UInt8] { [UInt8(v >> 8 & 255), UInt8(v & 255)] }
+        let element = Data("ic07".utf8) + Data(be32(png.count + 8)) + png
+        let icns = Data("icns".utf8) + Data(be32(element.count + 8)) + element
+        let dataLength = 4 + icns.count
+        let header = be32(256) + be32(256 + dataLength) + be32(dataLength) + be32(50) + [UInt8](repeating: 0, count: 240)
+        var map = Array(header[0..<16]) + be32(0) + be16(0) + be16(0) + be16(28) + be16(50)  // copy of the header, next map, file ref, attributes, type list at 28, names at 50
+        map += be16(0) + Array("icns".utf8) + be16(0) + be16(10)  // one type, one resource, its reference list 10 bytes into the type list
+        map += be16(-16455 & 0xFFFF) + be16(0xFFFF) + [0, 0, 0, 0] + be32(0)  // id -16455 (the custom icon), no name, data at 0
+        return Data(header) + Data(be32(icns.count)) + icns + Data(map)
+    }()
+    /// 100,000 bytes more on the same file: a second big attribute, so the stream carries two and crosses many frames.
+    static let blob = Data((0..<100_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
+    static let blobName = "user.nb5b.payload"
     static let folderInfo = Data([0, 0, 0, 0, 0, 0, 0, 0, 0x04, 0x00] + [UInt8](repeating: 0, count: 22))
 
     struct MacFixture {
@@ -249,6 +275,7 @@ struct NB5b_SuperDropMacDataTests {
         try write("inside the folder", to: iconFolder + "/inside.txt")
         FileManager.default.createFile(atPath: iconFile, contents: nil)
         try setAttribute(resourceFork, iconFork, on: iconFile)
+        try setAttribute(blobName, blob, on: iconFile)
         try setAttribute(finderInfo, Data([0, 0, 0, 0, 0, 0, 0, 0, 0x40, 0x00] + [UInt8](repeating: 0, count: 22)), on: iconFile)
         setFlags(iconFile, add: hiddenFlag)
         try setAttribute(finderInfo, folderInfo, on: iconFolder)
@@ -390,7 +417,8 @@ struct NB5b_SuperDropMacDataTests {
             #expect(Self.attribute(Self.finderInfo, of: icons) == Self.folderInfo, "the folder's FinderInfo flag (custom icon)")
             let iconFile = icons + "/Icon\r"
             #expect(FileManager.default.fileExists(atPath: iconFile), "Icon\\r has its Mac name again: \((try? FileManager.default.contentsOfDirectory(atPath: icons)) ?? [])")
-            #expect(Self.attribute(Self.resourceFork, of: iconFile) == Self.iconFork, "the resource fork (the picture), 100,000 bytes")
+            #expect(Self.attribute(Self.resourceFork, of: iconFile) == Self.iconFork, "the resource fork (the picture)")
+            #expect(Self.attribute(Self.blobName, of: iconFile) == Self.blob, "a second big attribute of 100,000 bytes after it in the same stream")
             #expect(Self.info(iconFile).st_flags & Self.hiddenFlag != 0)
             #expect(Self.kept(iconFile) == Self.kept(fx.iconFile))
 

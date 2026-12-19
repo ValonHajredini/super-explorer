@@ -108,6 +108,7 @@ public enum SuperDropMacRules {
         "com.apple.metadata:kmditemdownloadeddate",  // when it did: the same history
         "com.apple.metadata:kmditemresumablecopy",  // a half-finished Finder copy of the sender
         "com.apple.application-instance",  // the sender's running instance of an app
+        SuperDropMacStream.standInAttribute.lowercased(),  // the e2e Windows stand-in's own store: never an ordinary attribute of a Mac to Mac send
     ]
 
     private static let deniedPrefixes: [String] = [

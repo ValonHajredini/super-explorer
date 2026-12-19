@@ -321,6 +321,7 @@ struct NB5b_WalkerTests {
         setXattr(tagged.path, "com.apple.metadata:kMDItemWhereFroms", tagsValue(["https://example.invalid/private?account=1"]))
         setXattr(tagged.path, "com.apple.metadata:kMDItemDownloadedDate", tagsValue(["2026-12-19"]))
         setXattr(tagged.path, "com.apple.lastuseddate#PS", Data(count: 16))
+        setXattr(tagged.path, SuperDropMacStream.standInAttribute, Data("{\"v\":1,\"o\":511}".utf8))  // a stand-in's store on a Mac sender is no attribute of the file
         setCreated(plain.path, milliseconds: 1_600_000_000_000)
         chflags(tagged.path, UInt32(UF_HIDDEN))
         let manifest = try SuperDropWalker.walk([p.path("d")])
