@@ -118,6 +118,7 @@ enum WindowManager {
     /// Bring `controller` to the front and make it the tab that shows. Under e2e the app is never active: the window is
     /// ordered front and selected in its tab group without taking focus.
     static func show(_ controller: BrowserWindowController) {
+        WindowKeeper.shared.release(controller)  // TM9: a put-away window is brought back by this
         controller.present()
         // ordering a tab's window front shows that tab; select it explicitly only if that did not (setting it needlessly
         // makes the group re-order itself a turn later and could bury a window we had just brought forward)
@@ -133,7 +134,7 @@ enum WindowManager {
     /// launch brings that window back (Hap's E14.4) — without this the tabs would leave the file one after the other.
     static func closeWindow(of context: WindowContext) {
         guard let controller = context.controller else { return }
-        // a terminal in one of its tabs may be busy: one question for the whole window (TM2)
+        // a program running in a terminal of one of its tabs: the window is put away instead (TM9)
         TerminalCloseGuard.shared.closeWindow(of: controller) { closeApprovedWindow(of: context) }
     }
 

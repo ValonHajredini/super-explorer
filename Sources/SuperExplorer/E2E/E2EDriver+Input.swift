@@ -366,6 +366,9 @@ extension E2EDriver {
                 Self.perform(item, in: window)
             } else if let action = item.action, let target = item.target {
                 NSApp.sendAction(action, to: target, from: item)
+            } else if item.action == #selector(NSApplication.terminate(_:)) {
+                // Quit with no browser window on screen (TM9: every window put away): as `perform` does it, from the run loop
+                NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
             }
             performed = true
         }

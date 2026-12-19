@@ -65,14 +65,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // no browser window = nothing to come back to: an auxiliary window that is still open (the picture viewer, X17) does not count
-        if !flag || AppServices.shared.windows.controllers.isEmpty { WindowManager.newWindow(from: nil) }
+        // no browser window = nothing to come back to: an auxiliary window that is still open (the picture viewer, X17) does not count.
+        // Windows that were put away (TM9: a program still runs in one of their terminals) come back before a new one is made
+        let keeper = WindowKeeper.shared
+        let open = AppServices.shared.windows.controllers.filter { !$0.isPutAway }.count
+        switch WindowKeeperRules.reopenAction(hasVisibleWindows: flag, openWindows: open, putAway: keeper.putAwayGroups.count) {
+        case .nothing: break
+        case .bringBack: keeper.bringBackAll()
+        case .newWindow: WindowManager.newWindow(from: nil)
+        }
         return true
     }
 
     /// The Dock icon's own menu, above the system's lines: New Window, as Finder has "New Finder Window".
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
+        addPutAwayLines(to: menu)  // TM9: windows that were put away, above New Window
         let item = NSMenuItem(title: String(localized: "New Window"), action: #selector(newWindowFromDock), keyEquivalent: "")
         item.target = self
         menu.addItem(item)

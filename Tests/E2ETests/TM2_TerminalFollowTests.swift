@@ -391,7 +391,9 @@ struct TerminalFollowE2ETests {
         }
     }
 
-    @Test("Closing the window (the red button, ⇧⌘W) and quitting ask once; Cancel keeps every tab")
+    // TM9 changed this: the red button and ⇧⌘W no longer ask — a window with a running program is put away (see TM9's suite) — and only
+    // quitting asks about a window's terminals, put-away windows included.
+    @Test("Closing the window (the red button, ⇧⌘W) puts it away without a question; quitting asks once, Cancel keeps every tab")
     func closingTheWindowAndQuitting() async throws {
         let home = try Self.makeHome()
         defer { home.delete() }
@@ -409,20 +411,19 @@ struct TerminalFollowE2ETests {
             try await app.key("cmd+t")
             try await app.waitUntil("two tabs") { $0.focusedWindow?.tabs.count == 2 }
 
-            // the red button: one question before the first tab goes; Cancel keeps both
+            // the red button: no question, the window is put away with both tabs and the server keeps running
             try await app.click(x: 16, y: 16)
-            try await Self.waitForQuestion(app, "“npm run dev” is still running in app.")
-            try await app.key("escape")
-            try await Self.waitForNoQuestion(app)
-            try await Task.sleep(for: .milliseconds(300))
-            #expect(try await app.state().focusedWindow?.tabs.count == 2)
+            try await app.waitUntil("the window is put away") { $0.windows.isEmpty && $0.feature("windowkeeper")["count"].int == 1 }
+            #expect(try await Self.question(app)["message"].string == nil && T.alive(shell))
+            #expect(try await app.command("windows.e2e-dock-reopen"))
+            try await app.waitUntil("the window is back with both tabs") { $0.focusedWindow?.tabs.count == 2 }
 
             // ⇧⌘W the same
             try await app.key("cmd+shift+w")
-            try await Self.waitForQuestion(app, "npm run dev")
-            try await app.key("escape")
-            try await Self.waitForNoQuestion(app)
-            #expect(try await app.state().focusedWindow?.tabs.count == 2)
+            try await app.waitUntil("put away again") { $0.windows.isEmpty && $0.feature("windowkeeper")["count"].int == 1 }
+            #expect(try await Self.question(app)["message"].string == nil && T.alive(shell))
+            #expect(try await app.command("windows.e2e-dock-reopen"))
+            try await app.waitUntil("back again") { $0.focusedWindow?.tabs.count == 2 }
 
             // ⌘Q asks; Cancel keeps the app and the command
             try await app.key("cmd+q")
@@ -432,27 +433,10 @@ struct TerminalFollowE2ETests {
             try await Self.waitForNoQuestion(app)
             #expect(try await app.state().focusedWindow?.tabs.count == 2 && T.alive(shell))
 
-            // ⇧⌘W and Close: the whole window goes, the shell with it
-            try await app.key("cmd+shift+w")
+            // ⌘Q and Close: the app quits and the shell goes with it
+            try await app.key("cmd+q")
             try await Self.waitForQuestion(app, "npm run dev")
-            try await app.key("return")
-            try await app.waitUntil("no window") { $0.windows.isEmpty }
-            try await T.waitForExit(shell, "the shell")
-
-            // the red button and Close: a new window with a busy terminal and a second tab goes whole
-            #expect(try await app.menu(["File", "New Window"]).performed)
-            try await app.waitUntil("a window") { $0.windows.count == 1 }
-            try await app.setFrame(CGRect(x: 80, y: 80, width: 1180, height: 640))
-            try await app.key("ctrl+`")
-            try await T.wait(app, "a shell at its prompt") { $0["atPrompt"].bool == true && $0["focused"].bool == true }
-            try await Self.startDevServer(app)
-            shell = try await T.terminal(app)["pid"].int ?? 0
-            try await app.key("cmd+t")
-            try await app.waitUntil("two tabs again") { $0.focusedWindow?.tabs.count == 2 }
-            try await app.click(x: 16, y: 16)
-            try await Self.waitForQuestion(app, "npm run dev")
-            try await app.click(identifier: "terminal.close.confirm")
-            try await app.waitUntil("the whole window is gone") { $0.windows.isEmpty }
+            try? await app.key("return")
             try await T.waitForExit(shell, "the shell")
         } catch {
             await app.quit()
