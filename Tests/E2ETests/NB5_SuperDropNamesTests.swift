@@ -135,13 +135,21 @@ struct NB5_SuperDropNamesTests {
             _ = try await office.app.command("superdrop.test.accept")
 
             // while it runs, the receiver's transfers row says it too
-            try await office.app.waitUntil(timeout: 30, "the row shows") { Many.transfers($0).first?["names"]["count"].int == 5 || Many.transfers($0).first != nil }
+            try await office.app.waitUntil(timeout: 30, "the row shows, with plenty left to copy") {
+                guard let row = Many.transfers($0).first else { return false }
+                return row["visible"].bool == true && (row["fraction"].double ?? 1) < 0.5
+            }
+            let early = try await Many.transfers(office.app.state())
             try await office.app.click(identifier: "toolbar.transfers.progress")
             try await office.app.waitUntil("the popover") { $0.feature("transfers")["popoverShown"].bool == true }
+            let rowState = try await Many.transfers(office.app.state())
+            #expect(rowState.count == 1 && rowState[0]["visible"].bool == true, "early: \(early) now: \(rowState)")
             let rowEls = try await office.app.elements(target: "transfers")
             let rowLine = try #require(rowEls.first { $0.identifier == "transfers.row.0.names.line" }, "\(rowEls.map(\.identifier))")
             #expect((rowLine.label + " " + rowLine.value).contains("5 names were changed on OFFICE-PC"))
-            try await office.app.screenshot("NB5-names-changed\(suffix)", target: "transfers")
+            #expect(rowState.count == 1, "\(rowState)")
+            // in-process on purpose: the compositor's retries take longer than the copy, and the popover closes when the last transfer is over
+            try await office.app.screenshot("NB5-names-changed\(suffix)", method: .inProcess, target: "transfers")
 
             try await office.app.waitUntil(timeout: 90, "saved") { Many.incoming($0)["state"].string == "saved" }
             try await anna.app.waitUntil(timeout: 30, "sent") { Many.outgoing($0)["state"].string == "sent" }
