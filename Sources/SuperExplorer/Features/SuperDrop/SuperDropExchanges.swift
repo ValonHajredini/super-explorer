@@ -1,7 +1,6 @@
 import AppKit
 import Network
 import Observation
-import Synchronization
 import SuperExplorerCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -527,41 +526,5 @@ final class SuperDropExchanges {
             "attentionRequests": attentionRequests, "questionsShown": questionsShown,
             "notifications": SuperDropNotifications.shared.testState,
         ]
-    }
-}
-
-/// How many incoming lines are open and who has a question open: counted on the listener's threads, so a lock, not the main actor.
-nonisolated final class IncomingGate: Sendable {
-    private struct Counts {
-        var live = 0
-        var asking: [SuperDropID: ObjectIdentifier] = [:]
-    }
-    private let counts = Mutex(Counts())
-
-    var live: Int { counts.withLock { $0.live } }
-
-    /// A new line: `false` when four are open already (rule book §9.6).
-    func enter() -> Bool {
-        counts.withLock {
-            guard $0.live < SuperDropReceiving.maxIncomingConnections else { return false }
-            $0.live += 1
-            return true
-        }
-    }
-
-    /// A question from `peer` wants to be shown: `false` when one from the same computer is open.
-    func ask(_ peer: SuperDropID, key: ObjectIdentifier) -> Bool {
-        counts.withLock {
-            guard $0.asking[peer] == nil else { return false }
-            $0.asking[peer] = key
-            return true
-        }
-    }
-
-    func leave(peer: SuperDropID?, key: ObjectIdentifier) {
-        counts.withLock {
-            $0.live = max(0, $0.live - 1)
-            if let peer, $0.asking[peer] == key { $0.asking[peer] = nil }
-        }
     }
 }

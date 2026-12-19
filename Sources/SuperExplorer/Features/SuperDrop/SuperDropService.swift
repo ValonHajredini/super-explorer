@@ -58,15 +58,11 @@ final class SuperDropService {
         guard !started else { return }
         let environment = AppServices.shared.environment
         // the Keychain only for a Team-ID-signed build (a rebuild of an ad-hoc one would raise a Keychain question every time); never in a test
-        let store: SuperDropKeyStore
-        switch SuperDropKeyStoreChoice.choose(isE2E: environment.isE2E, teamID: environment.isE2E ? nil : AppTrust.ownTeamID()) {
-        case .keychain: store = SuperDropKeychainKeyStore()
-        case .file: store = SuperDropFileKeyStore(folder: environment.userData)
-        }
+        let store = SuperDropMachine.keyStore(environment: environment, teamID: AppTrust.ownTeamID(), helper: nil)
         keyStoreName = store.name
         let identity: SuperDropIdentity
         do {
-            identity = try SuperDropIdentity.loadOrCreate(store: store, hardwareID: SuperDropMachine.hardwareID())
+            identity = try SuperDropIdentity.loadOrCreate(store: store, hardwareID: SuperDropMachine.hardwareID(environment: environment))
         } catch {
             // §3.3: nothing is made over a key that cannot be read, so Super Drop stays off and says why
             problem = String(localized: "Super Drop is off: \((error as? SuperDropKeyStoreError)?.description ?? error.localizedDescription)")
@@ -80,7 +76,7 @@ final class SuperDropService {
             try? AppServices.shared.settings.set("superdrop", settings)
         }
 
-        let name = SuperDropName.clean(SuperDropMachine.computerName())
+        let name = SuperDropName.clean(SuperDropMachine.computerName(environment: environment))
         let model = SuperDropMachine.modelHint()
         let me = Me(id: identity.id, name: name.isEmpty ? SuperDropName.fallback(for: identity.id) : name, os: .mac, model: model)
         self.me = me
@@ -89,7 +85,10 @@ final class SuperDropService {
 
         let transport: any SuperDropTransport
         if let folder = environment.superDropNetworkDir, environment.isE2E {
-            transport = SuperDropDirectoryTransport(folder: folder)
+            transport = SuperDropDirectoryTransport(folder: folder) { folder, changed in
+                let token = AppServices.shared.directories.watcher.watch(folder, handler: changed)
+                return { token.cancel() }
+            }
         } else if environment.isE2E, !environment.superDropRealBonjour {
             transport = SuperDropSilentTransport()
         } else {
