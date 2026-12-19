@@ -57,6 +57,17 @@ public final class SuperDropFileLoginItem: SuperDropLoginItem, @unchecked Sendab
         public var settingsOpened = 0
         public var failNext = false
         public init() {}
+
+        /// A test writes only the keys it cares about (`{"nextRegister": "needsApproval"}`); the rest keeps its default.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? SuperDropLoginStatus.off.rawValue
+            nextRegister = try? c.decodeIfPresent(String.self, forKey: .nextRegister)
+            registers = (try? c.decodeIfPresent(Int.self, forKey: .registers)) ?? 0
+            unregisters = (try? c.decodeIfPresent(Int.self, forKey: .unregisters)) ?? 0
+            settingsOpened = (try? c.decodeIfPresent(Int.self, forKey: .settingsOpened)) ?? 0
+            failNext = (try? c.decodeIfPresent(Bool.self, forKey: .failNext)) ?? false
+        }
     }
 
     public init(userData: URL) { url = userData.appendingPathComponent("superdrop/e2e-login-item.json") }
