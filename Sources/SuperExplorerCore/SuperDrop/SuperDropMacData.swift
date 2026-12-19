@@ -345,18 +345,21 @@ public struct SuperDropMacApplication: Sendable {
                 _ = bytes.withUnsafeBytes { fsetxattr(fd, SuperDropMacStream.standInAttribute, $0.baseAddress, $0.count, 0, 0) }
             }
         }
-        // times: modification first, then creation (setting a modification date earlier than the creation date would pull the creation date back)
-        if let modified = mac.modified {
-            let stamp = SuperDropMacTime.timespec(milliseconds: modified)
-            var times = [stamp, stamp]
-            futimens(fd, &times)
-        }
-        if let created = mac.created {
-            var stamp = SuperDropMacTime.timespec(milliseconds: created)
+        // times, one call: creation and modification (`ATTR_CMN_CRTIME` then `ATTR_CMN_MODTIME` are applied in that order, so the
+        // modification date is never earlier than the creation date when the call lands). A date the sender did not give is left as it is.
+        if mac.created != nil || mac.modified != nil {
             var wanted = attrlist()
             wanted.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
-            wanted.commonattr = attrgroup_t(ATTR_CMN_CRTIME)
-            _ = fsetattrlist(fd, &wanted, &stamp, MemoryLayout<timespec>.size, 0)
+            var stamps: [timespec] = []
+            if let created = mac.created {
+                wanted.commonattr |= attrgroup_t(ATTR_CMN_CRTIME)
+                stamps.append(SuperDropMacTime.timespec(milliseconds: created))
+            }
+            if let modified = mac.modified {
+                wanted.commonattr |= attrgroup_t(ATTR_CMN_MODTIME)
+                stamps.append(SuperDropMacTime.timespec(milliseconds: modified))
+            }
+            _ = stamps.withUnsafeMutableBytes { fsetattrlist(fd, &wanted, $0.baseAddress, $0.count, 0) }
         }
         if mac.isHidden { fchflags(fd, Self.ufHidden) }
     }
