@@ -9,6 +9,7 @@ final class SuperDropFeature: Feature {
     static let symbol = "dot.radiowaves.left.and.right"
 
     override class func register(in app: AppRegistry) {
+        SuperDropNamesWindow.register()
         app.addView(
             ViewContribution(
                 id: PaneViewMode.superDrop, order: 95, label: String(localized: "Super Drop"), symbol: symbol,

@@ -119,7 +119,7 @@ struct NB5_SuperDropNamesTests {
             let files = ["Report: 3?.pdf", "CON.txt", "ends with dot.", "fine.txt", "Sub/aux.tar.gz", "Sub/what?.txt"]
             for name in files { try Self.write(String(repeating: "content of \(name) ", count: 3000) + UUID().uuidString, to: (docs as NSString).appendingPathComponent(name)) }
             // a big file keeps the transfer (and its row) on screen while the test looks at it
-            _ = try SuperDropSendTests.makeFile(in: docs, name: "big.bin", bytes: 3_000_000)
+            _ = try SuperDropSendTests.makeFile(in: docs, name: "big.bin", bytes: 10_000_000)
             let want: [String: String] = [
                 "Docs/Report: 3?.pdf": "Docs/Report_ 3_.pdf", "Docs/CON.txt": "Docs/CON_.txt", "Docs/ends with dot.": "Docs/ends with dot",
                 "Docs/Sub/aux.tar.gz": "Docs/Sub/aux_.tar.gz", "Docs/Sub/what?.txt": "Docs/Sub/what_.txt",
@@ -167,7 +167,7 @@ struct NB5_SuperDropNamesTests {
             #expect((senderLine.label + " " + senderLine.value).contains("5 names were changed on OFFICE-PC"))
             try await anna.app.click(identifier: "superdrop.names:\(officeID).show")
             try await Task.sleep(for: .milliseconds(600))  // the popover opens
-            try await anna.app.screenshot("NB5-names-list\(suffix)")
+            try await anna.app.screenshot("NB5-names-list\(suffix)", target: "superdrop-names")
             #expect(SuperDropSendTests.isClean(office.downloadsListing(), except: ["Docs"]), "\(office.downloadsListing())")
         } catch {
             await anna.app.quit(); await office.app.quit()

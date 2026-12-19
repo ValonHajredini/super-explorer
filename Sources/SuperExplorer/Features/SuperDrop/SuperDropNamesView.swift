@@ -1,5 +1,22 @@
+import AppKit
 import SuperExplorerCore
 import SwiftUI
+
+/// The popover's window, kept for the test driver's screenshot (`target: "superdrop-names"`): a SwiftUI popover is a window of its own that the
+/// in-process picture of the browser window does not draw.
+@MainActor
+enum SuperDropNamesWindow {
+    static weak var current: NSWindow?
+    static func register() { E2EAuxiliaryWindows.register("superdrop-names") { current?.isVisible == true ? current : nil } }
+}
+
+private struct SuperDropNamesWindowProbe: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) {}
+    private final class Probe: NSView {
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if let window { SuperDropNamesWindow.current = window } }
+    }
+}
 
 /// "2 names were changed on OFFICE-PC" with **Show** (NB5): the line the sender's map status, the receiver's question card and both TR1 rows carry when
 /// the receiving system had to change names (rule book §11). Show opens a popover with the list, old → new, the first 100 and "and N more".
@@ -85,6 +102,7 @@ struct SuperDropNamesList: View {
             .frame(maxHeight: 260)
         }
         .frame(width: 340)
+        .background(SuperDropNamesWindowProbe())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Changed names"))
         .accessibilityIdentifier("\(identifier).list")
