@@ -8,7 +8,13 @@ struct TransferListView: View {
     var body: some View {
         let shown = center.visible
         VStack(spacing: 0) {
-            if shown.isEmpty {
+            ForEach(center.questions, id: \.questionID) { question in
+                question.makeCard()
+                Divider()
+            }
+            if shown.isEmpty, !center.questions.isEmpty {
+                EmptyView()
+            } else if shown.isEmpty {
                 Text("No transfers in progress")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 56)

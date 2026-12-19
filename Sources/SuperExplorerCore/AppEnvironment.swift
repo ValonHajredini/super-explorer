@@ -82,6 +82,12 @@ public struct AppEnvironment: Sendable, Equatable {
     public var superDropName: String?
     /// `SE_E2E_REAL_BONJOUR=1` — **only with `SE_E2E=1`**: use Bonjour even under e2e (the opt-in test of the real transport). False otherwise (NB1).
     public var superDropRealBonjour = false
+    /// `SE_SUPERDROP_ANSWER_TIMEOUT_MS` — **only with `SE_E2E=1`**: how long a question waits for Accept / Decline (default 2 minutes), so a test
+    /// can see "No answer" in a second. nil otherwise (NB2).
+    public var superDropAnswerTimeoutMilliseconds: Int?
+    /// `SE_SUPERDROP_FREE_BYTES` — **only with `SE_E2E=1`**: what the receiving side takes for the free space of the Downloads folder (a test of
+    /// "not enough space"). nil otherwise (NB2).
+    public var superDropFreeBytes: Int64?
 
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
@@ -144,6 +150,8 @@ public struct AppEnvironment: Sendable, Equatable {
         self.superDropHardwareID = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_HARDWARE_ID") : nil
         self.superDropName = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NAME") : nil
         self.superDropRealBonjour = env["SE_E2E"] == "1" && env["SE_E2E_REAL_BONJOUR"] == "1"
+        self.superDropAnswerTimeoutMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_ANSWER_TIMEOUT_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
+        self.superDropFreeBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_FREE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
         self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.spotlightRoot = env["SE_E2E"] == "1" ? nonEmpty("SE_SPOTLIGHT_ROOT").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         if env["SE_E2E"] == "1", let raw = nonEmpty("SE_LAUNCHER_DEFAULTS"), raw != "installed" {

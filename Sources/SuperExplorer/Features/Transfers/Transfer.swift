@@ -30,9 +30,17 @@ final class Transfer: Identifiable {
     @ObservationIgnored private var rate = TransferRate()
     @ObservationIgnored private(set) var publisher: TransferProgressPublisher?
     /// Claimed in order, at the moment the user acted (`TransferLanes.arrive`).
-    @ObservationIgnored let arrival: TransferLanes.Arrival
-
-    init(kind: TransferKind, itemCount: Int, destination: URL, tracker: TransferTracker, arrival: TransferLanes.Arrival, window: NSWindow?) {
+    @ObservationIgnored let arrival: TransferLanes.Arrival?
+    /// A title of its own (Super Drop's: the file and the computer, not a folder).
+    @ObservationIgnored let titleOverride: String?
+    /// A network transfer shows a question first and is no file operation for the system: nothing is published to it.
+    @ObservationIgnored let publishes: Bool
+    init(
+        kind: TransferKind, itemCount: Int, destination: URL, tracker: TransferTracker, arrival: TransferLanes.Arrival?, window: NSWindow?,
+        titleOverride: String? = nil
+    ) {
+        self.titleOverride = titleOverride
+        self.publishes = arrival != nil
         self.kind = kind
         self.itemCount = itemCount
         self.destination = destination
@@ -40,13 +48,14 @@ final class Transfer: Identifiable {
         self.arrival = arrival
         self.window = window
         self.startedAt = ProcessInfo.processInfo.systemUptime
-        publisher = TransferProgressPublisher(kind: kind, destination: destination) { [tracker] in tracker.cancel() }
+        publisher = publishes ? TransferProgressPublisher(kind: kind, destination: destination) { [tracker] in tracker.cancel() } : nil
     }
 
     // MARK: what a row says
 
     var title: String {
-        TransferText.title(kind: kind, items: itemCount, destinationName: PathUtil.folderTitle(destination, rootName: String(localized: "Macintosh HD")))
+        if let titleOverride { return titleOverride }
+        return TransferText.title(kind: kind, items: itemCount, destinationName: PathUtil.folderTitle(destination, rootName: String(localized: "Macintosh HD")))
     }
     /// 0…1, or `nil` when no honest percentage exists (an indeterminate bar).
     var fraction: Double? { TransferText.fraction(snapshot) }

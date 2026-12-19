@@ -35,6 +35,25 @@ final class SuperDropFeature: Feature {
                 menu: .go(60, order: 1), symbol: symbol, runWithoutWindow: { SuperDropActions.open(in: nil) },
                 run: { SuperDropActions.open(in: $0.window) }))
 
+        // File ▸ Send File with Super Drop… — enabled while a computer on the map is picked (the map's own button does the same)
+        app.commands.add(
+            Command(
+                id: "superdrop.send-file", order: 471, title: String(localized: "Send File with Super Drop…"), menu: .file(46, order: 1),
+                symbol: symbol, when: { _ in SuperDropService.shared.selected != nil },
+                run: { _ in if let id = SuperDropService.shared.selected { SuperDropSend.choose(for: id) } }))
+
+        // the two answers a test gives to the question that was asked last (a real click on the card does the same)
+        if AppServices.shared.environment.isE2E {
+            app.commands.add(
+                Command(
+                    id: "superdrop.test.accept", order: 472, title: "Accept the Super Drop question",
+                    when: { _ in !SuperDropExchanges.shared.asking.isEmpty }, run: { _ in SuperDropExchanges.shared.asking.last?.accept() }))
+            app.commands.add(
+                Command(
+                    id: "superdrop.test.decline", order: 473, title: "Decline the Super Drop question",
+                    when: { _ in !SuperDropExchanges.shared.asking.isEmpty }, run: { _ in SuperDropExchanges.shared.asking.last?.decline() }))
+        }
+
         app.testState.add(TestStateContribution(id: "superdrop") { SuperDropProbe.snapshot() })
 
         SuperDropService.shared.startIfUsed()
@@ -79,6 +98,14 @@ enum SuperDropProbe {
             "changes": service.changes, "problem": service.problem ?? NSNull(),
             "selected": service.selected?.string ?? NSNull(),
         ]
+        for (key, value) in SuperDropExchanges.shared.testState { result[key] = value }
+        result["endpoints"] = service.endpointTexts
+        result["pid"] = Int(ProcessInfo.processInfo.processIdentifier)
+        result["tls"] =
+            [
+                "listening": service.linePort != nil, "port": service.linePort.map { Int($0) } ?? 0,
+                "handshakes": SuperDropExchanges.shared.handshakes, "refused": SuperDropExchanges.shared.refusedState,
+            ] as [String: Any]
         result["me"] = service.me.map { person($0.id, $0.name, $0.os) } ?? NSNull()
         return result
     }

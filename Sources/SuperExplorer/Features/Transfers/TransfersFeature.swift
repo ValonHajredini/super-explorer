@@ -22,14 +22,14 @@ final class TransfersFeature: Feature {
                     item.label = String(localized: "Transfers")
                     item.paletteLabel = String(localized: "Transfers")
                     item.toolTip = String(localized: "Transfers")
-                    item.isHidden = TransferCenter.shared.visible.isEmpty
+                    item.isHidden = TransferCenter.shared.visible.isEmpty && TransferCenter.shared.questions.isEmpty
                     return item
                 }))
 
         app.commands.add(
             Command(
                 id: "transfers.show", order: 300, title: String(localized: "Show Transfers"), menu: .window(50, order: 10),
-                symbol: "progress.indicator", when: { _ in !TransferCenter.shared.visible.isEmpty },
+                symbol: "progress.indicator", when: { _ in !TransferCenter.shared.visible.isEmpty || !TransferCenter.shared.questions.isEmpty },
                 run: { ctx in
                     guard let button = TransferToolbarButton.button(for: ctx.window.window) else { return }
                     TransferPopover.shared.toggle(from: button)
@@ -52,7 +52,7 @@ final class TransfersFeature: Feature {
                 let center = TransferCenter.shared
                 return [
                     "transfers": center.transfers.map(\.testState),
-                    "visible": center.visible.count,
+                    "visible": center.visible.count, "questions": center.questions.map(\.questionID),
                     "ring": center.overallFraction.map { $0 as Any } ?? NSNull(),
                     "popoverShown": TransferPopover.existing?.isShown ?? false,
                     "buttons": TransferToolbarButton.testState,

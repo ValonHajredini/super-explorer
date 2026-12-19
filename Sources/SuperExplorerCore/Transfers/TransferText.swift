@@ -7,6 +7,10 @@ public enum TransferKind: String, Sendable, Equatable {
     case extract
     /// Making a ZIP (I2). `ditto` says nothing about how far it is: the bar is indeterminate.
     case compress
+    /// A file going to another computer over Super Drop (NB2); the bar counts the bytes sent.
+    case send
+    /// A file coming from another computer over Super Drop (NB2); the bar counts the bytes received.
+    case receive
 }
 
 /// The words and numbers of a transfer row, pure so they are unit-tested (Hap's `features/transfers/logic.ts`): the title, the bar's
@@ -27,8 +31,15 @@ public enum TransferText {
         case .duplicate: return String(localized: "Duplicating \(count)")
         case .extract: return String(localized: "Extracting \(count) to “\(destinationName)”")
         case .compress: return String(localized: "Compressing \(count)")
+        case .send: return String(localized: "Sending \(count) to “\(destinationName)”")
+        case .receive: return String(localized: "Receiving \(count) from “\(destinationName)”")
         }
     }
+
+    /// "Sending “Report.pdf” to “OFFICE-PC”" (NB2).
+    public static func sendTitle(file: String, computer: String) -> String { String(localized: "Sending “\(file)” to “\(computer)”") }
+    /// "Receiving “Report.pdf” from “Maya’s MacBook Pro”" (NB2).
+    public static func receiveTitle(file: String, computer: String) -> String { String(localized: "Receiving “\(file)” from “\(computer)”") }
 
     /// The line of a transfer that takes its turn after another one in the same folders.
     public static var waiting: String { String(localized: "Waiting for another transfer to finish…") }
@@ -72,6 +83,8 @@ public enum TransferText {
             case .move: return String(localized: "\(size(s.bytesDone)) moved")
             case .extract: return String(localized: "\(size(s.bytesDone)) extracted")
             case .copy, .duplicate, .compress: return String(localized: "\(size(s.bytesDone)) copied")
+            case .send: return String(localized: "\(size(s.bytesDone)) sent")
+            case .receive: return String(localized: "\(size(s.bytesDone)) received")
             }
         }
         let base = String(localized: "\(size(s.bytesDone)) of \(size(total))")

@@ -28,6 +28,9 @@ public enum JournalOp: String, Sendable, Equatable, CaseIterable {
     /// was saved); an item before it is what the copy replaced (`from` where it was, `to` where the Trash put it), so that one ⌘Z
     /// removes the copy AND puts the replaced item back.
     case saveAs
+    /// A file that arrived over Super Drop (NB2): `from` is nil, `to` the file in Downloads. It creates an item, like a new file: undoing
+    /// it sends the file to the Trash while it still holds what arrived.
+    case receive
 }
 
 /// One item an operation touched: where it was (`from`, nil for a new item) and where it is now (`to`).

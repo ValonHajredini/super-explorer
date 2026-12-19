@@ -650,3 +650,20 @@ and the Help menu brings both back.
   `verify-dmg.sh`, `R2_AboutTests`, E2EKit's launch-ready check (accepts `superdrop.map`).
 - Tests `NB1_SuperDropMapTests` (+ opt-in `NB1_SuperDropRealBonjourTests`), CoreTests `NB1_SuperDropTests`. Pictures
   `docs/screenshots/NB1-superdrop-map[-dark].png`, `NB1-superdrop-empty.png`.
+
+### NB2 · Super Drop: send one file, and the other person accepts or declines
+- Pick a computer on the Super Drop map and press **Send File…** (under its node; also its right-click menu and File ▸ Send File with Super Drop…). Choose one file.
+  The node says "Waiting for OFFICE-PC…". On the other computer a question appears: "“ANNA-MBP” wants to send you a file", with who (the picture made from its ID,
+  its name, Mac / Windows), the file's icon, name and size, and **Decline** / **Accept**. The question is a card in the transfers panel (the toolbar ring shows a
+  question mark and never opens by itself; the Dock bounces once while the app is in the background) and, when the map is open, on the map itself.
+- **Accept**: the file arrives in Downloads (never over a file already there: "name 2"), opens normally, is marked as downloaded from outside, and ⌘Z puts it in the
+  Trash. **Decline**: the sender sees "Declined"; **not one byte of the file was sent**. **Nobody answers for two minutes**: the question goes away and the sender sees
+  "No answer". A computer without room says so on its card and offers no Accept; the sender sees "Not enough space on OFFICE-PC". Either side can cancel from the
+  transfers panel; the other shows "Cancelled" and nothing is left.
+- The line is TLS 1.3 from the first byte; each side proves its ID with the key behind it. A computer on the map that answers with another key is refused:
+  "This is not the computer you picked." Rules for both apps: `docs/superdrop/RULEBOOK.md` §8 connection, §9 messages, §10 receiving, samples `frames.json` and `certificate.json`.
+- Lane: `Features/SuperDrop` (exchanges, question card, send), Core `SuperDrop/` (frames, messages, certificate, the two conversations as pure machines, the TLS and line
+  wrappers). Shared files touched (additive): TR1 `Transfers/*` (a question seam, `beginNetwork`, `TransferKind.send/.receive`), `JournalOp.receive` (+ undo, Get Info follow),
+  `AppEnvironment` (`SE_SUPERDROP_ANSWER_TIMEOUT_MS`, `SE_SUPERDROP_FREE_BYTES`), `ClipboardPlanTests`, `CLAUDE.md`.
+- Tests `NB2_SuperDropSendTests` (e2e, real TLS over loopback between app copies), CoreTests `NB2_*`. Pictures `docs/screenshots/NB2-question-card[-dark].png`,
+  `NB2-question-card-popover[-dark].png`, `NB2-sending.png`, `NB2-declined-dark.png`.
