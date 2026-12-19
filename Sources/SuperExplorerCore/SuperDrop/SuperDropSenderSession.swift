@@ -33,6 +33,10 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     var lieAboutDigest = false
     /// Bytes of the current file handed to the network.
     private var fileSent: Int64 = 0
+    /// The big attributes (NB5b) that follow the current file's own bytes in the same stream: which one, its bytes and where in them.
+    private var bigIndex = 0
+    private var bigData: Data?
+    private var bigPosition = 0
     /// Bytes of all files handed to the network.
     private var sent: Int64 = 0
     private var helloTimer: DispatchWorkItem?
@@ -68,7 +72,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         self.manifest = manifest
         self.offer = offer
         listParts = manifest.parts(id: offer.id)
-        fileEntries = manifest.entries.indices.filter { !manifest.entries[$0].isFolder }
+        fileEntries = manifest.entries.indices.filter { !manifest.entries[$0].isFolder && manifest.entries[$0].link == nil }
         machine = SuperDropSendMachine(offer: offer, helloName: helloName, os: os)
         self.pieceBytes = max(1, min(pieceBytes, SuperDropFrame.maxPieceBytes))
         self.throttleMilliseconds = throttleMilliseconds
@@ -148,6 +152,9 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         handle = opened
         hasher = SHA256()
         fileSent = 0
+        bigIndex = 0
+        bigData = nil
+        bigPosition = 0
         onFile?(entry.path, nextFile)
         line.send(.control(SuperDropMessages.encode(.file(id: offer.id, index: index))))
         sendNextPiece(entry: entry, index: index)
@@ -162,16 +169,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
             guard fileSent == entry.size else { return run(machine.handle(.diskFailed)) }
             try? handle.close()
             self.handle = nil
-            var digest = SuperDropHex.encode(Array(hasher.finalize()))
-            if lieAboutDigest { digest = String(digest.first == "0" ? "1" : "0") + digest.dropFirst() }
-            nextFile += 1
-            line.send(.control(SuperDropMessages.encode(.fileEnd(id: offer.id, index: index, sha256: digest)))) { [self] ok in
-                queue.async { [self] in
-                    guard ok else { return }
-                    sendNextFile()
-                }
-            }
-            return
+            return sendNextBigPiece(entry: entry, index: index)
         }
         guard fileSent + Int64(chunk.count) <= entry.size else { return run(machine.handle(.diskFailed)) }  // it grew since the walk
         hasher.update(data: chunk)
@@ -188,6 +186,58 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
                 } else {
                     sendNextPiece(entry: entry, index: index)
                 }
+            }
+        }
+    }
+
+    /// The bytes of the file's big attributes (resource fork, custom icon…), one after the other, as more of the same stream (rule book §12.5); then `fileend`.
+    private func sendNextBigPiece(entry: SuperDropManifest.Entry, index: Int) {
+        guard !ended, machine.phase == .sending else { return }
+        let bigs = entry.mac?.big ?? []
+        if bigData == nil {
+            guard bigIndex < bigs.count else { return endFile(index: index) }
+            let item = bigs[bigIndex]
+            let held = entry.bigValues?[item.name]
+            guard let data = held ?? SuperDropMacReader.readBig(path: manifest.sourcePath(ofEntry: index), name: item.name, expected: item.size), Int64(data.count) == item.size else {
+                return run(machine.handle(.diskFailed))  // gone, or another size than the walk saw
+            }
+            bigData = data
+            bigPosition = 0
+        }
+        guard let data = bigData else { return }
+        if bigPosition >= data.count {
+            bigData = nil
+            bigIndex += 1
+            return sendNextBigPiece(entry: entry, index: index)
+        }
+        let chunk = Data(data[bigPosition..<min(data.count, bigPosition + pieceBytes)])
+        hasher.update(data: chunk)
+        let offset = UInt64(fileSent)
+        line.send(.data(offset: offset, bytes: chunk)) { [self] ok in
+            queue.async { [self] in
+                guard ok else { return }
+                fileSent += Int64(chunk.count)
+                sent += Int64(chunk.count)
+                bigPosition += chunk.count
+                armIdleTimer()
+                onBytes?(sent)
+                if throttleMilliseconds > 0 {
+                    queue.asyncAfter(deadline: .now() + .milliseconds(throttleMilliseconds)) { [self] in sendNextBigPiece(entry: entry, index: index) }
+                } else {
+                    sendNextBigPiece(entry: entry, index: index)
+                }
+            }
+        }
+    }
+
+    private func endFile(index: Int) {
+        var digest = SuperDropHex.encode(Array(hasher.finalize()))
+        if lieAboutDigest { digest = String(digest.first == "0" ? "1" : "0") + digest.dropFirst() }
+        nextFile += 1
+        line.send(.control(SuperDropMessages.encode(.fileEnd(id: offer.id, index: index, sha256: digest)))) { [self] ok in
+            queue.async { [self] in
+                guard ok else { return }
+                sendNextFile()
             }
         }
     }

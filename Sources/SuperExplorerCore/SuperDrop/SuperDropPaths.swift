@@ -25,6 +25,10 @@ public enum SuperDropPaths {
         case outOfOrder
         case notAsOffered
         case notComplete
+        /// A link at the top, a target that is not well formed or leaves its item, a loop, or a link whose name another entry has (NB5b, §12.3).
+        case badLink
+        /// More Mac data than a transfer may carry, or a true name that does not belong to its path (NB5b, §12.4 and §12.6).
+        case badMacData
     }
 
     /// The components of a raw path, or why it is refused (rule 2): the **hostile** things only. The components are NOT changed here: what a
@@ -78,17 +82,37 @@ public struct SuperDropList: Sendable {
         /// The path as it is written, components joined by `/`. Kept as one string, not as an array of strings: a hostile list may hold a million entries
         /// 128 levels deep, and the components of each would cost far more memory than the path itself.
         public var path: String
+        /// The size of the file's own bytes.
         public var size: Int64
         public var isFolder: Bool
+        /// A symbolic link made as the sender wrote it (NB5b); nil for a file or a folder.
+        public var link: String?
+        /// Mac data of the entry (NB5b).
+        public var mac: SuperDropMacData?
+        /// The whole path as it is made on disk when it differs from `path`: the true Mac name of this entry or of a folder above it (a control
+        /// character the sender replaced, NB5b §12.6). Nil = the same as `path`.
+        public var diskPath: String?
+        public var isLink: Bool { link != nil }
+        /// A file: not a folder, not a link.
+        public var isFile: Bool { !isFolder && link == nil }
+        /// Bytes this entry puts on the line (the file's own and its big attributes).
+        public var streamSize: Int64 { size + (mac?.bigBytes ?? 0) }
         /// The components of the path as written (a component never holds a `/`).
         public var components: [String] { path.split(separator: "/", omittingEmptySubsequences: false).map(String.init) }
+        /// The components as they are made on disk.
+        public var diskComponents: [String] {
+            (diskPath ?? path).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        }
         public var topLevelName: String { String(path.prefix { $0 != "/" }) }
         /// Is this a top-level item (a path of one component)?
         public var isTopLevel: Bool { !path.utf8.contains(UInt8(ascii: "/")) }
-        public init(path: String, size: Int64, isFolder: Bool) {
+        public init(path: String, size: Int64, isFolder: Bool, link: String? = nil, mac: SuperDropMacData? = nil, diskPath: String? = nil) {
             self.path = path
             self.size = size
             self.isFolder = isFolder
+            self.link = link
+            self.mac = mac
+            self.diskPath = diskPath
         }
     }
 
@@ -109,6 +133,10 @@ public struct SuperDropList: Sendable {
     public private(set) var changes: [SuperDropNameChange] = []
     /// The largest single file of the list.
     public private(set) var largestFile: Int64 = 0
+    public private(set) var linkCount = 0
+    /// Bytes of big attributes and of small attributes the whole list carries (NB5b limits, §12.4).
+    public private(set) var bigTotal: Int64 = 0
+    public private(set) var inlineTotal = 0
     private var nextPart = 0
     private var pathBytes = 0
     private let budget: Int
@@ -122,6 +150,12 @@ public struct SuperDropList: Sendable {
     private var lastNumber: [String: Int] = [:]
     /// the raw top-level entries the offer lists (first 20)
     private var firstTop: [SuperDropOfferItem] = []
+    /// the links of the list: collision key of the raw path → target (what `SuperDropLinkRules` follows)
+    private var linkTable: [String: String] = [:]
+    /// the links in list order: raw components and target, checked when the list is complete (a link may point at what comes after it)
+    private var linkChecks: [(components: [String], target: String)] = []
+    /// the mapped-path keys of the links, so that a later entry with the same name is a refusal, not a number
+    private var linkKeys: Set<String> = []
 
     /// `rules`: the system this list is received on; `destinationLength`: the length, in that system's units, of the path of the folder it is written into
     /// (it decides how much of a path is left: rule book §11.4).
@@ -148,24 +182,51 @@ public struct SuperDropList: Sendable {
             if rawIndex[Array(entry.path.utf8)] != nil { return .duplicate }  // the very same path twice
             // the parent must be an earlier folder
             var parent: [String] = []
+            var parentDisk: String?
             if raw.count > 1 {
                 guard let at = rawIndex[Array(raw.dropLast().joined(separator: "/").utf8)] else { return .parentMissing }
                 if !entries[at].isFolder { return .parentIsFile }
                 parent = entries[at].components
+                parentDisk = entries[at].diskPath
             }
-            let (name, changed) = map(raw.last!, parent: parent, isFolder: entry.isFolder)
+            if entry.isLink, raw.count == 1 { return .badLink }  // a link is never a top-level item
+            if entry.link != nil, entry.isFolder { return .badLink }
+            if let target = entry.link, !SuperDropLinkRules.isWellFormed(target: target) { return .badLink }
+            if let mac = entry.mac {
+                if !mac.big.isEmpty, entry.isFolder || entry.isLink { return .badMacData }
+                inlineTotal += mac.inlineBytes
+                bigTotal += mac.bigBytes
+                if inlineTotal > SuperDropMacRules.maxInlinePerTransfer || bigTotal > SuperDropMacRules.maxBigPerTransfer { return .badMacData }
+            }
+            let (name, changed, collided, baseKey) = map(raw.last!, parent: parent, isFolder: entry.isFolder)
+            if collided, entry.isLink || linkKeys.contains(baseKey) { return .badLink }  // a link's name belongs to it alone
             let mapped = parent + [name]
             if mapped.reduce(mapped.count - 1, { $0 + rules.length($1) }) > hardLimit { return .pathTooLong }
+            // the true name (a control character the sender replaced by `_`): only a Mac receiver restores it, and only for the name as written
+            var ownDiskName: String?
+            if let macName = entry.mac?.macName, rules.system == .mac, !changed {
+                if raw.count > 1, SuperDropMacCodec.substituted(macName) == raw.last!, macName != raw.last! { ownDiskName = macName }
+            }
+            var diskPath: String?
+            if ownDiskName != nil || parentDisk != nil {
+                diskPath = (parentDisk ?? parent.joined(separator: "/")).isEmpty ? (ownDiskName ?? name) : (parentDisk ?? parent.joined(separator: "/")) + "/" + (ownDiskName ?? name)
+            }
             rawIndex[Array(entry.path.utf8)] = entries.count
             if changed {
                 changedCount += 1
                 if changes.count < Self.maxReported { changes.append(SuperDropNameChange(from: entry.path, to: mapped.joined(separator: "/"))) }
             }
-            if entry.isFolder {
+            if let target = entry.link {
+                linkCount += 1
+                let key = SuperDropLinkRules.key(of: raw)
+                linkTable[key] = target
+                linkChecks.append((raw, target))
+                linkKeys.insert(baseKey)
+            } else if entry.isFolder {
                 folderCount += 1
             } else {
                 fileCount += 1
-                totalSize += entry.size
+                totalSize += entry.streamSize
                 largestFile = max(largestFile, entry.size)
                 if totalSize > SuperDropOffer.maxSize { return .sizeTooBig }
             }
@@ -173,10 +234,15 @@ public struct SuperDropList: Sendable {
                 topCount += 1
                 if firstTop.count < SuperDropOffer.maxItems { firstTop.append(SuperDropOfferItem(name: entry.path, isFolder: entry.isFolder)) }
             }
-            entries.append(Entry(path: mapped.joined(separator: "/"), size: entry.isFolder ? 0 : entry.size, isFolder: entry.isFolder))
+            entries.append(
+                Entry(
+                    path: mapped.joined(separator: "/"), size: entry.isFolder ? 0 : entry.size, isFolder: entry.isFolder, link: entry.link, mac: entry.mac,
+                    diskPath: diskPath))
         }
         if last {
             isComplete = true
+            // every link must stay inside its item, whatever it points through (checked now: a link may point at what comes after it)
+            for check in linkChecks where !SuperDropLinkRules.isSafe(path: check.components, target: check.target, links: linkTable) { return .badLink }
             guard fileCount == offer.count, folderCount == offer.folders, totalSize == offer.size, topCount == offer.top,
                 firstTop == offer.items
             else { return .notAsOffered }
@@ -186,7 +252,7 @@ public struct SuperDropList: Sendable {
 
     /// What one raw component becomes below `parent` (the components as written): the system's name rules, shortened to what is left of the
     /// path, numbered when its folder already holds a name that is the same (rule book §11).
-    private mutating func map(_ raw: String, parent: [String], isFolder: Bool) -> (name: String, changed: Bool) {
+    private mutating func map(_ raw: String, parent: [String], isFolder: Bool) -> (name: String, changed: Bool, collided: Bool, baseKey: String) {
         var (name, changed) = rules.component(raw, topLevel: parent.isEmpty)
         let used = parent.reduce(parent.count, { $0 + rules.length($1) })  // the parent's path and the `/` after it
         let limit = max(min(SuperDropNameRules.maxComponent, budget - used - (isFolder ? SuperDropNameRules.folderHeadroom : 0)), SuperDropNameRules.minimumComponent)
@@ -206,14 +272,14 @@ public struct SuperDropList: Sendable {
             } while taken.contains(key(candidate))
             lastNumber[base] = n
             taken.insert(key(candidate))
-            return (candidate, true)
+            return (candidate, true, true, base)
         }
         taken.insert(base)
-        return (name, changed)
+        return (name, changed, false, base)
     }
 
     /// The list indexes of the file entries, in order (what `file` messages name).
     public var fileIndexes: [Int] {
-        entries.indices.filter { !entries[$0].isFolder }
+        entries.indices.filter { entries[$0].isFile }
     }
 }

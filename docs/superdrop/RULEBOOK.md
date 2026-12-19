@@ -309,7 +309,7 @@ sender                                               receiver
 | Message | Members (besides `t`) | Meaning |
 |---|---|---|
 | `offer` | `id` (32 lowercase hex digits, random); `count` (the number of **files** in the whole transfer); `folders` (the number of **folders**, at any depth); `size` (the sum of the sizes of all files, in bytes); `top` (the number of top-level items); `items` (the first **20** top-level items, in list order: objects `{"name":"Photos","folder":true}`; `folder` is `false` or absent for a file; `name` at most 1024 bytes); `links` (optional, default 0: how many links the sender left out, §9.9); `largest` (optional, default 0 = not said: the size in bytes of the biggest single file, so a receiver whose disk cannot hold it declines before it reads the list); `kind` (optional: a type identifier or file extension for the card's icon, only when `top` is 1 and it is a file; at most 255 bytes) | "I want to send you this." Only a summary, so the card can show at once. |
-| `list` | `id`; `part` (0 for the first, then 1, 2… in order); `entries` (an array, §9.10); `last` (optional, default `false`: `true` on the final part) | The whole list of what is sent, in parts. |
+| `list` | `id`; `part` (0 for the first, then 1, 2… in order); `entries` (an array, §9.10: files, folders and, since NB5b, links, each possibly with its Mac data `m`, §12); `last` (optional, default `false`: `true` on the final part) | The whole list of what is sent, in parts. |
 | `accept` | `id` | The person said yes **and the last `list` part has arrived**; the receiver is ready for files. |
 | `decline` | `id`, `reason` (optional: `space` = not enough room, `size` = a file is bigger than the receiving disk can hold one file, `busy` = already asked or too many connections; absent = the person said no), `max` (optional, with `size` only: the most bytes one file can have there, 0 … 2^53 − 1) | Nothing was or will be sent. |
 | `cancel` | `id`, `reason` (optional: `person` = a person pressed Cancel, `disk` = the disk (read or write) failed, `busy`; any other value is read as no reason) | Either side stops. Nothing of the transfer is kept (§10). |
@@ -374,7 +374,7 @@ Rules:
 
 Sender: "Preparing…" (walking the items), "Waiting for NAME…", "Waiting for the transfer before it…" (rule 11), "Declined", "No answer",
 "Sending… 42%", "Sent", "Cancelled", "Cancelled by NAME", "Not enough space on NAME for 4.8 GB" (decline `space`; the size is the transfer's `size`), "NAME can’t store files over 4 GB" (decline `size`; the limit is `max`, or "NAME can’t store a file this big" without it), "N names were changed on NAME" with a way to see which (§11.8), "NAME can’t be reached.",
-"This is not the computer you picked." (§8.3), "N links were not sent." (§9.9), and for `error` or a broken line a plain sentence that
+"This is not the computer you picked." (§8.3), "N links were not sent." (§9.9, §12.3: a link that stays inside its own item is sent; the others are counted), and for `error` or a broken line a plain sentence that
 does not blame the person. Receiver: the question card "“NAME” wants to send you N items" — **N is the number of files plus the number of folders**
 (`count + folders`; for one file the card says "a file") — listing the top-level names (a folder is shown as a folder, at most 20 and then "and M more"),
 the total size, **Decline** and **Accept**; when the transfer does not fit (§10.3) the card says so and offers no Accept; when this computer already knows names will change (§11.8) the card says "N names will be changed" with the same way to see which. While it receives it shows the
@@ -395,7 +395,7 @@ bytes, or a list that breaks §9.10's caps: it says "too many items" to its pers
 A reader **ignores** every member it does not know, and a sender MUST NOT rely on a receiver acting on a member of this list; they
 exist so that later stories add them without a new version:
 
-- NB5b (links and what a file carries beyond its bytes): `links` entries in `list` (`{"p":…,"l":"target"}`), packages as one item, Finder tags, extended attributes, dates, permissions. (NB5 itself added `largest`, `decline` `size` + `max` and `saved` `names`, which are no longer reserved.)
+- (NB5b used its reservation: links are `{"p":…,"l":"target"}` entries and what a file carries beyond its bytes is the entry's `m`, both in §12. NB5 itself added `largest`, `decline` `size` + `max` and `saved` `names`.)
 - NB6 (resume, per-piece checks): `pieces` (SHA-256 of each piece), `pieceSize`, `resume`, `have` (what the receiver already holds),
   and a `data` frame's offset already allows a restart at any byte.
 - NB7 (trusted computers): `proof`, `contact`, `autoAccept`.
@@ -403,21 +403,23 @@ exist so that later stories add them without a new version:
 ### 9.8 What a reader does with what it does not know
 
 An unknown `t` closes the connection (§9.1). An unknown member is ignored. An unknown `kind` shows the generic file icon. An unknown
-`reason` of `decline` or `cancel` is read as "no reason". An unknown `code` of `error` is shown as a failure. An unknown member of a list entry is ignored.
+`reason` of `decline` or `cancel` is read as "no reason". An unknown `code` of `error` is shown as a failure. An unknown member of a list entry, and of its `m` (§12.2), is ignored.
 
 ### 9.9 Links and packages
 
-Symbolic links and Finder aliases are **not followed and not sent** in this version: the sender leaves them out, counts them (`links` in the
-offer) and says "N links were not sent." on its card and row. NB5b sends them. **A package** (an `.app`, a `.photoslibrary`…) is an ordinary
-folder here: it goes as a folder of its files (NB5b completes what a package needs on the other side). A file the sender cannot read, or
-a folder it cannot open, is an error before the offer (the sender tells its person which one) — nothing is half-sent. Other special files (sockets,
-devices, pipes) are left out and counted as links.
+**Symbolic links** that stay inside their own top-level item go as `l` entries (§12.3) and arrive as the same link; every other link — one that points out of
+its item, an absolute one, a top-level one, one that loops or runs through a link that leaves — is **not followed and not sent**: the sender leaves it out,
+counts it (`links` in the offer) and says "N links were not sent." on its card and row. **A Finder alias** is a file (its data fork is a bookmark and its
+FinderInfo carries the alias flag): it is sent as a file with its Mac data (§12.2) and arrives as an alias. **A package** (an `.app`, a `.photoslibrary`…)
+is an ordinary folder here: it goes as a folder of its files, with the links and the Mac data a package needs on the other side (§12). A file the sender
+cannot read, or a folder it cannot open, is an error before the offer (the sender tells its person which one) — nothing is half-sent. Other special files
+(sockets, devices, pipes) are left out and counted in `links`.
 
 ### 9.10 The list
 
 Each entry of `entries` is an object: **`p`** the path of the entry relative to the transfer, components separated by `/`; **`s`** the size of a
-file in bytes (a whole number, 0 … 2^53 − 1); **`d`** `true` for a folder (a folder has no `s`). A file has `s` and no `d` (or `d: false`). An entry that
-has both a size and `d: true`, neither, or a `p` that is not a string, closes the connection.
+file in bytes (a whole number, 0 … 2^53 − 1); **`d`** `true` for a folder (a folder has no `s`). A file has `s` and no `d` (or `d: false`). **`l`** (NB5b, §12.3) the target of a link, a string: a link has `l` and neither `s` nor `d`. **`m`** (NB5b, §12.2) an object, the entry's Mac data, optional on every kind of entry. An entry that
+has both a size and `d: true`, neither a size, `d: true` nor `l`, a link with `s` or `d`, a `p` that is not a string, an `l` that is not a string or an `m` that is not an object the rules of §12.2 accept, closes the connection.
 
 **The list is hostile text** (the lesson of every archive that ever wrote outside its folder). The receiver checks every entry **as it arrives**
 and closes the connection at the first one that breaks a rule, **before it creates anything**:
@@ -436,8 +438,10 @@ and closes the connection at the first one that breaks a rule, **before it creat
    `a.txt`, `é` composed and `é` decomposed, `ß` and `ss`) are **not refused any more**: the second gets the next free number (`a 2.txt`) and that counts as a changed
    name. The very same raw path twice in one list (byte for byte) is still refused: a list does not say one thing twice.
 5. **Where it is written.** Only inside the transfer's hidden working folder (§10.1), every component created with the system calls that cannot be talked out of
-   the folder (`mkdirat`, `openat` with `O_NOFOLLOW`, `O_EXCL`, and `O_RESOLVE_BENEATH` where the system has it), never by joining strings. The receiver never creates a
-   link, so there is nothing for a later path to run through.
+   the folder (`mkdirat`, `openat` with `O_NOFOLLOW`, `O_EXCL`, and `O_RESOLVE_BENEATH` where the system has it), never by joining strings. A link is written by `symlinkat`
+   with its target text as sent, only after §12.3 accepted it, and **no entry is ever written through a link**: an entry whose path runs through a link entry of the list
+   closes the connection (§12.3), and the writer never follows one on disk either.
+6. **Links and Mac data.** The checks of §12 (a link that breaks §12.3, Mac data that breaks §12.2 or §12.4) close the connection at the first entry that fails, before anything is created.
 
 `samples/paths.json` holds the paths and the verdict each must get (`ok` entries carry the path a Mac writes and which entries changed; `refused` ones close the connection).
 `samples/names.json` holds the rest (§11), for both systems.
@@ -468,8 +472,10 @@ and closes the connection at the first one that breaks a rule, **before it creat
    transfer never fails half way on a name. Only the hostile things of §9.10 rule 2 refuse a transfer.
 5. **Marked as downloaded from outside.** Each system marks what arrives the way it marks a download: the Mac sets the `com.apple.quarantine`
    attribute (`0081;<time>;Super Explorer;`, so Gatekeeper asks before a program opens) on **every file and every folder**; Windows writes the `Zone.Identifier`
-   stream with `ZoneId=3` (the Mark of the Web) on every file. Nothing else of the sender is kept: not its permissions (files are `0644`, folders `0755`),
-   dates (the time of arrival) or attributes.
+   stream with `ZoneId=3` (the Mark of the Web) on every file. Of the sender nothing is kept except what §12 says is kept, **and the receiver
+   applies it itself**: the sender's own `com.apple.quarantine` and every other denied attribute (§12.5) are never applied, the receiver's mark is on every file and folder, the permission
+   bits are the sender's `rwx` for the owner and `r-x` for group and others at most (never a setuid, setgid or sticky bit, never group or other write, §12.7), a file with no Mac data of its own is `0644` and a folder `0755`,
+   the dates are the sender's (when it sent them), and no access control list is ever applied. **The Windows app** keeps dates, read-only and hidden and nothing else (§12.9).
 6. **The person can take it back.** On the Mac the receive is recorded in the app's journal as **one entry** holding every top-level item that landed
    (created items: ⌘Z sends them all to the Trash while they still are what arrived). The Windows app does what its system's undo allows.
 7. **Progress.** Both sides show progress with the system's own transfer UI in their app (the Mac: the transfers panel): bytes done of the total, the
@@ -588,5 +594,174 @@ step 4 (spaces and dots at the end stay), step 7 (no reserved names), Windows' 2
 
 ---
 
-*Sections 12 on are added by later stories: what a file carries beyond its bytes and links (NB5b), resume (NB6), trusted computers (NB7), keeping a computer on the map when it vanishes without
-saying goodbye (NB10).*
+## 12. What a file carries beyond its bytes, and links (NB5b)
+
+Until NB5b a transfer carried names, bytes and folders, and nothing else. A Mac app, a framework, a file with Finder tags or a comment, a folder with its own icon, a
+script that must run — none of them were whole after the trip. This section says what travels besides the bytes, what never does, and what each system does with it.
+Samples for every rule are in `samples/macdata.json` (links, lists, Mac data, names, modes, the Windows stream) and in `samples/frames.json` (the new entry shapes);
+**both apps run them**. Nothing here changes a version: a reader that knows nothing of §12 ignores `l` and `m` (§9.8) and receives a link as an empty file and a file without
+its Mac data — it must not, however, be sent one (§12.9 says what a sender does when it does not know the receiver).
+
+### 12.1 The format, and why
+
+Mac data rides **in the list, as a structured object `m` on the entry it belongs to** — not as an AppleDouble blob and not as a stream of its own:
+
+* The receiver **decides entry by entry what it applies**, and it must check the whole list before it writes a byte (§9.10). A structured object can be checked with the
+  same caps as paths; an AppleDouble blob would have to be parsed to be checked, and the parser of a hostile blob is the attack surface.
+* It is **text a Windows app can carry unchanged** (§12.9): the object is JSON, so keeping it in an NTFS stream and sending it back is a copy, not a conversion.
+* **Small things stay in the list, big things do not.** Every control frame stays at 64 KiB (§9.1); an attribute value over 2 KiB (a resource fork, a custom icon) rides
+  as part of the file's byte stream (§12.4), never in the list.
+* A sender that has nothing to say about an entry sends **no `m`**; a plain file costs the bytes it cost before (measured, §12.10).
+
+Shapes of an entry (members in this order when written; a reader MUST NOT depend on the order):
+
+| Entry | Members |
+|---|---|
+| file | `p`, `s`, optional `m` |
+| folder | `p`, `d: true`, optional `m` |
+| link | `p`, `l` (the target text), optional `m`; **no `s` and no `d`** |
+
+### 12.2 The Mac data object `m`
+
+Members (all optional; **an unknown member is ignored**):
+
+| Member | Meaning |
+|---|---|
+| `c` | creation time, milliseconds since 1970 (a whole number) |
+| `t` | modification time, milliseconds since 1970 |
+| `o` | permission bits, a whole number 0 … 4095 (`0o7777`), sent **only when they differ from the entry's default** (files `0644`, folders `0755`) |
+| `f` | flags: `1` = hidden, `2` = locked (the BSD `UF_HIDDEN` / `UF_IMMUTABLE`); every other bit is ignored |
+| `a` | small attributes: an object `{"<name>":"<base64 value>"}`, names and values as in §12.5 |
+| `x` | big attributes (files only): an array `[{"n":"<name>","s":<size>}]`, in the order their bytes follow the file's (§12.4) |
+| `n` | the entry's true last name, when it holds a control character and `p` carries it with each such character replaced by `_` (§12.6) |
+
+**Dates always go** (`c` and `t` are sent for every entry). Everything else is sent **only when it matters**: a file with the default mode, no flags and no attributes carries just
+its two dates. A reader MUST refuse the whole transfer (`error` `protocol`, before a byte is written) when `m` is not an object, `c` / `t` / `o` / `f` is not a whole number,
+`o` is outside 0 … 4095, a date is negative or over 2^53 − 1, `a` is not an object of base64 strings, `x` is not an array of `{n, s}`, an attribute name breaks §12.5, a name is twice
+in `a` / `x` or in both, or any limit of §12.5 is broken.
+
+### 12.3 Links
+
+A **symbolic link** is a list entry with `l`, the target **as written on the sender's disk** (a string; at most 1,024 bytes; no control character; no empty component, so no `a//b`
+and no trailing `/`; **never absolute**). A link is never a top-level item and never has `s`, `d` or bytes.
+
+**The rule.** A link may go only when its target, resolved **lexically** (never by looking at a disk) against the link's own folder, **stays inside the top-level item it
+belongs to**. The resolution:
+
+1. Start at the link's own folder; split the target at `/`. `.` is skipped; `..` goes up one folder and **leaves the item** (the rule fails) when it would pass the item's root; any other
+   component goes down. Components are compared by the receiver's collision key (§11.5: Unicode form and full case folding), as the receiving disk would.
+2. When the path so far is one of the transfer's own links (a framework's `Versions/Current -> A`), it is replaced by that link's target, resolved from that link's own folder, and the walk goes on.
+   **Only links of the transfer are followed, never a link on a disk.** The walk follows at most **16** other links on one way (`maxHops`) and at most 20,000 steps; more, or a loop
+   (`a -> b`, `b -> a`, or a link to itself), makes the link unsafe.
+3. Safe = the walk ended inside the item.
+
+*Why this is the rule the brief wanted, widened by one thing:* a framework's `Foo.framework/Foo -> Versions/Current/Foo` and `Versions/Current -> A` is the shape every framework has, so a rule that refused
+"running through another link" would refuse every framework. What keeps it safe is that **only validated links of the same transfer are ever followed, the hop count is capped, and the
+writer follows nothing**.
+
+**The sender** lists a link only when the rule says safe (it asks the same function the receiver does, over the links it is about to send); every other link — pointing out, absolute, top-level,
+looping, through a link that leaves, unreadable, with a name another entry shares — is **not sent and is counted in the offer's `links`** (§9.9, "N links were not sent."). Sockets, devices and pipes are
+counted there as well.
+
+**The receiver** checks every link entry as it arrives and **closes the connection (`error` `protocol`) before a byte is written** when: the target breaks the form rule above; the link is
+top-level; the link entry has `s`, `d` or a big attribute; **the rule says unsafe** (checked when the last part of the list has arrived, because a link may point at a link listed later); **a link's path
+collides** (by §11.5's key) with another entry's path; or **any entry's path runs through a link entry** (a component of its parent path names a link). It writes a link with `symlinkat` inside the transfer's
+working folder (§10.1), the target text exactly as sent, **after** every folder and file, and it never follows a link while writing (`O_NOFOLLOW`; an entry below a link was refused above). A link gets no
+quarantine mark (the system does not allow one on a link) and the dates and attributes of its `m` that the system lets it set.
+
+**Aliases** are not links: a Finder alias is a file (its data fork is a bookmark, its FinderInfo carries the alias flag) and travels as a file with its Mac data (§12.2).
+
+### 12.4 Big attributes
+
+An attribute whose value is over 2 KiB (a resource fork, a custom icon, a thumbnail) is listed in the file's `m.x` and **its bytes follow the file's own bytes in the same stream**:
+the stream of the file is its data, then the first big attribute, then the second… in the order of `x`. The offsets of `data` frames continue across them; `fileend`'s SHA-256 covers **the whole stream**
+(so Mac data is checked like the file); the stream's size is `s` + Σ `x[i].s`, `offer.size` and the list's total include it (progress and the free-space check of §10.3 count it), `offer.largest` stays the size of the
+**data** of the biggest file. A file of 0 bytes with big attributes has data frames. The receiver learns where the data ends from `s`. A value over 64 MiB, or a read that fails, is **not sent** (the attribute is left out; nothing else changes).
+
+### 12.5 What is applied, what never is, and the limits
+
+**The deny list.** These are **never sent, and a receiver never applies them even when they arrive** (a hostile sender can say anything):
+
+| Name | Why |
+|---|---|
+| `com.apple.quarantine` | The receiver's own mark is the only one (§10.5). The sender's would be the sender's claim about where the file came from. |
+| `com.apple.provenance`, `com.apple.macl`, `com.apple.rootless`, anything under `com.apple.system.` | System bookkeeping: what the system itself decides about a file on that disk, never something to import (it can grant or deny access). |
+| `com.apple.lastuseddate#PS`, `com.apple.metadata:kMDItemWhereFroms`, `com.apple.metadata:kMDItemResumableCopy`, `com.apple.application-instance`, `com.apple.metadata:kMDLabel_…` | Personal or machine-local (where the sender downloaded it from, what it opened last, the sender's Spotlight index). |
+| `com.apple.finder.copy.…`, `com.apple.fileprovider.…`, `com.apple.diskimages.…`, `com.apple.appstore.…` | Tied to a particular copy, cloud provider, disk image or store receipt. |
+| access control lists | Never read, never sent, never applied. |
+
+Names are compared without regard to case. **Everything else is sent** — in particular `com.apple.metadata:_kMDItemUserTags` (Finder tags with their colour digits, as the raw bytes),
+`com.apple.FinderInfo`, `com.apple.metadata:kMDItemFinderComment`, `com.apple.ResourceFork`, custom icons — and **the receiver applies only the names it accepts** (a valid name that is not denied);
+an attribute the volume refuses is **skipped, never a failure**. The receiver sets attributes on the open file / folder (`fsetxattr`), never by path.
+
+**The limits** (measured on real Mac data — a typical file has 0 to 6 attributes under 300 bytes in all; a tagged, commented file with FinderInfo is ~400 bytes; a custom folder icon is ~100 KiB to 1 MiB; a Photos
+library item has a few; the biggest honest value seen was a 14 MiB resource fork — and they are the receiver's check **before it writes a byte**; breaking one closes the connection):
+
+| Limit | Value | Why |
+|---|---|---|
+| attributes in `a` + `x` per entry | 64 (big ones: 16) | An honest entry has under a dozen. |
+| an attribute's name | 1 … 127 UTF-8 bytes, no control character (NUL included) | The system's own limit on an attribute name is 127 bytes. |
+| one small value | 2,048 bytes | Anything bigger is a big attribute. |
+| small values per entry (names + values) | 16 KiB | Keeps one list entry under 22 KiB of JSON, so a part never needs more than one 64 KiB frame. |
+| small values per transfer | 64 MiB | A million entries with 64 bytes each. |
+| one big value | 64 MiB | Above the biggest honest value seen by four. |
+| big values per entry / per transfer | 128 MiB / 1 GiB | A folder of apps each carrying an icon fits. |
+| the Mac name `n` | at most 255 bytes | The system's own limit on a name. |
+
+A list that breaks any cap above is refused whole.
+
+### 12.6 The true name (`Icon\r`)
+
+A custom folder icon is the file `Icon` followed by a carriage return (`Icon\r`). §9.10 refuses control characters in a path, and a Windows disk cannot hold one. So, **for a component that is
+not the top-level one**, a sender puts the name in `p` with **each control character replaced by `_`** (`Icon_`) and sends the true name in `m.n`. A top-level name keeps §9.10's rule (the sender removes control
+characters from it, NB4).
+
+A **Mac receiver** writes `n` instead of `p`'s last component only when `n` with its control characters replaced by `_` **is exactly that component**, `n` is a valid name (1 … 255 bytes, no `/`, no NUL, not `.` / `..`) and §11 did not change or number the name (then `n` is ignored and the entry is written as §11 says). A **Windows receiver** writes `Icon_` and keeps `n` in the stream
+(§12.9). A sender that gets `Icon_` back with `m.n` sends `p` = `Icon_` and `m.n` again. A substituted component that collides with a sibling is numbered (§11.7) and loses its `n`.
+
+### 12.7 What a Mac receiver does, in this order
+
+1. Every file and folder is created in the transfer's working folder with the system calls of §9.10 rule 5, owner read-write (files) / read-write-execute (folders) so it can be filled.
+2. **Attributes** from `a` and the big ones from the stream are set on the open file or folder (the accepted names only). **The receiver's own quarantine mark is on every file and folder** (§10.5).
+3. **Dates**: files at the moment they are finished, folders **at the end, in reverse list order** (so writing a child does not change its parent's date).
+4. **Permission bits**: the sent bits, **never more than `rwx` for the owner and `r-x` for group and others** — never a setuid, setgid or sticky bit, never a group or other write bit. With none sent: files `0644`,
+   folders `0755`. **A floor**: the owner always keeps read-write (files) / read-write-execute (folders), whatever was sent, so the working folder can be cleaned up and the person can edit what arrived;
+   "read only" is what `locked` is for. No access control list is ever applied.
+5. **The flags**: *hidden* with the other flags of the item at the end of its own work; **locked (`UF_IMMUTABLE`) is applied last**, after every top-level item has been landed (§10.2), children first, so the
+   working folder can be removed and nothing is locked while it is still being written. **What ⌘Z does on the Mac**: a received item that holds a locked file cannot be moved to the Trash by the system
+   (the item is locked); the undo reports it in its usual words ("could not be moved to the Trash") and leaves the item where it is. The person unlocks it in Get Info first. Nothing else about undo changes.
+6. A link is made after the folders and files (§12.3).
+
+### 12.8 What the Windows stand-in does (the e2e test of the rules)
+
+There is no Windows machine in the e2e VM, so the Mac app, started in the e2e with `SE_SUPERDROP_RECEIVER_RULES=windows` (NB5), receives **by the rules of a Windows receiver** and sends **what a Windows app would
+send back** (§12.9). It applies only what Windows could (dates, `locked` as read-only, `hidden`), writes files `0644` and folders `0755`, writes a link as a small file, writes `Icon_` for `Icon\r`, and
+keeps everything else of the entry's Mac data — as a JSON document of §12.9's shape — in **one extended attribute named `app.superexplorer.superdrop.mac`**. On sending it reads that attribute back as the entry's Mac data and sends
+nothing else Mac-only. This is how the tests prove the round trip Mac → Windows → Mac returns what left.
+
+### 12.9 What Windows does
+
+* Applies **dates, hidden, and read-only (↔ locked)**; every `0644`/`0755` bit and every Mac-only attribute is not applied.
+* Keeps **what it did not apply** — the permission bits `o`, the attributes (`a` and the big ones), the link target `l` and the entry's true name `n` — in an NTFS alternate data stream named **`superdrop.mac`**
+  on the entry, **only when there is something to keep** (a plain file gets no stream). The stream is the JSON object `{"v":1,"c","t","o","f","a":{name:base64},"l","n"}` in UTF-8 with the members that apply
+  (`a` holds big values too, base64).
+* A **link arrives as a small file** (0 bytes) with the stream carrying `l`. Nothing in the stream is **ever applied on Windows** (no link is made, no attribute set).
+* When Windows **sends** an item that carries the stream it sends that Mac data back **as it came**: `m` from the stream (with the current dates and the read-only / hidden state of the file), `l` (as a link entry) and `n`
+  (the stream's `n` as the entry's true name, with `p` carrying `Icon_`). A file with no stream is sent with its dates and flags only. **Windows sends no Mac data of its own** (no attributes, no mode), so a
+  Windows PC never makes a Mac file more than the Mac sent it.
+* A sender that does not know what the other side is **sends the Mac data**; a receiver that does not know `m` ignores it (§9.8).
+
+### 12.10 Cost
+
+The attributes and links of a typical tree cost one `lstat` and one `listxattr` per entry on the sender and a few `fsetxattr`s per file that has any on the receiver. NB4's test of 10,000 files of 2 KiB (20.5 MB)
+took **1.18 s** before NB5b and **1.33 – 1.44 s** on a loaded Mac with it (every file now carries its two dates); the same bytes as one file took 0.04 – 0.08 s. A file with no Mac data costs no `m` member beyond the dates.
+
+### 12.11 What a receiver MUST refuse, in one place
+
+Before a byte is written (`error` `protocol`): an `m` that breaks §12.2; an attribute name or a limit that breaks §12.5; a big attribute on a folder or a link; a link that breaks §12.3 (form, top-level, unsafe,
+collides, something written through it); a transfer whose Mac data adds up beyond §12.5; a Mac name `n` that is invalid. During the transfer: a stream whose size is not `s` + Σ `x` (the usual size check), a hash that
+does not match (§10.2).
+
+---
+
+*Sections 13 on are added by later stories: resume (NB6), trusted computers (NB7), keeping a computer on the map when it vanishes without saying goodbye (NB10).*

@@ -1,5 +1,5 @@
 {
- "about": "Frames and messages of a Super Drop connection (rule book §9). `frame_hex` is the whole frame: 4-byte big-endian length of the rest, 1 type byte (1 control, 2 data), the payload. A reader MUST decode every good frame to the given message, MUST encode the message to the same JSON text only if it writes keys in this order (a reader MUST NOT depend on the order), and MUST close the connection with no answer on every bad one. Written by a separate Python script, not by the Mac app. NB5: `offer.largest`, `decline.max` (reason `size`) and `saved.names` are optional members; a reader that ignores them still works.",
+ "about": "Frames and messages of a Super Drop connection (rule book §9). `frame_hex` is the whole frame: 4-byte big-endian length of the rest, 1 type byte (1 control, 2 data), the payload. A reader MUST decode every good frame to the given message, MUST encode the message to the same JSON text only if it writes keys in this order (a reader MUST NOT depend on the order), and MUST close the connection with no answer on every bad one. Written by a separate Python script, not by the Mac app. NB5: `offer.largest`, `decline.max` (reason `size`) and `saved.names` are optional members; a reader that ignores them still works. NB5b (§12): a list entry may be a link (`l`, no `s`, no `d`) and may carry `m` (Mac data); the last `control` sample and the last five `bad_messages` hold the new shapes.",
  "control": [
   {
    "name": "hello",
@@ -417,6 +417,75 @@
     "names": "two"
    },
    "encodes": false
+  },
+  {
+   "name": "list with links and Mac data (§12): a link has `l` and no `s`; `m` holds dates, mode, flags, small attributes, big attributes and the true name",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"Foo.framework\",\"d\":true,\"m\":{\"c\":1700000000000,\"t\":1700000100000}},{\"p\":\"Foo.framework/Versions\",\"d\":true},{\"p\":\"Foo.framework/Versions/A\",\"d\":true},{\"p\":\"Foo.framework/Versions/A/Foo\",\"s\":10,\"m\":{\"c\":1700000000000,\"t\":1700000100000,\"o\":493,\"f\":2,\"a\":{\"com.apple.metadata:_kMDItemUserTags\":\"dGFncw==\"}}},{\"p\":\"Foo.framework/Versions/Current\",\"l\":\"A\"},{\"p\":\"Foo.framework/Foo\",\"l\":\"Versions/Current/Foo\"},{\"p\":\"Foo.framework/Resources\",\"d\":true},{\"p\":\"Foo.framework/Resources/Icon_\",\"s\":0,\"m\":{\"t\":5,\"x\":[{\"n\":\"com.apple.ResourceFork\",\"s\":20971520}],\"n\":\"Icon\\r\"}}],\"last\":true}",
+   "frame_hex": "00000290017b2274223a226c697374222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2270617274223a302c22656e7472696573223a5b7b2270223a22466f6f2e6672616d65776f726b222c2264223a747275652c226d223a7b2263223a313730303030303030303030302c2274223a313730303030303130303030307d7d2c7b2270223a22466f6f2e6672616d65776f726b2f56657273696f6e73222c2264223a747275657d2c7b2270223a22466f6f2e6672616d65776f726b2f56657273696f6e732f41222c2264223a747275657d2c7b2270223a22466f6f2e6672616d65776f726b2f56657273696f6e732f412f466f6f222c2273223a31302c226d223a7b2263223a313730303030303030303030302c2274223a313730303030303130303030302c226f223a3439332c2266223a322c2261223a7b22636f6d2e6170706c652e6d657461646174613a5f6b4d444974656d5573657254616773223a226447466e63773d3d227d7d7d2c7b2270223a22466f6f2e6672616d65776f726b2f56657273696f6e732f43757272656e74222c226c223a2241227d2c7b2270223a22466f6f2e6672616d65776f726b2f466f6f222c226c223a2256657273696f6e732f43757272656e742f466f6f227d2c7b2270223a22466f6f2e6672616d65776f726b2f5265736f7572636573222c2264223a747275657d2c7b2270223a22466f6f2e6672616d65776f726b2f5265736f75726365732f49636f6e5f222c2273223a302c226d223a7b2274223a352c2278223a5b7b226e223a22636f6d2e6170706c652e5265736f75726365466f726b222c2273223a32303937313532307d5d2c226e223a2249636f6e5c72227d7d5d2c226c617374223a747275657d",
+   "message": {
+    "t": "list",
+    "id": "0123456789abcdef0123456789abcdef",
+    "part": 0,
+    "entries": [
+     {
+      "p": "Foo.framework",
+      "d": true,
+      "m": {
+       "c": 1700000000000,
+       "t": 1700000100000
+      }
+     },
+     {
+      "p": "Foo.framework/Versions",
+      "d": true
+     },
+     {
+      "p": "Foo.framework/Versions/A",
+      "d": true
+     },
+     {
+      "p": "Foo.framework/Versions/A/Foo",
+      "s": 10,
+      "m": {
+       "c": 1700000000000,
+       "t": 1700000100000,
+       "o": 493,
+       "f": 2,
+       "a": {
+        "com.apple.metadata:_kMDItemUserTags": "dGFncw=="
+       }
+      }
+     },
+     {
+      "p": "Foo.framework/Versions/Current",
+      "l": "A"
+     },
+     {
+      "p": "Foo.framework/Foo",
+      "l": "Versions/Current/Foo"
+     },
+     {
+      "p": "Foo.framework/Resources",
+      "d": true
+     },
+     {
+      "p": "Foo.framework/Resources/Icon_",
+      "s": 0,
+      "m": {
+       "t": 5,
+       "x": [
+        {
+         "n": "com.apple.ResourceFork",
+         "s": 20971520
+        }
+       ],
+       "n": "Icon\r"
+      }
+     }
+    ],
+    "last": true
+   },
+   "encodes": true
   }
  ],
  "data": [
@@ -671,6 +740,31 @@
    "name": "fileend without sha256",
    "json": "{\"t\":\"fileend\",\"id\":\"0123456789abcdef0123456789abcdef\",\"i\":0}",
    "error": "missing"
+  },
+  {
+   "name": "list entry that is a link and a folder",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"l\":\"b\",\"d\":true}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry that is a link and has a size",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"l\":\"b\",\"s\":1}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry whose link is not a string",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"l\":5}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry whose m is not an object",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"s\":1,\"m\":[]}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "a member name twice inside m",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"s\":1,\"m\":{\"t\":1,\"t\":2}}]}",
+   "error": "invalid"
   }
  ],
  "limits": {

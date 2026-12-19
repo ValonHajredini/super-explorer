@@ -39,6 +39,12 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     private var holder: SuperDropHolder?
     private var writer: SuperDropTreeWriter?
     private var hasher = SHA256()
+    /// The file being received (NB5b): its position in its stream (the file's own bytes, then each big attribute's), and the big attribute being filled.
+    private var streamPosition: Int64 = 0
+    private var currentEntry: SuperDropList.Entry?
+    private var bigIndex = 0
+    private var bigBuffer = Data()
+    private var bigValues: [String: Data] = [:]
     private var saved: [URL] = []
     private var helloTimer: DispatchWorkItem?
     private var answerTimer: DispatchWorkItem?
@@ -140,7 +146,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             let actions = machine.handle(.dataReceived(offset: offset, count: bytes.count))
             guard actions.isEmpty else { return run(actions) }  // bytes before the person said yes, out of order, past the end
             do {
-                try writer?.write(bytes)
+                try splitStream(bytes)
                 hasher.update(data: bytes)
             } catch {
                 return run(machine.handle(.diskFailed))
@@ -205,7 +211,15 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             self.holder = holder
             let writer = try SuperDropTreeWriter(root: holder.items)
             self.writer = writer
-            for entry in list.entries where entry.isFolder { try writer.makeFolder(entry.components) }
+            for entry in list.entries where entry.isFolder { try writer.makeFolder(entry.diskComponents) }
+            // links come after every folder they could be in (§12.3); a system that cannot make one writes a small file that keeps the target (§12.8)
+            for entry in list.entries where entry.isLink {
+                if rules.system == .windows {
+                    try writer.makeLinkStandIn(entry.diskComponents, applying: application(for: entry, values: [:]))
+                } else {
+                    try writer.makeLink(entry.diskComponents, target: entry.link ?? "", applying: application(for: entry, values: [:]))
+                }
+            }
         } catch {
             return run(machine.handle(.diskFailed))
         }
@@ -215,20 +229,70 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
 
     private func openFile(_ index: Int) {
         guard let entry = machine.list?.entries[index] else { return run(machine.handle(.diskFailed)) }
-        do { try writer?.beginFile(entry.components) } catch { return run(machine.handle(.diskFailed)) }
+        do { try writer?.beginFile(entry.diskComponents) } catch { return run(machine.handle(.diskFailed)) }
         hasher = SHA256()
+        currentEntry = entry
+        streamPosition = 0
+        bigIndex = 0
+        bigBuffer = Data()
+        bigValues = [:]
         onFile?(entry.path, machine.filesDone)
     }
 
     private func checkFile(_ index: Int, sha256: String) {
-        writer?.finishFile()
+        if let entry = currentEntry {
+            var values = bigValues
+            for attribute in entry.mac?.attributes ?? [] { values[attribute.name] = attribute.value }
+            writer?.finishFile(applying: entry.mac == nil && rules.system == .mac ? nil : application(for: entry, values: values))
+        } else {
+            writer?.finishFile()
+        }
+        currentEntry = nil
         let digest = SuperDropHex.encode(Array(hasher.finalize()))
         run(machine.handle(.fileChecked(digest == sha256)))
         if !ended { onFile?(machine.list?.entries[index].path ?? "", machine.filesDone) }
     }
 
+    private func application(for entry: SuperDropList.Entry, values: [String: Data]) -> SuperDropMacApplication {
+        SuperDropMacApplication(
+            mac: entry.mac ?? SuperDropMacData(), values: values, link: entry.link, mode: rules.system == .windows ? .windows : .mac)
+    }
+
+    /// Hand the bytes of one data frame to the file or, past its own bytes, to the big attribute being filled (§12.5). Every size was checked by the machine.
+    private func splitStream(_ bytes: Data) throws {
+        guard let entry = currentEntry else { try writer?.write(bytes); return }
+        var rest = bytes[...]
+        while !rest.isEmpty {
+            if streamPosition < entry.size {
+                let take = Int(min(Int64(rest.count), entry.size - streamPosition))
+                try writer?.write(Data(rest.prefix(take)))
+                rest = rest.dropFirst(take)
+                streamPosition += Int64(take)
+            } else {
+                let bigs = entry.mac?.big ?? []
+                guard bigIndex < bigs.count else { throw SuperDropTreeWriter.Failure.cannotWrite }
+                let item = bigs[bigIndex]
+                let take = Int(min(Int64(rest.count), item.size - Int64(bigBuffer.count)))
+                bigBuffer.append(rest.prefix(take))
+                rest = rest.dropFirst(take)
+                streamPosition += Int64(take)
+                if Int64(bigBuffer.count) == item.size {
+                    bigValues[item.name] = bigBuffer
+                    bigBuffer = Data()
+                    bigIndex += 1
+                }
+            }
+        }
+    }
+
     /// Every file is whole and checked: give each top-level item its name, all or none.
     private func verify() {
+        // folders last, children first: a folder's dates are right only once nothing more is made in it (§12.7)
+        if let list = machine.list {
+            for entry in list.entries.reversed() where entry.isFolder {
+                writer?.finishFolder(entry.diskComponents, applying: application(for: entry, values: Dictionary(uniqueKeysWithValues: (entry.mac?.attributes ?? []).map { ($0.name, $0.value) })))
+            }
+        }
         writer?.close()
         writer = nil
         guard let list = machine.list, let holder else { return run(machine.handle(.verified(false))) }
@@ -238,7 +302,25 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         } catch {
             return run(machine.handle(.verified(false)))
         }
+        lockReceived(list: list, landed: saved)
         run(machine.handle(.verified(true)))
+    }
+
+    /// *Locked* goes on last, once every item has its name (a locked item cannot be renamed or filled), children before the folder that holds them
+    /// (rule book §12.7). Best effort: a volume with no such flag leaves the item as it is. Never follows a link (`lchflags`).
+    private func lockReceived(list: SuperDropList, landed: [URL]) {
+        let tops = list.entries.filter(\.isTopLevel)
+        guard tops.count == landed.count else { return }
+        var landedName: [String: String] = [:]
+        for (top, url) in zip(tops, landed) { landedName[top.topLevelName] = url.path }
+        for entry in list.entries.reversed() where entry.mac?.isLocked == true && !entry.isLink {
+            let components = entry.diskComponents
+            guard let base = landedName[entry.topLevelName] else { continue }
+            let path = components.count > 1 ? base + "/" + components.dropFirst().joined(separator: "/") : base
+            var info = stat()
+            guard lstat(path, &info) == 0 else { continue }
+            lchflags(path, info.st_flags | UInt32(UF_IMMUTABLE))
+        }
     }
 
     private func finish(_ outcome: SuperDropOutcome) {

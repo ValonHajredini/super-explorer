@@ -157,7 +157,7 @@ public struct SuperDropReceiveMachine: Sendable {
         case .dataReceived(let offset, let count):
             // `Int64(exactly:)`: an offset of 2^63 or more is just "out of order", never a trap
             guard phase == .receiving, let list, let file = currentFile, let start = Int64(exactly: offset), start == currentBytes,
-                currentBytes + Int64(count) <= list.entries[file].size
+                currentBytes + Int64(count) <= list.entries[file].streamSize
             else {
                 return end(.failed(.protocolViolation))  // bytes before accept, outside a file, out of order or past the file's end
             }
@@ -237,7 +237,7 @@ public struct SuperDropReceiveMachine: Sendable {
             return end(.cancelledByPeer)
         case (.receiving, .file(let id, let index)) where id == offer?.id:
             guard currentFile == nil, let list else { return end(.failed(.protocolViolation)) }
-            while cursor < list.entries.count, list.entries[cursor].isFolder { cursor += 1 }  // the next file entry
+            while cursor < list.entries.count, !list.entries[cursor].isFile { cursor += 1 }  // the next file entry
             guard cursor < list.entries.count, cursor == index else { return end(.failed(.protocolViolation)) }
             cursor += 1
             currentFile = index
@@ -245,7 +245,7 @@ public struct SuperDropReceiveMachine: Sendable {
             return [.openFile(index: index)]
         case (.receiving, .fileEnd(let id, let index, let sha256)) where id == offer?.id:
             guard let list, let file = currentFile, file == index else { return end(.failed(.protocolViolation)) }
-            guard currentBytes == list.entries[file].size else {
+            guard currentBytes == list.entries[file].streamSize else {
                 return [.send(.error(code: "size", id: id, index: index))] + end(.failed(.checksum))
             }
             return [.checkFile(index: index, sha256: sha256)]

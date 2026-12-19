@@ -27,12 +27,14 @@ final class SessionHarness: @unchecked Sendable {
     let receivedBytes = Box<Int64>(0)
     let answerSeconds: Double
     let freeBytes: Int64?
+    let rules: SuperDropNameRules
     let queue = DispatchQueue(label: "test.harness.receiver")
 
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var receiverID: SuperDropID { receiverTLS.id }
 
-    init(answerSeconds: Double = 120, freeBytes: Int64? = nil, idleSeconds: Double = 60, keepSessions: Bool = true) async throws {
+    init(answerSeconds: Double = 120, freeBytes: Int64? = nil, idleSeconds: Double = 60, keepSessions: Bool = true, rules: SuperDropNameRules = .mac) async throws {
+        self.rules = rules
         self.keepSessions = keepSessions
         self.idleSeconds = idleSeconds
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("se-nb2-\(UUID().uuidString.prefix(8))")
@@ -50,7 +52,7 @@ final class SessionHarness: @unchecked Sendable {
             let line = SuperDropLine(connection: connection, queue: DispatchQueue(label: "test.harness.line"))
             let session = SuperDropReceiverSession(
                 line: line, helloName: "Receiver", os: "mac", destination: downloads, ops: ops,
-                freeBytes: { [freeBytes] in freeBytes }, answerSeconds: answerSeconds, idleSeconds: idleSeconds)
+                freeBytes: { [freeBytes] in freeBytes }, rules: rules, answerSeconds: answerSeconds, idleSeconds: idleSeconds)
             session.onQuestion = { [self] question in
                 questions.add(question)
                 return .show
@@ -93,10 +95,11 @@ final class SessionHarness: @unchecked Sendable {
     }
 
     /// A sender session for files and folders (the walk is the app's).
-    func sender(forAll files: [URL], peer: SuperDropID? = nil, port: UInt16? = nil, pieceBytes: Int = 1 << 20, throttle: Int = 0, answerSeconds: Double = 130)
-        throws -> (SuperDropSenderSession, SenderLog)
-    {
-        let manifest = try SuperDropWalker.walk(files)
+    func sender(
+        forAll files: [URL], peer: SuperDropID? = nil, port: UInt16? = nil, pieceBytes: Int = 1 << 20, throttle: Int = 0, answerSeconds: Double = 130,
+        hostile: Bool = false, standIn: Bool = false
+    ) throws -> (SuperDropSenderSession, SenderLog) {
+        let manifest = try SuperDropWalker.walk(files, hostile: hostile, standIn: standIn)
         let offer = manifest.offer()
         let session = SuperDropSenderSession(
             manifest: manifest, offer: offer, peer: peer ?? receiverID,
