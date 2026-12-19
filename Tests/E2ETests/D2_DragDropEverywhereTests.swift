@@ -87,10 +87,10 @@ struct D2_DragDropEverywhereTests {
     static func gallery(_ app: SuperExplorerApp, expecting count: Int? = nil) async throws {
         // under a heavy load the first click right after launch can be lost (seen once in review): a second click, then the same wait
         do {
-            try await app.click(label: "Gallery", role: "AXRadioButton")
+            try await app.chooseView("Gallery")
             try await app.waitUntil("the pane shows the gallery") { $0.pane.viewMode == "gallery" }
         } catch {
-            try await app.click(label: "Gallery", role: "AXRadioButton")
+            try await app.chooseView("Gallery")
             try await app.waitUntil("the pane shows the gallery") { $0.pane.viewMode == "gallery" }
         }
         if let count { try await app.waitForGallery("the strip shows \(count) entries") { $0["entries"].int == count } }

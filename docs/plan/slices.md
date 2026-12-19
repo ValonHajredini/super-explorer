@@ -529,6 +529,17 @@ red button, opening the window again should bring back that same Claude session,
 - Lane: `Features/WindowKeeper`, Core `WindowKeeper.swift`; small additive hooks in `TerminalCloseGuard`, `BrowserWindowController`,
   `AppDelegate`, `WindowManager`, `WindowRegistry` and `SessionRecorder`.
 
+### X25 · One toolbar dropdown for view and layout
+*The owner said (19 December 2026): "The toolbar has two groups of buttons side by side: the view switch (Icons, List, Columns, Gallery) and the
+pane layouts (Single Pane, Split Right, Split Down, Four Panes). Put them together in one dropdown with two groups inside it: one for the view, one for the layout."*
+- The toolbar shows **one button** where the two groups were. Its picture is the active pane's view (grid, list, columns, gallery); VoiceOver and the
+  tooltip say "View and layout: List, Split Right". It is a stock pull-down with the system's chevron.
+- Opening it shows two groups with a divider: **as Icons / as List / as Columns / as Gallery**, then **Single Pane / Split Right / Split Down /
+  Four Panes**. The current view and the current layout are ticked, and the ticks follow however they changed (a click, ⌘1–4, ⌃⌘1–4, the View menu, the palette).
+- Choosing a line does what the buttons did: it switches the active pane's view or the tab's layout. ⌘1–4 and ⌃⌘1–4 work as before.
+- A window whose toolbar was customised before keeps its arrangement: the saved configuration is rewritten once, the new button taking the place of the old items.
+- Lane: `Features/ViewSwitch` (`ViewLayoutMenu`); the pure rewrite is Core `ToolbarConfigMigration`. The layout buttons' toolbar item is removed from `Features/SplitView`.
+
 ---
 
 ## Onboarding — asked for on 16 December 2026

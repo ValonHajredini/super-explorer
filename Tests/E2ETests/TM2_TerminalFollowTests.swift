@@ -316,13 +316,12 @@ struct TerminalFollowE2ETests {
             try await app.key("ctrl+cmd+1")
             try await app.key("ctrl+`")
             try await app.waitUntil("the active pane is the files") { $0.feature("split")["active"].int == 1 }
-            try await app.click(label: "Single Pane", role: "AXRadioButton")
+            try await app.chooseLayout("Single Pane")
             try await Self.waitForQuestion(app, "npm run dev")
             try await app.click(identifier: "terminal.close.cancel")
             try await Self.waitForNoQuestion(app)
             #expect(try await app.state().feature("split")["layout"].string == "right")
-            let radios = try await app.elements().filter { $0.role == "AXRadioButton" && $0.label == "Split Right" }
-            #expect(radios.first?.value == "1")
+            #expect(try await app.state().feature("view-layout")["checkedLayouts"].strings == ["Split Right"])
 
             // ⌘W asks for the tab; Return closes it
             try await app.key("cmd+t")

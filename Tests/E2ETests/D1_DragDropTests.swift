@@ -80,7 +80,7 @@ struct D1_DragDropTests {
     static func drops(_ app: SuperExplorerApp) async throws -> [JSONValue] { try await dragdrop(app)["log"].array.filter { $0["event"].string == "drop" } }
 
     static func showIcons(_ app: SuperExplorerApp) async throws {
-        try await app.click(label: "Icons", role: "AXRadioButton")
+        try await app.chooseView("Icons")
         try await app.waitUntil("the pane shows icons") { $0.pane.viewMode == "icon" }
         try await Task.sleep(for: .milliseconds(400))
     }

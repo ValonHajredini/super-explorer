@@ -8,6 +8,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     private let context: WindowContext
     private var created: [String: NSToolbarItem] = [:]
     private(set) lazy var toolbar: NSToolbar = {
+        ToolbarMigration.run(toolbarIdentifier: "app.superexplorer.toolbar")  // X25: a saved list that names the two replaced items
         let t = NSToolbar(identifier: "app.superexplorer.toolbar")
         t.delegate = self
         t.displayMode = .iconOnly

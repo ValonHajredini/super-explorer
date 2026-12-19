@@ -319,7 +319,7 @@ struct U1_UndoTests {
             try await app.waitUntil("Alpha is shown as icons") { $0.pane.viewMode == "icon" }
             try await app.key("cmd+up")
             try await app.waitUntil("up again") { $0.pane.path == fx.path }
-            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.chooseView("List")
             try await app.waitUntil("the list") { $0.pane.viewMode == "list" }
 
             try await Self.select(app, fx, ["Alpha"])

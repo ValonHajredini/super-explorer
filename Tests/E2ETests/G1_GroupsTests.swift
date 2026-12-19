@@ -494,7 +494,7 @@ struct G1_GroupsTests {
             try await app.waitUntil("columns") { $0.pane.viewMode == "column" }
             try await Self.expectVisible(app, Self.allNames, "column view")
             #expect(try await app.element(identifier: "groups.strip-title") != nil, "the strip shows in the column view too")
-            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.chooseView("List")
             try await app.waitUntil("list") { $0.pane.viewMode == "list" }
             try await Self.expectVisible(app, ["Delta", "Epsilon", "Gamma", "notes.md", "report.pdf"], "list view")
         }

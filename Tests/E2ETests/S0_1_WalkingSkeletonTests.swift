@@ -56,10 +56,10 @@ struct S0_1_WalkingSkeletonTests {
             #expect(els.with(identifier: "toolbar.go.forward")?.enabled == false)
             #expect(els.with(identifier: "toolbar.go.enclosing")?.enabled == true)
             // (the tabs in the title bar are radio buttons too, as the system's are: TB1)
-            let switchLabels = els.filter { $0.role == "AXRadioButton" && !$0.identifier.hasPrefix("tab:") }.map(\.label)
-            #expect(Array(switchLabels.prefix(4)) == ["Icons", "List", "Columns", "Gallery"])
-            #expect(Array(switchLabels.dropFirst(4)) == ["Single Pane", "Split Right", "Split Down", "Four Panes"], "then the layout switch (SP1)")
-            #expect(els.first { $0.role == "AXRadioButton" && $0.label == "List" }?.value == "1", "List is the selected view")
+            // one pull-down for the view and the pane layout (X25): the views, a divider, the layouts (SP1)
+            #expect(els.with(identifier: "toolbar.view-layout")?.role == "AXMenuButton")
+            #expect(try await app.viewLayoutMenu() == ["as Icons", "as List", "as Columns", "as Gallery", "", "Single Pane", "Split Right", "Split Down", "Four Panes"])
+            #expect(try await app.state().feature("view-layout")["checkedViews"].strings == ["as List"], "List is the selected view")
 
             // sidebar: Favorites with the fixture home as Home, in order
             let favorites = Array(els.identifiers(withPrefix: "sidebar:").prefix(5))  // the Favorites section comes first; Locations follows (SB1)

@@ -45,15 +45,13 @@ enum TipAnchors {
         }
     }
 
-    /// The toolbar's layout switch is a segmented control inside the title bar; the one whose second segment is "Split Right" is the
-    /// layout switch (the view switch is a segmented control of four, too).
-    private static func layoutControl(in window: NSWindow) -> NSSegmentedControl? {
+    /// The toolbar's View and layout pull-down (X25) is a menu button in the title bar; `ViewLayoutMenu` names it `toolbar.view-layout`
+    /// for accessibility, which is how it is found here (the item has no view of its own to ask).
+    private static func layoutControl(in window: NSWindow) -> NSView? {
         guard let titleBar = window.standardWindowButton(.closeButton)?.superview else { return nil }
-        let wanted = AppRegistry.shared.command("split.right")?.title
         return find(in: titleBar) { view in
-            guard let control = view as? NSSegmentedControl, control.segmentCount == 4, control.window != nil else { return false }
-            return control.image(forSegment: 1)?.accessibilityDescription == wanted
-        } as? NSSegmentedControl
+            view.window != nil && view.accessibilityRole() == .menuButton && view.accessibilityIdentifier() == "toolbar.\(ViewLayoutMenu.itemID)"
+        }
     }
 
     private static func find(in view: NSView, where match: (NSView) -> Bool) -> NSView? {

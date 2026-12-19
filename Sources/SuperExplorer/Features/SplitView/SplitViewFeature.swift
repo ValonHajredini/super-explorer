@@ -96,34 +96,8 @@ final class SplitViewFeature: Feature {
                 menu: .view(37, order: 10, submenu: submenu),
                 when: { $0.model.activeTab.panes.count > 1 && !$0.isEditingText }, run: { SplitActions.equalize(in: $0.window) }))
 
-        // MARK: the toolbar's layout switch (next to the view switch)
-        app.toolbarItems.add(
-            ToolbarItemContribution(
-                id: "split-switch", order: 15, placement: .trailing, label: String(localized: "Split"),
-                // the first to go when the address bar needs the room: View ▸ Split has the same
-                priority: .standard,
-                make: { _ in
-                    let group = NSToolbarItemGroup(
-                        itemIdentifier: NSToolbarItem.Identifier("split-switch"),
-                        images: layouts.map { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.title) ?? NSImage() },
-                        selectionMode: .selectOne, labels: layouts.map(\.title),
-                        target: SplitSwitchTarget.shared, action: #selector(SplitSwitchTarget.select(_:)))
-                    group.label = String(localized: "Split")
-                    group.paletteLabel = String(localized: "Split")
-                    group.controlRepresentation = .expanded
-                    group.autovalidates = false
-                    for (i, entry) in layouts.enumerated() where i < group.subitems.count {
-                        group.subitems[i].toolTip = entry.title
-                        group.subitems[i].autovalidates = false
-                    }
-                    return group
-                },
-                refresh: { item, ctx in
-                    guard let group = item as? NSToolbarItemGroup,
-                        let index = layouts.firstIndex(where: { $0.layout == ctx.model.activeTab.layout }), group.selectedIndex != index
-                    else { return }
-                    group.selectedIndex = index
-                }))
+        // the toolbar's layout switch is part of the View and layout pull-down since X25 (`Features/ViewSwitch/ViewLayoutMenu`): these
+        // commands are what its lines run
 
         // MARK: the pane strip, the test state, the click monitor
         app.paneTops.add(PaneTopContribution(id: "split.header", order: 0) { PaneHeaderView(context: $0) })
@@ -155,20 +129,6 @@ final class SplitViewFeature: Feature {
                 })
         }
         PaneActivation.install()
-    }
-}
-
-/// Receives the layout switch's clicks.
-final class SplitSwitchTarget: NSObject {
-    static let shared = SplitSwitchTarget()
-    private static let layouts: [TabLayout] = [.single, .right, .down, .quad]
-
-    @objc func select(_ sender: NSToolbarItemGroup) {
-        guard let controller = AppServices.shared.windows.controllers.first(where: { $0.window?.toolbar === sender.toolbar }) else { return }
-        guard Self.layouts.indices.contains(sender.selectedIndex) else { return }
-        SplitActions.setLayout(Self.layouts[sender.selectedIndex], in: controller.context)
-        // not changed yet (a busy terminal is being asked about, TM2): the control keeps showing what the tab shows
-        sender.selectedIndex = Self.layouts.firstIndex(of: controller.context.model.activeTab.layout) ?? sender.selectedIndex
     }
 }
 
