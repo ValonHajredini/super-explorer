@@ -202,7 +202,7 @@ struct SuperDropMapView: View {
                     .controlSize(.small)
                     .accessibilityIdentifier("superdrop.cancel:\(peer.id.string)")
             } else if selected {
-                Button(String(localized: "Send File…")) { SuperDropSend.choose(for: peer.id) }
+                Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: peer.id) }
                     .controlSize(.regular)
                     .accessibilityIdentifier("superdrop.send:\(peer.id.string)")
             }
@@ -289,7 +289,7 @@ struct SuperDropMapView: View {
         .accessibilityIdentifier(isMe ? "superdrop.me" : "superdrop.peer:\(id.string)")
         .contextMenu {
             if !isMe {
-                Button(String(localized: "Send File…")) { SuperDropSend.choose(for: id) }
+                Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: id) }
             }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])

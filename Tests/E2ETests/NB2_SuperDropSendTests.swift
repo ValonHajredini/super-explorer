@@ -424,18 +424,18 @@ struct SuperDropSendTests {
 
     // MARK: menu and pictures
 
-    @Test("File ▸ Send File with Super Drop… is enabled only while a computer is picked; the dark pictures")
+    @Test("File ▸ Send Files with Super Drop… is enabled only while a computer is picked; the dark pictures")
     func menuAndDarkPictures() async throws {
         var net = try Net()
         defer { net.delete() }
         let (anna, office) = try await Self.pair(&net, appearance: .dark)
         do {
             let officeID = try await office.id()
-            let before = try await anna.app.menu(["File", "Send File with Super Drop…"], perform: false)
+            let before = try await anna.app.menu(["File", "Send Files with Super Drop…"], perform: false)
             #expect(before.found && before.enabled == false)
             try await anna.app.click(identifier: "superdrop.peer:\(officeID)")
             try await anna.app.waitUntil("picked") { $0.feature("superdrop")["selected"].string == officeID }
-            let after = try await anna.app.menu(["File", "Send File with Super Drop…"], perform: false)
+            let after = try await anna.app.menu(["File", "Send Files with Super Drop…"], perform: false)
             #expect(after.found && after.enabled == true)
 
             let made = try Self.makeFile(in: anna.home.path("Documents"), name: "Photos.zip", bytes: 1_200_000)

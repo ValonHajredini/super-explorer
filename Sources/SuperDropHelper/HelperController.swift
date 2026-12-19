@@ -91,7 +91,7 @@ final class HelperController {
         menu.owner = self
         menu.install()
         receiver.onChange = { [weak self] in self?.questionsChanged() }
-        receiver.onOutcome = { [weak self] model, outcome, file in self?.outcome(model, outcome, file) }
+        receiver.onOutcome = { [weak self] model, outcome, files in self?.outcome(model, outcome, files) }
 
         // the app tells us at once when it opens, quits or the switch changes; the look is what decides
         let center = DistributedNotificationCenter.default()
@@ -275,13 +275,15 @@ final class HelperController {
         menu.refresh()
     }
 
-    private func outcome(_ model: HelperIncoming, _ outcome: SuperDropOutcome, _ file: URL?) {
+    private func outcome(_ model: HelperIncoming, _ outcome: SuperDropOutcome, _ files: [URL]) {
         let sender = model.senderLine
         let peer = model.peer.string
         switch outcome {
         case .done:
-            if let file {
-                notifier.post(.arrived(file: file, name: file.lastPathComponent, sender: sender, peer: peer, transferID: model.transferID))
+            // the helper does not journal (U1's history belongs to the app: the next launch of the app has no entry for what arrived while it was closed)
+            if let file = files.first {
+                let name = files.count == 1 ? file.lastPathComponent : Formatting.itemCount(files.count)
+                notifier.post(.arrived(file: file, name: name, sender: sender, peer: peer, transferID: model.transferID))
             }
         case .noSpace, .failed:
             if model.questionState.answered == .accept {
@@ -503,7 +505,7 @@ final class HelperController {
             "incoming": receiver.incoming.map { model -> [String: Any] in
                 [
                     "transferID": model.transferID, "from": ["id": model.peer.string, "name": model.peerName], "name": model.displayName,
-                    "size": model.offer.size, "state": model.state.rawValue, "bytes": model.bytes, "hasRoom": model.hasRoom,
+                    "size": model.offer.size, "items": model.offer.itemCount, "savedCount": model.savedCount, "state": model.state.rawValue, "bytes": model.bytes, "hasRoom": model.hasRoom,
                     "savedPath": model.savedPath ?? "", "quarantine": model.quarantined, "reason": model.reason ?? "",
                     "answerable": model.needsAnswer,
                 ]

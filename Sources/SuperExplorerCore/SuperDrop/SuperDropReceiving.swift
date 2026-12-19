@@ -55,6 +55,9 @@ public enum SuperDropReceiving {
         return ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
     }
 
+    /// "Photos 2", "Photos 3" … for a folder or a package (its dots are no extension). `n` ≥ 1 as in `numbered`.
+    public static func numberedFolder(_ name: String, _ n: Int) -> String { n > 1 ? "\(name) \(n)" : name }
+
     /// Is there room for a file of `size` bytes when `available` bytes are free? A file must leave a little behind it (64 MiB) so
     /// the Mac is not filled to the last byte by a sender.
     public static func hasRoom(size: Int64, available: Int64?) -> Bool {

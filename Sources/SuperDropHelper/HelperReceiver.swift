@@ -17,6 +17,7 @@ final class HelperIncoming {
     var state = State.asking
     var bytes: Int64 = 0
     var savedPath: String?
+    var savedCount = 0
     var quarantined = false
     var reason: String?
     var questionState: SuperDropQuestionState
@@ -31,7 +32,7 @@ final class HelperIncoming {
         questionState = SuperDropQuestionState(hasRoom: question.hasRoom)
     }
 
-    var displayName: String { SuperDropReceiving.safeName(offer.name) }
+    var displayName: String { SuperDropOfferText.label(offer) }
     var needsAnswer: Bool { state == .asking && hasRoom && questionState.isOpen }
 
     /// The sender's name as one plain line for a notification or a menu line.
@@ -41,7 +42,7 @@ final class HelperIncoming {
     }
 
     var info: SuperDropQuestionInfo {
-        SuperDropQuestionInfo(transferID: transferID, peer: peer.string, sender: senderLine, fileName: displayName, size: offer.size)
+        SuperDropQuestionInfo(transferID: transferID, peer: peer.string, sender: senderLine, offer: offer)
     }
 }
 
@@ -61,7 +62,7 @@ final class HelperReceiver {
 
     var onChange: () -> Void = {}
     /// A question left `open` without an answer from the person, or a file was saved, or an accepted one did not make it.
-    var onOutcome: (HelperIncoming, SuperDropOutcome, URL?) -> Void = { _, _, _ in }
+    var onOutcome: (HelperIncoming, SuperDropOutcome, [URL]) -> Void = { _, _, _ in }
 
     private let environment: AppEnvironment
     private let ops: FileOperations
@@ -110,12 +111,12 @@ final class HelperReceiver {
             Self.onMain { self?.question(question, session: session) }
             return .show
         }
-        session.onAccepted = {}
+        session.onAccepted = { gate.answered(peer: session.peerID, key: key) }
         session.onBytes = { [weak self] bytes in Self.onMain { self?.received(bytes, session: session) } }
-        session.onEnd = { [weak self] outcome, url in
+        session.onEnd = { [weak self] outcome, urls in
             let peer = session.peerID
             gate.leave(peer: peer, key: key)
-            Self.onMain { self?.ended(session: session, outcome: outcome, file: url) }
+            Self.onMain { self?.ended(session: session, outcome: outcome, files: urls) }
         }
         session.start()
     }
@@ -153,7 +154,7 @@ final class HelperReceiver {
         models[ObjectIdentifier(session)]?.bytes = bytes
     }
 
-    private func ended(session: SuperDropReceiverSession, outcome: SuperDropOutcome, file: URL?) {
+    private func ended(session: SuperDropReceiverSession, outcome: SuperDropOutcome, files: [URL]) {
         guard let model = models.removeValue(forKey: ObjectIdentifier(session)) else { return }
         let sender = model.peerName
         if model.hasRoom {
@@ -166,8 +167,9 @@ final class HelperReceiver {
         switch outcome {
         case .done:
             model.state = .saved
-            model.savedPath = file?.path
-            model.quarantined = file.map { SuperDropQuarantine.attribute(of: $0) != nil } ?? false
+            model.savedPath = files.first?.path
+            model.savedCount = files.count
+            model.quarantined = files.first.map { SuperDropQuarantine.attribute(of: $0) != nil } ?? false
         case .declined: model.state = .declined
         case .noAnswer: model.state = .timedOut
         case .noSpace:
@@ -181,7 +183,7 @@ final class HelperReceiver {
             model.state = .failed
             model.reason = String(localized: "Something went wrong.")
         }
-        onOutcome(model, outcome, file)
+        onOutcome(model, outcome, files)
         onChange()
     }
 

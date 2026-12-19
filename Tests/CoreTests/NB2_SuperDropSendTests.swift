@@ -62,7 +62,7 @@ struct NB2_SuperDropFrameTests {
             guard case .success(let message) = SuperDropMessages.decode(json) else { throw CocoaError(.coderReadCorrupt) }
             return message
         }
-        let canonical = try #require(list.first { ($0["name"] as? String) == "offer" })
+        let canonical = try #require(list.first { ($0["name"] as? String) == "offer, one file" })
         let reordered = try #require(list.first { ($0["name"] as? String)?.hasPrefix("offer with its members in another order") == true })
         #expect(try decoded(reordered) == decoded(canonical))
         #expect((reordered["encodes"] as? Bool) == false)
@@ -177,7 +177,7 @@ struct NB2_SuperDropFrameTests {
     }
 
     @Test func unknownFieldsAreIgnoredAndReservedOnesToo() {
-        let json = #"{"t":"offer","id":"0123456789abcdef0123456789abcdef","name":"a.txt","size":3,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","files":[1],"pieces":["x"],"trust":{"a":1},"zzz":null}"#
+        let json = #"{"t":"offer","id":"0123456789abcdef0123456789abcdef","count":1,"folders":0,"size":3,"top":1,"items":[{"name":"a.txt"}],"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","files":[1],"pieces":["x"],"trust":{"a":1},"zzz":null}"#
         guard case .success(.offer(let offer)) = SuperDropMessages.decode(Data(json.utf8)) else {
             Issue.record("offer with extra fields refused")
             return
@@ -300,34 +300,59 @@ struct NB2_SuperDropReceivingTests {
 
 @Suite("NB2 · the two conversations")
 struct NB2_SuperDropMachineTests {
-    static let offer = SuperDropOffer(
-        id: "0123456789abcdef0123456789abcdef", name: "a.txt", size: 10,
-        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", kind: "")
+    /// One file of 10 bytes (the NB2 shape of an offer).
+    static let offer = SuperDropOffer(id: "0123456789abcdef0123456789abcdef", name: "a.txt", size: 10)
+    static let id = offer.id
+    static let digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    static let oneFile = [SuperDropEntry(path: "a.txt", size: 10)]
 
     private func receiver(free: Int64? = nil) -> SuperDropReceiveMachine { SuperDropReceiveMachine(helloName: "B", os: "mac", freeBytes: free) }
 
+    /// The question is open and the whole list is in (one part).
     private func asking(_ machine: inout SuperDropReceiveMachine) {
         _ = machine.handle(.start)
         _ = machine.handle(.received(.hello(versions: [1], name: "A", os: "mac")))
         #expect(machine.handle(.received(.offer(Self.offer))) == [.ask(Self.offer, hasRoom: true)])
         #expect(machine.phase == .asking)
+        #expect(machine.handle(.received(.list(id: Self.id, part: 0, entries: Self.oneFile, last: true))).isEmpty)
+    }
+
+    private func receiving(_ machine: inout SuperDropReceiveMachine) {
+        asking(&machine)
+        #expect(machine.handle(.userAccepted) == [.send(.accept(id: Self.id)), .beginWriting(Self.offer)])
     }
 
     @Test func receiverAccepts() {
         var m = receiver()
-        asking(&m)
-        #expect(m.handle(.userAccepted) == [.send(.accept(id: Self.offer.id)), .beginWriting(Self.offer)])
+        receiving(&m)
+        #expect(m.handle(.received(.file(id: Self.id, index: 0))) == [.openFile(index: 0)])
         #expect(m.handle(.dataReceived(offset: 0, count: 6)).isEmpty)
         #expect(m.handle(.dataReceived(offset: 6, count: 4)).isEmpty)
-        #expect(m.handle(.received(.done(id: Self.offer.id))) == [.verify])
-        #expect(m.handle(.verified(true)) == [.send(.saved(id: Self.offer.id)), .finish(.done)])
+        #expect(m.handle(.received(.fileEnd(id: Self.id, index: 0, sha256: Self.digest))) == [.checkFile(index: 0, sha256: Self.digest)])
+        #expect(m.handle(.fileChecked(true)).isEmpty)
+        #expect(m.handle(.received(.done(id: Self.id))) == [.verify])
+        #expect(m.handle(.verified(true)) == [.send(.saved(id: Self.id)), .finish(.done)])
         #expect(m.handle(.connectionClosed).isEmpty)
+        #expect(m.filesDone == 1 && m.bytesReceived == 10)
+    }
+
+    @Test func theAnswerWaitsForTheLastPartOfTheList() {
+        var m = receiver()
+        _ = m.handle(.start)
+        _ = m.handle(.received(.hello(versions: [1], name: "A", os: "mac")))
+        let offer = SuperDropOffer(id: Self.id, count: 2, folders: 0, size: 10, top: 2, items: [.init(name: "a"), .init(name: "b")])
+        _ = m.handle(.received(.offer(offer)))
+        // the person is quicker than the list: the accept is held until the last part is in and good
+        #expect(m.handle(.userAccepted).isEmpty)
+        #expect(m.isAcceptPending)
+        #expect(m.handle(.received(.list(id: Self.id, part: 0, entries: [.init(path: "a", size: 4)], last: false))).isEmpty)
+        #expect(m.handle(.received(.list(id: Self.id, part: 1, entries: [.init(path: "b", size: 6)], last: true))) == [.send(.accept(id: Self.id)), .beginWriting(offer)])
     }
 
     @Test func receiverDeclinesAndNothingWasAccepted() {
         var m = receiver()
         asking(&m)
-        #expect(m.handle(.userDeclined) == [.send(.decline(id: Self.offer.id, reason: nil)), .finish(.declined)])
+        #expect(m.handle(.userDeclined) == [.send(.decline(id: Self.id, reason: nil)), .finish(.declined)])
         #expect(m.bytesReceived == 0)
     }
 
@@ -338,32 +363,101 @@ struct NB2_SuperDropMachineTests {
         var early = receiver()
         _ = early.handle(.start)
         #expect(early.handle(.dataReceived(offset: 0, count: 1)) == [.finish(.failed(.protocolViolation))])
+        // nor a `file` frame
+        var file = receiver()
+        asking(&file)
+        #expect(file.handle(.received(.file(id: Self.id, index: 0))) == [.finish(.failed(.protocolViolation))])
     }
 
     @Test func receiverDataRules() {
-        var m = receiver()
-        asking(&m)
-        _ = m.handle(.userAccepted)
-        // a gap
-        #expect(m.handle(.dataReceived(offset: 5, count: 1)) == [.finish(.failed(.protocolViolation))])
-        var past = receiver()
-        asking(&past)
-        _ = past.handle(.userAccepted)
+        func started() -> SuperDropReceiveMachine {
+            var m = receiver()
+            receiving(&m)
+            _ = m.handle(.received(.file(id: Self.id, index: 0)))
+            return m
+        }
+        var gap = started()
+        #expect(gap.handle(.dataReceived(offset: 5, count: 1)) == [.finish(.failed(.protocolViolation))])
+        var past = started()
         #expect(past.handle(.dataReceived(offset: 0, count: 11)) == [.finish(.failed(.protocolViolation))])
-        var short = receiver()
-        asking(&short)
-        _ = short.handle(.userAccepted)
+        var short = started()
         _ = short.handle(.dataReceived(offset: 0, count: 4))
-        #expect(short.handle(.received(.done(id: Self.offer.id))) == [.send(.error(code: "size", id: Self.offer.id)), .finish(.failed(.checksum))])
+        #expect(short.handle(.received(.fileEnd(id: Self.id, index: 0, sha256: Self.digest))) == [.send(.error(code: "size", id: Self.id, index: 0)), .finish(.failed(.checksum))])
+        // data with no file open
+        var none = receiver()
+        receiving(&none)
+        #expect(none.handle(.dataReceived(offset: 0, count: 1)) == [.finish(.failed(.protocolViolation))])
+        // done before every file is in
+        var early = receiver()
+        receiving(&early)
+        #expect(early.handle(.received(.done(id: Self.id))) == [.finish(.failed(.protocolViolation))])
     }
 
     @Test func anOffsetOfTwoToThe63IsAViolationNotACrash() {
         for offset in [UInt64(1) << 63, UInt64.max, UInt64(Int64.max) + 2] {
             var m = receiver()
-            asking(&m)
-            _ = m.handle(.userAccepted)
+            receiving(&m)
+            _ = m.handle(.received(.file(id: Self.id, index: 0)))
             #expect(m.handle(.dataReceived(offset: offset, count: 1)) == [.finish(.failed(.protocolViolation))])
         }
+    }
+
+    @Test func filesComeInTheOrderOfTheList() {
+        let offer = SuperDropOffer(id: Self.id, count: 2, folders: 1, size: 10, top: 1, items: [.init(name: "d", isFolder: true)])
+        let entries = [SuperDropEntry(path: "d", isFolder: true), .init(path: "d/a", size: 4), .init(path: "d/b", size: 6)]
+        func ready() -> SuperDropReceiveMachine {
+            var m = receiver()
+            _ = m.handle(.start)
+            _ = m.handle(.received(.hello(versions: [1], name: "A", os: "mac")))
+            _ = m.handle(.received(.offer(offer)))
+            _ = m.handle(.received(.list(id: Self.id, part: 0, entries: entries, last: true)))
+            _ = m.handle(.userAccepted)
+            return m
+        }
+        var m = ready()
+        #expect(m.handle(.received(.file(id: Self.id, index: 1))) == [.openFile(index: 1)])
+        _ = m.handle(.dataReceived(offset: 0, count: 4))
+        #expect(m.handle(.received(.fileEnd(id: Self.id, index: 1, sha256: Self.digest))) == [.checkFile(index: 1, sha256: Self.digest)])
+        _ = m.handle(.fileChecked(true))
+        #expect(m.handle(.received(.file(id: Self.id, index: 2))) == [.openFile(index: 2)])
+        // the folder is not a file, the second file cannot go first, a file cannot be opened twice
+        var folder = ready()
+        #expect(folder.handle(.received(.file(id: Self.id, index: 0))) == [.finish(.failed(.protocolViolation))])
+        var skip = ready()
+        #expect(skip.handle(.received(.file(id: Self.id, index: 2))) == [.finish(.failed(.protocolViolation))])
+        var twice = ready()
+        _ = twice.handle(.received(.file(id: Self.id, index: 1)))
+        #expect(twice.handle(.received(.file(id: Self.id, index: 1))) == [.finish(.failed(.protocolViolation))])
+    }
+
+    @Test func aBadListClosesTheLine() {
+        func listing(_ parts: [[SuperDropEntry]]) -> SuperDropReceiveMachine {
+            var m = receiver()
+            _ = m.handle(.start)
+            _ = m.handle(.received(.hello(versions: [1], name: "A", os: "mac")))
+            _ = m.handle(.received(.offer(Self.offer)))
+            for (index, entries) in parts.enumerated() {
+                let actions = m.handle(.received(.list(id: Self.id, part: index, entries: entries, last: index == parts.count - 1)))
+                if m.phase == .finished { _ = actions; break }
+            }
+            return m
+        }
+        #expect(listing([[.init(path: "../a", size: 10)]]).outcome == .failed(.protocolViolation))
+        #expect(listing([[.init(path: "/a", size: 10)]]).outcome == .failed(.protocolViolation))
+        #expect(listing([[.init(path: "a", size: 9)]]).outcome == .failed(.protocolViolation))  // the sizes do not add up to the offer
+        #expect(listing([[.init(path: "a.txt", size: 5), .init(path: "A.TXT", size: 5)]]).outcome == .failed(.protocolViolation))
+        #expect(listing([[.init(path: "a.txt", size: 10)]]).outcome == nil)
+        // a list for another transfer, or a part out of order
+        var other = receiver()
+        _ = other.handle(.start)
+        _ = other.handle(.received(.hello(versions: [1], name: "A", os: "mac")))
+        _ = other.handle(.received(.offer(Self.offer)))
+        #expect(other.handle(.received(.list(id: "ffffffffffffffffffffffffffffffff", part: 0, entries: Self.oneFile, last: true))) == [.finish(.failed(.protocolViolation))])
+        var order = receiver()
+        _ = order.handle(.start)
+        _ = order.handle(.received(.hello(versions: [1], name: "A", os: "mac")))
+        _ = order.handle(.received(.offer(Self.offer)))
+        #expect(order.handle(.received(.list(id: Self.id, part: 1, entries: Self.oneFile, last: true))) == [.finish(.failed(.protocolViolation))])
     }
 
     @Test func aStandstillAfterAcceptEndsTheTransfer() {
@@ -371,24 +465,36 @@ struct NB2_SuperDropMachineTests {
         asking(&m)
         #expect(m.handle(.idleTimeout).isEmpty)  // still asking: the question has its own clock
         _ = m.handle(.userAccepted)
+        _ = m.handle(.received(.file(id: Self.id, index: 0)))
         _ = m.handle(.dataReceived(offset: 0, count: 4))
-        #expect(m.handle(.idleTimeout) == [.send(.error(code: "internal", id: Self.offer.id)), .finish(.failed(.timedOut))])
+        #expect(m.handle(.idleTimeout) == [.send(.error(code: "internal", id: Self.id)), .finish(.failed(.timedOut))])
         #expect(m.handle(.idleTimeout).isEmpty)
     }
 
-    @Test func wrongChecksum() {
+    @Test func wrongChecksumOfOneFileEndsEverything() {
         var m = receiver()
-        asking(&m)
-        _ = m.handle(.userAccepted)
+        receiving(&m)
+        _ = m.handle(.received(.file(id: Self.id, index: 0)))
         _ = m.handle(.dataReceived(offset: 0, count: 10))
-        _ = m.handle(.received(.done(id: Self.offer.id)))
-        #expect(m.handle(.verified(false)) == [.send(.error(code: "checksum", id: Self.offer.id)), .finish(.failed(.checksum))])
+        _ = m.handle(.received(.fileEnd(id: Self.id, index: 0, sha256: Self.digest)))
+        #expect(m.handle(.fileChecked(false)) == [.send(.error(code: "checksum", id: Self.id, index: 0)), .finish(.failed(.checksum))])
+    }
+
+    @Test func landingThatFailsIsADiskFailure() {
+        var m = receiver()
+        receiving(&m)
+        _ = m.handle(.received(.file(id: Self.id, index: 0)))
+        _ = m.handle(.dataReceived(offset: 0, count: 10))
+        _ = m.handle(.received(.fileEnd(id: Self.id, index: 0, sha256: Self.digest)))
+        _ = m.handle(.fileChecked(true))
+        _ = m.handle(.received(.done(id: Self.id)))
+        #expect(m.handle(.verified(false)) == [.send(.error(code: "disk", id: Self.id)), .finish(.failed(.disk))])
     }
 
     @Test func receiverBusy() {
         var m = receiver()
         asking(&m)
-        #expect(m.handle(.busy) == [.send(.decline(id: Self.offer.id, reason: .busy)), .finish(.busy)])
+        #expect(m.handle(.busy) == [.send(.decline(id: Self.id, reason: .busy)), .finish(.busy)])
     }
 
     @Test func receiverTimesOutAndSenderGivesUp() {
@@ -400,8 +506,7 @@ struct NB2_SuperDropMachineTests {
         #expect(g.handle(.connectionClosed) == [.finish(.senderGaveUp)])
         // a timeout after the answer changes nothing
         var a = receiver()
-        asking(&a)
-        _ = a.handle(.userAccepted)
+        receiving(&a)
         #expect(a.handle(.answerTimeout).isEmpty)
     }
 
@@ -411,7 +516,7 @@ struct NB2_SuperDropMachineTests {
         _ = m.handle(.received(.hello(versions: [1], name: "A", os: "mac")))
         #expect(
             m.handle(.received(.offer(Self.offer)))
-                == [.ask(Self.offer, hasRoom: false), .send(.decline(id: Self.offer.id, reason: .space)), .finish(.noSpace)])
+                == [.ask(Self.offer, hasRoom: false), .send(.decline(id: Self.id, reason: .space)), .finish(.noSpace)])
         var v = receiver()
         _ = v.handle(.start)
         #expect(v.handle(.received(.hello(versions: [2], name: "A", os: "mac"))) == [.send(.error(code: "version", id: nil)), .finish(.failed(.version))])
@@ -427,17 +532,29 @@ struct NB2_SuperDropMachineTests {
         var h = receiver()
         _ = h.handle(.start)
         #expect(h.handle(.helloTimeout) == [.finish(.failed(.timedOut))])
+        var late = receiver()
+        asking(&late)
+        #expect(late.handle(.received(.accept(id: Self.id))) == [.finish(.failed(.protocolViolation))])
     }
 
     @Test func receiverCancels() {
         var m = receiver()
-        asking(&m)
-        _ = m.handle(.userAccepted)
-        #expect(m.handle(.userCancelled) == [.send(.cancel(id: Self.offer.id)), .finish(.cancelledByUser)])
+        receiving(&m)
+        #expect(m.handle(.userCancelled) == [.send(.cancel(id: Self.id, reason: .person)), .finish(.cancelledByUser)])
         var p = receiver()
-        asking(&p)
-        _ = p.handle(.userAccepted)
-        #expect(p.handle(.received(.cancel(id: Self.offer.id))) == [.finish(.cancelledByPeer)])
+        receiving(&p)
+        #expect(p.handle(.received(.cancel(id: Self.id, reason: .person))) == [.finish(.cancelledByPeer)])
+        // also while the question is still open, and while the files are being checked
+        var q = receiver()
+        asking(&q)
+        #expect(q.handle(.received(.cancel(id: Self.id, reason: nil))) == [.finish(.cancelledByPeer)])
+    }
+
+    @Test func aDiskFailureOnThisSideTellsTheSender() {
+        var m = receiver()
+        receiving(&m)
+        _ = m.handle(.received(.file(id: Self.id, index: 0)))
+        #expect(m.handle(.diskFailed) == [.send(.error(code: "disk", id: Self.id, index: 0)), .finish(.failed(.disk))])
     }
 
     // MARK: sender
@@ -446,51 +563,51 @@ struct NB2_SuperDropMachineTests {
 
     private func waiting(_ machine: inout SuperDropSendMachine) {
         _ = machine.handle(.start)
-        #expect(machine.handle(.received(.hello(versions: [1], name: "B", os: "windows"))) == [.send(.offer(Self.offer))])
+        #expect(machine.handle(.received(.hello(versions: [1], name: "B", os: "windows"))) == [.send(.offer(Self.offer)), .sendList])
     }
 
     @Test func senderHappyPath() {
         var m = sender()
         waiting(&m)
-        #expect(m.handle(.received(.accept(id: Self.offer.id))) == [.beginSending])
-        #expect(m.handle(.allSent) == [.send(.done(id: Self.offer.id))])
-        #expect(m.handle(.received(.saved(id: Self.offer.id))) == [.finish(.done)])
+        #expect(m.handle(.received(.accept(id: Self.id))) == [.beginSending])
+        #expect(m.handle(.allSent) == [.send(.done(id: Self.id))])
+        #expect(m.handle(.received(.saved(id: Self.id))) == [.finish(.done)])
     }
 
     @Test func senderSendsNothingBeforeAccept() {
         var m = sender()
         waiting(&m)
-        // the only things it said: hello and offer
+        // the only things it said: hello, offer and the list
         #expect(m.phase == .awaitAnswer)
         #expect(m.handle(.allSent).isEmpty)
-        #expect(m.handle(.received(.decline(id: Self.offer.id, reason: nil))) == [.finish(.declined)])
+        #expect(m.handle(.received(.decline(id: Self.id, reason: nil))) == [.finish(.declined)])
     }
 
     @Test func senderOutcomes() {
         var space = sender()
         waiting(&space)
-        #expect(space.handle(.received(.decline(id: Self.offer.id, reason: .space))) == [.finish(.noSpace)])
+        #expect(space.handle(.received(.decline(id: Self.id, reason: .space))) == [.finish(.noSpace)])
         var busy = sender()
         waiting(&busy)
-        #expect(busy.handle(.received(.decline(id: Self.offer.id, reason: .busy))) == [.finish(.busy)])
+        #expect(busy.handle(.received(.decline(id: Self.id, reason: .busy))) == [.finish(.busy)])
         var closed = sender()
         waiting(&closed)
         #expect(closed.handle(.connectionClosed) == [.finish(.noAnswer)])
         var late = sender()
         waiting(&late)
-        _ = late.handle(.received(.accept(id: Self.offer.id)))
+        _ = late.handle(.received(.accept(id: Self.id)))
         #expect(late.handle(.connectionClosed) == [.finish(.failed(.connectionLost))])
         var cancel = sender()
         waiting(&cancel)
-        _ = cancel.handle(.received(.accept(id: Self.offer.id)))
-        #expect(cancel.handle(.userCancelled) == [.send(.cancel(id: Self.offer.id)), .finish(.cancelledByUser)])
+        _ = cancel.handle(.received(.accept(id: Self.id)))
+        #expect(cancel.handle(.userCancelled) == [.send(.cancel(id: Self.id, reason: .person)), .finish(.cancelledByUser)])
         var peerCancel = sender()
         waiting(&peerCancel)
-        _ = peerCancel.handle(.received(.accept(id: Self.offer.id)))
-        #expect(peerCancel.handle(.received(.cancel(id: Self.offer.id))) == [.finish(.cancelledByPeer)])
+        _ = peerCancel.handle(.received(.accept(id: Self.id)))
+        #expect(peerCancel.handle(.received(.cancel(id: Self.id, reason: .person))) == [.finish(.cancelledByPeer)])
         var checksum = sender()
         waiting(&checksum)
-        _ = checksum.handle(.received(.accept(id: Self.offer.id)))
+        _ = checksum.handle(.received(.accept(id: Self.id)))
         _ = checksum.handle(.allSent)
         #expect(checksum.handle(.received(.error(code: "checksum", id: nil))) == [.finish(.failed(.peerError("checksum")))])
         var wrong = sender()
@@ -505,41 +622,60 @@ struct NB2_SuperDropMachineTests {
         var answer = sender()
         waiting(&answer)
         #expect(answer.handle(.answerTimeout) == [.finish(.noAnswer)])
+        var disk = sender()
+        waiting(&disk)
+        _ = disk.handle(.received(.accept(id: Self.id)))
+        #expect(disk.handle(.diskFailed) == [.send(.cancel(id: Self.id, reason: .disk)), .finish(.failed(.disk))])
     }
 }
 
-@Suite("NB2 · the working folder of a received file")
+@Suite("NB2 · the working folder of a received transfer")
 struct NB2_SuperDropLandingTests {
-    @Test func landsOnTheFirstFreeNameAndLeavesNothing() throws {
+    private func setUp() throws -> (folder: URL, downloads: URL, ops: FileOperations) {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("nb2-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let ledgerFile = folder.appendingPathComponent("ledger.json")
-        let ops = FileOperations(ledger: StagingLedger(file: ledgerFile))
         let downloads = folder.appendingPathComponent("Downloads", isDirectory: true)
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        return (folder, downloads, FileOperations(ledger: StagingLedger(file: folder.appendingPathComponent("ledger.json"))))
+    }
+
+    @Test func landsOnTheFirstFreeNameAndLeavesNothing() throws {
+        let (folder, downloads, ops) = try setUp()
+        defer { try? FileManager.default.removeItem(at: folder) }
         try Data("old".utf8).write(to: downloads.appendingPathComponent("a.txt"))
 
         let holder = try ops.beginReceive(in: downloads)
         #expect(StagingLedger.isHolderName(holder.folder.lastPathComponent))
-        try Data("new".utf8).write(to: holder.file)
-        let landed = try ops.landReceived(holder, name: "a.txt", in: downloads)
-        #expect(landed.lastPathComponent == "a 2.txt")
+        try Data("new".utf8).write(to: holder.items.appendingPathComponent("a.txt"))
+        let landed = try ops.landReceived(holder, tops: [(name: "a.txt", isFolder: false)], in: downloads)
+        #expect(landed.map(\.lastPathComponent) == ["a 2.txt"])
         #expect(try String(contentsOf: downloads.appendingPathComponent("a.txt"), encoding: .utf8) == "old")
-        #expect(try String(contentsOf: landed, encoding: .utf8) == "new")
+        #expect(try String(contentsOf: landed[0], encoding: .utf8) == "new")
         ops.endReceive(holder)
         #expect(try FileManager.default.contentsOfDirectory(atPath: downloads.path).sorted() == ["a 2.txt", "a.txt"])
     }
 
-    @Test func aCancelledReceiveLeavesNothing() throws {
-        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("nb2-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    @Test func foldersAndFilesLandTogetherEachUnderItsOwnNumberedName() throws {
+        let (folder, downloads, ops) = try setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let ops = FileOperations(ledger: StagingLedger(file: folder.appendingPathComponent("ledger.json")))
-        let holder = try ops.beginReceive(in: folder)
-        try Data("half".utf8).write(to: holder.file)
+        try FileManager.default.createDirectory(at: downloads.appendingPathComponent("Photos"), withIntermediateDirectories: true)
+        let holder = try ops.beginReceive(in: downloads)
+        try FileManager.default.createDirectory(at: holder.items.appendingPathComponent("Photos"), withIntermediateDirectories: true)
+        try Data("1".utf8).write(to: holder.items.appendingPathComponent("Photos/one.jpg"))
+        try Data("n".utf8).write(to: holder.items.appendingPathComponent("notes.txt"))
+        let landed = try ops.landReceived(holder, tops: [(name: "Photos", isFolder: true), (name: "notes.txt", isFolder: false)], in: downloads)
+        #expect(landed.map(\.lastPathComponent) == ["Photos 2", "notes.txt"])
         ops.endReceive(holder)
-        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != "ledger.json" }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: downloads.path).sorted() == ["Photos", "Photos 2", "notes.txt"])
+        #expect(try String(contentsOf: downloads.appendingPathComponent("Photos 2/one.jpg"), encoding: .utf8) == "1")
+    }
+
+    @Test func aCancelledReceiveLeavesNothing() throws {
+        let (folder, _, ops) = try setUp()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let holder = try ops.beginReceive(in: folder)
+        try Data("half".utf8).write(to: holder.items.appendingPathComponent("x"))
+        ops.endReceive(holder)
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != "ledger.json" && $0 != "Downloads" }
         #expect(left.isEmpty, "\(left)")
     }
 }

@@ -25,6 +25,10 @@ final class Transfer: Identifiable {
     private(set) var isCancelling = false
     /// "about 2 min left" — only once there is a rate worth trusting and a total to count down to.
     private(set) var timeLeft: String?
+    /// "12 MB/s" — Super Drop transfers only (NB4).
+    private(set) var speed: String?
+    /// A send that stands in line behind another one to the same computer (NB4): its row says so until it starts.
+    var waitsInLine = false
 
     @ObservationIgnored let startedAt: TimeInterval
     @ObservationIgnored private var rate = TransferRate()
@@ -60,10 +64,14 @@ final class Transfer: Identifiable {
     /// 0…1, or `nil` when no honest percentage exists (an indeterminate bar).
     var fraction: Double? { TransferText.fraction(snapshot) }
     /// "1.2 GB of 4.8 GB — about 2 min left" · "Waiting for another transfer to finish…"
-    var line: String { isCancelling ? String(localized: "Cancelling…") : TransferText.progressLine(snapshot, kind: kind, timeLeft: timeLeft) }
+    var line: String {
+        if isCancelling { return String(localized: "Cancelling…") }
+        if waitsInLine { return TransferText.waitingForEarlierSend }
+        return TransferText.progressLine(snapshot, kind: kind, timeLeft: timeLeft, speed: speed)
+    }
     /// The file being written right now.
     var currentName: String { snapshot.currentName }
-    var isWaiting: Bool { snapshot.isWaiting }
+    var isWaiting: Bool { snapshot.isWaiting || waitsInLine }
 
     // MARK: acting
 
@@ -92,6 +100,9 @@ final class Transfer: Identifiable {
             left = TransferText.timeLeft(seconds: seconds)
         }
         if left != timeLeft { timeLeft = left }
+        var speedText: String?
+        if !publishes, elapsed >= TransferText.etaAfter, current.bytesDone > 0 { speedText = TransferText.speed(bytesPerSecond: rate.bytesPerSecond) }
+        if speedText != speed { speed = speedText }
 
         if !isVisible, elapsed >= TransferText.showAfter {
             isVisible = true
@@ -115,7 +126,7 @@ final class Transfer: Identifiable {
             "visible": isVisible, "waiting": isWaiting, "cancelling": isCancelling, "line": line, "current": currentName,
             "bytesDone": snapshot.bytesDone, "bytesTotal": snapshot.bytesTotal.map { $0 as Any } ?? NSNull(),
             "filesDone": snapshot.filesDone, "filesTotal": snapshot.filesTotal.map { $0 as Any } ?? NSNull(),
-            "fraction": fraction.map { $0 as Any } ?? NSNull(), "published": publisher != nil && isVisible,
+            "fraction": fraction.map { $0 as Any } ?? NSNull(), "speed": speed ?? "", "inLine": waitsInLine, "published": publisher != nil && isVisible,
         ]
     }
 }

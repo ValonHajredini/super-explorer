@@ -68,7 +68,7 @@ final class HelperMenu: NSObject, NSMenuDelegate {
         if !questions.isEmpty { menu.addItem(.separator()) }
         for question in questions {
             let info = question.info
-            add(String(localized: "“\(info.sender)” wants to send you a file"), id: "helper.question:\(info.transferID)", enabled: false)
+            add(SuperDropNotificationContent.question(info).title, id: "helper.question:\(info.transferID)", enabled: false)
             add(SuperDropNotificationText.detail(name: info.fileName, size: info.size), id: "helper.detail:\(info.transferID)", enabled: false, indent: 1)
             add(String(localized: "Accept"), id: "helper.accept:\(info.transferID)", indent: 1)
             add(String(localized: "Decline"), id: "helper.decline:\(info.transferID)", indent: 1)

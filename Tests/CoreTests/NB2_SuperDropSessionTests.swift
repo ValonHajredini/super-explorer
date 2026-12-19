@@ -19,7 +19,7 @@ final class SessionHarness: @unchecked Sendable {
     let listener: NWListener
     let questions = SyncList<SuperDropReceiverSession.Question>()
     let receiverEnds = SyncList<SuperDropOutcome>()
-    let savedFiles = SyncList<URL?>()
+    let savedFiles = SyncList<[URL]>()
     let sessions = SyncList<SuperDropReceiverSession>()
     let weakSessions = SyncList<WeakSession>()
     let keepSessions: Bool
@@ -56,10 +56,10 @@ final class SessionHarness: @unchecked Sendable {
                 return .show
             }
             session.onBytes = { [self] bytes in receivedBytes.set(bytes) }
-            session.onEnd = { [self] outcome, url in
+            session.onEnd = { [self] outcome, urls in
                 _ = session.peerID  // like the app: the hook holds its session, so the session must let the hook go when it is over
                 receiverEnds.add(outcome)
-                savedFiles.add(url)
+                savedFiles.add(urls)
             }
             if keepSessions { sessions.add(session) } else { weakSessions.add(WeakSession(session)) }
             session.start()
@@ -89,9 +89,17 @@ final class SessionHarness: @unchecked Sendable {
     func sender(for file: URL, peer: SuperDropID? = nil, port: UInt16? = nil, pieceBytes: Int = 1 << 20, throttle: Int = 0, answerSeconds: Double = 130)
         throws -> (SuperDropSenderSession, SenderLog)
     {
-        let offer = try SuperDropOfferMaker.make(file: file)
+        try sender(forAll: [file], peer: peer, port: port, pieceBytes: pieceBytes, throttle: throttle, answerSeconds: answerSeconds)
+    }
+
+    /// A sender session for files and folders (the walk is the app's).
+    func sender(forAll files: [URL], peer: SuperDropID? = nil, port: UInt16? = nil, pieceBytes: Int = 1 << 20, throttle: Int = 0, answerSeconds: Double = 130)
+        throws -> (SuperDropSenderSession, SenderLog)
+    {
+        let manifest = try SuperDropWalker.walk(files)
+        let offer = manifest.offer()
         let session = SuperDropSenderSession(
-            file: file, offer: offer, peer: peer ?? receiverID,
+            manifest: manifest, offer: offer, peer: peer ?? receiverID,
             endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port ?? self.port)!), tls: senderTLS,
             helloName: "Sender", os: "mac", answerSeconds: answerSeconds, pieceBytes: pieceBytes, throttleMilliseconds: throttle)
         let log = SenderLog()
@@ -161,7 +169,7 @@ struct NB2_SuperDropSessionTests {
         let landed = h.downloads.appendingPathComponent("Report.pdf")
         #expect(try Data(contentsOf: landed) == Data(contentsOf: file))
         #expect(SuperDropQuarantine.attribute(of: landed)?.hasPrefix("00") == true)
-        #expect(h.savedFiles.all.first??.lastPathComponent == "Report.pdf")
+        #expect(h.savedFiles.all.first?.map(\.lastPathComponent) == ["Report.pdf"])
         // the working folder is gone
         #expect(h.allNames == ["Report.pdf"])
         #expect(log.bytes.get == 3_000_000)
@@ -256,21 +264,19 @@ struct NB2_SuperDropSessionTests {
         #expect(h.allNames == [])
     }
 
-    @Test func aFileThatChangedAfterItWasOfferedIsRefusedByTheCheck() async throws {
+    @Test func aFileThatChangedItsSizeAfterTheWalkStopsTheTransferAndNothingStays() async throws {
         let h = try await SessionHarness()
         defer { h.stop() }
         let file = try h.makeFile("doc.bin", bytes: 200_000)
         let (sender, log) = try h.sender(for: file)
-        // the content changes (same length) between the hash and the sending
-        var data = try Data(contentsOf: file)
-        data[10] ^= 0xFF
-        try data.write(to: file)
+        // the file grows between the walk (which counted its bytes) and the sending
+        try Data(count: 250_000).write(to: file)
         sender.start()
         #expect(await h.until { h.questions.count == 1 })
         h.sessions.all[0].accept()
         #expect(await h.until { log.end.get != nil && h.receiverEnds.count == 1 })
-        #expect(h.receiverEnds.all == [.failed(.checksum)])
-        #expect(log.end.get == .failed(.peerError("checksum")))
+        #expect(log.end.get == .failed(.disk))
+        #expect(h.receiverEnds.all == [.cancelledByPeer])
         #expect(h.allNames == [])
     }
 
@@ -330,8 +336,7 @@ struct NB2_SuperDropSessionTests {
         #expect(await h.until({ log.end.get != nil }, seconds: 30))
         #expect(log.end.get == .done)
         let landed = h.downloads.appendingPathComponent("big.bin")
-        let a = try SuperDropOfferMaker.make(file: file)
-        let b = try SuperDropOfferMaker.make(file: landed)
-        #expect(a.sha256 == b.sha256 && b.size == 50_000_000)
+        #expect(try SHA256.hash(data: Data(contentsOf: file)) == SHA256.hash(data: Data(contentsOf: landed)))
+        #expect(try Data(contentsOf: landed).count == 50_000_000)
     }
 }

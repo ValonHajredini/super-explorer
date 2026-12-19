@@ -35,10 +35,10 @@ final class SuperDropFeature: Feature {
                 menu: .go(60, order: 1), symbol: symbol, runWithoutWindow: { SuperDropActions.open(in: nil) },
                 run: { SuperDropActions.open(in: $0.window) }))
 
-        // File ▸ Send File with Super Drop… — enabled while a computer on the map is picked (the map's own button does the same)
+        // File ▸ Send Files with Super Drop… — enabled while a computer on the map is picked (the map's own button does the same)
         app.commands.add(
             Command(
-                id: "superdrop.send-file", order: 471, title: String(localized: "Send File with Super Drop…"), menu: .file(46, order: 1),
+                id: "superdrop.send-file", order: 471, title: String(localized: "Send Files with Super Drop…"), menu: .file(46, order: 1),
                 symbol: symbol, when: { _ in SuperDropService.shared.selected != nil },
                 run: { _ in if let id = SuperDropService.shared.selected { SuperDropSend.choose(for: id) } }))
 

@@ -43,19 +43,29 @@ struct SuperDropQuestionCard: View {
                         .accessibilityIdentifier("\(prefix).from")
                 }
             }
-            HStack(spacing: 10) {
-                Image(nsImage: Self.icon(forName: question.displayName))
-                    .resizable()
-                    .frame(width: 32, height: 32)
-                    .accessibilityHidden(true)
-                Text(Self.detail(name: question.displayName, size: question.offer.size))
-                    .font(.body)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .accessibilityIdentifier("\(prefix).detail")
+            if question.offer.isOneFile {
+                HStack(spacing: 10) {
+                    Image(nsImage: Self.icon(forName: question.displayName))
+                        .resizable()
+                        .frame(width: 32, height: 32)
+                        .accessibilityHidden(true)
+                    Text(Self.detail(name: question.displayName, size: question.offer.size))
+                        .font(.body)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .accessibilityIdentifier("\(prefix).detail")
+                }
+            } else {
+                itemList
+            }
+            if let links = SuperDropOfferText.links(question.offer) {
+                Text(links)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("\(prefix).links")
             }
             if !question.hasRoom {
-                Text("There isn’t enough space on this Mac for this file.")
+                Text(question.offer.isOneFile ? "There isn’t enough space on this Mac for this file." : "There isn’t enough space on this Mac for these files.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -78,6 +88,40 @@ struct SuperDropQuestionCard: View {
             }
         }
     }
+
+    /// The top-level names of a transfer of several items (a folder is shown as a folder), then "and 12 more" and the total size.
+    private var itemList: some View {
+        let shown = Array(SuperDropOfferText.topNames(question.offer).prefix(Self.shownNames))
+        let more = max(0, question.offer.top - shown.count)
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, item in
+                HStack(spacing: 8) {
+                    Image(nsImage: item.isFolder ? NSWorkspace.shared.icon(for: .folder) : Self.icon(forName: item.name))
+                        .resizable()
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+                    Text(item.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("\(prefix).item")
+            }
+            if more > 0 {
+                Text(String(localized: "and \(more) more"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("\(prefix).more")
+            }
+            Text(ByteCountFormatter.string(fromByteCount: question.offer.size, countStyle: .file))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("\(prefix).detail")
+        }
+    }
+
+    /// How many names the card lists before "and N more".
+    static let shownNames = 5
 
     /// "Report.pdf · 2.4 MB"
     static func detail(name: String, size: Int64) -> String {
@@ -113,30 +157,32 @@ private struct CardBackground: ViewModifier {
 // MARK: sending
 
 enum SuperDropSend {
-    /// Choose one file for `peer` (the panel as a sheet on the window that has the map), then offer it.
+    /// Choose files and folders for `peer` (the panel as a sheet on the window that has the map), then offer them as one transfer.
     @MainActor static func choose(for peer: SuperDropID) {
         let service = SuperDropService.shared
         guard let found = service.peers.first(where: { $0.id == peer }) else { return }
         let environment = AppServices.shared.environment
         if environment.isE2E {
-            // a test answers the panel from a file (`{"path": …}` or `{"cancel": true}`); it is read once
+            // a test answers the panel from a file (`{"paths": […]}`, `{"path": …}` or `{"cancel": true}`); it is read once
             let answer = environment.userData.appendingPathComponent("e2e-superdrop-pick.json")
             guard let data = try? Data(contentsOf: answer), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             try? FileManager.default.removeItem(at: answer)
             if json["cancel"] as? Bool == true { return }
-            guard let path = json["path"] as? String else { return }
-            send(URL(fileURLWithPath: path), to: found)
+            var paths = json["paths"] as? [String] ?? []
+            if let path = json["path"] as? String { paths.append(path) }
+            guard !paths.isEmpty else { return }
+            send(paths.map { URL(fileURLWithPath: $0) }, to: found)
             return
         }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.message = String(localized: "Choose a file to send to “\(found.hello.name)”.")
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.message = String(localized: "Choose files and folders to send to “\(found.hello.name)”.")
         panel.prompt = String(localized: "Send")
         let done: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            send(url, to: found)
+            guard response == .OK, !panel.urls.isEmpty else { return }
+            send(panel.urls, to: found)
         }
         if let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.windowController is BrowserWindowController }) {
             panel.beginSheetModal(for: window, completionHandler: done)
@@ -145,8 +191,8 @@ enum SuperDropSend {
         }
     }
 
-    @MainActor static func send(_ file: URL, to peer: SuperDropPeer) {
+    @MainActor static func send(_ files: [URL], to peer: SuperDropPeer) {
         let service = SuperDropService.shared
-        SuperDropExchanges.shared.send(file: file, to: peer, endpoint: service.endpoint(of: peer.id), service: service)
+        SuperDropExchanges.shared.send(files: files, to: peer, endpoint: service.endpoint(of: peer.id), service: service)
     }
 }
