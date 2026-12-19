@@ -496,7 +496,8 @@ final class SuperDropExchanges {
         model.endpoint = endpoint
         let flag = model.cancelFlag
         model.prepare = Task { [weak self, weak model] in
-            let result = await Self.walk(files, flag: flag)
+            let environment = AppServices.shared.environment
+            let result = await Self.walk(files, flag: flag, hostile: environment.superDropHostileSender, standIn: environment.superDropReceiverRules == .windows)
             guard let self, let model, model.state == .preparing else { return }
             switch result {
             case .failure(let failure):
@@ -510,9 +511,9 @@ final class SuperDropExchanges {
         }
     }
 
-    nonisolated private static func walk(_ files: [URL], flag: SuperDropCancelFlag) async -> Result<SuperDropManifest, SuperDropWalkFailure> {
+    nonisolated private static func walk(_ files: [URL], flag: SuperDropCancelFlag, hostile: Bool, standIn: Bool) async -> Result<SuperDropManifest, SuperDropWalkFailure> {
         await Task.detached(priority: .utility) {
-            do { return .success(try SuperDropWalker.walk(files, isCancelled: { flag.isSet })) } catch {
+            do { return .success(try SuperDropWalker.walk(files, hostile: hostile, standIn: standIn, isCancelled: { flag.isSet })) } catch {
                 return .failure((error as? SuperDropWalkFailure) ?? .unreadable(path: ""))
             }
         }.value

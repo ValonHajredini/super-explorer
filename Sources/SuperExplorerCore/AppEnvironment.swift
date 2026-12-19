@@ -94,6 +94,9 @@ public struct AppEnvironment: Sendable, Equatable {
     /// `SE_SUPERDROP_RECEIVER_RULES` (`windows` or `mac`) — **only with `SE_E2E=1`**: the system whose name rules the receiving side applies (NB5). A Mac that applies
     /// `windows` writes the names the Windows app must write, so the whole path of a changed name is tested without a Windows computer.
     public var superDropReceiverRules: SuperDropSystem?
+    /// `SE_SUPERDROP_HOSTILE_SENDER=1` — **only with `SE_E2E=1`**: this app offers every item with what a sender that means harm would put on the wire: a quarantine mark of its
+    /// own, a setuid / setgid / sticky mode with group write, a `com.apple.macl` (NB5b). The receiving side must apply none of it.
+    public var superDropHostileSender: Bool = false
     /// `SE_SUPERDROP_NOTIFICATIONS=allowed|denied|notDetermined` — **only with `SE_E2E=1`**: what the stand-in for the system's notifications says about
     /// this app's permission (default `allowed`). Under e2e nothing is ever posted to the real Notification Center and the real permission is never asked
     /// for. nil outside e2e (NB3).
@@ -164,6 +167,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.superDropFreeBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_FREE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
         self.superDropMaxFileBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_MAX_FILE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
         self.superDropReceiverRules = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_RECEIVER_RULES").flatMap { SuperDropSystem(rawValue: $0.lowercased()) } : nil
+        self.superDropHostileSender = env["SE_E2E"] == "1" && env["SE_SUPERDROP_HOSTILE_SENDER"] == "1"
         self.superDropNotifications = env["SE_E2E"] == "1" ? (nonEmpty("SE_SUPERDROP_NOTIFICATIONS").flatMap { SuperDropNotificationAuthorization(rawValue: $0) } ?? .allowed) : nil
         self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.spotlightRoot = env["SE_E2E"] == "1" ? nonEmpty("SE_SPOTLIGHT_ROOT").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil

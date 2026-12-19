@@ -79,13 +79,24 @@ public struct SuperDropOffer: Equatable, Sendable {
 public struct SuperDropEntry: Equatable, Sendable {
     /// The path relative to the transfer, components joined by `/`.
     public var path: String
+    /// The size of the file's own bytes (the big attributes of `mac` follow them in the same stream, rule book §12).
     public var size: Int64
     public var isFolder: Bool
+    /// A symbolic link: its target text (NB5b, rule book §12.3). A link has no size.
+    public var link: String?
+    /// What the Mac keeps besides the bytes (NB5b, rule book §12.2); `nil` = nothing to say.
+    public var mac: SuperDropMacData?
 
-    public init(path: String, size: Int64 = 0, isFolder: Bool = false) {
+    public var isLink: Bool { link != nil }
+    /// Bytes this entry puts on the line: the file's own and its big attributes.
+    public var streamSize: Int64 { size + (mac?.bigBytes ?? 0) }
+
+    public init(path: String, size: Int64 = 0, isFolder: Bool = false, link: String? = nil, mac: SuperDropMacData? = nil) {
         self.path = path
-        self.size = isFolder ? 0 : size
+        self.size = (isFolder || link != nil) ? 0 : size
         self.isFolder = isFolder
+        self.link = link
+        self.mac = mac
     }
 }
 
@@ -220,12 +231,28 @@ public enum SuperDropMessages {
                 } else {
                     folder = false
                 }
+                var mac: SuperDropMacData?
+                if let raw = entry["l"] {
+                    // a link: its target, no size, no folder flag (§12.3); it may carry dates and small attributes
+                    guard !folder, entry["s"] == nil, let target = raw as? String, !(raw is NSNumber), target.utf8.count <= SuperDropLinkRules.maxTargetBytes
+                    else { return .failure(.invalid("entries")) }
+                    if let m = entry["m"] {
+                        guard let decoded = SuperDropMacCodec.decode(m, isFolder: false, isLink: true) else { return .failure(.invalid("entries")) }
+                        mac = decoded
+                    }
+                    entries.append(SuperDropEntry(path: path, link: target, mac: mac))
+                    continue
+                }
+                if let m = entry["m"] {
+                    guard let decoded = SuperDropMacCodec.decode(m, isFolder: folder, isLink: false) else { return .failure(.invalid("entries")) }
+                    mac = decoded
+                }
                 if folder {
                     guard entry["s"] == nil else { return .failure(.invalid("entries")) }  // a folder has no size
-                    entries.append(SuperDropEntry(path: path, isFolder: true))
+                    entries.append(SuperDropEntry(path: path, isFolder: true, mac: mac))
                 } else {
                     guard case .success(let size) = number("s", in: 0...SuperDropOffer.maxSize, from: entry) else { return .failure(.invalid("entries")) }
-                    entries.append(SuperDropEntry(path: path, size: size))
+                    entries.append(SuperDropEntry(path: path, size: size, mac: mac))
                 }
             }
             var last = false
@@ -368,7 +395,9 @@ public enum SuperDropMessages {
             if !offer.kind.isEmpty { fields.append(("kind", text(offer.kind))) }
         case .list(let id, let part, let entries, let last):
             let rows = entries.map { entry in
-                entry.isFolder ? "{\"p\":\(text(entry.path)),\"d\":true}" : "{\"p\":\(text(entry.path)),\"s\":\(entry.size)}"
+                let mac = entry.mac.map { ",\"m\":" + SuperDropMacCodec.json($0) } ?? ""
+                if let link = entry.link { return "{\"p\":\(text(entry.path)),\"l\":\(text(link))\(mac)}" }
+                return entry.isFolder ? "{\"p\":\(text(entry.path)),\"d\":true\(mac)}" : "{\"p\":\(text(entry.path)),\"s\":\(entry.size)\(mac)}"
             }
             fields = [("t", text("list")), ("id", text(id)), ("part", String(part)), ("entries", "[" + rows.joined(separator: ",") + "]")]
             if last { fields.append(("last", "true")) }

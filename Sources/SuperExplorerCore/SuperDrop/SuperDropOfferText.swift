@@ -33,11 +33,13 @@ public enum SuperDropOfferText {
     }
 
     /// "2 links were not sent" — or `nil` when the sender left none out (§9.9).
-    public static func links(_ offer: SuperDropOffer) -> String? {
-        switch offer.links {
-        case 0: nil
+    public static func links(_ offer: SuperDropOffer) -> String? { links(count: offer.links) }
+
+    public static func links(count: Int) -> String? {
+        switch count {
+        case ..<1: nil
         case 1: String(localized: "1 link was not sent")
-        default: String(localized: "\(offer.links) links were not sent")
+        default: String(localized: "\(count) links were not sent")
         }
     }
 

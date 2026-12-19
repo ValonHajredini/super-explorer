@@ -225,6 +225,13 @@ struct SuperDropMapView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("superdrop.status:\(peer.id.string)")
+                if outgoing.state != .preparing, outgoing.state != .queued, let links = SuperDropOfferText.links(count: outgoing.links) {
+                    Text(links)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("superdrop.links:\(peer.id.string)")
+                }
                 if outgoing.state == .sent, let names = outgoing.names {
                     SuperDropNamesLine(report: names, computer: outgoing.to.name, future: false, identifier: "superdrop.names:\(peer.id.string)")
                         .frame(height: Self.namesHeight, alignment: .top)
