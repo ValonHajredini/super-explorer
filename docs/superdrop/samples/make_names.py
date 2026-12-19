@@ -65,6 +65,34 @@ def fit(system, s, limit):
     return prefix(system, stem, limit - length(system, ext)) + ext
 
 
+def reserved_fixed(s):
+    """Step 7: a reserved device name gets an underscore after its stem."""
+    cut = s.find(".")
+    end = len(s) if cut < 0 else cut
+    stem_end = end
+    while stem_end > 0 and s[stem_end - 1] == " ":
+        stem_end -= 1
+    stem = "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in s[:stem_end])
+    if stem in RESERVED:
+        return s[:stem_end] + "_" + s[stem_end:]
+    return s
+
+
+def settled(s, limit, empty):
+    """Windows, after a cut: trailing dots and spaces go again, and a cut can leave a reserved stem
+    (NUL + 252 spaces + xx is cut to NUL + spaces, the spaces go, NUL is left): step 7 again, cut again, up to 3 rounds."""
+    for _ in range(3):
+        s = s.rstrip(". ")
+        if s == "":
+            return empty
+        fixed = reserved_fixed(s)
+        if fixed == s:
+            return s
+        s = fit("windows", fixed, limit)
+    s = s.rstrip(". ")
+    return s or empty
+
+
 def component(system, raw, top):
     s = "".join(c for c in raw if not removed(c))
     if system == "windows":
@@ -75,26 +103,17 @@ def component(system, raw, top):
     if s in ("", ".", ".."):
         s = "File"
     if system == "windows":
-        cut = s.find(".")
-        end = len(s) if cut < 0 else cut
-        stem_end = end
-        while stem_end > 0 and s[stem_end - 1] == " ":
-            stem_end -= 1
-        stem = "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in s[:stem_end])
-        if stem in RESERVED:
-            s = s[:stem_end] + "_" + s[stem_end:]
+        s = reserved_fixed(s)
     s = fit(system, s, MAX_COMPONENT)
     if system == "windows":
-        s = s.rstrip(". ")
-        if s == "":
-            s = "File"
+        s = settled(s, MAX_COMPONENT, "File")
     return s, s != raw
 
 
 def cut(system, name, limit):
     s = fit(system, name, max(limit, 1))
     if system == "windows":
-        s = s.rstrip(". ")
+        s = settled(s, max(limit, 1), "_")
     return s or "_"
 
 
@@ -199,6 +218,9 @@ def main():
             vec("reserved with a digit past 9 is not reserved", system, "COM10", top=False),
             vec("reserved with a dot at the front is not reserved", system, ".con", top=False),
             vec("reserved as the second part is not reserved", system, "a.con", top=False),
+            vec("a cut and a trim leave a reserved stem (NUL + 252 spaces + xx)", system, "NUL" + " " * 252 + "xx", top=False),
+            vec("a cut leaves CON before spaces and an extension", system, "CON" + " " * 300 + ".pdf", top=False),
+            vec("a cut leaves a reserved stem before dots", system, "aux" + "." * 260, top=False),
             vec("reserved with full width letters is not reserved", system, "ＣＯＮ", top=False),
             vec("COM with a plain superscript one", system, "com¹.txt", top=False),
             vec("a name of 255 ASCII characters", system, "a" * 255, top=False),
@@ -255,6 +277,7 @@ def main():
             lst("reserved names that meet", system, [("CON", F), ("CON_", F), ("con", F)]),
             lst("a long name shortened to fit a long destination", system, [("d", D), ("d/" + "m" * 200, F)], dest=700 if system == "mac" else 150),
             lst("a long folder name shortened", system, [("f" * 250, D), ("f" * 250 + "/x.txt", F)], dest=600 if system == "mac" else 100),
+            lst("a cut to the path budget leaves a reserved stem", system, [("NUL" + " " * 120 + "x", F)], dest=900 if system == "mac" else 100),
             lst("many levels under a long destination", system, [("a", D), ("a/b", D), ("a/b/c", D), ("a/b/c/" + "n" * 180 + ".dat", F)], dest=800 if system == "mac" else 120),
         ]
     obj["lists"] = lists

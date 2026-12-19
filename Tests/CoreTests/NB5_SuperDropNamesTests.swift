@@ -107,6 +107,40 @@ struct NB5_SuperDropNameRulesTests {
         #expect(!SuperDropNameRules.windows.component(wide, topLevel: false).changed)
     }
 
+    @Test func aCutOrATrimNeverLeavesAReservedStemOnWindows() {
+        // review finding: `NUL` + 252 spaces + `xx` was cut to 255, the spaces were trimmed and `NUL` (a device) was left
+        let w = SuperDropNameRules.windows
+        for raw in ["NUL" + String(repeating: " ", count: 252) + "xx", "aux" + String(repeating: ".", count: 260), "COM1" + String(repeating: " ", count: 300) + ".pdf"] {
+            let name = w.component(raw, topLevel: false).name
+            #expect(name.hasPrefix("NUL_") || name.hasPrefix("aux_") || name.hasPrefix("COM1_"), "\(name.prefix(8))")
+            #expect(w.length(name) <= 255)
+        }
+        #expect(w.component("NUL" + String(repeating: " ", count: 252) + "xx", topLevel: false).name == "NUL_")
+        // the path budget cuts too (the limit never goes under 8)
+        #expect(w.cut("NUL" + String(repeating: " ", count: 20) + "x", to: 8) == "NUL_")
+        // a Mac keeps what it is given
+        #expect(SuperDropNameRules.mac.component("NUL" + String(repeating: " ", count: 20), topLevel: false).changed == false)
+    }
+
+    @Test func noWindowsNameOfAnyShapeIsReservedForbiddenOrTrailing() {
+        var rng = SystemRandomNumberGenerator()
+        let pieces = ["CON", "NUL", "aux", "COM1", "LPT¹", " ", " ", ".", ".", "x", "日", "🌴", "\u{301}", "<", ":", "?", ".txt", "CONIN$", "\u{202E}", "    ", "..."]
+        let w = SuperDropNameRules.windows
+        for round in 0..<20_000 {
+            var raw = ""
+            for _ in 0..<Int.random(in: 1...(round % 20 == 0 ? 150 : 8), using: &rng) { raw += pieces.randomElement(using: &rng)! }
+            let name = w.component(raw, topLevel: false).name
+            let scalars = Array(name.unicodeScalars)
+            let stemEnd = scalars.firstIndex(of: ".") ?? scalars.count
+            var end = stemEnd
+            while end > 0 && scalars[end - 1] == " " { end -= 1 }
+            let stem = String(String.UnicodeScalarView(scalars[..<end].map { $0.value >= 0x61 && $0.value <= 0x7A ? Unicode.Scalar($0.value - 32)! : $0 }))
+            #expect(!SuperDropNameRules.reservedStems.contains(stem), "\(raw.debugDescription) -> \(name.debugDescription)")
+            #expect(!name.isEmpty && w.length(name) <= 255 && scalars.last != "." && scalars.last != " ")
+            #expect(!scalars.contains { SuperDropNameRules.windowsForbidden.contains($0) })
+        }
+    }
+
     @Test func twoEntriesThatAreOneAreNumberedNotRefused() {
         for names in [["A.txt", "a.txt"], ["é", "e\u{301}"], ["ß.txt", "ss.txt"], ["ﬁle", "file"], [".x", "x"]] {
             let raw = names.map { SuperDropEntry(path: $0, size: 1) }

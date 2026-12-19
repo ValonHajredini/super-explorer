@@ -474,6 +474,30 @@
    "changed": false
   },
   {
+   "name": "a cut and a trim leave a reserved stem (NUL + 252 spaces + xx)",
+   "system": "mac",
+   "input": "NUL                                                                                                                                                                                                                                                            xx",
+   "topLevel": false,
+   "output": "NUL                                                                                                                                                                                                                                                            ",
+   "changed": true
+  },
+  {
+   "name": "a cut leaves CON before spaces and an extension",
+   "system": "mac",
+   "input": "CON                                                                                                                                                                                                                                                                                                            .pdf",
+   "topLevel": false,
+   "output": "CON                                                                                                                                                                                                                                                        .pdf",
+   "changed": true
+  },
+  {
+   "name": "a cut leaves a reserved stem before dots",
+   "system": "mac",
+   "input": "aux....................................................................................................................................................................................................................................................................",
+   "topLevel": false,
+   "output": "aux............................................................................................................................................................................................................................................................",
+   "changed": true
+  },
+  {
    "name": "reserved with full width letters is not reserved",
    "system": "mac",
    "input": "ＣＯＮ",
@@ -1048,6 +1072,30 @@
    "topLevel": false,
    "output": "a.con",
    "changed": false
+  },
+  {
+   "name": "a cut and a trim leave a reserved stem (NUL + 252 spaces + xx)",
+   "system": "windows",
+   "input": "NUL                                                                                                                                                                                                                                                            xx",
+   "topLevel": false,
+   "output": "NUL_",
+   "changed": true
+  },
+  {
+   "name": "a cut leaves CON before spaces and an extension",
+   "system": "windows",
+   "input": "CON                                                                                                                                                                                                                                                                                                            .pdf",
+   "topLevel": false,
+   "output": "CON_                                                                                                                                                                                                                                                       .pdf",
+   "changed": true
+  },
+  {
+   "name": "a cut leaves a reserved stem before dots",
+   "system": "windows",
+   "input": "aux....................................................................................................................................................................................................................................................................",
+   "topLevel": false,
+   "output": "aux_",
+   "changed": true
   },
   {
    "name": "reserved with full width letters is not reserved",
@@ -1782,6 +1830,23 @@
    ]
   },
   {
+   "name": "a cut to the path budget leaves a reserved stem",
+   "system": "mac",
+   "destinationLength": 900,
+   "entries": [
+    {
+     "p": "NUL                                                                                                                        x",
+     "d": false
+    }
+   ],
+   "written": [
+    "NUL                                                                                                 "
+   ],
+   "changed": [
+    true
+   ]
+  },
+  {
    "name": "many levels under a long destination",
    "system": "mac",
    "destinationLength": 800,
@@ -2270,6 +2335,23 @@
    "changed": [
     true,
     false
+   ]
+  },
+  {
+   "name": "a cut to the path budget leaves a reserved stem",
+   "system": "windows",
+   "destinationLength": 100,
+   "entries": [
+    {
+     "p": "NUL                                                                                                                        x",
+     "d": false
+    }
+   ],
+   "written": [
+    "NUL_"
+   ],
+   "changed": [
+    true
    ]
   },
   {

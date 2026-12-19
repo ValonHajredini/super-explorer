@@ -73,10 +73,7 @@ public struct SuperDropNameRules: Sendable, Equatable {
         if scalars.isEmpty || scalars == ["."] || scalars == [".", "."] { scalars = Array("File".unicodeScalars) }
         if system == .windows { scalars = Self.avoidingReserved(scalars) }
         scalars = fit(scalars, to: Self.maxComponent)
-        if system == .windows {
-            while let last = scalars.last, last == "." || last == " " { scalars.removeLast() }
-            if scalars.isEmpty { scalars = Array("File".unicodeScalars) }
-        }
+        if system == .windows { scalars = settledForWindows(scalars, limit: Self.maxComponent, empty: "File") }
         let name = String(String.UnicodeScalarView(scalars))
         return (name, scalars != Array(raw.unicodeScalars))
     }
@@ -141,12 +138,24 @@ public struct SuperDropNameRules: Sendable, Equatable {
     /// `name` cut to `limit` units (the short extension kept) — a component that does not fit what is left of the path.
     public func cut(_ name: String, to limit: Int) -> String {
         var scalars = fit(Array(name.unicodeScalars), to: max(limit, 1))
-        if system == .windows {
-            while let last = scalars.last, last == "." || last == " " { scalars.removeLast() }
-            if scalars.isEmpty { scalars = ["_"] }
-        }
+        if system == .windows { scalars = settledForWindows(scalars, limit: max(limit, 1), empty: "_") }
         if scalars.isEmpty { scalars = ["_"] }
         return String(String.UnicodeScalarView(scalars))
+    }
+
+    /// Windows, after a cut: trailing dots and spaces go again, and a cut can leave a reserved stem the name did not have before (`NUL` + 252 spaces + `xx`
+    /// is cut to `NUL` + spaces, and the spaces go): step 7 is applied again and the name cut again (the `_` is one unit longer), until it holds.
+    func settledForWindows(_ input: [Unicode.Scalar], limit: Int, empty: String) -> [Unicode.Scalar] {
+        var scalars = input
+        for _ in 0..<3 {
+            while let last = scalars.last, last == "." || last == " " { scalars.removeLast() }
+            if scalars.isEmpty { return Array(empty.unicodeScalars) }
+            let fixed = Self.avoidingReserved(scalars)
+            if fixed == scalars { return scalars }
+            scalars = fit(fixed, to: limit)
+        }
+        while let last = scalars.last, last == "." || last == " " { scalars.removeLast() }
+        return scalars.isEmpty ? Array(empty.unicodeScalars) : scalars
     }
 
     // MARK: numbers
