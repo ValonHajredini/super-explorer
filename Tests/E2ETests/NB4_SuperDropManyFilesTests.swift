@@ -92,8 +92,9 @@ struct SuperDropManyFilesTests {
 
             try await office.app.waitUntil(timeout: 30, "OFFICE-PC is asked once") { Self.incoming($0)["state"].string == "asking" }
             let asked = try await Self.incoming(office.app.state())
-            let title = (asked["title"].string ?? "").replacingOccurrences(of: ",", with: "").replacingOccurrences(of: ".", with: "")
-            #expect(title.contains("“ANNA-MBP” wants to send you 1030 items"), "\(title)")
+            let title = asked["title"].string ?? ""
+            #expect(title.hasPrefix("“ANNA-MBP” wants to send you ") && title.hasSuffix(" items"), "\(title)")
+            #expect(title.filter(\.isNumber) == "1030", "\(title)")
             #expect(asked["items"].int == 1000 + 3 + 1 + 26, "1,000 small + 3 big + the loose file + 25 inner folders and the top one")
             #expect(asked["top"].int == 2)
             #expect(asked["topNames"].array.map { $0["name"].string } == ["Photos", "notes.txt"])
@@ -341,8 +342,8 @@ struct SuperDropManyFilesTests {
                 $0.feature("superdrop")["outgoing"].array.filter { $0["state"].string == "sending" }.count == 2
             }
             #expect(try await anna.sd()["outgoing"].array.allSatisfy { $0["queued"].bool != true })
-            try await anna.app.waitUntil(timeout: 120, "both sent") {
-                $0.feature("superdrop")["outgoing"].array.filter { $0["state"].string == "sent" }.count == 3
+            try await anna.app.waitUntil(timeout: 120, "both sent (a finished send to a computer leaves the list when the next one to it starts)") {
+                $0.feature("superdrop")["outgoing"].array.filter { $0["state"].string == "sent" }.count == 2
             }
         } catch {
             await anna.app.quit(); await boris.app.quit(); await office.app.quit()
