@@ -338,6 +338,19 @@ struct TerminalSetupDifferenceTests {
         #expect(setup.differs(from: layout), "the layout")
     }
 
+    @Test func aTerminalsSortAndHiddenFlagAreNoChangeButAFilePanesAre() throws {
+        var setups = TerminalSetups()
+        let setup = try added(&setups, "project", try projectTab())
+        var tab = try #require(TabState(restoringSetup: setup))
+        let t = try #require(tab.panes.firstIndex { !$0.listsFolder })
+        let f = try #require(tab.panes.firstIndex { $0.listsFolder })
+        tab.panes[t].showHidden.toggle()
+        tab.panes[t].sort = SortSpec(.size, ascending: false)
+        #expect(!setup.differs(from: tab), "Show Hidden Files reaches every pane, a terminal's too")
+        tab.panes[f].showHidden.toggle()
+        #expect(setup.differs(from: tab), "a file pane's is a change")
+    }
+
     @Test func aTerminalThatWasNeverSplitAndOneThatIsOneShellAreTheSame() throws {
         let terminal = PaneState.terminal(in: u("/work/a"))
         let tab = TabState(panes: [terminal], activePaneID: terminal.id, layout: .single)

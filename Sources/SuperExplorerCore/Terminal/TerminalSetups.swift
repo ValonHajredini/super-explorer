@@ -315,7 +315,8 @@ extension TabState {
             layout: layout.rawValue, split: split,
             panes: panes.map { pane in
                 SetupArrangement.Pane(
-                    path: pane.path.path, viewMode: pane.viewMode, sort: pane.sort, showHidden: pane.showHidden,
+                    path: pane.path.path, viewMode: pane.viewMode, sort: pane.listsFolder ? pane.sort : .default,
+                    showHidden: pane.listsFolder ? pane.showHidden : false,  // a terminal lists nothing: "show hidden files" is no change of it
                     partner: pane.partner.flatMap { id in panes.firstIndex { $0.id == id } },
                     split: pane.listsFolder ? nil : pane.terminalSplit?.canonical())
             })
@@ -329,7 +330,9 @@ extension SessionTab {
             layout: layout, split: split,
             panes: panes.map { pane in
                 SetupArrangement.Pane(
-                    path: pane.path, viewMode: pane.viewMode, sort: pane.sort, showHidden: pane.showHidden, partner: pane.partner,
+                    path: pane.path, viewMode: pane.viewMode,
+                    sort: pane.viewMode == PaneViewMode.terminal ? .default : pane.sort,
+                    showHidden: pane.viewMode == PaneViewMode.terminal ? false : pane.showHidden, partner: pane.partner,
                     split: pane.viewMode == PaneViewMode.terminal ? pane.terminalSplit?.canonical() : nil)
             })
     }
