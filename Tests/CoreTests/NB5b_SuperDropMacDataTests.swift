@@ -245,6 +245,17 @@ struct NB5b_LimitsTests {
         #expect(refusal == .badMacData)
     }
 
+    /// The link rule runs on the names the writer makes, not on the ones the sender wrote: `T.` becomes `T` on Windows, so `T/..` runs through that link.
+    @Test func theLinkRuleSeesTheNamesTheWriterMakes() {
+        let entries: [[String: Any]] = [
+            ["p": "top", "d": true], ["p": "top/T.", "l": "."], ["p": "top/evil", "l": "T/.."],
+        ]
+        // Windows writes `T` for `T.`: `T` is the link to `.` (the item itself), and `T/..` is the folder above the item
+        #expect(check(entries, rules: .windows).accepted == nil, "run on the sender's names it was accepted, and Windows' own `T` link led out")
+        // a Mac keeps `T.`: `T` is a plain name that does not exist, so `T/..` stays in the item
+        #expect(check(entries, rules: .mac).accepted != nil)
+    }
+
     @Test func aTrueNameIsOnlyRestoredWhenItIsTheNameThePathCarries() throws {
         let ok = check([["p": "d", "d": true], ["p": "d/Icon_", "s": 0, "m": ["n": "Icon\r"]]])
         #expect(ok.accepted?.entries[1].diskComponents == ["d", "Icon\r"])

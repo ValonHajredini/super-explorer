@@ -218,9 +218,12 @@ public struct SuperDropList: Sendable {
             }
             if let target = entry.link {
                 linkCount += 1
-                let key = SuperDropLinkRules.key(of: raw)
+                // the rule runs on the names the writer makes on disk (a shortened, numbered or restored name is another name than the sender's), never on
+                // the sender's own: a target that names a link by its disk name must be seen as running through it
+                let onDisk = diskPath.map { $0.split(separator: "/", omittingEmptySubsequences: false).map(String.init) } ?? mapped
+                let key = SuperDropLinkRules.key(of: onDisk)
                 linkTable[key] = target
-                linkChecks.append((raw, target))
+                linkChecks.append((onDisk, target))
                 linkKeys.insert(baseKey)
             } else if entry.isFolder {
                 folderCount += 1
