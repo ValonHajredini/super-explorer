@@ -55,6 +55,14 @@ final class SuperDropFeature: Feature {
                     when: { _ in !SuperDropExchanges.shared.asking.isEmpty }, run: { _ in SuperDropExchanges.shared.asking.last?.decline(via: .test) }))
         }
 
+        // NB6 (tests only): the cable is pulled and plugged in again, the Mac sleeps and wakes, the network changes
+        if AppServices.shared.environment.isE2E {
+            app.commands.add(Command(id: "superdrop.test.cut-line", order: 474, title: "Super Drop: cut every line", runWithoutWindow: { SuperDropExchanges.shared.cutLine() }, run: { _ in SuperDropExchanges.shared.cutLine() }))
+            app.commands.add(Command(id: "superdrop.test.restore-line", order: 475, title: "Super Drop: lines may come up again", runWithoutWindow: { SuperDropExchanges.shared.restoreLine() }, run: { _ in SuperDropExchanges.shared.restoreLine() }))
+            app.commands.add(Command(id: "superdrop.test.wake", order: 476, title: "Super Drop: the Mac woke up", runWithoutWindow: { SuperDropExchanges.shared.postWake() }, run: { _ in SuperDropExchanges.shared.postWake() }))
+            app.commands.add(Command(id: "superdrop.test.network-change", order: 477, title: "Super Drop: the network changed", runWithoutWindow: { SuperDropExchanges.shared.postNetworkChange() }, run: { _ in SuperDropExchanges.shared.postNetworkChange() }))
+        }
+
         // NB3b: the app's lock first (the login helper goes quiet), before anything announces; Settings ▸ Super Drop has the switch
         SuperDropBackground.shared.start()
         app.settingsPanes.add(

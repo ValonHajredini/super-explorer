@@ -19,6 +19,12 @@ public enum SuperDropOutcome: Equatable, Sendable {
     case cancelledByUser
     case cancelledByPeer
     case failed(SuperDropFailure)
+    /// NB6 (rule book §13.3): the line broke after the transfer was accepted — nothing is lost, it waits for the other computer. Not an ending: the session keeps what it holds.
+    case paused
+    /// NB6, sender: the receiver answered `error unknown` to a resume — it has no such transfer for this computer any more (§13.4).
+    case peerForgot
+    /// NB6, receiver: a `resume` for a transfer this computer does not hold for that computer (answered `unknown`, `later` or `saved`), or one that a newer line took over — no transfer of ours changed.
+    case notOurs
 }
 
 public enum SuperDropFailure: Equatable, Sendable {
@@ -45,8 +51,13 @@ public enum SuperDropAction: Equatable, Sendable {
     case ask(SuperDropOffer, hasRoom: Bool, limit: Int64? = nil)
     /// Receiver: the person said yes and the list is complete and good — make the working tree (the app opens its working place).
     case beginWriting(SuperDropOffer)
-    /// Receiver: file entry `index` of the list begins — open it (size from the list).
-    case openFile(index: Int)
+    /// Receiver: file entry `index` of the list begins — open it (size from the list). `at`: the byte of the file's own bytes it continues at (NB6, §13.4);
+    /// 0 = from the first byte (a file that exists is made empty again).
+    case openFile(index: Int, at: Int64 = 0)
+    /// Receiver: file entry `index` will not be taken (§13.6): remove what is held of it.
+    case removeFile(index: Int)
+    /// Sender (resume): look at the files from list index `next` on (their size, date, identity) and answer `changesChecked`.
+    case checkChanges(next: Int, at: Int64)
     /// Receiver: file `index` is complete — its bytes and size are as the list said; compare its SHA-256 with `sha256` and answer `fileChecked`.
     case checkFile(index: Int, sha256: String)
     /// Receiver: every file is whole and checked — land the top-level items and answer `verified`.
@@ -114,6 +125,19 @@ public struct SuperDropReceiveMachine: Sendable {
     private var acceptedByPerson = false
     /// Where in `list.entries` the search for the next file entry goes on.
     private var cursor = 0
+    /// The other computer's hello carried `resume:1` (§13.2): a broken line pauses the transfer instead of ending it. Set by the session.
+    public var peerResumes = false
+    /// This machine continues a transfer (`restore`); a rule broken after that pauses it instead of removing what is held (§13.4 rule 2).
+    public private(set) var isRestored = false
+    /// The first file the sender may send after a resume, and the byte it may continue at (§13.4: `at` of the first `file` is 0 or this).
+    private var resumeIndex = -1
+    private var resumeAt: Int64 = 0
+    /// After `restore`: the one message that may still change the list (`change`) has not come yet.
+    private var changeAllowed = false
+    /// List indices of files the receiver will not take (§13.6).
+    public private(set) var skipped: Set<Int> = []
+    /// The stream bytes the whole transfer will hold: the list's total, changed by `change` and `skip`.
+    public private(set) var expectedBytes: Int64 = 0
 
     /// `maxFileSize`: the biggest file the volume it writes to can hold (`nil` = not known: the write itself will say). `rules`, `destinationLength`: the name rules
     /// of the system it runs on and the length of the destination folder's path, in that system's units (§11).
@@ -126,6 +150,9 @@ public struct SuperDropReceiveMachine: Sendable {
         self.rules = rules
         self.destinationLength = destinationLength
     }
+
+    /// A broken line is a pause: the transfer was accepted, both computers speak §13, and the line is not in the middle of landing the items.
+    public var pausesOnLoss: Bool { peerResumes && phase == .receiving }
 
     /// What the list changed in the names (nil: nothing, or no list yet) — what `saved` tells the sender.
     public var namesReport: SuperDropNamesReport? {
@@ -146,11 +173,13 @@ public struct SuperDropReceiveMachine: Sendable {
         case .helloTimeout:
             return phase == .awaitHello || phase == .awaitOffer ? end(.failed(.timedOut)) : []
         case .connectionClosed:
-            return phase == .asking ? end(.senderGaveUp) : end(.failed(.connectionLost))
+            if phase == .asking { return end(.senderGaveUp) }
+            return pausesOnLoss ? end(.paused) : end(.failed(.connectionLost))
         case .answerTimeout:
             return phase == .asking ? end(.noAnswer) : []
         case .idleTimeout:
             // also while the person has said yes and the rest of the list is still to come: that wait must not be endless either
+            if phase == .receiving, pausesOnLoss { return end(.paused) }
             return phase == .receiving || isAcceptPending ? [.send(.error(code: "internal", id: offer?.id))] + end(.failed(.timedOut)) : []
         case .received(let message):
             return received(message)
@@ -196,6 +225,7 @@ public struct SuperDropReceiveMachine: Sendable {
 
     private mutating func beginReceiving(_ offer: SuperDropOffer) -> [SuperDropAction] {
         phase = .receiving
+        expectedBytes = list?.totalSize ?? 0
         return [.send(.accept(id: offer.id)), .beginWriting(offer)]
     }
 
@@ -235,14 +265,56 @@ public struct SuperDropReceiveMachine: Sendable {
             return end(.cancelledByPeer)
         case (.verifying, .cancel(let id, _)) where id == offer?.id:
             return end(.cancelledByPeer)
-        case (.receiving, .file(let id, let index)) where id == offer?.id:
-            guard currentFile == nil, let list else { return end(.failed(.protocolViolation)) }
-            while cursor < list.entries.count, !list.entries[cursor].isFile { cursor += 1 }  // the next file entry
-            guard cursor < list.entries.count, cursor == index else { return end(.failed(.protocolViolation)) }
+        case (.receiving, .file(let id, let index, let at)) where id == offer?.id:
+            guard currentFile == nil, let list else { return violation() }
+            changeAllowed = false
+            while cursor < list.entries.count, !list.entries[cursor].isFile || skipped.contains(cursor) { cursor += 1 }  // the next file entry
+            guard cursor < list.entries.count, cursor == index else { return violation() }
+            // `at` is 0, or — for the first file after a resume only — exactly the byte the receiver said it holds (§13.4 rule 2)
+            guard at == 0 || (index == resumeIndex && at == resumeAt) else { return violation() }
+            if index == resumeIndex, at == 0, resumeAt > 0 { bytesReceived -= resumeAt }  // the file starts over: what it held is not counted any more
+            if index == resumeIndex { resumeIndex = -1 }
             cursor += 1
             currentFile = index
-            currentBytes = 0
-            return [.openFile(index: index)]
+            currentBytes = at
+            return [.openFile(index: index, at: at)]
+        case (.receiving, .change(let id, let files)) where id == offer?.id:
+            guard changeAllowed, var list else { return violation() }
+            changeAllowed = false
+            var skip: [SuperDropSkip] = []
+            var growth: Int64 = 0
+            var seen = Set<Int>()
+            for change in files {
+                // only files that are not whole yet, listed once, in order — a sender that says otherwise is lying
+                guard list.entries.indices.contains(change.index), list.entries[change.index].isFile, change.index >= resumePosition,
+                    !skipped.contains(change.index), seen.insert(change.index).inserted
+                else { return violation() }
+                let entry = list.entries[change.index]
+                let newStream = change.size + (entry.mac?.bigBytes ?? 0)
+                let delta = newStream - entry.streamSize
+                if let maxFileSize, change.size > maxFileSize {
+                    skip.append(SuperDropSkip(index: change.index, reason: .size, max: maxFileSize))
+                } else if delta > 0, !SuperDropReceiving.hasRoom(size: growth + delta, available: freeBytes) {
+                    skip.append(SuperDropSkip(index: change.index, reason: .space))
+                } else {
+                    growth += max(0, delta)
+                    list.changeSize(ofEntry: change.index, to: change.size)
+                    expectedBytes += delta
+                    if change.index == resumeIndex, resumeAt > 0 {  // a file that changed starts over (the sender says `at` 0)
+                        bytesReceived -= resumeAt
+                        resumeAt = 0
+                    }
+                    continue
+                }
+                // the receiver will not take it: it is neither written nor counted
+                skipped.insert(change.index)
+                expectedBytes -= entry.streamSize
+                if change.index == resumeIndex, resumeAt > 0 { bytesReceived -= resumeAt }
+            }
+            self.list = list
+            var actions: [SuperDropAction] = skip.map { .removeFile(index: $0.index) }
+            actions.append(.send(.go(id: id, skip: skip)))
+            return actions
         case (.receiving, .fileEnd(let id, let index, let sha256)) where id == offer?.id:
             guard let list, let file = currentFile, file == index else { return end(.failed(.protocolViolation)) }
             guard currentBytes == list.entries[file].streamSize else {
@@ -250,15 +322,17 @@ public struct SuperDropReceiveMachine: Sendable {
             }
             return [.checkFile(index: index, sha256: sha256)]
         case (.receiving, .done(let id)) where id == offer?.id:
-            guard currentFile == nil, let list, filesDone == list.fileCount, bytesReceived == list.totalSize else {
-                return end(.failed(.protocolViolation))
+            guard currentFile == nil, let list, filesDone + skipped.count == list.fileCount, bytesReceived == expectedBytes else {
+                return violation()
             }
             phase = .verifying
             return [.verify]
+        case (_, .ping):
+            return []
         case (_, .error(let code, _, _)):
             return end(.failed(.peerError(code)))
         default:
-            return end(.failed(.protocolViolation))
+            return violation()
         }
     }
 
@@ -267,6 +341,38 @@ public struct SuperDropReceiveMachine: Sendable {
         self.outcome = outcome
         return [.finish(outcome)]
     }
+
+    /// A rule of the rule book was broken. After a resume the data is trusted more than the line: the transfer is paused, not removed (§13.4 rule 2).
+    private mutating func violation() -> [SuperDropAction] {
+        if isRestored, let offer { return [.send(.error(code: "protocol", id: offer.id))] + end(.paused) }
+        return end(.failed(.protocolViolation))
+    }
+
+    /// The list position of the first file the sender may send after a resume.
+    private var resumePosition = 0
+
+    /// Continue a transfer that was accepted before (NB6, §13.4): the machine is made in the state it was in when the line broke and answers `have`.
+    /// `list` is complete and checked (it was, when it was saved); `next` is the list index of the first file entry that is not whole and checked, `at` how many of its own bytes are held.
+    public mutating func restore(offer: SuperDropOffer, list: SuperDropList, next: Int, at: Int64, filesDone: Int, bytes: Int64, skipped: Set<Int>, expected: Int64) -> [SuperDropAction] {
+        self.offer = offer
+        self.list = list
+        phase = .receiving
+        acceptedByPerson = true
+        isRestored = true
+        peerResumes = true
+        cursor = next
+        resumePosition = next
+        resumeIndex = next < list.entries.count ? next : -1
+        resumeAt = at
+        self.filesDone = filesDone
+        bytesReceived = bytes
+        self.skipped = skipped
+        expectedBytes = expected
+        currentFile = nil
+        currentBytes = 0
+        changeAllowed = true
+        return [.send(.have(id: offer.id, next: next, at: at))]
+    }
 }
 
 // MARK: the sending side
@@ -274,7 +380,7 @@ public struct SuperDropReceiveMachine: Sendable {
 /// The conversation of the computer that sends (rule book §9.3). The offer and the list are ready (the walk is done) when the machine is
 /// made; the session sends the parts of the list right after the offer and the files after `accept`.
 public struct SuperDropSendMachine: Sendable {
-    public enum Phase: Equatable, Sendable { case awaitHello, awaitAnswer, sending, awaitSaved, finished }
+    public enum Phase: Equatable, Sendable { case awaitHello, awaitAnswer, awaitHave, awaitGo, sending, awaitSaved, finished }
 
     public enum Event: Equatable, Sendable {
         case start
@@ -292,6 +398,18 @@ public struct SuperDropSendMachine: Sendable {
         case wrongComputer
         /// A file could not be read to the end (gone, shorter or longer than listed).
         case diskFailed
+        /// Resume: the files from `next` on were looked at again (§13.6). `changes`: those whose size is not what the list says, in list order.
+        case changesChecked([SuperDropSizeChange])
+    }
+
+    /// What a resume needs to know of the list to check the receiver's `have` (§13.4 rule 2): for every list entry, is it a file and how big.
+    public struct Shape: Equatable, Sendable {
+        public var isFile: [Bool]
+        public var size: [Int64]
+        public init(isFile: [Bool], size: [Int64]) {
+            self.isFile = isFile
+            self.size = size
+        }
     }
 
     public private(set) var phase = Phase.awaitHello
@@ -301,11 +419,25 @@ public struct SuperDropSendMachine: Sendable {
     /// What the receiver said it changed in the names (from its `saved`; nil = nothing, or it did not say).
     public private(set) var peerNames: SuperDropNamesReport?
     private let hello: SuperDropMessage
+    /// The other computer's hello carried `resume:1` (§13.2). Set by the session.
+    public var peerResumes = false
+    /// Resume (§13.4): the conversation starts with `resume` instead of `offer`; `shape` checks the receiver's answer.
+    private let shape: Shape?
+    /// After `have`: the list index of the first file still to send and the offset in it; `go.skip` (files the receiver will not take).
+    public private(set) var next = 0
+    public private(set) var at: Int64 = 0
+    public private(set) var skipped: [SuperDropSkip] = []
 
-    public init(offer: SuperDropOffer, helloName: String, os: String) {
+    public init(offer: SuperDropOffer, helloName: String, os: String, resuming shape: Shape? = nil) {
         self.offer = offer
+        self.shape = shape
         hello = .hello(versions: SuperDropVersions.supported, name: helloName, os: os)
     }
+
+    /// Is this a continuation of an accepted transfer?
+    public var isResuming: Bool { shape != nil }
+    /// Both computers speak §13 and the transfer is accepted: a broken line is a pause.
+    private var pausesOnLoss: Bool { peerResumes && (phase == .sending || phase == .awaitSaved || phase == .awaitHave || phase == .awaitGo) }
 
     public mutating func handle(_ event: Event) -> [SuperDropAction] {
         guard phase != .finished else { return [] }
@@ -313,20 +445,35 @@ public struct SuperDropSendMachine: Sendable {
         case .start:
             return [.send(hello)]
         case .wrongComputer:
-            return end(.failed(.wrongComputer))
+            // a resume attempt that reached another computer is an attempt that failed, not the end of the transfer (§13.7)
+            return shape != nil ? end(.paused) : end(.failed(.wrongComputer))
         case .diskFailed:
-            return phase == .sending ? [.send(.cancel(id: offer.id, reason: .disk))] + end(.failed(.disk)) : end(.failed(.disk))
+            return phase == .sending || phase == .awaitHave || phase == .awaitGo ? [.send(.cancel(id: offer.id, reason: .disk))] + end(.failed(.disk)) : end(.failed(.disk))
         case .malformed:
             return end(.failed(.protocolViolation))
         case .helloTimeout:
-            return phase == .awaitHello ? end(.failed(.timedOut)) : []
+            guard phase == .awaitHello else { return [] }
+            return shape != nil ? end(.paused) : end(.failed(.timedOut))
         case .answerTimeout:
             return phase == .awaitAnswer ? end(.noAnswer) : []
         case .idleTimeout:
+            if pausesOnLoss { return end(.paused) }
             return phase == .sending || phase == .awaitSaved ? [.send(.cancel(id: offer.id))] + end(.failed(.timedOut)) : []
         case .connectionClosed:
             // the receiver closes the line when its question runs out (§9.3 rule 9): to the sender that is "no answer"
-            return phase == .awaitAnswer ? end(.noAnswer) : end(.failed(.connectionLost))
+            if phase == .awaitAnswer { return end(.noAnswer) }
+            // a resume attempt that never got through (the computer is not there yet) is just another pause (§13.7)
+            if shape != nil, phase == .awaitHello || phase == .awaitHave || phase == .awaitGo { return end(.paused) }
+            return pausesOnLoss ? end(.paused) : end(.failed(.connectionLost))
+        case .changesChecked(let changes):
+            guard phase == .awaitHave, let shape else { return [] }
+            _ = shape
+            if changes.isEmpty {
+                phase = .sending
+                return [.beginSending]
+            }
+            phase = .awaitGo
+            return [.send(.change(id: offer.id, files: changes))]
         case .userCancelled:
             switch phase {
             case .awaitHello: return end(.cancelledByUser)
@@ -348,8 +495,32 @@ public struct SuperDropSendMachine: Sendable {
                 return [.send(.error(code: "version", id: nil))] + end(.failed(.version))
             }
             peerVersion = version
+            if shape != nil {
+                // a continuation: the other computer must speak §13 (else it cannot hold the transfer: it never held one for us)
+                guard peerResumes else { return end(.peerForgot) }
+                phase = .awaitHave
+                return [.send(.resume(id: offer.id))]
+            }
             phase = .awaitAnswer
             return [.send(.offer(offer)), .sendList]
+        case (.awaitHave, .have(let id, let next, let at)) where id == offer.id:
+            // the receiver's word is checked, never trusted (§13.4 rule 2): a `have` that makes no sense pauses the transfer, it does not resend everything
+            guard let shape, next >= 0, next <= shape.isFile.count, at >= 0 else { return end(.paused) }
+            if next == shape.isFile.count {
+                guard at == 0 else { return end(.paused) }
+            } else {
+                guard shape.isFile[next], at <= shape.size[next] else { return end(.paused) }
+            }
+            self.next = next
+            self.at = at
+            return [.checkChanges(next: next, at: at)]
+        case (.awaitHave, .saved(let id, let names)) where id == offer.id:
+            peerNames = names
+            return end(.done)
+        case (.awaitGo, .go(let id, let skip)) where id == offer.id:
+            skipped = skip
+            phase = .sending
+            return [.beginSending]
         case (.awaitAnswer, .accept(let id)) where id == offer.id:
             phase = .sending
             return [.beginSending]
@@ -361,13 +532,18 @@ public struct SuperDropSendMachine: Sendable {
             case nil: return end(.declined)
             }
         case (.awaitAnswer, .cancel(let id, _)) where id == offer.id, (.sending, .cancel(let id, _)) where id == offer.id,
-            (.awaitSaved, .cancel(let id, _)) where id == offer.id:
+            (.awaitSaved, .cancel(let id, _)) where id == offer.id, (.awaitHave, .cancel(let id, _)) where id == offer.id,
+            (.awaitGo, .cancel(let id, _)) where id == offer.id:
             return end(.cancelledByPeer)
         case (.awaitSaved, .saved(let id, let names)) where id == offer.id:
             peerNames = names
             return end(.done)
+        case (_, .ping):
+            return []
         case (_, .error(let code, _, _)):
             switch code {
+            case "unknown": return shape != nil ? end(.peerForgot) : end(.failed(.peerError(code)))
+            case "later": return shape != nil ? end(.paused) : end(.failed(.peerError(code)))
             case "space": return end(.noSpace)
             case "busy": return end(.busy)
             case "version": return end(.failed(.version))

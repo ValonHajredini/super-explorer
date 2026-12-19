@@ -29,6 +29,12 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
     private var reader = SuperDropFrameReader()
     private var finished = false
     private(set) public var peer: SuperDropID?
+    /// NB6 keep-alive (§13.2): a `ping` goes out every `pingSeconds` and a line that has said nothing for `deadSeconds` is broken.
+    private var keepAlive: DispatchSourceTimer?
+    private var lastHeard = DispatchTime.now()
+    private var lastPinged = DispatchTime.now()
+    /// How many times the keep-alive ended a line that had gone silent (tests read it).
+    private(set) public var silentEndings = 0
 
     /// The handshake is done; `peer` is the ID the other end's certificate showed.
     public var onReady: ((SuperDropID?) -> Void)?
@@ -72,6 +78,40 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
         connection.cancel()
     }
 
+    /// Both computers speak §13: from now on this line sends a `ping` every `pingSeconds` of silence of its own and ends — as a broken line, not as a close — when the
+    /// other end has sent nothing for `deadSeconds`. Call on the queue, once.
+    public func startKeepAlive(pingSeconds: Double, deadSeconds: Double) {
+        guard keepAlive == nil, !finished else { return }
+        lastHeard = .now()
+        lastPinged = .now()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let tick = max(0.05, min(1, pingSeconds / 2))
+        timer.schedule(deadline: .now() + tick, repeating: tick)
+        timer.setEventHandler { [weak self] in
+            guard let self, !finished else { return }
+            let now = DispatchTime.now()
+            if Double(now.uptimeNanoseconds &- lastHeard.uptimeNanoseconds) / 1e9 >= deadSeconds {
+                silentEndings += 1
+                end(.failed("no frame for \(Int(deadSeconds)) seconds"))
+                connection.cancel()
+                return
+            }
+            if Double(now.uptimeNanoseconds &- lastPinged.uptimeNanoseconds) / 1e9 >= pingSeconds {
+                lastPinged = now
+                send(.control(SuperDropMessages.encode(.ping)))
+            }
+        }
+        keepAlive = timer
+        timer.resume()
+    }
+
+    /// Break the line as a cable pulled out would (a test's seam; the callbacks run as for a line that failed).
+    public func cut() {
+        guard !finished else { return }
+        end(.failed("cut"))
+        connection.cancel()
+    }
+
     private func stateChanged(_ state: NWConnection.State) {
         switch state {
         case .ready:
@@ -110,6 +150,7 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
     }
 
     private func drain() {
+        lastHeard = .now()
         while !finished, let next = reader.next() {
             switch next {
             case .success(let frame): onFrame?(frame)
@@ -123,6 +164,8 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
     private func end(_ how: Ending) {
         guard !finished else { return }
         finished = true
+        keepAlive?.cancel()
+        keepAlive = nil
         onEnd?(how)
         // the callbacks point at the session that owns this line: let them go so the two are released together
         onReady = nil

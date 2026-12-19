@@ -1,0 +1,268 @@
+{
+ "about": "Rule book \u00a713 as tables. Both apps (Mac, Windows) must give exactly these answers. `who_may_resume`: what a receiver answers to `resume {id}` on a line whose certificate showed the peer. `changed_file`: whether a file that is not yet finished is sent again from byte 0 (\u00a713.6). `progress_after_have`: the sender's bar after `have` (\u00a713.4 rule 5). `contact_limit`: whether a paused transfer has stopped waiting (\u00a713.8); times are seconds.",
+ "who_may_resume": [
+  {
+   "name": "held for this computer",
+   "held_for": "A",
+   "asked_by": "A",
+   "finished_for": null,
+   "elsewhere": false,
+   "unknown_is_later": false,
+   "answer": "have"
+  },
+  {
+   "name": "held for another computer (an impostor with a valid certificate of its own)",
+   "held_for": "A",
+   "asked_by": "B",
+   "finished_for": null,
+   "elsewhere": false,
+   "unknown_is_later": false,
+   "answer": "error unknown"
+  },
+  {
+   "name": "held for another computer, and this process answers `later` for ids it does not know (the login helper)",
+   "held_for": "A",
+   "asked_by": "B",
+   "finished_for": null,
+   "elsewhere": false,
+   "unknown_is_later": true,
+   "answer": "error unknown"
+  },
+  {
+   "name": "not held, never heard of",
+   "held_for": null,
+   "asked_by": "A",
+   "finished_for": null,
+   "elsewhere": false,
+   "unknown_is_later": false,
+   "answer": "error unknown"
+  },
+  {
+   "name": "finished and saved for the asking computer",
+   "held_for": null,
+   "asked_by": "A",
+   "finished_for": "A",
+   "elsewhere": false,
+   "unknown_is_later": false,
+   "answer": "saved"
+  },
+  {
+   "name": "finished and saved, but for another computer",
+   "held_for": null,
+   "asked_by": "B",
+   "finished_for": "A",
+   "elsewhere": false,
+   "unknown_is_later": false,
+   "answer": "error unknown"
+  },
+  {
+   "name": "held by another program of this user (the app holds it, this is the helper)",
+   "held_for": null,
+   "asked_by": "A",
+   "finished_for": null,
+   "elsewhere": true,
+   "unknown_is_later": false,
+   "answer": "error later"
+  },
+  {
+   "name": "the helper does not know the id and the app may hold it",
+   "held_for": null,
+   "asked_by": "A",
+   "finished_for": null,
+   "elsewhere": false,
+   "unknown_is_later": true,
+   "answer": "error later"
+  }
+ ],
+ "changed_file": [
+  {
+   "name": "nothing changed",
+   "listed": {
+    "size": 1000,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 9
+   },
+   "now": {
+    "size": 1000,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 9
+   },
+   "changed": false
+  },
+  {
+   "name": "grew",
+   "listed": {
+    "size": 1000,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 9
+   },
+   "now": {
+    "size": 2000,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 9
+   },
+   "changed": true
+  },
+  {
+   "name": "same size, saved again (date moved by a nanosecond)",
+   "listed": {
+    "size": 1000,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 9
+   },
+   "now": {
+    "size": 1000,
+    "mtime_ns": 6,
+    "device": 1,
+    "inode": 9
+   },
+   "changed": true
+  },
+  {
+   "name": "same size and date, another file with that name (new file number)",
+   "listed": {
+    "size": 1000,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 9
+   },
+   "now": {
+    "size": 1000,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 10
+   },
+   "changed": true
+  },
+  {
+   "name": "same size and date, another volume",
+   "listed": {
+    "size": 1000,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 9
+   },
+   "now": {
+    "size": 1000,
+    "mtime_ns": 5,
+    "device": 2,
+    "inode": 9
+   },
+   "changed": true
+  },
+  {
+   "name": "shrank",
+   "listed": {
+    "size": 1000,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 9
+   },
+   "now": {
+    "size": 10,
+    "mtime_ns": 5,
+    "device": 1,
+    "inode": 9
+   },
+   "changed": true
+  },
+  {
+   "name": "the list carried no date or file number (a sender that does not know them): only the size counts",
+   "listed": {
+    "size": 1000,
+    "mtime_ns": 0,
+    "device": 0,
+    "inode": 0
+   },
+   "now": {
+    "size": 1000,
+    "mtime_ns": 77,
+    "device": 3,
+    "inode": 4
+   },
+   "changed": false
+  }
+ ],
+ "progress_after_have": [
+  {
+   "name": "nothing safe yet",
+   "sizes": [
+    100,
+    200,
+    300
+   ],
+   "next": 0,
+   "at": 0,
+   "bytes": 0
+  },
+  {
+   "name": "two files whole, 50 bytes of the third",
+   "sizes": [
+    100,
+    200,
+    300
+   ],
+   "next": 2,
+   "at": 50,
+   "bytes": 350
+  },
+  {
+   "name": "everything whole",
+   "sizes": [
+    100,
+    200,
+    300
+   ],
+   "next": 3,
+   "at": 0,
+   "bytes": 600
+  },
+  {
+   "name": "a folder entry counts 0",
+   "sizes": [
+    0,
+    100,
+    0,
+    200
+   ],
+   "next": 3,
+   "at": 7,
+   "bytes": 107
+  }
+ ],
+ "contact_limit": [
+  {
+   "name": "just paused",
+   "contact": 1000,
+   "now": 1001,
+   "limit": 86400,
+   "expired": false
+  },
+  {
+   "name": "one second short of 24 hours",
+   "contact": 1000,
+   "now": 87399,
+   "limit": 86400,
+   "expired": false
+  },
+  {
+   "name": "exactly 24 hours",
+   "contact": 1000,
+   "now": 87400,
+   "limit": 86400,
+   "expired": true
+  },
+  {
+   "name": "a test's shorter limit",
+   "contact": 1000,
+   "now": 1003,
+   "limit": 2,
+   "expired": true
+  }
+ ]
+}

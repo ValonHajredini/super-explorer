@@ -5,7 +5,7 @@ import SuperExplorerCore
 /// One question or transfer the helper holds: the same life as the app's `SuperDropIncoming`, without cards or transfer rows.
 final class HelperIncoming {
     enum State: String {
-        case asking, receiving, saved, declined, timedOut, cancelled, failed
+        case asking, receiving, paused, saved, declined, timedOut, cancelled, failed
     }
 
     let transferID: String
@@ -70,8 +70,11 @@ final class HelperReceiver {
     private var tls: SuperDropTLS?
     private var me: (name: String, os: SuperDropOS)?
     private var models: [ObjectIdentifier: HelperIncoming] = [:]
+    /// NB6: the transfers this helper holds while it waits for the sender to come back (§13.4). For an id it does not hold it answers `later`: the app may hold it.
+    let book = SuperDropReceiveBook()
 
     init(environment: AppEnvironment, ops: FileOperations) {
+        book.answerUnknownAsLater()
         self.environment = environment
         self.ops = ops
     }
@@ -107,6 +110,7 @@ final class HelperReceiver {
             freeBytes: { forced ?? SuperDropReceiving.freeBytes(in: destination) },
             maxFileSize: { forcedMax ?? SuperDropReceiving.maxFileSize(in: destination) }, rules: SuperDropNameRules(system: environment.superDropReceiverRules ?? .mac),
             answerSeconds: answer)
+        session.book = book
         let gate = self.gate
         let key = ObjectIdentifier(session)
         session.onQuestion = { [weak self] question in
@@ -116,6 +120,7 @@ final class HelperReceiver {
         }
         session.onAccepted = { gate.answered(peer: session.peerID, key: key) }
         session.onBytes = { [weak self] bytes in Self.onMain { self?.received(bytes, session: session) } }
+        session.onResumed = { [weak self] held, _ in Self.onMain { self?.resumed(held, session: session) } }
         session.onEnd = { [weak self] outcome, urls in
             let peer = session.peerID
             gate.leave(peer: peer, key: key)
@@ -153,6 +158,18 @@ final class HelperReceiver {
         return true
     }
 
+    /// A sender came back for a transfer this helper holds: it goes on without a question (§13.4 rule 1).
+    private func resumed(_ held: SuperDropHeld, session: SuperDropReceiverSession) {
+        let question = SuperDropReceiverSession.Question(
+            offer: held.offer, peer: held.peer, peerName: held.saved.peerName, peerOS: SuperDropOS(token: held.saved.peerOS), hasRoom: true, tooLargeLimit: nil)
+        let model = HelperIncoming(question: question, session: session)
+        model.state = HelperIncoming.State.receiving
+        _ = model.questionState.answer(.accept, via: .test)
+        models[ObjectIdentifier(session)] = model
+        incoming.append(model)
+        onChange()
+    }
+
     private func received(_ bytes: Int64, session: SuperDropReceiverSession) {
         models[ObjectIdentifier(session)]?.bytes = bytes
     }
@@ -185,6 +202,8 @@ final class HelperReceiver {
             model.state = .cancelled
             model.reason = String(localized: "“\(sender)” cancelled.")
         case .cancelledByUser: model.state = .cancelled
+        case .paused, .notOurs: model.state = .paused
+        case .peerForgot: model.state = .cancelled
         case .failed:
             model.state = .failed
             model.reason = String(localized: "Something went wrong.")

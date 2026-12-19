@@ -130,6 +130,28 @@ public enum SuperDropCancelReason: String, Equatable, Sendable {
     case busy
 }
 
+/// A file whose size is not what the list said (NB6, rule book §13.6): the list index and the size it has now.
+public struct SuperDropSizeChange: Equatable, Sendable {
+    public var index: Int
+    public var size: Int64
+    public init(index: Int, size: Int64) {
+        self.index = index
+        self.size = size
+    }
+}
+
+/// A file the receiver will not take at its new size (`go`, rule book §13.6): why, and for `size` how big a file may be there.
+public struct SuperDropSkip: Equatable, Sendable {
+    public var index: Int
+    public var reason: SuperDropDeclineReason
+    public var max: Int64?
+    public init(index: Int, reason: SuperDropDeclineReason, max: Int64? = nil) {
+        self.index = index
+        self.reason = reason
+        self.max = max
+    }
+}
+
 /// One message of a Super Drop connection: the JSON object of a control frame. `t` names the message; unknown fields are ignored.
 public enum SuperDropMessage: Equatable, Sendable {
     case hello(versions: [Int], name: String, os: String)
@@ -141,8 +163,8 @@ public enum SuperDropMessage: Equatable, Sendable {
     case decline(id: String, reason: SuperDropDeclineReason?, max: Int64? = nil)
     /// Either side stops the transfer.
     case cancel(id: String, reason: SuperDropCancelReason? = nil)
-    /// The bytes of file entry `index` follow.
-    case file(id: String, index: Int)
+    /// The bytes of file entry `index` follow. `at` (NB6, §13.4): the offset of the first data frame, 0 for a file that starts from its first byte.
+    case file(id: String, index: Int, at: Int64 = 0)
     /// File entry `index` is complete; `sha256` is the SHA-256 of its bytes.
     case fileEnd(id: String, index: Int, sha256: String)
     /// The sender has sent every file.
@@ -153,6 +175,16 @@ public enum SuperDropMessage: Equatable, Sendable {
     /// A failure. `code`: `version` · `checksum` · `size` · `protocol` · `busy` · `space` · `disk` · `internal`; the connection is closed after it.
     /// `index`: the list index of the file it concerns, if any.
     case error(code: String, id: String?, index: Int? = nil)
+    /// Keep-alive (NB6, §13.2).
+    case ping
+    /// Sender, first message of a new line: continue transfer `id` (§13.4).
+    case resume(id: String)
+    /// Receiver: file entry `next` is the first that is not whole and checked, `at` bytes of it are safe on disk (§13.4).
+    case have(id: String, next: Int, at: Int64)
+    /// Sender: the files whose size is not what the list said (§13.6).
+    case change(id: String, files: [SuperDropSizeChange])
+    /// Receiver: the answer to `change` — the files it will not take.
+    case go(id: String, skip: [SuperDropSkip])
 }
 
 /// Why a control frame is not a message the reader understands: the connection is closed with no answer (§9.1).
@@ -171,6 +203,14 @@ public enum SuperDropMessages {
     public static let reportBytes = 56_000
 
     // MARK: reading
+
+    /// Does this hello say `resume: 1` (§13.2)? Anything else — no member, another number — is "this computer does not speak resume".
+    public static func helloAdvertisesResume(_ json: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello",
+            let raw = object["resume"], let value = SuperDropJSON.integer(raw)
+        else { return false }
+        return value == 1
+    }
 
     public static func decode(_ json: Data) -> Result<SuperDropMessage, SuperDropMessageError> {
         guard json.count <= SuperDropFrame.maxControlBytes,
@@ -264,7 +304,14 @@ public enum SuperDropMessages {
         case "file", "fileend":
             guard case .success(let id) = transferID() else { return .failure(failure(transferID())) }
             guard case .success(let index) = number("i", in: 0...Int64(SuperDropPaths.maxEntries)) else { return .failure(failure(number("i", in: 0...1))) }
-            if type == "file" { return .success(.file(id: id, index: Int(index))) }
+            if type == "file" {
+                var at: Int64 = 0
+                if let raw = object["at"] {
+                    guard let value = SuperDropJSON.integer(raw), (0...SuperDropOffer.maxSize).contains(value) else { return .failure(.invalid("at")) }
+                    at = value
+                }
+                return .success(.file(id: id, index: Int(index), at: at))
+            }
             guard let hash = object["sha256"] else { return .failure(.missing("sha256")) }
             guard let digest = hash as? String, !(hash is NSNumber), SuperDropHex.isLower(digest, length: 64) else { return .failure(.invalid("sha256")) }
             return .success(.fileEnd(id: id, index: Int(index), sha256: digest))
@@ -278,6 +325,47 @@ public enum SuperDropMessages {
                 default: return .success(.saved(id: id, names: decodeNames(object["names"])))
                 }
             }
+        case "ping":
+            return .success(.ping)
+        case "resume":
+            switch transferID() {
+            case .failure(let error): return .failure(error)
+            case .success(let id): return .success(.resume(id: id))
+            }
+        case "have":
+            guard case .success(let id) = transferID() else { return .failure(failure(transferID())) }
+            guard case .success(let next) = number("next", in: 0...Int64(SuperDropPaths.maxEntries)) else { return .failure(failure(number("next", in: 0...1))) }
+            guard case .success(let at) = number("at", in: 0...SuperDropOffer.maxSize) else { return .failure(failure(number("at", in: 0...1))) }
+            return .success(.have(id: id, next: Int(next), at: at))
+        case "change":
+            guard case .success(let id) = transferID() else { return .failure(failure(transferID())) }
+            guard let raw = object["files"] else { return .failure(.missing("files")) }
+            guard let list = raw as? [Any], list.count <= listPartEntries else { return .failure(.invalid("files")) }
+            var files: [SuperDropSizeChange] = []
+            for element in list {
+                guard let item = element as? [String: Any], let rawIndex = item["i"], let index = SuperDropJSON.integer(rawIndex),
+                    (0...Int64(SuperDropPaths.maxEntries)).contains(index), let rawSize = item["s"], let size = SuperDropJSON.integer(rawSize),
+                    (0...SuperDropOffer.maxSize).contains(size)
+                else { return .failure(.invalid("files")) }
+                files.append(SuperDropSizeChange(index: Int(index), size: size))
+            }
+            return .success(.change(id: id, files: files))
+        case "go":
+            guard case .success(let id) = transferID() else { return .failure(failure(transferID())) }
+            var skip: [SuperDropSkip] = []
+            if let raw = object["skip"] {
+                guard let list = raw as? [Any], list.count <= listPartEntries else { return .failure(.invalid("skip")) }
+                for element in list {
+                    guard let item = element as? [String: Any], let rawIndex = item["i"], let index = SuperDropJSON.integer(rawIndex),
+                        (0...Int64(SuperDropPaths.maxEntries)).contains(index), let word = item["reason"] as? String,
+                        let reason = SuperDropDeclineReason(rawValue: word), reason == .space || reason == .size
+                    else { return .failure(.invalid("skip")) }
+                    var max: Int64?
+                    if reason == .size, let rawMax = item["max"], let value = SuperDropJSON.integer(rawMax), (0...SuperDropOffer.maxSize).contains(value) { max = value }
+                    skip.append(SuperDropSkip(index: Int(index), reason: reason, max: max))
+                }
+            }
+            return .success(.go(id: id, skip: skip))
         case "cancel":
             switch transferID() {
             case .failure(let error): return .failure(error)
@@ -376,12 +464,15 @@ public enum SuperDropMessages {
     // MARK: writing
 
     /// The JSON text of a message, keys in the order the rule book shows them (a reader must not depend on it; the sample file does).
-    public static func encode(_ message: SuperDropMessage) -> Data {
+    /// `resume`: add the `resume:1` hello member (§13.2) — a hello is the only message it changes.
+    public static func encode(_ message: SuperDropMessage, resume: Bool = false) -> Data {
         var fields: [(String, String)] = []
         func text(_ value: String) -> String { SuperDropJSON.quote(value) }
         switch message {
         case .hello(let versions, let name, let os):
+            // `resume: 1` (NB6, §13.2): this computer speaks the resume section
             fields = [("t", text("hello")), ("v", "[" + versions.map(String.init).joined(separator: ",") + "]"), ("name", text(name)), ("os", text(os))]
+            if resume { fields.append(("resume", "1")) }
         case .offer(let offer):
             let items = offer.items.map { item in
                 "{\"name\":\(text(item.name))" + (item.isFolder ? ",\"folder\":true}" : "}")
@@ -409,7 +500,9 @@ public enum SuperDropMessages {
         case .cancel(let id, let reason):
             fields = [("t", text("cancel")), ("id", text(id))]
             if let reason { fields.append(("reason", text(reason.rawValue))) }
-        case .file(let id, let index): fields = [("t", text("file")), ("id", text(id)), ("i", String(index))]
+        case .file(let id, let index, let at):
+            fields = [("t", text("file")), ("id", text(id)), ("i", String(index))]
+            if at > 0 { fields.append(("at", String(at))) }
         case .fileEnd(let id, let index, let sha256):
             fields = [("t", text("fileend")), ("id", text(id)), ("i", String(index)), ("sha256", text(sha256))]
         case .done(let id): fields = [("t", text("done")), ("id", text(id))]
@@ -431,6 +524,19 @@ public enum SuperDropMessages {
             fields = [("t", text("error")), ("code", text(code))]
             if let id { fields.append(("id", text(id))) }
             if let index { fields.append(("index", String(index))) }
+        case .ping: fields = [("t", text("ping"))]
+        case .resume(let id): fields = [("t", text("resume")), ("id", text(id))]
+        case .have(let id, let next, let at): fields = [("t", text("have")), ("id", text(id)), ("next", String(next)), ("at", String(at))]
+        case .change(let id, let files):
+            fields = [("t", text("change")), ("id", text(id)), ("files", "[" + files.map { "{\"i\":\($0.index),\"s\":\($0.size)}" }.joined(separator: ",") + "]")]
+        case .go(let id, let skip):
+            fields = [("t", text("go")), ("id", text(id))]
+            if !skip.isEmpty {
+                let rows = skip.map { item in
+                    "{\"i\":\(item.index),\"reason\":\(text(item.reason.rawValue))" + (item.reason == .size ? item.max.map { ",\"max\":\($0)" } ?? "" : "") + "}"
+                }
+                fields.append(("skip", "[" + rows.joined(separator: ",") + "]"))
+            }
         }
         return Data(("{" + fields.map { "\(SuperDropJSON.quote($0.0)):\($0.1)" }.joined(separator: ",") + "}").utf8)
     }

@@ -486,6 +486,148 @@
     "last": true
    },
    "encodes": true
+  },
+  {
+   "name": "ping",
+   "json": "{\"t\":\"ping\"}",
+   "frame_hex": "0000000d017b2274223a2270696e67227d",
+   "message": {
+    "t": "ping"
+   },
+   "encodes": true
+  },
+  {
+   "name": "hello, with resume (§13.2; read by an older app as the plain hello)",
+   "json": "{\"t\":\"hello\",\"v\":[1],\"name\":\"Maya’s MacBook Pro\",\"os\":\"mac\",\"resume\":1}",
+   "frame_hex": "0000004a017b2274223a2268656c6c6f222c2276223a5b315d2c226e616d65223a224d617961e2809973204d6163426f6f6b2050726f222c226f73223a226d6163222c22726573756d65223a317d",
+   "message": {
+    "t": "hello",
+    "v": [
+     1
+    ],
+    "name": "Maya’s MacBook Pro",
+    "os": "mac"
+   },
+   "encodes": false
+  },
+  {
+   "name": "resume",
+   "json": "{\"t\":\"resume\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000037017b2274223a22726573756d65222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "resume",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "have, in the middle of a file",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"next\":3,\"at\":1048576}",
+   "frame_hex": "0000004b017b2274223a2268617665222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e657874223a332c226174223a313034383537367d",
+   "message": {
+    "t": "have",
+    "id": "0123456789abcdef0123456789abcdef",
+    "next": 3,
+    "at": 1048576
+   },
+   "encodes": true
+  },
+  {
+   "name": "have, nothing safe yet",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"next\":0,\"at\":0}",
+   "frame_hex": "00000045017b2274223a2268617665222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e657874223a302c226174223a307d",
+   "message": {
+    "t": "have",
+    "id": "0123456789abcdef0123456789abcdef",
+    "next": 0,
+    "at": 0
+   },
+   "encodes": true
+  },
+  {
+   "name": "change, two files with another size",
+   "json": "{\"t\":\"change\",\"id\":\"0123456789abcdef0123456789abcdef\",\"files\":[{\"i\":3,\"s\":2097152},{\"i\":5,\"s\":10}]}",
+   "frame_hex": "00000064017b2274223a226368616e6765222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2266696c6573223a5b7b2269223a332c2273223a323039373135327d2c7b2269223a352c2273223a31307d5d7d",
+   "message": {
+    "t": "change",
+    "id": "0123456789abcdef0123456789abcdef",
+    "files": [
+     {
+      "i": 3,
+      "s": 2097152
+     },
+     {
+      "i": 5,
+      "s": 10
+     }
+    ]
+   },
+   "encodes": true
+  },
+  {
+   "name": "go, nothing skipped",
+   "json": "{\"t\":\"go\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000033017b2274223a22676f222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "go",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "go, one file the disk cannot hold and one over the size limit",
+   "json": "{\"t\":\"go\",\"id\":\"0123456789abcdef0123456789abcdef\",\"skip\":[{\"i\":3,\"reason\":\"space\"},{\"i\":5,\"reason\":\"size\",\"max\":4294967295}]}",
+   "frame_hex": "0000007e017b2274223a22676f222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22736b6970223a5b7b2269223a332c22726561736f6e223a227370616365227d2c7b2269223a352c22726561736f6e223a2273697a65222c226d6178223a343239343936373239357d5d7d",
+   "message": {
+    "t": "go",
+    "id": "0123456789abcdef0123456789abcdef",
+    "skip": [
+     {
+      "i": 3,
+      "reason": "space"
+     },
+     {
+      "i": 5,
+      "reason": "size",
+      "max": 4294967295
+     }
+    ]
+   },
+   "encodes": true
+  },
+  {
+   "name": "file, continuing at an offset",
+   "json": "{\"t\":\"file\",\"id\":\"0123456789abcdef0123456789abcdef\",\"i\":3,\"at\":1048576}",
+   "frame_hex": "00000048017b2274223a2266696c65222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2269223a332c226174223a313034383537367d",
+   "message": {
+    "t": "file",
+    "id": "0123456789abcdef0123456789abcdef",
+    "i": 3,
+    "at": 1048576
+   },
+   "encodes": true
+  },
+  {
+   "name": "error, unknown transfer",
+   "json": "{\"t\":\"error\",\"code\":\"unknown\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000047017b2274223a226572726f72222c22636f6465223a22756e6b6e6f776e222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "error",
+    "code": "unknown",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "error, later",
+   "json": "{\"t\":\"error\",\"code\":\"later\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000045017b2274223a226572726f72222c22636f6465223a226c61746572222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "error",
+    "code": "later",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
   }
  ],
  "data": [
@@ -764,6 +906,46 @@
   {
    "name": "a member name twice inside m",
    "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"s\":1,\"m\":{\"t\":1,\"t\":2}}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "have, a negative at",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"next\":1,\"at\":-1}",
+   "error": "invalid"
+  },
+  {
+   "name": "have, no next",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"at\":0}",
+   "error": "missing"
+  },
+  {
+   "name": "have, next is text",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"next\":\"1\",\"at\":0}",
+   "error": "invalid"
+  },
+  {
+   "name": "resume, no id",
+   "json": "{\"t\":\"resume\"}",
+   "error": "missing"
+  },
+  {
+   "name": "resume, an id that is not 32 lower-case hex digits",
+   "json": "{\"t\":\"resume\",\"id\":\"ABC\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "change, an entry with no size",
+   "json": "{\"t\":\"change\",\"id\":\"0123456789abcdef0123456789abcdef\",\"files\":[{\"i\":1}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "change, files is not a list",
+   "json": "{\"t\":\"change\",\"id\":\"0123456789abcdef0123456789abcdef\",\"files\":3}",
+   "error": "invalid"
+  },
+  {
+   "name": "go, a skip with a reason that is not space or size",
+   "json": "{\"t\":\"go\",\"id\":\"0123456789abcdef0123456789abcdef\",\"skip\":[{\"i\":1,\"reason\":\"disk\"}]}",
    "error": "invalid"
   }
  ],

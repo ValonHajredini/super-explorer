@@ -16,6 +16,8 @@ final class AppServices {
     /// The file operations (paste, duplicate, rename, trash…): `Trasher.folder(SE_TRASH_DIR)` under e2e, the real Trash otherwise.
     let fileOperations: FileOperations
     let registry = AppRegistry.shared
+    /// Super Drop (NB6): the transfers this computer holds for a computer that went away (rule book §13.4), kept across launches by the staging ledger.
+    let superDropBook: SuperDropReceiveBook
 
     private init() {
         let env = AppEnvironment(env: ProcessInfo.processInfo.environment)
@@ -28,7 +30,14 @@ final class AppServices {
         fileOperations = FileOperations(
             trasher: env.trashDirectory.map(Trasher.folder) ?? .system,
             protectedFolders: [env.home, FileManager.default.homeDirectoryForCurrentUser.fileNormalized], ledger: ledger)
-        Task.detached(priority: .utility) { ledger.sweepLeftovers() }
+        let book = SuperDropReceiveBook(finishedFile: env.userData.appendingPathComponent("superdrop/finished.json"))
+        superDropBook = book
+        let rules = SuperDropNameRules(system: env.superDropReceiverRules ?? .mac)
+        // a working folder with a valid record of a paused Super Drop transfer stays (NB6); everything else a run left behind goes as before
+        Task.detached(priority: .utility) {
+            let result = book.recover(ledger: ledger, rules: rules)
+            await MainActor.run { SuperDropExchanges.shared.restore(held: result.recovered) }
+        }
         let store = settings
         Task.detached(priority: .utility) { store.closeToOthers() }  // H5
     }
