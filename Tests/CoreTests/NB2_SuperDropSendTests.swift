@@ -5,7 +5,7 @@ import Testing
 
 @testable import SuperExplorerCore
 
-private enum FrameSamples {
+enum FrameSamples {
     static let folder: URL = {
         var url = URL(fileURLWithPath: #filePath)
         while url.pathComponents.count > 1 {
