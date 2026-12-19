@@ -88,6 +88,12 @@ public struct AppEnvironment: Sendable, Equatable {
     /// `SE_SUPERDROP_FREE_BYTES` — **only with `SE_E2E=1`**: what the receiving side takes for the free space of the Downloads folder (a test of
     /// "not enough space"). nil otherwise (NB2).
     public var superDropFreeBytes: Int64?
+    /// `SE_SUPERDROP_MAX_FILE_BYTES` — **only with `SE_E2E=1`**: what the receiving side takes for the biggest file its Downloads volume can hold (the real answer is
+    /// the volume's own, `volumeMaximumFileSizeKey`), so a test sees "can't store files over 4 GB" without a FAT disk (NB5).
+    public var superDropMaxFileBytes: Int64?
+    /// `SE_SUPERDROP_RECEIVER_RULES` (`windows` or `mac`) — **only with `SE_E2E=1`**: the system whose name rules the receiving side applies (NB5). A Mac that applies
+    /// `windows` writes the names the Windows app must write, so the whole path of a changed name is tested without a Windows computer.
+    public var superDropReceiverRules: SuperDropSystem?
     /// `SE_SUPERDROP_NOTIFICATIONS=allowed|denied|notDetermined` — **only with `SE_E2E=1`**: what the stand-in for the system's notifications says about
     /// this app's permission (default `allowed`). Under e2e nothing is ever posted to the real Notification Center and the real permission is never asked
     /// for. nil outside e2e (NB3).
@@ -156,6 +162,8 @@ public struct AppEnvironment: Sendable, Equatable {
         self.superDropRealBonjour = env["SE_E2E"] == "1" && env["SE_E2E_REAL_BONJOUR"] == "1"
         self.superDropAnswerTimeoutMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_ANSWER_TIMEOUT_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
         self.superDropFreeBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_FREE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
+        self.superDropMaxFileBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_MAX_FILE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
+        self.superDropReceiverRules = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_RECEIVER_RULES").flatMap { SuperDropSystem(rawValue: $0.lowercased()) } : nil
         self.superDropNotifications = env["SE_E2E"] == "1" ? (nonEmpty("SE_SUPERDROP_NOTIFICATIONS").flatMap { SuperDropNotificationAuthorization(rawValue: $0) } ?? .allowed) : nil
         self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.spotlightRoot = env["SE_E2E"] == "1" ? nonEmpty("SE_SPOTLIGHT_ROOT").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil

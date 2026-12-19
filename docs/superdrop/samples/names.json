@@ -1,0 +1,2311 @@
+{
+ "about": "Receiving name rules (rule book section 11). `components`: one component of a list as the sender wrote it, `system` = the receiving system, `topLevel` = the component names an item of the transfer itself (no folder above it); `output` is what the receiver writes and `changed` whether it is not the input, scalar by scalar. `numbers`: the name tried the n-th time. `lists`: whole lists (raw path, folder?) mapped on a system, with the length of the folder they are written into (`destinationLength`, in the system's own units), listing each path as written and whether it changed (a number or a cut counts). Written by make_names.py, an implementation that shares nothing with the Swift one.",
+ "components": [
+  {
+   "name": "plain name",
+   "system": "mac",
+   "input": "Report.pdf",
+   "topLevel": true,
+   "output": "Report.pdf",
+   "changed": false
+  },
+  {
+   "name": "the example: a slash cannot be in a name on the wire, a question mark and a colon can",
+   "system": "mac",
+   "input": "Report: 3?.pdf",
+   "topLevel": true,
+   "output": "Report: 3?.pdf",
+   "changed": false
+  },
+  {
+   "name": "a name with an emoji",
+   "system": "mac",
+   "input": "Holiday 🌴 2026.jpg",
+   "topLevel": true,
+   "output": "Holiday 🌴 2026.jpg",
+   "changed": false
+  },
+  {
+   "name": "a name with a family emoji (joined scalars)",
+   "system": "mac",
+   "input": "👨‍👩‍👧.txt",
+   "topLevel": true,
+   "output": "👨‍👩‍👧.txt",
+   "changed": false
+  },
+  {
+   "name": "a name with combining marks (decomposed)",
+   "system": "mac",
+   "input": "Café.txt",
+   "topLevel": true,
+   "output": "Café.txt",
+   "changed": false
+  },
+  {
+   "name": "a name with composed accents",
+   "system": "mac",
+   "input": "Café.txt",
+   "topLevel": true,
+   "output": "Café.txt",
+   "changed": false
+  },
+  {
+   "name": "NFD é is written as received",
+   "system": "mac",
+   "input": "école",
+   "topLevel": true,
+   "output": "école",
+   "changed": false
+  },
+  {
+   "name": "a name of Arabic letters",
+   "system": "mac",
+   "input": "تقرير.pdf",
+   "topLevel": true,
+   "output": "تقرير.pdf",
+   "changed": false
+  },
+  {
+   "name": "a right-to-left mark is kept",
+   "system": "mac",
+   "input": "a‏b.txt",
+   "topLevel": true,
+   "output": "a‏b.txt",
+   "changed": false
+  },
+  {
+   "name": "a left-to-right mark is kept",
+   "system": "mac",
+   "input": "a‎b.txt",
+   "topLevel": true,
+   "output": "a‎b.txt",
+   "changed": false
+  },
+  {
+   "name": "a right-to-left override is removed",
+   "system": "mac",
+   "input": "photo‮gpj.exe",
+   "topLevel": true,
+   "output": "photogpj.exe",
+   "changed": true
+  },
+  {
+   "name": "a bidirectional isolate is removed",
+   "system": "mac",
+   "input": "a⁦b⁩c",
+   "topLevel": true,
+   "output": "abc",
+   "changed": true
+  },
+  {
+   "name": "an embedding is removed",
+   "system": "mac",
+   "input": "a‪b‬c",
+   "topLevel": true,
+   "output": "abc",
+   "changed": true
+  },
+  {
+   "name": "a zero width joiner is kept",
+   "system": "mac",
+   "input": "a‍b",
+   "topLevel": true,
+   "output": "a‍b",
+   "changed": false
+  },
+  {
+   "name": "a tab is removed",
+   "system": "mac",
+   "input": "a\tb",
+   "topLevel": true,
+   "output": "ab",
+   "changed": true
+  },
+  {
+   "name": "a name of only controls becomes File",
+   "system": "mac",
+   "input": "\u0001\u0002",
+   "topLevel": true,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "a name of a delete character and a C1 control",
+   "system": "mac",
+   "input": "abc",
+   "topLevel": true,
+   "output": "abc",
+   "changed": true
+  },
+  {
+   "name": "an empty name becomes File",
+   "system": "mac",
+   "input": "",
+   "topLevel": true,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "dot becomes File",
+   "system": "mac",
+   "input": ".",
+   "topLevel": false,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "dot dot becomes File",
+   "system": "mac",
+   "input": "..",
+   "topLevel": false,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "white space at the ends",
+   "system": "mac",
+   "input": "  a.txt  ",
+   "topLevel": false,
+   "output": "  a.txt  ",
+   "changed": false
+  },
+  {
+   "name": "a name that is only spaces",
+   "system": "mac",
+   "input": "   ",
+   "topLevel": false,
+   "output": "   ",
+   "changed": false
+  },
+  {
+   "name": "a colon",
+   "system": "mac",
+   "input": "a:b",
+   "topLevel": false,
+   "output": "a:b",
+   "changed": false
+  },
+  {
+   "name": "a backslash",
+   "system": "mac",
+   "input": "a\\b",
+   "topLevel": false,
+   "output": "a\\b",
+   "changed": false
+  },
+  {
+   "name": "every character Windows forbids",
+   "system": "mac",
+   "input": "a<b>c:d\"e/f\\g|h?i*j",
+   "topLevel": false,
+   "output": "a<b>c:d\"e/f\\g|h?i*j",
+   "changed": false
+  },
+  {
+   "name": "a trailing dot",
+   "system": "mac",
+   "input": "name.",
+   "topLevel": false,
+   "output": "name.",
+   "changed": false
+  },
+  {
+   "name": "trailing dots and spaces",
+   "system": "mac",
+   "input": "name. . ",
+   "topLevel": false,
+   "output": "name. . ",
+   "changed": false
+  },
+  {
+   "name": "a leading dot at the top",
+   "system": "mac",
+   "input": ".hidden.txt",
+   "topLevel": true,
+   "output": "hidden.txt",
+   "changed": true
+  },
+  {
+   "name": "a leading dot nested keeps its dot",
+   "system": "mac",
+   "input": ".gitignore",
+   "topLevel": false,
+   "output": ".gitignore",
+   "changed": false
+  },
+  {
+   "name": "only dots at the top",
+   "system": "mac",
+   "input": "...",
+   "topLevel": true,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "only dots nested",
+   "system": "mac",
+   "input": "...",
+   "topLevel": false,
+   "output": "...",
+   "changed": false
+  },
+  {
+   "name": "a name that is a dot then spaces at the top",
+   "system": "mac",
+   "input": ". ",
+   "topLevel": true,
+   "output": " ",
+   "changed": true
+  },
+  {
+   "name": "reserved CON",
+   "system": "mac",
+   "input": "CON",
+   "topLevel": false,
+   "output": "CON",
+   "changed": false
+  },
+  {
+   "name": "reserved PRN",
+   "system": "mac",
+   "input": "PRN",
+   "topLevel": false,
+   "output": "PRN",
+   "changed": false
+  },
+  {
+   "name": "reserved AUX",
+   "system": "mac",
+   "input": "AUX",
+   "topLevel": false,
+   "output": "AUX",
+   "changed": false
+  },
+  {
+   "name": "reserved NUL",
+   "system": "mac",
+   "input": "NUL",
+   "topLevel": false,
+   "output": "NUL",
+   "changed": false
+  },
+  {
+   "name": "reserved COM1",
+   "system": "mac",
+   "input": "COM1",
+   "topLevel": false,
+   "output": "COM1",
+   "changed": false
+  },
+  {
+   "name": "reserved COM9",
+   "system": "mac",
+   "input": "COM9",
+   "topLevel": false,
+   "output": "COM9",
+   "changed": false
+  },
+  {
+   "name": "reserved LPT1",
+   "system": "mac",
+   "input": "LPT1",
+   "topLevel": false,
+   "output": "LPT1",
+   "changed": false
+  },
+  {
+   "name": "reserved LPT9",
+   "system": "mac",
+   "input": "LPT9",
+   "topLevel": false,
+   "output": "LPT9",
+   "changed": false
+  },
+  {
+   "name": "reserved COM0",
+   "system": "mac",
+   "input": "COM0",
+   "topLevel": false,
+   "output": "COM0",
+   "changed": false
+  },
+  {
+   "name": "reserved LPT0",
+   "system": "mac",
+   "input": "LPT0",
+   "topLevel": false,
+   "output": "LPT0",
+   "changed": false
+  },
+  {
+   "name": "reserved CONIN$",
+   "system": "mac",
+   "input": "CONIN$",
+   "topLevel": false,
+   "output": "CONIN$",
+   "changed": false
+  },
+  {
+   "name": "reserved CONOUT$",
+   "system": "mac",
+   "input": "CONOUT$",
+   "topLevel": false,
+   "output": "CONOUT$",
+   "changed": false
+  },
+  {
+   "name": "reserved COM¹",
+   "system": "mac",
+   "input": "COM¹",
+   "topLevel": false,
+   "output": "COM¹",
+   "changed": false
+  },
+  {
+   "name": "reserved COM²",
+   "system": "mac",
+   "input": "COM²",
+   "topLevel": false,
+   "output": "COM²",
+   "changed": false
+  },
+  {
+   "name": "reserved COM³",
+   "system": "mac",
+   "input": "COM³",
+   "topLevel": false,
+   "output": "COM³",
+   "changed": false
+  },
+  {
+   "name": "reserved LPT¹",
+   "system": "mac",
+   "input": "LPT¹",
+   "topLevel": false,
+   "output": "LPT¹",
+   "changed": false
+  },
+  {
+   "name": "reserved LPT²",
+   "system": "mac",
+   "input": "LPT²",
+   "topLevel": false,
+   "output": "LPT²",
+   "changed": false
+  },
+  {
+   "name": "reserved LPT³",
+   "system": "mac",
+   "input": "LPT³",
+   "topLevel": false,
+   "output": "LPT³",
+   "changed": false
+  },
+  {
+   "name": "reserved with an extension",
+   "system": "mac",
+   "input": "CON.txt",
+   "topLevel": false,
+   "output": "CON.txt",
+   "changed": false
+  },
+  {
+   "name": "reserved in lower case",
+   "system": "mac",
+   "input": "con",
+   "topLevel": false,
+   "output": "con",
+   "changed": false
+  },
+  {
+   "name": "reserved in mixed case with an extension",
+   "system": "mac",
+   "input": "Aux.tar.gz",
+   "topLevel": false,
+   "output": "Aux.tar.gz",
+   "changed": false
+  },
+  {
+   "name": "reserved with a trailing space before the dot",
+   "system": "mac",
+   "input": "nul .txt",
+   "topLevel": false,
+   "output": "nul .txt",
+   "changed": false
+  },
+  {
+   "name": "reserved with a trailing space only",
+   "system": "mac",
+   "input": "prn ",
+   "topLevel": false,
+   "output": "prn ",
+   "changed": false
+  },
+  {
+   "name": "reserved followed by a letter is not reserved",
+   "system": "mac",
+   "input": "CONSOLE.txt",
+   "topLevel": false,
+   "output": "CONSOLE.txt",
+   "changed": false
+  },
+  {
+   "name": "reserved with a digit past 9 is not reserved",
+   "system": "mac",
+   "input": "COM10",
+   "topLevel": false,
+   "output": "COM10",
+   "changed": false
+  },
+  {
+   "name": "reserved with a dot at the front is not reserved",
+   "system": "mac",
+   "input": ".con",
+   "topLevel": false,
+   "output": ".con",
+   "changed": false
+  },
+  {
+   "name": "reserved as the second part is not reserved",
+   "system": "mac",
+   "input": "a.con",
+   "topLevel": false,
+   "output": "a.con",
+   "changed": false
+  },
+  {
+   "name": "reserved with full width letters is not reserved",
+   "system": "mac",
+   "input": "ＣＯＮ",
+   "topLevel": false,
+   "output": "ＣＯＮ",
+   "changed": false
+  },
+  {
+   "name": "COM with a plain superscript one",
+   "system": "mac",
+   "input": "com¹.txt",
+   "topLevel": false,
+   "output": "com¹.txt",
+   "changed": false
+  },
+  {
+   "name": "a name of 255 ASCII characters",
+   "system": "mac",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "topLevel": false,
+   "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "changed": false
+  },
+  {
+   "name": "a name of 256 ASCII characters",
+   "system": "mac",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "topLevel": false,
+   "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "changed": true
+  },
+  {
+   "name": "a name of 300 bytes keeps its extension",
+   "system": "mac",
+   "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf",
+   "topLevel": false,
+   "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf",
+   "changed": true
+  },
+  {
+   "name": "300 ASCII bytes with no extension",
+   "system": "mac",
+   "input": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "topLevel": false,
+   "output": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "changed": true
+  },
+  {
+   "name": "a name of 300 two-byte letters",
+   "system": "mac",
+   "input": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "topLevel": false,
+   "output": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "changed": true
+  },
+  {
+   "name": "a name of 100 three-byte letters (300 bytes)",
+   "system": "mac",
+   "input": "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日",
+   "topLevel": false,
+   "output": "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日",
+   "changed": true
+  },
+  {
+   "name": "a name of 200 emoji",
+   "system": "mac",
+   "input": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴",
+   "topLevel": false,
+   "output": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴",
+   "changed": true
+  },
+  {
+   "name": "a name of 200 emoji with an extension",
+   "system": "mac",
+   "input": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴.png",
+   "topLevel": false,
+   "output": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴.png",
+   "changed": true
+  },
+  {
+   "name": "a long extension is not kept",
+   "system": "mac",
+   "input": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz.eeeeeeeeeeeeeeeeeeee",
+   "topLevel": false,
+   "output": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+   "changed": true
+  },
+  {
+   "name": "an extension with a space is not kept",
+   "system": "mac",
+   "input": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww.a b",
+   "topLevel": false,
+   "output": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+   "changed": true
+  },
+  {
+   "name": "the cut ends on a character, not in the middle of one",
+   "system": "mac",
+   "input": "a日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "topLevel": false,
+   "output": "a日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日",
+   "changed": true
+  },
+  {
+   "name": "plain name",
+   "system": "windows",
+   "input": "Report.pdf",
+   "topLevel": true,
+   "output": "Report.pdf",
+   "changed": false
+  },
+  {
+   "name": "the example: a slash cannot be in a name on the wire, a question mark and a colon can",
+   "system": "windows",
+   "input": "Report: 3?.pdf",
+   "topLevel": true,
+   "output": "Report_ 3_.pdf",
+   "changed": true
+  },
+  {
+   "name": "a name with an emoji",
+   "system": "windows",
+   "input": "Holiday 🌴 2026.jpg",
+   "topLevel": true,
+   "output": "Holiday 🌴 2026.jpg",
+   "changed": false
+  },
+  {
+   "name": "a name with a family emoji (joined scalars)",
+   "system": "windows",
+   "input": "👨‍👩‍👧.txt",
+   "topLevel": true,
+   "output": "👨‍👩‍👧.txt",
+   "changed": false
+  },
+  {
+   "name": "a name with combining marks (decomposed)",
+   "system": "windows",
+   "input": "Café.txt",
+   "topLevel": true,
+   "output": "Café.txt",
+   "changed": false
+  },
+  {
+   "name": "a name with composed accents",
+   "system": "windows",
+   "input": "Café.txt",
+   "topLevel": true,
+   "output": "Café.txt",
+   "changed": false
+  },
+  {
+   "name": "NFD é is written as received",
+   "system": "windows",
+   "input": "école",
+   "topLevel": true,
+   "output": "école",
+   "changed": false
+  },
+  {
+   "name": "a name of Arabic letters",
+   "system": "windows",
+   "input": "تقرير.pdf",
+   "topLevel": true,
+   "output": "تقرير.pdf",
+   "changed": false
+  },
+  {
+   "name": "a right-to-left mark is kept",
+   "system": "windows",
+   "input": "a‏b.txt",
+   "topLevel": true,
+   "output": "a‏b.txt",
+   "changed": false
+  },
+  {
+   "name": "a left-to-right mark is kept",
+   "system": "windows",
+   "input": "a‎b.txt",
+   "topLevel": true,
+   "output": "a‎b.txt",
+   "changed": false
+  },
+  {
+   "name": "a right-to-left override is removed",
+   "system": "windows",
+   "input": "photo‮gpj.exe",
+   "topLevel": true,
+   "output": "photogpj.exe",
+   "changed": true
+  },
+  {
+   "name": "a bidirectional isolate is removed",
+   "system": "windows",
+   "input": "a⁦b⁩c",
+   "topLevel": true,
+   "output": "abc",
+   "changed": true
+  },
+  {
+   "name": "an embedding is removed",
+   "system": "windows",
+   "input": "a‪b‬c",
+   "topLevel": true,
+   "output": "abc",
+   "changed": true
+  },
+  {
+   "name": "a zero width joiner is kept",
+   "system": "windows",
+   "input": "a‍b",
+   "topLevel": true,
+   "output": "a‍b",
+   "changed": false
+  },
+  {
+   "name": "a tab is removed",
+   "system": "windows",
+   "input": "a\tb",
+   "topLevel": true,
+   "output": "ab",
+   "changed": true
+  },
+  {
+   "name": "a name of only controls becomes File",
+   "system": "windows",
+   "input": "\u0001\u0002",
+   "topLevel": true,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "a name of a delete character and a C1 control",
+   "system": "windows",
+   "input": "abc",
+   "topLevel": true,
+   "output": "abc",
+   "changed": true
+  },
+  {
+   "name": "an empty name becomes File",
+   "system": "windows",
+   "input": "",
+   "topLevel": true,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "dot becomes File",
+   "system": "windows",
+   "input": ".",
+   "topLevel": false,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "dot dot becomes File",
+   "system": "windows",
+   "input": "..",
+   "topLevel": false,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "white space at the ends",
+   "system": "windows",
+   "input": "  a.txt  ",
+   "topLevel": false,
+   "output": "  a.txt",
+   "changed": true
+  },
+  {
+   "name": "a name that is only spaces",
+   "system": "windows",
+   "input": "   ",
+   "topLevel": false,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "a colon",
+   "system": "windows",
+   "input": "a:b",
+   "topLevel": false,
+   "output": "a_b",
+   "changed": true
+  },
+  {
+   "name": "a backslash",
+   "system": "windows",
+   "input": "a\\b",
+   "topLevel": false,
+   "output": "a_b",
+   "changed": true
+  },
+  {
+   "name": "every character Windows forbids",
+   "system": "windows",
+   "input": "a<b>c:d\"e/f\\g|h?i*j",
+   "topLevel": false,
+   "output": "a_b_c_d_e_f_g_h_i_j",
+   "changed": true
+  },
+  {
+   "name": "a trailing dot",
+   "system": "windows",
+   "input": "name.",
+   "topLevel": false,
+   "output": "name",
+   "changed": true
+  },
+  {
+   "name": "trailing dots and spaces",
+   "system": "windows",
+   "input": "name. . ",
+   "topLevel": false,
+   "output": "name",
+   "changed": true
+  },
+  {
+   "name": "a leading dot at the top",
+   "system": "windows",
+   "input": ".hidden.txt",
+   "topLevel": true,
+   "output": ".hidden.txt",
+   "changed": false
+  },
+  {
+   "name": "a leading dot nested keeps its dot",
+   "system": "windows",
+   "input": ".gitignore",
+   "topLevel": false,
+   "output": ".gitignore",
+   "changed": false
+  },
+  {
+   "name": "only dots at the top",
+   "system": "windows",
+   "input": "...",
+   "topLevel": true,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "only dots nested",
+   "system": "windows",
+   "input": "...",
+   "topLevel": false,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "a name that is a dot then spaces at the top",
+   "system": "windows",
+   "input": ". ",
+   "topLevel": true,
+   "output": "File",
+   "changed": true
+  },
+  {
+   "name": "reserved CON",
+   "system": "windows",
+   "input": "CON",
+   "topLevel": false,
+   "output": "CON_",
+   "changed": true
+  },
+  {
+   "name": "reserved PRN",
+   "system": "windows",
+   "input": "PRN",
+   "topLevel": false,
+   "output": "PRN_",
+   "changed": true
+  },
+  {
+   "name": "reserved AUX",
+   "system": "windows",
+   "input": "AUX",
+   "topLevel": false,
+   "output": "AUX_",
+   "changed": true
+  },
+  {
+   "name": "reserved NUL",
+   "system": "windows",
+   "input": "NUL",
+   "topLevel": false,
+   "output": "NUL_",
+   "changed": true
+  },
+  {
+   "name": "reserved COM1",
+   "system": "windows",
+   "input": "COM1",
+   "topLevel": false,
+   "output": "COM1_",
+   "changed": true
+  },
+  {
+   "name": "reserved COM9",
+   "system": "windows",
+   "input": "COM9",
+   "topLevel": false,
+   "output": "COM9_",
+   "changed": true
+  },
+  {
+   "name": "reserved LPT1",
+   "system": "windows",
+   "input": "LPT1",
+   "topLevel": false,
+   "output": "LPT1_",
+   "changed": true
+  },
+  {
+   "name": "reserved LPT9",
+   "system": "windows",
+   "input": "LPT9",
+   "topLevel": false,
+   "output": "LPT9_",
+   "changed": true
+  },
+  {
+   "name": "reserved COM0",
+   "system": "windows",
+   "input": "COM0",
+   "topLevel": false,
+   "output": "COM0_",
+   "changed": true
+  },
+  {
+   "name": "reserved LPT0",
+   "system": "windows",
+   "input": "LPT0",
+   "topLevel": false,
+   "output": "LPT0_",
+   "changed": true
+  },
+  {
+   "name": "reserved CONIN$",
+   "system": "windows",
+   "input": "CONIN$",
+   "topLevel": false,
+   "output": "CONIN$_",
+   "changed": true
+  },
+  {
+   "name": "reserved CONOUT$",
+   "system": "windows",
+   "input": "CONOUT$",
+   "topLevel": false,
+   "output": "CONOUT$_",
+   "changed": true
+  },
+  {
+   "name": "reserved COM¹",
+   "system": "windows",
+   "input": "COM¹",
+   "topLevel": false,
+   "output": "COM¹_",
+   "changed": true
+  },
+  {
+   "name": "reserved COM²",
+   "system": "windows",
+   "input": "COM²",
+   "topLevel": false,
+   "output": "COM²_",
+   "changed": true
+  },
+  {
+   "name": "reserved COM³",
+   "system": "windows",
+   "input": "COM³",
+   "topLevel": false,
+   "output": "COM³_",
+   "changed": true
+  },
+  {
+   "name": "reserved LPT¹",
+   "system": "windows",
+   "input": "LPT¹",
+   "topLevel": false,
+   "output": "LPT¹_",
+   "changed": true
+  },
+  {
+   "name": "reserved LPT²",
+   "system": "windows",
+   "input": "LPT²",
+   "topLevel": false,
+   "output": "LPT²_",
+   "changed": true
+  },
+  {
+   "name": "reserved LPT³",
+   "system": "windows",
+   "input": "LPT³",
+   "topLevel": false,
+   "output": "LPT³_",
+   "changed": true
+  },
+  {
+   "name": "reserved with an extension",
+   "system": "windows",
+   "input": "CON.txt",
+   "topLevel": false,
+   "output": "CON_.txt",
+   "changed": true
+  },
+  {
+   "name": "reserved in lower case",
+   "system": "windows",
+   "input": "con",
+   "topLevel": false,
+   "output": "con_",
+   "changed": true
+  },
+  {
+   "name": "reserved in mixed case with an extension",
+   "system": "windows",
+   "input": "Aux.tar.gz",
+   "topLevel": false,
+   "output": "Aux_.tar.gz",
+   "changed": true
+  },
+  {
+   "name": "reserved with a trailing space before the dot",
+   "system": "windows",
+   "input": "nul .txt",
+   "topLevel": false,
+   "output": "nul_ .txt",
+   "changed": true
+  },
+  {
+   "name": "reserved with a trailing space only",
+   "system": "windows",
+   "input": "prn ",
+   "topLevel": false,
+   "output": "prn_",
+   "changed": true
+  },
+  {
+   "name": "reserved followed by a letter is not reserved",
+   "system": "windows",
+   "input": "CONSOLE.txt",
+   "topLevel": false,
+   "output": "CONSOLE.txt",
+   "changed": false
+  },
+  {
+   "name": "reserved with a digit past 9 is not reserved",
+   "system": "windows",
+   "input": "COM10",
+   "topLevel": false,
+   "output": "COM10",
+   "changed": false
+  },
+  {
+   "name": "reserved with a dot at the front is not reserved",
+   "system": "windows",
+   "input": ".con",
+   "topLevel": false,
+   "output": ".con",
+   "changed": false
+  },
+  {
+   "name": "reserved as the second part is not reserved",
+   "system": "windows",
+   "input": "a.con",
+   "topLevel": false,
+   "output": "a.con",
+   "changed": false
+  },
+  {
+   "name": "reserved with full width letters is not reserved",
+   "system": "windows",
+   "input": "ＣＯＮ",
+   "topLevel": false,
+   "output": "ＣＯＮ",
+   "changed": false
+  },
+  {
+   "name": "COM with a plain superscript one",
+   "system": "windows",
+   "input": "com¹.txt",
+   "topLevel": false,
+   "output": "com¹_.txt",
+   "changed": true
+  },
+  {
+   "name": "a name of 255 ASCII characters",
+   "system": "windows",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "topLevel": false,
+   "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "changed": false
+  },
+  {
+   "name": "a name of 256 ASCII characters",
+   "system": "windows",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "topLevel": false,
+   "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "changed": true
+  },
+  {
+   "name": "a name of 300 bytes keeps its extension",
+   "system": "windows",
+   "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf",
+   "topLevel": false,
+   "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf",
+   "changed": true
+  },
+  {
+   "name": "300 ASCII bytes with no extension",
+   "system": "windows",
+   "input": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "topLevel": false,
+   "output": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "changed": true
+  },
+  {
+   "name": "a name of 300 two-byte letters",
+   "system": "windows",
+   "input": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "topLevel": false,
+   "output": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "changed": false
+  },
+  {
+   "name": "a name of 100 three-byte letters (300 bytes)",
+   "system": "windows",
+   "input": "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日",
+   "topLevel": false,
+   "output": "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日",
+   "changed": false
+  },
+  {
+   "name": "a name of 200 emoji",
+   "system": "windows",
+   "input": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴",
+   "topLevel": false,
+   "output": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴",
+   "changed": true
+  },
+  {
+   "name": "a name of 200 emoji with an extension",
+   "system": "windows",
+   "input": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴.png",
+   "topLevel": false,
+   "output": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴.png",
+   "changed": true
+  },
+  {
+   "name": "a long extension is not kept",
+   "system": "windows",
+   "input": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz.eeeeeeeeeeeeeeeeeeee",
+   "topLevel": false,
+   "output": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+   "changed": true
+  },
+  {
+   "name": "an extension with a space is not kept",
+   "system": "windows",
+   "input": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww.a b",
+   "topLevel": false,
+   "output": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+   "changed": true
+  },
+  {
+   "name": "the cut ends on a character, not in the middle of one",
+   "system": "windows",
+   "input": "a日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "topLevel": false,
+   "output": "a日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "changed": false
+  }
+ ],
+ "numbers": [
+  {
+   "system": "mac",
+   "name": "Invoice.pdf",
+   "n": 2,
+   "isFolder": false,
+   "output": "Invoice 2.pdf"
+  },
+  {
+   "system": "mac",
+   "name": "Invoice.pdf",
+   "n": 10,
+   "isFolder": false,
+   "output": "Invoice 10.pdf"
+  },
+  {
+   "system": "mac",
+   "name": "archive.tar.gz",
+   "n": 2,
+   "isFolder": false,
+   "output": "archive.tar 2.gz"
+  },
+  {
+   "system": "mac",
+   "name": "Photos",
+   "n": 2,
+   "isFolder": true,
+   "output": "Photos 2"
+  },
+  {
+   "system": "mac",
+   "name": "v1.2",
+   "n": 2,
+   "isFolder": true,
+   "output": "v1.2 2"
+  },
+  {
+   "system": "mac",
+   "name": "README",
+   "n": 2,
+   "isFolder": false,
+   "output": "README 2"
+  },
+  {
+   "system": "mac",
+   "name": ".gitignore",
+   "n": 2,
+   "isFolder": false,
+   "output": ".gitignore 2"
+  },
+  {
+   "system": "mac",
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "n": 2,
+   "isFolder": false,
+   "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2"
+  },
+  {
+   "system": "mac",
+   "name": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.pdf",
+   "n": 3,
+   "isFolder": false,
+   "output": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 3.pdf"
+  },
+  {
+   "system": "mac",
+   "name": "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日",
+   "n": 2,
+   "isFolder": false,
+   "output": "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日 2"
+  },
+  {
+   "system": "mac",
+   "name": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴",
+   "n": 2,
+   "isFolder": false,
+   "output": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴 2"
+  },
+  {
+   "system": "mac",
+   "name": "Report.",
+   "n": 2,
+   "isFolder": false,
+   "output": "Report. 2"
+  },
+  {
+   "system": "windows",
+   "name": "Invoice.pdf",
+   "n": 2,
+   "isFolder": false,
+   "output": "Invoice 2.pdf"
+  },
+  {
+   "system": "windows",
+   "name": "Invoice.pdf",
+   "n": 10,
+   "isFolder": false,
+   "output": "Invoice 10.pdf"
+  },
+  {
+   "system": "windows",
+   "name": "archive.tar.gz",
+   "n": 2,
+   "isFolder": false,
+   "output": "archive.tar 2.gz"
+  },
+  {
+   "system": "windows",
+   "name": "Photos",
+   "n": 2,
+   "isFolder": true,
+   "output": "Photos 2"
+  },
+  {
+   "system": "windows",
+   "name": "v1.2",
+   "n": 2,
+   "isFolder": true,
+   "output": "v1.2 2"
+  },
+  {
+   "system": "windows",
+   "name": "README",
+   "n": 2,
+   "isFolder": false,
+   "output": "README 2"
+  },
+  {
+   "system": "windows",
+   "name": ".gitignore",
+   "n": 2,
+   "isFolder": false,
+   "output": ".gitignore 2"
+  },
+  {
+   "system": "windows",
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "n": 2,
+   "isFolder": false,
+   "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2"
+  },
+  {
+   "system": "windows",
+   "name": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.pdf",
+   "n": 3,
+   "isFolder": false,
+   "output": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 3.pdf"
+  },
+  {
+   "system": "windows",
+   "name": "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日",
+   "n": 2,
+   "isFolder": false,
+   "output": "日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日日 2"
+  },
+  {
+   "system": "windows",
+   "name": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴",
+   "n": 2,
+   "isFolder": false,
+   "output": "🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴🌴 2"
+  },
+  {
+   "system": "windows",
+   "name": "Report.",
+   "n": 2,
+   "isFolder": false,
+   "output": "Report. 2"
+  }
+ ],
+ "lists": [
+  {
+   "name": "two names that differ only by case",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "A.txt",
+     "d": false
+    },
+    {
+     "p": "a.txt",
+     "d": false
+    }
+   ],
+   "written": [
+    "A.txt",
+    "a 2.txt"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "three names that are one",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "A.txt",
+     "d": false
+    },
+    {
+     "p": "a.txt",
+     "d": false
+    },
+    {
+     "p": "A.TXT",
+     "d": false
+    }
+   ],
+   "written": [
+    "A.txt",
+    "a 2.txt",
+    "A 3.TXT"
+   ],
+   "changed": [
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "name": "composed and decomposed é",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "é",
+     "d": false
+    },
+    {
+     "p": "é",
+     "d": false
+    }
+   ],
+   "written": [
+    "é",
+    "é 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "sharp s and ss",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "ß.txt",
+     "d": false
+    },
+    {
+     "p": "ss.txt",
+     "d": false
+    }
+   ],
+   "written": [
+    "ß.txt",
+    "ss 2.txt"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "a ligature and its letters",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "ﬁle",
+     "d": false
+    },
+    {
+     "p": "file",
+     "d": false
+    }
+   ],
+   "written": [
+    "ﬁle",
+    "file 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "two folders that are one, and what is in them",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "D",
+     "d": true
+    },
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "D/x",
+     "d": false
+    },
+    {
+     "p": "d/x",
+     "d": false
+    }
+   ],
+   "written": [
+    "D",
+    "d 2",
+    "D/x",
+    "d 2/x"
+   ],
+   "changed": [
+    false,
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "a file and a folder of one name",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "A",
+     "d": false
+    }
+   ],
+   "written": [
+    "a",
+    "A 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "nested case",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/A",
+     "d": false
+    },
+    {
+     "p": "d/a",
+     "d": false
+    }
+   ],
+   "written": [
+    "d",
+    "d/A",
+    "d/a 2"
+   ],
+   "changed": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "name": "a taken number is skipped",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "a 2.txt",
+     "d": false
+    },
+    {
+     "p": "a.txt",
+     "d": false
+    },
+    {
+     "p": "A.txt",
+     "d": false
+    }
+   ],
+   "written": [
+    "a 2.txt",
+    "a.txt",
+    "A 3.txt"
+   ],
+   "changed": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "name": "two names that become one: a leading dot at the top",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": ".x",
+     "d": false
+    },
+    {
+     "p": "x",
+     "d": false
+    }
+   ],
+   "written": [
+    "x",
+    "x 2"
+   ],
+   "changed": [
+    true,
+    true
+   ]
+  },
+  {
+   "name": "two names that become one: a bidirectional control",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "ab",
+     "d": false
+    },
+    {
+     "p": "a‮b",
+     "d": false
+    }
+   ],
+   "written": [
+    "ab",
+    "ab 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "two folders that become one",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": ".d",
+     "d": true
+    },
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/x",
+     "d": false
+    }
+   ],
+   "written": [
+    "d",
+    "d 2",
+    "d 2/x"
+   ],
+   "changed": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "name": "a hidden file inside a folder keeps its dot",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "proj",
+     "d": true
+    },
+    {
+     "p": "proj/.gitignore",
+     "d": false
+    }
+   ],
+   "written": [
+    "proj",
+    "proj/.gitignore"
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "the example of the story",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "Report: 3?.pdf",
+     "d": false
+    }
+   ],
+   "written": [
+    "Report: 3?.pdf"
+   ],
+   "changed": [
+    false
+   ]
+  },
+  {
+   "name": "names that become one on Windows only",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "a:b",
+     "d": false
+    },
+    {
+     "p": "a_b",
+     "d": false
+    },
+    {
+     "p": "a?b",
+     "d": false
+    }
+   ],
+   "written": [
+    "a:b",
+    "a_b",
+    "a?b"
+   ],
+   "changed": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "reserved names that meet",
+   "system": "mac",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "CON",
+     "d": false
+    },
+    {
+     "p": "CON_",
+     "d": false
+    },
+    {
+     "p": "con",
+     "d": false
+    }
+   ],
+   "written": [
+    "CON",
+    "CON_",
+    "con 2"
+   ],
+   "changed": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "name": "a long name shortened to fit a long destination",
+   "system": "mac",
+   "destinationLength": 700,
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+     "d": false
+    }
+   ],
+   "written": [
+    "d",
+    "d/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "a long folder name shortened",
+   "system": "mac",
+   "destinationLength": 600,
+   "entries": [
+    {
+     "p": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "d": true
+    },
+    {
+     "p": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff/x.txt",
+     "d": false
+    }
+   ],
+   "written": [
+    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff/x.txt"
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "many levels under a long destination",
+   "system": "mac",
+   "destinationLength": 800,
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "a/b",
+     "d": true
+    },
+    {
+     "p": "a/b/c",
+     "d": true
+    },
+    {
+     "p": "a/b/c/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.dat",
+     "d": false
+    }
+   ],
+   "written": [
+    "a",
+    "a/b",
+    "a/b/c",
+    "a/b/c/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.dat"
+   ],
+   "changed": [
+    false,
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "name": "two names that differ only by case",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "A.txt",
+     "d": false
+    },
+    {
+     "p": "a.txt",
+     "d": false
+    }
+   ],
+   "written": [
+    "A.txt",
+    "a 2.txt"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "three names that are one",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "A.txt",
+     "d": false
+    },
+    {
+     "p": "a.txt",
+     "d": false
+    },
+    {
+     "p": "A.TXT",
+     "d": false
+    }
+   ],
+   "written": [
+    "A.txt",
+    "a 2.txt",
+    "A 3.TXT"
+   ],
+   "changed": [
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "name": "composed and decomposed é",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "é",
+     "d": false
+    },
+    {
+     "p": "é",
+     "d": false
+    }
+   ],
+   "written": [
+    "é",
+    "é 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "sharp s and ss",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "ß.txt",
+     "d": false
+    },
+    {
+     "p": "ss.txt",
+     "d": false
+    }
+   ],
+   "written": [
+    "ß.txt",
+    "ss 2.txt"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "a ligature and its letters",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "ﬁle",
+     "d": false
+    },
+    {
+     "p": "file",
+     "d": false
+    }
+   ],
+   "written": [
+    "ﬁle",
+    "file 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "two folders that are one, and what is in them",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "D",
+     "d": true
+    },
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "D/x",
+     "d": false
+    },
+    {
+     "p": "d/x",
+     "d": false
+    }
+   ],
+   "written": [
+    "D",
+    "d 2",
+    "D/x",
+    "d 2/x"
+   ],
+   "changed": [
+    false,
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "a file and a folder of one name",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "A",
+     "d": false
+    }
+   ],
+   "written": [
+    "a",
+    "A 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "nested case",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/A",
+     "d": false
+    },
+    {
+     "p": "d/a",
+     "d": false
+    }
+   ],
+   "written": [
+    "d",
+    "d/A",
+    "d/a 2"
+   ],
+   "changed": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "name": "a taken number is skipped",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "a 2.txt",
+     "d": false
+    },
+    {
+     "p": "a.txt",
+     "d": false
+    },
+    {
+     "p": "A.txt",
+     "d": false
+    }
+   ],
+   "written": [
+    "a 2.txt",
+    "a.txt",
+    "A 3.txt"
+   ],
+   "changed": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "name": "two names that become one: a leading dot at the top",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": ".x",
+     "d": false
+    },
+    {
+     "p": "x",
+     "d": false
+    }
+   ],
+   "written": [
+    ".x",
+    "x"
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "two names that become one: a bidirectional control",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "ab",
+     "d": false
+    },
+    {
+     "p": "a‮b",
+     "d": false
+    }
+   ],
+   "written": [
+    "ab",
+    "ab 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "two folders that become one",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": ".d",
+     "d": true
+    },
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/x",
+     "d": false
+    }
+   ],
+   "written": [
+    ".d",
+    "d",
+    "d/x"
+   ],
+   "changed": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "a hidden file inside a folder keeps its dot",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "proj",
+     "d": true
+    },
+    {
+     "p": "proj/.gitignore",
+     "d": false
+    }
+   ],
+   "written": [
+    "proj",
+    "proj/.gitignore"
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "the example of the story",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "Report: 3?.pdf",
+     "d": false
+    }
+   ],
+   "written": [
+    "Report_ 3_.pdf"
+   ],
+   "changed": [
+    true
+   ]
+  },
+  {
+   "name": "names that become one on Windows only",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "a:b",
+     "d": false
+    },
+    {
+     "p": "a_b",
+     "d": false
+    },
+    {
+     "p": "a?b",
+     "d": false
+    }
+   ],
+   "written": [
+    "a_b",
+    "a_b 2",
+    "a_b 3"
+   ],
+   "changed": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "name": "reserved names that meet",
+   "system": "windows",
+   "destinationLength": 0,
+   "entries": [
+    {
+     "p": "CON",
+     "d": false
+    },
+    {
+     "p": "CON_",
+     "d": false
+    },
+    {
+     "p": "con",
+     "d": false
+    }
+   ],
+   "written": [
+    "CON_",
+    "CON_ 2",
+    "con_ 3"
+   ],
+   "changed": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "name": "a long name shortened to fit a long destination",
+   "system": "windows",
+   "destinationLength": 150,
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+     "d": false
+    }
+   ],
+   "written": [
+    "d",
+    "d/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "a long folder name shortened",
+   "system": "windows",
+   "destinationLength": 100,
+   "entries": [
+    {
+     "p": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "d": true
+    },
+    {
+     "p": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff/x.txt",
+     "d": false
+    }
+   ],
+   "written": [
+    "ffffffffffffffffffffffffffffffffffff",
+    "ffffffffffffffffffffffffffffffffffff/x.txt"
+   ],
+   "changed": [
+    true,
+    false
+   ]
+  },
+  {
+   "name": "many levels under a long destination",
+   "system": "windows",
+   "destinationLength": 120,
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "a/b",
+     "d": true
+    },
+    {
+     "p": "a/b/c",
+     "d": true
+    },
+    {
+     "p": "a/b/c/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.dat",
+     "d": false
+    }
+   ],
+   "written": [
+    "a",
+    "a/b",
+    "a/b/c",
+    "a/b/c/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.dat"
+   ],
+   "changed": [
+    false,
+    false,
+    false,
+    true
+   ]
+  }
+ ]
+}

@@ -47,6 +47,8 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     /// The file now going out (its path in the list) and how many files are finished.
     public var onFile: (@Sendable (String, Int) -> Void)?
     public var onEnd: (@Sendable (SuperDropOutcome) -> Void)?
+    /// What the receiver said it changed in the names (its `saved`); read in `onEnd`, nil when it changed none.
+    public private(set) var names: SuperDropNamesReport?
 
     /// - Parameters:
     ///   - peer: the ID the person chose on the map; the handshake fails when the other end shows another.
@@ -204,6 +206,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         idleTimer?.cancel()
         try? handle?.close()
         handle = nil
+        if outcome == .done { names = machine.peerNames }
         line.finish()
         onEnd?(outcome)
         onPhase = nil

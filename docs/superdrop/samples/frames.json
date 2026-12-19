@@ -1,5 +1,5 @@
 {
- "about": "Frames and messages of a Super Drop connection (rule book §9). `frame_hex` is the whole frame: 4-byte big-endian length of the rest, 1 type byte (1 control, 2 data), the payload. A reader MUST decode every good frame to the given message, MUST encode the message to the same JSON text only if it writes keys in this order (a reader MUST NOT depend on the order), and MUST close the connection with no answer on every bad one. Written by a separate Python script, not by the Mac app.",
+ "about": "Frames and messages of a Super Drop connection (rule book §9). `frame_hex` is the whole frame: 4-byte big-endian length of the rest, 1 type byte (1 control, 2 data), the payload. A reader MUST decode every good frame to the given message, MUST encode the message to the same JSON text only if it writes keys in this order (a reader MUST NOT depend on the order), and MUST close the connection with no answer on every bad one. Written by a separate Python script, not by the Mac app. NB5: `offer.largest`, `decline.max` (reason `size`) and `saved.names` are optional members; a reader that ignores them still works.",
  "control": [
   {
    "name": "hello",
@@ -318,6 +318,105 @@
     "index": 2
    },
    "encodes": true
+  },
+  {
+   "name": "offer, with the size of its largest file",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":2,\"folders\":0,\"size\":5368709125,\"top\":2,\"items\":[{\"name\":\"disk.img\"},{\"name\":\"notes.txt\"}],\"largest\":5368709120}",
+   "frame_hex": "000000ae017b2274223a226f66666572222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22636f756e74223a322c22666f6c64657273223a302c2273697a65223a353336383730393132352c22746f70223a322c226974656d73223a5b7b226e616d65223a226469736b2e696d67227d2c7b226e616d65223a226e6f7465732e747874227d5d2c226c617267657374223a353336383730393132307d",
+   "message": {
+    "t": "offer",
+    "id": "0123456789abcdef0123456789abcdef",
+    "count": 2,
+    "folders": 0,
+    "size": 5368709125,
+    "top": 2,
+    "items": [
+     {
+      "name": "disk.img"
+     },
+     {
+      "name": "notes.txt"
+     }
+    ],
+    "largest": 5368709120
+   },
+   "encodes": true
+  },
+  {
+   "name": "decline, a file the receiving disk cannot hold (reason size, max = the most one file may be there)",
+   "json": "{\"t\":\"decline\",\"id\":\"0123456789abcdef0123456789abcdef\",\"reason\":\"size\",\"max\":4294967295}",
+   "frame_hex": "00000059017b2274223a226465636c696e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22726561736f6e223a2273697a65222c226d6178223a343239343936373239357d",
+   "message": {
+    "t": "decline",
+    "id": "0123456789abcdef0123456789abcdef",
+    "reason": "size",
+    "max": 4294967295
+   },
+   "encodes": true
+  },
+  {
+   "name": "decline, size without max (read as no limit given)",
+   "json": "{\"t\":\"decline\",\"id\":\"0123456789abcdef0123456789abcdef\",\"reason\":\"size\"}",
+   "frame_hex": "00000048017b2274223a226465636c696e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22726561736f6e223a2273697a65227d",
+   "message": {
+    "t": "decline",
+    "id": "0123456789abcdef0123456789abcdef",
+    "reason": "size"
+   },
+   "encodes": true
+  },
+  {
+   "name": "saved, two names changed",
+   "json": "{\"t\":\"saved\",\"id\":\"0123456789abcdef0123456789abcdef\",\"names\":{\"n\":2,\"list\":[{\"from\":\"Report: 3?.pdf\",\"to\":\"Report_ 3_.pdf\"},{\"from\":\"A.txt\",\"to\":\"a 2.txt\"}]}}",
+   "frame_hex": "0000009f017b2274223a227361766564222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e616d6573223a7b226e223a322c226c697374223a5b7b2266726f6d223a225265706f72743a20333f2e706466222c22746f223a225265706f72745f20335f2e706466227d2c7b2266726f6d223a22412e747874222c22746f223a226120322e747874227d5d7d7d",
+   "message": {
+    "t": "saved",
+    "id": "0123456789abcdef0123456789abcdef",
+    "names": {
+     "n": 2,
+     "list": [
+      {
+       "from": "Report: 3?.pdf",
+       "to": "Report_ 3_.pdf"
+      },
+      {
+       "from": "A.txt",
+       "to": "a 2.txt"
+      }
+     ]
+    }
+   },
+   "encodes": true
+  },
+  {
+   "name": "saved, more names changed than the list holds (n counts them all, the list is cut)",
+   "json": "{\"t\":\"saved\",\"id\":\"0123456789abcdef0123456789abcdef\",\"names\":{\"n\":250,\"list\":[{\"from\":\"CON.txt\",\"to\":\"CON_.txt\"}]}}",
+   "frame_hex": "00000074017b2274223a227361766564222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e616d6573223a7b226e223a3235302c226c697374223a5b7b2266726f6d223a22434f4e2e747874222c22746f223a22434f4e5f2e747874227d5d7d7d",
+   "message": {
+    "t": "saved",
+    "id": "0123456789abcdef0123456789abcdef",
+    "names": {
+     "n": 250,
+     "list": [
+      {
+       "from": "CON.txt",
+       "to": "CON_.txt"
+      }
+     ]
+    }
+   },
+   "encodes": true
+  },
+  {
+   "name": "saved, the report of a later app has another shape (read as no report)",
+   "json": "{\"t\":\"saved\",\"id\":\"0123456789abcdef0123456789abcdef\",\"names\":\"two\"}",
+   "frame_hex": "00000044017b2274223a227361766564222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e616d6573223a2274776f227d",
+   "message": {
+    "t": "saved",
+    "id": "0123456789abcdef0123456789abcdef",
+    "names": "two"
+   },
+   "encodes": false
   }
  ],
  "data": [

@@ -269,16 +269,17 @@ struct NB2_SuperDropCertificateTests {
 @Suite("NB2 · received names and room")
 struct NB2_SuperDropReceivingTests {
     @Test func safeNames() {
+        // what a card shows for a top-level name: the Mac's receiving rules (rule book §11), the last `/` component
         let cases: [(String, String)] = [
-            ("Report.pdf", "Report.pdf"), ("../../etc/passwd", "passwd"), ("a/b/c.txt", "c.txt"), ("C:\\Users\\me\\x.doc", "x.doc"),
-            ("..", "File"), (".", "File"), ("", "File"), ("   ", "File"), (".hidden", "hidden"), ("...dots.txt", "dots.txt"),
-            ("a:b.txt", "a-b.txt"), ("tab\there", "tabhere"), ("nul\u{0}byte", "nulbyte"), ("/", "File"), ("dir/", "File"),
-            (".se-copy-123", "se-copy-123"), ("  spaced  ", "spaced"), ("Café.txt", "Café.txt"),
+            ("Report.pdf", "Report.pdf"), ("../../etc/passwd", "passwd"), ("a/b/c.txt", "c.txt"), ("C:\\Users\\me\\x.doc", "C:\\Users\\me\\x.doc"),
+            ("..", "File"), (".", "File"), ("", "File"), (".hidden", "hidden"), ("...dots.txt", "dots.txt"),
+            ("a:b.txt", "a:b.txt"), ("tab\there", "tabhere"), ("nul\u{0}byte", "nulbyte"), ("/", "File"), ("dir/", "File"),
+            (".se-copy-123", "se-copy-123"), ("  spaced  ", "  spaced  "), ("Café.txt", "Café.txt"),
         ]
         for (raw, expected) in cases { #expect(SuperDropReceiving.safeName(raw) == expected, "\(raw.debugDescription)") }
         let long = String(repeating: "é", count: 300) + ".pdf"
         let cut = SuperDropReceiving.safeName(long)
-        #expect(cut.utf8.count <= 240 && cut.hasSuffix(".pdf"))
+        #expect(cut.utf8.count <= 255 && cut.hasSuffix(".pdf"))
         // a taken name still fits after numbering
         #expect(SuperDropReceiving.numbered(cut, 12).utf8.count <= 255)
         #expect(!SuperDropReceiving.safeName("x\u{202E}txt.exe").contains("\u{202E}"))

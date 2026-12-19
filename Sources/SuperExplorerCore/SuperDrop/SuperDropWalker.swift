@@ -32,7 +32,7 @@ public struct SuperDropManifest: Sendable {
         let single = tops.count == 1 && !tops[0].isFolder
         return SuperDropOffer(
             id: id, count: fileCount, folders: folderCount, size: size, top: tops.count, items: Array(items), links: links,
-            kind: single ? kind : "")
+            largest: entries.lazy.filter { !$0.isFolder }.map(\.size).max() ?? 0, kind: single ? kind : "")
     }
 
     /// The disk path of file entry `index`.
@@ -104,14 +104,15 @@ public enum SuperDropWalker {
             if type != S_IFREG && !isFolder { manifest.links += 1; continue }  // a symbolic link, a socket, a device…
             if !isFolder, FileLinks.hasAliasFlag(atPath: path) { manifest.links += 1; continue }  // a Finder alias
             // the wire name of the top-level item: a name the receiver would clean the same way, numbered when two items share one
-            let raw = SuperDropName.clean(url.lastPathComponent)
+            // (a control character cannot travel: the list refuses it, so the name is sent without)
+            var raw = String(String.UnicodeScalarView(url.lastPathComponent.unicodeScalars.filter { $0.properties.generalCategory != .control }))
+            if raw.isEmpty { raw = "File" }
             var number = 1
             var name = ""
             while true {
                 let candidate = isFolder ? SuperDropReceiving.numberedFolder(raw, number) : SuperDropReceiving.numbered(raw, number)
-                guard case .success(let cleaned) = SuperDropPaths.clean(candidate, topLevel: true) else { throw SuperDropWalkFailure.name(path: path, .emptyAfterCleaning) }
-                if wireKeys.insert(SuperDropPaths.collisionKey(cleaned)).inserted {
-                    name = cleaned
+                if wireKeys.insert(SuperDropPaths.collisionKey(candidate)).inserted {
+                    name = candidate
                     break
                 }
                 number += 1

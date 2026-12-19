@@ -34,6 +34,7 @@ struct NB4_SuperDropPathsTests {
             let refusal = accumulator.add(part: 0, entries: list, last: true)
             #expect(refusal == nil, "\(name): \(String(describing: refusal))")
             #expect(accumulator.entries.map(\.path) == (item["cleaned"] as! [String]), "\(name)")
+            #expect(accumulator.changedCount == (item["changed"] as! [Bool]).filter { $0 }.count, "\(name): the report counts what changed")
             #expect(accumulator.isComplete)
         }
     }
@@ -188,23 +189,23 @@ struct NB4_SuperDropWalkerTests {
         #expect(throws: SuperDropWalkFailure.cancelled) { try SuperDropWalker.walk([s.path("big")], isCancelled: { true }) }
     }
 
-    @Test func aNestedNameTooLongForTheWireIsSaidInWordsNotSent() throws {
+    @Test func aNestedNameOf250BytesIsSentAsItIs() throws {
         let s = try Scratch()
         try s.dir("d")
         let long = String(repeating: "x", count: 250)
         try s.file("d/\(long)")
-        #expect(throws: SuperDropWalkFailure.self) { try SuperDropWalker.walk([s.path("d")]) }
+        let manifest = try SuperDropWalker.walk([s.path("d")])
+        #expect(manifest.entries.map(\.path) == ["d", "d/\(long)"])
     }
 
-    @Test func twoNamesThatAreOneOnTheOtherSideAreRefusedNotSent() throws {
+    @Test func twoNamesThatAreOneOnTheOtherSideAreSentAsTheyAre() throws {
         let s = try Scratch()
         try s.dir("d")
-        // on this case-sensitive-or-not volume both may exist; the walk refuses them either way when both do
         try s.file("d/Straße.txt")
         try s.file("d/Strasse.txt")
-        let manifest = try? SuperDropWalker.walk([s.path("d")])
-        // APFS (case-insensitive, no full folding of ß in names) keeps them as two names; only a full-folding collision is refused
-        if let manifest { #expect(manifest.fileCount == 2 || manifest.fileCount == 1) }
+        // the sender does not judge: the receiving system numbers what its own rules make one (rule book §11.7)
+        let manifest = try SuperDropWalker.walk([s.path("d")])
+        #expect(manifest.fileCount == 2 || manifest.fileCount == 1)  // one when this volume already holds them as one file
     }
 
     @Test func theListTheWalkMakesIsExactlyWhatTheReceiverAccepts() throws {

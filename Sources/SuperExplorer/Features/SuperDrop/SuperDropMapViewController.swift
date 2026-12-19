@@ -225,6 +225,10 @@ struct SuperDropMapView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("superdrop.status:\(peer.id.string)")
+                if outgoing.state == .sent, let names = outgoing.names {
+                    SuperDropNamesLine(report: names, computer: outgoing.to.name, future: false, identifier: "superdrop.names:\(peer.id.string)")
+                        .frame(height: Self.namesHeight, alignment: .top)
+                }
             }
             if let outgoing, outgoing.isActive {
                 Button(String(localized: "Cancel")) { exchanges.cancel(outgoing) }
@@ -245,10 +249,13 @@ struct SuperDropMapView: View {
     private static let actionsGap: CGFloat = 4
     private static let statusHeight: CGFloat = 34
     private static let buttonHeight: CGFloat = 28
+    /// "2 names were changed on OFFICE-PC  Show" under "Sent" (NB5).
+    private static let namesHeight: CGFloat = 36
     private func actionsHeight(for peer: SuperDropPeer) -> CGFloat {
         let outgoing = exchanges.outgoing(for: peer.id)
         let hasButton = outgoing?.isActive == true || service.selected == peer.id
-        let status = outgoing == nil ? 0 : Self.statusHeight
+        let names = outgoing?.state == .sent && outgoing?.names != nil ? Self.namesHeight + 4 : 0
+        let status = outgoing == nil ? 0 : Self.statusHeight + names
         let button = hasButton ? Self.buttonHeight : 0
         return status + button + (status > 0 && button > 0 ? 4 : 0)
     }
