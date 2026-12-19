@@ -53,11 +53,16 @@ final class ViewLayoutMenu: NSObject, NSMenuDelegate {
         var startsBlock = false
     }
 
-    /// The pane whose view the lines tick and the button shows: the active pane, or — while a terminal is active, which is no file view —
-    /// the file pane a view choice acts on (`BrowserModel.setViewMode` redirects there), so the ticks say what choosing a view changes.
-    private func viewPane(_ ctx: CommandContext) -> PaneState {
-        guard !ctx.pane.listsFolder, let id = ctx.model.activeTab.filePane(near: ctx.paneID), let pane = ctx.model.pane(id) else { return ctx.pane }
-        return pane
+    /// The view the lines tick and the button shows: the active pane's, or — while a terminal or the Super Drop map is active, which are no
+    /// file views — the one of the file pane a view choice acts on (`BrowserModel.setViewMode` redirects there), so the ticks say what
+    /// choosing a view changes. `nil` = no file view is showing (a map alone in its tab): nothing is ticked, and the button shows no
+    /// view's picture — a map is never offered as a view.
+    private func shownView(_ ctx: CommandContext) -> String? {
+        guard !ctx.pane.listsFolder else { return ctx.pane.viewMode }
+        guard let id = ctx.model.activeTab.filePane(near: ctx.paneID), let pane = ctx.model.pane(id) else {
+            return ctx.pane.isTerminal ? ctx.pane.viewMode : nil
+        }
+        return pane.viewMode
     }
 
     /// The lines the menu shows now, from the registry and the window's state.
@@ -65,7 +70,7 @@ final class ViewLayoutMenu: NSObject, NSMenuDelegate {
         guard let context else { return [] }
         let ctx = context.commandContext()
         let registry = context.registry
-        let shownView = viewPane(ctx).viewMode
+        let shownView = shownView(ctx)
         var result: [Line] = []
         for view in registry.views.items where !view.isHidden {
             let commandID = Self.viewCommands[view.id]
@@ -124,13 +129,15 @@ final class ViewLayoutMenu: NSObject, NSMenuDelegate {
         guard let context else { return }
         let ctx = context.commandContext()
         let registry = context.registry
-        let view = registry.views[viewPane(ctx).viewMode]
+        let view = shownView(ctx).flatMap { registry.views[$0] }
         let layoutTitle = Self.layoutCommands.lazy.compactMap { registry.command($0.id) }.first { $0.checked?(ctx) == true }?.title ?? ""
         let viewTitle = view?.label ?? ""
         symbol = view?.symbol ?? "square.grid.2x2"
         spokenLabel =
-            layoutTitle.isEmpty
-            ? String(localized: "View: \(viewTitle)") : String(localized: "View and layout: \(viewTitle), \(layoutTitle)")
+            viewTitle.isEmpty
+            ? (layoutTitle.isEmpty ? String(localized: "View") : String(localized: "View and layout: \(layoutTitle)"))
+            : layoutTitle.isEmpty
+                ? String(localized: "View: \(viewTitle)") : String(localized: "View and layout: \(viewTitle), \(layoutTitle)")
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: spokenLabel)
         item.toolTip = spokenLabel
         nameButton()

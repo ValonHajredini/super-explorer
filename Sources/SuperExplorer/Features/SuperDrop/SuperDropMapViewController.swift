@@ -53,31 +53,65 @@ struct SuperDropMapView: View {
 
     private let nodeSize: CGFloat = 76
     private let meSize: CGFloat = 96
+    /// A node is its disc and, under it, two lines of words in a block this wide; the block is what the rings give way to.
+    private static let blockWidth: CGFloat = 150
+    private static let labelHeight: CGFloat = 6 + 17 + 15
+
+    /// What a map needs to read well, however many rings it has. **A pane smaller than this scrolls** (the map is never squeezed: a node
+    /// stays a node and its words stay readable; the pane opens centred on me). SP1's smallest pane (240 × 160) therefore shows the middle
+    /// of the map and a scroll bar, a default window shows all of it.
+    private struct Plan {
+        let canvas: CGSize
+        let center: CGPoint
+        let rings: Int
+        let first: CGSize
+
+        static let stepX: CGFloat = 140
+        static let stepY: CGFloat = 130
+
+        /// The least room `rings` rings need: the first ring clears this computer's disc and its words (right / left, below / above); the
+        /// margins keep the outer nodes and their words inside.
+        static func need(rings: Int) -> CGSize {
+            let span = CGFloat(max(rings, 1) - 1)
+            return CGSize(width: 2 * (160 + stepX * span + 80), height: 2 * (140 + stepY * span + 80))
+        }
+
+        /// `canvas` is the size the map is drawn at (never under `need`).
+        init(canvas: CGSize, rings: Int, hasPeers: Bool) {
+            self.rings = rings
+            self.canvas = canvas
+            let span = CGFloat(rings - 1)
+            center = CGPoint(x: canvas.width / 2, y: canvas.height / 2 - (hasPeers ? 0 : 24))
+            first = CGSize(
+                width: max(160, min(canvas.width / 2 - 80 - Self.stepX * span, 300)),
+                height: max(140, min(canvas.height / 2 - 80 - Self.stepY * span, 200)))
+        }
+
+        func radii(ring: Int) -> CGSize {
+            CGSize(width: first.width + Self.stepX * CGFloat(ring), height: first.height + Self.stepY * CGFloat(ring))
+        }
+
+        func point(slot: Int) -> CGPoint {
+            let position = SuperDropMapSlots.position(of: slot)
+            let r = radii(ring: position.ring)
+            let turn = SuperDropMapSlots.angle(of: slot) * 2 * .pi
+            return CGPoint(x: center.x + CGFloat(sin(turn)) * r.width, y: center.y - CGFloat(cos(turn)) * r.height)
+        }
+    }
+
+    private var ringCount: Int { max(1, (service.peers.map { SuperDropMapSlots.position(of: $0.slot).ring }.max() ?? 0) + 1) }
 
     var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
-            let center = CGPoint(x: size.width / 2, y: size.height / 2 - (service.peers.isEmpty ? 24 : 0))
-            ZStack {
-                rings(center: center, size: size)
-                if let me = service.me {
-                    node(
-                        id: me.id, name: me.name, system: String(localized: "This Mac"), subtitle: String(localized: "This Mac") + " · " + me.id.shortString, diameter: meSize,
-                        isMe: true
-                    )
-                    .position(center)
-                    ForEach(service.peers) { peer in
-                        node(
-                            id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
-                            subtitle: Self.systemName(peer.hello.os) + " · " + peer.id.shortString, diameter: nodeSize, isMe: false
-                        )
-                        .position(Self.point(slot: peer.slot, center: center, size: size))
-                    }
-                }
-                if service.peers.isEmpty { emptyState.position(x: size.width / 2, y: center.y + meSize / 2 + 78) }
+        let need = Plan.need(rings: ringCount)
+        return ScrollView([.horizontal, .vertical]) {
+            // the map fills the pane and grows past it only when the pane is smaller than `need`: then the pane scrolls
+            GeometryReader { proxy in
+                map(Plan(canvas: proxy.size, rings: ringCount, hasPeers: !service.peers.isEmpty))
+                    .frame(width: proxy.size.width, height: proxy.size.height)
             }
-            .frame(width: size.width, height: size.height)
+            .frame(minWidth: need.width, minHeight: need.height)
         }
+        .defaultScrollAnchor(.center)
         .focusable()
         .focusEffectDisabled()
         .onKeyPress(keys: [.leftArrow, .upArrow]) { _ in move(by: -1) }
@@ -88,34 +122,64 @@ struct SuperDropMapView: View {
         .animation(.default, value: service.peers.map(\.id))
     }
 
-    // MARK: places
-
-    /// Two ellipses are drawn behind the nodes (the first ring's and the second's); more rings follow the same step.
-    private static func radii(ring: Int, size: CGSize) -> CGSize {
-        let first = CGSize(width: min(size.width * 0.27, 300), height: min(size.height * 0.27, 190))
-        let step = 1 + 0.55 * Double(ring)
-        // never past the pane: a node must stay inside it
-        return CGSize(
-            width: min(first.width * step, size.width / 2 - 56), height: min(first.height * step, size.height / 2 - 56))
-    }
-
-    private static func point(slot: Int, center: CGPoint, size: CGSize) -> CGPoint {
-        let position = SuperDropMapSlots.position(of: slot)
-        let radii = radii(ring: position.ring, size: size)
-        let turn = SuperDropMapSlots.angle(of: slot) * 2 * .pi
-        return CGPoint(x: center.x + CGFloat(sin(turn)) * max(radii.width, 0), y: center.y - CGFloat(cos(turn)) * max(radii.height, 0))
-    }
-
-    private func rings(center: CGPoint, size: CGSize) -> some View {
-        let count = max(2, (service.peers.map { SuperDropMapSlots.position(of: $0.slot).ring }.max() ?? 0) + 1)
+    private func map(_ plan: Plan) -> some View {
+        // where each node's block (disc + words) is, so the ring strokes can stop short of it
+        func block(at disc: CGPoint, diameter: CGFloat) -> CGRect {
+            let height = diameter + Self.labelHeight
+            return CGRect(x: disc.x - Self.blockWidth / 2, y: disc.y - diameter / 2, width: Self.blockWidth, height: height)
+        }
+        var blocks: [CGRect] = []
+        if service.me != nil { blocks.append(block(at: plan.center, diameter: meSize)) }
+        for peer in service.peers { blocks.append(block(at: plan.point(slot: peer.slot), diameter: nodeSize)) }
         return ZStack {
-            ForEach(0..<count, id: \.self) { ring in
-                let r = Self.radii(ring: ring, size: size)
+            rings(plan: plan, avoiding: blocks)
+            if let me = service.me {
+                node(
+                    id: me.id, name: me.name, system: String(localized: "This Mac"), subtitle: String(localized: "This Mac") + " · " + me.id.shortString,
+                    diameter: meSize, isMe: true
+                )
+                .position(Self.blockCenter(disc: plan.center, diameter: meSize))
+                ForEach(service.peers) { peer in
+                    node(
+                        id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
+                        subtitle: Self.systemName(peer.hello.os) + " · " + peer.id.shortString, diameter: nodeSize, isMe: false
+                    )
+                    .position(Self.blockCenter(disc: plan.point(slot: peer.slot), diameter: nodeSize))
+                }
+            }
+            if service.peers.isEmpty {
+                emptyState.position(x: plan.canvas.width / 2, y: plan.center.y + meSize / 2 + Self.labelHeight + 70)
+            }
+        }
+    }
+
+    /// The node is placed by its disc's centre (that is what sits on the ring); the words hang below.
+    private static func blockCenter(disc: CGPoint, diameter: CGFloat) -> CGPoint {
+        CGPoint(x: disc.x, y: disc.y + labelHeight / 2)
+    }
+
+    /// The rings, with a gap where a node and its words are: no stroke runs through a name.
+    private func rings(plan: Plan, avoiding blocks: [CGRect]) -> some View {
+        ZStack {
+            ForEach(0..<plan.rings, id: \.self) { ring in
+                let r = plan.radii(ring: ring)
                 Ellipse()
                     .stroke(.quaternary, lineWidth: 1)
-                    .frame(width: max(r.width, 0) * 2, height: max(r.height, 0) * 2)
-                    .position(center)
+                    .frame(width: r.width * 2, height: r.height * 2)
+                    .position(plan.center)
             }
+        }
+        .mask {
+            ZStack {
+                Rectangle().fill(.white)
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, rect in
+                    RoundedRectangle(cornerRadius: 18)
+                        .frame(width: rect.width + 8, height: rect.height + 8)
+                        .position(x: rect.midX, y: rect.midY)
+                        .blendMode(.destinationOut)
+                }
+            }
+            .compositingGroup()
         }
         .accessibilityHidden(true)
     }

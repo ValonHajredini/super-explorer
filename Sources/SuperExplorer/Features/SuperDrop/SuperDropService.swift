@@ -52,8 +52,12 @@ final class SuperDropService {
     func start() {
         guard !started else { return }
         let environment = AppServices.shared.environment
-        let store: SuperDropKeyStore =
-            environment.isE2E ? SuperDropFileKeyStore(folder: environment.userData) : SuperDropKeychainKeyStore()
+        // the Keychain only for a Team-ID-signed build (a rebuild of an ad-hoc one would raise a Keychain question every time); never in a test
+        let store: SuperDropKeyStore
+        switch SuperDropKeyStoreChoice.choose(isE2E: environment.isE2E, teamID: environment.isE2E ? nil : AppTrust.ownTeamID()) {
+        case .keychain: store = SuperDropKeychainKeyStore()
+        case .file: store = SuperDropFileKeyStore(folder: environment.userData)
+        }
         keyStoreName = store.name
         let identity: SuperDropIdentity
         do {

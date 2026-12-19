@@ -3313,8 +3313,9 @@ same ones; change a rule there first. A hello is not proof of identity (NB2's TL
   (order 11), command `superdrop.open` (Go ▸ Super Drop, ⇧⌘R, `runWithoutWindow`).
 - **`SuperDropService.shared`** (one per app, `@Observable`): key store, announces (`NWListener` + TXT) and browses (`NWBrowser`, `includePeerToPeer = false`) through a `SuperDropTransport`, filters its own ID out,
   holds `peers` with their places (`SuperDropPeerBook`). **It starts the first time the map is opened and at every launch after that** (`settings/superdrop.json` `used`): a user who never opens Super Drop
-  announces nothing and is never asked for Local Network access. The key store is the Keychain (login keychain generic password, service `app.superexplorer.superdrop.identity`) in the real app and
-  `<SE_USER_DATA>/superdrop/identity.json` under e2e (never the developer's Keychain). **Measured:** a differently signed ad-hoc build (every rebuild) that reads an item made by an earlier build blocks on a Keychain
+  announces nothing and is never asked for Local Network access. The key store is chosen by Core `SuperDropKeyStoreChoice`: the Keychain (login keychain generic password, service `app.superexplorer.superdrop.identity`) **only when the running app is signed with a Team ID**
+  (`AppTrust.ownTeamID()`, the Developer ID release); every other build (`make app` / `make run`, ad hoc) uses `<user data>/superdrop/identity.json` (0600 in a 0700 folder; `~/Library/Application Support/Super Explorer/…`), and
+  e2e uses `<SE_USER_DATA>/superdrop/identity.json` (a test never touches the Keychain). **Measured:** a differently signed ad-hoc build (every rebuild) that reads an item made by an earlier build blocks on a Keychain
   access question (`kSecUseAuthenticationUIFail` does not stop it for the file keychain); the same binary reads silently, a Developer-ID release keeps its access.
 - **Transports.** Real app: Bonjour. Under e2e: `SE_SUPERDROP_NETWORK_DIR` = the directory transport (same hello bytes, same decoder; the folder is the "network"), else `silent`; `SE_E2E_REAL_BONJOUR=1` = real Bonjour
   (opt-in suite `NB1_SuperDropRealBonjourTests`, skipped without the variable). `features.superdrop` = `{ me, peers [{id, shortID, name, os, slot}], advertising, browsing, started, transport, keyStore, identityCreated, selected, changes, problem }`.

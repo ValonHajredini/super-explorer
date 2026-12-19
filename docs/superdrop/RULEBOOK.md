@@ -104,7 +104,9 @@ The rejections are not shown to a person. They are counted for the test state.
 * Each computer makes **one P-256 (secp256r1) key pair** the first time Super Drop starts, and keeps it. The **private key never
   leaves the computer** and is never sent, logged, or put in a test's output.
 * Mac: the key is kept in the user's Keychain (a generic password item, service `app.superexplorer.superdrop.identity`) together with
-  the hardware identity of §3.3. Windows: in the user's key store with the same pairing (DPAPI / CNG, not exportable where the platform allows it).
+  the hardware identity of §3.3 — **when the app is signed with a developer Team ID** (the released app). A development build with no Team ID
+  (ad-hoc signed; every rebuild is a different program to the Keychain, which would ask the user each time) keeps the same JSON in
+  `~/Library/Application Support/Super Explorer/superdrop/identity.json` (file mode 0600 in a 0700 folder) instead. Windows: in the user's key store with the same pairing (DPAPI / CNG, not exportable where the platform allows it).
 
 ### 3.2 From the key to the ID
 
@@ -161,9 +163,14 @@ do not prove anything either (§6): they help a person see "that is the one I me
 * A computer that appears takes **the lowest place that is free** (and, with a full map, §2.3 step 8, none). It **keeps that place until the app is closed**: it does not move when
   others come or go. When a computer leaves, its place is free again and is the next one given out.
 * A computer that re-announces (a new name, another system) keeps its place.
-* *Recommended* angle of a slot, in turns clockwise from the top: `(index + (ring odd ? 0.5 : 0)) / count`, plus `0.125` for ring 0 — so the first
-  computer is at the upper right and the places of two rings never lie on one line from the middle. Apps MAY draw differently; the
-  place numbers are what the vectors in `samples/slots.json` fix.
+* *Recommended* angle of a slot (so that two computers are not drawn side by side): in turns clockwise from the top,
+  `(place + (ring odd ? 0.5 : 0)) / count + 0.25`, modulo 1, where `place` is the **bit-reversal** of the slot's number inside its ring: take
+  the numbers `k = 0, 1, 2 …` below the next power of two, reverse the bits of `k` over that width, skip the results that are `count` or more,
+  and let the *n*-th result (counting from 0) be the `place` of the ring's *n*-th slot. Ring 0 (8 places) therefore goes
+  right, left, below, above, lower right, upper left, lower left, upper right: the first computer is right of me, the second left of me.
+  Rings after the first are turned half a step so places of two rings never lie on one line from the middle. Apps MAY draw differently;
+  the place numbers are what the vectors in `samples/slots.json` fix, and `samples/slots.json`'s `angles` list the recommended angle of
+  some slots.
 
 ## 6. What the hello is not (read this twice)
 

@@ -43,13 +43,33 @@ public enum SuperDropMapSlots {
         return slot
     }
 
-    /// The angle of a slot, in turns clockwise from the top (0…1). The first computer is at the upper right; the places of one ring
-    /// go round in steps of 1/count, and every second ring is turned half a step so places of two rings never sit on one spoke.
+    /// The angle of a slot, in turns clockwise from the top (0…1), **spread out**: the first computers sit on opposite sides of me and each
+    /// next one goes into the biggest gap, so two computers are right and left of me, never next to each other (rule book §5).
+    /// Inside a ring the places are `count` equal steps; the order they are given out in is the bit-reversal of the place number
+    /// (van der Corput) over the places that exist — ring 0: right, left, below, above, then the four diagonals (lower right, upper left,
+    /// lower left, upper right). The rings after the first are turned half a step so places of two rings never lie on one line from me.
     public static func angle(of slot: Int) -> Double {
         let p = position(of: slot)
         let step = 1.0 / Double(p.count)
-        let turn = (Double(p.index) + (p.ring % 2 == 1 ? 0.5 : 0.0)) * step + 0.125 * (p.ring == 0 ? 1 : 0)
+        let place = Double(spreadPlace(index: p.index, count: p.count))
+        let turn = (place + (p.ring % 2 == 1 ? 0.5 : 0.0)) * step + 0.25
         return turn.truncatingRemainder(dividingBy: 1)
+    }
+
+    /// Which of the `count` equally spaced places of a ring (0 = the place at its start, counted round the ring) the `index`-th computer of
+    /// that ring takes: the `index`-th number of 0, 4, 2, 6, 1, 5, 3, 7 … (bit-reversal, skipping what is `count` or more).
+    public static func spreadPlace(index: Int, count: Int) -> Int {
+        var width = 1
+        while (1 << width) < count { width += 1 }
+        var found = 0
+        for k in 0..<(1 << width) {
+            var reversed = 0
+            for bit in 0..<width where k & (1 << bit) != 0 { reversed |= 1 << (width - 1 - bit) }
+            guard reversed < count else { continue }
+            if found == index { return reversed }
+            found += 1
+        }
+        return index % max(count, 1)
     }
 }
 
@@ -122,5 +142,21 @@ extension BrowserState {
             guard pane.isSuperDrop else { return }
             pane.viewMode = "list"
         }
+    }
+}
+
+/// Which store keeps this computer's key (rule book §3.1, Mac notes). The Keychain only for a build signed with a **Team ID** (the
+/// Developer ID release): its identity is stable across updates, so the key stays readable without a question. A build with no Team ID
+/// (every `make app` / `make run` is ad hoc signed, and each rebuild is a different program to the Keychain) would raise a Keychain
+/// access question after every rebuild, so it keeps the key in a file of the app's own user-data folder (mode 0600 in a 0700 folder).
+/// A test never touches the Keychain at all.
+public enum SuperDropKeyStoreChoice: String, Equatable, Sendable {
+    case keychain
+    case file
+
+    public static func choose(isE2E: Bool, teamID: String?) -> SuperDropKeyStoreChoice {
+        if isE2E { return .file }
+        guard let teamID, !teamID.isEmpty else { return .file }
+        return .keychain
     }
 }

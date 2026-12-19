@@ -303,6 +303,41 @@ struct SuperDropMapTests {
         await b.quit()
     }
 
+    @Test("The View and layout pull-down never offers or shows the map as a view: alone it shows no view, beside a file pane it follows that pane")
+    func theViewPullDownIgnoresTheMap() async throws {
+        let net = try Net()
+        let ud = try Self.userData()
+        defer { net.delete(); try? FileManager.default.removeItem(at: ud) }
+        let app = try await net.launch("STUDIO-MAC", userData: ud)
+        do {
+            try await Self.openMap(app)
+            let lines = try await app.viewLayoutMenu()
+            #expect(!lines.contains { $0.localizedCaseInsensitiveContains("Super Drop") }, "no Super Drop line: \(lines)")
+            let alone = try await app.state().feature("view-layout")
+            #expect(alone["checkedViews"].strings.isEmpty, "a map alone in its tab is no file view: nothing is ticked")
+            #expect(alone["symbol"].string != "dot.radiowaves.left.and.right", "the button never shows the map's glyph")
+            #expect(alone["lines"].array.allSatisfy { $0["command"].string != "superdrop" && $0["symbol"].string != "dot.radiowaves.left.and.right" })
+
+            // a file pane beside the map: the pull-down says and does what the file pane has
+            try await app.chooseLayout("Split Right")
+            try await app.waitUntil("two panes") { $0.feature("split")["paneCount"].int == 2 }
+            let beside = try await app.state().feature("view-layout")
+            #expect(beside["checkedViews"].strings == ["as List"], "the file pane's view is ticked: \(beside)")
+            #expect(beside["symbol"].string == "list.bullet")
+            try await app.chooseView("Gallery")
+            try await app.waitUntil("the file pane shows the gallery") { state in
+                state.windows.first?.tabs.first { $0.isActive }?.panes.contains { $0.viewMode == "gallery" } == true
+            }
+            #expect(try await app.state().feature("view-layout")["checkedViews"].strings == ["as Gallery"])
+            let panes = try #require(try await app.state().windows.first?.tabs.first { $0.isActive }?.panes)
+            #expect(panes.contains { $0.viewMode == "superdrop" }, "the map is still there, and still no view of the file pane's")
+        } catch {
+            await app.quit()
+            throw error
+        }
+        await app.quit()
+    }
+
     @Test("Pictures: three computers on the map, light, dark, and alone")
     func pictures() async throws {
         let net = try Net()
@@ -328,6 +363,17 @@ struct SuperDropMapTests {
             try await Self.openMap(c!)
             try await a.waitUntil(timeout: 4, "both on the map") { Self.peers($0).count == 2 }
             try await Task.sleep(for: .milliseconds(600))  // the nodes' arrival animation
+            // the first two computers sit on opposite sides of me, and every node and its words are inside the pane
+            let els = try await a.elements()
+            let map = try #require(els.first { $0.identifier == "superdrop.map" })
+            let me = try #require(els.first { $0.identifier == "superdrop.me" })
+            let nodes = els.filter { ($0.identifier ?? "").hasPrefix("superdrop.peer:") }
+            #expect(nodes.count == 2)
+            #expect(Set(nodes.map { $0.frame.midX < me.frame.midX }).count == 2, "one on my left, one on my right: \(nodes.map(\.frame))")
+            for node in nodes + [me] {
+                #expect(node.frame.minX >= map.frame.minX && node.frame.maxX <= map.frame.maxX, "\(node.identifier ?? "") inside the pane, sideways")
+                #expect(node.frame.minY >= map.frame.minY && node.frame.maxY <= map.frame.maxY, "\(node.identifier ?? "") inside the pane, up and down")
+            }
             _ = try await a.screenshot("NB1-superdrop-map")
             // the same map in dark: the app is pinned to an appearance when it starts, so Anna's Mac starts again (the others stay)
             await a.quit()

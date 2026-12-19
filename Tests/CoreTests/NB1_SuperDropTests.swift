@@ -233,6 +233,37 @@ struct NB1_SuperDropTests {
         #expect(Set((0..<8).map { SuperDropMapSlots.angle(of: $0) }).count == 8)
     }
 
+    @Test func theKeychainIsUsedOnlyByATeamSignedBuild() {
+        #expect(SuperDropKeyStoreChoice.choose(isE2E: false, teamID: "ABCDE12345") == .keychain)
+        #expect(SuperDropKeyStoreChoice.choose(isE2E: false, teamID: nil) == .file, "an ad-hoc build has no Team ID")
+        #expect(SuperDropKeyStoreChoice.choose(isE2E: false, teamID: "") == .file)
+        #expect(SuperDropKeyStoreChoice.choose(isE2E: true, teamID: "ABCDE12345") == .file, "a test never touches the Keychain")
+    }
+
+    @Test func firstComputersSpreadAroundMe() throws {
+        let doc = try Samples.load("slots.json")
+        let angles = try #require(doc["angles"] as? [String: Double])
+        #expect(angles.count >= 10)
+        for (slot, turn) in angles { #expect(abs(SuperDropMapSlots.angle(of: Int(slot)!) - turn) < 1e-9, "slot \(slot)") }
+        // two computers: right and left of me; three: one below too; four: and one above
+        let first = (0..<4).map { SuperDropMapSlots.angle(of: $0) }
+        #expect(first == [0.25, 0.75, 0.5, 0.0])
+        // every ring's places are distinct and evenly spaced when the ring is full, and no two slots of the map share an angle on one ring
+        for ring in 0..<4 {
+            let count = SuperDropMapSlots.capacity(ofRing: ring)
+            let start = (0..<ring).reduce(0) { $0 + SuperDropMapSlots.capacity(ofRing: $1) }
+            let turns = (0..<count).map { SuperDropMapSlots.angle(of: start + $0) }.sorted()
+            #expect(Set(turns.map { Int(($0 * 1_000_000).rounded()) }).count == count, "ring \(ring)")
+            for i in 1..<turns.count { #expect(abs((turns[i] - turns[i - 1]) - 1.0 / Double(count)) < 1e-9, "ring \(ring)") }
+        }
+        // each next computer goes into the biggest gap left: with k of 8 placed, the gap between neighbours is never more than twice the smallest
+        for k in 2...8 {
+            let turns = (0..<k).map { SuperDropMapSlots.angle(of: $0) }.sorted()
+            let gaps = zip(turns, turns.dropFirst() + [turns[0] + 1]).map { $1 - $0 }
+            #expect(gaps.max()! <= gaps.min()! * 2 + 1e-9, "\(k) computers")
+        }
+    }
+
     @Test func aMapHoldsAtMostHundredComputers() {
         let me = SuperDropID(bytes: Array(repeating: 0, count: 20))!
         func id(_ i: Int) -> SuperDropID {

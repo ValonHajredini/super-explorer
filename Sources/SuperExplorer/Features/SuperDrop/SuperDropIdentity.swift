@@ -12,8 +12,9 @@ struct SuperDropStoredIdentity: Codable, Equatable {
     var hardwareID: String?
 }
 
-/// Where the key lives. The real app uses the Keychain; under `SE_E2E=1` a file in the app's own user-data folder, so a test never
-/// touches the developer's Keychain (and never raises its prompt).
+/// Where the key lives (`SuperDropKeyStoreChoice`): the Keychain in a build signed with a Team ID (the Developer ID release); a file in
+/// the app's own user-data folder in every other build — an ad-hoc development build, which a Keychain item would block with a question
+/// after each rebuild — and always under `SE_E2E=1`, so a test never touches the developer's Keychain (and never raises its prompt).
 protocol SuperDropKeyStore: AnyObject {
     /// "keychain" | "file" — what `features.superdrop.keyStore` says.
     var name: String { get }
@@ -26,7 +27,8 @@ struct SuperDropKeyStoreError: Error, CustomStringConvertible {
     var description: String
 }
 
-/// `<SE_USER_DATA>/superdrop/identity.json` (mode 0600 in a 0700 folder).
+/// `<user data>/superdrop/identity.json` (mode 0600 in a 0700 folder): `~/Library/Application Support/Super Explorer/superdrop/identity.json`
+/// for a build with no Team ID, `<SE_USER_DATA>/superdrop/identity.json` under e2e.
 final class SuperDropFileKeyStore: SuperDropKeyStore {
     let name = "file"
     private let url: URL
@@ -60,7 +62,7 @@ final class SuperDropFileKeyStore: SuperDropKeyStore {
 /// JSON of `SuperDropStoredIdentity` as its data. The login keychain (file-based) is used, not the data-protection one: that needs
 /// a `keychain-access-groups` entitlement, which an ad-hoc signed development build cannot have (-34018).
 ///
-/// What this means for a build: an item is readable without a question by the app that created it. A **new build of a development
+/// **Used only by a build signed with a Team ID** (`SuperDropKeyStoreChoice`). An item is readable without a question by the app that created it. A **new build of a development
 /// (ad-hoc signed) app is a different program to the Keychain** (the ad-hoc identity is the file's hash), so after a rebuild macOS asks
 /// once "Super Explorer wants to use your confidential information stored in 'Super Drop' in your keychain" — Deny keeps the old ID
 /// untouched (`load` throws, no new key is made over it). A Developer ID build keeps access across updates (same signing identity).
