@@ -66,6 +66,13 @@ final class TabsFeature: Feature {
                 id: "tabs.open-in-new-window", order: 4, group: 1,
                 title: { ContextMenuTitles.openInNewWindow(count: $0.selection.count) }, when: { Tabs.isOnlyFolders($0.selection) },
                 run: { ctx in Tabs.openFolders(ctx.selection, in: ctx, as: .window) }, symbol: "macwindow.badge.plus"))
+
+        // TB2: where the focused window's first tab starts and why (strip coordinates, top-left origin like the elements' frames)
+        app.testState.add(
+            TestStateContribution(id: "tabs") {
+                guard let strip = AppServices.shared.windows.focused?.tabStrip else { return [:] }
+                return ["strip": strip.leadingReport]
+            })
     }
 }
 
