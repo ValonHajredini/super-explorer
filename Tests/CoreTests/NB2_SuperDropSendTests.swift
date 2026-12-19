@@ -52,6 +52,23 @@ struct NB2_SuperDropFrameTests {
         }
     }
 
+    /// A reader MUST NOT depend on the order of the members (rule book §9.1): the sample with its members
+    /// in another order decodes to the very message the canonical offer sample does.
+    @Test func membersInAnotherOrderDecodeToTheSameMessage() throws {
+        let doc = try FrameSamples.load("frames.json")
+        let list = try #require(doc["control"] as? [[String: Any]])
+        func decoded(_ item: [String: Any]) throws -> SuperDropMessage {
+            let json = Data((item["json"] as! String).utf8)
+            guard case .success(let message) = SuperDropMessages.decode(json) else { throw CocoaError(.coderReadCorrupt) }
+            return message
+        }
+        let canonical = try #require(list.first { ($0["name"] as? String) == "offer" })
+        let reordered = try #require(list.first { ($0["name"] as? String)?.hasPrefix("offer with its members in another order") == true })
+        #expect(try decoded(reordered) == decoded(canonical))
+        #expect((reordered["encodes"] as? Bool) == false)
+        #expect((reordered["json"] as! String) != (canonical["json"] as! String))
+    }
+
     @Test func dataFramesRoundTrip() throws {
         let doc = try FrameSamples.load("frames.json")
         for item in try #require(doc["data"] as? [[String: Any]]) {
