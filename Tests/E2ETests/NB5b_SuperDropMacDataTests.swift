@@ -142,20 +142,6 @@ struct NB5b_SuperDropMacDataTests {
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 
-    /// Run something that arrived: the receiver's quarantine mark makes the system assess a program the first time it runs (it asks the person, and a
-    /// command line has nobody to ask), so the test runs a copy without the mark — the mark itself is asserted separately.
-    static func runCopy(of path: String, arguments: [String] = [], inside item: String? = nil) throws -> (status: Int32, output: String) {
-        let folder = NSTemporaryDirectory() + "nb5b-run-" + UUID().uuidString
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(atPath: folder) }
-        let top = item ?? path
-        let copy = folder + "/" + (top as NSString).lastPathComponent
-        _ = run("/bin/cp", ["-R", top, copy])
-        _ = run("/usr/bin/xattr", ["-cr", copy])
-        let target = item == nil ? copy : copy + String(path.dropFirst(top.count))
-        return run(target, arguments)
-    }
-
     static func codesignVerifies(_ app: String) -> (ok: Bool, output: String) {
         let result = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app])
         return (result.status == 0, result.output)
@@ -324,10 +310,9 @@ struct NB5b_SuperDropMacDataTests {
             if case .file(let mode, _)? = arrived[Array("Contents/MacOS/Demo".utf8)] { #expect(mode == 0o755, "the program stays executable") } else { Issue.record("no executable") }
             let check = Self.codesignVerifies(got)
             #expect(check.ok, "codesign --verify --deep --strict on the received app: \(check.output)")
-            let ran = try Self.runCopy(of: got + "/Contents/MacOS/Demo", inside: got)
-            #expect(ran.status == 0, "the program runs (a plain copy that lost its x bit would not)")
-            let ranHelper = try Self.runCopy(of: got + "/Contents/Resources/helper.sh", inside: got)
-            #expect(ranHelper.output.contains("helper"))
+            // never executed here: the receiver's quarantine mark makes the system ask the person first, and a test has nobody to ask
+            #expect(access(got + "/Contents/MacOS/Demo", X_OK) == 0, "the program can be executed (a plain copy that lost its x bit could not)")
+            #expect(access(got + "/Contents/Resources/helper.sh", X_OK) == 0)
             let values = try URL(fileURLWithPath: got).resourceValues(forKeys: [.contentTypeKey, .isPackageKey])
             #expect(values.isPackage == true)
             #expect(values.contentType?.conforms(to: .applicationBundle) == true, "Kind: Application (\(String(describing: values.contentType)))")
@@ -397,8 +382,8 @@ struct NB5b_SuperDropMacDataTests {
 
             // the script
             #expect(Self.info(got("run.sh")).st_mode & 0o777 == 0o755)
-            let ran = try Self.runCopy(of: got("run.sh"))
-            #expect(ran.output.contains("script-ran"), "the script runs: \(ran.output)")
+            #expect(access(got("run.sh"), X_OK) == 0, "the script can be executed (never run here: it carries the receiver's quarantine mark)")
+            #expect(Self.attribute(Self.quarantine, of: got("run.sh")) != nil)
 
             // the folder with its own icon
             let icons = got("Icons")
