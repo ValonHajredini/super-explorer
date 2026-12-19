@@ -106,12 +106,13 @@ struct NB5_SuperDropNamesTests {
 
     // MARK: Mac to "Windows"
 
-    @Test("To a computer with Windows' rules: Report: 3?.pdf, CON.txt and a trailing dot arrive legal; the receiver's card, its row, its Show list and the sender's line say the same, and the files are intact")
-    func macToWindows() async throws {
+    @Test("To a computer with Windows' rules: Report: 3?.pdf, CON.txt and a trailing dot arrive legal; the receiver's card, its row, its Show list and the sender's line say the same, and the files are intact", arguments: [Appearance.light, Appearance.dark])
+    func macToWindows(appearance: Appearance) async throws {
+        let suffix = appearance == .dark ? "-dark" : ""
         var net = try SuperDropSendTests.Net()
         defer { net.delete() }
         let (anna, office) = try await Self.pairWith(
-            &net, receiverEnv: ["SE_SUPERDROP_RECEIVER_RULES": "windows", "SE_COPY_THROTTLE_MS": "250"], senderEnv: ["SE_COPY_THROTTLE_MS": "250"])
+            &net, receiverEnv: ["SE_SUPERDROP_RECEIVER_RULES": "windows", "SE_COPY_THROTTLE_MS": "250"], senderEnv: ["SE_COPY_THROTTLE_MS": "250"], appearance: appearance)
         do {
             let documents = anna.home.path("Documents")
             let docs = (documents as NSString).appendingPathComponent("Docs")
@@ -140,7 +141,7 @@ struct NB5_SuperDropNamesTests {
             let rowEls = try await office.app.elements(target: "transfers")
             let rowLine = try #require(rowEls.first { $0.identifier == "transfers.row.0.names.line" }, "\(rowEls.map(\.identifier))")
             #expect((rowLine.label + " " + rowLine.value).contains("5 names were changed on OFFICE-PC"))
-            try await office.app.screenshot("NB5-names-changed", target: "transfers")
+            try await office.app.screenshot("NB5-names-changed\(suffix)", target: "transfers")
 
             try await office.app.waitUntil(timeout: 90, "saved") { Many.incoming($0)["state"].string == "saved" }
             try await anna.app.waitUntil(timeout: 30, "sent") { Many.outgoing($0)["state"].string == "sent" }
@@ -166,7 +167,7 @@ struct NB5_SuperDropNamesTests {
             #expect((senderLine.label + " " + senderLine.value).contains("5 names were changed on OFFICE-PC"))
             try await anna.app.click(identifier: "superdrop.names:\(officeID).show")
             try await Task.sleep(for: .milliseconds(600))  // the popover opens
-            try await anna.app.screenshot("NB5-names-list")
+            try await anna.app.screenshot("NB5-names-list\(suffix)")
             #expect(SuperDropSendTests.isClean(office.downloadsListing(), except: ["Docs"]), "\(office.downloadsListing())")
         } catch {
             await anna.app.quit(); await office.app.quit()
