@@ -337,7 +337,10 @@ public struct SuperDropMacApplication: Sendable {
                     guard SuperDropMacRules.isValidName(name), !SuperDropMacRules.isDenied(name) else { continue }
                     _ = value.withUnsafeBytes { fsetxattr(fd, name, $0.baseAddress, $0.count, 0, 0) }  // a volume that refuses is no failure
                 }
-                fchmod(fd, SuperDropMacRules.safeMode(mac.mode, isFolder: isFolder))
+                // a file is made 0644 and a folder 0755 (less the umask): most items already have the mode, and a `fstat` costs a tenth of a `fchmod`
+                let wanted = SuperDropMacRules.safeMode(mac.mode, isFolder: isFolder)
+                var current = stat()
+                if fstat(fd, &current) != 0 || Int(current.st_mode & 0o7777) != Int(wanted) { fchmod(fd, wanted) }
             }
         case .windows:
             if SuperDropMacRules.needsStream(mac, link: link) {
