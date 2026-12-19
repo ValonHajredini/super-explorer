@@ -84,11 +84,21 @@ public enum SuperDropPaths {
 public struct SuperDropList: Sendable {
     /// One accepted entry, its path cleaned.
     public struct Entry: Equatable, Sendable {
-        public var components: [String]
+        /// The cleaned path, components joined by `/`. Kept as one string, not as an array of strings: a hostile list may hold a million entries
+        /// 128 levels deep, and the components of each would cost far more memory than the path itself.
+        public var path: String
         public var size: Int64
         public var isFolder: Bool
-        public var path: String { components.joined(separator: "/") }
-        public var topLevelName: String { components[0] }
+        /// The cleaned components (a component never holds a `/`).
+        public var components: [String] { path.split(separator: "/", omittingEmptySubsequences: false).map(String.init) }
+        public var topLevelName: String { String(path.prefix { $0 != "/" }) }
+        /// Is this a top-level item (a path of one component)?
+        public var isTopLevel: Bool { !path.utf8.contains(UInt8(ascii: "/")) }
+        public init(path: String, size: Int64, isFolder: Bool) {
+            self.path = path
+            self.size = size
+            self.isFolder = isFolder
+        }
     }
 
     public let offer: SuperDropOffer
@@ -140,7 +150,7 @@ public struct SuperDropList: Sendable {
                 topCount += 1
                 if firstTop.count < SuperDropOffer.maxItems { firstTop.append(SuperDropOfferItem(name: entry.path, isFolder: entry.isFolder)) }
             }
-            entries.append(Entry(components: components, size: entry.isFolder ? 0 : entry.size, isFolder: entry.isFolder))
+            entries.append(Entry(path: components.joined(separator: "/"), size: entry.isFolder ? 0 : entry.size, isFolder: entry.isFolder))
         }
         if last {
             isComplete = true

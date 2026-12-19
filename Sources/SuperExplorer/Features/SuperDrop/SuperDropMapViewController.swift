@@ -117,17 +117,26 @@ struct SuperDropMapView: View {
         .animation(.default, value: exchanges.asking.first?.transferID)
     }
 
+    /// The map never runs out of its area: when the area is smaller than the rings need (a taller question card under it, a small
+    /// window) the WHOLE map is scaled down to fit, rings, nodes and words together, down to `minimumScale`; below that the pane
+    /// scrolls (SP1's smallest pane), centred on me.
+    private static let minimumScale: CGFloat = 0.6
+
     private var mapArea: some View {
         let need = Plan.need(rings: ringCount)
-        return ScrollView([.horizontal, .vertical]) {
-            // the map fills the pane and grows past it only when the pane is smaller than `need`: then the pane scrolls
-            GeometryReader { proxy in
-                map(Plan(canvas: proxy.size, rings: ringCount, hasPeers: !service.peers.isEmpty))
-                    .frame(width: proxy.size.width, height: proxy.size.height)
+        return GeometryReader { proxy in
+            let scale = max(Self.minimumScale, min(1, proxy.size.width / need.width, proxy.size.height / need.height))
+            // the map is laid out as if the area were `1 / scale` times bigger, then drawn at `scale`
+            let canvas = CGSize(width: max(need.width, proxy.size.width / scale), height: max(need.height, proxy.size.height / scale))
+            ScrollView([.horizontal, .vertical]) {
+                map(Plan(canvas: canvas, rings: ringCount, hasPeers: !service.peers.isEmpty))
+                    .frame(width: canvas.width, height: canvas.height)
+                    .scaleEffect(scale, anchor: .topLeading)
+                    .frame(width: canvas.width * scale, height: canvas.height * scale, alignment: .topLeading)
             }
-            .frame(minWidth: need.width, minHeight: need.height)
+            .defaultScrollAnchor(.center)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .defaultScrollAnchor(.center)
         .focusable()
         .focusEffectDisabled()
         .onKeyPress(keys: [.leftArrow, .upArrow]) { _ in move(by: -1) }

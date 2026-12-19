@@ -10,7 +10,7 @@ public final class SuperDropTreeWriter: @unchecked Sendable {
     /// `O_RESOLVE_BENEATH` (macOS 15): the kernel itself refuses any lookup that leaves the directory. Extra, the names are single components anyway.
     private static let resolveBeneath: Int32 = 0x1000
 
-    private let rootFD: Int32
+    private var rootFD: Int32
     private var directories: [String: Int32] = [:]
     private var fileFD: Int32 = -1
     private static let cacheLimit = 64
@@ -72,7 +72,11 @@ public final class SuperDropTreeWriter: @unchecked Sendable {
         endFileQuietly()
         for fd in directories.values { Darwin.close(fd) }
         directories = [:]
-        if rootFD >= 0 { Darwin.close(rootFD) }
+        // closed once: a second close of a number the system has handed out again would close somebody else's descriptor
+        if rootFD >= 0 {
+            Darwin.close(rootFD)
+            rootFD = -1
+        }
     }
 
     private func endFileQuietly() {
@@ -84,6 +88,7 @@ public final class SuperDropTreeWriter: @unchecked Sendable {
 
     /// The fd of the folder `components` below the root, opened from its parent (cached; the cache is small and starts over when full).
     private func directory(_ components: [String]) throws -> Int32 {
+        guard rootFD >= 0 else { throw Failure.cannotOpenRoot }
         if components.isEmpty { return rootFD }
         let key = components.joined(separator: "/")
         if let fd = directories[key] { return fd }

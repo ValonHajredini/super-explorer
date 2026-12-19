@@ -113,7 +113,8 @@ struct SuperDropQuestionCard: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("\(prefix).more")
             }
-            Text(ByteCountFormatter.string(fromByteCount: question.offer.size, countStyle: .file))
+            // "1,030 items · 963 KB": what it all adds up to (the names above are only the top level)
+            Text(Formatting.itemCount(question.offer.itemCount) + " · " + ByteCountFormatter.string(fromByteCount: question.offer.size, countStyle: .file))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("\(prefix).detail")

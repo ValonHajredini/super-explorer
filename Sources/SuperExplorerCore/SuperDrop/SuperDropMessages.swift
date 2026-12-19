@@ -353,32 +353,45 @@ public enum SuperDropMessages {
 }
 
 public enum SuperDropJSON {
-    /// Does the object (already known to be valid JSON) have the same member name twice at its top level? Names are compared after
-    /// their escapes are read (`"\u0074"` is `t`). Only the top level matters: nothing nested is read by name.
+    /// Does any object in the text (already known to be valid JSON) have the same member name twice? Names are compared after their escapes
+    /// are read (`"\u0074"` is `t`). Every object is looked at, the entries of a `list` and the items of an `offer` included: readers disagree
+    /// about which of two equal members wins, and a path or a size is not a thing to be ambiguous about.
     public static func hasDuplicateMember(_ json: Data) -> Bool {
         let bytes = [UInt8](json)
-        var seen = Set<String>()
-        var depth = 0
+        // one set per open container; an array's stays empty (a string in an array is never followed by a colon)
+        var stack: [Set<String>] = []
         var i = 0
         while i < bytes.count {
             let byte = bytes[i]
             switch byte {
-            case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1
-            case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
+            case UInt8(ascii: "{"), UInt8(ascii: "["): stack.append([])
+            case UInt8(ascii: "}"), UInt8(ascii: "]"): if !stack.isEmpty { stack.removeLast() }
             case UInt8(ascii: "\""):
                 var j = i + 1
-                while j < bytes.count, bytes[j] != UInt8(ascii: "\"") { j += bytes[j] == UInt8(ascii: "\\") ? 2 : 1 }
+                var escaped = false
+                while j < bytes.count, bytes[j] != UInt8(ascii: "\"") {
+                    if bytes[j] == UInt8(ascii: "\\") {
+                        escaped = true
+                        j += 2
+                    } else {
+                        j += 1
+                    }
+                }
                 guard j < bytes.count else { return false }
-                if depth == 1 {
-                    var k = j + 1
-                    while k < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[k]) { k += 1 }
-                    if k < bytes.count, bytes[k] == UInt8(ascii: ":") {
+                var k = j + 1
+                while k < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[k]) { k += 1 }
+                if k < bytes.count, bytes[k] == UInt8(ascii: ":"), !stack.isEmpty {
+                    let name: String
+                    if escaped {
                         let literal = Data(bytes[i...j])
                         guard let wrapped = try? JSONSerialization.jsonObject(with: Data("[".utf8) + literal + Data("]".utf8)) as? [String],
-                            let name = wrapped.first
+                            let first = wrapped.first
                         else { return false }
-                        if !seen.insert(name).inserted { return true }
+                        name = first
+                    } else {
+                        name = String(decoding: bytes[(i + 1)..<j], as: UTF8.self)  // no escape: the bytes are the name (the cheap, usual case)
                     }
+                    if !stack[stack.count - 1].insert(name).inserted { return true }
                 }
                 i = j
             default: break

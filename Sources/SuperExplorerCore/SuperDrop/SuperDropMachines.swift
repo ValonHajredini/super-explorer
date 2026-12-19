@@ -132,7 +132,8 @@ public struct SuperDropReceiveMachine: Sendable {
         case .answerTimeout:
             return phase == .asking ? end(.noAnswer) : []
         case .idleTimeout:
-            return phase == .receiving ? [.send(.error(code: "internal", id: offer?.id))] + end(.failed(.timedOut)) : []
+            // also while the person has said yes and the rest of the list is still to come: that wait must not be endless either
+            return phase == .receiving || isAcceptPending ? [.send(.error(code: "internal", id: offer?.id))] + end(.failed(.timedOut)) : []
         case .received(let message):
             return received(message)
         case .dataReceived(let offset, let count):

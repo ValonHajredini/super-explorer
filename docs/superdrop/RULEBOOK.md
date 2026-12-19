@@ -264,8 +264,8 @@ Everything after the handshake is a sequence of **frames** in each direction:
 - A frame that is longer than these limits, or has a type other than 1 or 2, or a control payload that is not a JSON object, or a message
   that lacks a required member, or whose member has the wrong type or value, or an unknown `t`: the reader **closes the connection and
   sends no answer** (no error message: an attacker learns nothing). Unknown **members** of a known message are ignored (§9.8).
-- **Member order never matters.** A reader accepts the members of a message in any order. **A member name that appears twice** in one
-  control message (compared after JSON escapes are read: `"\u0074"` is `t`), whatever its value, is a bad message: the reader closes the
+- **Member order never matters.** A reader accepts the members of a message in any order. **A member name that appears twice** in any one
+  JSON object of a control message — the message itself, and also every object inside it (an entry of `entries`, an item of `items`) — (compared after JSON escapes are read: `"\u0074"` is `t`), whatever its value, is a bad message: the reader closes the
   connection with no answer (readers disagree about "first wins" and "last wins", so neither is allowed to decide; NB1's TXT rule is "first wins" because RFC 6763 §6.4 says so for TXT records, and a record can be read by a browser that is not ours — a connection is only ever read by an app of ours, so the safer rule, refusing, is used here). The order in the
   samples is only what a writer SHOULD produce (the Mac app writes `t` first, then the members in the order of the table in §9.3);
   `encodes: true` in `samples/frames.json` means a writer that uses that order MUST produce those very bytes; decode tests compare the
@@ -360,8 +360,8 @@ Rules:
 11. **A sender keeps one transfer per computer going.** A second transfer to the same computer (same ID) **waits in line**: it opens its
     connection when the first has ended (any way), and shows "Waiting for the transfer before it…" until then. Transfers to different computers run side by side.
     One connection carries one transfer.
-12. **A transfer that stands still is ended.** After `accept` each side restarts a **60 second** clock whenever the other side shows
-    life: the receiver on every frame it gets; the sender whenever the network took a piece it wrote, and again when it sent `done`
+12. **A transfer that stands still is ended.** After the person's yes (also while the receiver is still waiting for the rest of the list) each side
+    restarts a **60 second** clock whenever the other side shows life: the receiver on every frame it gets; the sender whenever the network took a piece it wrote, and again when it sent `done`
     (now it waits for `saved`). When the clock runs out the receiver sends `{"t":"error","code":"internal","id":…}`, the sender sends
     `{"t":"cancel","id":…}`; each then removes what it holds, closes the connection and shows the "NAME can’t be reached." sentence of §9.4.
     Without this a peer that goes silent after `accept` would hold one of the 4 places for ever.

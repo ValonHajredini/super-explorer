@@ -277,6 +277,57 @@ struct NB4_SuperDropTreeWriterTests {
     }
 }
 
+@Suite("NB4 · review: holes found by reading")
+struct NB4_SuperDropReviewTests {
+    /// Closing the writer twice (an explicit close, then `deinit`) must not close a descriptor number the system has handed out again.
+    @Test func theWriterClosesItsRootOnce() throws {
+        let s = try Scratch()
+        try s.dir("root")
+        let writer = try SuperDropTreeWriter(root: s.path("root"))
+        writer.close()
+        // the number the writer gave back is the lowest free one: the next open takes it
+        let other = open(s.path("root").path, O_RDONLY)
+        defer { Darwin.close(other) }
+        writer.close()
+        #expect(fcntl(other, F_GETFD) >= 0, "a second close() closed somebody else's descriptor")
+        #expect(throws: (any Error).self) { try writer.makeFolder(["late"]) }
+    }
+
+    /// The person said yes and the sender then stands still before the end of the list: the 60 s clock ends it (it used to wait for ever).
+    @Test func aListThatNeverEndsAfterAcceptIsEnded() {
+        var m = SuperDropReceiveMachine(helloName: "Me", os: "mac", freeBytes: nil)
+        let id = "0123456789abcdef0123456789abcdef"
+        _ = m.handle(.start)
+        _ = m.handle(.received(.hello(versions: [1], name: "A", os: "mac")))
+        _ = m.handle(.received(.offer(SuperDropOffer(id: id, count: 2, folders: 0, size: 10, top: 2, items: [.init(name: "a"), .init(name: "b")]))))
+        _ = m.handle(.userAccepted)
+        #expect(m.isAcceptPending)
+        _ = m.handle(.received(.list(id: id, part: 0, entries: [.init(path: "a", size: 4)], last: false)))
+        #expect(m.handle(.idleTimeout) == [.send(.error(code: "internal", id: id)), .finish(.failed(.timedOut))])
+    }
+
+    @Test func aTreeDeeperThanTheWireAllowsIsRefusedByTheWalkNotRunOutOfStack() throws {
+        let s = try Scratch()
+        var path = "top"
+        for _ in 0..<(SuperDropPaths.maxDepth + 5) { path += "/d" }
+        try s.dir(path)
+        #expect(throws: (any Error).self) { try SuperDropWalker.walk([s.path("top")]) }
+    }
+
+    @Test func aMemberNamedTwiceInsideAnEntryRefusesTheMessage() {
+        let json = #"{"t":"list","id":"0123456789abcdef0123456789abcdef","part":0,"entries":[{"p":"a.txt","p":"../x","s":1}],"last":true}"#
+        #expect(SuperDropMessages.decode(Data(json.utf8)) == .failure(.invalid("duplicate member")))
+    }
+
+    @Test func theComponentsOfAnEntryAreItsCleanedPath() throws {
+        let list = [SuperDropEntry(path: "A", isFolder: true), SuperDropEntry(path: "A/b", isFolder: true), SuperDropEntry(path: "A/b/c d.txt", size: 1)]
+        var accumulator = SuperDropList(offer: offer(for: list))
+        #expect(accumulator.add(part: 0, entries: list, last: true) == nil)
+        #expect(accumulator.entries.map(\.components) == [["A"], ["A", "b"], ["A", "b", "c d.txt"]])
+        #expect(accumulator.entries.map(\.isTopLevel) == [true, false, false])
+    }
+}
+
 @Suite("NB4 · one transfer of many items over the real line (loopback)", .serialized)
 struct NB4_SuperDropSessionTests {
     /// A tree of `folders` folders with `files` small files in total, nested three deep. Returns the top folder.
@@ -395,6 +446,22 @@ struct NB4_SuperDropSessionTests {
         #expect(await h.until { h.questions.count == 1 })
         h.sessions.all[0].accept()
         #expect(await h.until({ log.end.get != nil && h.receiverEnds.count == 1 }, seconds: 20))
+        #expect(log.end.get != .done)
+        #expect(h.allNames == [])
+    }
+
+    /// The hash itself, not the size: the file has the right length and a SHA-256 that is not its own.
+    @Test func aWrongHashOfARightSizedFileEndsEverythingAndNothingStays() async throws {
+        let h = try await SessionHarness()
+        defer { h.stop() }
+        let tree = try makeTree(h, name: "Photos", files: 5)
+        let (sender, log) = try h.sender(forAll: [tree])
+        sender.lieAboutDigest = true
+        sender.start()
+        #expect(await h.until { h.questions.count == 1 })
+        h.sessions.all[0].accept()
+        #expect(await h.until({ log.end.get != nil && h.receiverEnds.count == 1 }, seconds: 20))
+        #expect(h.receiverEnds.all == [.failed(.checksum)])
         #expect(log.end.get != .done)
         #expect(h.allNames == [])
     }

@@ -107,6 +107,13 @@ struct SuperDropManyFilesTests {
             let els = try await office.app.elements()
             #expect(els.identifiers(withPrefix: "superdrop.question.map.item").count == 2)
             #expect(els.contains { $0.identifier == "superdrop.question.map.detail" })
+            // the card is a bar under the map: the whole map (this Mac, the other computer and their words) is scaled to the room above it
+            let card = try #require(els.first { $0.identifier == "superdrop.question.map" })
+            let annaID = try await anna.id()
+            for id in ["superdrop.me", "superdrop.peer:\(annaID)"] {
+                let node = try #require(els.first { $0.identifier == id }, "\(id)")
+                #expect(node.frame.maxY <= card.frame.minY + 1, "\(id) ends above the question card")
+            }
             try await office.app.screenshot("NB4-question-many-items")
 
             try await office.app.click(identifier: "superdrop.question.map.accept")

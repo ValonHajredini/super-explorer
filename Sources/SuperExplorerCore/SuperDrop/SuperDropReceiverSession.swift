@@ -104,7 +104,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     }
 
     private func received(_ frame: SuperDropFrame) {
-        if machine.phase == .receiving { armIdleTimer() }
+        if machine.phase == .receiving || machine.isAcceptPending { armIdleTimer() }
         switch frame {
         case .control(let json):
             switch SuperDropMessages.decode(json) {
@@ -214,7 +214,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         writer?.close()
         writer = nil
         guard let list = machine.list, let holder else { return run(machine.handle(.verified(false))) }
-        let tops = list.entries.filter { $0.components.count == 1 }.map { (name: $0.components[0], isFolder: $0.isFolder) }
+        let tops = list.entries.filter(\.isTopLevel).map { (name: $0.path, isFolder: $0.isFolder) }
         do {
             saved = try ops.landReceived(holder, tops: tops, in: destination)
         } catch {

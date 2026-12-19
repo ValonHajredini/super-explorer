@@ -29,6 +29,8 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     private let idleSeconds: Double
     private var handle: FileHandle?
     private var hasher = SHA256()
+    /// Tests only (`@testable`): say a wrong SHA-256 in every `fileend`, as a sender with a damaged disk or a hostile one would.
+    var lieAboutDigest = false
     /// Bytes of the current file handed to the network.
     private var fileSent: Int64 = 0
     /// Bytes of all files handed to the network.
@@ -158,7 +160,8 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
             guard fileSent == entry.size else { return run(machine.handle(.diskFailed)) }
             try? handle.close()
             self.handle = nil
-            let digest = SuperDropHex.encode(Array(hasher.finalize()))
+            var digest = SuperDropHex.encode(Array(hasher.finalize()))
+            if lieAboutDigest { digest = String(digest.first == "0" ? "1" : "0") + digest.dropFirst() }
             nextFile += 1
             line.send(.control(SuperDropMessages.encode(.fileEnd(id: offer.id, index: index, sha256: digest)))) { [self] ok in
                 queue.async { [self] in

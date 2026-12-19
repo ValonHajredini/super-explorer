@@ -429,6 +429,16 @@
    "error": "invalid"
   },
   {
+   "name": "a member name twice inside a list entry (the second path would be a way out)",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a.txt\",\"p\":\"../x\",\"s\":1,\"d\":false}],\"last\":true}",
+   "error": "invalid"
+  },
+  {
+   "name": "a member name twice inside an offer item",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":1,\"top\":1,\"items\":[{\"name\":\"a\",\"name\":\"b\"}]}",
+   "error": "invalid"
+  },
+  {
    "name": "offer without count",
    "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"folders\":0,\"size\":1,\"top\":1,\"items\":[{\"name\":\"a\"}]}",
    "error": "missing"

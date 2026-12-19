@@ -682,12 +682,17 @@ struct NB2_SuperDropLandingTests {
 
 @Suite("NB2 · a member named twice")
 struct NB2_SuperDropDuplicateMemberTests {
-    @Test func duplicatesAreFoundAtTheTopLevelOnly() {
+    @Test func duplicatesAreFoundInEveryObject() {
         func dup(_ text: String) -> Bool { SuperDropJSON.hasDuplicateMember(Data(text.utf8)) }
         #expect(dup(#"{"t":"x","t":"y"}"#))
         #expect(dup(#"{"t":"x","\u0074":"y"}"#))
         #expect(dup(#"{"a":1, "b" : 2, "a" :3}"#))
-        #expect(!dup(#"{"t":"x","v":[1,2],"n":{"t":1,"t":2}}"#))  // nothing nested is read by name
+        #expect(dup(#"{"t":"x","v":[1,2],"n":{"t":1,"t":2}}"#))  // NB4 reads nested members too (list entries, offer items)
+        #expect(dup(#"{"t":"list","d":[{"p":"a","p":"../x","s":1}]}"#))
+        #expect(dup(#"{"t":"list","d":[{"p":"a","s":1},{"p":"b","\u0073":1,"s":2}]}"#))
+        #expect(!dup(#"{"t":"list","d":[{"p":"a","s":1},{"p":"a","s":1}]}"#))  // the same names in different objects are not a duplicate
+        #expect(!dup(#"{"t":"x","a":{"t":1},"b":{"t":2}}"#))
+        #expect(!dup(#"{"t":["t","t"],"u":"t"}"#))  // strings in an array are values
         #expect(!dup(#"{"t":"a \"t\":", "id":"t"}"#))  // a value that looks like a member
         #expect(!dup(#"{"t":"hello","v":[1],"name":"x","os":"mac"}"#))
     }

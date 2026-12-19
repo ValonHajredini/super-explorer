@@ -121,7 +121,7 @@ public enum SuperDropWalker {
             if isFolder {
                 manifest.entries.append(.init(path: name, size: 0, isFolder: true, top: top))
                 manifest.folderCount += 1
-                try walkFolder(path: path, wirePath: name, top: top, into: &manifest, scanned: &scanned, isCancelled: isCancelled, progress: progress)
+                try walkFolder(path: path, wirePath: name, top: top, depth: 1, into: &manifest, scanned: &scanned, isCancelled: isCancelled, progress: progress)
             } else {
                 if info.st_size > SuperDropOffer.maxSize { throw SuperDropWalkFailure.tooBig }
                 manifest.entries.append(.init(path: name, size: Int64(info.st_size), isFolder: false, top: top))
@@ -149,10 +149,12 @@ public enum SuperDropWalker {
     }
 
     private static func walkFolder(
-        path: String, wirePath: String, top: Int, into manifest: inout SuperDropManifest, scanned: inout Int,
+        path: String, wirePath: String, top: Int, depth: Int, into manifest: inout SuperDropManifest, scanned: inout Int,
         isCancelled: @Sendable () -> Bool, progress: @Sendable (Int) -> Void
     ) throws {
         if isCancelled() { throw SuperDropWalkFailure.cancelled }
+        // a tree deeper than the wire allows is refused here, before the recursion can run a thread out of stack
+        if depth > SuperDropPaths.maxDepth { throw SuperDropWalkFailure.name(path: path, .tooDeep) }
         let children = try read(path)
         for child in children {
             let childWire = wirePath + "/" + child.name
@@ -163,7 +165,7 @@ public enum SuperDropWalker {
                 manifest.entries.append(.init(path: childWire, size: 0, isFolder: true, top: top))
                 manifest.folderCount += 1
                 try walkFolder(
-                    path: path + "/" + child.name, wirePath: childWire, top: top, into: &manifest, scanned: &scanned,
+                    path: path + "/" + child.name, wirePath: childWire, top: top, depth: depth + 1, into: &manifest, scanned: &scanned,
                     isCancelled: isCancelled, progress: progress)
             case .file(let size):
                 if size > SuperDropOffer.maxSize { throw SuperDropWalkFailure.tooBig }
