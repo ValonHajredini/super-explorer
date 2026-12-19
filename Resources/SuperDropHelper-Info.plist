@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- NB3b: the login item inside Super Explorer (Contents/Library/LoginItems/Super Drop.app). Version and build are stamped by scripts/stamp-version.sh like the app's. -->
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>SuperDropHelper</string>
+    <key>CFBundleIconFile</key>
+    <string>icon</string>
+    <key>CFBundleIdentifier</key>
+    <string>app.superexplorer.SuperExplorer.superdrop-helper</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Super Drop</string>
+    <key>CFBundleDisplayName</key>
+    <string>Super Drop</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Super Explorer</string>
+    <key>NSSupportsAutomaticTermination</key>
+    <false/>
+    <key>NSSupportsSuddenTermination</key>
+    <false/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Super Drop keeps this Mac reachable for the files other computers send you with Super Drop, also while Super Explorer is closed.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_sxnearby._tcp</string>
+    </array>
+</dict>
+</plist>

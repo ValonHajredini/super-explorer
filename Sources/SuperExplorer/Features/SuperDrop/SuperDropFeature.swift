@@ -54,6 +54,19 @@ final class SuperDropFeature: Feature {
                     when: { _ in !SuperDropExchanges.shared.asking.isEmpty }, run: { _ in SuperDropExchanges.shared.asking.last?.decline(via: .test) }))
         }
 
+        // NB3b: the app's lock first (the login helper goes quiet), before anything announces; Settings ▸ Super Drop has the switch
+        SuperDropBackground.shared.start()
+        app.settingsPanes.add(
+            SettingsPaneContribution(
+                id: SuperDropBackground.paneID, order: 60, title: String(localized: "Super Drop"), symbol: symbol,
+                view: { AnyView(SuperDropSettingsView()) }, willShow: { SuperDropBackground.shared.refresh() }))
+        if AppServices.shared.environment.isE2E {
+            app.commands.add(
+                Command(
+                    id: "superdrop.test.background-turn-off", order: 481, title: "Super Drop: turn Receive when closed off",
+                    run: { _ in SuperDropBackground.shared.set(false) }))
+        }
+
         // NB3: the notifications — the delegate is set and the categories are made now, before the first window
         SuperDropNotifications.shared.start()
         if AppServices.shared.environment.isE2E {
@@ -131,6 +144,7 @@ enum SuperDropProbe {
             "selected": service.selected?.string ?? NSNull(),
         ]
         for (key, value) in SuperDropExchanges.shared.testState { result[key] = value }
+        result["background"] = SuperDropBackground.shared.testState
         result["endpoints"] = service.endpointTexts
         result["pid"] = Int(ProcessInfo.processInfo.processIdentifier)
         result["tls"] =

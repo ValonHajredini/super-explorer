@@ -45,6 +45,14 @@ app: build
 	mkdir -p "$(APP)/Contents/Resources/welcome" && cp Resources/welcome/*.jpg "$(APP)/Contents/Resources/welcome/"; \
 	for d in Resources/*.lproj; do [ -d "$$d" ] && cp -R "$$d" "$(APP)/Contents/Resources/"; done; true; \
 	printf 'APPL????' > "$(APP)/Contents/PkgInfo"; \
+	HELPER="$(APP)/Contents/Library/LoginItems/Super Drop.app"; \
+	mkdir -p "$$HELPER/Contents/MacOS" "$$HELPER/Contents/Resources"; \
+	cp "$$BIN/SuperDropHelper" "$$HELPER/Contents/MacOS/SuperDropHelper"; \
+	cp Resources/SuperDropHelper-Info.plist "$$HELPER/Contents/Info.plist"; \
+	scripts/stamp-version.sh "$$HELPER/Contents/Info.plist" $(STAMP_FLAGS); \
+	cp Resources/icon.icns "$$HELPER/Contents/Resources/icon.icns"; \
+	printf 'APPL????' > "$$HELPER/Contents/PkgInfo"; \
+	codesign --force --sign - --timestamp=none "$$HELPER"; \
 	codesign --force --sign - --timestamp=none "$(APP)"; \
 	codesign --verify --strict "$(APP)"; \
 	echo "built $(APP)"
