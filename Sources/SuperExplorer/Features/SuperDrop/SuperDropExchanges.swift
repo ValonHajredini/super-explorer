@@ -349,7 +349,8 @@ final class SuperDropExchanges {
             model.finish(.saved, saved: file, quarantined: quarantined)
             if let file {
                 _ = AppServices.shared.journal.record(.receive, items: [JournalItem(from: nil, to: file)])
-                notifications.announce(.received(file: file, name: model.displayName, sender: line, peer: peerID), transferID: model.transferID)
+                // the name it was saved under (a taken name is numbered), which is what the person will look for
+                notifications.announce(.received(file: file, name: file.lastPathComponent, sender: line, peer: peerID), transferID: model.transferID)
             }
         case .declined: model.finish(.declined)
         case .noAnswer: model.finish(.timedOut)
