@@ -302,7 +302,10 @@ struct NB5_SuperDropNamesTests {
             let said = try await Many.outgoing(anna.app.state())["status"].string ?? ""
             #expect(said == "OFFICE-PC can’t store files over 4 GB", "\(said)")
             let incoming = try await office.sd()["incoming"].array
-            #expect(incoming.isEmpty, "no question was ever shown for it: \(incoming)")
+            // like NB2's "not enough space": the receiver keeps ONE record (a card with Accept off, so the person knows what was refused and why), never a question
+            #expect(incoming.count == 1 && incoming[0]["state"].string == "failed" && incoming[0]["hasRoom"].bool == false, "\(incoming)")
+            #expect(incoming[0]["tooLargeLimit"].int == 4_294_967_295 && incoming[0]["bytes"].int == 0, "\(incoming)")
+            #expect(try await office.sd()["notifications"]["delivered"].array.isEmpty, "nothing is posted for a refused offer")
             #expect(office.downloadsListing().isEmpty, "\(office.downloadsListing())")
             try? FileManager.default.removeItem(atPath: path)
         } catch {
