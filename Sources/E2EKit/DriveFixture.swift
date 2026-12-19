@@ -49,7 +49,10 @@ public final class DriveFixture: @unchecked Sendable {
 
     /// Make an image of `megabytes` and mount it. `volumeName`: `nil` = one of its own (`SEDrive-<id>`); two fixtures given the same
     /// name and the same files are look-alikes — which is what a bookmark confuses (see `GetInfoLocator`).
-    public static func attach(volumeName: String? = nil, megabytes: Int = 4) throws -> DriveFixture {
+    ///
+    /// `fileSystem` is what `hdiutil create -fs` takes: `"HFS+"` (default), or `"MS-DOS FAT32"` for a memory stick's volume, which holds no file over 4 GiB − 1
+    /// (a FAT volume name is at most 11 capitals, and it needs about 40 MB).
+    public static func attach(volumeName: String? = nil, megabytes: Int = 4, fileSystem: String = "HFS+") throws -> DriveFixture {
         sweepStale()
         let work = try Fixture.make([:], prefix: String(folderPrefix.dropLast()))
         // the lock comes first: from here on the folder says whose it is
@@ -63,7 +66,7 @@ public final class DriveFixture: @unchecked Sendable {
         let image = work.path("drive.dmg"), mount = work.path("Drive")
         do {
             try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: true)
-            guard hdiutil(["create", "-size", "\(max(1, megabytes))m", "-fs", "HFS+", "-volname", name, "-layout", "NONE", image]) else {
+            guard hdiutil(["create", "-size", "\(max(1, megabytes))m", "-fs", fileSystem, "-volname", name, "-layout", "NONE", image]) else {
                 throw Failure(description: "hdiutil could not create \(image)")
             }
             // -nobrowse: the image never shows in Finder, on the desktop or in a sidebar
