@@ -47,11 +47,43 @@ final class SuperDropFeature: Feature {
             app.commands.add(
                 Command(
                     id: "superdrop.test.accept", order: 472, title: "Accept the Super Drop question",
-                    when: { _ in !SuperDropExchanges.shared.asking.isEmpty }, run: { _ in SuperDropExchanges.shared.asking.last?.accept() }))
+                    when: { _ in !SuperDropExchanges.shared.asking.isEmpty }, run: { _ in SuperDropExchanges.shared.asking.last?.accept(via: .test) }))
             app.commands.add(
                 Command(
                     id: "superdrop.test.decline", order: 473, title: "Decline the Super Drop question",
-                    when: { _ in !SuperDropExchanges.shared.asking.isEmpty }, run: { _ in SuperDropExchanges.shared.asking.last?.decline() }))
+                    when: { _ in !SuperDropExchanges.shared.asking.isEmpty }, run: { _ in SuperDropExchanges.shared.asking.last?.decline(via: .test) }))
+        }
+
+        // NB3: the notifications — the delegate is set and the categories are made now, before the first window
+        SuperDropNotifications.shared.start()
+        if AppServices.shared.environment.isE2E {
+            // what a press in the system's banner does, delivered through the same entry the real delegate calls (`handle`), also with no window open
+            func press(_ action: SuperDropNotificationResponse.Action, category: String) {
+                let center = SuperDropNotifications.shared
+                guard let content = center.newest(category: category) else { return }
+                center.handle(center.response(action, on: content))
+            }
+            let question = SuperDropNotificationCategory.question
+            let received = SuperDropNotificationCategory.received
+            let presses: [(String, String, SuperDropNotificationResponse.Action, String)] = [
+                ("accept", "Accept in the newest Super Drop notification", .accept, question),
+                ("decline", "Decline in the newest Super Drop notification", .decline, question),
+                ("tap", "Click the newest Super Drop question notification", .tap, question),
+                ("show", "Press Show in the newest Super Drop arrival notification", .show, received),
+            ]
+            for (index, item) in presses.enumerated() {
+                var command = Command(
+                    id: "superdrop.test.notification.\(item.0)", order: 474 + index, title: item.1, run: { _ in press(item.2, category: item.3) })
+                command.runWithoutWindow = { press(item.2, category: item.3) }
+                app.commands.add(command)
+            }
+            for (id, active) in [("superdrop.test.app-inactive", false), ("superdrop.test.app-active", true)] {
+                var command = Command(
+                    id: id, order: 480, title: active ? "Super Drop: the app is in front" : "Super Drop: the app is in the background",
+                    run: { _ in SuperDropNotifications.shared.pretendActive(active) })
+                command.runWithoutWindow = { SuperDropNotifications.shared.pretendActive(active) }
+                app.commands.add(command)
+            }
         }
 
         app.testState.add(TestStateContribution(id: "superdrop") { SuperDropProbe.snapshot() })
