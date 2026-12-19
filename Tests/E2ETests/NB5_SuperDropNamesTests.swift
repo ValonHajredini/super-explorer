@@ -73,7 +73,7 @@ struct NB5_SuperDropNamesTests {
 
             let sent = Self.byteTree(mix)
             let got = Self.byteTree(office.home.path("Downloads/Mix"))
-            #expect(sent.count == hard.count + 3 + 1, "the fixture: \(sent.count)")
+            #expect(sent.count == hard.count + 2, "the fixture: \(sent.count)")
             #expect(Set(got.keys) == Set(sent.keys), "every name arrives with the very same bytes")
             #expect(got == sent, "and every file with the very same content")
             #expect(got[Array("Project/.gitignore".utf8)] != nil, "a nested dot-file keeps its dot")
@@ -111,12 +111,14 @@ struct NB5_SuperDropNamesTests {
         var net = try SuperDropSendTests.Net()
         defer { net.delete() }
         let (anna, office) = try await Self.pairWith(
-            &net, receiverEnv: ["SE_SUPERDROP_RECEIVER_RULES": "windows", "SE_COPY_THROTTLE_MS": "120"], senderEnv: ["SE_COPY_THROTTLE_MS": "120"])
+            &net, receiverEnv: ["SE_SUPERDROP_RECEIVER_RULES": "windows", "SE_COPY_THROTTLE_MS": "250"], senderEnv: ["SE_COPY_THROTTLE_MS": "250"])
         do {
             let documents = anna.home.path("Documents")
             let docs = (documents as NSString).appendingPathComponent("Docs")
             let files = ["Report: 3?.pdf", "CON.txt", "ends with dot.", "fine.txt", "Sub/aux.tar.gz", "Sub/what?.txt"]
             for name in files { try Self.write(String(repeating: "content of \(name) ", count: 3000) + UUID().uuidString, to: (docs as NSString).appendingPathComponent(name)) }
+            // a big file keeps the transfer (and its row) on screen while the test looks at it
+            _ = try SuperDropSendTests.makeFile(in: docs, name: "big.bin", bytes: 3_000_000)
             let want: [String: String] = [
                 "Docs/Report: 3?.pdf": "Docs/Report_ 3_.pdf", "Docs/CON.txt": "Docs/CON_.txt", "Docs/ends with dot.": "Docs/ends with dot",
                 "Docs/Sub/aux.tar.gz": "Docs/Sub/aux_.tar.gz", "Docs/Sub/what?.txt": "Docs/Sub/what_.txt",
@@ -176,15 +178,15 @@ struct NB5_SuperDropNamesTests {
 
     // MARK: collisions are numbered, never refused
 
-    @Test("Two names that are one (Straße and STRASSE, é composed and decomposed) no longer refuse the transfer: the second is numbered and counts as changed; a taken name in Downloads is numbered and is not a change")
+    @Test("Names that are one after cleaning (a?.txt and a_.txt, CON.txt and CON_.txt) no longer refuse the transfer: the second is numbered and counts as changed; a taken name in Downloads is numbered and is not a change")
     func collisionsAreNumbered() async throws {
         var net = try SuperDropSendTests.Net()
         defer { net.delete() }
-        let (anna, office) = try await SuperDropSendTests.pair(&net)
+        let (anna, office) = try await Self.pairWith(&net, receiverEnv: ["SE_SUPERDROP_RECEIVER_RULES": "windows"])
         do {
             let documents = anna.home.path("Documents")
             let folder = (documents as NSString).appendingPathComponent("Twins")
-            for name in ["STRASSE.txt", "Straße.txt", "caf\u{e9}.txt", "other.txt"] { try Self.write("content of \(name)", to: (folder as NSString).appendingPathComponent(name)) }
+            for name in ["a?.txt", "a_.txt", "CON.txt", "CON_.txt", "other.txt"] { try Self.write("content of \(name)", to: (folder as NSString).appendingPathComponent(name)) }
             // Downloads already holds a folder "Twins" and a file "Invoice.pdf"
             try FileManager.default.createDirectory(atPath: office.home.path("Downloads/Twins"), withIntermediateDirectories: true)
             try Self.write("mine", to: office.home.path("Downloads/Twins/mine.txt"))
@@ -196,17 +198,63 @@ struct NB5_SuperDropNamesTests {
             try await office.app.waitUntil(timeout: 60, "saved") { Many.incoming($0)["state"].string == "saved" }
             try await anna.app.waitUntil(timeout: 30, "sent") { Many.outgoing($0)["state"].string == "sent" }
 
+            // all five files arrive: nothing refused, nothing replaced
             let landed = Self.byteTree(office.home.path("Downloads/Twins 2"))
             let names = Set(landed.keys.map { String(decoding: $0, as: UTF8.self) })
-            #expect(names.count == 4, "all four files arrive: \(names)")
+            #expect(names == ["a_.txt", "a_ 2.txt", "CON_.txt", "CON_ 2.txt", "other.txt"], "\(names)")
+            let contents = Set(names.compactMap { try? String(contentsOfFile: office.home.path("Downloads/Twins 2/\($0)"), encoding: .utf8) })
+            #expect(contents == ["content of a?.txt", "content of a_.txt", "content of CON.txt", "content of CON_.txt", "content of other.txt"], "\(contents)")
             #expect(try String(contentsOfFile: office.home.path("Downloads/Invoice.pdf"), encoding: .utf8) == "mine", "never replaced")
             #expect(try String(contentsOfFile: office.home.path("Downloads/Invoice 2.pdf"), encoding: .utf8) == "the new one")
             #expect(try String(contentsOfFile: office.home.path("Downloads/Twins/mine.txt"), encoding: .utf8) == "mine")
-            // exactly one pair of names was one name here: STRASSE.txt / Straße.txt (é in one form only was sent)
+            // four names changed: both halves of each pair (the cleaned one and the one that had to give way); Twins 2 and Invoice 2 are no change
             let told = try await Many.outgoing(anna.app.state())["names"]
-            #expect(told["count"].int == 1, "\(told)")
-            #expect(Self.names(told) == ["Twins/Straße.txt": "Twins/Straße 2.txt"], "\(told)")
-            #expect(FileManager.default.fileExists(atPath: office.home.path("Downloads/Twins 2/Straße 2.txt")))
+            #expect(told["count"].int == 4, "\(told)")
+            #expect(Set(Self.names(told).values) == ["Twins/a_.txt", "Twins/a_ 2.txt", "Twins/CON_.txt", "Twins/CON_ 2.txt"], "\(told)")
+            let theirs = try await Many.incoming(office.app.state())["names"]
+            #expect(theirs["count"].int == 4, "\(theirs)")
+        } catch {
+            await anna.app.quit(); await office.app.quit()
+            throw error
+        }
+        await anna.app.quit()
+        await office.app.quit()
+    }
+
+    @Test("On a Mac, three names that differ only in case (and ß for ss) from a case-sensitive disk are numbered on arrival, never refused, never merged")
+    func foldedCollisionsOnAMac() async throws {
+        let drive = try DriveFixture.attach(volumeName: "SECASE", megabytes: 20, fileSystem: "Case-sensitive HFS+")
+        defer { drive.delete() }
+        var net = try SuperDropSendTests.Net()
+        defer { net.delete() }
+        let office = try await net.launch("OFFICE-PC")
+        let ud = try N2_TabsAndWindowsTests.makeUserData()
+        defer { try? FileManager.default.removeItem(at: ud) }
+        let annaApp = try await SuperExplorerApp.launch(
+            startPath: drive.mountPoint, home: drive.mountPoint, userData: ud.path, appearance: .light,
+            env: ["SE_SUPERDROP_NETWORK_DIR": net.folder.path, "SE_SUPERDROP_NAME": "ANNA-MBP", "SE_SUPERDROP_HARDWARE_ID": "HW-ANNA-MBP"])
+        let anna = Computer(name: "ANNA-MBP", app: annaApp, home: try Fixture.makeHome(), userData: ud)
+        do {
+            try await anna.openMap()
+            try await office.openMap()
+            let officeID = try await office.id()
+            try await anna.app.waitUntil(timeout: 12, "Anna sees OFFICE-PC") { $0.feature("superdrop")["endpoints"][officeID].string != nil }
+            let folder = drive.path("Cases")
+            let all = ["STRASSE.txt", "Strasse.txt", "Straße.txt", "other.txt"]
+            for name in all { try Self.write("content of \(name)", to: (folder as NSString).appendingPathComponent(name)) }
+            #expect(Set(try FileManager.default.contentsOfDirectory(atPath: folder)).count == 4, "the disk really holds all four")
+            try await Self.sendAndAccept(anna, office, paths: [folder])
+            _ = try await office.app.command("superdrop.test.accept")
+            try await office.app.waitUntil(timeout: 60, "saved") { Many.incoming($0)["state"].string == "saved" }
+            try await anna.app.waitUntil(timeout: 30, "sent") { Many.outgoing($0)["state"].string == "sent" }
+            let names = Set(Self.byteTree(office.home.path("Downloads/Cases")).keys.map { String(decoding: $0, as: UTF8.self) })
+            #expect(names.count == 4, "all four arrive: \(names)")
+            let contents = Set(names.compactMap { try? String(contentsOfFile: office.home.path("Downloads/Cases/\($0)"), encoding: .utf8) })
+            #expect(contents == Set(all.map { "content of \($0)" }), "\(contents)")
+            let told = try await Many.outgoing(anna.app.state())["names"]
+            #expect(told["count"].int == 2, "\(told)")
+            let theirs = try await Many.incoming(office.app.state())["names"]
+            #expect(theirs["count"].int == 2, "\(theirs)")
         } catch {
             await anna.app.quit(); await office.app.quit()
             throw error
@@ -241,7 +289,7 @@ struct NB5_SuperDropNamesTests {
     func fileOverTheLimit() async throws {
         var net = try SuperDropSendTests.Net()
         defer { net.delete() }
-        let (anna, office) = try await SuperDropSendTests.pair(&net, b: ["SE_SUPERDROP_MAX_FILE_BYTES": "4294967295"])
+        let (anna, office) = try await SuperDropSendTests.pair(&net, b: ["SE_SUPERDROP_MAX_FILE_BYTES": "4294967295", "SE_SUPERDROP_FREE_BYTES": "1000000000000"])
         do {
             let path = anna.home.path("Documents/huge.iso")
             let fd = open(path, O_CREAT | O_WRONLY, 0o644)
@@ -279,7 +327,7 @@ struct NB5_SuperDropNamesTests {
         try FileManager.default.createDirectory(atPath: drive.path("Documents"), withIntermediateDirectories: true)
         let officeApp = try await SuperExplorerApp.launch(
             startPath: drive.mountPoint, home: drive.mountPoint, userData: ud.path, appearance: .light,
-            env: ["SE_SUPERDROP_NETWORK_DIR": net.folder.path, "SE_SUPERDROP_NAME": "OFFICE-PC", "SE_SUPERDROP_HARDWARE_ID": "HW-OFFICE-PC"])
+            env: ["SE_SUPERDROP_NETWORK_DIR": net.folder.path, "SE_SUPERDROP_NAME": "OFFICE-PC", "SE_SUPERDROP_HARDWARE_ID": "HW-OFFICE-PC", "SE_SUPERDROP_FREE_BYTES": "1000000000000"])
         let office = Computer(name: "OFFICE-PC", app: officeApp, home: try Fixture.makeHome(), userData: ud)
         do {
             try await anna.openMap()

@@ -190,6 +190,16 @@ struct NB5_SuperDropSizeAndReportTests {
         #expect(machine.phase == .finished)
     }
 
+    @Test func aFileTheVolumeCanNeverHoldIsSaidBeforeNotEnoughSpace() {
+        // little free space AND a file over the limit: the more specific reason wins
+        var machine = SuperDropReceiveMachine(helloName: "OFFICE-PC", os: "windows", freeBytes: 1_000, maxFileSize: 4_294_967_295)
+        start(&machine)
+        let actions = machine.handle(.received(.offer(offer(largest: 5_368_709_120, size: 5_368_709_120))))
+        #expect(actions.contains(.send(.decline(id: Self.id, reason: .size, max: 4_294_967_295))))
+        #expect(!actions.contains(.send(.decline(id: Self.id, reason: .space))))
+        #expect(actions.contains(.finish(.tooLarge(max: 4_294_967_295))))
+    }
+
     @Test func aFileThatFitsIsAsked() {
         var machine = SuperDropReceiveMachine(helloName: "B", os: "mac", freeBytes: nil, maxFileSize: 4_294_967_295)
         start(&machine)

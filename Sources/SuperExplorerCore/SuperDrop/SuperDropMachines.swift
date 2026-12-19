@@ -210,11 +210,12 @@ public struct SuperDropReceiveMachine: Sendable {
             return []
         case (.awaitOffer, .offer(let offer)):
             self.offer = offer
-            guard SuperDropReceiving.hasRoom(size: offer.size, available: freeBytes) else {
-                return [.ask(offer, hasRoom: false), .send(.decline(id: offer.id, reason: .space))] + end(.noSpace)
-            }
+            // a file the volume can never hold is the more specific reason, so it is said before "not enough space"
             if let maxFileSize, offer.largest > maxFileSize {
                 return [.ask(offer, hasRoom: false, limit: maxFileSize), .send(.decline(id: offer.id, reason: .size, max: maxFileSize))] + end(.tooLarge(max: maxFileSize))
+            }
+            guard SuperDropReceiving.hasRoom(size: offer.size, available: freeBytes) else {
+                return [.ask(offer, hasRoom: false), .send(.decline(id: offer.id, reason: .space))] + end(.noSpace)
             }
             list = SuperDropList(offer: offer, rules: rules, destinationLength: destinationLength)
             phase = .asking
