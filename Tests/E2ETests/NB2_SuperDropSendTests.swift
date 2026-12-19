@@ -312,7 +312,9 @@ struct SuperDropSendTests {
             let officeID = try await office.id()
             try await Self.send(from: anna, to: officeID, file: made.path)
             try await anna.app.waitUntil(timeout: 12, "the sender is told") { Self.outgoing($0)["state"].string == "failed" }
-            #expect(try await anna.app.element(identifier: "superdrop.status:\(officeID)")?.text == "Not enough space on OFFICE-PC")
+            // NB5: the words name the computer and the size ("Not enough space on OFFICE-PC for 600 KB")
+            let said = try await anna.app.element(identifier: "superdrop.status:\(officeID)")?.text ?? ""
+            #expect(said.hasPrefix("Not enough space on OFFICE-PC for "), "\(said)")
             try await office.app.waitUntil(timeout: 5, "the card tells") { Self.incoming($0)["hasRoom"].bool == false }
             let els = try await office.app.elements()
             #expect(els.contains { $0.identifier == "superdrop.question.map.no-room" })
