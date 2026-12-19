@@ -694,3 +694,16 @@ and the Help menu brings both back.
   Shared files touched (additive): `Package.swift` (target), `Makefile` + `scripts/sign-app.sh` + `scripts/verify-dmg.sh` (the nested helper), `E2ESocketServer` (moved to Core), E2EKit `SuperDropHelperApp`, `CLAUDE.md`.
 - Tests `NB3b_SuperDropReceiveWhenClosedTests` (e2e: the app, the helper and a sender as real processes over real TLS), CoreTests `NB3b_SuperDropHandOverTests`. Pictures `docs/screenshots/NB3b-map-receive-when-closed.png`,
   `NB3b-settings-super-drop[-dark].png`. Hand checks: the real "Background item added" banner and Login Items approval, the real notification and Local Network prompts for the helper's bundle id, the status item's picture, a Developer ID build's shared Keychain item, an X19 update with the helper running.
+
+### NB4 · Super Drop: send many files and whole folders, with progress and Cancel (Mac side)
+- **One transfer.** The map's **Send Files…** (also right-click on a node and File ▸ Send Files with Super Drop…) takes several files AND folders. They go as ONE transfer: the other computer sees one question, "“ANNA-MBP” wants to send you 1,030 items",
+  with the top-level names (a folder as a folder), the total size and Accept / Decline; the notification and the login helper say the same.
+- **Same structure.** A folder of 1,000 photos in nested folders arrives in Downloads with the same structure, every file checked by size and SHA-256. Each top-level item lands under its own name; a taken name becomes "Photos 2" / "notes 2.txt", nothing is ever
+  overwritten, and nothing shows under a real name before the whole transfer is checked.
+- **Progress** on both sides in the transfers list: "1.2 GB of 4.8 GB — 12 MB/s — about 2 min left" and the file being sent. **Cancel** from either side at any time (the row or the map): the other side says "Cancelled by NAME" and the receiver keeps nothing.
+- **Second transfer**: a second send to the same computer waits ("Waiting for the transfer before it…") until the first ends; sends to different computers, and different senders to one computer, run side by side.
+- **⌘Z** after a receive sends everything that arrived to the Trash in one step. The Mac stays awake while a transfer runs. Symbolic links and aliases are not sent ("2 links were not sent").
+- Rule book: `docs/superdrop/RULEBOOK.md` §9.3–§9.10, samples `frames.json` and `paths.json`. The login helper receives folders too but does not journal (its receives are not undoable).
+- Lane: `Features/SuperDrop`, Core `SuperDrop/` (walker, paths + list, tree writer, offer text, receive holder). Shared files touched (additive): `Transfers/TransferText.swift` (speed, titles, waiting line), `Features/Transfers/Transfer.swift`, `SuperDropNotifier`, `SuperDropIncomingGate`,
+  the helper (`HelperReceiver`, `HelperController`, `HelperMenu`), NB2's e2e menu title, `CLAUDE.md`.
+- Tests `NB4_SuperDropManyFilesTests` (e2e, real apps, real TLS over loopback), CoreTests `NB4_*` (paths samples, walker, tree writer, sessions over loopback, the 10,000-file measurement). Pictures `docs/screenshots/NB4-question-many-items[-dark].png`, `NB4-progress.png`.
