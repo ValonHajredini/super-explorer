@@ -60,7 +60,8 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
     public func finish() {
         guard !finished else { return }
         connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
-            self?.queue.async { self?.close() }
+            guard let self else { return }
+            queue.async { self.close() }
         })
         // a peer that never reads must not keep the line (and a port) for ever
         queue.asyncAfter(deadline: .now() + 3) { [weak self] in self?.close() }
