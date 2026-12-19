@@ -570,3 +570,30 @@ and the Help menu brings both back.
 - "+", dragging tabs, files dropped on a tab, the Update and Getting Started capsules and the empty part of the row (it still drags the
   window) work as before. In a narrow window the tabs shrink first; the capsules give way as before.
 - Lane: `Features/Tabs`. Follows the split view (`NSSplitView.didResizeSubviewsNotification` + the sidebar view's frame), no polling.
+
+### TM7 · A saved setup that is already open: the chip just switches to it
+- Clicking a chip in the footer whose setup is **open in another tab** shows that tab at once — no question. If that tab is in another window,
+  the window comes to the front with the setup's tab showing. Afterwards the setup's terminal has the keyboard.
+- A setup open in several tabs goes to the one in the clicked window (the one shown most recently), else to the one in the window that was in
+  front most recently. A chip whose setup is open **nowhere** still asks (Open in New Tab / Open Here / Cancel); a click on the chip of
+  the tab you are in only gives its terminal the keyboard. The » menu's lines click like chips.
+- **Open in New Tab** is now the first line of every chip's right-click menu (Open in New Tab · Rename… · Update with This Tab · Remove): the way to
+  open a second copy of a setup that is open already.
+- AC: same-window and other-window switches with no question and the terminal focused; the not-open chip still asks; the menu line opens a second copy.
+- Lane: `Features/TerminalSetups` only (`TerminalSetupActions.choose` / `openTab(of:preferring:)` / `goTo`, the strip's menu). Tests
+  `TM7_SetupChipSwitchTests`; `TM5_TerminalSetupsTests` follow the new behaviour. Pictures `docs/screenshots/TM7-chip-switches[-dark].png`.
+
+### TM8 · A saved setup remembers its splits, and "Update Setup" saves a changed tab again
+- A tab with a split terminal (shells in folders of their own, dividers moved) saved as a setup comes back from its chip — in a new tab, with
+  Open Here, and after a quit and relaunch — with the same shells, the same divider positions and each shell in its folder. (Reproduced first in
+  an e2e: the save, the chip and the relaunch already kept all of it; what was missing was a way to save a tab that is already a setup again.)
+- While the tab IS a saved setup and its structure differs from what was saved (a new split, a closed shell, a moved divider, another
+  layout, a pane turned into a terminal or back), the footer shows **Update Setup** where Save Setup sits (VoiceOver: "Update “name” with this tab"); one click saves the tab over the
+  setup — everything as it is now, folders included, no sheet — and the button goes. Browsing to another folder, a `cd`, another view or sort
+  never shows the button (a terminal follows its file pane, so it would always be there). View ▸ Terminal ▸ **Update Setup** (no shortcut) does the same. While nothing differs there is no
+  button, and nothing is ever saved automatically. A tab just opened from its setup, or restored by the session, is exactly the setup.
+- Core: `SetupArrangement` / `TerminalSetup.differs(from:)` compares the structure only (layout, shares to the thousandth, which panes are files or
+  terminals, each terminal's split tree with its shares) and ignores folders, view, sort, hidden flag, ids, the focused shell, history and selection. CoreTests `TerminalSetupDifferenceTests`.
+- Lane: `Features/TerminalSetups` (the strip's second leading button, `TerminalSetupActions.pendingUpdate` / `updateThisTab`), Core `Terminal/TerminalSetups.swift`.
+  Tests `TM8_SetupSplitsTests`; pictures `docs/screenshots/TM8-setup-with-splits[-dark].png`, `TM8-update-setup-button.png`.
+

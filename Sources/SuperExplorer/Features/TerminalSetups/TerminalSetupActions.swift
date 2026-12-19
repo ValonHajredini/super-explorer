@@ -35,6 +35,23 @@ enum TerminalSetupActions {
         }
     }
 
+    // MARK: updating (TM8)
+
+    /// The saved setup this tab is, when it has a terminal and has moved away from what was saved (a split, a closed shell, a `cd`, a
+    /// divider): the footer then offers "Update Setup". `nil` while the tab is no setup or is exactly it.
+    static func pendingUpdate(_ tab: TabState, setups: TerminalSetups) -> TerminalSetup? {
+        guard tab.hasTerminal, let id = setups.live(tab.setupID), let setup = setups.setup(id: id), setup.differs(from: tab) else { return nil }
+        return setup
+    }
+
+    static func pendingUpdate(in context: WindowContext) -> TerminalSetup? { pendingUpdate(context.model.activeTab, setups: model.setups) }
+
+    /// "Update Setup": the setup now holds this tab's arrangement — no sheet, nothing else is touched.
+    static func updateThisTab(in context: WindowContext) {
+        guard let setup = pendingUpdate(in: context) else { return }
+        update(setup.id, from: context)
+    }
+
     // MARK: the chips
 
     /// A click on a chip.
@@ -46,44 +63,49 @@ enum TerminalSetupActions {
             return
         }
         let name = setup.name
-        let elsewhere = model.tabs(of: id).filter { $0 !== context.controller }
-        if let target = elsewhere.first {
-            ask(
-                kind: "open-elsewhere", title: String(localized: "“\(name)” is open in another tab."),
-                message: String(localized: "Go to it, or open it again in a new tab. Nothing is run when a setup opens."),
-                buttons: [
-                    (String(localized: "Go to It"), "terminal-setup.go-to"),
-                    (String(localized: "Open in New Tab"), "terminal-setup.open-tab"),
-                    (String(localized: "Cancel"), "terminal-setup.cancel"),
-                ], on: window
-            ) { answer in
-                switch answer {
-                case 0: goTo(target)
-                case 1: openInNewTab(setup, from: context)
-                default: break
-                }
-            }
-        } else {
-            ask(
-                kind: "open", title: String(localized: "Open “\(name)”?"),
-                message: String(localized: "It brings back its panes and its terminals in their folders. Nothing is run."),
-                buttons: [
-                    (String(localized: "Open in New Tab"), "terminal-setup.open-tab"),
-                    (String(localized: "Open Here"), "terminal-setup.open-here"),
-                    (String(localized: "Cancel"), "terminal-setup.cancel"),
-                ], on: window
-            ) { answer in
-                switch answer {
-                case 0: openInNewTab(setup, from: context)
-                case 1: openHere(setup, in: context)
-                default: break
-                }
+        // TM7: a setup that is open in another tab is only switched to — no question; "Open in New Tab" in the chip's menu opens it again
+        if let target = openTab(of: id, preferring: context.controller) {
+            goTo(target)
+            return
+        }
+        ask(
+            kind: "open", title: String(localized: "Open “\(name)”?"),
+            message: String(localized: "It brings back its panes and its terminals in their folders. Nothing is run."),
+            buttons: [
+                (String(localized: "Open in New Tab"), "terminal-setup.open-tab"),
+                (String(localized: "Open Here"), "terminal-setup.open-here"),
+                (String(localized: "Cancel"), "terminal-setup.cancel"),
+            ], on: window
+        ) { answer in
+            switch answer {
+            case 0: openInNewTab(setup, from: context)
+            case 1: openHere(setup, in: context)
+            default: break
             }
         }
     }
 
+    /// The tab a click on the chip of `id` goes to, from `source`'s window: one in that window (the one shown most recently), else the
+    /// one in the window that was in front most recently. `nil` = the setup is open in no other tab.
+    static func openTab(of id: String, preferring source: BrowserWindowController?) -> BrowserWindowController? {
+        let elsewhere = model.tabs(of: id).filter { $0 !== source }  // most recently in front first
+        let group = source.map { AppServices.shared.windows.tabs(of: $0) } ?? []
+        return elsewhere.first { tab in group.contains { $0 === tab } } ?? elsewhere.first
+    }
+
     /// Bring the window of `target` forward and make its tab the one that shows.
-    static func goTo(_ target: BrowserWindowController) { WindowManager.show(target) }
+    /// The terminal of that tab has the keyboard afterwards (TM7): the tab is on screen first, a turn later its views are in the window.
+    static func goTo(_ target: BrowserWindowController) {
+        WindowManager.show(target)
+        giveKeyboardToTerminal(of: target.context)
+        Task { @MainActor in giveKeyboardToTerminal(of: target.context) }
+    }
+
+    /// "Open in New Tab" in a chip's menu: the setup again in a tab of its own, even where it is already open.
+    static func openInNewTab(_ id: String, from context: WindowContext) {
+        guard let setup = model.setups.setup(id: id) else { return }
+        openInNewTab(setup, from: context)
+    }
 
     static func openInNewTab(_ setup: TerminalSetup, from context: WindowContext) {
         guard WindowManager.openSetup(setup, from: context.controller) != nil else { return }
