@@ -1,12 +1,11 @@
 import Foundation
 import Network
-import SuperExplorerCore
 
 /// How the hello reaches other computers and theirs reach us. Two implementations: Bonjour (the real one, rule book §1) and, under
 /// `SE_E2E=1` with `SE_SUPERDROP_NETWORK_DIR`, a shared folder — so a test never raises the Local Network question. Both hand the
 /// SAME TXT bytes to the same Core decoder (`SuperDropHello.decode`).
 @MainActor
-protocol SuperDropTransport: AnyObject {
+public protocol SuperDropTransport: AnyObject {
     /// "bonjour" | "directory" | "none" — what `features.superdrop.transport` says.
     var name: String { get }
     /// Announce `hello` and keep telling `onResults` the services that are there now (the whole set, each time). The port announced is
@@ -21,16 +20,25 @@ protocol SuperDropTransport: AnyObject {
 
 /// One Super Drop service the network shows: its TXT record as it came and where to connect (a Bonjour service endpoint, or loopback
 /// host and port in a test).
-struct SuperDropFound: Equatable {
-    var txt: Data
-    var endpoint: NWEndpoint?
+public struct SuperDropFound: Equatable {
+    public var txt: Data
+    public var endpoint: NWEndpoint?
+    public init(txt: Data, endpoint: NWEndpoint?) {
+        self.txt = txt
+        self.endpoint = endpoint
+    }
 }
 
-struct SuperDropTransportStatus: Equatable {
-    var advertising = false
-    var browsing = false
+public struct SuperDropTransportStatus: Equatable {
+    public var advertising = false
+    public var browsing = false
     /// A sentence for the log / test state when something is wrong (the Local Network answer was no, the port could not open).
-    var problem: String?
+    public var problem: String?
+    public init(advertising: Bool = false, browsing: Bool = false, problem: String? = nil) {
+        self.advertising = advertising
+        self.browsing = browsing
+        self.problem = problem
+    }
 }
 
 // MARK: Bonjour
@@ -44,8 +52,8 @@ struct SuperDropTransportStatus: Equatable {
 /// service is announced again on the new interfaces without us. What went wrong is in `status.problem` in plain words
 /// (`SuperDropNetworkProblem`) and is cleared when the part that had it is ready.
 @MainActor
-final class SuperDropBonjourTransport: SuperDropTransport {
-    let name = "bonjour"
+public final class SuperDropBonjourTransport: SuperDropTransport {
+    public let name = "bonjour"
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var hello: SuperDropHello?
@@ -62,9 +70,10 @@ final class SuperDropBonjourTransport: SuperDropTransport {
     private var onResults: (@MainActor ([SuperDropFound]) -> Void)?
     private var makeParameters: (@MainActor () -> NWParameters)?
     private var onConnection: (@MainActor (NWConnection) -> Void)?
-    var listeningPort: UInt16? { listener?.port?.rawValue }
+    public init() {}
+    public var listeningPort: UInt16? { listener?.port?.rawValue }
 
-    func start(
+    public func start(
         hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
         onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
     ) {
@@ -78,7 +87,7 @@ final class SuperDropBonjourTransport: SuperDropTransport {
         startBrowser()
     }
 
-    func stop() {
+    public func stop() {
         running = false
         listenerRetry?.cancel()
         browserRetry?.cancel()
@@ -250,11 +259,13 @@ final class SuperDropBonjourTransport: SuperDropTransport {
 /// when it quits; it reads the others' by watching the folder (FSEvents) plus a one-second look that also drops files whose process is
 /// gone (a killed app leaves its file behind). Only under `SE_E2E=1`.
 @MainActor
-final class SuperDropDirectoryTransport: SuperDropTransport {
-    let name = "directory"
+public final class SuperDropDirectoryTransport: SuperDropTransport {
+    public let name = "directory"
     private let folder: URL
     private var file: URL?
-    private var token: DirectoryWatcher.Token?
+    private let watch: (@MainActor (URL, @escaping @MainActor () -> Void) -> (@MainActor () -> Void))?
+    private var stopWatching: (@MainActor () -> Void)?
+    private let pollSeconds: Double
     private var timer: Timer?
     private var onResults: (@MainActor ([SuperDropFound]) -> Void)?
     private var last: [SuperDropFound] = []
@@ -263,9 +274,18 @@ final class SuperDropDirectoryTransport: SuperDropTransport {
     private var onStatus: (@MainActor (SuperDropTransportStatus) -> Void)?
     private var onConnection: (@MainActor (NWConnection) -> Void)?
     private var running = false
-    var listeningPort: UInt16? { listener?.port?.rawValue }
+    public var listeningPort: UInt16? { listener?.port?.rawValue }
 
-    init(folder: URL) { self.folder = folder }
+    /// `watch` (the app passes its FSEvents watcher) says at once when the folder changes; the poll every `pollSeconds` is the fallback and
+    /// also drops the files of processes that are gone. It returns what stops the watching.
+    public init(
+        folder: URL, pollSeconds: Double = 1,
+        watch: (@MainActor (URL, @escaping @MainActor () -> Void) -> (@MainActor () -> Void))? = nil
+    ) {
+        self.folder = folder
+        self.pollSeconds = pollSeconds
+        self.watch = watch
+    }
 
     private struct Record: Codable {
         var txt: Data
@@ -273,7 +293,7 @@ final class SuperDropDirectoryTransport: SuperDropTransport {
         var pid: Int32
     }
 
-    func start(
+    public func start(
         hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
         onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
     ) {
@@ -307,8 +327,8 @@ final class SuperDropDirectoryTransport: SuperDropTransport {
         } catch {
             announce(problem: "The line could not open: \(error)")
         }
-        token = AppServices.shared.directories.watcher.watch(folder) { [weak self] in self?.read() }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
+        stopWatching = watch?(folder) { [weak self] in self?.read() }
+        timer = Timer.scheduledTimer(withTimeInterval: pollSeconds, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
         read()
     }
 
@@ -328,12 +348,12 @@ final class SuperDropDirectoryTransport: SuperDropTransport {
         }
     }
 
-    func stop() {
+    public func stop() {
         running = false
         listener?.cancel()
         listener = nil
-        token?.cancel()
-        token = nil
+        stopWatching?()
+        stopWatching = nil
         timer?.invalidate()
         timer = nil
         if let file { try? FileManager.default.removeItem(at: file) }
@@ -361,15 +381,16 @@ final class SuperDropDirectoryTransport: SuperDropTransport {
 
 /// Under e2e with no shared folder and no `SE_E2E_REAL_BONJOUR`: nothing is announced and nothing is looked for.
 @MainActor
-final class SuperDropSilentTransport: SuperDropTransport {
-    let name = "none"
-    var listeningPort: UInt16? { nil }
-    func start(
+public final class SuperDropSilentTransport: SuperDropTransport {
+    public let name = "none"
+    public init() {}
+    public var listeningPort: UInt16? { nil }
+    public func start(
         hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
         onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
     ) {
         onResults([])
         onStatus(SuperDropTransportStatus())
     }
-    func stop() {}
+    public func stop() {}
 }

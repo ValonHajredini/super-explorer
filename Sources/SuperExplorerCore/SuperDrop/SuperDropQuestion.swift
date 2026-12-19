@@ -11,6 +11,8 @@ public enum SuperDropAnswer: String, Sendable, Equatable {
 /// Where an answer came from (the test state lists it; the rule below does not care).
 public enum SuperDropAnswerRoute: String, Sendable, Equatable {
     case notification, card, popover, test
+    /// NB3b: the line in the login helper's menu bar menu.
+    case menu
 }
 
 /// The life of one question (rule book §9: "a file is offered, the person answers"): `open`, then exactly one of answered, expired

@@ -12,139 +12,6 @@ import SuperExplorerCore
 //     open any more, and sets the Dock badge);
 //   • where an answer is RESOLVED — `SuperDropExchanges.answer(transferID:peer:_:via:)`: the first answer wins, from wherever it comes.
 
-/// What a notification says about one question that waits for an answer.
-struct SuperDropQuestionInfo: Equatable, Sendable {
-    var transferID: String
-    var peer: String
-    /// The sender's name as one plain line of at most 60 characters (`SuperDropNotificationText.oneLine`).
-    var sender: String
-    var fileName: String
-    var size: Int64
-}
-
-/// Somebody who shows the open questions to the person (a notification, a menu bar helper…).
-@MainActor
-protocol SuperDropQuestionPresenter: AnyObject {
-    /// The questions that wait for an answer now, oldest first. Called on every change; what is new is shown, what is gone is taken away.
-    func questionsDidChange(open: [SuperDropQuestionInfo])
-}
-
-// MARK: the system's notifications, behind a seam
-
-/// One line of a notification's category: what the person can press.
-struct SuperDropNotificationAction: Equatable, Sendable {
-    var id: String
-    var title: String
-}
-
-enum SuperDropNotificationCategory {
-    /// "“Maya’s MacBook Pro” wants to send you a file" — Accept / Decline.
-    static let question = "superdrop.question"
-    /// "Report.pdf arrived from “Maya’s MacBook Pro”" — Show.
-    static let received = "superdrop.received"
-    /// "Report.pdf from “Maya’s MacBook Pro” could not be saved" — nothing to press.
-    static let failed = "superdrop.failed"
-
-    static let accept = "accept"
-    static let decline = "decline"
-    static let show = "show"
-
-    static func actions(of category: String) -> [SuperDropNotificationAction] {
-        switch category {
-        case question:
-            [
-                SuperDropNotificationAction(id: accept, title: String(localized: "Accept")),
-                SuperDropNotificationAction(id: decline, title: String(localized: "Decline")),
-            ]
-        case received: [SuperDropNotificationAction(id: show, title: String(localized: "Show"))]
-        default: []
-        }
-    }
-}
-
-/// What is posted. No picture, no attachment, no preview of the file: the sender is not trusted yet (NB7 adds previews from computers that are).
-struct SuperDropNotificationContent: Equatable, Sendable {
-    var id: String
-    var category: String
-    /// Notifications of one sender are stacked (the sender's ID).
-    var thread: String
-    var title: String
-    var body: String
-    var userInfo: [String: String]
-    /// The default sound, for a question only.
-    var sound: Bool
-}
-
-@MainActor
-protocol SuperDropNotifier: AnyObject {
-    /// False: this build cannot use the system's notifications (a bare `swift run` binary has no bundle); the map offers nothing then.
-    var isAvailable: Bool { get }
-    func authorization() async -> SuperDropNotificationAuthorization
-    /// The system's own question — only ever called by the person's press of "Allow Notifications".
-    func requestAuthorization() async -> SuperDropNotificationAuthorization
-    func post(_ content: SuperDropNotificationContent)
-    /// Takes the notifications off the screen and out of the queue.
-    func remove(ids: [String])
-}
-
-/// Where nothing can be posted (an unbundled binary).
-@MainActor
-final class SuperDropNoNotifier: SuperDropNotifier {
-    var isAvailable: Bool { false }
-    func authorization() async -> SuperDropNotificationAuthorization { .denied }
-    func requestAuthorization() async -> SuperDropNotificationAuthorization { .denied }
-    func post(_ content: SuperDropNotificationContent) {}
-    func remove(ids: [String]) {}
-}
-
-/// The stand-in under `SE_E2E=1`: what the system's center would have been told, kept for the test state. Never posts anything.
-@MainActor
-final class SuperDropFakeNotifier: SuperDropNotifier {
-    private(set) var current: SuperDropNotificationAuthorization
-    /// Delivered and not taken away.
-    private(set) var delivered: [SuperDropNotificationContent] = []
-    /// Everything that was ever delivered, oldest first (a test can press an action of a notification that is gone: a late tap).
-    private(set) var history: [SuperDropNotificationContent] = []
-    private(set) var removed: [String] = []
-    private(set) var requests = 0
-
-    init(authorization: SuperDropNotificationAuthorization) { current = authorization }
-
-    var isAvailable: Bool { true }
-    func authorization() async -> SuperDropNotificationAuthorization { current }
-    func requestAuthorization() async -> SuperDropNotificationAuthorization {
-        requests += 1
-        if current == .notDetermined { current = .allowed }
-        return current
-    }
-
-    func post(_ content: SuperDropNotificationContent) {
-        // the system delivers nothing to an app that is not allowed
-        guard current == .allowed else { return }
-        delivered.removeAll { $0.id == content.id }
-        delivered.append(content)
-        history.append(content)
-    }
-
-    func remove(ids: [String]) {
-        removed.append(contentsOf: ids)
-        delivered.removeAll { ids.contains($0.id) }
-    }
-}
-
-// MARK: what a press in a notification says
-
-/// An answer or a tap, as the system's center hands it to the delegate (or a test hands it to the same place).
-struct SuperDropNotificationResponse: Equatable, Sendable {
-    enum Action: Equatable, Sendable { case accept, decline, show, tap }
-    var action: Action
-    var category: String
-    var transferID: String?
-    var peer: String?
-    /// The saved file's path (a "received" notification).
-    var path: String?
-}
-
 // MARK: the model
 
 @MainActor
@@ -185,7 +52,9 @@ final class SuperDropNotifications: SuperDropQuestionPresenter {
         if environment.isE2E {
             notifier = SuperDropFakeNotifier(authorization: environment.superDropNotifications ?? .allowed)
         } else if SuperDropSystemNotifier.isUsable {
-            notifier = SuperDropSystemNotifier()
+            notifier = SuperDropSystemNotifier(
+                onResponse: { SuperDropNotifications.shared.handle($0) },
+                showsBanner: { SuperDropNotifications.shared.showsBannerWhileActive(category: $0) })
         }
         isAvailable = notifier.isAvailable
         SuperDropExchanges.shared.presenters.append(self)
@@ -258,13 +127,7 @@ final class SuperDropNotifications: SuperDropQuestionPresenter {
         NSApp.dockTile.badgeLabel = nil
     }
 
-    static func content(for question: SuperDropQuestionInfo) -> SuperDropNotificationContent {
-        SuperDropNotificationContent(
-            id: question.transferID, category: SuperDropNotificationCategory.question, thread: question.peer,
-            title: String(localized: "“\(question.sender)” wants to send you a file"),
-            body: SuperDropQuestionCard.detail(name: question.fileName, size: question.size),
-            userInfo: ["transferID": question.transferID, "peer": question.peer], sound: true)
-    }
+    static func content(for question: SuperDropQuestionInfo) -> SuperDropNotificationContent { .question(question) }
 
     // MARK: what happened to a file after the answer
 
@@ -279,22 +142,11 @@ final class SuperDropNotifications: SuperDropQuestionPresenter {
         guard SuperDropNotificationRules.notifyOutcome(appIsActive: appIsActive, hasWindow: hasWindow) else { return }
         switch outcome {
         case .received(let file, let name, let sender, let peer):
-            notifier.post(
-                SuperDropNotificationContent(
-                    id: "arrived.\(transferID)", category: SuperDropNotificationCategory.received, thread: peer,
-                    title: String(localized: "\(name) arrived from “\(sender)”"), body: String(localized: "Saved in Downloads"),
-                    userInfo: ["path": file.path, "peer": peer], sound: false))
+            notifier.post(.arrived(file: file, name: name, sender: sender, peer: peer, transferID: transferID))
         case .notSaved(let name, let sender, let peer, let reason):
-            notifier.post(
-                SuperDropNotificationContent(
-                    id: "failed.\(transferID)", category: SuperDropNotificationCategory.failed, thread: peer,
-                    title: String(localized: "\(name) from “\(sender)” could not be saved"), body: reason, userInfo: ["peer": peer], sound: false))
+            notifier.post(.notSaved(name: name, sender: sender, peer: peer, reason: reason, transferID: transferID))
         case .cancelled(let name, let sender, let peer):
-            notifier.post(
-                SuperDropNotificationContent(
-                    id: "failed.\(transferID)", category: SuperDropNotificationCategory.failed, thread: peer,
-                    title: String(localized: "“\(sender)” cancelled sending \(name)"), body: String(localized: "Nothing was saved."),
-                    userInfo: ["peer": peer], sound: false))
+            notifier.post(.cancelled(name: name, sender: sender, peer: peer, transferID: transferID))
         }
     }
 
@@ -367,9 +219,7 @@ final class SuperDropNotifications: SuperDropQuestionPresenter {
 
     /// What a press of `action` on `content` sends to `handle` — what the delegate builds from the system's response.
     func response(_ action: SuperDropNotificationResponse.Action, on content: SuperDropNotificationContent) -> SuperDropNotificationResponse {
-        SuperDropNotificationResponse(
-            action: action, category: content.category, transferID: content.userInfo["transferID"], peer: content.userInfo["peer"],
-            path: content.userInfo["path"])
+        SuperDropNotificationResponse(action, on: content)
     }
 
     var testState: [String: Any] {

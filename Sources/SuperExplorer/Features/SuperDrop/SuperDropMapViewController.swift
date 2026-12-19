@@ -112,6 +112,7 @@ struct SuperDropMapView: View {
                     .transition(.opacity)
             }
             SuperDropNotificationsLine(notifications: SuperDropNotifications.shared)
+            SuperDropBackgroundLine(background: SuperDropBackground.shared, notifications: SuperDropNotifications.shared)
         }
         .animation(.default, value: exchanges.asking.first?.transferID)
     }
@@ -419,6 +420,49 @@ struct SuperDropNotificationsLine: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(String(localized: "Notifications"))
             .accessibilityIdentifier("superdrop.notifications-line")
+        }
+    }
+}
+
+
+/// NB3b: the second line under the map, asked once: "Receive files even when Super Explorer is closed." It waits until the notifications line
+/// is answered or dismissed (one line at a time), disappears for good once it is turned on or dismissed, and starts nothing until
+/// **Turn On** is pressed. The same switch is in Settings ▸ Super Drop.
+struct SuperDropBackgroundLine: View {
+    let background: SuperDropBackground
+    let notifications: SuperDropNotifications
+
+    var body: some View {
+        if background.lineShown(notificationsLine: notifications.line) {
+            HStack(spacing: 10) {
+                Image(systemName: "menubar.arrow.up.rectangle")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("Receive files even when Super Explorer is closed. A small icon stays in the menu bar.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("superdrop.background-line.text")
+                Spacer(minLength: 8)
+                Button(String(localized: "Turn On")) { background.set(true) }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("superdrop.background-line.turn-on")
+                Button {
+                    background.dismissLine()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help(String(localized: "Hide this"))
+                .accessibilityLabel(String(localized: "Hide this"))
+                .accessibilityIdentifier("superdrop.background-line.dismiss")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(String(localized: "Receive when closed"))
+            .accessibilityIdentifier("superdrop.background-line")
         }
     }
 }

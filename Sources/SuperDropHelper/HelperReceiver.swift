@@ -1,0 +1,195 @@
+import Foundation
+import Network
+import SuperExplorerCore
+
+/// One question or transfer the helper holds: the same life as the app's `SuperDropIncoming`, without cards or transfer rows.
+final class HelperIncoming {
+    enum State: String {
+        case asking, receiving, saved, declined, timedOut, cancelled, failed
+    }
+
+    let transferID: String
+    let peer: SuperDropID
+    let peerName: String
+    let offer: SuperDropOffer
+    let hasRoom: Bool
+    let session: SuperDropReceiverSession
+    var state = State.asking
+    var bytes: Int64 = 0
+    var savedPath: String?
+    var quarantined = false
+    var reason: String?
+    var questionState: SuperDropQuestionState
+
+    init(question: SuperDropReceiverSession.Question, session: SuperDropReceiverSession) {
+        transferID = question.offer.id
+        peer = question.peer
+        peerName = question.peerName.isEmpty ? SuperDropName.fallback(for: question.peer) : question.peerName
+        offer = question.offer
+        hasRoom = question.hasRoom
+        self.session = session
+        questionState = SuperDropQuestionState(hasRoom: question.hasRoom)
+    }
+
+    var displayName: String { SuperDropReceiving.safeName(offer.name) }
+    var needsAnswer: Bool { state == .asking && hasRoom && questionState.isOpen }
+
+    /// The sender's name as one plain line for a notification or a menu line.
+    var senderLine: String {
+        let line = SuperDropNotificationText.oneLine(peerName)
+        return line.isEmpty ? SuperDropName.fallback(for: peer) : line
+    }
+
+    var info: SuperDropQuestionInfo {
+        SuperDropQuestionInfo(transferID: transferID, peer: peer.string, sender: senderLine, fileName: displayName, size: offer.size)
+    }
+}
+
+/// Receiving without a window (NB2's rules, the same Core session): the line comes up, the sender's question is held until the person
+/// answers (a notification, the menu bar menu), then the file is written under a hidden staging name, checked, landed on the first free
+/// name in Downloads and quarantined. **No data frame before Accept** is the Core machine's rule, not ours.
+///
+/// `acceptsNew` is what the hand-over turns off when the app is running: a line already open (a question, an accepted transfer) goes on to
+/// its end — an NWListener that is cancelled does not close the connections it already accepted.
+@MainActor
+final class HelperReceiver {
+    private(set) var incoming: [HelperIncoming] = []
+    private(set) var handshakes = 0
+    private(set) var refused: [String] = []
+    private(set) var answerLog: [(transferID: String, via: String, outcome: String)] = []
+    var acceptsNew = false
+
+    var onChange: () -> Void = {}
+    /// A question left `open` without an answer from the person, or a file was saved, or an accepted one did not make it.
+    var onOutcome: (HelperIncoming, SuperDropOutcome, URL?) -> Void = { _, _, _ in }
+
+    private let environment: AppEnvironment
+    private let ops: FileOperations
+    private let gate = IncomingGate()
+    private var tls: SuperDropTLS?
+    private var me: (name: String, os: SuperDropOS)?
+    private var models: [ObjectIdentifier: HelperIncoming] = [:]
+
+    init(environment: AppEnvironment, ops: FileOperations) {
+        self.environment = environment
+        self.ops = ops
+    }
+
+    func configure(tls: SuperDropTLS?, name: String, os: SuperDropOS) {
+        self.tls = tls
+        me = (name, os)
+    }
+
+    var liveLines: Int { gate.live }
+    var open: [HelperIncoming] { incoming.filter(\.needsAnswer) }
+    var receiving: [HelperIncoming] { incoming.filter { $0.state == .receiving } }
+
+    func listenerParameters() -> NWParameters {
+        guard let tls else { return NWParameters.tcp }
+        return tls.parameters(expecting: nil) { [weak self] reason in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.refused.append(reason) } }
+        }
+    }
+
+    func accept(connection: NWConnection) {
+        guard acceptsNew, tls != nil, let me, gate.enter() else {
+            connection.cancel()
+            return
+        }
+        let destination = SuperDropReceiving.downloadsFolder(environment: environment)
+        let line = SuperDropLine(connection: connection, queue: DispatchQueue(label: "app.superexplorer.superdrop.helper.receive"))
+        let forced = environment.superDropFreeBytes
+        let answer = Double(environment.superDropAnswerTimeoutMilliseconds ?? SuperDropReceiving.answerSeconds * 1000) / 1000
+        let session = SuperDropReceiverSession(
+            line: line, helloName: me.name, os: me.os.token, destination: destination, ops: ops,
+            freeBytes: { forced ?? SuperDropReceiving.freeBytes(in: destination) }, answerSeconds: answer)
+        let gate = self.gate
+        let key = ObjectIdentifier(session)
+        session.onQuestion = { [weak self] question in
+            guard gate.ask(question.peer, key: key) else { return .busy }  // one question at a time from one sender (rule book §9.6)
+            Self.onMain { self?.question(question, session: session) }
+            return .show
+        }
+        session.onAccepted = {}
+        session.onBytes = { [weak self] bytes in Self.onMain { self?.received(bytes, session: session) } }
+        session.onEnd = { [weak self] outcome, url in
+            let peer = session.peerID
+            gate.leave(peer: peer, key: key)
+            Self.onMain { self?.ended(session: session, outcome: outcome, file: url) }
+        }
+        session.start()
+    }
+
+    nonisolated private static func onMain(_ work: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
+    }
+
+    private func question(_ question: SuperDropReceiverSession.Question, session: SuperDropReceiverSession) {
+        handshakes += 1
+        let model = HelperIncoming(question: question, session: session)
+        models[ObjectIdentifier(session)] = model
+        incoming.append(model)
+        if incoming.count > 24 { incoming.removeAll { !$0.needsAnswer && $0.state != .receiving && incoming.count > 24 } }
+        onChange()
+    }
+
+    /// The one resolver: the first thing that leaves `open` wins (`SuperDropQuestionState`), every later one is ignored.
+    @discardableResult
+    func answer(transferID: String, peer: String?, _ answer: SuperDropAnswer, via route: SuperDropAnswerRoute) -> Bool {
+        guard let model = incoming.last(where: { $0.transferID == transferID && (peer == nil || $0.peer.string == peer) }) else { return false }
+        guard model.state == .asking, model.questionState.answer(answer, via: route) else { return false }
+        answerLog.append((model.transferID, route.rawValue, answer.rawValue))
+        switch answer {
+        case .accept:
+            model.state = .receiving
+            model.session.accept()
+        case .decline: model.session.decline()
+        }
+        onChange()
+        return true
+    }
+
+    private func received(_ bytes: Int64, session: SuperDropReceiverSession) {
+        models[ObjectIdentifier(session)]?.bytes = bytes
+    }
+
+    private func ended(session: SuperDropReceiverSession, outcome: SuperDropOutcome, file: URL?) {
+        guard let model = models.removeValue(forKey: ObjectIdentifier(session)) else { return }
+        let sender = model.peerName
+        if model.hasRoom {
+            let expired = outcome == .noAnswer
+            if model.questionState.phase == .open {
+                _ = expired ? model.questionState.expire() : model.questionState.withdraw()
+                answerLog.append((model.transferID, "system", expired ? "expired" : "withdrawn"))
+            }
+        }
+        switch outcome {
+        case .done:
+            model.state = .saved
+            model.savedPath = file?.path
+            model.quarantined = file.map { SuperDropQuarantine.attribute(of: $0) != nil } ?? false
+        case .declined: model.state = .declined
+        case .noAnswer: model.state = .timedOut
+        case .noSpace:
+            model.state = .failed
+            model.reason = String(localized: "There isn’t enough space on this Mac.")
+        case .busy, .senderGaveUp, .cancelledByPeer:
+            model.state = .cancelled
+            model.reason = String(localized: "“\(sender)” cancelled.")
+        case .cancelledByUser: model.state = .cancelled
+        case .failed:
+            model.state = .failed
+            model.reason = String(localized: "Something went wrong.")
+        }
+        onOutcome(model, outcome, file)
+        onChange()
+    }
+
+    /// The switch went off: every line is closed (an accepted transfer is cancelled; nothing half-written stays).
+    func cancelEverything() {
+        acceptsNew = false
+        for model in incoming where model.state == .asking || model.state == .receiving {
+            if model.state == .receiving { model.session.cancel() } else { model.session.decline() }
+        }
+    }
+}

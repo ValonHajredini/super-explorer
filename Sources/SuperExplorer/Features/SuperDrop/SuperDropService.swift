@@ -54,22 +54,46 @@ final class SuperDropService {
     func startIfUsed() { if isUsed { start() } }
 
     /// Make or read the identity and begin announcing and searching. Does nothing a second time.
+    /// **NB3b:** the login helper may be announcing this very ID (the app was closed): the app waits up to 3 s for the helper to let go of
+    /// `announcing.lock` — it does within half a second of seeing `app.lock` — and holds that lock while it announces.
     func start() {
+        guard !started, !claiming else { return }
+        claiming = true
+        SuperDropBackground.shared.claimAnnouncing { [weak self] in
+            guard let self else { return }
+            claiming = false
+            begin()
+        }
+    }
+
+    @ObservationIgnored private var claiming = false
+    @ObservationIgnored private var keyStore: (any SuperDropKeyStore)?
+
+    /// NB3b: the Keychain item of a build with a Team ID must list the helper among the programs that may read it without a question.
+    /// A file store (every other build) has nothing to do.
+    func trustHelper(_ helper: URL?) {
+        guard let helper, let keychain = keyStore as? SuperDropKeychainKeyStore else { return }
+        do { try keychain.trust(helper: SuperDropHelperBundle.executableURL(inApp: SuperDropHelperBundle.appURL(containing: helper) ?? Bundle.main.bundleURL)) } catch {
+            problem = String(localized: "The Super Drop helper could not be allowed to read the key: \((error as? SuperDropKeyStoreError)?.description ?? error.localizedDescription)")
+        }
+    }
+
+    private func begin() {
         guard !started else { return }
         let environment = AppServices.shared.environment
-        // the Keychain only for a Team-ID-signed build (a rebuild of an ad-hoc one would raise a Keychain question every time); never in a test
-        let store: SuperDropKeyStore
-        switch SuperDropKeyStoreChoice.choose(isE2E: environment.isE2E, teamID: environment.isE2E ? nil : AppTrust.ownTeamID()) {
-        case .keychain: store = SuperDropKeychainKeyStore()
-        case .file: store = SuperDropFileKeyStore(folder: environment.userData)
-        }
+        // the Keychain only for a Team-ID-signed build (a rebuild of an ad-hoc one would raise a Keychain question every time); never in a test.
+        // A new item lists the login helper (NB3b) so it reads the same key without a question.
+        let helperExecutable = SuperDropBackground.shared.helperURL.flatMap { SuperDropHelperBundle.appURL(containing: $0) }.map { SuperDropHelperBundle.executableURL(inApp: $0) }
+        let store = SuperDropMachine.keyStore(environment: environment, teamID: AppTrust.ownTeamID(), helper: helperExecutable)
+        keyStore = store
         keyStoreName = store.name
         let identity: SuperDropIdentity
         do {
-            identity = try SuperDropIdentity.loadOrCreate(store: store, hardwareID: SuperDropMachine.hardwareID())
+            identity = try SuperDropIdentity.loadOrCreate(store: store, hardwareID: SuperDropMachine.hardwareID(environment: environment))
         } catch {
             // §3.3: nothing is made over a key that cannot be read, so Super Drop stays off and says why
             problem = String(localized: "Super Drop is off: \((error as? SuperDropKeyStoreError)?.description ?? error.localizedDescription)")
+            SuperDropBackground.shared.releaseAnnouncing()
             return
         }
         started = true
@@ -80,7 +104,7 @@ final class SuperDropService {
             try? AppServices.shared.settings.set("superdrop", settings)
         }
 
-        let name = SuperDropName.clean(SuperDropMachine.computerName())
+        let name = SuperDropName.clean(SuperDropMachine.computerName(environment: environment))
         let model = SuperDropMachine.modelHint()
         let me = Me(id: identity.id, name: name.isEmpty ? SuperDropName.fallback(for: identity.id) : name, os: .mac, model: model)
         self.me = me
@@ -89,7 +113,10 @@ final class SuperDropService {
 
         let transport: any SuperDropTransport
         if let folder = environment.superDropNetworkDir, environment.isE2E {
-            transport = SuperDropDirectoryTransport(folder: folder)
+            transport = SuperDropDirectoryTransport(folder: folder) { folder, changed in
+                let token = AppServices.shared.directories.watcher.watch(folder, handler: changed)
+                return { token.cancel() }
+            }
         } else if environment.isE2E, !environment.superDropRealBonjour {
             transport = SuperDropSilentTransport()
         } else {
@@ -124,6 +151,7 @@ final class SuperDropService {
     func stop() {
         transport?.stop()
         transport = nil
+        SuperDropBackground.shared.releaseAnnouncing()  // after the transport: the helper takes the same name next
         started = false
         advertising = false
         browsing = false
@@ -168,10 +196,13 @@ struct SuperDropSettings: Codable, Equatable {
     var used = false
     /// NB3: the line under the map about notifications was dismissed.
     var notificationsLineDismissed = false
+    /// NB3b: the line "Receive files even when Super Explorer is closed" was turned on or dismissed.
+    var backgroundLineDismissed = false
 
-    init(used: Bool = false, notificationsLineDismissed: Bool = false) {
+    init(used: Bool = false, notificationsLineDismissed: Bool = false, backgroundLineDismissed: Bool = false) {
         self.used = used
         self.notificationsLineDismissed = notificationsLineDismissed
+        self.backgroundLineDismissed = backgroundLineDismissed
     }
 
     /// A file written before NB3 has no `notificationsLineDismissed`.
@@ -179,5 +210,6 @@ struct SuperDropSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         used = (try? c.decodeIfPresent(Bool.self, forKey: .used)) ?? false
         notificationsLineDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .notificationsLineDismissed)) ?? false
+        backgroundLineDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .backgroundLineDismissed)) ?? false
     }
 }

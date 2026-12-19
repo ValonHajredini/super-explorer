@@ -81,7 +81,7 @@ struct SuperDropQuestionCard: View {
 
     /// "Report.pdf · 2.4 MB"
     static func detail(name: String, size: Int64) -> String {
-        name + " · " + ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        SuperDropNotificationText.detail(name: name, size: size)
     }
 
     /// The icon of the file's kind (by its extension): the system's, as Finder draws it.
