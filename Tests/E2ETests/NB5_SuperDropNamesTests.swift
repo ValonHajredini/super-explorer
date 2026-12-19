@@ -370,4 +370,40 @@ struct NB5_SuperDropNamesTests {
         await anna.app.quit()
         await officeApp.quit()
     }
+
+    // MARK: the login helper
+
+    @Test("The login helper applies the same name rules as the app and sends the same report: a Windows-rules helper writes CON_.txt and Report_ 3_.pdf, and the sender is told")
+    func helperAppliesTheSameRules() async throws {
+        typealias Closed = SuperDropReceiveWhenClosedTests
+        var net = try SuperDropSendTests.Net()
+        defer { net.delete() }
+        let (anna, office) = try await SuperDropSendTests.pair(&net)
+        var helper: SuperDropHelperApp?
+        do {
+            let officeID = try await Closed.switchedOnAndClosed(office)
+            let h = try await Closed.helper(of: office, net, env: ["SE_SUPERDROP_RECEIVER_RULES": "windows"])
+            helper = h
+            try await h.waitUntil(timeout: 15, "the helper announces") { $0["announcing"].bool == true }
+            try await Closed.annaSeesOffice(anna, officeID)
+            let dir = anna.home.path("Documents/Odd")
+            for name in ["Report: 3?.pdf", "CON.txt", "plain.txt"] { try Self.write("x \(name)", to: (dir as NSString).appendingPathComponent(name)) }
+            try await Many.send(from: anna, to: officeID, paths: [dir])
+            let asked = try await h.waitUntil(timeout: 20, "the helper is asked") { $0["incoming"][0]["state"].string == "asking" }
+            let note = try #require(Closed.delivered(asked, category: "superdrop.question").first)
+            try await h.pressNotification(id: note["id"].string ?? "", "accept")
+            try await h.waitUntil(timeout: 60, "saved") { $0["incoming"][0]["state"].string == "saved" }
+            try await anna.app.waitUntil(timeout: 30, "sent, with the report") { Many.outgoing($0)["state"].string == "sent" && Many.outgoing($0)["names"]["count"].int == 2 }
+            let got = Set(Self.byteTree(office.home.path("Downloads/Odd")).keys.map { String(decoding: $0, as: UTF8.self) })
+            #expect(got == ["Report_ 3_.pdf", "CON_.txt", "plain.txt"], "\(got)")
+            let told = try await Many.outgoing(anna.app.state())
+            #expect(Self.names(told["names"]) == ["Odd/Report: 3?.pdf": "Odd/Report_ 3_.pdf", "Odd/CON.txt": "Odd/CON_.txt"], "\(told["names"])")
+        } catch {
+            await helper?.quit()
+            await anna.app.quit()
+            throw error
+        }
+        await helper?.quit()
+        await anna.app.quit()
+    }
 }
