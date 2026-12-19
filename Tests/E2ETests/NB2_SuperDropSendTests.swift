@@ -335,7 +335,10 @@ struct SuperDropSendTests {
     func senderCancels() async throws {
         var net = try Net()
         defer { net.delete() }
-        let (anna, office) = try await Self.pair(&net, a: ["SE_COPY_THROTTLE_MS": "120"])
+        // The picture of "sending" and the click on Cancel come after the first bytes, and in the VM a compositor capture that
+        // cannot be taken costs seconds before the in-process picture is used: at 120 ms the copy (about 11 s) could be over by
+        // then and the Cancel button gone ("no element matches superdrop.cancel:…"). 300 ms keeps it going for about 29 s.
+        let (anna, office) = try await Self.pair(&net, a: ["SE_COPY_THROTTLE_MS": "300"])
         do {
             let made = try Self.makeFile(in: anna.home.path("Documents"), name: "Long.bin", bytes: 24 * 1024 * 1024)
             let officeID = try await office.id()
