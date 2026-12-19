@@ -15,12 +15,15 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/slots.json` | §5: the places on the map |
 | `samples/clone.json` | §3.3: when a copied key is replaced |
 | `samples/frames.json` | §9: frame bytes ↔ message (offer, list, file, fileend…), and the frames and messages that close the connection |
-| `samples/paths.json` | §9.10: a list path → the cleaned path, or the reason the whole transfer is refused |
+| `samples/paths.json` | §9.10: a list path → the path written on a **Mac** receiver (numbered when two names are one), or the reason the whole transfer is refused |
+| `samples/names.json` | §11: one component, or a whole list, + the receiving system (`mac` / `windows`) → the names written, and what counts as changed. Made by `samples/make_names.py`, an implementation that shares no code with the Mac app |
 | `samples/certificate.json` | §8.2, §8.3: a certificate → the public key → the ID |
 
-**Status of this version (NB4):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
-to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. Not yet: links and
-the Windows names (NB5), resume (NB6), "trusted computers" (NB7) (§9.7 lists the names that are reserved for them). §6 says what the hello is NOT.
+**Status of this version (NB5):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
+to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. **Every name arrives
+safely on the other system** (§11: the receiving system's own name rules, the sender is told which names were changed) and **a file the receiving disk cannot
+hold is declined before any byte** (§9.3, §10.3). Not yet: links and the Mac-only data of a file (NB5b), resume (NB6), "trusted computers" (NB7)
+(§9.7 lists the names that are reserved for them). §6 says what the hello is NOT.
 
 ---
 
@@ -305,16 +308,16 @@ sender                                               receiver
 
 | Message | Members (besides `t`) | Meaning |
 |---|---|---|
-| `offer` | `id` (32 lowercase hex digits, random); `count` (the number of **files** in the whole transfer); `folders` (the number of **folders**, at any depth); `size` (the sum of the sizes of all files, in bytes); `top` (the number of top-level items); `items` (the first **20** top-level items, in list order: objects `{"name":"Photos","folder":true}`; `folder` is `false` or absent for a file; `name` at most 1024 bytes); `links` (optional, default 0: how many links the sender left out, §9.9); `kind` (optional: a type identifier or file extension for the card's icon, only when `top` is 1 and it is a file; at most 255 bytes) | "I want to send you this." Only a summary, so the card can show at once. |
+| `offer` | `id` (32 lowercase hex digits, random); `count` (the number of **files** in the whole transfer); `folders` (the number of **folders**, at any depth); `size` (the sum of the sizes of all files, in bytes); `top` (the number of top-level items); `items` (the first **20** top-level items, in list order: objects `{"name":"Photos","folder":true}`; `folder` is `false` or absent for a file; `name` at most 1024 bytes); `links` (optional, default 0: how many links the sender left out, §9.9); `largest` (optional, default 0 = not said: the size in bytes of the biggest single file, so a receiver whose disk cannot hold it declines before it reads the list); `kind` (optional: a type identifier or file extension for the card's icon, only when `top` is 1 and it is a file; at most 255 bytes) | "I want to send you this." Only a summary, so the card can show at once. |
 | `list` | `id`; `part` (0 for the first, then 1, 2… in order); `entries` (an array, §9.10); `last` (optional, default `false`: `true` on the final part) | The whole list of what is sent, in parts. |
 | `accept` | `id` | The person said yes **and the last `list` part has arrived**; the receiver is ready for files. |
-| `decline` | `id`, `reason` (optional: `space` = not enough room, `busy` = already asked or too many connections; absent = the person said no) | Nothing was or will be sent. |
+| `decline` | `id`, `reason` (optional: `space` = not enough room, `size` = a file is bigger than the receiving disk can hold one file, `busy` = already asked or too many connections; absent = the person said no), `max` (optional, with `size` only: the most bytes one file can have there, 0 … 2^53 − 1) | Nothing was or will be sent. |
 | `cancel` | `id`, `reason` (optional: `person` = a person pressed Cancel, `disk` = the disk (read or write) failed, `busy`; any other value is read as no reason) | Either side stops. Nothing of the transfer is kept (§10). |
 | `file` | `id`, `i` (the **index of the file's entry** in the list: 0 for the first entry of the whole list) | "The bytes of file `i` follow." |
 | `fileend` | `id`, `i`, `sha256` (64 lowercase hex digits of that file's bytes) | "File `i` is complete." |
 | `done` | `id` | Every file has been sent. |
-| `saved` | `id` | The receiver has everything, every file checked, every top-level item in place. |
-| `error` | `code`, `id` (optional), `index` (optional: the list index of the file it concerns) | `version`, `checksum`, `size`, `protocol`, `busy`, `space`, `disk`, `internal`. The connection is closed after it. |
+| `saved` | `id`, `names` (optional: present only when at least one name was changed, §11.8: `{"n":<how many names changed>,"list":[{"from":<path as sent>,"to":<path as written>}, …]}`, `list` = the first 100 in list order and never more than 56,000 bytes of JSON, `n` the true count) | The receiver has everything, every file checked, every top-level item in place — under the names of `names`. A reader that does not know `names` ignores it (§9.8); a `names` that is not that shape is read as no report. |
+| `error` | `code`, `id` (optional), `index` (optional: the list index of the file it concerns) | `version`, `checksum`, `size`, `protocol`, `busy`, `space`, `disk`, `internal`. The connection is closed after it. (`size` in an `error` is a file whose size is not what the list said; the decline reason `size` is a file too big for the disk.) |
 
 A data frame (§9.1) carries bytes of **the file named by the last `file` message**; its offset counts from 0 **within that file**.
 
@@ -370,11 +373,11 @@ Rules:
 ### 9.4 What each side tells its person
 
 Sender: "Preparing…" (walking the items), "Waiting for NAME…", "Waiting for the transfer before it…" (rule 11), "Declined", "No answer",
-"Sending… 42%", "Sent", "Cancelled", "Cancelled by NAME", "Not enough space on NAME" (decline `space`), "NAME can’t be reached.",
+"Sending… 42%", "Sent", "Cancelled", "Cancelled by NAME", "Not enough space on NAME for 4.8 GB" (decline `space`; the size is the transfer's `size`), "NAME can’t store files over 4 GB" (decline `size`; the limit is `max`, or "NAME can’t store a file this big" without it), "N names were changed on NAME" with a way to see which (§11.8), "NAME can’t be reached.",
 "This is not the computer you picked." (§8.3), "N links were not sent." (§9.9), and for `error` or a broken line a plain sentence that
 does not blame the person. Receiver: the question card "“NAME” wants to send you N items" — **N is the number of files plus the number of folders**
 (`count + folders`; for one file the card says "a file") — listing the top-level names (a folder is shown as a folder, at most 20 and then "and M more"),
-the total size, **Decline** and **Accept**; when the transfer does not fit (§10.3) the card says so and offers no Accept. While it receives it shows the
+the total size, **Decline** and **Accept**; when the transfer does not fit (§10.3) the card says so and offers no Accept; when this computer already knows names will change (§11.8) the card says "N names will be changed" with the same way to see which. While it receives it shows the
 transfers panel's row: done of total, the file being received, the speed ("12 MB/s") and the time left.
 
 ### 9.5 The offer asks, the person decides
@@ -392,7 +395,7 @@ bytes, or a list that breaks §9.10's caps: it says "too many items" to its pers
 A reader **ignores** every member it does not know, and a sender MUST NOT rely on a receiver acting on a member of this list; they
 exist so that later stories add them without a new version:
 
-- NB5 (links, Windows names): `links` entries in `list` (`{"p":…,"l":"target"}`), packages as one item.
+- NB5b (links and what a file carries beyond its bytes): `links` entries in `list` (`{"p":…,"l":"target"}`), packages as one item, Finder tags, extended attributes, dates, permissions. (NB5 itself added `largest`, `decline` `size` + `max` and `saved` `names`, which are no longer reserved.)
 - NB6 (resume, per-piece checks): `pieces` (SHA-256 of each piece), `pieceSize`, `resume`, `have` (what the receiver already holds),
   and a `data` frame's offset already allows a restart at any byte.
 - NB7 (trusted computers): `proof`, `contact`, `autoAccept`.
@@ -405,8 +408,8 @@ An unknown `t` closes the connection (§9.1). An unknown member is ignored. An u
 ### 9.9 Links and packages
 
 Symbolic links and Finder aliases are **not followed and not sent** in this version: the sender leaves them out, counts them (`links` in the
-offer) and says "N links were not sent." on its card and row. NB5 sends them. **A package** (an `.app`, a `.photoslibrary`…) is an ordinary
-folder here: it goes as a folder of its files (NB5 completes what a package needs on the other side). A file the sender cannot read, or
+offer) and says "N links were not sent." on its card and row. NB5b sends them. **A package** (an `.app`, a `.photoslibrary`…) is an ordinary
+folder here: it goes as a folder of its files (NB5b completes what a package needs on the other side). A file the sender cannot read, or
 a folder it cannot open, is an error before the offer (the sender tells its person which one) — nothing is half-sent. Other special files (sockets,
 devices, pipes) are left out and counted as links.
 
@@ -422,25 +425,22 @@ and closes the connection at the first one that breaks a rule, **before it creat
 1. **Order.** Every entry's parent folder (the path without its last component) appears **earlier in the list, as a folder entry**.
    A top-level entry (one component) has no parent. So an entry below a file, below a missing folder, or listed before its folder is refused.
 2. **Components** (the pieces between `/`). The raw path is refused when it is empty, begins with `/`, ends with `/`, has an empty component (`a//b`),
-   has a component that is `.` or `..`, or contains a NUL or any other control character (U+0000–U+001F, U+007F–U+009F). Each component is
-   then **cleaned**, in this order: `\` and `:` become `-`; control characters and bidirectional controls are removed; white space at both ends is trimmed.
-   A cleaned component is refused when it is empty, or is `.` or `..` (so `"..  "` and `" .. "` are refused). Then, **for a top-level component only**,
-   leading dots are removed and an empty result is `File` (`...` becomes `File`, `.hidden.txt` becomes `hidden.txt`; a nested `.gitignore` keeps its dot:
-   a hidden file inside a folder is what the sender meant, a hidden top-level item would vanish from the person's Downloads). A nested component longer than
-   **240** UTF-8 bytes is refused (a cut could make two names one, and rule 4 would then refuse the transfer anyway); a **top-level** component is cut to
-   240 bytes on a character boundary with a short extension (a final `.` and at most 16 bytes) kept, as NB2 cut a file's name. A sender therefore does not
-   send a nested name over 240 bytes: it tells its person which item to rename and sends nothing.
+   has a component that is `.` or `..`, or contains a NUL or any other control character (U+0000–U+001F, U+007F–U+009F). **Nothing else is refused**: the
+   sender sends the names as they are on its disk, and **the receiver changes what its own system cannot hold** by the rules of §11 (Windows' `?` and `:`,
+   reserved names, a name over 255, a path too long for the disk…) — a change is never a reason to refuse, it is reported (§11.8). A sender therefore never
+   rewrites a name for a system it guesses; it MUST NOT send two top-level items of one name (it numbers the second, `notes 2.txt`, `Photos 2`, §11.7), and
+   it sends a name of any length up to the 1024 bytes of the path.
 3. **Caps.** At most **1,000,000** entries in the list; a path of at most **1024** UTF-8 bytes (raw) and **128** components; the paths of the whole list
    at most **64 MiB** together. A sizes sum over 2^53 − 1 is refused.
-4. **Collisions.** Two entries whose cleaned paths are **the same name on an APFS volume** are refused, whatever they are (file and folder, two files, two
-   folders): the names are compared after **Unicode normalisation** (canonical decomposition) and **full case folding** (`folding(options: .caseInsensitive)` on the Mac:
-   `ﬁ` is `fi`, `ß` is `ss`, `É` is `é`; `lowercased()` is not enough). A Windows or Mac volume that is case-insensitive would otherwise merge them. This
-   includes two top-level items with the same cleaned name — **a sender never sends two top-level items of one name**: it numbers the second (`notes 2.txt`, `Photos 2`).
+4. **Collisions.** Two entries whose **written** names are the same name on the receiving system (§11.7: Unicode-normalised and case-folded, so `A.txt` and
+   `a.txt`, `é` composed and `é` decomposed, `ß` and `ss`) are **not refused any more**: the second gets the next free number (`a 2.txt`) and that counts as a changed
+   name. The very same raw path twice in one list (byte for byte) is still refused: a list does not say one thing twice.
 5. **Where it is written.** Only inside the transfer's hidden working folder (§10.1), every component created with the system calls that cannot be talked out of
    the folder (`mkdirat`, `openat` with `O_NOFOLLOW`, `O_EXCL`, and `O_RESOLVE_BENEATH` where the system has it), never by joining strings. The receiver never creates a
    link, so there is nothing for a later path to run through.
 
-`samples/paths.json` holds the paths and the verdict each must get.
+`samples/paths.json` holds the paths and the verdict each must get (`ok` entries carry the path a Mac writes and which entries changed; `refused` ones close the connection).
+`samples/names.json` holds the rest (§11), for both systems.
 
 ## 10. Receiving
 
@@ -454,13 +454,18 @@ and closes the connection at the first one that breaks a rule, **before it creat
    if the name is taken the item is called `name 2.ext`, `name 3.ext`… (a folder: `Photos 2`, `Photos 3`) — the move is an exclusive rename, so two
    transfers that finish at the same moment do not meet. Then it answers `saved`. If a move fails half-way, the items already moved are
    put back into the hidden folder and removed: the person never sees half a transfer.
-3. **Room.** Before it sends `accept` the receiver checks the free space of Downloads: **all the files** (`size`) plus a reserve of **64 MiB** must fit.
+3. **Room and the biggest file.** Before it sends `accept` the receiver checks the free space of Downloads: **all the files** (`size`) plus a reserve of **64 MiB** must fit.
    If not, the card says "There isn’t enough space on this Mac for this.", Accept is not offered, and the sender is sent
-   `decline` with reason `space` (the sender shows "Not enough space on NAME"). A computer that cannot tell its free space
+   `decline` with reason `space` (the sender shows "Not enough space on NAME for 4.8 GB"). A computer that cannot tell its free space
    does not refuse. A disk that fills up meanwhile ends the transfer with `error` `disk` and removes everything.
-4. **The names.** A name in the list is the sender's text and is **never a path**. The receiver reduces each component by §9.10 rule 2 (the Mac:
-   `SuperDropReceiving.safeName` for the top-level name, `SuperDropPaths.clean` for the rest; NB5 adds Windows' own rules and both apps will then share a vector file).
-   The top-level name is cut to **240** UTF-8 bytes (§9.10 rule 2) because a taken name becomes "name 2.ext", "name 12.ext"… and must still fit a file system's 255.
+   **The biggest single file** is checked too, and **as soon as the offer is read** (the offer's `largest`; a sender that does not say it is checked when the list is complete,
+   from the list): the receiver asks the volume Downloads is on **for the most one file can hold** (the Mac: `volumeMaximumFileSizeKey` — 4 GiB − 1 on FAT32, so
+   a memory stick; **asked of the volume, never guessed from the name of its format**; Windows: the file system's own answer or, where it gives none, the file
+   system's documented limit) and, when a file is bigger, sends `decline` with reason `size` and `max` = that limit, before the card is shown and before any byte is read. The sender
+   shows "NAME can’t store files over 4 GB". A computer whose volume gives no answer does not refuse.
+4. **The names.** A name in the list is the sender's text and is **never a path**. The receiver writes every component by the rules of §11 for **its own system**,
+   keeps the old → new pair of every name that changed, and reports them (§11.8). The same rules shorten a name or a path that is too long for the receiving system, so a
+   transfer never fails half way on a name. Only the hostile things of §9.10 rule 2 refuse a transfer.
 5. **Marked as downloaded from outside.** Each system marks what arrives the way it marks a download: the Mac sets the `com.apple.quarantine`
    attribute (`0081;<time>;Super Explorer;`, so Gatekeeper asks before a program opens) on **every file and every folder**; Windows writes the `Zone.Identifier`
    stream with `ZoneId=3` (the Mark of the Web) on every file. Nothing else of the sender is kept: not its permissions (files are `0644`, folders `0755`),
@@ -470,7 +475,118 @@ and closes the connection at the first one that breaks a rule, **before it creat
 7. **Progress.** Both sides show progress with the system's own transfer UI in their app (the Mac: the transfers panel): bytes done of the total, the
    file in progress, the speed and the time left. Cancelling there is §9.3 rule 10. The Mac stays awake while a transfer runs on either side.
 
+## 11. Names: what a name becomes on the receiving system
+
+The sender sends the names **as they are on its disk** (§9.10). **The receiver changes the ones its own system cannot hold, and nobody else:** a Mac holding a
+Mac's name writes it byte for byte; Windows writes a Windows-legal name. The rules below are the whole of it; both apps MUST produce **exactly** the names of
+`samples/names.json` (`components`: one component; `numbers`: the n-th try of a name; `lists`: whole lists, §11.7 and §11.5). The replacement is deterministic:
+the same list on the same system gives the same names in any app.
+
+### 11.1 Units, scalars
+
+Everything is done on **Unicode scalar values** of the text as sent (UTF-8 on the wire); **no normalisation is ever applied to a name that is written**: `e` + U+0301
+stays `e` + U+0301, `é` stays `é`. (A name is *compared* normalised, §11.7, and shown as it is.) Lengths are counted in the receiving system's own unit:
+**UTF-8 bytes on a Mac, UTF-16 code units on Windows**; a scalar above U+FFFF is 4 bytes, 2 units. "Cut" always means: on a scalar boundary, never inside one.
+
+### 11.2 One component — the table
+
+A component is the text between two `/` of a path. `topLevel` is true when it is the name of an item of the transfer itself (a path of one component). Apply, in this order:
+
+| Step | Mac | Windows |
+|---|---|---|
+| 1. Controls | remove U+0000–U+001F and U+007F–U+009F | the same |
+| 2. Bidirectional controls | remove the overrides, embeddings and isolates U+202A–U+202E and U+2066–U+2069. **The marks U+200E (LRM), U+200F (RLM), U+061C (ALM) and the joiners U+200C / U+200D stay**: they are part of how Arabic, Hebrew and emoji text is spelled, and cannot make a name read differently from its letters | the same |
+| 3. Characters the system forbids | none (`:` is allowed: Finder shows the file system's `/` as `:`, and a name with `:` is a name with `/` for the person; `\`, `?`, `*`… are ordinary) | each of `< > : " / \ | ? *` becomes `_` (one `_` per character) |
+| 4. Trailing dots and spaces | kept (a Mac keeps what it is given, `"  a.txt  "` stays) | removed: every `.` and space at the end |
+| 5. Leading dots | **`topLevel` only:** removed (a hidden top-level item would vanish from the person's Downloads, and a name that starts `.se-` could meet the working folder). A nested name keeps its dot: `.gitignore` inside a folder is what the sender meant | kept |
+| 6. Nothing left | a result that is empty, `.` or `..` becomes `File` (after steps 1–5, so `...` at the top becomes `File`, a nested `...` stays) | the same |
+| 7. Reserved device names | none | if the **stem** is reserved the name gets `_` right after the stem, before the rest: `CON` → `CON_`, `CON.txt` → `CON_.txt`, `Aux.tar.gz` → `Aux_.tar.gz`, `nul .txt` → `nul_ .txt`. The **stem** is the text up to the first `.`, with trailing spaces ignored; the comparison folds ASCII letters only (`con` = `CON`, the full-width `ＣＯＮ` is not reserved). Reserved: `CON PRN AUX NUL CONIN$ CONOUT$ COM0–COM9 LPT0–LPT9` and **`COM¹ COM² COM³ LPT¹ LPT² LPT³`** (the superscript digits count: Windows reserves them). `COM10`, `CONSOLE`, `.con` and `a.con` are not reserved |
+| 8. Length | at most **255 UTF-8 bytes** | at most **255 UTF-16 units** |
+| 9. Windows again | – | after step 8, remove trailing dots and spaces again; a name that is empty is `File` |
+
+**Cutting (step 8):** a name longer than the limit loses the end of its **stem**. A **short extension** is kept: the last `.` of the name, when it is not the first scalar, is not the
+last, and what follows it with the dot is at most **17 units** long and has no white space (`.pdf`, `.tar`; not `.a b`, not a 20-letter ending). A name with no such extension
+loses its end as it is. When the extension alone would not leave one unit, it is not kept. Examples: `x`×296 + `.pdf` → `x`×251 + `.pdf`; a name of 300 two-byte letters → 127 of them (254 bytes);
+`日`×100 (300 bytes) is cut on a Mac and left alone on Windows (100 units). Applied **after** step 7, so a reserved stem is never cut off by it.
+
+**`changed`** is true when the result is not the input **scalar for scalar**. A removed bidirectional control, a `_`, a number, a cut, a lost leading dot: all changed. Nothing else is.
+
+`names.json` `components` has 144 vectors for both systems: every reserved name and its variants, emoji and a family emoji, combining marks (decomposed and composed), Arabic text, RLM/LRM kept
+and overrides removed, a delete character, an empty name, spaces, every forbidden character, trailing dots, names of 255 / 256 / 300 bytes, 200 emoji, a long extension, a space in the extension.
+
+### 11.3 Which names are never written
+
+`.` and `..` raw are refused (§9.10), so no component ever *becomes* a path step: step 6 makes `File` of what is left of one. A name is never a path: `/` cannot be in a component of the list, so
+nothing here can climb out of a folder.
+
+### 11.4 How long a whole path may be
+
+A whole path (the components joined by `/`, below the folder the transfer is written into — the person's Downloads, whose own path is `destinationLength` units long in the receiving
+system's unit) must stay **≤ 1023 units on a Mac** (`PATH_MAX` 1024 with the NUL) **and ≤ 259 on Windows** (`MAX_PATH` 260), counting `destinationLength` and the `/` between all of it.
+The receiver keeps **72 units** of that free for its working folder and for a number a taken name gets, and never gives a path less than **100 units**:
+
+```
+budget(destinationLength) = max( maxPath − destinationLength − 1 − 72 , 100 )        maxPath = 1023 (Mac) or 259 (Windows)
+```
+
+For each entry, after §11.2, with `used` = the length of the already written path of its parent plus 1 for every component of it (the `/` after each):
+
+```
+limit = max( min( 255 , budget − used − (64 if the entry is a folder else 0) ) , 8 )
+```
+
+A name longer than `limit` is **cut to `limit`** exactly as in §11.2 (stem gives way, short extension kept) and **counts as changed** (the 64 keeps room below a folder so that what is inside
+it still fits). If the path **still** exceeds `maxPath − destinationLength − 1` after this (a list nested so deep that even 8 units a level is too much), the receiver refuses the **whole list**
+at the moment it reads it (it closes the connection, §9.10), before anything is written: never half way. A transfer is therefore either refused when its list arrives or written whole.
+
+### 11.5 Two names that become one
+
+Names are **compared** by one key on both systems, so that two names that are one to a file system, or to the person, are told apart: **canonical composition (NFC), then full case folding, then
+canonical decomposition (NFD)** of the written name (on the Mac `precomposedStringWithCanonicalMapping`, `folding(.caseInsensitive)`, `decomposedStringWithCanonicalMapping`; in Python `casefold()`).
+So `A.txt` = `a.txt`; `é` = `e`+U+0301; `ß.txt` = `ss.txt`; `ﬁle` = `file`. Two entries are compared **in the folder they are in** (the key of a path is the keys of its components joined by `/`),
+and an entry is compared with **every earlier entry** of the list, folders too (a file and a folder of one name are one name).
+
+### 11.6 What is written as received
+
+Whatever the table leaves is written exactly as sent: Unicode form (NFC or NFD), upper and lower case, spaces in the middle, emoji, `:` on a Mac. This is what makes a Mac → Mac transfer byte for byte.
+A name that is *shown* (a card, a row) is shown as the sender sent it.
+
+### 11.7 Numbers
+
+When the written name of an entry has the same key (§11.5) as an earlier entry in the same folder, it gets the **next free number**, starting at 2: the first try is the name itself, then the
+2nd, 3rd… and the first whose key is free is the name written. **A number is placed:**
+
+- a file with a short extension (§11.2): before that extension; only the last one counts: `Invoice.pdf` → `Invoice 2.pdf`, `archive.tar.gz` → `archive.tar 2.gz`;
+- a **folder**, a name with **no** extension, a name that **only starts** with a dot, a name with an ending that is not a short extension: after the whole name, `Photos` → `Photos 2`, `v1.2` (a folder) → `v1.2 2`,
+  `README` → `README 2`, `.gitignore` → `.gitignore 2`, `Report.` → `Report. 2`.
+
+The number is " N" (a space, then the decimal number). **When the numbered name would be longer than the limit (255, or `limit` of §11.4) the stem gives way**, never the number or the extension: the
+stem is cut to `limit − extension − number` units (at least 1). A number is tried until a free one is found; a list of 250 names that are one is written `a`, `a 2` … `a 250`. A name that was numbered
+**counts as changed** (§11.8), also when it was only the second of two names that were one *before* any rule changed them.
+
+**Not reported:** when a **top-level** name is already taken by something in the person's Downloads (not in this transfer), the receiver lands it as `name 2.ext` (§10.2) as every paste does. That
+is the file system's business, not a name the other computer's rules changed, so it is not in the report.
+
+### 11.8 What is told: the count and the pairs
+
+The receiver counts **how many entries were written under a name that is not the sender's**, scalar for scalar (§11.2 `changed`, a cut for the path length, a number): `n`. It keeps the first **100** pairs,
+in list order, each `{"from": <the path the sender wrote>, "to": <the path as written>}` (whole paths, components joined by `/`, **the `to` of a nested entry is below its parent as that was written**; a folder that
+was renamed has its own pair and everything inside it has `to` below the new name, but only entries whose own component changed have a pair).
+
+- It tells **its own person** once it knows the whole list (the question card shows "N names will be changed" while it asks, and its row "N names were changed on THIS-COMPUTER" while and after it receives).
+- It tells **the sender** with the `saved` message's `names` member (§9.3): `{"n":N,"list":[…]}`; `n` is the true number, `list` is at most 100 pairs and at most 56,000 bytes of JSON (so the control frame
+  of 64 KiB always fits). With no change, `names` is left out. The sender shows "N names were changed on NAME" (1: "1 name was changed on NAME") with **Show**, which lists `from → to`, the first 100 and "and M more".
+- The list is shown in plain words, as text the person can read and VoiceOver can speak: "Report: 3?.pdf became Report_ 3_.pdf".
+
+**The example.** `Report: 3?.pdf` sent to a Windows receiver is written `Report_ 3_.pdf` (step 3: `:` and `?` become `_`); `n` = 1; the sender shows "1 name was changed on OFFICE-PC". The same file sent to a Mac
+is written `Report: 3?.pdf`, `n` = 0, and `saved` has no `names`. Two files `A.txt` and `a.txt` in one folder on either system are written `A.txt` and `a 2.txt`, `n` = 1.
+
+### 11.9 Which rules apply to a Mac receiver (and nothing else does)
+
+Steps 1, 2, 5 (top-level leading dots), 6, 8 of §11.2, the path budget of §11.4 with 1023, the key of §11.5 and the numbers of §11.7. Not applied on a Mac: step 3 (a `:` stays, as does `\`),
+step 4 (spaces and dots at the end stay), step 7 (no reserved names), Windows' 259 limit. NB2's earlier `:` → `-` and the trim of white space are **gone**.
+
 ---
 
-*Sections 11 on are added by later stories: the receiving name rules of both systems and links (NB5), resume (NB6), trusted
-computers (NB7), keeping a computer on the map when it vanishes without saying goodbye (NB10).*
+*Sections 12 on are added by later stories: what a file carries beyond its bytes and links (NB5b), resume (NB6), trusted computers (NB7), keeping a computer on the map when it vanishes without
+saying goodbye (NB10).*
