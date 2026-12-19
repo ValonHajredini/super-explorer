@@ -124,7 +124,7 @@ final class TerminalSession {
 
     /// Start the shell in the pane's folder, once, as soon as the screen knows its size.
     private func start() {
-        guard !started, let pane = model?.pane(paneID), !pane.listsFolder, let shellFolder = pane.folder(ofShell: shellID) else { return }
+        guard !started, let pane = model?.pane(paneID), pane.isTerminal, let shellFolder = pane.folder(ofShell: shellID) else { return }
         started = true
         startedAt = .now
         wasPrimary = pane.primaryShell == shellID
@@ -226,7 +226,7 @@ final class TerminalSession {
 
     /// Where the shell is now: the pane's title says so, and — when the user's own `cd` moved it — the file pane goes too.
     private func followShellFolder() {
-        guard let model, let pane = model.pane(paneID), !pane.listsFolder, let cwd = process?.workingDirectory,
+        guard let model, let pane = model.pane(paneID), pane.isTerminal, let cwd = process?.workingDirectory,
             let here = pane.folder(ofShell: shellID)
         else { return }
         let real = URL(fileURLWithPath: cwd, isDirectory: true).realPath

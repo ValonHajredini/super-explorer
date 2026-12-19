@@ -268,6 +268,7 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
 
     private let icon = NSImageView()
     private var iconPath = ""
+    private var showsMap = false
     private let label = NSTextField(labelWithString: "")
     private let closeButton = NSButton()
     private var spinner: NSProgressIndicator?
@@ -306,14 +307,16 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
     func show(_ tab: BrowserWindowController, index: Int, isActive: Bool) {
         self.tab = tab
         self.isActive = isActive
-        let path = tab.context.model.activePane.path.path
+        let pane = tab.context.model.activePane
+        let path = pane.path.path
         label.stringValue = tab.window?.title ?? ""
         iconPath = path
+        showsMap = pane.isSuperDrop  // the Super Drop map (NB1) is no folder: its symbol, not a folder's icon
         let said = TabStripSeams.activity?(tab) ?? (.idle, "")
         activity = said.state
         activityNote = said.note
         showActivity()
-        toolTip = [path, activityWords(note: true)].filter { !$0.isEmpty }.joined(separator: "\n")
+        toolTip = [showsMap ? String(localized: "Super Drop") : path, activityWords(note: true)].filter { !$0.isEmpty }.joined(separator: "\n")
         setAccessibilityIdentifier("tab:\(index)")
         closeButton.cell?.setAccessibilityIdentifier("tab.close:\(index)")
         refreshLook()
@@ -324,7 +327,7 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
 
     /// A better icon for the folder this tab shows arrived (X16).
     func refreshIcon(ifIn paths: Set<String>) {
-        guard paths.contains(iconPath), stateSymbol == nil else { return }
+        guard paths.contains(iconPath), stateSymbol == nil, !showsMap else { return }
         icon.image = AppServices.shared.icons.pathIcon(iconPath, size: 16)
     }
 
@@ -364,6 +367,9 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
             let mark: NSColor = activity == .waiting ? NSColor.black.withAlphaComponent(0.8) : .white
             let configuration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [mark, tint]))
             icon.image = NSImage(systemSymbolName: stateSymbol, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+        } else if showsMap {
+            let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular).applying(.init(paletteColors: [.secondaryLabelColor]))
+            icon.image = NSImage(systemSymbolName: SuperDropFeature.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
         } else {
             icon.image = AppServices.shared.icons.pathIcon(iconPath, size: 16)
         }

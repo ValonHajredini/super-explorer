@@ -1,0 +1,297 @@
+import AppKit
+import SuperExplorerCore
+import SwiftUI
+
+/// The Super Drop pane: this computer in the middle, the others around it (NB1).
+final class SuperDropMapViewController: NSViewController, FocusableContent {
+    private let context: PaneContext
+    private var host: NSHostingView<SuperDropMapView>?
+
+    init(context: PaneContext) {
+        self.context = context
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    var focusTarget: NSView { host ?? view }
+
+    override func loadView() {
+        // the pane's own material, like the unreadable-folder state: the content background the system draws under a list
+        let root = NSVisualEffectView()
+        root.material = .contentBackground
+        root.blendingMode = .withinWindow
+        root.state = .followsWindowActiveState
+        let hosting = NSHostingView(rootView: SuperDropMapView(service: .shared))
+        hosting.sizingOptions = []
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        hosting.setAccessibilityIdentifier("superdrop.map")
+        root.addSubview(hosting)
+        let safe = root.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            hosting.topAnchor.constraint(equalTo: safe.topAnchor),
+            hosting.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            hosting.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+        ])
+        host = hosting
+        view = root
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        if context.isActivePane, let host, view.window?.firstResponder == nil || view.window?.firstResponder === view.window {
+            view.window?.makeFirstResponder(host)
+        }
+    }
+}
+
+// MARK: the map
+
+struct SuperDropMapView: View {
+    let service: SuperDropService
+
+    private let nodeSize: CGFloat = 76
+    private let meSize: CGFloat = 96
+    /// A node is its disc and, under it, two lines of words in a block this wide; the block is what the rings give way to.
+    private static let blockWidth: CGFloat = 150
+    private static let labelHeight: CGFloat = 6 + 17 + 15
+
+    /// What a map needs to read well, however many rings it has. **A pane smaller than this scrolls** (the map is never squeezed: a node
+    /// stays a node and its words stay readable; the pane opens centred on me). SP1's smallest pane (240 × 160) therefore shows the middle
+    /// of the map and a scroll bar, a default window shows all of it.
+    private struct Plan {
+        let canvas: CGSize
+        let center: CGPoint
+        let rings: Int
+        let first: CGSize
+
+        static let stepX: CGFloat = 140
+        static let stepY: CGFloat = 130
+
+        /// The least room `rings` rings need: the first ring clears this computer's disc and its words (right / left, below / above); the
+        /// margins keep the outer nodes and their words inside.
+        static func need(rings: Int) -> CGSize {
+            let span = CGFloat(max(rings, 1) - 1)
+            return CGSize(width: 2 * (160 + stepX * span + 80), height: 2 * (140 + stepY * span + 80))
+        }
+
+        /// `canvas` is the size the map is drawn at (never under `need`).
+        init(canvas: CGSize, rings: Int, hasPeers: Bool) {
+            self.rings = rings
+            self.canvas = canvas
+            let span = CGFloat(rings - 1)
+            center = CGPoint(x: canvas.width / 2, y: canvas.height / 2 - (hasPeers ? 0 : 24))
+            first = CGSize(
+                width: max(160, min(canvas.width / 2 - 80 - Self.stepX * span, 300)),
+                height: max(140, min(canvas.height / 2 - 80 - Self.stepY * span, 200)))
+        }
+
+        func radii(ring: Int) -> CGSize {
+            CGSize(width: first.width + Self.stepX * CGFloat(ring), height: first.height + Self.stepY * CGFloat(ring))
+        }
+
+        func point(slot: Int) -> CGPoint {
+            let position = SuperDropMapSlots.position(of: slot)
+            let r = radii(ring: position.ring)
+            let turn = SuperDropMapSlots.angle(of: slot) * 2 * .pi
+            return CGPoint(x: center.x + CGFloat(sin(turn)) * r.width, y: center.y - CGFloat(cos(turn)) * r.height)
+        }
+    }
+
+    private var ringCount: Int { max(1, (service.peers.map { SuperDropMapSlots.position(of: $0.slot).ring }.max() ?? 0) + 1) }
+
+    var body: some View {
+        let need = Plan.need(rings: ringCount)
+        return ScrollView([.horizontal, .vertical]) {
+            // the map fills the pane and grows past it only when the pane is smaller than `need`: then the pane scrolls
+            GeometryReader { proxy in
+                map(Plan(canvas: proxy.size, rings: ringCount, hasPeers: !service.peers.isEmpty))
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            .frame(minWidth: need.width, minHeight: need.height)
+        }
+        .defaultScrollAnchor(.center)
+        .focusable()
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.leftArrow, .upArrow]) { _ in move(by: -1) }
+        .onKeyPress(keys: [.rightArrow, .downArrow]) { _ in move(by: 1) }
+        .onKeyPress(.escape) { service.select(nil); return .handled }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(String(localized: "Super Drop map"))
+        .animation(.default, value: service.peers.map(\.id))
+    }
+
+    private func map(_ plan: Plan) -> some View {
+        // where each node's block (disc + words) is, so the ring strokes can stop short of it
+        func block(at disc: CGPoint, diameter: CGFloat) -> CGRect {
+            let height = diameter + Self.labelHeight
+            return CGRect(x: disc.x - Self.blockWidth / 2, y: disc.y - diameter / 2, width: Self.blockWidth, height: height)
+        }
+        var blocks: [CGRect] = []
+        if service.me != nil { blocks.append(block(at: plan.center, diameter: meSize)) }
+        for peer in service.peers { blocks.append(block(at: plan.point(slot: peer.slot), diameter: nodeSize)) }
+        return ZStack {
+            rings(plan: plan, avoiding: blocks)
+            if let me = service.me {
+                node(
+                    id: me.id, name: me.name, system: String(localized: "This Mac"), subtitle: String(localized: "This Mac") + " · " + me.id.shortString,
+                    diameter: meSize, isMe: true
+                )
+                .position(Self.blockCenter(disc: plan.center, diameter: meSize))
+                ForEach(service.peers) { peer in
+                    node(
+                        id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
+                        subtitle: Self.systemName(peer.hello.os) + " · " + peer.id.shortString, diameter: nodeSize, isMe: false
+                    )
+                    .position(Self.blockCenter(disc: plan.point(slot: peer.slot), diameter: nodeSize))
+                }
+            }
+            if service.peers.isEmpty {
+                emptyState.position(x: plan.canvas.width / 2, y: plan.center.y + meSize / 2 + Self.labelHeight + 70)
+            }
+        }
+    }
+
+    /// The node is placed by its disc's centre (that is what sits on the ring); the words hang below.
+    private static func blockCenter(disc: CGPoint, diameter: CGFloat) -> CGPoint {
+        CGPoint(x: disc.x, y: disc.y + labelHeight / 2)
+    }
+
+    /// The rings, with a gap where a node and its words are: no stroke runs through a name.
+    private func rings(plan: Plan, avoiding blocks: [CGRect]) -> some View {
+        ZStack {
+            ForEach(0..<plan.rings, id: \.self) { ring in
+                let r = plan.radii(ring: ring)
+                Ellipse()
+                    .stroke(.quaternary, lineWidth: 1)
+                    .frame(width: r.width * 2, height: r.height * 2)
+                    .position(plan.center)
+            }
+        }
+        .mask {
+            ZStack {
+                Rectangle().fill(.white)
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, rect in
+                    RoundedRectangle(cornerRadius: 18)
+                        .frame(width: rect.width + 8, height: rect.height + 8)
+                        .position(x: rect.midX, y: rect.midY)
+                        .blendMode(.destinationOut)
+                }
+            }
+            .compositingGroup()
+        }
+        .accessibilityHidden(true)
+    }
+
+    // MARK: nodes
+
+    private func node(id: SuperDropID, name: String, system: String, subtitle: String, diameter: CGFloat, isMe: Bool) -> some View {
+        let selected = service.selected == id
+        return Button {
+            service.select(isMe ? nil : id)
+        } label: {
+            VStack(spacing: 6) {
+                SuperDropPicture(id: id)
+                    .frame(width: diameter * 0.52, height: diameter * 0.52)
+                    .frame(width: diameter, height: diameter)
+                    .modifier(DiscBackground(selected: selected, isMe: isMe))
+                Text(name)
+                    .font(isMe ? .headline : .subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 150)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            isMe
+                ? String(localized: "\(name), this Mac, ID \(id.shortString)")
+                : String(localized: "\(name), \(system), ID \(id.shortString)")
+        )
+        .accessibilityIdentifier(isMe ? "superdrop.me" : "superdrop.peer:\(id.string)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(String(localized: "ID \(id.string)"))
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 6) {
+            Text(String(localized: "Looking for computers…")).font(.title3.weight(.medium))
+            // what the network said, in plain words (Local Network refused, no network…), else the invitation
+            Text(service.problem ?? String(localized: "Open Super Drop on another computer on this network."))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: 360)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))  // the rings run behind it, not through the words
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("superdrop.empty")
+    }
+
+    static func systemName(_ os: SuperDropOS) -> String {
+        switch os {
+        case .mac: String(localized: "Mac")
+        case .windows: String(localized: "Windows")
+        case .other: String(localized: "Computer")
+        }
+    }
+
+    /// ← ↑ and → ↓ walk the computers in the order of their places.
+    private func move(by step: Int) -> KeyPress.Result {
+        let ids = service.peers.map(\.id)
+        guard !ids.isEmpty else { return .ignored }
+        let index = service.selected.flatMap { ids.firstIndex(of: $0) }
+        let next = index.map { ($0 + step + ids.count) % ids.count } ?? (step > 0 ? 0 : ids.count - 1)
+        service.select(ids[next])
+        return .handled
+    }
+}
+
+/// The disc behind a computer's picture: glass on macOS 26 (it floats over the map), the material of a card before.
+private struct DiscBackground: ViewModifier {
+    let selected: Bool
+    let isMe: Bool
+
+    func body(content: Content) -> some View {
+        let ring = Circle().strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3)
+        if #available(macOS 26, *) {
+            content.glassEffect(.regular, in: .circle).overlay(ring)
+        } else {
+            content.background(.regularMaterial, in: .circle).overlay(Circle().strokeBorder(.separator, lineWidth: 0.5)).overlay(ring)
+        }
+    }
+}
+
+/// A computer's picture (rule book §4): a 5 × 5 mirrored pattern in one of eight system colours, both made from the ID alone, so every
+/// app draws the same picture for the same computer.
+struct SuperDropPicture: View {
+    let id: SuperDropID
+
+    var body: some View {
+        let picture = SuperDropIdenticon(id: id)
+        Canvas { context, size in
+            let cell = min(size.width, size.height) / 5
+            let origin = CGPoint(x: (size.width - cell * 5) / 2, y: (size.height - cell * 5) / 2)
+            for (row, line) in picture.cells.enumerated() {
+                for (column, on) in line.enumerated() where on {
+                    let rect = CGRect(x: origin.x + CGFloat(column) * cell, y: origin.y + CGFloat(row) * cell, width: cell, height: cell)
+                    context.fill(Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: cell * 0.18), with: .color(Self.color(picture.hueIndex)))
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// The eight named system colours of `SuperDropIdenticon.hueNames`.
+    static func color(_ index: Int) -> Color {
+        [Color.red, .orange, .yellow, .green, .teal, .blue, .purple, .pink][index % 8]
+    }
+}

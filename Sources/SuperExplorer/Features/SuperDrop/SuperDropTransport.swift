@@ -1,0 +1,304 @@
+import Foundation
+import Network
+import SuperExplorerCore
+
+/// How the hello reaches other computers and theirs reach us. Two implementations: Bonjour (the real one, rule book §1) and, under
+/// `SE_E2E=1` with `SE_SUPERDROP_NETWORK_DIR`, a shared folder — so a test never raises the Local Network question. Both hand the
+/// SAME TXT bytes to the same Core decoder (`SuperDropHello.decode`).
+@MainActor
+protocol SuperDropTransport: AnyObject {
+    /// "bonjour" | "directory" | "none" — what `features.superdrop.transport` says.
+    var name: String { get }
+    /// Announce `hello` and keep telling `onResults` the TXT records of every Super Drop service that is there now (the whole set, each time).
+    func start(
+        hello: SuperDropHello, onResults: @escaping @MainActor ([Data]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void)
+    func stop()
+}
+
+struct SuperDropTransportStatus: Equatable {
+    var advertising = false
+    var browsing = false
+    /// A sentence for the log / test state when something is wrong (the Local Network answer was no, the port could not open).
+    var problem: String?
+}
+
+// MARK: Bonjour
+
+/// `_sxnearby._tcp` on `local.`: an `NWListener` that advertises the service with the TXT record, and an `NWBrowser` that finds the others.
+/// `includePeerToPeer` stays off: no AWDL, only the network the computer is on (rule book §1.5).
+///
+/// Lifecycle: `stop()` cancels both and every retry. A listener or browser that **fails** is cancelled and made again after 2 s, 4 s, 8 s …
+/// (at most 30 s) until it is ready; one that is **waiting** (no network yet, Local Network not allowed yet) is left to the system, which
+/// moves it on by itself when the network is back or System Settings says yes. A path change (Wi-Fi to cable) is the system's too: the
+/// service is announced again on the new interfaces without us. What went wrong is in `status.problem` in plain words
+/// (`SuperDropNetworkProblem`) and is cleared when the part that had it is ready.
+@MainActor
+final class SuperDropBonjourTransport: SuperDropTransport {
+    let name = "bonjour"
+    private var listener: NWListener?
+    private var browser: NWBrowser?
+    private var hello: SuperDropHello?
+    private var running = false
+    private var advertising = false
+    private var browsing = false
+    private var listenerProblem: String?
+    private var browserProblem: String?
+    private var listenerFailures = 0
+    private var browserFailures = 0
+    private var listenerRetry: Task<Void, Never>?
+    private var browserRetry: Task<Void, Never>?
+    private var onStatus: (@MainActor (SuperDropTransportStatus) -> Void)?
+    private var onResults: (@MainActor ([Data]) -> Void)?
+
+    func start(
+        hello: SuperDropHello, onResults: @escaping @MainActor ([Data]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+    ) {
+        self.hello = hello
+        self.onResults = onResults
+        self.onStatus = onStatus
+        running = true
+        startListener()
+        startBrowser()
+    }
+
+    func stop() {
+        running = false
+        listenerRetry?.cancel()
+        browserRetry?.cancel()
+        listenerRetry = nil
+        browserRetry = nil
+        listener?.cancel()
+        browser?.cancel()
+        listener = nil
+        browser = nil
+        advertising = false
+        browsing = false
+        listenerProblem = nil
+        browserProblem = nil
+        publish()
+    }
+
+    private func publish() {
+        onStatus?(SuperDropTransportStatus(advertising: advertising, browsing: browsing, problem: listenerProblem ?? browserProblem))
+    }
+
+    private static func network(_ error: NWError) -> SuperDropNetworkError {
+        switch error {
+        case .dns(let code): .dns(Int32(code))
+        case .posix(let code): .posix(code.rawValue)
+        default: .other
+        }
+    }
+
+    private static func delay(afterFailures count: Int) -> Duration { .seconds(min(30, 2 << min(count, 4))) }
+
+    // MARK: announcing
+
+    private func startListener() {
+        guard running, listener == nil, let hello else { return }
+        do {
+            let parameters = NWParameters.tcp
+            parameters.includePeerToPeer = false
+            let listener = try NWListener(using: parameters)
+            listener.service = NWListener.Service(
+                name: hello.id.instanceName, type: SuperDropHello.serviceType, domain: SuperDropHello.domain,
+                txtRecord: NWTXTRecord(hello.txtData()))
+            // NB1 only announces: whoever connects is let go at once (NB2 answers with TLS here)
+            listener.newConnectionHandler = { $0.cancel() }
+            let identity = ObjectIdentifier(listener)
+            listener.stateUpdateHandler = { [weak self] state in
+                // the system calls this on the main queue; hop through the main actor like every other handler
+                Task { @MainActor [weak self] in self?.listenerState(state, of: identity) }
+            }
+            listener.start(queue: .main)
+            self.listener = listener
+        } catch {
+            listenerProblem = SuperDropNetworkProblem.sentence(.other, activity: .announcing)
+            publish()
+            scheduleListenerRetry()
+        }
+    }
+
+    private func listenerState(_ state: NWListener.State, of identity: ObjectIdentifier) {
+        // news from a listener that has been replaced or stopped is old news
+        guard running, let current = listener, ObjectIdentifier(current) == identity else { return }
+        switch state {
+        case .ready:
+            advertising = true
+            listenerProblem = nil
+            listenerFailures = 0
+        case .waiting(let error):
+            advertising = false
+            listenerProblem = SuperDropNetworkProblem.sentence(Self.network(error), activity: .announcing)
+        case .failed(let error):
+            advertising = false
+            listenerProblem = SuperDropNetworkProblem.sentence(Self.network(error), activity: .announcing)
+            current.cancel()
+            listener = nil
+            scheduleListenerRetry()
+        case .cancelled:
+            advertising = false
+        default:
+            return
+        }
+        publish()
+    }
+
+    private func scheduleListenerRetry() {
+        guard running else { return }
+        let wait = Self.delay(afterFailures: listenerFailures)
+        listenerFailures += 1
+        listenerRetry?.cancel()
+        listenerRetry = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            self?.startListener()
+        }
+    }
+
+    // MARK: searching
+
+    private func startBrowser() {
+        guard running, browser == nil else { return }
+        let parameters = NWParameters()
+        parameters.includePeerToPeer = false
+        let browser = NWBrowser(
+            for: .bonjourWithTXTRecord(type: SuperDropHello.serviceType, domain: SuperDropHello.domain), using: parameters)
+        let identity = ObjectIdentifier(browser)
+        browser.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor [weak self] in self?.browserState(state, of: identity) }
+        }
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            // `NWTXTRecord.data` is the record's wire form as it came (measured: duplicates, order and case are kept), which is what the
+            // Core decoder reads — never `.dictionary`, which would let the LAST of a repeated key win where the rule book says the first
+            var records: [Data] = []
+            for result in results {
+                if case .bonjour(let txt) = result.metadata { records.append(txt.data) }
+            }
+            Task { @MainActor [weak self] in
+                // a browser that was replaced or stopped has nothing to say
+                guard let self, self.running, self.browser != nil else { return }
+                self.onResults?(records)
+            }
+        }
+        browser.start(queue: .main)
+        self.browser = browser
+    }
+
+    private func browserState(_ state: NWBrowser.State, of identity: ObjectIdentifier) {
+        guard running, let current = browser, ObjectIdentifier(current) == identity else { return }
+        switch state {
+        case .ready:
+            browsing = true
+            browserProblem = nil
+            browserFailures = 0
+        case .waiting(let error):
+            browsing = false
+            browserProblem = SuperDropNetworkProblem.sentence(Self.network(error), activity: .searching)
+        case .failed(let error):
+            browsing = false
+            browserProblem = SuperDropNetworkProblem.sentence(Self.network(error), activity: .searching)
+            current.cancel()
+            browser = nil
+            scheduleBrowserRetry()
+        case .cancelled:
+            browsing = false
+        default:
+            return
+        }
+        publish()
+    }
+
+    private func scheduleBrowserRetry() {
+        guard running else { return }
+        let wait = Self.delay(afterFailures: browserFailures)
+        browserFailures += 1
+        browserRetry?.cancel()
+        browserRetry = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            self?.startBrowser()
+        }
+    }
+}
+
+// MARK: shared folder (e2e)
+
+/// `<folder>/<id>.json` = `{"txt": <base64 of the TXT wire form>, "port": n, "pid": n}`. Every app writes its own file and removes it
+/// when it quits; it reads the others' by watching the folder (FSEvents) plus a one-second look that also drops files whose process is
+/// gone (a killed app leaves its file behind). Only under `SE_E2E=1`.
+@MainActor
+final class SuperDropDirectoryTransport: SuperDropTransport {
+    let name = "directory"
+    private let folder: URL
+    private var file: URL?
+    private var token: DirectoryWatcher.Token?
+    private var timer: Timer?
+    private var onResults: (@MainActor ([Data]) -> Void)?
+    private var last: [Data] = []
+
+    init(folder: URL) { self.folder = folder }
+
+    private struct Record: Codable {
+        var txt: Data
+        var port: Int
+        var pid: Int32
+    }
+
+    func start(
+        hello: SuperDropHello, onResults: @escaping @MainActor ([Data]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+    ) {
+        self.onResults = onResults
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(hello.id.compact + ".json")
+        self.file = file
+        let record = Record(txt: hello.txtData(), port: 0, pid: ProcessInfo.processInfo.processIdentifier)
+        do {
+            try JSONEncoder().encode(record).write(to: file, options: .atomic)
+            onStatus(SuperDropTransportStatus(advertising: true, browsing: true, problem: nil))
+        } catch {
+            onStatus(SuperDropTransportStatus(advertising: false, browsing: true, problem: "The announcement could not be written: \(error)"))
+        }
+        token = AppServices.shared.directories.watcher.watch(folder) { [weak self] in self?.read() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
+        read()
+    }
+
+    func stop() {
+        token?.cancel()
+        token = nil
+        timer?.invalidate()
+        timer = nil
+        if let file { try? FileManager.default.removeItem(at: file) }
+        file = nil
+        last = []
+    }
+
+    private func read() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        var records: [Data] = []
+        for name in names.sorted() where name.hasSuffix(".json") {
+            let url = folder.appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: url), let record = try? JSONDecoder().decode(Record.self, from: data) else { continue }
+            // a killed app leaves its file: its process says whether it is still there
+            if record.pid > 0, kill(record.pid, 0) != 0, errno == ESRCH { continue }
+            records.append(record.txt)
+        }
+        guard records != last else { return }
+        last = records
+        onResults?(records)
+    }
+}
+
+/// Under e2e with no shared folder and no `SE_E2E_REAL_BONJOUR`: nothing is announced and nothing is looked for.
+@MainActor
+final class SuperDropSilentTransport: SuperDropTransport {
+    let name = "none"
+    func start(
+        hello: SuperDropHello, onResults: @escaping @MainActor ([Data]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+    ) {
+        onResults([])
+        onStatus(SuperDropTransportStatus())
+    }
+    func stop() {}
+}

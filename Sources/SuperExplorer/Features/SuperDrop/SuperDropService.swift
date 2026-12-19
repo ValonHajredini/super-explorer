@@ -1,0 +1,152 @@
+import AppKit
+import Observation
+import SuperExplorerCore
+
+/// Super Drop's one service per app (NB1): this computer's identity, the announcement, the search and the computers found.
+/// It starts the first time the map is opened (that is the moment the system may ask for Local Network access — never for a user
+/// who does not use Super Drop) and at every launch after that (`SuperDropSettings.used`).
+@MainActor
+@Observable
+final class SuperDropService {
+    static let shared = SuperDropService()
+
+    struct Me: Equatable {
+        var id: SuperDropID
+        var name: String
+        var os: SuperDropOS
+        var model: String?
+    }
+
+    private(set) var me: Me?
+    private(set) var peers: [SuperDropPeer] = []
+    private(set) var advertising = false
+    private(set) var browsing = false
+    private(set) var started = false
+    private(set) var transportName = "none"
+    private(set) var keyStoreName = "none"
+    /// This launch made the key (first start, or a clone's new key).
+    private(set) var identityCreated = false
+    /// What went wrong, in a sentence (the key store would not answer, the network said no). `nil` = nothing.
+    private(set) var problem: String?
+    /// How often the book changed, so a test can wait on it.
+    private(set) var changes = 0
+    /// The text records seen on the last pass (the test state counts the ones that were not Super Drop).
+    private(set) var rejected = 0
+
+    /// The computer the user clicked on the map (no action yet in NB1: it only shows which one is meant).
+    private(set) var selected: SuperDropID?
+    @ObservationIgnored private var book: SuperDropPeerBook?
+    @ObservationIgnored private var transport: (any SuperDropTransport)?
+    @ObservationIgnored private var terminationObserver: NSObjectProtocol?
+
+    private init() {}
+
+    func select(_ id: SuperDropID?) { selected = id }
+
+    var isUsed: Bool { AppServices.shared.settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings()).used }
+
+    /// Called from the feature at launch: a user who opened the map before is announced from the start.
+    func startIfUsed() { if isUsed { start() } }
+
+    /// Make or read the identity and begin announcing and searching. Does nothing a second time.
+    func start() {
+        guard !started else { return }
+        let environment = AppServices.shared.environment
+        // the Keychain only for a Team-ID-signed build (a rebuild of an ad-hoc one would raise a Keychain question every time); never in a test
+        let store: SuperDropKeyStore
+        switch SuperDropKeyStoreChoice.choose(isE2E: environment.isE2E, teamID: environment.isE2E ? nil : AppTrust.ownTeamID()) {
+        case .keychain: store = SuperDropKeychainKeyStore()
+        case .file: store = SuperDropFileKeyStore(folder: environment.userData)
+        }
+        keyStoreName = store.name
+        let identity: SuperDropIdentity
+        do {
+            identity = try SuperDropIdentity.loadOrCreate(store: store, hardwareID: SuperDropMachine.hardwareID())
+        } catch {
+            // §3.3: nothing is made over a key that cannot be read, so Super Drop stays off and says why
+            problem = String(localized: "Super Drop is off: \((error as? SuperDropKeyStoreError)?.description ?? error.localizedDescription)")
+            return
+        }
+        started = true
+        identityCreated = identity.isNew
+        var settings = AppServices.shared.settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings())
+        if !settings.used {
+            settings.used = true
+            try? AppServices.shared.settings.set("superdrop", settings)
+        }
+
+        let name = SuperDropName.clean(SuperDropMachine.computerName())
+        let model = SuperDropMachine.modelHint()
+        let me = Me(id: identity.id, name: name.isEmpty ? SuperDropName.fallback(for: identity.id) : name, os: .mac, model: model)
+        self.me = me
+        book = SuperDropPeerBook(me: me.id)
+        let hello = SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model)
+
+        let transport: any SuperDropTransport
+        if let folder = environment.superDropNetworkDir, environment.isE2E {
+            transport = SuperDropDirectoryTransport(folder: folder)
+        } else if environment.isE2E, !environment.superDropRealBonjour {
+            transport = SuperDropSilentTransport()
+        } else {
+            transport = SuperDropBonjourTransport()
+        }
+        self.transport = transport
+        transportName = transport.name
+        transport.start(
+            hello: hello,
+            onResults: { [weak self] records in self?.found(records) },
+            onStatus: { [weak self] status in
+                guard let self else { return }
+                advertising = status.advertising
+                browsing = status.browsing
+                problem = status.problem  // cleared when the part that had it is ready again
+            })
+        // a goodbye for the others: the service leaves with the process (Bonjour does it itself; the shared folder needs the file removed)
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
+    }
+
+    func stop() {
+        transport?.stop()
+        transport = nil
+        started = false
+        advertising = false
+        browsing = false
+        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
+        terminationObserver = nil
+    }
+
+    /// The whole set of records the network shows now: everything that is a Super Drop computer other than me is on the map, everything
+    /// that was and is not any more is off it.
+    private func found(_ records: [Data]) {
+        guard var book else { return }
+        var hellos: [SuperDropHello] = []
+        var seen = Set<SuperDropID>()
+        var notSuperDrop = 0
+        for record in records {
+            switch SuperDropHello.decode(txt: record) {
+            case .success(let hello):
+                guard hello.id != book.me, seen.insert(hello.id).inserted else { continue }  // two services of one ID: the first one counts
+                hellos.append(hello)
+            case .failure: notSuperDrop += 1
+            }
+        }
+        // the ones that left go first, so a place they free can go to a computer that was waiting for one (the map's cap)
+        for id in book.peers.keys where !seen.contains(id) {
+            if book.remove(id) != .unchanged { changes += 1 }
+        }
+        for hello in hellos where book.upsert(hello) != .unchanged { changes += 1 }
+        rejected = notSuperDrop
+        self.book = book
+        let ordered = book.ordered
+        if let selected, book.peers[selected] == nil { self.selected = nil }
+        if ordered != peers { peers = ordered }
+    }
+}
+
+/// Settings namespace `superdrop`.
+struct SuperDropSettings: Codable, Equatable {
+    /// The map was opened once: from now on the app announces itself at launch.
+    var used = false
+}

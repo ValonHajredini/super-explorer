@@ -114,10 +114,12 @@ esac
   && pass "opens folders: Viewer, rank Alternate (never the default app)" || fail "the folder document type is missing or not Viewer / Alternate"
 MISSING=""
 for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription \
-  NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSFileProviderDomainUsageDescription; do
+  NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSFileProviderDomainUsageDescription \
+  NSLocalNetworkUsageDescription; do
   [ -n "$(plist "$key")" ] || MISSING="$MISSING $key"
 done
 [ -z "$MISSING" ] && pass "every folder privacy prompt explains itself (usage descriptions)" || fail "usage descriptions missing:$MISSING"
+[ "$(plist NSBonjourServices:0)" = "_sxnearby._tcp" ] && pass "Super Drop's Bonjour service is declared (Local Network, NB1)" || fail "NSBonjourServices does not list _sxnearby._tcp"
 check "the icon is in the bundle" test -f "$APP/Contents/Resources/icon.icns"
 
 # ---- the binary

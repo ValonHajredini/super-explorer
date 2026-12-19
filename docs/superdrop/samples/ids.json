@@ -1,0 +1,114 @@
+{
+  "about": "ID derivation: id = first 20 bytes of SHA-256(public key, X9.63 uncompressed, 65 bytes), RFC 4648 base32 upper case, no padding, four groups of eight joined by '-'. The private keys are TEST ONLY and public.",
+  "vectors": [
+    {
+      "name": "generator point (private scalar 1)",
+      "test_only_private_key_scalar_hex": "0000000000000000000000000000000000000000000000000000000000000001",
+      "public_key_x963_hex": "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+      "id_bytes_hex": "698bea63dc44a344663ff1429aea10842df27b6b",
+      "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+      "short_id": "NGF6UY64",
+      "instance_name": "SD-NGF6UY64ISRUIZR76FBJV2QQQQW7E63L"
+    },
+    {
+      "name": "repeating bytes",
+      "test_only_private_key_scalar_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "public_key_x963_hex": "040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794",
+      "id_bytes_hex": "2bad0fd610d99eae443e932a26142bca1e5fa995",
+      "id": "FOWQ7VQQ-3GPK4RB6-SMVCMFBL-ZIPF7KMV",
+      "short_id": "FOWQ7VQQ",
+      "instance_name": "SD-FOWQ7VQQ3GPK4RB6SMVCMFBLZIPF7KMV"
+    },
+    {
+      "name": "random test key",
+      "test_only_private_key_scalar_hex": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+      "public_key_x963_hex": "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+      "id_bytes_hex": "b18b86ce1389e46de87aa4a5131ce83c1160fa33",
+      "id": "WGFYNTQT-RHSG32D2-USSRGHHI-HQIWB6RT",
+      "short_id": "WGFYNTQT",
+      "instance_name": "SD-WGFYNTQTRHSG32D2USSRGHHIHQIWB6RT"
+    },
+    {
+      "name": "ascending / descending",
+      "test_only_private_key_scalar_hex": "0123456789abcdeffedcba98765432100123456789abcdeffedcba9876543210",
+      "public_key_x963_hex": "04db2f02688f1616084d652c2d0161003f1feeca7c285464d2e3e3a83c5d24019b746cc74d733f9e8eaff46fb01be6ce86a492a7140f06573da460481e88044b24",
+      "id_bytes_hex": "7893ae54a65b77ac83884566b1a9cb1822c54574",
+      "id": "PCJ24VFG-LN32ZA4I-IVTLDKOL-DARMKRLU",
+      "short_id": "PCJ24VFG",
+      "instance_name": "SD-PCJ24VFGLN32ZA4IIVTLDKOLDARMKRLU"
+    }
+  ],
+  "parse": [
+    {
+      "text": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+      "valid": true
+    },
+    {
+      "text": "ngf6uy64-isruizr7-6fbjv2qq-qqw7e63l",
+      "valid": false,
+      "why": "lower case"
+    },
+    {
+      "text": "NGF6UY64ISRUIZR76FBJV2QQQQW7E63L",
+      "valid": false,
+      "why": "no dashes"
+    },
+    {
+      "text": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63",
+      "valid": false,
+      "why": "31 characters"
+    },
+    {
+      "text": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63LA",
+      "valid": false,
+      "why": "33 characters"
+    },
+    {
+      "text": "NGF6UY64_ISRUIZR7-6FBJV2QQ-QQW7E63L",
+      "valid": false,
+      "why": "wrong separator"
+    },
+    {
+      "text": " NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+      "valid": false,
+      "why": "leading space"
+    },
+    {
+      "text": "NGF6UY64-ISRUIZR7-6FBJV2QQ-AAAAAAA1",
+      "valid": false,
+      "why": "1 is not in the alphabet"
+    },
+    {
+      "text": "",
+      "valid": false,
+      "why": "empty"
+    }
+  ],
+  "instance_names": [
+    {
+      "text": "SD-NGF6UY64ISRUIZR76FBJV2QQQQW7E63L",
+      "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L"
+    },
+    {
+      "text": "SD-NGF6UY64ISRUIZR76FBJV2QQQQW7E63L (2)",
+      "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+      "note": "mDNS made the name unique"
+    },
+    {
+      "text": "SD-NGF6UY64ISRUIZR76FBJV2QQQQW7E63L (x)",
+      "id": null
+    },
+    {
+      "text": "sd-NGF6UY64ISRUIZR76FBJV2QQQQW7E63L",
+      "id": null
+    },
+    {
+      "text": "OFFICE-PC",
+      "id": null
+    },
+    {
+      "text": "SD-NGF6UY64ISRUIZR76FBJV2QQQQW7E63",
+      "id": null
+    }
+  ]
+}

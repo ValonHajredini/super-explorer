@@ -634,3 +634,19 @@ and the Help menu brings both back.
 - Lane: `Features/TerminalSetups` (the strip's second leading button, `TerminalSetupActions.pendingUpdate` / `updateThisTab`), Core `Terminal/TerminalSetups.swift`.
   Tests `TM8_SetupSplitsTests`; pictures `docs/screenshots/TM8-setup-with-splits[-dark].png`, `TM8-update-setup-button.png`.
 
+
+### NB1 · Super Drop: see the other computer on the map
+- Click **Super Drop** in the sidebar (or Go ▸ Super Drop, **⇧⌘R**) and a tab opens with this computer in the middle of a map. Open Super Drop on another
+  computer on the same network and it appears on the map within 2 s with its name, "Mac" / "Windows" and its short ID, and a small picture made from its
+  ID. The ID is the same after the app or the computer restarts. Quit the app on the other computer and it leaves the map. Alone on the network the map
+  says "Looking for computers…".
+- A second ⇧⌘R / click shows the open map instead of opening another; the tab comes back after a relaunch and the app announces from launch once the
+  map was opened once (before that it announces nothing and asks for no Local Network access).
+- The rules both apps follow are the rule book `docs/superdrop/RULEBOOK.md` (Super Drop protocol 1) and the sample vectors in `docs/superdrop/samples/`,
+  which the Mac (CoreTests) and the Windows app run as tests. A hello is NOT proof of identity (NB2's TLS proves the key).
+- Lane: `Features/SuperDrop` (service, key store, Bonjour + directory transports, map view), Core `SuperDrop/`. Shared files touched (additive):
+  `PaneViewMode.superDrop` and `listsFolder` / `isTerminal` split (Core terminal files, a few app call sites), `BrowserModel.showSuperDrop` / `filePane`,
+  path bar crumb, window title, tab icon, `AppEnvironment` (4 variables), Info.plist (`NSBonjourServices`, `NSLocalNetworkUsageDescription`),
+  `verify-dmg.sh`, `R2_AboutTests`, E2EKit's launch-ready check (accepts `superdrop.map`).
+- Tests `NB1_SuperDropMapTests` (+ opt-in `NB1_SuperDropRealBonjourTests`), CoreTests `NB1_SuperDropTests`. Pictures
+  `docs/screenshots/NB1-superdrop-map[-dark].png`, `NB1-superdrop-empty.png`.

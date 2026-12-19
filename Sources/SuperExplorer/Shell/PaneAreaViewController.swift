@@ -48,7 +48,7 @@ final class PaneAreaViewController: NSViewController {
             minimums: tab.paneMinimums())
         // the keyboard is in a terminal and something made a file pane the active one without a click (the sidebar, ⌘↑): the
         // active pane and the keyboard never part (SP1), so the keyboard follows
-        if let typing = grid.keyboardPane, typing != tab.activePaneID, tab.panes.contains(where: { $0.id == typing && !$0.listsFolder }) {
+        if let typing = grid.keyboardPane, typing != tab.activePaneID, tab.panes.contains(where: { $0.id == typing && $0.isTerminal }) {
             focusActivePane()
         }
     }

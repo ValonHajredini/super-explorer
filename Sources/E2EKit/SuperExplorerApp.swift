@@ -139,7 +139,7 @@ public actor SuperExplorerApp {
                 }
                 // the pane's view: the list, or (a folder that remembers its view) the icon grid or the columns
                 _ = try await app.waitForElement(timeout: 10, "the list") {
-                    $0.identifier == "list" || $0.identifier == "icon-grid" || $0.identifier == "column-view"
+                    $0.identifier == "list" || $0.identifier == "icon-grid" || $0.identifier == "column-view" || $0.identifier == "superdrop.map"
                 }
             } catch {
                 let tail = app.logTail()
