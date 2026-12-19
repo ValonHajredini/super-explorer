@@ -166,4 +166,18 @@ final class SuperDropService {
 struct SuperDropSettings: Codable, Equatable {
     /// The map was opened once: from now on the app announces itself at launch.
     var used = false
+    /// NB3: the line under the map about notifications was dismissed.
+    var notificationsLineDismissed = false
+
+    init(used: Bool = false, notificationsLineDismissed: Bool = false) {
+        self.used = used
+        self.notificationsLineDismissed = notificationsLineDismissed
+    }
+
+    /// A file written before NB3 has no `notificationsLineDismissed`.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        used = (try? c.decodeIfPresent(Bool.self, forKey: .used)) ?? false
+        notificationsLineDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .notificationsLineDismissed)) ?? false
+    }
 }

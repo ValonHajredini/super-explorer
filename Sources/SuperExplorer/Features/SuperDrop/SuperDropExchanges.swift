@@ -36,6 +36,8 @@ final class SuperDropIncoming: TransferQuestionCard {
     private(set) var reason: String?
     /// The person closed the "not enough space" card.
     private(set) var dismissed = false
+    /// NB3: one question, one answer — the first thing that leaves `open` (the card, the notification, the timeout, the sender) wins.
+    private(set) var questionState: SuperDropQuestionState
     @ObservationIgnored let session: SuperDropReceiverSession
     @ObservationIgnored fileprivate(set) var transfer: Transfer?
     @ObservationIgnored fileprivate var lastBytes: Int64 = 0
@@ -46,6 +48,7 @@ final class SuperDropIncoming: TransferQuestionCard {
         self.hasRoom = hasRoom
         self.session = session
         transferID = offer.id
+        questionState = SuperDropQuestionState(hasRoom: hasRoom)
     }
 
     /// The file's name as the person sees it and as it will be saved: the sender's text reduced to a plain name (rule book §10.4), so a
@@ -53,20 +56,24 @@ final class SuperDropIncoming: TransferQuestionCard {
     var displayName: String { SuperDropReceiving.safeName(offer.name) }
 
     /// Does the person still owe an answer, or a "got it" for a card that only informs?
-    var isOpen: Bool { state == .asking || (!hasRoom && !dismissed) }
+    var isOpen: Bool { (state == .asking && questionState.isOpen) || (!hasRoom && !dismissed) }
+
+    /// Waits for an answer the person can still give (a notification is made for it): not a card that only informs.
+    var needsAnswer: Bool { state == .asking && hasRoom && questionState.isOpen }
 
     var questionID: String { transferID }
     var questionTitle: String { String(localized: "“\(from.name)” wants to send you a file") }
     func makeCard() -> AnyView { AnyView(SuperDropQuestionCard(question: self, style: .popover)) }
 
-    func accept() { SuperDropExchanges.shared.accept(self) }
-    func decline() { SuperDropExchanges.shared.decline(self) }
+    func accept(via route: SuperDropAnswerRoute = .card) { SuperDropExchanges.shared.answer(self, .accept, via: route) }
+    func decline(via route: SuperDropAnswerRoute = .card) { SuperDropExchanges.shared.answer(self, .decline, via: route) }
     func dismiss() {
         dismissed = true
         SuperDropExchanges.shared.questionsChanged()
     }
 
     fileprivate func setBytes(_ value: Int64) { bytes = value }
+    fileprivate func resolve(_ change: (inout SuperDropQuestionState) -> Bool) -> Bool { change(&questionState) }
     fileprivate func finish(_ new: State, reason: String? = nil, saved: URL? = nil, quarantined: Bool = false) {
         state = new
         self.reason = reason
@@ -154,6 +161,11 @@ final class SuperDropExchanges {
     private(set) var attentionRequests = 0
     /// How many questions were shown (an e2e app is never in the background, so this is what a test can count).
     private(set) var questionsShown = 0
+    /// NB3: who shows the open questions to the person (the notifications); told on every change.
+    @ObservationIgnored var presenters: [any SuperDropQuestionPresenter] = []
+    /// NB3: how every question was settled, oldest first (the test state): an answer, or the end without one.
+    struct AnswerRecord { var transferID: String; var via: String; var outcome: String }
+    private(set) var answerLog: [AnswerRecord] = []
     /// Open incoming lines (before and after the question).
     var liveLines: Int { gate.live }
 
@@ -255,10 +267,44 @@ final class SuperDropExchanges {
 
     fileprivate func questionsChanged() {
         TransferCenter.shared.questions = incoming.filter(\.isOpen)
+        let open = incoming.filter(\.needsAnswer).map { model in
+            SuperDropQuestionInfo(
+                transferID: model.transferID, peer: model.from.id.string, sender: Self.senderLine(model), fileName: model.displayName,
+                size: model.offer.size)
+        }
+        for presenter in presenters { presenter.questionsDidChange(open: open) }
     }
 
-    fileprivate func accept(_ model: SuperDropIncoming) {
-        guard model.state == .asking, model.hasRoom else { return }
+    /// The sender's name as one plain line for a notification.
+    private static func senderLine(_ model: SuperDropIncoming) -> String {
+        let line = SuperDropNotificationText.oneLine(model.from.name)
+        return line.isEmpty ? SuperDropName.fallback(for: model.from.id) : line
+    }
+
+    // MARK: the one resolver — where an answer is settled, whoever gives it
+
+    /// The answer of the person, from the card, the popover, a notification or a test: **the first one counts, every later one is ignored**
+    /// (`SuperDropQuestionState`). Returns whether this one counted. The notification and the cards of a question that has left `open` go away
+    /// through `questionsChanged`. NB3b's login helper answers through the same call.
+    @discardableResult
+    func answer(transferID: String, peer: String?, _ answer: SuperDropAnswer, via route: SuperDropAnswerRoute) -> Bool {
+        guard let model = incoming.last(where: { $0.transferID == transferID && (peer == nil || $0.from.id.string == peer) }) else { return false }
+        return self.answer(model, answer, via: route)
+    }
+
+    @discardableResult
+    func answer(_ model: SuperDropIncoming, _ answer: SuperDropAnswer, via route: SuperDropAnswerRoute) -> Bool {
+        guard model.state == .asking, model.resolve({ $0.answer(answer, via: route) }) else { return false }
+        answerLog.append(AnswerRecord(transferID: model.transferID, via: route.rawValue, outcome: answer.rawValue))
+        switch answer {
+        case .accept: begin(model)
+        case .decline: model.session.decline()
+        }
+        questionsChanged()
+        return true
+    }
+
+    private func begin(_ model: SuperDropIncoming) {
         let title = TransferText.receiveTitle(file: model.displayName, computer: model.from.name)
         let transfer = TransferCenter.shared.beginNetwork(kind: .receive, title: title, total: model.offer.size, window: nil)
         transfer.tracker.setCurrent(model.displayName)
@@ -266,13 +312,7 @@ final class SuperDropExchanges {
         _ = transfer.tracker.onCancel { session.cancel() }
         model.transfer = transfer
         model.finish(.receiving)
-        questionsChanged()
         session.accept()
-    }
-
-    fileprivate func decline(_ model: SuperDropIncoming) {
-        guard model.state == .asking else { return }
-        model.session.decline()
     }
 
     private func received(_ bytes: Int64, session: SuperDropReceiverSession) {
@@ -292,11 +332,25 @@ final class SuperDropExchanges {
             model.transfer = nil
         }
         let sender = model.from.name
+        let wasAccepted = model.questionState.answered == .accept
+        // an unanswered question ends here: nobody answered in time, or the sender / the line took it away
+        if model.hasRoom {
+            let expired = outcome == .noAnswer
+            if model.resolve({ expired ? $0.expire() : $0.withdraw() }) {
+                answerLog.append(AnswerRecord(transferID: model.transferID, via: "system", outcome: expired ? "expired" : "withdrawn"))
+            }
+        }
+        let notifications = SuperDropNotifications.shared
+        let line = Self.senderLine(model)
+        let peerID = model.from.id.string
         switch outcome {
         case .done:
             let quarantined = file.map { SuperDropQuarantine.attribute(of: $0) != nil } ?? false
             model.finish(.saved, saved: file, quarantined: quarantined)
-            if let file { _ = AppServices.shared.journal.record(.receive, items: [JournalItem(from: nil, to: file)]) }
+            if let file {
+                _ = AppServices.shared.journal.record(.receive, items: [JournalItem(from: nil, to: file)])
+                notifications.announce(.received(file: file, name: model.displayName, sender: line, peer: peerID), transferID: model.transferID)
+            }
         case .declined: model.finish(.declined)
         case .noAnswer: model.finish(.timedOut)
         case .noSpace: model.finish(.failed, reason: String(localized: "There isn’t enough space on this Mac."))
@@ -304,6 +358,17 @@ final class SuperDropExchanges {
         case .cancelledByUser: model.finish(.cancelled)
         case .failed(let failure):
             model.finish(.failed, reason: Self.words(failure, computer: sender, file: model.displayName))
+        }
+        if wasAccepted {
+            switch outcome {
+            case .noSpace, .failed:
+                notifications.announce(
+                    .notSaved(name: model.displayName, sender: line, peer: peerID, reason: model.reason ?? String(localized: "Something went wrong.")),
+                    transferID: model.transferID)
+            case .busy, .senderGaveUp, .cancelledByPeer:
+                notifications.announce(.cancelled(name: model.displayName, sender: line, peer: peerID), transferID: model.transferID)
+            default: break
+            }
         }
         questionsChanged()
     }
@@ -459,6 +524,7 @@ final class SuperDropExchanges {
             },
             "connections": gate.live,
             "attentionRequests": attentionRequests, "questionsShown": questionsShown,
+            "notifications": SuperDropNotifications.shared.testState,
         ]
     }
 }

@@ -64,9 +64,9 @@ struct SuperDropQuestionCard: View {
             HStack {
                 Spacer()
                 if question.hasRoom {
-                    Button(String(localized: "Decline")) { question.decline() }
+                    Button(String(localized: "Decline")) { question.decline(via: style == .map ? .card : .popover) }
                         .accessibilityIdentifier("\(prefix).decline")
-                    Button(String(localized: "Accept")) { question.accept() }
+                    Button(String(localized: "Accept")) { question.accept(via: style == .map ? .card : .popover) }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("\(prefix).accept")

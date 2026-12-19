@@ -195,6 +195,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_SUPERDROP_HARDWARE_ID` | **only with `SE_E2E=1`**: what the key store takes as this machine's hardware identity (default `IOPlatformUUID`); two launches that share one identity file and differ here are a clone (a new key) |
 | `SE_SUPERDROP_ANSWER_TIMEOUT_MS` | **only with `SE_E2E=1`**: how long a Super Drop question waits for an answer before it goes away and the line closes (default 120 s), so a test sees "No answer" (NB2) |
 | `SE_SUPERDROP_FREE_BYTES` | **only with `SE_E2E=1`**: the free space Super Drop thinks Downloads has, so a test sees the "not enough space" card without filling a disk (NB2) |
+| `SE_SUPERDROP_NOTIFICATIONS` | **only with `SE_E2E=1`**: what the stand-in for the system's notifications says about this app's permission — `allowed` (default), `denied` or `notDetermined` (NB3). Under e2e nothing is ever posted to the real Notification Center and the real permission is never asked for (`SuperDropFakeNotifier`) |
 | `SE_SUPERDROP_NAME` | **only with `SE_E2E=1`**: the computer name Super Drop announces, so several apps on one Mac look like several computers |
 | `SE_E2E_REAL_BONJOUR` | **only with `SE_E2E=1`**: Super Drop uses the real Network.framework Bonjour (it may raise the Local Network question); without it and without `SE_SUPERDROP_NETWORK_DIR` an e2e app uses no network at all (`silent`) |
 
@@ -3344,6 +3345,38 @@ same ones; change a rule there first. A hello is not proof of identity (NB2's TL
 - **Test state** `features.superdrop`: `incoming[{transferID, from{id,name,os}, name, size, state (asking|receiving|saved|declined|timedOut|cancelled|failed), bytes, hasRoom, savedPath, quarantine}]`,
   `outgoing[{transferID, to{id,name}, name, size, state (preparing|waiting|declined|noAnswer|sending|sent|cancelled|failed), bytes, reason}]`, `tls{listening, port, handshakes, refused[{reason}]}`, `connections`, `endpoints`, `pid`;
   `features.transfers` gains `questions` and the ring's `question`. Commands (e2e only) `superdrop.test.accept` / `superdrop.test.decline` answer the newest question; a copy slowed with `SE_COPY_THROTTLE_MS` (256 KiB frames) lets a test cancel mid-way.
+
+**NB3 — answer from a system notification, even with no window open (`Features/SuperDrop/SuperDropNotifications.swift`, `SuperDropSystemNotifier.swift`, Core `SuperDrop/SuperDropQuestion.swift`).**
+- **One answer (a Core rule).** `SuperDropQuestionState`: `open → answered(accept|decline, via) | expired | withdrawn`; **the first thing that leaves `open` wins**, every later one returns `false` and is ignored
+  (`SuperDropQuestionTests` runs all 216 orders of three events). `SuperDropIncoming.questionState` holds it and is set **synchronously** at the first answer (before this, an Accept pressed after a Decline
+  — the decline only changes the state when the line ends — could begin a TR1 transfer for a session that ignored it). **The one resolver is
+  `SuperDropExchanges.answer(transferID:peer:_:via:)`** (and `answer(_ model, …)`): the card (`.card` on the map, `.popover`), the notification (`.notification`) and the test commands (`.test`) all call it;
+  the timeout / sender's cancel / a broken line end an open question in `ended` (`expired` / `withdrawn`, logged with via `system`). Whatever the way out of `open`, `questionsChanged()` tells every
+  `SuperDropQuestionPresenter` the list of questions that still wait: the notification is removed (`removeDeliveredNotifications` + `removePendingNotificationRequests`), the card goes (`isOpen`), the badge follows.
+- **The seam for NB3b's login helper**: *presenting* = a `SuperDropQuestionPresenter` (`questionsDidChange(open: [SuperDropQuestionInfo])`; `SuperDropNotifications` is the one today, registered in
+  `SuperDropExchanges.presenters`); *resolving* = `SuperDropExchanges.answer(transferID:peer:_:via:)`. A helper that receives while the app is quit builds the same `SuperDropQuestionState` and `SuperDropNotificationText`
+  (Core) and posts the same category / ids; it needs nothing from the app target.
+- **The notification** (`SuperDropNotifier` seam: `SuperDropSystemNotifier` = `UNUserNotificationCenter`, `SuperDropFakeNotifier` under e2e, `SuperDropNoNotifier` for a bare binary with no bundle): id = the transfer's, category
+  `superdrop.question`, `threadIdentifier` = the sender's ID, title "“Maya’s MacBook Pro” wants to send you a file", body "Report.pdf · 2.4 MB", default sound, `.active` (time-sensitive would need an entitlement; a Focus
+  can hide it, then the card and the Dock badge are what waits), **no attachment, no picture** (previews only from trusted computers, NB7). Actions: **Accept** (no `.foreground`: the app does not come forward) and
+  **Decline** (`.destructive`). The sender's name is `SuperDropNotificationText.oneLine` (one line, no control or bidi characters, ≤ 60 characters with "…"). A question with no room for the file posts nothing.
+  Questions an earlier run left in Notification Center are removed at launch; all of this run's are removed at quit.
+- **The delegate** (`SuperDropNotificationDelegate`, **`nonisolated`**: the system calls it off the main thread and a main-actor `@objc` thunk would kill the app) is set once at launch from `SuperDropFeature.register`.
+  `didReceive` turns the response into plain values (`SuperDropNotificationResponse`; `UNNotificationResponse` is not `Sendable`) and hops to `SuperDropNotifications.handle` — Accept / Decline go to the resolver; a tap on a
+  question brings the map with its card forward (a window is opened when there is none: `SuperDropActions.open`), a tap on an arrival or **Show** opens a window on the file's folder with it selected. `willPresent` (the app is
+  in front) shows a banner unless the map or the transfers popover already shows the card (`SuperDropNotificationRules.showBanner`).
+- **After the answer**: when the app is not in front or has no window (`notifyOutcome`), a second notification: "Report.pdf arrived from “Maya’s MacBook Pro”" (category `superdrop.received`, action **Show**), or "… could not be saved"
+  with the reason, or "“Maya’s MacBook Pro” cancelled sending Report.pdf" (only for a question that was accepted). The app stays alive with no window (`applicationShouldTerminateAfterLastWindowClosed` is false) and the listener keeps running.
+- **Permission is never a surprise.** While it is `notDetermined` the map has one dismissible line under it ("Answer from anywhere: get a notification when someone sends you files." + **Allow Notifications**, the only thing that calls
+  `requestAuthorization`); `denied` says "Notifications are off for Super Explorer, so questions wait here." + **Open Notification Settings** (the fixed `x-apple.systempreferences:com.apple.Notifications-Settings.extension`; recorded, not opened,
+  under e2e). Dismissal is `SuperDropSettings.notificationsLineDismissed` (settings namespace `superdrop`). The authorization is read again whenever the app comes forward. No Settings ▸ General row (NB9 does Settings ▸ Super Drop).
+- **Dock badge**: `NSApp.dockTile.badgeLabel` = the number of questions that wait for an answer ("99+" over 99), whether or not notifications are allowed.
+- **Test seams** (only with `SE_E2E=1`): the fake notifier (`SE_SUPERDROP_NOTIFICATIONS`), commands `superdrop.test.notification.accept` / `.decline` / `.tap` (the newest question notification ever delivered, pressed through `handle`, the entry the
+  real delegate uses — they work with no window open and also on a notification that is gone: a late press) and `.show` (the newest arrival), `superdrop.test.app-inactive` / `app-active` (the app believes it is in the background).
+  State `features.superdrop.notifications` = `{authorization, available, delivered[{id, category, thread, title, body, actions[{id, title}], attachments, hasImage, sound, interruption}], removed[ids], badge, dockBadge, lineShown, lineKind
+  (allow|denied|none), lineDismissed, requests, settingsOpened, answers[{transferID, via (notification|card|popover|test|system), outcome (accept|decline|expired|withdrawn)}], appActive, shown}`. Ids `superdrop.notifications-line[.text|.allow|.open-settings|.dismiss]`.
+- **Hand checks** (a test cannot): the real banner and its two actions in Notification Center, Focus hiding it, the permission question itself, a signed build's permission entry in System Settings, Accept answering with the app closed to no window.
+
 
 ### Welcome and Getting Started (ON1 / ON2: `Features/Welcome`, Core `Welcome.swift` / `GettingStarted.swift`)
 

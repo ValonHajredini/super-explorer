@@ -667,3 +667,15 @@ and the Help menu brings both back.
   `AppEnvironment` (`SE_SUPERDROP_ANSWER_TIMEOUT_MS`, `SE_SUPERDROP_FREE_BYTES`), `ClipboardPlanTests`, `CLAUDE.md`.
 - Tests `NB2_SuperDropSendTests` (e2e, real TLS over loopback between app copies), CoreTests `NB2_*`. Pictures `docs/screenshots/NB2-question-card[-dark].png`,
   `NB2-question-card-popover[-dark].png`, `NB2-sending.png`, `NB2-declined-dark.png`.
+
+### NB3 · Super Drop: answer from a system notification, even with no window open (first half; NB3b is the login helper)
+- Another computer sends you a file while you work in another app: a notification appears, "“Maya’s MacBook Pro” wants to send you a file", with the file's name and size and **Accept** / **Decline** buttons. Press one and the answer
+  goes back without Super Explorer coming forward; **Accept** receives the file exactly as in the app (Downloads, checked, marked as downloaded, ⌘Z). It works with every window closed (the app stays running). A second notification says
+  "Report.pdf arrived from “Maya’s MacBook Pro”" with **Show**, which opens Downloads with the file selected, when the app is in the background or has no window.
+- **One question has one answer**: answer in the notification and the card in the app goes; answer in the app and the notification goes; the two-minute timeout or the sender cancelling takes both away. A late or double press does nothing.
+- **If notifications are off, not allowed yet, or hidden by a Focus**, the question waits in the app as before and the **Dock icon shows a badge** with the number of open questions. Super Explorer never asks for the permission by surprise: while
+  it is not decided the map shows one dismissible line, "Answer from anywhere: get a notification when someone sends you files." with **Allow Notifications**; when it is off, "Notifications are off for Super Explorer, so questions wait here." with **Open Notification Settings**.
+- Not here (NB3b): receiving while Super Explorer is quit. The seam it needs is one place that presents a question (`SuperDropQuestionPresenter`) and one that resolves an answer (`SuperDropExchanges.answer`).
+- Lane: `Features/SuperDrop`, Core `SuperDrop/SuperDropQuestion.swift`. Shared files touched (additive): `AppEnvironment` (`SE_SUPERDROP_NOTIFICATIONS`), `CLAUDE.md`. No rule book change (nothing on the line changed).
+- Tests `NB3_SuperDropNotificationsTests` (e2e, two app copies, a recording stand-in for the system's notifications), CoreTests `NB3_SuperDropQuestionTests`. Pictures `docs/screenshots/NB3-map-allow-notifications[-dark].png`,
+  `NB3-map-notifications-off.png`. The real banner cannot be pictured from inside the app (hand check).

@@ -88,6 +88,10 @@ public struct AppEnvironment: Sendable, Equatable {
     /// `SE_SUPERDROP_FREE_BYTES` — **only with `SE_E2E=1`**: what the receiving side takes for the free space of the Downloads folder (a test of
     /// "not enough space"). nil otherwise (NB2).
     public var superDropFreeBytes: Int64?
+    /// `SE_SUPERDROP_NOTIFICATIONS=allowed|denied|notDetermined` — **only with `SE_E2E=1`**: what the stand-in for the system's notifications says about
+    /// this app's permission (default `allowed`). Under e2e nothing is ever posted to the real Notification Center and the real permission is never asked
+    /// for. nil outside e2e (NB3).
+    public var superDropNotifications: SuperDropNotificationAuthorization?
 
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
@@ -152,6 +156,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.superDropRealBonjour = env["SE_E2E"] == "1" && env["SE_E2E_REAL_BONJOUR"] == "1"
         self.superDropAnswerTimeoutMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_ANSWER_TIMEOUT_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
         self.superDropFreeBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_FREE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
+        self.superDropNotifications = env["SE_E2E"] == "1" ? (nonEmpty("SE_SUPERDROP_NOTIFICATIONS").flatMap { SuperDropNotificationAuthorization(rawValue: $0) } ?? .allowed) : nil
         self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.spotlightRoot = env["SE_E2E"] == "1" ? nonEmpty("SE_SPOTLIGHT_ROOT").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         if env["SE_E2E"] == "1", let raw = nonEmpty("SE_LAUNCHER_DEFAULTS"), raw != "installed" {

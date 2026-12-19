@@ -111,6 +111,7 @@ struct SuperDropMapView: View {
                     .padding(.vertical, 16)
                     .transition(.opacity)
             }
+            SuperDropNotificationsLine(notifications: SuperDropNotifications.shared)
         }
         .animation(.default, value: exchanges.asking.first?.transferID)
     }
@@ -367,5 +368,57 @@ struct SuperDropPicture: View {
     /// The eight named system colours of `SuperDropIdenticon.hueNames`.
     static func color(_ index: Int) -> Color {
         [Color.red, .orange, .yellow, .green, .teal, .blue, .purple, .pink][index % 8]
+    }
+}
+
+
+/// NB3: the one line under the map about notifications. Never a surprise: the system asks for permission only when **Allow Notifications**
+/// is pressed. Dismissible (the choice is remembered); not shown once notifications are allowed.
+struct SuperDropNotificationsLine: View {
+    let notifications: SuperDropNotifications
+
+    var body: some View {
+        let kind = notifications.line
+        if kind != .none {
+            HStack(spacing: 10) {
+                Image(systemName: kind == .allow ? "bell.badge" : "bell.slash")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(
+                    kind == .allow
+                        ? String(localized: "Answer from anywhere: get a notification when someone sends you files.")
+                        : String(localized: "Notifications are off for Super Explorer, so questions wait here.")
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("superdrop.notifications-line.text")
+                Spacer(minLength: 8)
+                if kind == .allow {
+                    Button(String(localized: "Allow Notifications")) { notifications.requestPermission() }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("superdrop.notifications-line.allow")
+                } else {
+                    Button(String(localized: "Open Notification Settings")) { notifications.openSettings() }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("superdrop.notifications-line.open-settings")
+                }
+                Button {
+                    notifications.dismissLine()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help(String(localized: "Hide this"))
+                .accessibilityLabel(String(localized: "Hide this"))
+                .accessibilityIdentifier("superdrop.notifications-line.dismiss")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(String(localized: "Notifications"))
+            .accessibilityIdentifier("superdrop.notifications-line")
+        }
     }
 }
