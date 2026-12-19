@@ -679,3 +679,18 @@ and the Help menu brings both back.
 - Lane: `Features/SuperDrop`, Core `SuperDrop/SuperDropQuestion.swift`. Shared files touched (additive): `AppEnvironment` (`SE_SUPERDROP_NOTIFICATIONS`), `CLAUDE.md`. No rule book change (nothing on the line changed).
 - Tests `NB3_SuperDropNotificationsTests` (e2e, two app copies, a recording stand-in for the system's notifications), CoreTests `NB3_SuperDropQuestionTests`. Pictures `docs/screenshots/NB3-map-allow-notifications[-dark].png`,
   `NB3-map-notifications-off.png`. The real banner cannot be pictured from inside the app (hand check).
+
+### NB3b · Super Drop: receive files while Super Explorer is closed (Mac side)
+- **Asked once.** On the Super Drop map, after the notifications line is answered, one dismissible line: "Receive files even when Super Explorer is closed. A small icon stays in the menu bar." with **Turn On** and ✕. The ✕ is
+  remembered and the line never returns. Settings ▸ **Super Drop** has the same switch, "Receive when closed", with "Keeps a small icon in the menu bar." **Nothing runs in the background before the person says yes.**
+- **Turned on**: a small helper app inside Super Explorer (`Contents/Library/LoginItems/Super Drop.app`) is registered as a login item and starts at once; a Super Drop symbol sits in the menu bar. If macOS wants the person's approval
+  first, Settings shows a line and **Open Login Items Settings…**.
+- **With Super Explorer quit**, the helper announces this computer with the same ID and name and listens. A file sent to it comes as the same notification as in the app, Accept / Decline; Accept receives exactly as in the app
+  (Downloads, checked, marked as downloaded). "Report.pdf arrived" has **Show**, which opens Super Explorer on the file. With notifications off the question waits in the menu bar icon (a dot; its menu has Accept and Decline).
+- **When Super Explorer opens again** the helper steps back at once: it stops announcing and taking new questions, an accepted transfer runs to its end, a question already asked stays answerable. The sender never sees two computers.
+  Quitting hands back to the helper.
+- **One switch stops it all**: off in Settings, or **Turn Off** in the helper's menu: sending and listening stop, the icon goes, the login item is unregistered. The menu also has Open Super Explorer and Super Drop Settings….
+- Lane: `Sources/SuperDropHelper/` (new SwiftPM executable target), `Features/SuperDrop/SuperDropBackground*.swift`, Core `SuperDrop/SuperDropHandOver.swift` / `SuperDropLoginItem.swift` (the key store, transports, gate and notification kit moved from the app into Core for the helper).
+  Shared files touched (additive): `Package.swift` (target), `Makefile` + `scripts/sign-app.sh` + `scripts/verify-dmg.sh` (the nested helper), `E2ESocketServer` (moved to Core), E2EKit `SuperDropHelperApp`, `CLAUDE.md`.
+- Tests `NB3b_SuperDropReceiveWhenClosedTests` (e2e: the app, the helper and a sender as real processes over real TLS), CoreTests `NB3b_SuperDropHandOverTests`. Pictures `docs/screenshots/NB3b-map-receive-when-closed.png`,
+  `NB3b-settings-super-drop[-dark].png`. Hand checks: the real "Background item added" banner and Login Items approval, the real notification and Local Network prompts for the helper's bundle id, the status item's picture, a Developer ID build's shared Keychain item, an X19 update with the helper running.
