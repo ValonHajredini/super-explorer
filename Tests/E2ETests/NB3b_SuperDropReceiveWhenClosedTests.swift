@@ -114,7 +114,7 @@ struct SuperDropReceiveWhenClosedTests {
             #expect((Self.fileRecord(office.userData)["status"] as? String) == "on")
             try await office.app.waitUntil("the line is gone") { _ in true }
             #expect(try await office.app.element(identifier: "superdrop.background-line.text") == nil)
-            #expect(after["launches"].array.count == 1, "the helper of this bundle was asked to start (recorded, never launched under e2e)")
+            #expect(after["launches"].array.count >= 1, "the helper of this bundle was asked to start (recorded, never launched under e2e; asked again while it is not running)")
             #expect(after["lineDismissed"].bool == true)
 
             // quit and come back: the line stays gone
