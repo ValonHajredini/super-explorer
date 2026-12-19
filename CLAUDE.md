@@ -1901,8 +1901,8 @@ a caller says another), a view takes its own `PaneContext`.
   divider 2 % (the accessible, keyboard way to resize), **⌃⌥⌘ =** equalize. All of them are lines of **View ▸ Split ▸ …** — the first
   **submenu** of the menu bar: `MenuPlacement.view(group, order:, submenu: "Split")` (`MenuBuilder` puts the submenu where its first command
   would be; groups inside it are separated by dividers; a submenu line is an ordinary command line with a key equivalent). The toolbar
-  has the same four layouts as a segmented `NSToolbarItemGroup` (`split-switch`, order 15, `.selectOne`, SF Symbols
-  `rectangle` / `rectangle.split.2x1` / `rectangle.split.1x2` / `rectangle.split.2x2`; its value follows the tab's layout, the keyboard too).
+  has the same four layouts in its one **View and layout** pull-down, next to the four views (X25, below; SF Symbols
+  `rectangle` / `rectangle.split.2x1` / `rectangle.split.1x2` / `rectangle.split.2x2`; the tick follows the tab's layout, the keyboard too).
 - **The status bar says nothing about the panes** (the owner had "2 panes · active: 2 (Projects)" removed on 18 December 2026: "is not needed"). Its count and
   selection items are the active pane's (the header strip says each pane's own); the frame and the tinted header are what mark the active pane.
 - **Files between panes** are D1's, unchanged: a pane's list is a `DropSurface` (a drop on its background = its folder, on a folder row = in
@@ -1946,6 +1946,30 @@ a caller says another), a view takes its own `PaneContext`.
   hand (the e2e goes through the seams above); an open Quick Look panel follows the active pane's selection, a Get
   Info window stays with the items it was opened for; a click on the toolbar or the sidebar never changes the active pane (they are not
   in a pane).
+
+### One toolbar dropdown for view and layout (X25: `Features/ViewSwitch`, Core `ToolbarConfigMigration`)
+
+The toolbar's two segmented groups (the view switch `view-switch`, SP1's layout switch `split-switch`) are ONE stock `NSMenuToolbarItem`, **`view-layout`**
+(`ViewLayoutMenu`, trailing, order 10, label "View", palette label "View and layout", the system's chevron). Its picture is the SF Symbol of the active pane's
+view; the tooltip and VoiceOver label are "View and layout: List, Split Right" (`ViewLayoutMenu.nameButton` puts that label and the identifier
+`toolbar.view-layout` on the button's own view in the title bar: AppKit would give a menu button the item's constant label "View"). Refreshed by the
+toolbar's `refresh` (the window's observation loop), so the picture and the ticks follow the view and layout however they changed.
+- **The menu** = the registered non-hidden `views` (placeholders dimmed), a divider, the four layouts (`split.single|right|down|quad`), the current view and layout
+  ticked (`checked`). Each line **runs the existing command through `CommandDispatcher`** — commands stay the one source of truth (the same `when` dims a line).
+  **The lines carry NO key equivalents** (measured on macOS 27.2): an item of another live menu with the same chord made AppKit strip it from the menu bar's own
+  line — ⌘1–4 stopped working after the first navigation (`X25_ViewLayoutMenuTests.menuBarChordsSurvive`). The chords live on View / View ▸ Split only.
+  The item has no `action`: a press anywhere opens the menu.
+- **The saved toolbar** (users who customised it): `ToolbarMigration.run(toolbarIdentifier:)` (first line of `ToolbarController`'s `toolbar`) rewrites the saved
+  `NSToolbar Configuration …` once through Core `ToolbarConfigMigration.migrate` (both old ids → one `view-layout` at the place of the first one; a configuration with neither is left alone).
+  Under e2e the real defaults are never touched: the file `<SE_USER_DATA>/e2e-toolbar-config.json` stands in (`features.view-layout.migration`).
+- **Getting Started's "Show Me"** points at the button (`TipAnchors.layoutControl`, found by role `.menuButton` + identifier `toolbar.view-layout`). `WelcomePicture`
+  still draws the old two groups as a schematic (not changed).
+- **Driver:** the toolbar menu is `app.toolbarMenu("view-layout")`, E2EKit has `viewLayoutMenu()`, `chooseView("List")`, `chooseLayout("Split Right")`
+  (`SuperExplorerApp+ViewLayout.swift`); state `features.view-layout` = `symbol`, `toolTip`, `accessibilityLabel`, `menuTitles` (divider `-`), `checkedViews`, `checkedLayouts`,
+  `lines[]`, `showsIndicator`, `toolbarItems`, `migration`. Old `AXRadioButton` clicks on "Icons" / "Split Right" are gone from every test.
+- **The driver names an `NSPopUpButton` by its title** (`AXReader.label`): with an `NSMenuToolbarItem` in the window AppKit answers an EMPTY accessibility label for
+  the title-only pull-downs of the file area (the icon grid's sort menu), so a title-first read keeps `icon-grid.sort` readable. Whether VoiceOver itself reads those
+  pull-downs by their title was not checked by hand (an item with an action, like Back / Forward, did not show the empty label).
 
 ### Hostile files (H5: the parsers that run in this process)
 

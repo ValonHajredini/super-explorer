@@ -228,7 +228,7 @@ struct ON2_GettingStartedTests {
             if route == "shortcut" {
                 try await app.key("ctrl+cmd+2")
             } else {
-                try await app.click(label: "Split Right", role: "AXRadioButton")
+                try await app.chooseLayout("Split Right")
             }
             try await Self.waitTicked(app, "two-panes")
             #expect(try await Self.ticked(app) == ["two-panes"])
@@ -329,14 +329,14 @@ struct ON2_GettingStartedTests {
             switch anchor {
             case "pathbar": control = all.with(identifier: "pathbar")
             case "search": control = all.first { $0.identifier == "search.field" || $0.identifier == "toolbar.search" || $0.label == "Search" }
-            case "split": control = all.first { $0.label == "Split Right" }
+            case "split": control = all.with(identifier: "toolbar.view-layout")
             case "dropstack.card": control = all.with(identifier: "dropstack.card")
             default: control = all.with(identifier: "list")
             }
             let found = try #require(control, "the real control \(anchor) is on screen")
             let c = try await Self.screenFrame(app, found)
             if anchor == "split" {
-                // the anchor is the whole switch: it contains the button
+                // the anchor is the View and layout button
                 #expect(a.insetBy(dx: -4, dy: -4).intersects(c), "anchor \(a) vs the control \(c)")
             } else {
                 #expect(a.insetBy(dx: -4, dy: -4).intersects(c), "anchor \(a) vs the control \(c)")

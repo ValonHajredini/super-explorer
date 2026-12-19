@@ -130,7 +130,7 @@ struct SplitViewTests {
             try await app.waitUntil("the pane shows icons") { $0.pane.viewMode == "icon" }
 
             // the toolbar's layout switch
-            try await app.click(label: "Split Right", role: "AXRadioButton")
+            try await app.chooseLayout("Split Right")
             try await Self.waitForLayout(app, "right", panes: 2)
             var panes = try await Self.panes(app)
             #expect(panes.count == 2)
@@ -162,8 +162,8 @@ struct SplitViewTests {
             // the toolbar's switch shows the layout the keyboard chose
             try await app.key("ctrl+cmd+4")
             try await Self.waitForLayout(app, "quad", panes: 4)
-            let selected = try await app.elements().first { $0.label == "Four Panes" && $0.role == "AXRadioButton" }
-            #expect(selected?.value == "1", "the toolbar switch follows the keyboard: \(String(describing: selected))")
+            let checked = try await app.state().feature("view-layout")["checkedLayouts"].strings
+            #expect(checked == ["Four Panes"], "the toolbar's View and layout menu follows the keyboard: \(checked)")
         }
     }
 
@@ -177,7 +177,7 @@ struct SplitViewTests {
             // pane 3 goes into Alpha, and is the pane we are in
             try await Self.click(app, fx.path("Alpha"), inPane: 3, count: 2)
             try await app.waitUntil("pane 3 is in Alpha and active") { $0.feature("split")["active"].int == 3 && $0.pane.path == fx.path("Alpha") }
-            try await app.click(label: "Single Pane", role: "AXRadioButton")
+            try await app.chooseLayout("Single Pane")
             try await Self.waitForLayout(app, "single", panes: 1)
             #expect(try await Self.panes(app).map(\.path) == [fx.path("Alpha")], "the pane we were in is the one that is left")
 
@@ -198,7 +198,7 @@ struct SplitViewTests {
             #expect(three[2].minX == 0 && abs(three[2].width - windowWidth) < 2, "the third pane spans the whole bottom: \(three)")
             // Four Panes again brings the fourth pane back (a copy of the active one), from the toolbar too, whose switch already
             // shows it as the chosen one; its ✕ makes it a grid of three again
-            try await app.click(label: "Four Panes", role: "AXRadioButton")
+            try await app.chooseLayout("Four Panes")
             try await Self.waitForLayout(app, "quad", panes: 4)
             #expect(try await Self.panes(app).last?.path == fx.path("Alpha/Deep"), "the new pane copies the active one")
             #expect(try await Self.split(app)["active"].int == 2)
