@@ -2,27 +2,27 @@ import Darwin
 import Foundation
 import Synchronization
 
-/// The test driver's transport: a Unix-domain socket speaking JSON lines (one request line → one response line).
+/// The test driver's transport (shared with NB3b's login helper, which has its own small test seam on the same socket protocol): a Unix-domain socket speaking JSON lines (one request line → one response line).
 /// Everything here is `nonisolated` — it runs on its own threads and only ever hands `Data` to / from the main actor.
-nonisolated final class E2ESocketServer: Sendable {
-    typealias Handler = @Sendable (Data) async -> Data
+public nonisolated final class E2ESocketServer: Sendable {
+    public typealias Handler = @Sendable (Data) async -> Data
 
     private let path: String
     private let handler: Handler
     private let listenFD = Mutex<Int32>(-1)
     private let stopped = Mutex<Bool>(false)
 
-    init(path: String, handler: @escaping Handler) {
+    public init(path: String, handler: @escaping Handler) {
         self.path = path
         self.handler = handler
     }
 
     /// Why `start()` refused (for the app's log).
-    enum StartError: Error, CustomStringConvertible {
+    public enum StartError: Error, CustomStringConvertible {
         case notPrivate(String)
         case inTheWay(String)
         case system(String)
-        var description: String {
+        public var description: String {
             switch self {
             case .notPrivate(let dir): return "the socket's folder \(dir) must belong to this user and be closed to everyone else (mode 0700)"
             case .inTheWay(let path): return "\(path) exists and is not a socket"
@@ -36,7 +36,7 @@ nonisolated final class E2ESocketServer: Sendable {
     /// Whoever can connect can click, type and read file names in this app, so the socket is private twice over: its
     /// folder must be ours alone (0700 — E2EKit makes one per run), the socket itself is 0600, and a connection from
     /// another user is dropped. Nothing that is not a socket is ever unlinked.
-    func start() throws {
+    public func start() throws {
         let directory = (path as NSString).deletingLastPathComponent
         var info = stat()
         guard lstat(directory, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == geteuid(), info.st_mode & 0o077 == 0
@@ -76,7 +76,7 @@ nonisolated final class E2ESocketServer: Sendable {
         thread.start()
     }
 
-    func stop() {
+    public func stop() {
         stopped.withLock { $0 = true }
         let fd = listenFD.withLock { value -> Int32 in
             let v = value

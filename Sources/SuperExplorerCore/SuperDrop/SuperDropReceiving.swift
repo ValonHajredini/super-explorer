@@ -75,3 +75,22 @@ public enum SuperDropReceiving {
     /// The most incoming connections open at once; the rest are closed at once.
     public static let maxIncomingConnections = 4
 }
+
+extension SuperDropReceiving {
+    /// Where received files go: the user's Downloads (under e2e the fixture home's). The app and NB3b's login helper agree on it here.
+    public static func downloadsFolder(environment: AppEnvironment) -> URL {
+        let folder =
+            environment.isE2E
+            ? environment.home.appendingPathComponent("Downloads", isDirectory: true)
+            : (FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? environment.home.appendingPathComponent("Downloads", isDirectory: true))
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// The free space of the volume `folder` is on (what "Available for important usage" says).
+    public static func freeBytes(in folder: URL) -> Int64? {
+        let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
+    }
+}

@@ -193,21 +193,9 @@ final class SuperDropExchanges {
     // MARK: the destination
 
     /// Where files go: the user's Downloads (under e2e the fixture home's).
-    static func downloads() -> URL {
-        let environment = AppServices.shared.environment
-        let folder =
-            environment.isE2E
-            ? environment.home.appendingPathComponent("Downloads", isDirectory: true)
-            : (FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-                ?? environment.home.appendingPathComponent("Downloads", isDirectory: true))
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
-    }
+    static func downloads() -> URL { SuperDropReceiving.downloadsFolder(environment: AppServices.shared.environment) }
 
-    nonisolated static func freeBytes(in folder: URL) -> Int64? {
-        let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage
-    }
+    nonisolated static func freeBytes(in folder: URL) -> Int64? { SuperDropReceiving.freeBytes(in: folder) }
 
     // MARK: receiving
 
