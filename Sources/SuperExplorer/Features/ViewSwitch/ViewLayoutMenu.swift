@@ -53,18 +53,26 @@ final class ViewLayoutMenu: NSObject, NSMenuDelegate {
         var startsBlock = false
     }
 
+    /// The pane whose view the lines tick and the button shows: the active pane, or — while a terminal is active, which is no file view —
+    /// the file pane a view choice acts on (`BrowserModel.setViewMode` redirects there), so the ticks say what choosing a view changes.
+    private func viewPane(_ ctx: CommandContext) -> PaneState {
+        guard !ctx.pane.listsFolder, let id = ctx.model.activeTab.filePane(near: ctx.paneID), let pane = ctx.model.pane(id) else { return ctx.pane }
+        return pane
+    }
+
     /// The lines the menu shows now, from the registry and the window's state.
     func lines() -> [Line] {
         guard let context else { return [] }
         let ctx = context.commandContext()
         let registry = context.registry
+        let shownView = viewPane(ctx).viewMode
         var result: [Line] = []
         for view in registry.views.items where !view.isHidden {
             let commandID = Self.viewCommands[view.id]
             let command = commandID.flatMap { registry.command($0) }
             result.append(
                 Line(
-                    title: command?.title ?? view.label, symbol: view.symbol, commandID: commandID ?? "", checked: ctx.pane.viewMode == view.id,
+                    title: command?.title ?? view.label, symbol: view.symbol, commandID: commandID ?? "", checked: shownView == view.id,
                     enabled: !view.isPlaceholder && (command.map { CommandDispatcher.shared.isEnabled($0, in: ctx) } ?? true)))
         }
         var first = true
@@ -116,7 +124,7 @@ final class ViewLayoutMenu: NSObject, NSMenuDelegate {
         guard let context else { return }
         let ctx = context.commandContext()
         let registry = context.registry
-        let view = registry.views[ctx.pane.viewMode]
+        let view = registry.views[viewPane(ctx).viewMode]
         let layoutTitle = Self.layoutCommands.lazy.compactMap { registry.command($0.id) }.first { $0.checked?(ctx) == true }?.title ?? ""
         let viewTitle = view?.label ?? ""
         symbol = view?.symbol ?? "square.grid.2x2"

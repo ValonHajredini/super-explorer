@@ -262,11 +262,6 @@ struct AXReader {
             return (dynamic("accessibilityLabel") as? String) ?? (dynamic("accessibilityTitle") as? String) ?? ""
         }
         if let t = typed {
-            // X25: with a menu toolbar item in the window AppKit answers an empty label for the title-only pull-downs of the file area
-            // (the icon view's sort menu), whose title is their name — a pull-down's own title wins, as it does for VoiceOver. (Never test
-            // the label's text here: SwiftUI hands back an attributed string through the `String?` and a string method on it raises.)
-            if let button = t as? NSPopUpButton, !button.title.isEmpty { return button.title }
-            if let cell = t as? NSPopUpButtonCell, !cell.title.isEmpty { return cell.title }
             return t.accessibilityLabel() ?? t.accessibilityTitle() ?? ""
         }
         guard let l = legacy else { return "" }

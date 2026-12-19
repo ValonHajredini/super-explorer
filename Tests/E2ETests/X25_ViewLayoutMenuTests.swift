@@ -73,7 +73,7 @@ struct ViewLayoutMenuTests {
         }
     }
 
-    @Test("a title-only pull-down in the file area keeps its title as its accessibility label (the driver names an NSPopUpButton by its title: with a menu toolbar item in the window AppKit answers an empty label for it)")
+    @Test("a title-only pull-down in the file area has an accessibility label (with a menu toolbar item in the window AppKit answers an empty one for a pull-down that sets none)")
     func otherPullDownsKeepTheirTitle() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
@@ -144,7 +144,7 @@ struct ViewLayoutMenuTests {
         }
     }
 
-    @Test("a window with a terminal pane: no view line is ticked, the layout still is")
+    @Test("a window with a terminal pane: the view ticked is the file pane's, the layout ticked as well")
     func terminalPane() async throws {
         let fx = try Fixture.make(Self.tree)
         defer { fx.delete() }
@@ -152,9 +152,13 @@ struct ViewLayoutMenuTests {
             try await app.key("ctrl+`")
             try await app.waitUntil("the terminal is the active pane") { $0.pane.viewMode == "terminal" }
             let state = try await Self.state(app)
-            #expect(state["checkedViews"].strings.isEmpty, "a terminal is no file view")
+            #expect(state["checkedViews"].strings == ["as List"], "a terminal is no file view: the ticked view is the file pane's, the one a choice changes")
+            #expect(state["symbol"].string == "list.bullet")
             #expect(state["checkedLayouts"].strings == ["Split Right"])
             #expect(state["toolTip"].string?.hasPrefix("View and layout:") == true)
+            // choosing a view acts on the file pane beside the terminal and the ticks follow it
+            try await app.chooseView("Gallery")
+            try await Self.waitTicks(app, view: "as Gallery", layout: "Split Right")
         }
     }
 

@@ -1967,9 +1967,13 @@ toolbar's `refresh` (the window's observation loop), so the picture and the tick
 - **Driver:** the toolbar menu is `app.toolbarMenu("view-layout")`, E2EKit has `viewLayoutMenu()`, `chooseView("List")`, `chooseLayout("Split Right")`
   (`SuperExplorerApp+ViewLayout.swift`); state `features.view-layout` = `symbol`, `toolTip`, `accessibilityLabel`, `menuTitles` (divider `-`), `checkedViews`, `checkedLayouts`,
   `lines[]`, `showsIndicator`, `toolbarItems`, `migration`. Old `AXRadioButton` clicks on "Icons" / "Split Right" are gone from every test.
-- **The driver names an `NSPopUpButton` by its title** (`AXReader.label`): with an `NSMenuToolbarItem` in the window AppKit answers an EMPTY accessibility label for
-  the title-only pull-downs of the file area (the icon grid's sort menu), so a title-first read keeps `icon-grid.sort` readable. Whether VoiceOver itself reads those
-  pull-downs by their title was not checked by hand (an item with an action, like Back / Forward, did not show the empty label).
+- **A title-only pull-down needs its own accessibility label.** Measured (X25 review, `AXDescription` read through the legacy attribute API and `accessibilityLabel()`): once the
+  window holds an `NSMenuToolbarItem` (even one with no menu), AppKit answers an EMPTY label / description for an `NSPopUpButton` that has no explicit
+  one, though its `AXTitle` ("Sort: Name") stays. So the icon grid's sort pull-down sets `setAccessibilityLabel` to its title (`IconGridHeaderBar.show(sort:)`); a new pull-down
+  does the same. The driver deliberately does NOT fall back to the title, so a missing label shows in the tests (`X25_ViewLayoutMenuTests.otherPullDownsKeepTheirTitle`).
+  The toolbar button itself answers `AXDescription` "View" (the item's `label`) and the state ("View and layout: Icons, Single Pane") as its help text and tooltip.
+- **A terminal is no file view**: while a terminal pane is active the lines tick, and the button shows, the view of the file pane a choice changes
+  (`TabState.filePane(near:)`, what `BrowserModel.setViewMode` redirects to); the layout tick is the tab's.
 
 ### Hostile files (H5: the parsers that run in this process)
 
