@@ -59,7 +59,8 @@ final class SuperDropService {
         do {
             identity = try SuperDropIdentity.loadOrCreate(store: store, hardwareID: SuperDropMachine.hardwareID())
         } catch {
-            problem = "\(error)"
+            // §3.3: nothing is made over a key that cannot be read, so Super Drop stays off and says why
+            problem = String(localized: "Super Drop is off: \((error as? SuperDropKeyStoreError)?.description ?? error.localizedDescription)")
             return
         }
         started = true
@@ -94,7 +95,7 @@ final class SuperDropService {
                 guard let self else { return }
                 advertising = status.advertising
                 browsing = status.browsing
-                if let note = status.problem { problem = note }
+                problem = status.problem  // cleared when the part that had it is ready again
             })
         // a goodbye for the others: the service leaves with the process (Bonjour does it itself; the shared folder needs the file removed)
         terminationObserver = NotificationCenter.default.addObserver(
@@ -116,20 +117,22 @@ final class SuperDropService {
     /// that was and is not any more is off it.
     private func found(_ records: [Data]) {
         guard var book else { return }
+        var hellos: [SuperDropHello] = []
         var seen = Set<SuperDropID>()
         var notSuperDrop = 0
         for record in records {
             switch SuperDropHello.decode(txt: record) {
             case .success(let hello):
-                guard hello.id != book.me else { continue }
-                seen.insert(hello.id)
-                if book.upsert(hello) != .unchanged { changes += 1 }
+                guard hello.id != book.me, seen.insert(hello.id).inserted else { continue }  // two services of one ID: the first one counts
+                hellos.append(hello)
             case .failure: notSuperDrop += 1
             }
         }
+        // the ones that left go first, so a place they free can go to a computer that was waiting for one (the map's cap)
         for id in book.peers.keys where !seen.contains(id) {
             if book.remove(id) != .unchanged { changes += 1 }
         }
+        for hello in hellos where book.upsert(hello) != .unchanged { changes += 1 }
         rejected = notSuperDrop
         self.book = book
         let ordered = book.ordered

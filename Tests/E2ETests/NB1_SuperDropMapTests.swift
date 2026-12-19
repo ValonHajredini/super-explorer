@@ -215,6 +215,34 @@ struct SuperDropMapTests {
         await home.quit()
     }
 
+    @Test("A stored key that cannot be read is never replaced by a new one: Super Drop says it is off and why")
+    func anUnreadableKeyIsLeftAlone() async throws {
+        let net = try Net()
+        let ud = try Self.userData()
+        defer { net.delete(); try? FileManager.default.removeItem(at: ud) }
+        let folder = ud.appendingPathComponent("superdrop")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("identity.json")
+        // valid JSON, a hardware ID that matches, and a "private key" of 3 bytes: the entry is there but it is no key
+        let damaged = #"{"privateKey":"AQID","hardwareID":"HW-BAD-KEY"}"#
+        try Data(damaged.utf8).write(to: file)
+        let app = try await net.launch("BAD-KEY-MAC", hardware: "HW-BAD-KEY", userData: ud)
+        do {
+            try await app.click(identifier: "sidebar.superdrop")
+            try await app.waitUntil(timeout: 8, "Super Drop says why it is off") {
+                $0.pane.viewMode == "superdrop" && $0.feature("superdrop")["problem"].string != nil
+            }
+            let state = try await app.state().feature("superdrop")
+            #expect(state["started"].bool != true)
+            #expect(state["me"]["id"].string == nil)
+            #expect(try String(contentsOf: file, encoding: .utf8) == damaged, "the stored entry is untouched")
+        } catch {
+            await app.quit()
+            throw error
+        }
+        await app.quit()
+    }
+
     @Test("Records that are not Super Drop computers never reach the map; a damaged one is not one either")
     func strangersAreIgnored() async throws {
         let net = try Net()

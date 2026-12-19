@@ -1,5 +1,5 @@
 {
-  "about": "Clone detection: the key is stored with the machine's hardware ID. verdict: make-new (no key yet), keep, cloned (the key was made on other hardware: make a NEW key). Hardware IDs are compared without regard to case. An unreadable current hardware ID (null) keeps the key.",
+  "about": "Clone detection: the key is stored with the machine's hardware ID. verdict: make-new (no key yet), keep, cloned (the key was made on other hardware: make a NEW key). Hardware IDs are compared without regard to ASCII case. A hardware ID that cannot be read now (null or empty) keeps the key, and so does a key stored with none (null or empty).",
   "cases": [
     {
       "has_key": false,
@@ -42,6 +42,30 @@
       "stored": null,
       "current": "AAAA-1111",
       "verdict": "keep"
+    },
+    {
+      "has_key": true,
+      "stored": "",
+      "current": "AAAA-1111",
+      "verdict": "keep"
+    },
+    {
+      "has_key": true,
+      "stored": "AAAA-1111",
+      "current": "aaaa-1111",
+      "verdict": "keep"
+    },
+    {
+      "has_key": true,
+      "stored": "",
+      "current": "",
+      "verdict": "keep"
+    },
+    {
+      "has_key": true,
+      "stored": "AAAA-1111",
+      "current": "AAAA-1112",
+      "verdict": "cloned"
     }
   ]
 }

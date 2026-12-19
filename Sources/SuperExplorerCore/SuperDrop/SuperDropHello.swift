@@ -103,7 +103,7 @@ public struct SuperDropHello: Equatable, Sendable {
             let split = entry.firstIndex(of: 0x3D)
             let keyBytes = split.map { Array(entry[..<$0]) } ?? entry
             guard !keyBytes.isEmpty, keyBytes.allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }) else { continue }
-            let key = String(decoding: keyBytes, as: UTF8.self).lowercased()
+            let key = asciiLowercased(String(decoding: keyBytes, as: UTF8.self))
             if result[key] == nil { result[key] = split.map { Data(entry[($0 + 1)...]) } ?? Data() }
         }
         return result
@@ -115,15 +115,25 @@ public struct SuperDropHello: Equatable, Sendable {
     public static func decode(txt: Data) -> Result<SuperDropHello, SuperDropHelloRejection> {
         guard txt.count <= maxRecordBytes, let entries = parseTXT(txt) else { return .failure(.malformed) }
         guard let versionBytes = entries["v"], let idBytes = entries["id"] else { return .failure(.notSuperDrop) }
-        guard let versionText = String(data: versionBytes, encoding: .utf8), !versionText.isEmpty, versionText.utf8.count <= 5,
-            versionText.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }), let version = Int(versionText), (1...65535).contains(version)
+        // 1…5 ASCII digits (leading zeros allowed: "01" is 1), worth 1…65535
+        guard !versionBytes.isEmpty, versionBytes.count <= 5, versionBytes.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),
+            let version = Int(String(decoding: versionBytes, as: UTF8.self)), (1...65535).contains(version)
         else { return .failure(.badVersion) }
-        guard let idText = String(data: idBytes, encoding: .utf8), let id = SuperDropID.parse(idText) else { return .failure(.badID) }
+        guard let idText = strictUTF8(idBytes), let id = SuperDropID.parse(idText) else { return .failure(.badID) }
         let name = entries["n"].flatMap { SuperDropName.fromWire($0) } ?? SuperDropName.fallback(for: id)
-        let os = SuperDropOS(token: entries["os"].flatMap { String(data: $0, encoding: .utf8) }.map { $0.lowercased() } ?? "")
-        let model = entries["md"].flatMap { SuperDropName.model(String(data: $0, encoding: .utf8)) }
+        let os = SuperDropOS(token: entries["os"].flatMap { strictUTF8($0) }.map { asciiLowercased($0) } ?? "")
+        let model = entries["md"].flatMap { SuperDropName.model(strictUTF8($0)) }
         return .success(SuperDropHello(version: version, id: id, name: name, os: os, model: model))
     }
+}
+
+/// Strict UTF-8 (rule book §2.3): no overlong forms, no surrogates, nothing above U+10FFFF — and a byte order mark is the character
+/// U+FEFF, never swallowed (Foundation's `String(data:encoding:)` drops one, which would let `id=<BOM>…` through).
+func strictUTF8(_ data: Data) -> String? { String(validating: data, as: UTF8.self) }
+
+/// Lower case for ASCII letters only: the keys and `os` of a record are ASCII, and `lowercased()` would also fold e.g. the Kelvin sign.
+func asciiLowercased(_ text: String) -> String {
+    String(decoding: text.utf8.map { $0 >= 0x41 && $0 <= 0x5A ? $0 + 0x20 : $0 }, as: UTF8.self)
 }
 
 /// Names on the wire (rule book §2.2).
@@ -171,9 +181,8 @@ public enum SuperDropName {
     /// What a receiver shows for the bytes of `n`: not UTF-8 → `nil` (the caller uses the fallback), else cleaned and cut like a sender would.
     /// An empty result is `nil` as well.
     public static func fromWire(_ data: Data) -> String? {
-        guard let text = String(data: data, encoding: .utf8) else { return nil }
-        let result = forWireOrNil(text)
-        return result
+        guard let text = strictUTF8(data) else { return nil }
+        return forWireOrNil(text)
     }
 
     private static func forWireOrNil(_ text: String) -> String? {
@@ -181,10 +190,14 @@ public enum SuperDropName {
         return cleaned.isEmpty ? nil : forWire(cleaned)
     }
 
-    /// `md`: printable ASCII only (0x20…0x7E), trimmed, at most 31 bytes; anything else is no model.
+    /// `md`: printable ASCII only (0x20…0x7E), spaces (0x20) trimmed from both ends, at most 31 bytes after that; empty, a tab or any
+    /// other byte is no model.
     public static func model(_ text: String?) -> String? {
         guard let text else { return nil }
-        let trimmed = trim(text)
+        var bytes = Array(text.utf8)
+        while bytes.first == 0x20 { bytes.removeFirst() }
+        while bytes.last == 0x20 { bytes.removeLast() }
+        let trimmed = String(decoding: bytes, as: UTF8.self)
         guard !trimmed.isEmpty, trimmed.utf8.count <= SuperDropHello.maxModelBytes, trimmed.utf8.allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }) else { return nil }
         return trimmed
     }

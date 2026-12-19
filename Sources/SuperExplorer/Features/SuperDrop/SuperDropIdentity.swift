@@ -43,8 +43,16 @@ final class SuperDropFileKeyStore: SuperDropKeyStore {
     func save(_ identity: SuperDropStoredIdentity) throws {
         let folder = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(identity).write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        // written under a name of its own with mode 0600 from the first byte (the key is never readable by others, not even for a moment),
+        // then moved into place in one step: a crash mid-write leaves the old file, never half a key
+        let temporary = folder.appendingPathComponent(".identity-\(UUID().uuidString).tmp")
+        guard FileManager.default.createFile(atPath: temporary.path, contents: try JSONEncoder().encode(identity), attributes: [.posixPermissions: 0o600])
+        else { throw SuperDropKeyStoreError(description: "The identity file could not be written.") }
+        guard rename(temporary.path, url.path) == 0 else {
+            let code = errno
+            try? FileManager.default.removeItem(at: temporary)
+            throw SuperDropKeyStoreError(description: "The identity file could not be put in place (error \(code)).")
+        }
     }
 }
 
@@ -109,7 +117,13 @@ struct SuperDropIdentity {
     static func loadOrCreate(store: SuperDropKeyStore, hardwareID: String?) throws -> SuperDropIdentity {
         let stored = try store.load()
         var usable: P256.Signing.PrivateKey?
-        if let stored, let key = try? P256.Signing.PrivateKey(rawRepresentation: stored.privateKey) { usable = key }
+        if let stored {
+            // something is stored but it is no key: never a new key over it (§3.3) — the person may want that ID back
+            guard let key = try? P256.Signing.PrivateKey(rawRepresentation: stored.privateKey) else {
+                throw SuperDropKeyStoreError(description: "The stored Super Drop key is not a valid key, so it was left alone.")
+            }
+            usable = key
+        }
         let verdict = SuperDropCloneRule.verdict(hasKey: usable != nil, storedHardware: stored?.hardwareID, currentHardware: hardwareID)
         if verdict == .keep, let usable, let id = SuperDropID.make(publicKeyX963: usable.publicKey.x963Representation) {
             // a key stored before the hardware ID could be read: give it its machine now

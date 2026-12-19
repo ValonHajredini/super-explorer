@@ -47,13 +47,15 @@ The TXT record is DNS-SD's (RFC 6763 §6): a sequence of strings, each one lengt
 
 | Key | Required | Value |
 |---|---|---|
-| `v` | yes | The protocol version, ASCII digits, `1` … `65535`. This file is version `1`. |
+| `v` | yes | The protocol version: **1 to 5 ASCII digits** whose value is `1` … `65535` (`01` and `00001` are 1; `000001` is too long). A writer writes it without leading zeros. This file is version `1`. |
 | `id` | yes | The computer's ID in its canonical text form (§3.2): four groups of eight characters, upper case, joined by `-`. |
 | `n` | no | The computer's name, UTF-8, **at most 63 bytes**, cut on a character (Unicode scalar) boundary, never in the middle of a character. |
-| `os` | no | `mac` or `win`. Anything else (including no key) is shown as a plain "Computer"; it is NOT a reason to reject the record. |
-| `md` | no | A model hint, printable ASCII (0x20…0x7E), at most 31 bytes: `MacBook`, `Mac`, `Laptop`, `Desktop`. Used only to pick a laptop or a desktop picture. |
+| `os` | no | `mac` or `win`, compared **ASCII case-insensitively** (`MAC` is `mac`). Anything else (including no key, or a value that is not UTF-8) is shown as a plain "Computer"; it is NOT a reason to reject the record. |
+| `md` | no | A model hint, printable ASCII (0x20…0x7E), at most 31 bytes: `MacBook`, `Mac`, `Laptop`, `Desktop`. Used only to pick a laptop or a desktop picture. A reader trims **spaces (0x20) only** from both ends first, then keeps it if it is not empty, at most 31 bytes and every byte is 0x20…0x7E (a tab, a byte above 0x7E: no model). A writer writes the same trimmed text, or no `md` at all. |
 
 An app MUST write the keys in this order: `v`, `id`, `n`, `os`, `md` (md only when there is one). A reader MUST NOT depend on the order.
+
+**Text is strict UTF-8** wherever a value is read as text (`id`, `n`, `os`, `md`): overlong forms, UTF-16 surrogates (`ED A0 80`…) and code points above U+10FFFF are **not** UTF-8, and a byte order mark (`EF BB BF`) is just the character U+FEFF — a reader MUST NOT strip it (so `id=<BOM>NGF6…` is `bad-id`, not an ID). Many platforms' "decode as UTF-8" calls swallow a BOM or repair bad bytes: use the strict one.
 
 ### 2.2 Writing
 
@@ -69,18 +71,29 @@ An app MUST write the keys in this order: `v`, `id`, `n`, `os`, `md` (md only wh
 A reader turns TXT bytes into a hello, or into one of four **rejections**. It applies these steps in order:
 
 1. The record is longer than 1300 bytes, or a string's length runs past the end of the record → `malformed`.
-2. Keys are **compared lower-case** (`ID=` and `id=` are one key). If a key appears twice **the first one wins** (RFC 6763 §6.4). Empty
-   strings and strings whose key is empty or has a byte outside 0x20…0x7E are skipped.
+2. Keys are **compared in ASCII lower case** (`ID=` and `id=` are one key). If a key appears twice **the first one wins** (RFC 6763 §6.4),
+   **whatever its value**: a first `v=x` is the version even when a later `v=1` is fine (→ `bad-version`), and a bare `id` with no `=`
+   (an empty value) beats a later good one (→ `bad-id`). Empty strings and strings whose key is empty or has a byte outside 0x20…0x7E
+   are skipped (so `v =9` is a key `v ` that nobody reads). The key ends at the first `=`; the value is everything after it.
 3. No `v` or no `id` → `not-super-drop`. (Another service, or something that only looks like ours: it is ignored without a word.)
-4. `v` is not 1…65535 ASCII digits → `bad-version`. **A version above 1 is accepted** (a later app that still speaks the fields above):
+4. `v` is not 1 to 5 ASCII digits worth 1…65535 → `bad-version` (empty, a sign, a space, 65536, six digits). **A version above 1 is accepted** (a later app that still speaks the fields above):
    unknown keys are ignored. A reader MUST NOT reject a record only because its version is higher.
 5. `id` is not the canonical text of §3.2 (wrong length, lower case, no dashes, a character outside the alphabet) → `bad-id`.
 6. Otherwise it is a hello:
    * `n` missing, not valid UTF-8, or empty after cleaning → the name is `Computer ` + the short ID (§3.2), for example `Computer NGF6UY64`.
-     Otherwise the name is cleaned (§2.2) and cut to 63 bytes like a writer would.
-   * `os`: `mac` → Mac, `win` → Windows, anything else or none → "Computer".
-   * `md`: kept only when it is printable ASCII and at most 31 bytes; otherwise none.
+     Otherwise the name is cleaned (§2.2) and cut to 63 bytes like a writer would. (A name of 63 bytes or fewer is NOT cut: a
+     reader trusts nothing about the writer, so it cleans and cuts what it reads.)
+   * `os`: `mac` → Mac, `win` → Windows, anything else or none → "Computer". The value is kept (ASCII lower-cased) in case a later
+     story gives another system a name; two computers of an unknown system are drawn the same.
+   * `md`: as the key table says; otherwise none.
    * **Unknown keys are ignored.**
+7. **One computer, several services.** A computer is on the map **once per ID**: when two services announce the same ID (a clone that
+   kept the key, an attacker, mDNS leftovers), the computer is on the map while at least one of them is there, and any of their hellos
+   may be the one shown. The ID is the identity; the instance name (§1.3) is only a handle.
+8. **A map has a limit.** Anybody on the network can announce thousands of services. A reader SHOULD keep at most **100 computers** on
+   its map: computers beyond that are ignored (not drawn, not remembered) until a place is free, and a computer that is already on the map
+   keeps its place. Super Explorer's limit is 100 (`SuperDropPeerBook.maxPeers`). A reader MUST NOT crash or stall however many records
+   it is shown or however large each is.
 
 The rejections are not shown to a person. They are counted for the test state.
 
@@ -118,10 +131,13 @@ key is stored **together with the hardware identity of the computer it was made 
 * a key and the same hardware identity → keep it;
 * a key and **another** hardware identity → this is a clone: **make a new key** (the old one stays with its machine) and store the new one;
 * the hardware identity cannot be read now, or none was stored with an old key → **keep** the key (losing an ID because of a read error
-  would be worse than sharing one).
+  would be worse than sharing one). "Cannot be read" and "none was stored" both include an **empty** string.
 
-If the store holds something that cannot be read (the Keychain refused, a damaged file) the app MUST NOT make a new key over it: it
-reports that Super Drop is off and why. `samples/clone.json` has the cases.
+Hardware identities are compared **without regard to ASCII case** and otherwise byte for byte (Mac: the `IOPlatformUUID` text).
+
+If the store holds something that cannot be read — the Keychain refused, a damaged file, or an entry whose key is not a valid P-256
+private key — the app MUST NOT make a new key over it: it reports that Super Drop is off and why, and tries again at the next start.
+`samples/clone.json` has the cases.
 
 ## 4. The picture of a computer
 
@@ -142,7 +158,7 @@ do not prove anything either (§6): they help a person see "that is the one I me
   specified.
 * A computer's **place (slot)** is a whole number from 0. **Ring 0 has 8 places, ring 1 has 16, ring 2 has 24** (ring *r* has `8 × (r + 1)`);
   slots count up through ring 0, then ring 1, and so on.
-* A computer that appears takes **the lowest place that is free**. It **keeps that place until the app is closed**: it does not move when
+* A computer that appears takes **the lowest place that is free** (and, with a full map, §2.3 step 8, none). It **keeps that place until the app is closed**: it does not move when
   others come or go. When a computer leaves, its place is free again and is the next one given out.
 * A computer that re-announces (a new name, another system) keeps its place.
 * *Recommended* angle of a slot, in turns clockwise from the top: `(index + (ring odd ? 0.5 : 0)) / count`, plus `0.125` for ring 0 — so the first

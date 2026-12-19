@@ -159,11 +159,8 @@ struct SuperDropMapView: View {
     private var emptyState: some View {
         VStack(spacing: 6) {
             Text(String(localized: "Looking for computers…")).font(.title3.weight(.medium))
-            Text(
-                service.problem != nil && !service.advertising && !service.browsing
-                    ? String(localized: "Super Drop can’t look around. Allow Local Network access for Super Explorer in System Settings ▸ Privacy & Security.")
-                    : String(localized: "Open Super Drop on another computer on this network.")
-            )
+            // what the network said, in plain words (Local Network refused, no network…), else the invitation
+            Text(service.problem ?? String(localized: "Open Super Drop on another computer on this network."))
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
         }

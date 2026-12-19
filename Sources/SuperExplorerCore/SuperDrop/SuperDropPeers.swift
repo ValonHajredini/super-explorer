@@ -55,6 +55,11 @@ public enum SuperDropMapSlots {
 
 /// The computers found on the network, by ID (NB1). A value type: the service feeds it and publishes the answer.
 public struct SuperDropPeerBook: Equatable, Sendable {
+    /// The most computers one map holds (rule book §5): anybody on the network can announce thousands of services, and a map of
+    /// thousands would be a flood, not a map. The ones past it wait, unseen, until a place is free (the transport offers every
+    /// computer again on each change).
+    public static let maxPeers = 100
+
     public private(set) var peers: [SuperDropID: SuperDropPeer] = [:]
     /// The computer that is me: never in the book.
     public let me: SuperDropID
@@ -74,6 +79,7 @@ public struct SuperDropPeerBook: Equatable, Sendable {
             peers[hello.id] = known
             return .updated(hello.id)
         }
+        guard peers.count < Self.maxPeers else { return .unchanged }
         let slot = SuperDropMapSlots.nextFree(taken: Set(peers.values.map(\.slot)))
         peers[hello.id] = SuperDropPeer(hello: hello, slot: slot)
         return .added(hello.id)
@@ -104,7 +110,7 @@ public enum SuperDropCloneRule {
         guard hasKey else { return .makeNew }
         guard let current = currentHardware, !current.isEmpty else { return .keep }
         guard let stored = storedHardware, !stored.isEmpty else { return .keep }
-        return stored.lowercased() == current.lowercased() ? .keep : .cloned
+        return asciiLowercased(stored) == asciiLowercased(current) ? .keep : .cloned
     }
 }
 

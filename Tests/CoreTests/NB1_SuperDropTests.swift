@@ -107,7 +107,7 @@ struct NB1_SuperDropTests {
     @Test func goodAndBadRecords() throws {
         let doc = try Samples.load("txt.json")
         let cases = try #require(doc["decode"] as? [[String: Any]])
-        #expect(cases.count >= 30)
+        #expect(cases.count >= 70)
         for c in cases {
             let name = c["name"] as! String
             let expect = c["expect"] as! [String: Any]
@@ -119,7 +119,11 @@ struct NB1_SuperDropTests {
                 }
                 #expect(hello.version == expect["v"] as? Int, "\(name)")
                 #expect(hello.id.string == expect["id"] as? String, "\(name)")
-                #expect(hello.name == expect["n"] as? String, "\(name)")
+                if let scalars = expect["n_codepoints"] as? [Int] {
+                    #expect(hello.name.unicodeScalars.map { Int($0.value) } == scalars, "\(name)")
+                } else {
+                    #expect(hello.name == expect["n"] as? String, "\(name)")
+                }
                 #expect(hello.os.token == expect["os"] as? String, "\(name)")
                 #expect(hello.model == expect["md"] as? String, "\(name)")
             } else {
@@ -227,6 +231,50 @@ struct NB1_SuperDropTests {
         #expect(SuperDropMapSlots.position(of: 8).ring == 1)
         #expect(SuperDropMapSlots.position(of: 24) == (2, 0, 24))
         #expect(Set((0..<8).map { SuperDropMapSlots.angle(of: $0) }).count == 8)
+    }
+
+    @Test func aMapHoldsAtMostHundredComputers() {
+        let me = SuperDropID(bytes: Array(repeating: 0, count: 20))!
+        func id(_ i: Int) -> SuperDropID {
+            var bytes = Array(repeating: UInt8(0), count: 20)
+            bytes[0] = UInt8(i / 256 + 1)
+            bytes[1] = UInt8(i % 256)
+            return SuperDropID(bytes: bytes)!
+        }
+        var book = SuperDropPeerBook(me: me)
+        for i in 0..<(SuperDropPeerBook.maxPeers + 50) { book.upsert(SuperDropHello(id: id(i), name: "PC \(i)", os: .windows)) }
+        #expect(book.peers.count == SuperDropPeerBook.maxPeers)
+        // a computer that is on the map keeps its place and can still be updated
+        #expect(book.upsert(SuperDropHello(id: id(3), name: "Renamed", os: .windows)) == .updated(id(3)))
+        #expect(book.peers[id(3)]?.slot == 3)
+        // a full map takes nobody new, and a place that is freed goes to the next one that comes
+        #expect(book.upsert(SuperDropHello(id: id(500), name: "Late", os: .mac)) == .unchanged)
+        book.remove(id(7))
+        #expect(book.upsert(SuperDropHello(id: id(500), name: "Late", os: .mac)) == .added(id(500)))
+        #expect(book.peers[id(500)]?.slot == 7)
+    }
+
+    @Test func keysAndSystemsAreFoldedInASCIIOnly() {
+        // the Kelvin sign (U+212A) lower-cases to a plain k in Unicode; the rule book folds ASCII letters only
+        #expect(asciiLowercased("MAC-Win") == "mac-win")
+        #expect(asciiLowercased("\u{212A}") == "\u{212A}")
+        let txt = Samples.hex("0376" + "3d31")  // v=1
+        #expect(SuperDropHello.parseTXT(txt)?["v"] != nil)
+    }
+
+    @Test func networkProblemsAreSaidInPlainWords() {
+        let refused = SuperDropNetworkError.dns(SuperDropNetworkProblem.policyDeniedCode)
+        #expect(SuperDropNetworkProblem.isLocalNetworkRefused(refused))
+        #expect(SuperDropNetworkProblem.isLocalNetworkRefused(.dns(SuperDropNetworkProblem.noAuthCode)))
+        #expect(!SuperDropNetworkProblem.isLocalNetworkRefused(.posix(50)))
+        let sentence = SuperDropNetworkProblem.sentence(refused, activity: .searching)
+        #expect(sentence.contains("Local Network") && sentence.contains("System Settings"))
+        for error in [refused, .dns(-1), .posix(50), .posix(48), .other] {
+            for activity in [SuperDropNetworkActivity.announcing, .searching] {
+                let text = SuperDropNetworkProblem.sentence(error, activity: activity)
+                #expect(!text.isEmpty && !text.contains("error") && !text.contains("Error") && !text.contains("-65570"), "\(text)")
+            }
+        }
     }
 
     @Test func cloneRule() throws {
