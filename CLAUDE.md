@@ -3194,6 +3194,7 @@ screens and scrollback alive. No question on this path; a window with no program
   (the Nth line of the Dock menu), state `features.windowkeeper` (`putAway[]` with title, dockTitle, tabs, running, activity, tabActivity, `count`, `puts`,
   `reopened`, `dockMenu`, `waitingForFullScreen`). The driver's `menu` now performs Quit with no window on screen. Tests: Core `TM9_WindowKeeperTests`,
   e2e `TM9_TerminalsOutliveWindowTests` (a stand-in agent that prints a line every 0.2 s and speaks OSC 7501; pictures `TM9-session-back[-dark]`).
+- **Review notes (gotchas).** A put-away group has no `tabGroup`: anything that asks "which tab shows" must use `WindowRegistry.selectedTab(of:)` / `putAwayRecord?.selected` (the session snapshot did not, and saved tab 0). The Window menu lists ordered-out windows, so `windowDidBecomeKey` of a put-away tab brings the whole window back through `WindowManager.show`. Putting a window away closes the Quick Look panel it holds; a close during a full-screen transition is dropped (AppKit ignores the toggle), and `windowDidFailToExitFullScreen` ends the wait. `windowWillClose` clears a tab's `putAwayRecord` (no tab ↔ record cycle). Merge All Windows leaves a put-away window alone (`tabsAndMerge`). No way to END a window that runs a program except quitting, ending the program or the pane's ✕ (owner's choice: no "Close" on the window).
 - **Hand check:** a real Dock click and Dock menu, and Claude Code itself in a real window.
 
 ### Opening a disk image installs the app (X15: `Features/DiskImage`, Core `DiskImage.swift`)

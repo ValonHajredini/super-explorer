@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 import SuperExplorerCore
 
 /// The tabs of a window that was put away, in tab-bar order, the one that showed and the window's frame.
@@ -48,7 +49,9 @@ final class WindowKeeper {
         // a window in full screen leaves it first (ordering a full-screen window out would leave its Space empty behind): it comes back
         // windowed, at the frame it had before — `didExitFullScreen` finishes
         if let window = shown.window, window.styleMask.contains(.fullScreen) {
-            guard waitingForFullScreen.insert(ObjectIdentifier(first)).inserted else { return }
+            // AppKit ignores a toggle in the middle of a full-screen transition: waiting for an exit that never starts would leave the
+            // window impossible to close, so such a close is dropped and the user's next one is the one that counts
+            guard !shown.isChangingFullScreen, waitingForFullScreen.insert(ObjectIdentifier(first)).inserted else { return }
             window.toggleFullScreen(nil)
             return
         }
@@ -63,11 +66,21 @@ final class WindowKeeper {
         DispatchQueue.main.async { [self] in finishPuttingAway(registry.tabs(of: controller), shown: registry.selectedTab(of: controller)) }
     }
 
+    /// `windowDidFailToExitFullScreen` of a tab: the window stays as it is and a later close tries again.
+    func didFailToExitFullScreen(_ controller: BrowserWindowController) {
+        guard let first = registry.tabs(of: controller).first else { return }
+        waitingForFullScreen.remove(ObjectIdentifier(first))
+    }
+
     private func finishPuttingAway(_ tabs: [BrowserWindowController], shown: BrowserWindowController) {
         // the session notes the window as it stands now (a relaunch brings it back visible, its shells fresh)
         SessionRecorder.shared.saveNow()
         // ordering a tab window out takes it out of its tab group, so the group is remembered here and made again on the way back
         let record = PutAwayRecord(tabs: tabs, selected: shown, frame: shown.window?.frame ?? .zero)
+        // the system's Quick Look panel belongs to a window that is going off screen: it goes with it, as it does when the window closes
+        if QuickLookCoordinator.isOpen, let holder = QuickLookCoordinator.shared.controller, tabs.contains(where: { $0 === holder }) {
+            QLPreviewPanel.shared()?.orderOut(nil)
+        }
         for tab in tabs { tab.putAwayRecord = record }
         for tab in tabs where tab !== shown { tab.window?.orderOut(nil) }
         shown.window?.orderOut(nil)
@@ -97,14 +110,16 @@ final class WindowKeeper {
     /// The tab group again, as it was: the first tab's window at the frame it had, the others as tabs right after each other (the way
     /// `WindowManager.restore` builds a window); the caller shows the tab that is wanted.
     private func reassemble(_ record: PutAwayRecord) {
-        guard let first = record.tabs.first?.window else { return }
+        // a tab that was closed meanwhile (by code: the registry no longer has it) is not put back
+        let tabs = record.tabs.filter { registry.controllers.contains($0) }
+        guard let first = tabs.first?.window else { return }
         first.setFrame(record.frame, display: false)
         // a window of its own whatever "Prefer tabs when opening documents" says (as `restore` does)
         first.tabbingMode = .disallowed
         first.orderFront(nil)
         first.tabbingMode = .automatic
         var previous = first
-        for tab in record.tabs.dropFirst() {
+        for tab in tabs.dropFirst() {
             guard let window = tab.window else { continue }
             previous.addTabbedWindow(window, ordered: .above)
             previous = window

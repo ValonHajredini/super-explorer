@@ -277,6 +277,49 @@ struct TerminalsOutliveWindowE2ETests {
         }
     }
 
+    @Test("A put-away window of two tabs keeps the tab that showed in the session; Merge All Windows leaves it away; the Dock brings it back whole")
+    func tabsAndMerge() async throws {
+        let home = try Self.makeHome()
+        defer { home.delete() }
+        let userData = try N2_TabsAndWindowsTests.makeUserData()
+        defer { try? FileManager.default.removeItem(at: userData) }
+        try await SuperExplorerApp.withApp(startPath: home.path("Projects/mybenpapi"), home: home.path, userData: userData.path, env: Self.env) { app in
+            try await Self.startAgent(app)
+            let pid = try #require(Self.shell(try await app.state())["pid"].int)
+            try await app.key("cmd+t")
+            try await app.waitUntil("two tabs, the new one shows") { $0.focusedWindow?.tabs.count == 2 && $0.focusedWindow?.tabs[1].isActive == true }
+            try await Self.redButton(app)
+            try await Self.waitForPutAway(app)
+            let sessionFile = try #require(try await app.state().feature("session")["file"].string)
+            // two more windows, then Merge All Windows: they become one window of two tabs, the put-away one is not taken into it
+            #expect(try await app.menu(["File", "New Window"]).performed)
+            try await app.waitUntil("a new window, the other still put away") { $0.windows.count == 1 && Self.putAway($0).count == 1 }
+            #expect(try await app.menu(["File", "New Window"]).performed)
+            try await app.waitUntil("two windows on screen") { $0.windows.count == 2 && Self.putAway($0).count == 1 }
+            // the session, written again with the put-away window in it, knows the second tab was the one showing
+            try await app.waitUntil("three windows in the session") { _ in (try? Self.windowsInSession(sessionFile)) == 3 }
+            #expect(try Self.selectedTabInSession(sessionFile) == 1)
+            #expect(try await app.menu(["Window", "Merge All Windows"]).performed)
+            try await app.waitUntil("merged into one window of two tabs") { $0.windows.count == 1 && $0.focusedWindow?.tabs.count == 2 }
+            let merged = try await app.state()
+            #expect(Self.putAway(merged).count == 1 && Self.putAway(merged)[0]["tabs"].int == 2, "\(Self.keeper(merged))")
+            try await Self.redButton(app)
+            try await app.waitUntil("the plain window is gone") { $0.windows.isEmpty }
+            try await Self.dockReopen(app)
+            try await app.waitUntil("two tabs back") { $0.focusedWindow?.tabs.count == 2 && Self.putAway($0).isEmpty }
+            let back = try await app.state()
+            #expect(back.focusedWindow?.tabs[1].isActive == true)
+            #expect(Self.shell(back)["pid"].int == pid)
+        }
+    }
+
+    /// The `selectedTab` of the session's window that has two tabs (the put-away one).
+    static func selectedTabInSession(_ file: String) throws -> Int {
+        let data = try Data(contentsOf: URL(fileURLWithPath: file))
+        let windows = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["windows"] as? [[String: Any]]
+        return windows?.first { ($0["tabs"] as? [Any])?.count == 2 }?["selectedTab"] as? Int ?? -1
+    }
+
     @Test("⌘W on one tab of two still asks when that tab runs a program; Close ends it, Cancel keeps it")
     func closingOneTabStillAsks() async throws {
         let home = try Self.makeHome()

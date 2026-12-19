@@ -136,7 +136,8 @@ final class SessionRecorder {
 
     private func snapshot(of group: [BrowserWindowController]) -> SessionWindow? {
         guard let first = group.first, let firstWindow = first.window else { return nil }
-        let shown = group.first { $0.window?.tabGroup?.selectedWindow === $0.window } ?? first
+        // a window that is put away (TM9) has no tab group: its record knows which tab showed
+        let shown = first.putAwayRecord?.selected ?? group.first { $0.window?.tabGroup?.selectedWindow === $0.window } ?? first
         let shownWindow = shown.window ?? firstWindow
         let isFullScreen = shownWindow.styleMask.contains(.fullScreen)
         let frame: NSRect

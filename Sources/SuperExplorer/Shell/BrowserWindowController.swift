@@ -148,6 +148,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     // MARK: NSWindowDelegate
 
     func windowDidBecomeKey(_ notification: Notification) {
+        // a put-away window (TM9) that something other than `WindowManager.show` ordered in — the Window menu lists ordered-out windows —
+        // comes back whole: its tab group is made again and it is shown the usual way
+        if isPutAway { Task { WindowManager.show(self) } }
         AppServices.shared.windows.markFocused(self)
         SessionRecorder.shared.scheduleSave()  // another tab / window is in front now
     }
@@ -181,7 +184,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         isChangingFullScreen = false
         for tab in AppServices.shared.windows.tabs(of: self) { tab.frameBeforeFullScreen = nil }
     }
-    func windowDidFailToExitFullScreen(_ window: NSWindow) { isChangingFullScreen = false }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        isChangingFullScreen = false
+        WindowKeeper.shared.didFailToExitFullScreen(self)  // TM9
+    }
 
     /// The close button, ⌘W and ⇧⌘W ask first — while this window is still in its tab bar. The session notes what the window
     /// looks like now: if this turns out to be the app's last window, that is what comes back (`SessionRecorder.windowMayClose`).
@@ -197,6 +203,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         tabGroupObservations.removeAll()
         // the app's last window: the file keeps it, with every tab it had (a relaunch brings it back); any other: gone from the session
         SessionRecorder.shared.windowIsClosing(self)
+        putAwayRecord = nil  // TM9: a tab closed by code while its window is away leaves no tab ↔ record cycle behind
         AppServices.shared.windows.remove(self)
         TabStrips.setNeedsReload()
     }
