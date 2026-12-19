@@ -97,7 +97,7 @@ struct SetupSplitsE2ETests {
     static func updateShown(_ state: AppState) -> Bool { state.feature("terminalSetups")["updateButtonVisible"].bool == true }
     static func saveShown(_ state: AppState) -> Bool { state.feature("terminalSetups")["saveButtonVisible"].bool == true }
 
-    @Test("A tab that is a saved setup offers Update Setup once its arrangement differs, and nothing before; the button saves, with no sheet")
+    @Test("A tab that is a saved setup offers Update Setup once its structure differs (not for a folder), and nothing before; the button saves, with no sheet")
     func updateSetup() async throws {
         let home = try P.makeHome()
         defer { home.delete() }
@@ -130,15 +130,21 @@ struct SetupSplitsE2ETests {
             try await app.waitForNoSheet()
             #expect(try await P.question(app)["kind"].string == "save", "no question was asked")
 
-            // a divider is a change too, and so is a cd
+            // a divider is a change too
             let divider = try #require(try await S.split(app)["dividers"].array.first)
             let x = divider["x"].double ?? 0, y = divider["yFromTop"].double ?? 0
             try await app.drag(fromX: x, fromY: y, toX: x + 80, toY: y)
             try await app.waitUntil("Update Setup for a moved divider") { Self.updateShown($0) }
             try await app.menu(["View", "Terminal", "Update Setup"])
             try await app.waitUntil("saved by the menu line") { !Self.updateShown($0) }
+            // a folder is no structure: a `cd` (and the file pane's own browsing) leaves the button away
+            let foldersBefore = try await Self.layout(app).folders
             try await T.run(app, "cd ..")
-            try await app.waitUntil("Update Setup for a cd") { Self.updateShown($0) }
+            try await app.waitUntil("a shell is one folder up") { state in
+                state.feature("terminal")["terminals"].array.map { ($0["folder"].string ?? "").split(separator: "/").last.map(String.init) ?? "" }
+                    != foldersBefore
+            }
+            try await TerminalActivityE2ETests.holds(app, for: 2, "Update Setup shows for a cd") { !Self.updateShown($0) }
 
             // and what was saved comes back: close the tab (a plain one stays), open the chip
             try await app.key("cmd+t")

@@ -254,17 +254,15 @@ public enum TerminalSetupChipFit {
 
 // MARK: has the tab moved away from its setup? (TM8)
 
-/// What makes a tab the arrangement a setup saved — and nothing else: the layout and divider shares, each pane's folder, view, sort and
-/// hidden flag, and each terminal's shells with their tree, shares and folders. Ids are labels (a setup opened twice has other ids), the
-/// keyboard's place (active pane, focused shell), history and selection are about this moment: none of them is in it.
+/// The STRUCTURE of a tab, which is what "Update Setup" watches: the layout and the divider shares, which panes are files and which are
+/// terminals, and each terminal's split tree (axes and shares, shells by reading order). Folders — a file pane's, a shell's — view mode,
+/// sort and the hidden flag are not in it: browsing moves the folders all the time (a terminal follows its file pane), and that must not
+/// make the button permanent noise. Ids are labels, and the keyboard's place, history and selection are about this moment.
+/// (What "Update Setup" SAVES is everything, folders included: `TerminalSetups.update`.)
 public struct SetupArrangement: Equatable, Sendable {
     public struct Pane: Equatable, Sendable {
-        var path: String
-        var viewMode: String
-        var sort: SortSpec
-        var showHidden: Bool
-        var partner: Int?
-        var split: TerminalSplit?
+        var isTerminal: Bool
+        var tree: TerminalSplitTree?
     }
 
     var layout: String
@@ -284,10 +282,10 @@ public struct SetupArrangement: Equatable, Sendable {
 }
 
 extension TerminalSplit {
-    /// The same arrangement under ids that depend only on reading order, with the focus put on the primary shell and the shares rounded
-    /// to the thousandth. `nil` for a split that is only the pane's single shell.
-    func canonical() -> TerminalSplit? {
+    /// The tree alone: shells named by reading order, shares rounded to the thousandth. `nil` for a split that is only the pane's single shell.
+    func structure() -> TerminalSplitTree? {
         let leaves = tree.leaves
+        guard leaves.count > 1 else { return nil }
         var names: [TerminalShellID: TerminalShellID] = [:]
         for (index, id) in leaves.enumerated() { names[id] = TerminalShellID("shell-\(index)") }
         func rename(_ node: TerminalSplitTree) -> TerminalSplitTree {
@@ -298,47 +296,33 @@ extension TerminalSplit {
                 return .split(axis: axis, share: rounded, first: rename(first), second: rename(second))
             }
         }
-        let primary = names[self.primary] ?? TerminalShellID("shell-0")
-        var folders: [String: String] = [:]
-        for (id, folder) in self.folders {
-            if let new = names[TerminalShellID(id)], new != primary { folders[new.raw] = folder }
-        }
-        if leaves.count == 1, folders.isEmpty { return nil }
-        return TerminalSplit(tree: rename(tree), focused: primary, primary: primary, folders: folders)
+        return rename(tree)
     }
 }
 
 extension TabState {
-    /// The arrangement of this tab, cheaply (no history, no selection): `setupArrangement == setup.tab.setupArrangement` says it is the setup.
+    /// The structure of this tab, cheaply (no history, no selection, no folder): `setupArrangement == setup.tab.setupArrangement` says it is the setup's.
     public var setupArrangement: SetupArrangement {
         SetupArrangement(
             layout: layout.rawValue, split: split,
-            panes: panes.map { pane in
-                SetupArrangement.Pane(
-                    path: pane.path.path, viewMode: pane.viewMode, sort: pane.listsFolder ? pane.sort : .default,
-                    showHidden: pane.listsFolder ? pane.showHidden : false,  // a terminal lists nothing: "show hidden files" is no change of it
-                    partner: pane.partner.flatMap { id in panes.firstIndex { $0.id == id } },
-                    split: pane.listsFolder ? nil : pane.terminalSplit?.canonical())
-            })
+            panes: panes.map { SetupArrangement.Pane(isTerminal: !$0.listsFolder, tree: $0.listsFolder ? nil : $0.terminalSplit?.structure()) })
     }
 }
 
 extension SessionTab {
-    /// The arrangement a saved tab holds, as `TabState.setupArrangement` would read it from the tab it opens as.
+    /// The structure a saved tab holds, as `TabState.setupArrangement` would read it from the tab it opens as.
     public var setupArrangement: SetupArrangement {
         SetupArrangement(
             layout: layout, split: split,
-            panes: panes.map { pane in
-                SetupArrangement.Pane(
-                    path: pane.path, viewMode: pane.viewMode,
-                    sort: pane.viewMode == PaneViewMode.terminal ? .default : pane.sort,
-                    showHidden: pane.viewMode == PaneViewMode.terminal ? false : pane.showHidden, partner: pane.partner,
-                    split: pane.viewMode == PaneViewMode.terminal ? pane.terminalSplit?.canonical() : nil)
+            panes: panes.map {
+                let isTerminal = $0.viewMode == PaneViewMode.terminal
+                return SetupArrangement.Pane(isTerminal: isTerminal, tree: isTerminal ? $0.terminalSplit?.structure() : nil)
             })
     }
 }
 
 extension TerminalSetup {
-    /// Has `tab` — which is this setup, or was opened from it — moved away from what was saved? Cheap: it is asked on every look at the footer.
+    /// Has `tab` — which is this setup, or was opened from it — changed in structure (layout, panes, splits, dividers) since it was saved?
+    /// Cheap: it is asked on every look at the footer. A folder, a view or a sort alone is no change.
     public func differs(from tab: TabState) -> Bool { tab.setupArrangement != self.tab.setupArrangement }
 }

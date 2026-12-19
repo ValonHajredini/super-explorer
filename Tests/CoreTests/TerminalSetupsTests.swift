@@ -296,7 +296,7 @@ struct TerminalSetupDifferenceTests {
         #expect(!back.items[0].differs(from: tab))
     }
 
-    @Test func aSplitAShellsFolderADividerAndTheLayoutAreChanges() throws {
+    @Test func aSplitACloseADividerAndTheLayoutAreChanges() throws {
         var setups = TerminalSetups()
         let setup = try added(&setups, "project", try projectTab())
         func fresh() throws -> TabState { try #require(TabState(restoringSetup: setup)) }
@@ -311,15 +311,6 @@ struct TerminalSetupDifferenceTests {
         let shells = closed.panes[t].shells
         _ = closed.panes[t].closeShell(shells[1])
         #expect(setup.differs(from: closed), "a closed shell")
-
-        var cd = try fresh()
-        let second = cd.panes[t].shells[1]
-        cd.panes[t].setShellFolder(second, u("/work/elsewhere"))
-        #expect(setup.differs(from: cd), "another shell's folder")
-
-        var primary = try fresh()
-        primary.panes[t].path = u("/work/elsewhere")
-        #expect(setup.differs(from: primary), "the primary shell's folder")
 
         var divider = try fresh()
         divider.panes[t].setSplitShare(at: [], to: 0.6)
@@ -338,17 +329,41 @@ struct TerminalSetupDifferenceTests {
         #expect(setup.differs(from: layout), "the layout")
     }
 
-    @Test func aTerminalsSortAndHiddenFlagAreNoChangeButAFilePanesAre() throws {
+    @Test func foldersViewsSortsAndHiddenFlagsAreNoChange_updatingStillSavesThem() throws {
         var setups = TerminalSetups()
         let setup = try added(&setups, "project", try projectTab())
         var tab = try #require(TabState(restoringSetup: setup))
         let t = try #require(tab.panes.firstIndex { !$0.listsFolder })
         let f = try #require(tab.panes.firstIndex { $0.listsFolder })
-        tab.panes[t].showHidden.toggle()
-        tab.panes[t].sort = SortSpec(.size, ascending: false)
-        #expect(!setup.differs(from: tab), "Show Hidden Files reaches every pane, a terminal's too")
+        // browsing: the file pane goes elsewhere and the terminal follows it; another shell `cd`s
+        tab.panes[f].navigate(to: u("/work/elsewhere"))
+        tab.panes[t].path = u("/work/elsewhere")
+        tab.panes[t].setShellFolder(tab.panes[t].shells[1], u("/work/other"))
+        #expect(!setup.differs(from: tab), "a folder alone — a file pane's or a shell's — is no change")
+        tab.panes[f].viewMode = "icon"
+        tab.panes[f].sort = SortSpec(.size, ascending: false)
         tab.panes[f].showHidden.toggle()
-        #expect(setup.differs(from: tab), "a file pane's is a change")
+        tab.panes[t].showHidden.toggle()
+        #expect(!setup.differs(from: tab), "view, sort and the hidden flag are no change")
+        // …and a structural change shows even with the folders elsewhere
+        _ = tab.panes[t].splitShell(tab.panes[t].shells[0], along: .rows)
+        #expect(setup.differs(from: tab))
+        // Update Setup saves everything as it is, folders included
+        var updated = setups
+        let didUpdate = updated.update(id: setup.id, from: tab)
+        #expect(didUpdate)
+        let again = try #require(updated.setup(id: setup.id))
+        #expect(!again.differs(from: tab))
+        #expect(again.tab.panes[f].path == "/work/elsewhere")
+    }
+
+    @Test func aFilePaneTurnedIntoATerminalIsAChange() throws {
+        var setups = TerminalSetups()
+        let setup = try added(&setups, "project", try projectTab())
+        var tab = try #require(TabState(restoringSetup: setup))
+        let f = try #require(tab.panes.firstIndex { $0.listsFolder })
+        tab.panes[f].viewMode = PaneViewMode.terminal
+        #expect(setup.differs(from: tab))
     }
 
     @Test func aTerminalThatWasNeverSplitAndOneThatIsOneShellAreTheSame() throws {

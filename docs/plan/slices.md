@@ -587,13 +587,13 @@ and the Help menu brings both back.
 - A tab with a split terminal (shells in folders of their own, dividers moved) saved as a setup comes back from its chip — in a new tab, with
   Open Here, and after a quit and relaunch — with the same shells, the same divider positions and each shell in its folder. (Reproduced first in
   an e2e: the save, the chip and the relaunch already kept all of it; what was missing was a way to save a tab that is already a setup again.)
-- While the tab IS a saved setup and its arrangement differs from what was saved (a new split, a closed shell, a `cd`, a moved divider, another
-  layout), the footer shows **Update Setup** where Save Setup sits (VoiceOver: "Update “name” with this tab"); one click saves the tab over the
-  setup — no sheet — and the button goes. View ▸ Terminal ▸ **Update Setup** (no shortcut) does the same. While nothing differs there is no
+- While the tab IS a saved setup and its structure differs from what was saved (a new split, a closed shell, a moved divider, another
+  layout, a pane turned into a terminal or back), the footer shows **Update Setup** where Save Setup sits (VoiceOver: "Update “name” with this tab"); one click saves the tab over the
+  setup — everything as it is now, folders included, no sheet — and the button goes. Browsing to another folder, a `cd`, another view or sort
+  never shows the button (a terminal follows its file pane, so it would always be there). View ▸ Terminal ▸ **Update Setup** (no shortcut) does the same. While nothing differs there is no
   button, and nothing is ever saved automatically. A tab just opened from its setup, or restored by the session, is exactly the setup.
-- Core: `SetupArrangement` / `TerminalSetup.differs(from:)` compares what a setup saves (layout, shares to the thousandth, each pane's folder / view /
-  sort / hidden flag, each terminal's shells with tree, shares and folders) and ignores ids, the focused shell and the file panes' history and
-  selection. CoreTests `TerminalSetupDifferenceTests`.
+- Core: `SetupArrangement` / `TerminalSetup.differs(from:)` compares the structure only (layout, shares to the thousandth, which panes are files or
+  terminals, each terminal's split tree with its shares) and ignores folders, view, sort, hidden flag, ids, the focused shell, history and selection. CoreTests `TerminalSetupDifferenceTests`.
 - Lane: `Features/TerminalSetups` (the strip's second leading button, `TerminalSetupActions.pendingUpdate` / `updateThisTab`), Core `Terminal/TerminalSetups.swift`.
   Tests `TM8_SetupSplitsTests`; pictures `docs/screenshots/TM8-setup-with-splits[-dark].png`, `TM8-update-setup-button.png`.
 
