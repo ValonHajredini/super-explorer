@@ -339,7 +339,7 @@ Rules:
    A file of 0 bytes has no data frame (`file`, `fileend` with the SHA-256 of nothing). A `file` whose `i` is not the next file entry of the
    list, a data frame outside a `file`…`fileend`, a data frame out of order or past the file's size, or a `fileend` for another file than the open one
    closes the connection. The sender MAY keep several frames in flight: it does not wait for an answer between files.
-   A sender does not pack several files into one data frame (not needed; the Mac app's measurement is in the story's notes).
+   A sender does not pack several files into one data frame (not needed). Measured on the Mac app over loopback, a debug build, every transfer accepted at once: 10,000 files of 2 KiB (20.5 MB) in 1.16 s, one file of the same size in 0.05 s — the cost per file is the open, the hash and one control frame, never a round trip.
 6. **At `fileend`** the receiver checks that it has exactly the file's size and that the SHA-256 of the bytes is `sha256` (§10.2). A wrong size or
    hash: `{"t":"error","code":"checksum","id":…,"index":i}` (or `size`), and the receiver removes **everything** it wrote (§10).
    On `done` it checks that every file was received and that the total is `size`, lands the items (§10.2) and answers `saved`; only after
