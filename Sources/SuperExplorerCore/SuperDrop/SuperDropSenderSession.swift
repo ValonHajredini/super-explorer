@@ -3,37 +3,8 @@ import Foundation
 import Network
 import UniformTypeIdentifiers
 
-/// Looks at a file for an offer (rule book §9.3): its size and the SHA-256 of all of it, read once. **Blocking** — call it off the main
-/// thread (the app shows "Preparing…" meanwhile).
-public enum SuperDropOfferMaker {
-    public enum Failure: Error, Equatable, Sendable { case unreadable, notAFile, cancelled, tooBig }
-
-    public static func make(file url: URL, isCancelled: @Sendable () -> Bool = { false }) throws -> SuperDropOffer {
-        var info = stat()
-        guard stat(url.path, &info) == 0 else { throw Failure.unreadable }
-        guard (info.st_mode & S_IFMT) == S_IFREG else { throw Failure.notAFile }
-        guard info.st_size <= SuperDropOffer.maxSize else { throw Failure.tooBig }
-        guard let handle = try? FileHandle(forReadingFrom: url) else { throw Failure.unreadable }
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        var total: Int64 = 0
-        while true {
-            if isCancelled() { throw Failure.cancelled }
-            let chunk: Data
-            do { chunk = try handle.read(upToCount: 1 << 20) ?? Data() } catch { throw Failure.unreadable }  // nil at the end
-            if chunk.isEmpty { break }
-            hasher.update(data: chunk)
-            total += Int64(chunk.count)
-        }
-        let kind = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.identifier ?? url.pathExtension.lowercased()
-        return SuperDropOffer(
-            id: SuperDropOffer.makeID(), name: SuperDropName.clean(url.lastPathComponent), size: total,
-            sha256: SuperDropHex.encode(Array(hasher.finalize())), kind: String(kind.prefix(SuperDropOffer.maxKindBytes)))
-    }
-}
-
-/// The sending end of one connection (rule book §9): connects, proves nothing but checks the other end's ID, offers the file and — only
-/// after Accept — sends it in pieces. **Everything runs on `queue`**; `cancel()` may be called from any thread.
+/// The sending end of one connection (rule book §9): connects, proves nothing but checks the other end's ID, offers the files and folders
+/// (the offer, then the list) and — only after Accept — sends the files in list order, each in pieces, hashed as they are read. **Everything runs on `queue`**; `cancel()` may be called from any thread.
 public final class SuperDropSenderSession: @unchecked Sendable {  // confined to `queue`
     public enum Phase: Sendable, Equatable {
         /// Connecting and saying hello.
@@ -46,7 +17,10 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     public let queue: DispatchQueue
     private let line: SuperDropLine
     private let refusal: SuperDropRefusal
-    private let file: URL
+    private let manifest: SuperDropManifest
+    private var listParts: [SuperDropMessage]
+    private var fileEntries: [Int]
+    private var nextFile = 0
     private var machine: SuperDropSendMachine
     private let pieceBytes: Int
     private let throttleMilliseconds: Int
@@ -54,6 +28,12 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     private let answerSeconds: Double
     private let idleSeconds: Double
     private var handle: FileHandle?
+    private var hasher = SHA256()
+    /// Tests only (`@testable`): say a wrong SHA-256 in every `fileend`, as a sender with a damaged disk or a hostile one would.
+    var lieAboutDigest = false
+    /// Bytes of the current file handed to the network.
+    private var fileSent: Int64 = 0
+    /// Bytes of all files handed to the network.
     private var sent: Int64 = 0
     private var helloTimer: DispatchWorkItem?
     private var answerTimer: DispatchWorkItem?
@@ -62,8 +42,10 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     public let offer: SuperDropOffer
 
     public var onPhase: (@Sendable (Phase) -> Void)?
-    /// Bytes handed to the network and taken by it so far.
+    /// Bytes handed to the network and taken by it so far (all files).
     public var onBytes: (@Sendable (Int64) -> Void)?
+    /// The file now going out (its path in the list) and how many files are finished.
+    public var onFile: (@Sendable (String, Int) -> Void)?
     public var onEnd: (@Sendable (SuperDropOutcome) -> Void)?
 
     /// - Parameters:
@@ -72,7 +54,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     ///   - pieceBytes: size of a data frame (8 MiB at most, §9.1).
     ///   - throttleMilliseconds: a pause after every piece (tests only).
     public init(
-        file: URL, offer: SuperDropOffer, peer: SuperDropID, endpoint: NWEndpoint, tls: SuperDropTLS, helloName: String, os: String,
+        manifest: SuperDropManifest, offer: SuperDropOffer, peer: SuperDropID, endpoint: NWEndpoint, tls: SuperDropTLS, helloName: String, os: String,
         answerSeconds: Double = Double(SuperDropReceiving.answerSeconds) + 10, helloSeconds: Double = Double(SuperDropReceiving.helloSeconds),
         pieceBytes: Int = SuperDropFrame.maxPieceBytes, throttleMilliseconds: Int = 0, idleSeconds: Double = Double(SuperDropReceiving.idleSeconds)
     ) {
@@ -81,8 +63,10 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         self.refusal = refusal
         let connection = NWConnection(to: endpoint, using: tls.parameters(expecting: peer, onRefused: { refusal.set($0) }))
         line = SuperDropLine(connection: connection, queue: queue)
-        self.file = file
+        self.manifest = manifest
         self.offer = offer
+        listParts = manifest.parts(id: offer.id)
+        fileEntries = manifest.entries.indices.filter { !manifest.entries[$0].isFolder }
         machine = SuperDropSendMachine(offer: offer, helloName: helloName, os: os)
         self.pieceBytes = max(1, min(pieceBytes, SuperDropFrame.maxPieceBytes))
         self.throttleMilliseconds = throttleMilliseconds
@@ -132,14 +116,16 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
                     answerTimer = after(answerSeconds) { [weak self] in self?.run(.answerTimeout) }
                     onPhase?(.waiting)
                 }
+            case .sendList:
+                // the whole list goes out right after the offer, before any answer (§9.3 rule 3); the receiver checks it as it comes
+                for part in listParts { line.send(.control(SuperDropMessages.encode(part))) }
+                listParts = []
             case .beginSending:
                 answerTimer?.cancel()
-                guard let opened = try? FileHandle(forReadingFrom: file) else { return run(machine.handle(.diskFailed)) }
-                handle = opened
                 onPhase?(.sending)
                 armIdleTimer()
-                sendNextPiece()
-            case .ask, .beginWriting, .verify:
+                sendNextFile()
+            case .ask, .beginWriting, .openFile, .checkFile, .verify:
                 break
             case .finish(let outcome):
                 finish(outcome)
@@ -147,27 +133,58 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         }
     }
 
-    private func sendNextPiece() {
+    /// Begin the next file of the list: `file`, its pieces, `fileend` — no answer is awaited in between (§9.3 rule 10).
+    private func sendNextFile() {
+        guard !ended, machine.phase == .sending else { return }
+        if nextFile >= fileEntries.count {
+            armIdleTimer()  // now the wait is for `saved`
+            return run(machine.handle(.allSent))
+        }
+        let index = fileEntries[nextFile]
+        let entry = manifest.entries[index]
+        guard let opened = FileHandle(forReadingAtPath: manifest.sourcePath(ofEntry: index)) else { return run(machine.handle(.diskFailed)) }
+        handle = opened
+        hasher = SHA256()
+        fileSent = 0
+        onFile?(entry.path, nextFile)
+        line.send(.control(SuperDropMessages.encode(.file(id: offer.id, index: index))))
+        sendNextPiece(entry: entry, index: index)
+    }
+
+    private func sendNextPiece(entry: SuperDropManifest.Entry, index: Int) {
         guard !ended, machine.phase == .sending, let handle else { return }
         let chunk: Data
         do { chunk = try handle.read(upToCount: pieceBytes) ?? Data() } catch { return run(machine.handle(.diskFailed)) }
         if chunk.isEmpty {
-            // everything is out: the file must be as long as it was offered
-            armIdleTimer()  // now the wait is for `saved`
-            return run(sent == offer.size ? machine.handle(.allSent) : machine.handle(.diskFailed))
+            // the file is out: it must be as long as the list said (it may have been changed since the walk)
+            guard fileSent == entry.size else { return run(machine.handle(.diskFailed)) }
+            try? handle.close()
+            self.handle = nil
+            var digest = SuperDropHex.encode(Array(hasher.finalize()))
+            if lieAboutDigest { digest = String(digest.first == "0" ? "1" : "0") + digest.dropFirst() }
+            nextFile += 1
+            line.send(.control(SuperDropMessages.encode(.fileEnd(id: offer.id, index: index, sha256: digest)))) { [self] ok in
+                queue.async { [self] in
+                    guard ok else { return }
+                    sendNextFile()
+                }
+            }
+            return
         }
-        guard sent + Int64(chunk.count) <= offer.size else { return run(machine.handle(.diskFailed)) }  // it grew since it was hashed
-        let offset = UInt64(sent)
+        guard fileSent + Int64(chunk.count) <= entry.size else { return run(machine.handle(.diskFailed)) }  // it grew since the walk
+        hasher.update(data: chunk)
+        let offset = UInt64(fileSent)
         line.send(.data(offset: offset, bytes: chunk)) { [self] ok in
             queue.async { [self] in
                 guard ok else { return }  // the line is down: its end reports it
+                fileSent += Int64(chunk.count)
                 sent += Int64(chunk.count)
                 armIdleTimer()
                 onBytes?(sent)
                 if throttleMilliseconds > 0 {
-                    queue.asyncAfter(deadline: .now() + .milliseconds(throttleMilliseconds)) { [self] in sendNextPiece() }
+                    queue.asyncAfter(deadline: .now() + .milliseconds(throttleMilliseconds)) { [self] in sendNextPiece(entry: entry, index: index) }
                 } else {
-                    sendNextPiece()
+                    sendNextPiece(entry: entry, index: index)
                 }
             }
         }
@@ -191,6 +208,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         onEnd?(outcome)
         onPhase = nil
         onBytes = nil
+        onFile = nil
         onEnd = nil
     }
 

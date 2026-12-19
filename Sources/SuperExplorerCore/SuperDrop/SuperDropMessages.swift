@@ -1,28 +1,66 @@
 import Foundation
 
-/// What an `offer` says about the file (NB2, rule book §9.3). Fields NB4 (several files, folders) and NB6 (resume) will use are NOT here: they
-/// are reserved names that a reader ignores (§9.5).
+/// A top-level item the offer names (NB4, rule book §9.3): its name as the sender calls it and whether it is a folder.
+public struct SuperDropOfferItem: Equatable, Sendable {
+    public var name: String
+    public var isFolder: Bool
+
+    public init(name: String, isFolder: Bool = false) {
+        self.name = name
+        self.isFolder = isFolder
+    }
+}
+
+/// What an `offer` says (NB4, rule book §9.3): **only a summary**, so the receiver's question can appear at once. The whole list follows in
+/// `list` messages. One file is a transfer of one item. Fields NB6 (resume) and NB7 will use are NOT here: they are reserved names that a
+/// reader ignores (§9.7).
 public struct SuperDropOffer: Equatable, Sendable {
     /// The transfer's id: 32 lowercase hex digits, chosen by the sender, random.
     public var id: String
-    /// The file's name as the sender calls it (not yet safe to write: `SuperDropReceiveName.safe`).
-    public var name: String
+    /// The number of files in the whole transfer.
+    public var count: Int
+    /// The number of folders, at any depth.
+    public var folders: Int
+    /// The sum of the sizes of all files, in bytes.
     public var size: Int64
-    /// SHA-256 of the whole file, 64 lowercase hex digits.
-    public var sha256: String
-    /// A type identifier (a UTI such as `com.adobe.pdf`, or a file extension) for the card's picture and words; may be empty.
+    /// The number of top-level items (what the person picked).
+    public var top: Int
+    /// The first `maxItems` top-level items, in list order (the question shows them).
+    public var items: [SuperDropOfferItem]
+    /// How many links the sender left out (§9.9).
+    public var links: Int
+    /// A type identifier (a UTI such as `com.adobe.pdf`, or a file extension) for the card's picture; only for one file; may be empty.
     public var kind: String
 
-    public init(id: String, name: String, size: Int64, sha256: String, kind: String = "") {
+    public init(
+        id: String, count: Int, folders: Int, size: Int64, top: Int, items: [SuperDropOfferItem], links: Int = 0, kind: String = ""
+    ) {
         self.id = id
-        self.name = name
+        self.count = count
+        self.folders = folders
         self.size = size
-        self.sha256 = sha256
+        self.top = top
+        self.items = items
+        self.links = links
         self.kind = kind
     }
 
+    /// A transfer of one file (what NB2 sent).
+    public init(id: String, name: String, size: Int64, kind: String = "") {
+        self.init(id: id, count: 1, folders: 0, size: size, top: 1, items: [SuperDropOfferItem(name: name)], kind: kind)
+    }
+
+    /// The name of the first item (the one-file card, the notification of a transfer of one).
+    public var name: String { items.first?.name ?? "" }
+    /// Files plus folders: the "N items" of the card (§9.4).
+    public var itemCount: Int { count + folders }
+    /// One file and nothing else: the card says "a file".
+    public var isOneFile: Bool { top == 1 && count == 1 && folders == 0 }
+
     public static let maxNameBytes = 1024
     public static let maxKindBytes = 255
+    /// The names the offer lists.
+    public static let maxItems = 20
     /// JSON numbers are doubles on some platforms: a size is exact up to 2^53 − 1.
     public static let maxSize: Int64 = 9_007_199_254_740_991
 
@@ -34,6 +72,20 @@ public struct SuperDropOffer: Equatable, Sendable {
     }
 }
 
+/// One entry of the list (§9.10): a file with its size, or a folder.
+public struct SuperDropEntry: Equatable, Sendable {
+    /// The path relative to the transfer, components joined by `/`.
+    public var path: String
+    public var size: Int64
+    public var isFolder: Bool
+
+    public init(path: String, size: Int64 = 0, isFolder: Bool = false) {
+        self.path = path
+        self.size = isFolder ? 0 : size
+        self.isFolder = isFolder
+    }
+}
+
 /// Why the receiver said no (the `reason` of a `decline`; absent = the person pressed Decline).
 public enum SuperDropDeclineReason: String, Equatable, Sendable {
     /// Not enough room on the receiving computer.
@@ -42,23 +94,39 @@ public enum SuperDropDeclineReason: String, Equatable, Sendable {
     case busy
 }
 
+/// Why a side cancelled (the `reason` of a `cancel`, §9.3). An unknown word is read as no reason.
+public enum SuperDropCancelReason: String, Equatable, Sendable {
+    /// A person pressed Cancel.
+    case person
+    /// The disk failed (read or write).
+    case disk
+    case busy
+}
+
 /// One message of a Super Drop connection: the JSON object of a control frame. `t` names the message; unknown fields are ignored.
 public enum SuperDropMessage: Equatable, Sendable {
     case hello(versions: [Int], name: String, os: String)
     case offer(SuperDropOffer)
+    /// A part of the list of everything that is sent (§9.10).
+    case list(id: String, part: Int, entries: [SuperDropEntry], last: Bool)
     case accept(id: String)
     case decline(id: String, reason: SuperDropDeclineReason?)
-    /// Either side stops the transfer (NB4 gives it more words).
-    case cancel(id: String)
-    /// The sender has sent every piece.
+    /// Either side stops the transfer.
+    case cancel(id: String, reason: SuperDropCancelReason? = nil)
+    /// The bytes of file entry `index` follow.
+    case file(id: String, index: Int)
+    /// File entry `index` is complete; `sha256` is the SHA-256 of its bytes.
+    case fileEnd(id: String, index: Int, sha256: String)
+    /// The sender has sent every file.
     case done(id: String)
-    /// The receiver has the whole file, checked and in place.
+    /// The receiver has everything, every file checked, every item in place.
     case saved(id: String)
     /// A failure. `code`: `version` · `checksum` · `size` · `protocol` · `busy` · `space` · `disk` · `internal`; the connection is closed after it.
-    case error(code: String, id: String?)
+    /// `index`: the list index of the file it concerns, if any.
+    case error(code: String, id: String?, index: Int? = nil)
 }
 
-/// Why a control frame is not a message the reader understands: the connection is closed with no answer (§9.2).
+/// Why a control frame is not a message the reader understands: the connection is closed with no answer (§9.1).
 public enum SuperDropMessageError: Error, Equatable, Sendable {
     case notJSON
     case missing(String)
@@ -67,6 +135,10 @@ public enum SuperDropMessageError: Error, Equatable, Sendable {
 }
 
 public enum SuperDropMessages {
+    /// How much of a `list` part a sender fills (a control message may hold 64 KiB), and how many entries it holds at most.
+    public static let listPartBytes = 60_000
+    public static let listPartEntries = 2_000
+
     // MARK: reading
 
     public static func decode(_ json: Data) -> Result<SuperDropMessage, SuperDropMessageError> {
@@ -88,6 +160,12 @@ public enum SuperDropMessages {
             case .failure(let error): return .failure(error)
             }
         }
+        /// A whole number member in `range`.
+        func number(_ key: String, in range: ClosedRange<Int64>, from source: [String: Any]? = nil) -> Result<Int64, SuperDropMessageError> {
+            guard let raw = (source ?? object)[key] else { return .failure(.missing(key)) }
+            guard let value = SuperDropJSON.integer(raw), range.contains(value) else { return .failure(.invalid(key)) }
+            return .success(value)
+        }
 
         switch type {
         case "hello":
@@ -103,32 +181,63 @@ public enum SuperDropMessages {
             let os = ((object["os"] as? String) ?? "").utf8.count <= 16 ? asciiLowercased((object["os"] as? String) ?? "") : ""
             return .success(.hello(versions: versions, name: name, os: os))
         case "offer":
+            return decodeOffer(object, id: transferID(), number: number)
+        case "list":
             guard case .success(let id) = transferID() else { return .failure(failure(transferID())) }
-            switch string("name", maxBytes: SuperDropOffer.maxNameBytes) {
-            case .failure(let error): return .failure(error)
-            case .success(let name):
-                guard !name.isEmpty else { return .failure(.invalid("name")) }
-                guard let rawSize = object["size"] else { return .failure(.missing("size")) }
-                guard let size = SuperDropJSON.integer(rawSize), (0...SuperDropOffer.maxSize).contains(size) else { return .failure(.invalid("size")) }
-                guard let hash = object["sha256"] else { return .failure(.missing("sha256")) }
-                guard let digest = hash as? String, !(hash is NSNumber), SuperDropHex.isLower(digest, length: 64) else { return .failure(.invalid("sha256")) }
-                var kind = ""
-                if let rawKind = object["kind"] {
-                    guard let text = rawKind as? String, !(rawKind is NSNumber), text.utf8.count <= SuperDropOffer.maxKindBytes else { return .failure(.invalid("kind")) }
-                    kind = text
+            guard case .success(let part) = number("part", in: 0...Int64(SuperDropPaths.maxEntries)) else { return .failure(failure(number("part", in: 0...1))) }
+            guard let raw = object["entries"] else { return .failure(.missing("entries")) }
+            guard let list = raw as? [Any], !list.isEmpty, list.count <= listPartEntries else { return .failure(.invalid("entries")) }
+            var entries: [SuperDropEntry] = []
+            entries.reserveCapacity(list.count)
+            for element in list {
+                guard let entry = element as? [String: Any], let path = entry["p"] as? String, !(entry["p"] is NSNumber),
+                    path.utf8.count <= SuperDropPaths.maxPathBytes
+                else { return .failure(.invalid("entries")) }
+                let folder: Bool
+                if let flag = entry["d"] {
+                    guard let number = flag as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return .failure(.invalid("entries")) }
+                    folder = number.boolValue
+                } else {
+                    folder = false
                 }
-                return .success(.offer(SuperDropOffer(id: id, name: name, size: size, sha256: digest, kind: kind)))
+                if folder {
+                    guard entry["s"] == nil else { return .failure(.invalid("entries")) }  // a folder has no size
+                    entries.append(SuperDropEntry(path: path, isFolder: true))
+                } else {
+                    guard case .success(let size) = number("s", in: 0...SuperDropOffer.maxSize, from: entry) else { return .failure(.invalid("entries")) }
+                    entries.append(SuperDropEntry(path: path, size: size))
+                }
             }
-        case "accept", "cancel", "done", "saved":
+            var last = false
+            if let flag = object["last"] {
+                guard let number = flag as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return .failure(.invalid("last")) }
+                last = number.boolValue
+            }
+            return .success(.list(id: id, part: Int(part), entries: entries, last: last))
+        case "file", "fileend":
+            guard case .success(let id) = transferID() else { return .failure(failure(transferID())) }
+            guard case .success(let index) = number("i", in: 0...Int64(SuperDropPaths.maxEntries)) else { return .failure(failure(number("i", in: 0...1))) }
+            if type == "file" { return .success(.file(id: id, index: Int(index))) }
+            guard let hash = object["sha256"] else { return .failure(.missing("sha256")) }
+            guard let digest = hash as? String, !(hash is NSNumber), SuperDropHex.isLower(digest, length: 64) else { return .failure(.invalid("sha256")) }
+            return .success(.fileEnd(id: id, index: Int(index), sha256: digest))
+        case "accept", "done", "saved":
             switch transferID() {
             case .failure(let error): return .failure(error)
             case .success(let id):
                 switch type {
                 case "accept": return .success(.accept(id: id))
-                case "cancel": return .success(.cancel(id: id))
                 case "done": return .success(.done(id: id))
                 default: return .success(.saved(id: id))
                 }
+            }
+        case "cancel":
+            switch transferID() {
+            case .failure(let error): return .failure(error)
+            case .success(let id):
+                // an unknown reason is read as no reason: a later app may have more of them
+                let reason = (object["reason"] as? String).flatMap { SuperDropCancelReason(rawValue: $0) }
+                return .success(.cancel(id: id, reason: reason))
             }
         case "decline":
             switch transferID() {
@@ -143,11 +252,51 @@ public enum SuperDropMessages {
             case .failure(let error): return .failure(error)
             case .success(let code):
                 let id = (object["id"] as? String).flatMap { SuperDropHex.isLower($0, length: 32) ? $0 : nil }
-                return .success(.error(code: code, id: id))
+                let index = object["index"].flatMap { SuperDropJSON.integer($0) }.flatMap { (0...Int64(SuperDropPaths.maxEntries)).contains($0) ? Int($0) : nil }
+                return .success(.error(code: code, id: id, index: index))
             }
         default:
             return .failure(.unknownType(String(type.prefix(32))))
         }
+    }
+
+    private static func decodeOffer(
+        _ object: [String: Any], id: Result<String, SuperDropMessageError>,
+        number: (String, ClosedRange<Int64>, [String: Any]?) -> Result<Int64, SuperDropMessageError>
+    ) -> Result<SuperDropMessage, SuperDropMessageError> {
+        guard case .success(let id) = id else { return .failure(failure(id)) }
+        let cap = Int64(SuperDropPaths.maxEntries)
+        guard case .success(let count) = number("count", 0...cap, nil) else { return .failure(failure(number("count", 0...cap, nil))) }
+        guard case .success(let folders) = number("folders", 0...cap, nil) else { return .failure(failure(number("folders", 0...cap, nil))) }
+        guard case .success(let size) = number("size", 0...SuperDropOffer.maxSize, nil) else { return .failure(failure(number("size", 0...SuperDropOffer.maxSize, nil))) }
+        guard case .success(let top) = number("top", 1...cap, nil) else { return .failure(failure(number("top", 1...cap, nil))) }
+        guard count + folders <= cap, top <= count + folders else { return .failure(.invalid("count")) }
+        guard let rawItems = object["items"] else { return .failure(.missing("items")) }
+        guard let list = rawItems as? [Any], list.count == min(Int(top), SuperDropOffer.maxItems) else { return .failure(.invalid("items")) }
+        var items: [SuperDropOfferItem] = []
+        for element in list {
+            guard let item = element as? [String: Any], let name = item["name"] as? String, !(item["name"] is NSNumber), !name.isEmpty,
+                name.utf8.count <= SuperDropOffer.maxNameBytes
+            else { return .failure(.invalid("items")) }
+            var folder = false
+            if let flag = item["folder"] {
+                guard let number = flag as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return .failure(.invalid("items")) }
+                folder = number.boolValue
+            }
+            items.append(SuperDropOfferItem(name: name, isFolder: folder))
+        }
+        var links = 0
+        if let raw = object["links"] {
+            guard let value = SuperDropJSON.integer(raw), (0...cap).contains(value) else { return .failure(.invalid("links")) }
+            links = Int(value)
+        }
+        var kind = ""
+        if let rawKind = object["kind"] {
+            guard let text = rawKind as? String, !(rawKind is NSNumber), text.utf8.count <= SuperDropOffer.maxKindBytes else { return .failure(.invalid("kind")) }
+            kind = text
+        }
+        return .success(
+            .offer(SuperDropOffer(id: id, count: Int(count), folders: Int(folders), size: size, top: Int(top), items: items, links: links, kind: kind)))
     }
 
     private static func failure<T>(_ result: Result<T, SuperDropMessageError>) -> SuperDropMessageError {
@@ -165,21 +314,37 @@ public enum SuperDropMessages {
         case .hello(let versions, let name, let os):
             fields = [("t", text("hello")), ("v", "[" + versions.map(String.init).joined(separator: ",") + "]"), ("name", text(name)), ("os", text(os))]
         case .offer(let offer):
+            let items = offer.items.map { item in
+                "{\"name\":\(text(item.name))" + (item.isFolder ? ",\"folder\":true}" : "}")
+            }
             fields = [
-                ("t", text("offer")), ("id", text(offer.id)), ("name", text(offer.name)), ("size", String(offer.size)),
-                ("sha256", text(offer.sha256)),
+                ("t", text("offer")), ("id", text(offer.id)), ("count", String(offer.count)), ("folders", String(offer.folders)),
+                ("size", String(offer.size)), ("top", String(offer.top)), ("items", "[" + items.joined(separator: ",") + "]"),
             ]
+            if offer.links > 0 { fields.append(("links", String(offer.links))) }
             if !offer.kind.isEmpty { fields.append(("kind", text(offer.kind))) }
+        case .list(let id, let part, let entries, let last):
+            let rows = entries.map { entry in
+                entry.isFolder ? "{\"p\":\(text(entry.path)),\"d\":true}" : "{\"p\":\(text(entry.path)),\"s\":\(entry.size)}"
+            }
+            fields = [("t", text("list")), ("id", text(id)), ("part", String(part)), ("entries", "[" + rows.joined(separator: ",") + "]")]
+            if last { fields.append(("last", "true")) }
         case .accept(let id): fields = [("t", text("accept")), ("id", text(id))]
         case .decline(let id, let reason):
             fields = [("t", text("decline")), ("id", text(id))]
             if let reason { fields.append(("reason", text(reason.rawValue))) }
-        case .cancel(let id): fields = [("t", text("cancel")), ("id", text(id))]
+        case .cancel(let id, let reason):
+            fields = [("t", text("cancel")), ("id", text(id))]
+            if let reason { fields.append(("reason", text(reason.rawValue))) }
+        case .file(let id, let index): fields = [("t", text("file")), ("id", text(id)), ("i", String(index))]
+        case .fileEnd(let id, let index, let sha256):
+            fields = [("t", text("fileend")), ("id", text(id)), ("i", String(index)), ("sha256", text(sha256))]
         case .done(let id): fields = [("t", text("done")), ("id", text(id))]
         case .saved(let id): fields = [("t", text("saved")), ("id", text(id))]
-        case .error(let code, let id):
+        case .error(let code, let id, let index):
             fields = [("t", text("error")), ("code", text(code))]
             if let id { fields.append(("id", text(id))) }
+            if let index { fields.append(("index", String(index))) }
         }
         return Data(("{" + fields.map { "\(SuperDropJSON.quote($0.0)):\($0.1)" }.joined(separator: ",") + "}").utf8)
     }
@@ -188,32 +353,45 @@ public enum SuperDropMessages {
 }
 
 public enum SuperDropJSON {
-    /// Does the object (already known to be valid JSON) have the same member name twice at its top level? Names are compared after
-    /// their escapes are read (`"\u0074"` is `t`). Only the top level matters: nothing nested is read by name.
+    /// Does any object in the text (already known to be valid JSON) have the same member name twice? Names are compared after their escapes
+    /// are read (`"\u0074"` is `t`). Every object is looked at, the entries of a `list` and the items of an `offer` included: readers disagree
+    /// about which of two equal members wins, and a path or a size is not a thing to be ambiguous about.
     public static func hasDuplicateMember(_ json: Data) -> Bool {
         let bytes = [UInt8](json)
-        var seen = Set<String>()
-        var depth = 0
+        // one set per open container; an array's stays empty (a string in an array is never followed by a colon)
+        var stack: [Set<String>] = []
         var i = 0
         while i < bytes.count {
             let byte = bytes[i]
             switch byte {
-            case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1
-            case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
+            case UInt8(ascii: "{"), UInt8(ascii: "["): stack.append([])
+            case UInt8(ascii: "}"), UInt8(ascii: "]"): if !stack.isEmpty { stack.removeLast() }
             case UInt8(ascii: "\""):
                 var j = i + 1
-                while j < bytes.count, bytes[j] != UInt8(ascii: "\"") { j += bytes[j] == UInt8(ascii: "\\") ? 2 : 1 }
+                var escaped = false
+                while j < bytes.count, bytes[j] != UInt8(ascii: "\"") {
+                    if bytes[j] == UInt8(ascii: "\\") {
+                        escaped = true
+                        j += 2
+                    } else {
+                        j += 1
+                    }
+                }
                 guard j < bytes.count else { return false }
-                if depth == 1 {
-                    var k = j + 1
-                    while k < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[k]) { k += 1 }
-                    if k < bytes.count, bytes[k] == UInt8(ascii: ":") {
+                var k = j + 1
+                while k < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[k]) { k += 1 }
+                if k < bytes.count, bytes[k] == UInt8(ascii: ":"), !stack.isEmpty {
+                    let name: String
+                    if escaped {
                         let literal = Data(bytes[i...j])
                         guard let wrapped = try? JSONSerialization.jsonObject(with: Data("[".utf8) + literal + Data("]".utf8)) as? [String],
-                            let name = wrapped.first
+                            let first = wrapped.first
                         else { return false }
-                        if !seen.insert(name).inserted { return true }
+                        name = first
+                    } else {
+                        name = String(decoding: bytes[(i + 1)..<j], as: UTF8.self)  // no escape: the bytes are the name (the cheap, usual case)
                     }
+                    if !stack[stack.count - 1].insert(name).inserted { return true }
                 }
                 i = j
             default: break

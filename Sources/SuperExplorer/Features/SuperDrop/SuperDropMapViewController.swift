@@ -69,23 +69,44 @@ struct SuperDropMapView: View {
 
         static let stepX: CGFloat = 140
         static let stepY: CGFloat = 130
+        /// The first ring's own radii (the ring's shape, 160 : 140): they are never bigger than this, and `shrink` makes both smaller by the
+        /// same factor, so the ring only gets smaller, never squashed. A node and its words stay the system's size.
+        static let baseX: CGFloat = 160
+        static let baseY: CGFloat = 140
+        /// The least `shrink`: under it two computers' blocks would touch (a block is up to 150 pt wide) or a computer straight above would meet
+        /// this one's words.
+        static let leastShrink: CGFloat = 0.88
+        /// Room a computer's block needs outside the outermost ring. Beside the ring (nobody straight above or below) the ring itself is the
+        /// highest and lowest thing drawn; with a computer at the top or bottom of a ring its disc sticks out above it and its words below it.
+        static let sideMargin: CGFloat = 80
+        static func margins(verticalNeighbour: Bool) -> (top: CGFloat, bottom: CGFloat) { verticalNeighbour ? (48, 84) : (12, 12) }
 
-        /// The least room `rings` rings need: the first ring clears this computer's disc and its words (right / left, below / above); the
-        /// margins keep the outer nodes and their words inside.
-        static func need(rings: Int) -> CGSize {
+        /// How much of the ring's own size fits in `room` (1 = all of it, never more; never under `leastShrink`).
+        static func shrink(rings: Int, room: CGSize, verticalNeighbour: Bool) -> CGFloat {
             let span = CGFloat(max(rings, 1) - 1)
-            return CGSize(width: 2 * (160 + stepX * span + 80), height: 2 * (140 + stepY * span + 80))
+            let m = margins(verticalNeighbour: verticalNeighbour)
+            let fitHeight = ((room.height - m.top - m.bottom) / 2 - stepY * span) / baseY
+            let fitWidth = (room.width / 2 - sideMargin - stepX * span) / baseX
+            return max(leastShrink, min(1, fitHeight, fitWidth))
         }
 
-        /// `canvas` is the size the map is drawn at (never under `need`).
-        init(canvas: CGSize, rings: Int, hasPeers: Bool) {
+        /// The least room `rings` rings need at that `shrink`. **A pane with less scrolls.**
+        static func need(rings: Int, shrink: CGFloat, verticalNeighbour: Bool) -> CGSize {
+            let span = CGFloat(max(rings, 1) - 1)
+            let m = margins(verticalNeighbour: verticalNeighbour)
+            return CGSize(
+                width: 2 * (baseX * shrink + stepX * span + sideMargin),
+                height: 2 * (baseY * shrink + stepY * span) + m.top + m.bottom)
+        }
+
+        /// `canvas` is the size the map is drawn at (never under `need`); everything drawn is centred in it.
+        init(canvas: CGSize, rings: Int, hasPeers: Bool, shrink: CGFloat, verticalNeighbour: Bool) {
             self.rings = rings
             self.canvas = canvas
-            let span = CGFloat(rings - 1)
-            center = CGPoint(x: canvas.width / 2, y: canvas.height / 2 - (hasPeers ? 0 : 24))
-            first = CGSize(
-                width: max(160, min(canvas.width / 2 - 80 - Self.stepX * span, 300)),
-                height: max(140, min(canvas.height / 2 - 80 - Self.stepY * span, 200)))
+            let m = Self.margins(verticalNeighbour: verticalNeighbour)
+            let lean = (m.top - m.bottom) / 2
+            center = CGPoint(x: canvas.width / 2, y: canvas.height / 2 + lean - (hasPeers ? 0 : 6))
+            first = CGSize(width: Self.baseX * shrink, height: Self.baseY * shrink)
         }
 
         func radii(ring: Int) -> CGSize {
@@ -98,6 +119,11 @@ struct SuperDropMapView: View {
             let turn = SuperDropMapSlots.angle(of: slot) * 2 * .pi
             return CGPoint(x: center.x + CGFloat(sin(turn)) * r.width, y: center.y - CGFloat(cos(turn)) * r.height)
         }
+    }
+
+    /// A computer straight above or below this one on its ring: its block sticks out above / below the ring.
+    private var hasVerticalNeighbour: Bool {
+        service.peers.contains { abs(cos(SuperDropMapSlots.angle(of: $0.slot) * 2 * .pi)) > 0.9 }
     }
 
     private var ringCount: Int { max(1, (service.peers.map { SuperDropMapSlots.position(of: $0.slot).ring }.max() ?? 0) + 1) }
@@ -118,16 +144,19 @@ struct SuperDropMapView: View {
     }
 
     private var mapArea: some View {
-        let need = Plan.need(rings: ringCount)
-        return ScrollView([.horizontal, .vertical]) {
-            // the map fills the pane and grows past it only when the pane is smaller than `need`: then the pane scrolls
-            GeometryReader { proxy in
-                map(Plan(canvas: proxy.size, rings: ringCount, hasPeers: !service.peers.isEmpty))
-                    .frame(width: proxy.size.width, height: proxy.size.height)
+        GeometryReader { room in
+            let vertical = hasVerticalNeighbour
+            let shrink = Plan.shrink(rings: ringCount, room: room.size, verticalNeighbour: vertical)
+            let need = Plan.need(rings: ringCount, shrink: shrink, verticalNeighbour: vertical)
+            let canvas = CGSize(width: max(need.width, room.size.width), height: max(need.height, room.size.height))
+            ScrollView([.horizontal, .vertical]) {
+                // the map is as big as the room above the question card (and beside the sidebar) and grows past it only when that is less
+                // than `need`: then the pane scrolls and the ring is never under the card
+                map(Plan(canvas: canvas, rings: ringCount, hasPeers: !service.peers.isEmpty, shrink: shrink, verticalNeighbour: vertical))
+                    .frame(width: canvas.width, height: canvas.height)
             }
-            .frame(minWidth: need.width, minHeight: need.height)
+            .defaultScrollAnchor(.center)
         }
-        .defaultScrollAnchor(.center)
         .focusable()
         .focusEffectDisabled()
         .onKeyPress(keys: [.leftArrow, .upArrow]) { _ in move(by: -1) }
@@ -202,7 +231,7 @@ struct SuperDropMapView: View {
                     .controlSize(.small)
                     .accessibilityIdentifier("superdrop.cancel:\(peer.id.string)")
             } else if selected {
-                Button(String(localized: "Send File…")) { SuperDropSend.choose(for: peer.id) }
+                Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: peer.id) }
                     .controlSize(.regular)
                     .accessibilityIdentifier("superdrop.send:\(peer.id.string)")
             }
@@ -229,11 +258,18 @@ struct SuperDropMapView: View {
         CGPoint(x: disc.x, y: disc.y + labelHeight / 2)
     }
 
+    /// Test state only (`features.superdrop.mapRing`): the first ring as drawn, and the room it was drawn in.
+    private static func noteRing(_ ring: Int, _ radii: CGSize, _ plan: Plan) {
+        guard ring == 0 else { return }
+        SuperDropMapProbe.ring = ["width": Double(radii.width * 2), "height": Double(radii.height * 2), "canvasWidth": Double(plan.canvas.width), "canvasHeight": Double(plan.canvas.height), "x": Double(plan.center.x), "y": Double(plan.center.y)]
+    }
+
     /// The rings, with a gap where a node and its words are: no stroke runs through a name.
     private func rings(plan: Plan, avoiding blocks: [CGRect]) -> some View {
         ZStack {
             ForEach(0..<plan.rings, id: \.self) { ring in
                 let r = plan.radii(ring: ring)
+                let _ = Self.noteRing(ring, r, plan)
                 Ellipse()
                     .stroke(.quaternary, lineWidth: 1)
                     .frame(width: r.width * 2, height: r.height * 2)
@@ -289,7 +325,7 @@ struct SuperDropMapView: View {
         .accessibilityIdentifier(isMe ? "superdrop.me" : "superdrop.peer:\(id.string)")
         .contextMenu {
             if !isMe {
-                Button(String(localized: "Send File…")) { SuperDropSend.choose(for: id) }
+                Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: id) }
             }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -465,4 +501,9 @@ struct SuperDropBackgroundLine: View {
             .accessibilityIdentifier("superdrop.background-line")
         }
     }
+}
+
+/// What the map drew last, for the tests.
+enum SuperDropMapProbe {
+    static var ring: [String: Double] = [:]
 }

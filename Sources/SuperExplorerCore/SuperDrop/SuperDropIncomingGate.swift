@@ -32,6 +32,12 @@ public final class IncomingGate: Sendable {
         }
     }
 
+    /// The question was answered with yes: the sender may ask the next one while this transfer runs (NB4, rule book §9.6).
+    public func answered(peer: SuperDropID?, key: ObjectIdentifier) {
+        guard let peer else { return }
+        counts.withLock { if $0.asking[peer] == key { $0.asking[peer] = nil } }
+    }
+
     public func leave(peer: SuperDropID?, key: ObjectIdentifier) {
         counts.withLock {
             $0.live = max(0, $0.live - 1)

@@ -12,15 +12,26 @@ public struct SuperDropQuestionInfo: Equatable, Sendable {
     public var peer: String
     /// The sender's name as one plain line of at most 60 characters (`SuperDropNotificationText.oneLine`).
     public var sender: String
+    /// What the second line shows: the name of one file, or the top-level names of a transfer of several items.
     public var fileName: String
     public var size: Int64
+    /// What the title says is coming: "a file" or "1,000 items" (`SuperDropOfferText.what`).
+    public var what: String
 
-    public init(transferID: String, peer: String, sender: String, fileName: String, size: Int64) {
+    public init(transferID: String, peer: String, sender: String, fileName: String, size: Int64, what: String = String(localized: "a file")) {
         self.transferID = transferID
         self.peer = peer
         self.sender = sender
         self.fileName = fileName
         self.size = size
+        self.what = what
+    }
+
+    /// The question of an offer, as the notification and the helper show it.
+    public init(transferID: String, peer: String, sender: String, offer: SuperDropOffer) {
+        self.init(
+            transferID: transferID, peer: peer, sender: sender, fileName: SuperDropOfferText.nameList(offer), size: offer.size,
+            what: SuperDropOfferText.what(offer))
     }
 }
 
@@ -92,7 +103,7 @@ public struct SuperDropNotificationContent: Equatable, Sendable {
     public static func question(_ question: SuperDropQuestionInfo) -> SuperDropNotificationContent {
         SuperDropNotificationContent(
             id: question.transferID, category: SuperDropNotificationCategory.question, thread: question.peer,
-            title: String(localized: "“\(question.sender)” wants to send you a file"),
+            title: String(localized: "“\(question.sender)” wants to send you \(question.what)"),
             body: SuperDropNotificationText.detail(name: question.fileName, size: question.size),
             userInfo: ["transferID": question.transferID, "peer": question.peer], sound: true)
     }

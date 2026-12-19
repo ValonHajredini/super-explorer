@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// The receiving end of one connection (rule book §9, §10): drives `SuperDropReceiveMachine` over a `SuperDropLine`, writes the file to a
-/// hidden working place, checks it and gives it its name in the destination folder. **Everything runs on the line's queue**; the person's
+/// The receiving end of one connection (rule book §9, §10): drives `SuperDropReceiveMachine` over a `SuperDropLine`, writes the tree to a
+/// hidden working place, checks every file and gives each top-level item its name in the destination folder (all or nothing). **Everything runs on the line's queue**; the person's
 /// answers (`accept`, `decline`, `cancel`) are queued onto it from any thread. The app only listens (the hooks) and shows.
 public final class SuperDropReceiverSession: @unchecked Sendable {  // confined to `line.queue`
     /// What the question shows.
@@ -13,7 +13,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         /// What the sender calls itself (its `hello`), cleaned.
         public var peerName: String
         public var peerOS: SuperDropOS
-        /// False: there is no room for the file; the question is only shown, Accept is off, and the sender has been told.
+        /// False: there is no room for the transfer; the question is only shown, Accept is off, and the sender has been told.
         public var hasRoom: Bool
     }
 
@@ -33,9 +33,9 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     private var peerName = ""
     private var peerOS = SuperDropOS.other("")
     private var holder: SuperDropHolder?
-    private var handle: FileHandle?
+    private var writer: SuperDropTreeWriter?
     private var hasher = SHA256()
-    private var saved: URL?
+    private var saved: [URL] = []
     private var helloTimer: DispatchWorkItem?
     private var answerTimer: DispatchWorkItem?
     private var idleTimer: DispatchWorkItem?
@@ -43,12 +43,14 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
 
     /// Asked when a question is ready: `.busy` when another question from the same computer is open.
     public var onQuestion: (@Sendable (Question) -> Verdict)?
-    /// Bytes of the file received so far.
+    /// Bytes of all files received so far.
     public var onBytes: (@Sendable (Int64) -> Void)?
-    /// The person said yes and the file is being written.
+    /// The file now being received (its path in the list) and how many files are finished.
+    public var onFile: (@Sendable (String, Int) -> Void)?
+    /// The person said yes (the list may still be arriving; the files follow).
     public var onAccepted: (@Sendable () -> Void)?
-    /// The line is closed: how it ended and, for `.done`, where the file is.
-    public var onEnd: (@Sendable (SuperDropOutcome, URL?) -> Void)?
+    /// The line is closed: how it ended and, for `.done`, where each top-level item landed (in the list's order).
+    public var onEnd: (@Sendable (SuperDropOutcome, [URL]) -> Void)?
     public private(set) var offer: SuperDropOffer?
     /// The ID the other end's certificate showed (read on the line's queue).
     public var peerID: SuperDropID? { peer }
@@ -102,7 +104,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     }
 
     private func received(_ frame: SuperDropFrame) {
-        if machine.phase == .receiving { armIdleTimer() }
+        if machine.phase == .receiving || machine.isAcceptPending { armIdleTimer() }
         switch frame {
         case .control(let json):
             switch SuperDropMessages.decode(json) {
@@ -120,7 +122,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             let actions = machine.handle(.dataReceived(offset: offset, count: bytes.count))
             guard actions.isEmpty else { return run(actions) }  // bytes before the person said yes, out of order, past the end
             do {
-                try handle?.write(contentsOf: bytes)
+                try writer?.write(bytes)
                 hasher.update(data: bytes)
             } catch {
                 return run(machine.handle(.diskFailed))
@@ -130,14 +132,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     }
 
     private func acceptNow() {
-        guard machine.phase == .asking else { return }
-        do {
-            let holder = try ops.beginReceive(in: destination)
-            self.holder = holder
-            handle = try FileHandle(forWritingTo: holder.file)
-        } catch {
-            return run(machine.handle(.diskFailed))
-        }
+        guard machine.phase == .asking, !machine.isAcceptPending else { return }
         answerTimer?.cancel()
         run(machine.handle(.userAccepted))
         armIdleTimer()
@@ -162,8 +157,14 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                 } else if hasRoom {
                     answerTimer = after(answerSeconds) { [weak self] in self?.run { $0.handle(.answerTimeout) } }
                 }
-            case .beginWriting, .beginSending:
-                break  // the file was opened when the person said yes
+            case .beginWriting:
+                beginWriting()
+            case .openFile(let index):
+                openFile(index)
+            case .checkFile(let index, let sha256):
+                checkFile(index, sha256: sha256)
+            case .beginSending, .sendList:
+                break
             case .verify:
                 verify()
             case .finish(let outcome):
@@ -178,18 +179,46 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         idleTimer = after(idleSeconds) { [weak self] in self?.run { $0.handle(.idleTimeout) } }
     }
 
-    private func verify() {
-        try? handle?.close()
-        handle = nil
-        guard let offer, let holder else { return run(machine.handle(.verified(false))) }
-        let digest = SuperDropHex.encode(Array(hasher.finalize()))
-        guard machine.bytesReceived == offer.size, digest == offer.sha256 else { return run(machine.handle(.verified(false))) }
-        // marked while it is still hidden, so there is no moment at which it is named and unmarked
-        SuperDropQuarantine.mark(holder.file)
+    /// The person said yes and the whole list is good: make the working tree (every folder of the list; the files come as they are sent).
+    private func beginWriting() {
+        guard let list = machine.list else { return run(machine.handle(.diskFailed)) }
         do {
-            saved = try ops.landReceived(holder, name: SuperDropReceiving.safeName(offer.name), in: destination)
+            let holder = try ops.beginReceive(in: destination)
+            self.holder = holder
+            let writer = try SuperDropTreeWriter(root: holder.items)
+            self.writer = writer
+            for entry in list.entries where entry.isFolder { try writer.makeFolder(entry.components) }
         } catch {
             return run(machine.handle(.diskFailed))
+        }
+        answerTimer?.cancel()
+        armIdleTimer()
+    }
+
+    private func openFile(_ index: Int) {
+        guard let entry = machine.list?.entries[index] else { return run(machine.handle(.diskFailed)) }
+        do { try writer?.beginFile(entry.components) } catch { return run(machine.handle(.diskFailed)) }
+        hasher = SHA256()
+        onFile?(entry.path, machine.filesDone)
+    }
+
+    private func checkFile(_ index: Int, sha256: String) {
+        writer?.finishFile()
+        let digest = SuperDropHex.encode(Array(hasher.finalize()))
+        run(machine.handle(.fileChecked(digest == sha256)))
+        if !ended { onFile?(machine.list?.entries[index].path ?? "", machine.filesDone) }
+    }
+
+    /// Every file is whole and checked: give each top-level item its name, all or none.
+    private func verify() {
+        writer?.close()
+        writer = nil
+        guard let list = machine.list, let holder else { return run(machine.handle(.verified(false))) }
+        let tops = list.entries.filter(\.isTopLevel).map { (name: $0.path, isFolder: $0.isFolder) }
+        do {
+            saved = try ops.landReceived(holder, tops: tops, in: destination)
+        } catch {
+            return run(machine.handle(.verified(false)))
         }
         run(machine.handle(.verified(true)))
     }
@@ -200,16 +229,17 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         helloTimer?.cancel()
         answerTimer?.cancel()
         idleTimer?.cancel()
-        try? handle?.close()
-        handle = nil
-        // whatever is left of the hidden working place goes: a half file is never kept (and after landing it is an empty folder)
+        writer?.close()
+        writer = nil
+        // whatever is left of the hidden working place goes: nothing of a transfer that did not finish is kept (after landing it is an empty tree)
         if let holder { ops.endReceive(holder) }
         holder = nil
         line.finish()
-        onEnd?(outcome, outcome == .done ? saved : nil)
+        onEnd?(outcome, outcome == .done ? saved : [])
         // let go of everything the app hung on this session (they point back at it): it is released with its line
         onQuestion = nil
         onBytes = nil
+        onFile = nil
         onAccepted = nil
         onEnd = nil
     }

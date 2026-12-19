@@ -14,12 +14,13 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/txt.json` | §2: TXT bytes → hello (or the reason it is not one), hello → TXT bytes |
 | `samples/slots.json` | §5: the places on the map |
 | `samples/clone.json` | §3.3: when a copied key is replaced |
-| `samples/frames.json` | §9: frame bytes ↔ message, and the frames and messages that close the connection |
+| `samples/frames.json` | §9: frame bytes ↔ message (offer, list, file, fileend…), and the frames and messages that close the connection |
+| `samples/paths.json` | §9.10: a list path → the cleaned path, or the reason the whole transfer is refused |
 | `samples/certificate.json` | §8.2, §8.3: a certificate → the public key → the ID |
 
-**Status of this version (NB2):** a computer finds and shows the others (§1–§5), and **one file can be sent to the computer that was
-picked, if its person accepts** (§8–§10). Nothing else is sent: no several files, no folders, no resume, no "trusted computers" yet
-(§9.7 lists the names that are reserved for them). §6 says what the hello is NOT.
+**Status of this version (NB4):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
+to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. Not yet: links and
+the Windows names (NB5), resume (NB6), "trusted computers" (NB7) (§9.7 lists the names that are reserved for them). §6 says what the hello is NOT.
 
 ---
 
@@ -258,13 +259,13 @@ Everything after the handshake is a sequence of **frames** in each direction:
 
 - **Control** (type 1): the payload is a **UTF-8 JSON object** with a string member `"t"` that names the message. At most **64 KiB** of
   payload. No byte-order mark, no trailing text.
-- **Data** (type 2): the payload is an **8-byte big-endian offset** followed by the bytes of the file that start at that offset. At most
+- **Data** (type 2): the payload is an **8-byte big-endian offset** followed by the bytes of the current file (the one the last `file` message named, §9.3) that start at that offset (counted from 0 within that file). At most
   **8 MiB** of file bytes per frame (so the length is at most 1 + 8 + 8 MiB). The Mac app sends 8 MiB frames; a sender MAY send smaller ones.
 - A frame that is longer than these limits, or has a type other than 1 or 2, or a control payload that is not a JSON object, or a message
   that lacks a required member, or whose member has the wrong type or value, or an unknown `t`: the reader **closes the connection and
   sends no answer** (no error message: an attacker learns nothing). Unknown **members** of a known message are ignored (§9.8).
-- **Member order never matters.** A reader accepts the members of a message in any order. **A member name that appears twice** in one
-  control message (compared after JSON escapes are read: `"\u0074"` is `t`), whatever its value, is a bad message: the reader closes the
+- **Member order never matters.** A reader accepts the members of a message in any order. **A member name that appears twice** in any one
+  JSON object of a control message — the message itself, and also every object inside it (an entry of `entries`, an item of `items`) — (compared after JSON escapes are read: `"\u0074"` is `t`), whatever its value, is a bad message: the reader closes the
   connection with no answer (readers disagree about "first wins" and "last wins", so neither is allowed to decide; NB1's TXT rule is "first wins" because RFC 6763 §6.4 says so for TXT records, and a record can be read by a browser that is not ours — a connection is only ever read by an app of ours, so the safer rule, refusing, is used here). The order in the
   samples is only what a writer SHOULD produce (the Mac app writes `t` first, then the members in the order of the table in §9.3);
   `encodes: true` in `samples/frames.json` means a writer that uses that order MUST produce those very bytes; decode tests compare the
@@ -282,61 +283,99 @@ Everything after the handshake is a sequence of **frames** in each direction:
    and closes. This book adds nothing to a version already published; a change that an old reader cannot ignore gets a new version number.
 3. A connection that has not finished the hello (and, on the receiver, the offer) within **10 seconds** of the handshake is closed.
 
-### 9.3 The conversation (one file)
+### 9.3 The conversation (one or many items)
+
+*History: NB2 wrote this section for one file (`offer` carried the file's SHA-256). Version 1 had not been published, so NB4 replaced it
+with the conversation below, in which one file is a list of one. Nothing else in §9 changed meaning.*
+
+A transfer sends **one or more top-level items — files and folders —** in one conversation on one connection.
 
 ```
-sender                                          receiver
-  hello  ───────────────────────────────────►
-  ◄───────────────────────────────────  hello
-  offer  ───────────────────────────────────►    (the receiver's person is asked)
-  ◄────────────────────────  accept  or  decline  or  nothing at all for 120 s
-  data, data, data … (offset 0, then ascending)  ►
-  done   ───────────────────────────────────►    (the receiver checks size and SHA-256)
-  ◄───────────────────────────────────  saved    (or error: checksum)
+sender                                               receiver
+  hello  ──────────────────────────────────────►
+  ◄──────────────────────────────────────  hello
+  offer (a summary)  ──────────────────────────►     the question appears at once
+  list, list, … list (last)  ──────────────────►     every entry is checked as it arrives
+  ◄─────────  accept  or  decline  or  nothing for 120 s    (accept only after the last list)
+  for each file, in list order, no waiting between files:
+    file i, data, data … , fileend i (SHA-256)  ►
+  done  ───────────────────────────────────────►     (every file is already checked; the items are landed)
+  ◄──────────────────────────────────────  saved    (or error)
 ```
 
 | Message | Members (besides `t`) | Meaning |
 |---|---|---|
-| `offer` | `id` (32 lowercase hex digits, random, chosen by the sender), `name` (the file's name, at most 1024 bytes), `size` (bytes), `sha256` (64 lowercase hex digits of the whole file), `kind` (optional: a type identifier or the file extension, for the card's icon; at most 255 bytes) | "I want to send you this." |
-| `accept` | `id` | The person said yes; the receiver is ready for data. |
+| `offer` | `id` (32 lowercase hex digits, random); `count` (the number of **files** in the whole transfer); `folders` (the number of **folders**, at any depth); `size` (the sum of the sizes of all files, in bytes); `top` (the number of top-level items); `items` (the first **20** top-level items, in list order: objects `{"name":"Photos","folder":true}`; `folder` is `false` or absent for a file; `name` at most 1024 bytes); `links` (optional, default 0: how many links the sender left out, §9.9); `kind` (optional: a type identifier or file extension for the card's icon, only when `top` is 1 and it is a file; at most 255 bytes) | "I want to send you this." Only a summary, so the card can show at once. |
+| `list` | `id`; `part` (0 for the first, then 1, 2… in order); `entries` (an array, §9.10); `last` (optional, default `false`: `true` on the final part) | The whole list of what is sent, in parts. |
+| `accept` | `id` | The person said yes **and the last `list` part has arrived**; the receiver is ready for files. |
 | `decline` | `id`, `reason` (optional: `space` = not enough room, `busy` = already asked or too many connections; absent = the person said no) | Nothing was or will be sent. |
-| `cancel` | `id` | Either side stops. Nothing of the file is kept (§10). |
-| `done` | `id` | Every piece has been sent. |
-| `saved` | `id` | The receiver has the whole file, checked, in place. |
-| `error` | `code`, `id` (optional) | `version`, `checksum`, `size`, `protocol`, `busy`, `space`, `disk`, `internal`. The connection is closed after it. |
+| `cancel` | `id`, `reason` (optional: `person` = a person pressed Cancel, `disk` = the disk (read or write) failed, `busy`; any other value is read as no reason) | Either side stops. Nothing of the transfer is kept (§10). |
+| `file` | `id`, `i` (the **index of the file's entry** in the list: 0 for the first entry of the whole list) | "The bytes of file `i` follow." |
+| `fileend` | `id`, `i`, `sha256` (64 lowercase hex digits of that file's bytes) | "File `i` is complete." |
+| `done` | `id` | Every file has been sent. |
+| `saved` | `id` | The receiver has everything, every file checked, every top-level item in place. |
+| `error` | `code`, `id` (optional), `index` (optional: the list index of the file it concerns) | `version`, `checksum`, `size`, `protocol`, `busy`, `space`, `disk`, `internal`. The connection is closed after it. |
+
+A data frame (§9.1) carries bytes of **the file named by the last `file` message**; its offset counts from 0 **within that file**.
 
 Rules:
 
-1. **No byte of the file is sent before `accept`.** A receiver that gets a data frame before it accepted MUST close the connection.
-   The sender computes the SHA-256 **before** it sends the offer (the offer needs it; the app shows "Preparing…").
-2. After `accept`, the sender sends data frames **in order**, offsets starting at 0, each frame's offset equal to the bytes sent so far;
-   a frame out of order, or past `size`, closes the connection. When every byte has gone it sends `done`.
-3. On `done` the receiver checks that it has exactly `size` bytes and that their SHA-256 is `sha256` (§10.2), then answers `saved`,
-   or `{"t":"error","code":"checksum","id":…}` (or `size`) and removes what it wrote.
-4. A message with a wrong `id` (not the offer's) closes the connection.
-5. **One question at a time per sender.** A second *connection* whose peer ID (§8.3) already has a question open gets its `offer`
-   answered `decline` with reason `busy`. A second `offer` **on the same connection** (there is one file per connection) is a protocol
-   violation: the receiver closes the connection without an answer. **At most 4 incoming connections are open at once**; the others
-   are closed at once, without a message.
-6. **Two minutes.** A receiver whose person has not answered 120 seconds after the offer withdraws the question, **closes the
-   connection** and treats it as "no answer". The sender, whose connection is closed while it waits for an answer, shows
-   "No answer". (A sender stops waiting at the same moment, 130 s after its own offer, if the connection is somehow still open.)
-7. `cancel` may come at any time from either side after the offer. The receiver that cancels or gets a `cancel` removes the partial
-   file at once; the sender stops reading the file. Each side shows "Cancelled".
-8. **A transfer that stands still is ended.** After `accept` each side restarts a **60 second** clock whenever the other side shows
-   life: the receiver on every frame it gets; the sender whenever the network took a piece it wrote, and again when it sent `done`
-   (now it waits for `saved`). When the clock runs out the receiver sends `{"t":"error","code":"internal","id":…}`, the sender sends
-   `{"t":"cancel","id":…}`; each then removes what it holds, closes the connection and shows the "NAME can’t be reached." sentence of §9.4.
-   Without this a peer that goes silent after `accept` would hold one of the 4 places for ever.
-9. After `saved`, `error`, `decline` or `cancel` the connection is closed by the side that sent or read it last; there is **one file
-   per connection** in this version.
+1. **No byte of any file is sent before `accept`.** A receiver that gets a `file` or a data frame before it accepted MUST close the
+   connection. The sender looks at what it sends (walks the folders, counts, measures — "Preparing…") **before** it sends the offer, but
+   **hashes nothing before the offer**: each file's SHA-256 is computed while the file is read to be sent, in one pass, and travels in `fileend`.
+2. **The list comes right after the offer, before any answer.** The sender sends `offer`, then every `list` part, in one go, without
+   waiting for the receiver. A `list` part is one control message (at most 64 KiB; the Mac app fills a part up to 60,000 bytes of JSON,
+   never more than 2,000 entries) and parts are numbered 0, 1, 2… with no gap; the last one has `last: true`. A part with a wrong `part`
+   number, a part after the last one, or a `list` before an `offer`, closes the connection.
+3. **The receiver checks every entry as it arrives** (§9.10) and **closes the connection at the first bad one**, before it writes a byte.
+   When the last part has arrived it checks that the list says what the offer said: the number of file entries is `count`, of folder
+   entries `folders`, the sum of the sizes is `size`, the number of top-level entries is `top`, and the first `min(top, 20)` top-level
+   entries are `items`, in order, name and folder flag. Any difference closes the connection.
+4. **`accept` only after the last part.** The card may be shown from the offer on, and the person may press Accept at once; the
+   receiver sends `accept` when the list is complete and good (it remembers the person's answer until then). `decline` MAY be sent at any time
+   after the offer. A sender that gets `accept` before it sent its last part has nothing to do with it: it closes the connection.
+5. **Files go in list order, with no round trip between files.** After `accept` the sender, for each file entry in list order,
+   sends `file` (`i`), then its data frames (offsets 0, then ascending, each equal to the bytes of this file sent so far), then `fileend`.
+   A file of 0 bytes has no data frame (`file`, `fileend` with the SHA-256 of nothing). A `file` whose `i` is not the next file entry of the
+   list, a data frame outside a `file`…`fileend`, a data frame out of order or past the file's size, or a `fileend` for another file than the open one
+   closes the connection. The sender MAY keep several frames in flight: it does not wait for an answer between files.
+   A sender does not pack several files into one data frame (not needed). Measured on the Mac app over loopback, a debug build, every transfer accepted at once: 10,000 files of 2 KiB (20.5 MB) in 1.16 s, one file of the same size in 0.05 s — the cost per file is the open, the hash and one control frame, never a round trip.
+6. **At `fileend`** the receiver checks that it has exactly the file's size and that the SHA-256 of the bytes is `sha256` (§10.2). A wrong size or
+   hash: `{"t":"error","code":"checksum","id":…,"index":i}` (or `size`), and the receiver removes **everything** it wrote (§10).
+   On `done` it checks that every file was received and that the total is `size`, lands the items (§10.2) and answers `saved`; only after
+   every file is checked and every top-level item is in place. A `done` before the last file closes the connection.
+7. A message with a wrong `id` (not the offer's) closes the connection.
+8. **One question at a time per sender, until it is accepted.** A second *connection* whose peer ID (§8.3) already has a question open
+   (an offer that the person has not answered) gets its `offer` answered `decline` with reason `busy`. **Once the first transfer is accepted
+   its question is closed**, so a second transfer from the same sender is asked, accepted and received **side by side** with it
+   (the Mac app's sender never starts two at once to one computer, rule 11, but another app may). A second `offer` **on the same connection** is
+   a protocol violation: close without an answer. **At most 4 incoming connections are open at once**; the others are closed at once, without a message.
+9. **Two minutes.** A receiver whose person has not answered 120 seconds after the offer withdraws the question, **closes the
+   connection** and treats it as "no answer" (also when the list never completed). The sender, whose connection is closed while it
+   waits for an answer, shows "No answer". (A sender stops waiting at the same moment, 130 s after its own offer, if the connection is
+   somehow still open.)
+10. `cancel` may come at any time from either side after the offer, **also while the list is still being sent**. The side that cancels or gets a
+    `cancel` removes everything it holds of the transfer at once; the sender stops reading files. Each side says who cancelled: the one that got
+    the `cancel` shows "Cancelled by NAME" (the other computer's name from its hello), the one that cancelled shows "Cancelled".
+11. **A sender keeps one transfer per computer going.** A second transfer to the same computer (same ID) **waits in line**: it opens its
+    connection when the first has ended (any way), and shows "Waiting for the transfer before it…" until then. Transfers to different computers run side by side.
+    One connection carries one transfer.
+12. **A transfer that stands still is ended.** After the person's yes (also while the receiver is still waiting for the rest of the list) each side
+    restarts a **60 second** clock whenever the other side shows life: the receiver on every frame it gets; the sender whenever the network took a piece it wrote, and again when it sent `done`
+    (now it waits for `saved`). When the clock runs out the receiver sends `{"t":"error","code":"internal","id":…}`, the sender sends
+    `{"t":"cancel","id":…}`; each then removes what it holds, closes the connection and shows the "NAME can’t be reached." sentence of §9.4.
+    Without this a peer that goes silent after `accept` would hold one of the 4 places for ever.
+13. After `saved`, `error`, `decline` or `cancel` the connection is closed by the side that sent or read it last.
 
 ### 9.4 What each side tells its person
 
-Sender: "Waiting for NAME…", "Declined", "No answer", "Sending… 42%", "Sent", "Cancelled", "Not enough space on NAME" (decline
-`space`), "NAME can’t be reached.", "This is not the computer you picked." (§8.3), and for `error` or a broken line a plain sentence
-that does not blame the person. Receiver: the question card "“NAME” wants to send you a file" with the file's name and size,
-**Decline** and **Accept**; when the file does not fit (§10.3) the card says so and offers no Accept.
+Sender: "Preparing…" (walking the items), "Waiting for NAME…", "Waiting for the transfer before it…" (rule 11), "Declined", "No answer",
+"Sending… 42%", "Sent", "Cancelled", "Cancelled by NAME", "Not enough space on NAME" (decline `space`), "NAME can’t be reached.",
+"This is not the computer you picked." (§8.3), "N links were not sent." (§9.9), and for `error` or a broken line a plain sentence that
+does not blame the person. Receiver: the question card "“NAME” wants to send you N items" — **N is the number of files plus the number of folders**
+(`count + folders`; for one file the card says "a file") — listing the top-level names (a folder is shown as a folder, at most 20 and then "and M more"),
+the total size, **Decline** and **Accept**; when the transfer does not fit (§10.3) the card says so and offers no Accept. While it receives it shows the
+transfers panel's row: done of total, the file being received, the speed ("12 MB/s") and the time left.
 
 ### 9.5 The offer asks, the person decides
 
@@ -345,15 +384,15 @@ and will say what changes here).
 
 ### 9.6 Sizes
 
-A file of 0 bytes is allowed (no data frame, `done` at once). The sender MUST NOT offer a name longer than 1024 bytes or a size over
-2^53 − 1. A directory is never offered.
+A file of 0 bytes is allowed (no data frame). The sender MUST NOT offer a size over 2^53 − 1 (the sum included), a name longer than 1024
+bytes, or a list that breaks §9.10's caps: it says "too many items" to its person and sends nothing.
 
 ### 9.7 Reserved names (so later stories do not need a new version)
 
 A reader **ignores** every member it does not know, and a sender MUST NOT rely on a receiver acting on a member of this list; they
 exist so that later stories add them without a new version:
 
-- NB4 (several files, folders, cancel with words): `files`, `folder`, `count`, `path`, `reason` on `cancel`.
+- NB5 (links, Windows names): `links` entries in `list` (`{"p":…,"l":"target"}`), packages as one item.
 - NB6 (resume, per-piece checks): `pieces` (SHA-256 of each piece), `pieceSize`, `resume`, `have` (what the receiver already holds),
   and a `data` frame's offset already allows a restart at any byte.
 - NB7 (trusted computers): `proof`, `contact`, `autoAccept`.
@@ -361,36 +400,77 @@ exist so that later stories add them without a new version:
 ### 9.8 What a reader does with what it does not know
 
 An unknown `t` closes the connection (§9.1). An unknown member is ignored. An unknown `kind` shows the generic file icon. An unknown
-`reason` of `decline` is read as "no reason". An unknown `code` of `error` is shown as a failure.
+`reason` of `decline` or `cancel` is read as "no reason". An unknown `code` of `error` is shown as a failure. An unknown member of a list entry is ignored.
+
+### 9.9 Links and packages
+
+Symbolic links and Finder aliases are **not followed and not sent** in this version: the sender leaves them out, counts them (`links` in the
+offer) and says "N links were not sent." on its card and row. NB5 sends them. **A package** (an `.app`, a `.photoslibrary`…) is an ordinary
+folder here: it goes as a folder of its files (NB5 completes what a package needs on the other side). A file the sender cannot read, or
+a folder it cannot open, is an error before the offer (the sender tells its person which one) — nothing is half-sent. Other special files (sockets,
+devices, pipes) are left out and counted as links.
+
+### 9.10 The list
+
+Each entry of `entries` is an object: **`p`** the path of the entry relative to the transfer, components separated by `/`; **`s`** the size of a
+file in bytes (a whole number, 0 … 2^53 − 1); **`d`** `true` for a folder (a folder has no `s`). A file has `s` and no `d` (or `d: false`). An entry that
+has both a size and `d: true`, neither, or a `p` that is not a string, closes the connection.
+
+**The list is hostile text** (the lesson of every archive that ever wrote outside its folder). The receiver checks every entry **as it arrives**
+and closes the connection at the first one that breaks a rule, **before it creates anything**:
+
+1. **Order.** Every entry's parent folder (the path without its last component) appears **earlier in the list, as a folder entry**.
+   A top-level entry (one component) has no parent. So an entry below a file, below a missing folder, or listed before its folder is refused.
+2. **Components** (the pieces between `/`). The raw path is refused when it is empty, begins with `/`, ends with `/`, has an empty component (`a//b`),
+   has a component that is `.` or `..`, or contains a NUL or any other control character (U+0000–U+001F, U+007F–U+009F). Each component is
+   then **cleaned**, in this order: `\` and `:` become `-`; control characters and bidirectional controls are removed; white space at both ends is trimmed.
+   A cleaned component is refused when it is empty, or is `.` or `..` (so `"..  "` and `" .. "` are refused). Then, **for a top-level component only**,
+   leading dots are removed and an empty result is `File` (`...` becomes `File`, `.hidden.txt` becomes `hidden.txt`; a nested `.gitignore` keeps its dot:
+   a hidden file inside a folder is what the sender meant, a hidden top-level item would vanish from the person's Downloads). A nested component longer than
+   **240** UTF-8 bytes is refused (a cut could make two names one, and rule 4 would then refuse the transfer anyway); a **top-level** component is cut to
+   240 bytes on a character boundary with a short extension (a final `.` and at most 16 bytes) kept, as NB2 cut a file's name. A sender therefore does not
+   send a nested name over 240 bytes: it tells its person which item to rename and sends nothing.
+3. **Caps.** At most **1,000,000** entries in the list; a path of at most **1024** UTF-8 bytes (raw) and **128** components; the paths of the whole list
+   at most **64 MiB** together. A sizes sum over 2^53 − 1 is refused.
+4. **Collisions.** Two entries whose cleaned paths are **the same name on an APFS volume** are refused, whatever they are (file and folder, two files, two
+   folders): the names are compared after **Unicode normalisation** (canonical decomposition) and **full case folding** (`folding(options: .caseInsensitive)` on the Mac:
+   `ﬁ` is `fi`, `ß` is `ss`, `É` is `é`; `lowercased()` is not enough). A Windows or Mac volume that is case-insensitive would otherwise merge them. This
+   includes two top-level items with the same cleaned name — **a sender never sends two top-level items of one name**: it numbers the second (`notes 2.txt`, `Photos 2`).
+5. **Where it is written.** Only inside the transfer's hidden working folder (§10.1), every component created with the system calls that cannot be talked out of
+   the folder (`mkdirat`, `openat` with `O_NOFOLLOW`, `O_EXCL`, and `O_RESOLVE_BENEATH` where the system has it), never by joining strings. The receiver never creates a
+   link, so there is nothing for a later path to run through.
+
+`samples/paths.json` holds the paths and the verdict each must get.
 
 ## 10. Receiving
 
-1. **Where.** A file goes to the person's **Downloads** folder (the Mac: the system's Downloads folder). The app writes it first under
-   a **hidden temporary name in that folder** that no listing shows and that an app that was killed removes at its next start
-   (the Mac: F1's staging folder and ledger). The Windows app does the same with its own convention. A temporary name never collides
-   with a user's file, and nothing of a cancelled, declined, failed or timed-out transfer remains.
-2. **Check, then land.** When `done` arrives the receiver checks the **size** and the **SHA-256**. Only a complete, correct file is
-   moved to its real name, and that move **never overwrites**: if the name is taken the file is called `name 2.ext`, `name 3.ext`…
-   (the move is an exclusive rename, so two files that arrive at the same moment do not meet). Then it answers `saved`.
-3. **Room.** Before it sends `accept` the receiver checks the free space of Downloads: the file plus a reserve of **64 MiB** must fit.
-   If not, the card says "There isn’t enough space on this Mac for this file.", Accept is not offered, and the sender is sent
+1. **Where.** What arrives goes to the person's **Downloads** folder (the Mac: the system's Downloads folder). The app writes it first under
+   a **hidden temporary folder in that folder** that no listing shows and that an app that was killed removes at its next start
+   (the Mac: F1's staging folder and ledger). The whole tree of the transfer is built inside it, each top-level item under its cleaned name.
+   The Windows app does the same with its own convention. A temporary name never collides with a user's file, and **nothing of a cancelled,
+   declined, failed or timed-out transfer remains** — a transfer is all or nothing here (NB6 adds resume).
+2. **Check, then land.** Every file is checked when its `fileend` arrives (§9.3 rule 6): the **size** and the **SHA-256**. Only when `done`
+   arrives and every file is whole and correct are the **top-level items** moved, one by one, to their real names, and each move **never overwrites**:
+   if the name is taken the item is called `name 2.ext`, `name 3.ext`… (a folder: `Photos 2`, `Photos 3`) — the move is an exclusive rename, so two
+   transfers that finish at the same moment do not meet. Then it answers `saved`. If a move fails half-way, the items already moved are
+   put back into the hidden folder and removed: the person never sees half a transfer.
+3. **Room.** Before it sends `accept` the receiver checks the free space of Downloads: **all the files** (`size`) plus a reserve of **64 MiB** must fit.
+   If not, the card says "There isn’t enough space on this Mac for this.", Accept is not offered, and the sender is sent
    `decline` with reason `space` (the sender shows "Not enough space on NAME"). A computer that cannot tell its free space
-   does not refuse.
-4. **The name.** The name in the offer is the sender's text and is **never a path**. The receiver reduces it (`SuperDropReceiving.safeName`
-   on the Mac; NB5 adds Windows' own rules and both apps will then share a vector file) to this minimum:
-   cut at the last `/` or `\` (only the last component counts); `:` becomes `-`; control characters and bidirectional overrides are
-   removed; white space at both ends is trimmed; leading dots are removed (no hidden file, no `..`); an empty result is `File`; at most
-   **240** UTF-8 bytes (not 255: a taken name becomes "name 2.ext", "name 12.ext"… and must still fit a file system's 255), cut on a
-   character boundary with a short extension (a final `.` and at most 16 bytes) kept.
-5. **Marked as downloaded from outside.** Each system marks the file the way it marks a download: the Mac sets the `com.apple.quarantine`
-   attribute (`0081;<time>;Super Explorer;`, so Gatekeeper asks before a program opens); Windows writes the `Zone.Identifier`
-   stream with `ZoneId=3` (the Mark of the Web). The file keeps no other attribute of the sender.
-6. **The person can take it back.** On the Mac the receive is recorded in the app's journal as a created item (⌘Z sends the file to the
-   Trash). The Windows app does what its system's undo allows.
-7. **Progress.** Both sides show progress with the system's own transfer UI in their app (the Mac: the transfers panel). Cancelling
-   there is §9.3 rule 7.
+   does not refuse. A disk that fills up meanwhile ends the transfer with `error` `disk` and removes everything.
+4. **The names.** A name in the list is the sender's text and is **never a path**. The receiver reduces each component by §9.10 rule 2 (the Mac:
+   `SuperDropReceiving.safeName` for the top-level name, `SuperDropPaths.clean` for the rest; NB5 adds Windows' own rules and both apps will then share a vector file).
+   The top-level name is cut to **240** UTF-8 bytes (§9.10 rule 2) because a taken name becomes "name 2.ext", "name 12.ext"… and must still fit a file system's 255.
+5. **Marked as downloaded from outside.** Each system marks what arrives the way it marks a download: the Mac sets the `com.apple.quarantine`
+   attribute (`0081;<time>;Super Explorer;`, so Gatekeeper asks before a program opens) on **every file and every folder**; Windows writes the `Zone.Identifier`
+   stream with `ZoneId=3` (the Mark of the Web) on every file. Nothing else of the sender is kept: not its permissions (files are `0644`, folders `0755`),
+   dates (the time of arrival) or attributes.
+6. **The person can take it back.** On the Mac the receive is recorded in the app's journal as **one entry** holding every top-level item that landed
+   (created items: ⌘Z sends them all to the Trash while they still are what arrived). The Windows app does what its system's undo allows.
+7. **Progress.** Both sides show progress with the system's own transfer UI in their app (the Mac: the transfers panel): bytes done of the total, the
+   file in progress, the speed and the time left. Cancelling there is §9.3 rule 10. The Mac stays awake while a transfer runs on either side.
 
 ---
 
-*Sections 11 on are added by later stories: several files and folders (NB4), the receiving name rules of both systems (NB5), resume (NB6), trusted
+*Sections 11 on are added by later stories: the receiving name rules of both systems and links (NB5), resume (NB6), trusted
 computers (NB7), keeping a computer on the map when it vanishes without saying goodbye (NB10).*

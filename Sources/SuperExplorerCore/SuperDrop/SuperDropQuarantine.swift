@@ -25,6 +25,14 @@ public enum SuperDropQuarantine {
         }
     }
 
+    /// The same mark through an open descriptor (`fsetxattr`), for the tree writer: no path, so nothing can be swapped under it.
+    /// The value is what the URL route writes: `0081;<seconds since 1970, hex>;<agent>;`.
+    @discardableResult
+    public static func mark(fd: Int32, now: Date = Date()) -> Bool {
+        let value = "0081;" + String(Int(now.timeIntervalSince1970), radix: 16) + ";" + agentName + ";"
+        return value.withCString { fsetxattr(fd, "com.apple.quarantine", $0, strlen($0), 0, 0) } == 0
+    }
+
     /// The raw attribute (`com.apple.quarantine`), for a test: `nil` when the file has none.
     public static func attribute(of url: URL) -> String? {
         let size = getxattr(url.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW)
