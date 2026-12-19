@@ -14,8 +14,12 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/txt.json` | §2: TXT bytes → hello (or the reason it is not one), hello → TXT bytes |
 | `samples/slots.json` | §5: the places on the map |
 | `samples/clone.json` | §3.3: when a copied key is replaced |
+| `samples/frames.json` | §9: frame bytes ↔ message, and the frames and messages that close the connection |
+| `samples/certificate.json` | §8.2, §8.3: a certificate → the public key → the ID |
 
-**Status of this version (NB1):** a computer finds and shows the others. Nothing is sent. §6 says what the hello is NOT.
+**Status of this version (NB2):** a computer finds and shows the others (§1–§5), and **one file can be sent to the computer that was
+picked, if its person accepts** (§8–§10). Nothing else is sent: no several files, no folders, no resume, no "trusted computers" yet
+(§9.7 lists the names that are reserved for them). §6 says what the hello is NOT.
 
 ---
 
@@ -29,8 +33,9 @@ vector is added in the same change as the rule it proves. The files are plain JS
    mDNS MAY make a name unique by appending ` (2)`, ` (3)`… when two services collide. A reader MUST accept that suffix and MUST ignore
    it. **The ID is read from the TXT record (§2), never trusted from the instance name alone**; the name is only a stable handle for
    "this service is gone".
-4. **Port**: the port of the listener that is announced. NB1 announces it and refuses every connection that arrives; NB2 answers on it
-   with TLS. A reader MUST NOT connect to it yet: this version of the protocol has no conversation on it.
+4. **Port**: the port of the listener that is announced. It is a TCP listener that speaks TLS 1.3 (§8) and then the conversation of §9.
+   (NB1 announced it and refused every connection; NB2 answers on it.) A reader connects to the host and port the DNS-SD answer gives
+   (the SRV record), over IPv4 or IPv6, whichever the system offers first.
 5. **Interfaces.** An app announces and browses on the networks the computer is on. It MUST NOT use peer-to-peer / AWDL interfaces
    (on the Mac: `includePeerToPeer = false`).
 6. **Leaving.** A computer that quits MUST withdraw its service (the system does it when the process ends; a clean quit sends the mDNS
@@ -190,5 +195,188 @@ quitting the app. (Later stories add a switch and "visible to contacts only".)
 
 ---
 
-*Sections 8 on are added by later stories: connecting (NB2), accepting and refusing (NB3…), keeping a computer on the map when it
-vanishes without saying goodbye (NB10).*
+## 8. Connection (the private line)
+
+### 8.1 Transport
+
+1. The sender opens a **TCP** connection to the host and port it found for the computer the person picked (§1.4). It then runs
+   **TLS 1.3** on it and nothing older: TLS 1.2 and below MUST be refused by both sides, with no fallback.
+2. **ALPN**: both sides offer exactly one protocol, `superdrop/1`. A handshake that does not settle on it fails and the connection is closed.
+3. The computer that accepts the connection is the **receiver**, the computer that opened it the **sender**. A computer may be both at
+   once on different connections.
+
+### 8.2 Certificates
+
+Both sides present a certificate, and the receiver MUST ask the sender for one (mutual TLS). The certificate is **only a container for
+the computer's identity key** (§3.1); nothing in it is trusted but that key.
+
+A computer MAY make its certificate once and keep it, or make a new one at every start. The Mac app makes it at every start. The fields:
+
+| Field | Value |
+|---|---|
+| Version | X.509 v3 |
+| Serial | 1 to 20 bytes, positive (first byte non-zero and below 0x80); random |
+| Signature algorithm | `ecdsa-with-SHA256` (1.2.840.10045.4.3.2), signed with the identity key itself (self-signed) |
+| Issuer and Subject | the same name: one `CN` (2.5.4.3), UTF8String, the **ID string** of §3.2 (with the hyphens, upper case) |
+| Validity | 2020-01-01 00:00:00 UTC to 9999-12-31 23:59:59 UTC |
+| Public key | `id-ecPublicKey` (1.2.840.10045.2.1), curve `prime256v1` (1.2.840.10045.3.1.7), the 65-byte X9.63 point |
+| Extensions | basicConstraints (CA: false), keyUsage digitalSignature (critical), extKeyUsage serverAuth and clientAuth |
+
+A Windows app need not produce **the same bytes** (the serial and the signature change at every making anyway); it MUST produce a certificate
+whose public key is the identity key and that the system's TLS stack accepts for both server and client use. **What a peer checks** is
+only §8.3. A peer MUST NOT look at the dates, the subject, the issuer, the extensions or the chain: the certificate is self-signed on
+purpose, and the TLS stack is told to accept any chain so that the one check below is the only one. (Trust in a computer the person
+knows is a later story, NB7: it will add to §8.3, never replace it.) `samples/certificate.json` is a certificate made by another tool
+and the ID that must come out of it.
+
+### 8.3 Whose line is this (the one check)
+
+After the handshake each side takes the **leaf certificate the other side showed**, reads its public key (SubjectPublicKeyInfo →
+the 65-byte X9.63 point; a key that is not a P-256 point is a failure) and computes the ID from it with §3.2: SHA-256 of the 65 bytes,
+the first 20 bytes. The result is **the ID of the computer on the other end**; nothing else says who it is.
+
+- **The sender** MUST check that this ID **equals the ID of the computer the person picked on the map**. If not, it MUST close the
+  connection **before sending anything** and tell the person "This is not the computer you picked." (The map announced that ID; any
+  computer on the network could have announced it, and only the key proves it.)
+- **The receiver** takes the sender's ID from the certificate: it is the only ID it trusts for that connection. An ID that appears in a
+  message and differs from it MUST close the connection. A client that shows no certificate, or an unusable one, is refused.
+- The check is **one function** in an app (the Mac app: `SuperDropPeerCheck.check`); no code path may reach a conversation without it.
+- A sender's name and system come from the messages (§9.2) and are the sender's own words, shown as text only (§2.2, §6); its **ID and
+  the picture drawn from it** (§4) come from the key.
+
+## 9. Messages
+
+### 9.1 Frames
+
+Everything after the handshake is a sequence of **frames** in each direction:
+
+```
+ 4 bytes   length of the rest of the frame (type + payload), big-endian, unsigned
+ 1 byte    type: 1 = control, 2 = data
+ n bytes   payload
+```
+
+- **Control** (type 1): the payload is a **UTF-8 JSON object** with a string member `"t"` that names the message. At most **64 KiB** of
+  payload. No byte-order mark, no trailing text.
+- **Data** (type 2): the payload is an **8-byte big-endian offset** followed by the bytes of the file that start at that offset. At most
+  **8 MiB** of file bytes per frame (so the length is at most 1 + 8 + 8 MiB). The Mac app sends 8 MiB frames; a sender MAY send smaller ones.
+- A frame that is longer than these limits, or has a type other than 1 or 2, or a control payload that is not a JSON object, or a message
+  that lacks a required member, or whose member has the wrong type or value, or an unknown `t`: the reader **closes the connection and
+  sends no answer** (no error message: an attacker learns nothing). Unknown **members** of a known message are ignored (§9.8).
+- JSON numbers that are sizes and offsets are integers (no fraction, no exponent) and at most 2^53 − 1.
+- `samples/frames.json` has the bytes of every message of §9.3 as a frame, and the bad frames that must close the connection.
+
+### 9.2 Hello and version
+
+1. The **first frame in each direction** is `{"t":"hello","v":[1],"name":"…","os":"mac"}` — `v` the list of protocol versions the
+   computer speaks (this book is version **1**), `name` the computer's own name (§2.2: cleaned and cut to the same length as the one
+   in the announcement; text only), `os` `mac` or `windows` (anything else is shown as "computer"). Both sides send it at once, without
+   waiting for the other.
+2. Both sides take the **highest version in both lists**. None in common: the side that notices sends `{"t":"error","code":"version"}`
+   and closes. This book adds nothing to a version already published; a change that an old reader cannot ignore gets a new version number.
+3. A connection that has not finished the hello (and, on the receiver, the offer) within **10 seconds** of the handshake is closed.
+
+### 9.3 The conversation (one file)
+
+```
+sender                                          receiver
+  hello  ───────────────────────────────────►
+  ◄───────────────────────────────────  hello
+  offer  ───────────────────────────────────►    (the receiver's person is asked)
+  ◄────────────────────────  accept  or  decline  or  nothing at all for 120 s
+  data, data, data … (offset 0, then ascending)  ►
+  done   ───────────────────────────────────►    (the receiver checks size and SHA-256)
+  ◄───────────────────────────────────  saved    (or error: checksum)
+```
+
+| Message | Members (besides `t`) | Meaning |
+|---|---|---|
+| `offer` | `id` (32 lowercase hex digits, random, chosen by the sender), `name` (the file's name, at most 1024 bytes), `size` (bytes), `sha256` (64 lowercase hex digits of the whole file), `kind` (optional: a type identifier or the file extension, for the card's icon; at most 255 bytes) | "I want to send you this." |
+| `accept` | `id` | The person said yes; the receiver is ready for data. |
+| `decline` | `id`, `reason` (optional: `space` = not enough room, `busy` = already asked or too many connections; absent = the person said no) | Nothing was or will be sent. |
+| `cancel` | `id` | Either side stops. Nothing of the file is kept (§10). |
+| `done` | `id` | Every piece has been sent. |
+| `saved` | `id` | The receiver has the whole file, checked, in place. |
+| `error` | `code`, `id` (optional) | `version`, `checksum`, `size`, `protocol`, `busy`, `space`, `disk`, `internal`. The connection is closed after it. |
+
+Rules:
+
+1. **No byte of the file is sent before `accept`.** A receiver that gets a data frame before it accepted MUST close the connection.
+   The sender computes the SHA-256 **before** it sends the offer (the offer needs it; the app shows "Preparing…").
+2. After `accept`, the sender sends data frames **in order**, offsets starting at 0, each frame's offset equal to the bytes sent so far;
+   a frame out of order, or past `size`, closes the connection. When every byte has gone it sends `done`.
+3. On `done` the receiver checks that it has exactly `size` bytes and that their SHA-256 is `sha256` (§10.2), then answers `saved`,
+   or `{"t":"error","code":"checksum","id":…}` (or `size`) and removes what it wrote.
+4. A message with a wrong `id` (not the offer's) closes the connection.
+5. **One question at a time per sender.** A second `offer` from a sender that has a question open is answered `decline` with reason
+   `busy`. **At most 4 incoming connections are open at once**; the others are closed at once, without a message.
+6. **Two minutes.** A receiver whose person has not answered 120 seconds after the offer withdraws the question, **closes the
+   connection** and treats it as "no answer". The sender, whose connection is closed while it waits for an answer, shows
+   "No answer". (A sender stops waiting at the same moment, 130 s after its own offer, if the connection is somehow still open.)
+7. `cancel` may come at any time from either side after the offer. The receiver that cancels or gets a `cancel` removes the partial
+   file at once; the sender stops reading the file. Each side shows "Cancelled".
+8. After `saved`, `error`, `decline` or `cancel` the connection is closed by the side that sent or read it last; there is **one file
+   per connection** in this version.
+
+### 9.4 What each side tells its person
+
+Sender: "Waiting for NAME…", "Declined", "No answer", "Sending… 42%", "Sent", "Cancelled", "Not enough space on NAME" (decline
+`space`), "NAME can’t be reached.", "This is not the computer you picked." (§8.3), and for `error` or a broken line a plain sentence
+that does not blame the person. Receiver: the question card "“NAME” wants to send you a file" with the file's name and size,
+**Decline** and **Accept**; when the file does not fit (§10.3) the card says so and offers no Accept.
+
+### 9.5 The offer asks, the person decides
+
+An `offer` is only a request. An app never accepts by itself: there is no "auto accept" in this version (NB7 adds trusted computers
+and will say what changes here).
+
+### 9.6 Sizes
+
+A file of 0 bytes is allowed (no data frame, `done` at once). The sender MUST NOT offer a name longer than 1024 bytes or a size over
+2^53 − 1. A directory is never offered.
+
+### 9.7 Reserved names (so later stories do not need a new version)
+
+A reader **ignores** every member it does not know, and a sender MUST NOT rely on a receiver acting on a member of this list; they
+exist so that later stories add them without a new version:
+
+- NB4 (several files, folders, cancel with words): `files`, `folder`, `count`, `path`, `reason` on `cancel`.
+- NB6 (resume, per-piece checks): `pieces` (SHA-256 of each piece), `pieceSize`, `resume`, `have` (what the receiver already holds),
+  and a `data` frame's offset already allows a restart at any byte.
+- NB7 (trusted computers): `proof`, `contact`, `autoAccept`.
+
+### 9.8 What a reader does with what it does not know
+
+An unknown `t` closes the connection (§9.1). An unknown member is ignored. An unknown `kind` shows the generic file icon. An unknown
+`reason` of `decline` is read as "no reason". An unknown `code` of `error` is shown as a failure.
+
+## 10. Receiving
+
+1. **Where.** A file goes to the person's **Downloads** folder (the Mac: the system's Downloads folder). The app writes it first under
+   a **hidden temporary name in that folder** that no listing shows and that an app that was killed removes at its next start
+   (the Mac: F1's staging folder and ledger). The Windows app does the same with its own convention. A temporary name never collides
+   with a user's file, and nothing of a cancelled, declined, failed or timed-out transfer remains.
+2. **Check, then land.** When `done` arrives the receiver checks the **size** and the **SHA-256**. Only a complete, correct file is
+   moved to its real name, and that move **never overwrites**: if the name is taken the file is called `name 2.ext`, `name 3.ext`…
+   (the move is an exclusive rename, so two files that arrive at the same moment do not meet). Then it answers `saved`.
+3. **Room.** Before it sends `accept` the receiver checks the free space of Downloads: the file plus a reserve of **64 MiB** must fit.
+   If not, the card says "There isn’t enough space on this Mac for this file.", Accept is not offered, and the sender is sent
+   `decline` with reason `space` (the sender shows "Not enough space on NAME"). A computer that cannot tell its free space
+   does not refuse.
+4. **The name.** The name in the offer is the sender's text and is **never a path**. The receiver reduces it (`SuperDropReceiving.safeName`
+   on the Mac; NB5 adds Windows' own rules and both apps will then share a vector file) to this minimum:
+   cut at the last `/` or `\` (only the last component counts); `:` becomes `-`; control characters and bidirectional overrides are
+   removed; white space at both ends is trimmed; leading dots are removed (no hidden file, no `..`); an empty result is `File`; at most
+   255 UTF-8 bytes, cut on a character boundary with a short extension (a final `.` and at most 16 bytes) kept.
+5. **Marked as downloaded from outside.** Each system marks the file the way it marks a download: the Mac sets the `com.apple.quarantine`
+   attribute (`0081;<time>;Super Explorer;`, so Gatekeeper asks before a program opens); Windows writes the `Zone.Identifier`
+   stream with `ZoneId=3` (the Mark of the Web). The file keeps no other attribute of the sender.
+6. **The person can take it back.** On the Mac the receive is recorded in the app's journal as a created item (⌘Z sends the file to the
+   Trash). The Windows app does what its system's undo allows.
+7. **Progress.** Both sides show progress with the system's own transfer UI in their app (the Mac: the transfers panel). Cancelling
+   there is §9.3 rule 7.
+
+---
+
+*Sections 11 on are added by later stories: several files and folders (NB4), the receiving name rules of both systems (NB5), resume (NB6), trusted
+computers (NB7), keeping a computer on the map when it vanishes without saying goodbye (NB10).*

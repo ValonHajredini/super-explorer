@@ -193,6 +193,8 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_FIRST_RUN` | **only with `SE_E2E=1`**: the first-run rule (ON1) applies under e2e too, so Welcome shows for fresh user data and a user with a session or preferences gets its "existing user" record. Without it an e2e run never shows Welcome by itself and writes no welcome record (every other test starts with fresh user data) |
 | `SE_SUPERDROP_NETWORK_DIR` | **only with `SE_E2E=1`**: Super Drop (NB1) announces and finds computers through this shared folder (one file per computer: the hello's TXT bytes, a port, the pid) instead of Bonjour, so a test never raises the Local Network question (`SuperDropDirectoryTransport`) |
 | `SE_SUPERDROP_HARDWARE_ID` | **only with `SE_E2E=1`**: what the key store takes as this machine's hardware identity (default `IOPlatformUUID`); two launches that share one identity file and differ here are a clone (a new key) |
+| `SE_SUPERDROP_ANSWER_TIMEOUT_MS` | **only with `SE_E2E=1`**: how long a Super Drop question waits for an answer before it goes away and the line closes (default 120 s), so a test sees "No answer" (NB2) |
+| `SE_SUPERDROP_FREE_BYTES` | **only with `SE_E2E=1`**: the free space Super Drop thinks Downloads has, so a test sees the "not enough space" card without filling a disk (NB2) |
 | `SE_SUPERDROP_NAME` | **only with `SE_E2E=1`**: the computer name Super Drop announces, so several apps on one Mac look like several computers |
 | `SE_E2E_REAL_BONJOUR` | **only with `SE_E2E=1`**: Super Drop uses the real Network.framework Bonjour (it may raise the Local Network question); without it and without `SE_SUPERDROP_NETWORK_DIR` an e2e app uses no network at all (`silent`) |
 
@@ -3321,6 +3323,27 @@ same ones; change a rule there first. A hello is not proof of identity (NB2's TL
   (opt-in suite `NB1_SuperDropRealBonjourTests`, skipped without the variable). `features.superdrop` = `{ me, peers [{id, shortID, name, os, slot}], advertising, browsing, started, transport, keyStore, identityCreated, selected, changes, problem }`.
 - **The view** (`SuperDropMapViewController`, SwiftUI in an `NSHostingView`): `superdrop.map`, `superdrop.me`, `superdrop.peer:<ID text>`, `superdrop.empty`; nodes are glass discs on macOS 26 and a material before (X23); arrows walk the nodes.
 - Tests `NB1_SuperDropMapTests` (several real apps on one folder: `Net` in the suite), Core `NB1_SuperDropTests` (every sample file).
+
+**NB2 — send one file (`Features/SuperDrop/SuperDropExchanges.swift`, `SuperDropQuestionCard.swift`, Core `SuperDrop/Super*Session` / `*Machines` / `*Frames` / `*Messages` / `*Certificate` / `*TLS` / `*Line`; rule book §8–§10).**
+- **The line.** The announced listener is a TLS 1.3 `NWListener` (ALPN `superdrop/1`, mutual TLS); `SuperDropTLS(key:)` builds the identity from the NB1 P-256 key with a
+  hand-made DER self-signed certificate (`SuperDropCertificate`, no Keychain) and **both sides verify with ONE function, `SuperDropPeerCheck.check`** (leaf key → ID). The sender
+  compares it with the ID it picked; the receiver learns the sender's ID from it. Chain / anchors are ignored on purpose; NB7 adds trust there. Everything is `NWConnection` on
+  its own queue; file reading and hashing run `@concurrent`, the main actor only updates `SuperDropIncoming` / `SuperDropOutgoing` (`@Observable`).
+- **Conversations are pure machines** (`SuperDropReceiveMachine` / `SuperDropSendMachine`: event in, actions out; `SuperDropOutcome` says how it ended), run by
+  `SuperDropReceiverSession` / `SuperDropSenderSession` over a `SuperDropLine` (frames). Frames: 4-byte length, 1 type (1 control JSON, 2 data = 8-byte offset + bytes); limits, hello
+  (10 s), 120 s answer, 4 incoming at once, one question at a time per sender: rule book §9. **No data frame before accept** (the machine closes on it).
+- **Receiving**: free space is checked before the card offers Accept (`SuperDropReceiving.hasRoom`, 64 MiB reserve); the file is written under F1's hidden `.se-…` staging name in Downloads
+  (`FileOperations.receive`, `StagingLedger`), checked (size + SHA-256), landed with an exclusive rename on the first free name, quarantined (`SuperDropQuarantine`), journaled
+  (`JournalOp.receive`, creating op: ⌘Z trashes it while its stamp holds). Under e2e Downloads is `<SE_HOME>/Downloads`.
+- **The question** is `SuperDropIncoming: TransferQuestionCard` (`Features/Transfers/TransferQuestions.swift`, the seam): `TransferCenter.questions` makes the toolbar ring appear with a question glyph and
+  puts the card at the top of the transfers popover; the map shows the same card on glass (`SuperDropQuestionCard(style: .map)`); `NSApp.requestUserAttention(.informationalRequest)` when the app is in the
+  background. Accept / Decline in either place answer both. A transfer in progress is a TR1 transfer (`TransferCenter.beginNetwork(kind: .send/.receive …)`), so ring, row, cancel and the ⌘Q hold are TR1's.
+- **Sending**: node → **Send File…** (`superdrop.send:<ID>`), map right-click, command `superdrop.send-file`; the panel is `NSOpenPanel` (e2e: `<SE_USER_DATA>/e2e-superdrop-pick.json`, `{"path": …}` / `{"cancel": true}`, read once).
+  Status line `superdrop.status:<ID>`, Cancel `superdrop.cancel:<ID>`. The directory transport (e2e) runs a real TLS listener on loopback, so two app copies exchange real TLS; its record carries the
+  listener's port and the pid; a test makes an impostor by editing one record's port to another app's.
+- **Test state** `features.superdrop`: `incoming[{transferID, from{id,name,os}, name, size, state (asking|receiving|saved|declined|timedOut|cancelled|failed), bytes, hasRoom, savedPath, quarantine}]`,
+  `outgoing[{transferID, to{id,name}, name, size, state (preparing|waiting|declined|noAnswer|sending|sent|cancelled|failed), bytes, reason}]`, `tls{listening, port, handshakes, refused[{reason}]}`, `connections`, `endpoints`, `pid`;
+  `features.transfers` gains `questions` and the ring's `question`. Commands (e2e only) `superdrop.test.accept` / `superdrop.test.decline` answer the newest question; a copy slowed with `SE_COPY_THROTTLE_MS` (256 KiB frames) lets a test cancel mid-way.
 
 ### Welcome and Getting Started (ON1 / ON2: `Features/Welcome`, Core `Welcome.swift` / `GettingStarted.swift`)
 

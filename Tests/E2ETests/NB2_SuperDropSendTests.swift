@@ -148,7 +148,8 @@ struct SuperDropSendTests {
             let els = try await office.app.elements()
             let title = try #require(els.first { $0.identifier == "superdrop.question.map.title" })
             #expect(title.text == "“ANNA-MBP” wants to send you a file")
-            #expect(els.first { $0.identifier == "superdrop.question.map.detail" }?.text == "Report.pdf · 2.4 MB")
+            let detail = els.first(where: { $0.identifier == "superdrop.question.map.detail" })?.text ?? ""
+            #expect(detail.replacingOccurrences(of: ",", with: ".") == "Report.pdf · 2.4 MB", "the size is written the Mac's way")
             #expect(els.contains { $0.identifier == "superdrop.question.map.decline" })
             try await office.app.screenshot("NB2-question-card")
 
@@ -332,9 +333,9 @@ struct SuperDropSendTests {
     func senderCancels() async throws {
         var net = try Net()
         defer { net.delete() }
-        let (anna, office) = try await Self.pair(&net, a: ["SE_COPY_THROTTLE_MS": "60"])
+        let (anna, office) = try await Self.pair(&net, a: ["SE_COPY_THROTTLE_MS": "120"])
         do {
-            let made = try Self.makeFile(in: anna.home.path("Documents"), name: "Long.bin", bytes: 12 * 1024 * 1024)
+            let made = try Self.makeFile(in: anna.home.path("Documents"), name: "Long.bin", bytes: 24 * 1024 * 1024)
             let officeID = try await office.id()
             try await Self.send(from: anna, to: officeID, file: made.path)
             try await office.app.waitUntil(timeout: 30, "asked") { Self.incoming($0)["state"].string == "asking" }
@@ -359,9 +360,9 @@ struct SuperDropSendTests {
     func receiverCancels() async throws {
         var net = try Net()
         defer { net.delete() }
-        let (anna, office) = try await Self.pair(&net, a: ["SE_COPY_THROTTLE_MS": "60"])
+        let (anna, office) = try await Self.pair(&net, a: ["SE_COPY_THROTTLE_MS": "120"])
         do {
-            let made = try Self.makeFile(in: anna.home.path("Documents"), name: "Long2.bin", bytes: 12 * 1024 * 1024)
+            let made = try Self.makeFile(in: anna.home.path("Documents"), name: "Long2.bin", bytes: 24 * 1024 * 1024)
             let officeID = try await office.id()
             try await Self.send(from: anna, to: officeID, file: made.path)
             try await office.app.waitUntil(timeout: 30, "asked") { Self.incoming($0)["state"].string == "asking" }
