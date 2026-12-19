@@ -136,6 +136,7 @@ if [ -d "$HELPER" ]; then
   [ "$(hplist SEDistributionBuild)" = "true" ] && pass "the helper ignores every SE_* variable too" || fail "the helper is not stamped SEDistributionBuild"
   [ -n "$(hplist NSLocalNetworkUsageDescription)" ] && [ "$(hplist NSBonjourServices:0)" = "_sxnearby._tcp" ] \
     && pass "the helper explains the Local Network question and declares Super Drop's service" || fail "the helper's Local Network keys are missing"
+  [ -n "$(hplist NSDownloadsFolderUsageDescription)" ] && pass "the helper explains the Downloads question (it saves the files it receives there)" || fail "the helper's NSDownloadsFolderUsageDescription is missing"
   # the same team as the app: what lets it read the app's Keychain item and what the updater demands of nested code
   APP_TEAM="$(codesign -dv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
   HELPER_TEAM="$(codesign -dv "$HELPER" 2>&1 | sed -n 's/^TeamIdentifier=//p')"

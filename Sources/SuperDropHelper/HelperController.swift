@@ -38,6 +38,7 @@ final class HelperController {
     private var looks = 0
     private var lastBundleCheck = Date.distantPast
     private var bundleIsCurrent = true
+    private var replacedByNewer = false
     private let ownVersion: String
     private(set) var shuttingDown = false
     // test seam
@@ -132,11 +133,14 @@ final class HelperController {
             lastBundleCheck = Date()
             let onDisk = pretendUpdated ? nil : Self.version(of: Bundle.main.bundleURL, orNil: true)
             bundleIsCurrent = SuperDropHelperBundle.isCurrent(running: ownVersion, onDisk: onDisk)
+            // an update put ANOTHER helper at this path (not "nothing there yet", which is the moment between the old app going to the
+            // Trash and the new one being renamed in): that one is started below, so a quit of the app that is not a relaunch leaves no gap
+            replacedByNewer = !bundleIsCurrent && !pretendUpdated && !(onDisk ?? "").isEmpty
         }
         role = SuperDropHandOverRules.role(switchOn: switchOn, appRunning: appRunning, bundleIsCurrent: bundleIsCurrent)
         switch role {
         case .quit:
-            quit(everything: true)
+            quit(everything: true, relaunch: switchOn && replacedByNewer && !environment.isE2E)
         case .idle:
             goQuiet()
         case .active:
@@ -157,13 +161,26 @@ final class HelperController {
             network = .waiting
             return
         }
-        let store = SuperDropMachine.keyStore(environment: environment, teamID: environment.isE2E ? nil : AppTrust.ownTeamID(), helper: nil)
-        guard let identity = try? SuperDropIdentity.loadExisting(store: store, hardwareID: SuperDropMachine.hardwareID(environment: environment))
-        else {
-            // no key yet (the person never opened Super Drop, or this is another Mac's copy): nothing to announce, and the helper never makes one
+        // read only, and no Keychain question: the helper never makes or changes a key (`forHelper`)
+        let store = SuperDropMachine.keyStore(environment: environment, teamID: environment.isE2E ? nil : AppTrust.ownTeamID(), helper: nil, forHelper: true)
+        let identity: SuperDropIdentity
+        do {
+            guard
+                let found = try SuperDropIdentity.loadExisting(store: store, hardwareID: SuperDropMachine.hardwareID(environment: environment))
+            else {
+                // no key yet (the person never opened Super Drop, or this is another Mac's copy): nothing to announce, and the helper never makes one
+                announcingLock.unlock()
+                network = .waiting
+                problem = String(localized: "Open Super Explorer once to set up Super Drop.")
+                return
+            }
+            identity = found
+        } catch {
+            // the Keychain would not give the key without a question (an item made before the helper was allowed to read it): stay quiet;
+            // turning the switch off and on makes the app allow the helper again (`trust(helper:)`)
             announcingLock.unlock()
             network = .waiting
-            problem = String(localized: "Open Super Explorer once to set up Super Drop.")
+            problem = String(localized: "Super Drop can’t read its key. Turn Receive when closed off and on again in Settings.")
             return
         }
         problem = nil
@@ -203,7 +220,7 @@ final class HelperController {
     }
 
     /// Leave: the switch is off, or this bundle was replaced. Everything is closed first.
-    private func quit(everything: Bool) {
+    private func quit(everything: Bool, relaunch: Bool = false) {
         guard !shuttingDown else { return }
         shuttingDown = true
         timer?.invalidate()
@@ -212,7 +229,16 @@ final class HelperController {
         stopNetwork()
         menu.remove()
         helperLock.unlock()
-        if environment.isE2E {
+        if relaunch {
+            // the helper that an update left at this path takes over (the lock is free and the network name is let go); this process leaves a
+            // moment later, once Launch Services has the request
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            configuration.addsToRecentItems = false
+            configuration.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+        } else if environment.isE2E {
             // the seam answers the test one last time before the process goes
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { exit(0) }
         } else {
@@ -331,6 +357,16 @@ final class HelperController {
         Task { @MainActor [weak self] in
             if await notifier.authorization() == .notDetermined { _ = await notifier.requestAuthorization() }
             self?.permissionsAsked["notifications"] = (self?.permissionsAsked["notifications"] as? Int ?? 0) + 1
+        }
+        if !environment.isE2E {
+            // The helper is a program of its own to macOS, so the first file it writes into Downloads would raise "would like to access
+            // files in your Downloads folder" in the middle of a transfer (nobody at the Mac, maybe). Ask now, with the other two questions,
+            // while the person has just said yes. A refusal is not an error here: a file that cannot be saved says so when it arrives.
+            let downloads = SuperDropReceiving.downloadsFolder(environment: environment)
+            DispatchQueue.global(qos: .utility).async {
+                if let directory = opendir(downloads.path) { closedir(directory) }
+            }
+            permissionsAsked["downloads"] = true
         }
         if !environment.isE2E || environment.superDropRealBonjour {
             // one short browse is what makes macOS ask about the Local Network

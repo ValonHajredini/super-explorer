@@ -35,6 +35,8 @@
     <false/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Super Drop keeps this Mac reachable for the files other computers send you with Super Drop, also while Super Explorer is closed.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Super Drop saves the files other computers send you in your Downloads folder.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_sxnearby._tcp</string>

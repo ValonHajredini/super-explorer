@@ -86,11 +86,20 @@ public final class SuperDropKeychainKeyStore: SuperDropKeyStore {
     private let service: String
     /// Other programs the item is readable by (their executables), besides the one that creates it.
     private let trusting: [URL]
+    /// The login helper's view of the item: it only ever READS the item the app made. It never shows a Keychain question (interaction is
+    /// switched off for the process, so a question it would have raised is an error and the helper stays quiet) and it never writes — not
+    /// even to put a key back from the rebuild's backup, which would make the helper the item's owner and shut the app out of it.
+    private let readOnly: Bool
 
-    public init(service: String = SuperDropKeychainKeyStore.service, trusting: [URL] = []) {
+    public init(service: String = SuperDropKeychainKeyStore.service, trusting: [URL] = [], readOnly: Bool = false) {
         self.service = service
         self.trusting = trusting
+        self.readOnly = readOnly
+        if readOnly { Self.disableInteraction() }
     }
+
+    @available(macOS, deprecated: 10.10, message: "The only switch that stops a file keychain's question; nothing newer replaces it")
+    private static func disableInteraction() { _ = SecKeychainSetUserInteractionAllowed(false) }
 
     private func query(account: String = SuperDropKeychainKeyStore.account) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
@@ -113,7 +122,9 @@ public final class SuperDropKeychainKeyStore: SuperDropKeyStore {
 
     public func load() throws -> SuperDropStoredIdentity? {
         if let found = try read(account: Self.account) { return found }
-        // a rebuild (`trust(helper:)`) that was interrupted between "delete" and "add": the backup is the key, put it back
+        // a rebuild (`trust(helper:)`) that was interrupted between "delete" and "add": the backup is the key, put it back (the app does;
+        // the helper never writes: it leaves it to the app, which puts the key back at its next start)
+        if readOnly { return nil }
         if let backup = try read(account: Self.backupAccount) {
             try add(backup, account: Self.account, trusting: trusting)
             _ = SecItemDelete(query(account: Self.backupAccount) as CFDictionary)
@@ -265,9 +276,9 @@ public enum SuperDropMachine {
 
     /// The key store the build uses: the Keychain only for a Team-ID-signed build (a rebuild of an ad-hoc one would raise a Keychain
     /// question every time), never in a test. `helper` = the login helper's executable, trusted by the Keychain item.
-    public static func keyStore(environment: AppEnvironment, teamID: String?, helper: URL? = nil) -> SuperDropKeyStore {
+    public static func keyStore(environment: AppEnvironment, teamID: String?, helper: URL? = nil, forHelper: Bool = false) -> SuperDropKeyStore {
         switch SuperDropKeyStoreChoice.choose(isE2E: environment.isE2E, teamID: environment.isE2E ? nil : teamID) {
-        case .keychain: SuperDropKeychainKeyStore(trusting: helper.map { [$0] } ?? [])
+        case .keychain: SuperDropKeychainKeyStore(trusting: helper.map { [$0] } ?? [], readOnly: forHelper)
         case .file: SuperDropFileKeyStore(folder: environment.userData)
         }
     }

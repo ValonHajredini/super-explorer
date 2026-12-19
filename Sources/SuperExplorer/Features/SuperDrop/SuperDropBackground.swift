@@ -72,7 +72,9 @@ final class SuperDropBackground {
     func start() {
         guard !started else { return }
         started = true
-        appLock.tryLock()
+        // The helper looks at this file twice a second by taking the lock for an instant, and a lock that is taken cannot be taken: wait a
+        // moment (never more than 0.1 s: a second copy of the app, which really holds it, must not slow a start) so a look never wins the file.
+        appLock.lock(waitingUpTo: 0.1)
         post(SuperDropHandOverSignal.appChanged)
         let settings = AppServices.shared.settings
         lineDismissed = settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings()).backgroundLineDismissed
@@ -217,7 +219,9 @@ final class SuperDropBackground {
     }
 
     private func willTerminate() {
-        // the helper takes over at once: the network name first, then the app's lock, then the word
+        // the helper takes over at once: the network name first (the transport stops, THEN its lock goes), then the app's lock, then the word.
+        // Observers run in the order they were added, and this one is first: stop Super Drop here instead of leaving it to its own observer.
+        SuperDropService.shared.stop()
         releaseAnnouncing()
         appLock.unlock()
         post(SuperDropHandOverSignal.appChanged)
