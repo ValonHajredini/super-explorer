@@ -144,7 +144,7 @@ struct LauncherTests {
 
     // MARK: the bar
 
-    @Test("the bar shows the set's apps with their icons, names and ⌥N; a click opens the pane's folder, ⌥N the selected subfolder")
+    @Test("the bar shows the set's apps as their icons (named for VoiceOver); a click opens the pane's folder, ⌥N the selected subfolder")
     func theBarOpensTheFolder() async throws {
         let world = try LauncherWorld(Self.tree)
         defer { world.delete() }
@@ -161,7 +161,8 @@ struct LauncherTests {
             #expect(elements.text(identifier: "launcher.origin") == "Set on Projects · used by all subfolders")
             for chip in ["a", "b"] {
                 let frame = try #require(elements.with(identifier: "launcher.chip:\(chip)")).frame
-                #expect(frame.width > 60 && frame.height > 16, "\(chip) is a real button: \(frame)")
+                // an app is its icon (X26): a real button, icon-sized
+                #expect(frame.width > 16 && frame.width < 44 && frame.height > 16, "\(chip) is a real icon button: \(frame)")
             }
 
             // a click opens the pane's folder in that app
@@ -680,7 +681,7 @@ struct LauncherTests {
         return pieces
     }
 
-    @Test("in a narrow pane the bar gives way like a toolbar: the origin text leaves, the buttons become icons, and what still has no room goes into a » menu")
+    @Test("in a narrow pane the bar gives way like a toolbar: the origin text leaves, Add app becomes an icon, and what still has no room goes into a » menu")
     func narrowPane() async throws {
         let world = try LauncherWorld(Self.tree)
         defer { world.delete() }
@@ -692,24 +693,29 @@ struct LauncherTests {
             try await app.waitForBar(apps.map(\.name))
             func fit() async throws -> JSONValue { try await app.launcher()["bar"]["fit"] }
 
-            // one wide pane: every button with its name, and Add app (six names leave no room for the origin text: it went first)
-            try await app.waitForLauncher("the wide bar shows the names") {
+            // one wide pane: every app an icon (X26), Add app with its name, and the origin text beside them
+            try await app.waitForLauncher("the wide bar") {
                 $0["bar"]["fit"]["style"].string == "full" && $0["bar"]["fit"]["visible"].strings == ids && $0["bar"]["fit"]["addInBar"].bool == true
             }
             var pieces = try await Self.barPieces(app)
             #expect(pieces.map(\.identifier).filter { $0 != "launcher.origin" } == ids.map { "launcher.chip:\($0)" } + ["launcher.add"])
-            #expect(pieces.allSatisfy { $0.identifier == "launcher.origin" || $0.frame.width > 60 }, "buttons with their names")
+            #expect(pieces.filter { $0.identifier.hasPrefix("launcher.chip:") }.allSatisfy { $0.frame.width < 44 }, "apps are icons")
+            #expect((pieces.first { $0.identifier == "launcher.add" }?.frame.width ?? 0) > 60, "Add app with its name")
 
-            // four panes of ~445 pt: six names have no room — icons only, every one still a button with its label, nothing in a menu
+            // four panes of ~445 pt: the origin text has no room; every app still a button with its label, nothing in a menu
+            // (whether Add app keeps its name there depends on the font's widths: the style says, and the button agrees)
             try await app.key("ctrl+cmd+4")
             try await SplitViewTests.waitForLayout(app, "quad", panes: 4)
-            try await app.waitForLauncher("icons only") { $0["bar"]["fit"]["style"].string == "icons" && ($0["bar"]["fit"]["width"].double ?? 999) < 500 }
+            try await app.waitForLauncher("the quarter-width bar") {
+                ($0["bar"]["fit"]["width"].double ?? 999) < 500 && $0["bar"]["fit"]["originShown"].bool == false
+            }
             var state = try await fit()
-            #expect(state["visible"].strings == ids && state["overflowShown"].bool == false && state["addInBar"].bool == true && state["originShown"].bool == false)
+            #expect(state["visible"].strings == ids && state["overflowShown"].bool == false && state["addInBar"].bool == true)
+            #expect(state["addShowsName"].bool == (state["style"].string == "full"), "\(state)")
             pieces = try await Self.barPieces(app)
             #expect(pieces.map(\.identifier) == ids.map { "launcher.chip:\($0)" } + ["launcher.add"])
             #expect(pieces.map(\.label) == apps.map { "Open here in \($0.name)" } + ["Add app"], "an icon keeps its VoiceOver label")
-            #expect(pieces.allSatisfy { $0.frame.width < 44 }, "icons, not names: \(pieces.map(\.frame.width))")
+            #expect(pieces.filter { $0.identifier.hasPrefix("launcher.chip:") }.allSatisfy { $0.frame.width < 44 }, "icons, not names: \(pieces.map(\.frame.width))")
             let chess = try #require(pieces.first { $0.identifier == "launcher.chip:f" }).frame
             try await app.click(x: chess.midX, y: chess.midY)
             try await app.waitForLauncher("an icon opens the folder") { $0["launches"].array.count == 1 }
@@ -743,7 +749,7 @@ struct LauncherTests {
             #expect(try await app.launcher()["launches"].array[2]["app"].string == Self.chess.path)
             try await Self.capture(app, "LB1-launcher-narrow-panes")
 
-            // back to one pane in a window as wide as before: everything is a named button again
+            // back to one pane in a window as wide as before: Add app has its name again, the apps stay icons
             try await app.key("ctrl+cmd+1")
             _ = try await app.setFrame(frame)
             try await app.waitForLauncher("the wide bar is back") { $0["bar"]["fit"]["style"].string == "full" && $0["bar"]["fit"]["visible"].strings == ids }

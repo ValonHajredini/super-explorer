@@ -1,16 +1,17 @@
 import AppKit
 import SuperExplorerCore
 
-/// The "Open here" bar above a pane's file list: one stock accessory-bar button per app (its real icon, its name and the key that
-/// does the same, ⌥1…⌥9), an "Add app" button, and — at the trailing edge — where the set that applies comes from ("Set on Projects ·
-/// used by all subfolders"). A click opens the pane's folder, or the one selected subfolder, in that app.
+/// The "Open here" bar above a pane's file list: one stock accessory-bar button per app — its real icon alone (X26); the app's name
+/// and the key that does the same (⌥1…⌥9) are its tooltip and its VoiceOver label —, a custom command's button with its name, an
+/// "Add app" button, and — at the trailing edge — where the set that applies comes from ("Set on Projects · used by all
+/// subfolders"). A click opens the pane's folder, or the one selected subfolder, in that app.
 ///
 /// It is a `paneTops` contribution, so every pane carries its own. It hides itself while the pane searches (the search's scope bar
 /// takes its place) and `NSStackView` then gives the room back to the list. The pane's top lies under the toolbar, so the bar adds
 /// the toolbar's height itself (its safe area) and keeps its content beside the floating sidebar.
 ///
 /// **A narrow pane** (a split tab's panes go down to 240 pt): the bar gives way like a toolbar and never clips — the origin text is
-/// cut, then leaves; the buttons lose their names (icons only); the ones that still do not fit move into a » menu. The order is
+/// cut, then leaves; the buttons that still carry a name lose it (icons only); the ones that still do not fit move into a » menu. The order is
 /// `LauncherBarFit` (Core, unit-tested); `layoutRow` measures the pieces and places what it says.
 final class LauncherBarView: NSView {
     private let context: PaneContext
@@ -163,7 +164,8 @@ final class LauncherBarView: NSView {
             chip.image = Self.icon(for: entry)
             chip.imageScaling = .scaleProportionallyDown
             let hint = index < LauncherRules.shortcutCount ? "⌥\(index + 1)" : nil
-            chip.attributedTitle = Self.title(entry.title, hint: hint)
+            // an app is its icon (X26); its name and ⌥N are the tooltip and the VoiceOver label below
+            if chip.showsName { chip.attributedTitle = Self.title(entry.title, hint: hint) } else { chip.title = "" }
             chip.target = self
             chip.action = #selector(openWithChip(_:))
             chip.toolTip = hint.map { String(localized: "Open “\(folderName)” in \(entry.title) (\($0))") }
@@ -175,7 +177,7 @@ final class LauncherBarView: NSView {
             }
             chip.launcherIdentifier("launcher.chip:\(entry.item.id)")
             chip.menu = menu
-            chipWidths.append(Self.measure(chip))
+            chipWidths.append(Self.measure(chip, showsName: chip.showsName))
             chipButtons.append(chip)
             row.addSubview(chip)
         }
@@ -187,7 +189,7 @@ final class LauncherBarView: NSView {
         add.toolTip = String(localized: "Choose the apps for “\(folderName)”")
         add.launcherLabel(String(localized: "Add app"))
         add.launcherIdentifier("launcher.add")
-        addWidths = Self.measure(add)
+        addWidths = Self.measure(add, showsName: true)
         addButton = add
         row.addSubview(add)
 
@@ -198,10 +200,12 @@ final class LauncherBarView: NSView {
         row.needsLayout = true
     }
 
-    /// A button's width with its name and as an icon alone. It is left showing its name.
-    private static func measure(_ button: NSButton) -> (full: CGFloat, icon: CGFloat) {
+    /// A button's width as `.full` shows it and as an icon alone. A button that shows its name is left showing it; one that never
+    /// does (an app, X26) is its icon in both.
+    private static func measure(_ button: NSButton, showsName: Bool) -> (full: CGFloat, icon: CGFloat) {
         button.imagePosition = .imageOnly
         let icon = ceil(button.intrinsicContentSize.width)
+        guard showsName else { return (icon, icon) }
         button.imagePosition = .imageLeading
         return (ceil(button.intrinsicContentSize.width), icon)
     }
@@ -227,8 +231,8 @@ final class LauncherBarView: NSView {
             if view.frame != frame { view.frame = frame }
         }
         func show(_ view: NSView, _ shown: Bool) { if view.isHidden == shown { view.isHidden = !shown } }
-        func style(_ button: NSButton) {
-            let position: NSControl.ImagePosition = icons ? .imageOnly : .imageLeading
+        func style(_ button: NSButton, showsName: Bool = true) {
+            let position: NSControl.ImagePosition = icons || !showsName ? .imageOnly : .imageLeading
             if button.imagePosition != position { button.imagePosition = position }
         }
 
@@ -241,7 +245,7 @@ final class LauncherBarView: NSView {
             let shown = index < plan.visibleChips
             show(chip, shown)
             guard shown else { continue }
-            style(chip)
+            style(chip, showsName: chip.showsName)
             let width = icons ? chipWidths[index].icon : chipWidths[index].full
             place(chip, width: width, height: Self.chipHeight)
             x += width + CGFloat(pieces.spacing)
@@ -312,6 +316,11 @@ final class LauncherBarView: NSView {
             "visible": chipButtons.prefix(plan.visibleChips).map(\.item.id),
             "overflow": chipButtons.dropFirst(plan.visibleChips).map(\.item.id),
             "addInBar": plan.showsAdd, "overflowShown": plan.showsOverflow, "originShown": plan.originWidth > 0, "titleShown": plan.showsTitle,
+            // what each button shows and what a pointer resting on it says (X26: an app shows its icon alone)
+            "buttons": chipButtons.prefix(plan.visibleChips).map { chip -> [String: Any] in
+                ["id": chip.item.id, "showsName": chip.imagePosition != .imageOnly, "width": Double(chip.frame.width), "toolTip": chip.toolTip ?? ""]
+            },
+            "addShowsName": addButton.map { $0.imagePosition != .imageOnly } ?? false,
         ]
     }
 
@@ -369,8 +378,11 @@ final class LauncherBarView: NSView {
 
     private final class ChipButton: NSButton {
         let item: LauncherItem
+        /// A command carries its name while there is room; an app never does (`LauncherBarFit.showsName`, X26).
+        let showsName: Bool
         init(item: LauncherItem) {
             self.item = item
+            self.showsName = LauncherBarFit.showsName(item)
             super.init(frame: .zero)
         }
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }

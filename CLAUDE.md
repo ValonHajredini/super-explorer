@@ -1761,9 +1761,12 @@ so a press on it there is not ours.
 
 ### The "Open here" launcher bar (LB1: `Features/Launcher`, rules in `SuperExplorerCore/Launcher*.swift`)
 
-A bar of app buttons above every file list ("Open here  [Terminal ⌥1] [Xcode ⌥2] … [+ Add app]  Set on **Projects** · used by all subfolders"): a
+A bar of app buttons above every file list ("Open here  [▣] [▣] [▣] [>_ npm run dev ⌥4] [+ Add app]  Set on **Projects** · used by all subfolders"): a
 `paneTops` contribution (`launcher.bar`, order 10 — the first user of that point; it hides itself while `pane.isSearching`, the scope bar takes
-its place). Each chip is a stock `.accessoryBarAction` button with the app's real icon (`AppServices.shared.icons.pathIcon`) and opens the
+its place). Each chip is a stock `.accessoryBarAction` button with the app's real icon (`AppServices.shared.icons.pathIcon`) — **an app's chip is
+its icon alone at every width** (X26, the owner's call: a row of named chips filled the bar after four apps); its name and ⌥N are the tooltip
+and the VoiceOver label (`LauncherBarFit.showsName`: only a custom command, whose icon is a generic terminal glyph, and "+ Add app" carry a
+name while there is room) — and opens the
 **target** — the one selected real folder (a package is a file), else the pane's folder — with `NSWorkspace.open([folder], withApplicationAt:)`.
 ⌥1…⌥9 are commands `launcher.open1…9` (File menu lines, titles "Open Here in <App>", hidden while there is no Nth app, standing back while a
 text field or a sheet has the keyboard); `launcher.setup` (File ▸ "Set Apps for This Folder…", right-click ▸ "Set Apps…" in `extras` group 40,
@@ -1791,11 +1794,11 @@ order 44: one selected folder — the background menu stays Finder's short one, 
   `LauncherCommand` (Core) builds it; its unit test runs it in a real `/bin/zsh` against hostile folder names. Nothing is ever built with `sh -c "… \(path)"`.
 - **A narrow pane (SP1 puts a bar in every pane, down to 240 pt): the bar gives way like an `NSToolbar`** — `LauncherBarFit.plan` (Core, pure,
   `LauncherBarFitTests`) decides from measured widths, in this order: the origin text is cut (never under 96 pt) and then leaves (it stays the title's
-  tooltip) → the buttons lose their names (icons only; the tooltip and the accessibility label say the app) → the buttons that still have no room, and
+  tooltip) → the buttons that still carry a name — commands, "Add app" — lose it (icons only; an app's chip never had one) → the buttons that still have no room, and
   "Add App…", go into a **» menu** (`launcher.overflow`, "More apps": icon, name, ⌥N) → the "Open here" title leaves last. Nothing ever clips or scrolls.
   So the row is laid out by frames (`LauncherRowView` → `layoutRow()`), not by a stack view; ⌥1…9 open their app whether its button is in the bar or in
   the menu. State: `features.launcher.bar.fit` = `{ style (full|icons), width, visible [ids], overflow [ids], addInBar, overflowShown, originShown,
-  titleShown }`. A new piece of the bar must be measured into `LauncherBarFit.Pieces` and placed in `layoutRow()`.
+  titleShown, buttons [{id, showsName, width, toolTip}], addShowsName }`. A new piece of the bar must be measured into `LauncherBarFit.Pieces` and placed in `layoutRow()`.
 - **Follows moves**: a rename / move of a folder that holds a set (or an ancestor of one) moves the keys (`LauncherFollow.rebase`), an undo's too: U1's
   `FollowMoves` calls `LauncherStore.followMoves` ("launcher", registered in `FollowMovesFeature`).
 - **P1 seam (the preview pane's "Apps for this folder" card)**: `Launcher.describe(folder:) -> LauncherStore.Description` (`folder`, `source` = the folder the set

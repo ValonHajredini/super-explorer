@@ -3,18 +3,23 @@ import Foundation
 /// How the "Open here" bar fits the width it has (LB1; a pane of a split tab can be 240 pt wide). It gives way the way a toolbar
 /// does, one step at a time, and never clips or overlaps:
 ///
-/// 1. everything: the buttons with their names, "Add app", and where the set comes from ("Set on Projects · used by all subfolders");
+/// 1. everything: the buttons, "Add app" with its name, and where the set comes from ("Set on Projects · used by all subfolders");
 /// 2. the origin text is cut in the middle, down to `originMinimum`, then leaves (it stays the bar's tooltip);
-/// 3. the buttons lose their names: icons only (each keeps its tooltip and its VoiceOver label);
+/// 3. the buttons that still carry a name lose it: icons only (each keeps its tooltip and its VoiceOver label);
 /// 4. the buttons that still do not fit — "Add app" first, then the apps from the end — move into a » menu;
 /// 5. with no room even for the title and », the title leaves.
+///
+/// **An app is its icon at every width** (X26: the owner's call — the app's own icon says which app it is, and a row of names
+/// filled the bar after four apps); its name and ⌥N are its tooltip and its VoiceOver label. Only a button whose icon says
+/// nothing by itself carries a name while there is room (`showsName`): a custom command (a generic terminal glyph) and "Add app".
+/// The view measures an app's button as its icon in both `chipsFull` and `chipsIcon`.
 ///
 /// Pure: the view measures its pieces and lays out what this says.
 public enum LauncherBarFit {
     public enum Style: String, Sendable, Equatable {
-        /// Icon, name and shortcut hint.
+        /// The buttons that carry a name show it with their shortcut hint (a command, "Add app"); an app is its icon either way.
         case full
-        /// Icons only.
+        /// Every button is its icon.
         case icons
     }
 
@@ -22,7 +27,7 @@ public enum LauncherBarFit {
     public struct Pieces: Sendable, Equatable {
         /// "Open here".
         public var title: Double
-        /// Each app button with its name, and as an icon alone — in order.
+        /// Each app button as `.full` shows it (an app: its icon, see `showsName`; a command: with its name), and as an icon alone — in order.
         public var chipsFull: [Double]
         public var chipsIcon: [Double]
         public var addFull: Double
@@ -73,6 +78,10 @@ public enum LauncherBarFit {
             self.originWidth = originWidth
         }
     }
+
+    /// Whether `item`'s button shows its name while there is room: a command does (its icon is a generic terminal glyph),
+    /// an app never does — its own icon names it, and its name and ⌥N are the button's tooltip and VoiceOver label (X26).
+    public static func showsName(_ item: LauncherItem) -> Bool { item.isCommand }
 
     /// The buttons side by side: their widths plus the spacing between them.
     static func run(_ widths: [Double], spacing: Double) -> Double {

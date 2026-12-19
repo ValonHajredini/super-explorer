@@ -191,6 +191,15 @@ the test driver) — but it ends in something a user can exercise.*
   folder…".
   Lane: `Features/Launcher`. Hap reference: E6.1, E6.2, E6.3, Q2.11.
 
+### X26 · The "Open here" bar shows its apps as icons
+*The owner said (19 December 2026), with a picture of a bar whose five named buttons (Terminal ⌥1, ChatGPT ⌥2, Claude ⌥3, Blender ⌥4,
+Visual Studio Code ⌥5) cut "Add app" off: "show as icon".*
+- Every app in the "Open here" bar is its icon alone, in a wide window and in a narrow pane alike; hovering it says the app and its key
+  ("Open “Projects” in Claude (⌥3)"), and VoiceOver reads "Open here in Claude".
+- A custom command keeps its name while there is room (its icon is only a terminal glyph), and so does "Add app"; with the room the icons
+  leave, "Set on Projects · used by all subfolders" shows beside them again. ⌥1…⌥9, the » menu and Add app work as before.
+- Lane: `Features/Launcher` (`LauncherBarView`), Core `LauncherBarFit.showsName`.
+
 ### G1 · Groups of folders
 - Make a group of folders (right-click ▸ New Group, New Group with Selection ⌃⌘G (the design's ⇧⌘G is Finder's Go to Folder — owner decision), or drag a folder onto another), see the strip
   "Groups in <folder>" above the list and the Groups section in the sidebar, open a group Android-style like the
