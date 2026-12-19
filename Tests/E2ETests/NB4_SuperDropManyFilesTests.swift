@@ -88,6 +88,9 @@ struct SuperDropManyFilesTests {
             try FileManager.default.createDirectory(atPath: office.home.path("Downloads/Photos"), withIntermediateDirectories: true)
             try Data("mine".utf8).write(to: URL(fileURLWithPath: office.home.path("Downloads/notes.txt")))
             let officeID = try await office.id()
+            // the map as it is with nothing asked
+            let elsBefore = try await office.app.elements()
+            let ringBefore = try await office.sd()["mapRing"]
             try await Self.send(from: anna, to: officeID, paths: [tree, loose.path])
 
             try await office.app.waitUntil(timeout: 30, "OFFICE-PC is asked once") { Self.incoming($0)["state"].string == "asking" }
@@ -107,13 +110,26 @@ struct SuperDropManyFilesTests {
             let els = try await office.app.elements()
             #expect(els.identifiers(withPrefix: "superdrop.question.map.item").count == 2)
             #expect(els.contains { $0.identifier == "superdrop.question.map.detail" })
-            // the card is a bar under the map: the whole map (this Mac, the other computer and their words) is scaled to the room above it
+            // the card is a bar under the map: the map keeps its room above it, never under it, and the ring only gets smaller (same shape,
+            // same sizes of words): compare with the same window before the question came
             let card = try #require(els.first { $0.identifier == "superdrop.question.map" })
             let annaID = try await anna.id()
             for id in ["superdrop.me", "superdrop.peer:\(annaID)"] {
                 let node = try #require(els.first { $0.identifier == id }, "\(id)")
                 #expect(node.frame.maxY <= card.frame.minY + 1, "\(id) ends above the question card")
             }
+            let ringNow = try await office.sd()["mapRing"]
+            let ratioBefore = try #require(ringBefore["width"].double) / #require(ringBefore["height"].double)
+            let ratioNow = try #require(ringNow["width"].double) / #require(ringNow["height"].double)
+            #expect(abs(ratioNow / ratioBefore - 1) < 0.05, "the ring keeps its shape: \(ratioBefore) before, \(ratioNow) with the card")
+            // it is never bigger than before, and the room it was drawn in (the pane above the card) holds the whole ring
+            #expect(try #require(ringNow["height"].double) <= #require(ringBefore["height"].double) + 0.5, "never bigger with the card: \(ringBefore) -> \(ringNow)")
+            #expect(try #require(ringNow["canvasHeight"].double) < #require(ringBefore["canvasHeight"].double), "the map was given less room")
+            let ringBottom = try #require(ringNow["y"].double) + #require(ringNow["height"].double) / 2
+            #expect(ringBottom <= (try #require(ringNow["canvasHeight"].double)), "the ring ends inside its room, above the card")
+            let meBefore = try #require(elsBefore.first { $0.identifier == "superdrop.me" })
+            let meNow = try #require(els.first { $0.identifier == "superdrop.me" })
+            #expect(abs(meNow.frame.height - meBefore.frame.height) < 1 && abs(meNow.frame.width - meBefore.frame.width) < 1, "the words keep their size")
             try await office.app.screenshot("NB4-question-many-items")
 
             try await office.app.click(identifier: "superdrop.question.map.accept")
@@ -144,6 +160,45 @@ struct SuperDropManyFilesTests {
         } catch {
             await anna.app.quit(); await office.app.quit()
             throw error
+        }
+        await anna.app.quit()
+        await office.app.quit()
+    }
+
+    // MARK: the map keeps its shape above a taller card and in a small window
+
+    @Test("A question naming five items and “and 2 more” (with the NB3b line) under the map: the ring only gets smaller, keeps its shape and stays above the card, also in a small window")
+    func theMapKeepsItsShapeAboveATallerCard() async throws {
+        var net = try Net()
+        defer { net.delete() }
+        let (anna, office) = try await SuperDropSendTests.pair(&net)
+        do {
+            let documents = anna.home.path("Documents")
+            var paths: [String] = []
+            for index in 1...7 { paths.append(try SuperDropSendTests.makeFile(in: documents, name: "Report \(index).txt", bytes: 3000).path) }
+            let officeID = try await office.id()
+            try await office.app.setFrame(CGRect(x: 60, y: 60, width: 1400, height: 700))
+            let before = try await office.sd()["mapRing"]
+            try await Self.send(from: anna, to: officeID, paths: paths)
+            try await office.app.waitUntil(timeout: 20, "asked") { Self.incoming($0)["state"].string == "asking" }
+            let els = try await office.app.elements()
+            #expect(els.identifiers(withPrefix: "superdrop.question.map.item").count == 5)
+            #expect(els.contains { $0.identifier == "superdrop.question.map.more" })
+            let big = try await office.sd()["mapRing"]
+            let want = try #require(before["width"].double) / #require(before["height"].double)
+            let got = try #require(big["width"].double) / #require(big["height"].double)
+            #expect(abs(got / want - 1) < 0.05, "same shape: \(want) before, \(got) with the tall card")
+            try await office.app.screenshot("NB4-question-five-names")
+            // a small window: the pane scrolls when it must, the ring still has its shape and the card is not covered
+            try await office.app.setFrame(CGRect(x: 60, y: 60, width: 1000, height: 640))
+            let bigCanvas = big["canvasWidth"].double
+            try await office.app.waitUntil(timeout: 10, "the map is drawn again for the smaller window") { $0.feature("superdrop")["mapRing"]["canvasWidth"].double != bigCanvas }
+            let small = try await office.sd()["mapRing"]
+            let smallShape = try #require(small["width"].double) / #require(small["height"].double)
+            #expect(abs(smallShape / want - 1) < 0.05, "same shape in a small window: \(smallShape)")
+            let smallEls = try await office.app.elements()
+            #expect(smallEls.contains { $0.identifier == "superdrop.question.map.accept" })
+            try await office.app.screenshot("NB4-question-small-window")
         }
         await anna.app.quit()
         await office.app.quit()

@@ -145,6 +145,7 @@ enum SuperDropProbe {
         ]
         for (key, value) in SuperDropExchanges.shared.testState { result[key] = value }
         result["background"] = SuperDropBackground.shared.testState
+        result["mapRing"] = SuperDropMapProbe.ring
         result["endpoints"] = service.endpointTexts
         result["pid"] = Int(ProcessInfo.processInfo.processIdentifier)
         result["tls"] =
