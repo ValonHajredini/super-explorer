@@ -50,7 +50,10 @@ struct SuperDropNotificationsTests {
             #expect(Self.delivered(state).count == 1)
             #expect(note["id"].string == asked["transferID"].string, "the notification's id is the transfer's")
             #expect(note["title"].string == "“ANNA-MBP” wants to send you a file")
-            #expect((note["body"].string ?? "").replacingOccurrences(of: ",", with: ".") == "Report.pdf · 2.4 MB")
+            // NB7: a first contact also carries the code to compare, on a line of its own under the file
+            let bodyLines = (note["body"].string ?? "").replacingOccurrences(of: ",", with: ".").split(separator: "\n").map(String.init)
+            #expect(bodyLines.first == "Report.pdf · 2.4 MB")
+            #expect(bodyLines.dropFirst().allSatisfy { $0.hasPrefix("Code ") }, "only the code may follow: \(bodyLines)")
             #expect(note["thread"].string == s.annaID, "the notifications of one sender stack")
             #expect(note["actions"].array.map { $0["id"].string } == ["accept", "decline"])
             #expect(note["actions"].array.map { $0["title"].string } == ["Accept", "Decline"])

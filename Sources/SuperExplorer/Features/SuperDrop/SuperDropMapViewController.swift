@@ -132,6 +132,12 @@ struct SuperDropMapView: View {
         // a question card is a bar under the map, never over it: the map's area ends above the card and the map centres in what is left
         VStack(spacing: 0) {
             mapArea
+            // NB7: a computer that wants to trust this one asks with a small card of its own (§14.6)
+            ForEach(SuperDropTrust.shared.requests) { request in
+                SuperDropPairingRequestCard(model: request, style: .map)
+                    .padding(.vertical, 16)
+                    .transition(.opacity)
+            }
             if let question = exchanges.asking.first {
                 SuperDropQuestionCard(question: question, style: .map)
                     .padding(.vertical, 16)
@@ -216,7 +222,59 @@ struct SuperDropMapView: View {
     @ViewBuilder private func actions(for peer: SuperDropPeer) -> some View {
         let outgoing = exchanges.outgoing(for: peer.id)
         let selected = service.selected == peer.id
+        let trust = trustParts(for: peer)
         VStack(spacing: 4) {
+            if trust.blocked {
+                Text(String(localized: "Blocked"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("superdrop.blocked:\(peer.id.string)")
+            }
+            if let warning = trust.lookalike {
+                Text(SuperDropTrustText.lookalikeWarning(trustedName: warning))
+                    .font(.subheadline)
+                    .foregroundStyle(Color.orange)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("superdrop.lookalike:\(peer.id.string)")
+            }
+            if let code = trust.code, let pairing = trust.pairing {
+                Text(pairing.incoming ? SuperDropTrustText.codeLine(code: code, computer: peer.hello.name) : SuperDropTrustText.askThemLine(code: code))
+                    .font(.subheadline)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("superdrop.pair-code:\(peer.id.string)")
+                HStack {
+                    Button(String(localized: "They don’t match")) { pairing.press(false) }
+                        .accessibilityIdentifier("superdrop.pair-no-match:\(peer.id.string)")
+                    Button(String(localized: "They match")) { pairing.press(true) }
+                        .accessibilityIdentifier("superdrop.pair-match:\(peer.id.string)")
+                }
+                .controlSize(.small)
+            }
+            if trust.waiting {
+                Text(SuperDropTrustText.waitingForThem(computer: peer.hello.name))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("superdrop.pair-waiting:\(peer.id.string)")
+            }
+            if let note = trust.note, let pairing = trust.pairing {
+                Text(note)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("superdrop.pair-note:\(peer.id.string)")
+                    .frame(height: Self.noteHeight)
+                Button(String(localized: "OK")) { pairing.dismiss() }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("superdrop.pair-ok:\(peer.id.string)")
+            }
             if let outgoing {
                 Text(outgoing.statusText)
                     .font(.subheadline)
@@ -281,10 +339,56 @@ struct SuperDropMapView: View {
     /// rings can give way to exactly this room (0 = nothing under the node).
     private static let actionsWidth: CGFloat = 190
     private static let actionsGap: CGFloat = 4
-    private static let statusHeight: CGFloat = 34
-    private static let buttonHeight: CGFloat = 28
+    fileprivate static let statusHeight: CGFloat = 34
+    fileprivate static let buttonHeight: CGFloat = 28
     /// "2 names were changed on OFFICE-PC  Show" under "Sent" (NB5).
     private static let namesHeight: CGFloat = 36
+    private static let noteHeight: CGFloat = 68
+    private static let blockedHeight: CGFloat = 20
+
+    /// What the trust side of a computer shows under its node (§14): blocked, the lookalike warning, the code and the two buttons, "waiting for them", or the note of a pairing that ended badly.
+    private struct TrustParts {
+        var blocked = false
+        var lookalike: String?
+        var code: String?
+        var waiting = false
+        var note: String?
+        var pairing: SuperDropPairingModel?
+
+        var height: CGFloat {
+            var parts: [CGFloat] = []
+            if blocked { parts.append(SuperDropMapView.blockedHeight) }
+            if lookalike != nil { parts.append(SuperDropMapView.statusHeight) }
+            if code != nil { parts.append(SuperDropMapView.statusHeight + 4 + SuperDropMapView.buttonHeight) }
+            if waiting { parts.append(SuperDropMapView.statusHeight) }
+            if note != nil { parts.append(SuperDropMapView.noteHeight + 4 + SuperDropMapView.buttonHeight) }
+            return parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * 4
+        }
+    }
+
+    private func trustParts(for peer: SuperDropPeer) -> TrustParts {
+        let trust = SuperDropTrust.shared
+        var parts = TrustParts()
+        parts.blocked = trust.isBlocked(peer.id)
+        parts.lookalike = trust.lookalike(of: peer.id, name: peer.hello.name)
+        guard let pairing = trust.pairing(with: peer.id) else { return parts }
+        // a request with no file has its own card; a question from the computer carries the code on its card while it is open
+        if pairing.incoming, pairing.alone, pairing.isActive { return parts }
+        let cardShowsIt = pairing.incoming && exchanges.asking.contains { $0.from.id == peer.id }
+        if pairing.isActive, !cardShowsIt {
+            if pairing.waitsForThem {
+                parts.waiting = true
+            } else if pairing.needsPress, !trust.isTrusted(peer.id) || !pairing.incoming {
+                parts.code = pairing.code
+            }
+            parts.pairing = pairing
+        } else if pairing.hasNote, pairing.outcome != .busy || !pairing.incoming {
+            parts.note = pairing.message
+            parts.pairing = pairing
+        }
+        return parts
+    }
+
     private func actionsHeight(for peer: SuperDropPeer) -> CGFloat {
         let outgoing = exchanges.outgoing(for: peer.id)
         let hasButton = outgoing?.isActive == true || service.selected == peer.id
@@ -292,7 +396,9 @@ struct SuperDropMapView: View {
         let held = exchanges.heldIncoming(for: peer.id) != nil ? Self.statusHeight + Self.buttonHeight + 4 : 0
         let status = outgoing == nil ? 0 : Self.statusHeight + names
         let button = hasButton ? Self.buttonHeight : 0
-        return held + (held > 0 && status + button > 0 ? 4 : 0) + status + button + (status > 0 && button > 0 ? 4 : 0)
+        let trust = trustParts(for: peer).height
+        let rest = held + (held > 0 && status + button > 0 ? 4 : 0) + status + button + (status > 0 && button > 0 ? 4 : 0)
+        return trust + (trust > 0 && rest > 0 ? 4 : 0) + rest
     }
 
     /// The node is placed by its disc's centre (that is what sits on the ring); the words hang below.
@@ -345,33 +451,64 @@ struct SuperDropMapView: View {
                     .frame(width: diameter * 0.52, height: diameter * 0.52)
                     .frame(width: diameter, height: diameter)
                     .modifier(DiscBackground(selected: selected, isMe: isMe))
-                Text(name)
-                    .font(isMe ? .headline : .subheadline.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(spacing: 4) {
+                    Text(name)
+                        .font(isMe ? .headline : .subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if !isMe, SuperDropTrust.shared.isTrusted(id) {
+                        SuperDropTrustedSeal()
+                            .accessibilityIdentifier("superdrop.trusted:\(id.string)")
+                    }
+                }
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             .frame(width: 150)
+            .opacity(!isMe && SuperDropTrust.shared.isBlocked(id) ? 0.45 : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            isMe
-                ? String(localized: "\(name), this Mac, ID \(id.shortString)")
-                : String(localized: "\(name), \(system), ID \(id.shortString)")
-        )
+        .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe))
         .accessibilityIdentifier(isMe ? "superdrop.me" : "superdrop.peer:\(id.string)")
         .contextMenu {
             if !isMe {
                 Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: id) }
+                Divider()
+                trustMenu(for: id)
             }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(String(localized: "ID \(id.string)"))
+    }
+
+    /// "OFFICE-PC, Windows, ID IASV…OCI3, trusted" (VoiceOver); a blocked one says so, a lookalike carries its warning.
+    private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool) -> String {
+        if isMe { return String(localized: "\(name), this Mac, ID \(id.shortString)") }
+        var label = String(localized: "\(name), \(system), ID \(id.shortString)")
+        let trust = SuperDropTrust.shared
+        if trust.isTrusted(id) { label += ", " + String(localized: "trusted") }
+        if trust.isBlocked(id) { label += ", " + String(localized: "blocked") }
+        if let warning = trust.lookalike(of: id, name: name) { label += ", " + SuperDropTrustText.lookalikeWarning(trustedName: warning) }
+        return label
+    }
+
+    /// Trust… / Stop Trusting, Block / Unblock: the same lines as File ▸ and the commands.
+    @ViewBuilder private func trustMenu(for id: SuperDropID) -> some View {
+        let trust = SuperDropTrust.shared
+        if trust.isBlocked(id) {
+            Button(String(localized: "Unblock")) { trust.unblock(id) }
+        } else {
+            if trust.isTrusted(id) {
+                Button(String(localized: "Stop Trusting")) { trust.stopTrusting(id) }
+            } else {
+                Button(String(localized: "Trust…")) { trust.startTrusting(id) }
+            }
+            Button(String(localized: "Block")) { trust.blockComputer(id) }
+        }
     }
 
     private var emptyState: some View {

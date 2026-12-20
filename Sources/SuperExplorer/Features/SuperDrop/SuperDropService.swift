@@ -186,7 +186,10 @@ final class SuperDropService {
         self.book = book
         let ordered = book.ordered
         if let selected, book.peers[selected] == nil { self.selected = nil }
-        if ordered != peers { peers = ordered }
+        if ordered != peers {
+            peers = ordered
+            SuperDropTrust.shared.noteNames(of: ordered)  // a trusted computer that renamed itself keeps its check (§14.5)
+        }
     }
 }
 

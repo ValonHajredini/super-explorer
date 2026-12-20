@@ -160,7 +160,8 @@ public enum SuperDropMessage: Equatable, Sendable {
     case list(id: String, part: Int, entries: [SuperDropEntry], last: Bool)
     case accept(id: String)
     /// `max`: with the reason `size`, the largest file the receiving volume can hold, in bytes.
-    case decline(id: String, reason: SuperDropDeclineReason?, max: Int64? = nil)
+    /// `wait` (NB7, §14.7): with the reason `busy`, how many seconds until the sender may ask again (a stranger who asked too often).
+    case decline(id: String, reason: SuperDropDeclineReason?, max: Int64? = nil, wait: Int? = nil)
     /// Either side stops the transfer.
     case cancel(id: String, reason: SuperDropCancelReason? = nil)
     /// The bytes of file entry `index` follow. `at` (NB6, §13.4): the offset of the first data frame, 0 for a file that starts from its first byte.
@@ -185,6 +186,16 @@ public enum SuperDropMessage: Equatable, Sendable {
     case change(id: String, files: [SuperDropSizeChange])
     /// Receiver: the answer to `change` — the files it will not take.
     case go(id: String, skip: [SuperDropSkip])
+    /// NB7 (rule book §14.3): the sender's commitment to its nonce — `commit` is 64 lower-case hex digits. `alone`: no offer follows, the line only pairs.
+    case pair(commit: String, alone: Bool = false)
+    /// The responder's nonce (64 hex digits).
+    case pairNonce(nonce: String)
+    /// The initiator's nonce, opening its commitment (64 hex digits).
+    case pairOpen(nonce: String)
+    /// "They match" (`ok: true`) or "They don't match" (`ok: false`): this side's person pressed it.
+    case pairMatch(ok: Bool)
+    /// The receiver asks the sender to start a pairing (§14.4).
+    case pairWant
 }
 
 /// Why a control frame is not a message the reader understands: the connection is closed with no answer (§9.1).
@@ -208,6 +219,14 @@ public enum SuperDropMessages {
     public static func helloAdvertisesResume(_ json: Data) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello",
             let raw = object["resume"], let value = SuperDropJSON.integer(raw)
+        else { return false }
+        return value == 1
+    }
+
+    /// Does this hello say `pair: 1` (§14.2)? Only then does the other computer take `pair`, `pairnonce`, `pairopen`, `pairmatch` and `pairwant`.
+    public static func helloAdvertisesPairing(_ json: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello",
+            let raw = object["pair"], let value = SuperDropJSON.integer(raw)
         else { return false }
         return value == 1
     }
@@ -366,6 +385,23 @@ public enum SuperDropMessages {
                 }
             }
             return .success(.go(id: id, skip: skip))
+        case "pair":
+            guard case .success(let commit) = string("commit", maxBytes: 64), SuperDropHex.isLower(commit, length: 64) else { return .failure(.invalid("commit")) }
+            var alone = false
+            if let flag = object["alone"] {
+                guard let number = flag as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return .failure(.invalid("alone")) }
+                alone = number.boolValue
+            }
+            return .success(.pair(commit: commit, alone: alone))
+        case "pairnonce", "pairopen":
+            guard case .success(let nonce) = string("n", maxBytes: 64), SuperDropHex.isLower(nonce, length: 64) else { return .failure(.invalid("n")) }
+            return .success(type == "pairnonce" ? .pairNonce(nonce: nonce) : .pairOpen(nonce: nonce))
+        case "pairmatch":
+            guard let flag = object["ok"] else { return .failure(.missing("ok")) }
+            guard let number = flag as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return .failure(.invalid("ok")) }
+            return .success(.pairMatch(ok: number.boolValue))
+        case "pairwant":
+            return .success(.pairWant)
         case "cancel":
             switch transferID() {
             case .failure(let error): return .failure(error)
@@ -382,7 +418,9 @@ public enum SuperDropMessages {
                 let reason = (object["reason"] as? String).flatMap { SuperDropDeclineReason(rawValue: $0) }
                 var max: Int64?
                 if reason == .size, let raw = object["max"], let value = SuperDropJSON.integer(raw), (0...SuperDropOffer.maxSize).contains(value) { max = value }
-                return .success(.decline(id: id, reason: reason, max: max))
+                var wait: Int?
+                if reason == .busy, let raw = object["wait"], let value = SuperDropJSON.integer(raw), (1...86_400).contains(value) { wait = Int(value) }
+                return .success(.decline(id: id, reason: reason, max: max, wait: wait))
             }
         case "error":
             switch string("code", maxBytes: 32) {
@@ -465,7 +503,7 @@ public enum SuperDropMessages {
 
     /// The JSON text of a message, keys in the order the rule book shows them (a reader must not depend on it; the sample file does).
     /// `resume`: add the `resume:1` hello member (§13.2) — a hello is the only message it changes.
-    public static func encode(_ message: SuperDropMessage, resume: Bool = false) -> Data {
+    public static func encode(_ message: SuperDropMessage, resume: Bool = false, pair: Bool = false) -> Data {
         var fields: [(String, String)] = []
         func text(_ value: String) -> String { SuperDropJSON.quote(value) }
         switch message {
@@ -473,6 +511,7 @@ public enum SuperDropMessages {
             // `resume: 1` (NB6, §13.2): this computer speaks the resume section
             fields = [("t", text("hello")), ("v", "[" + versions.map(String.init).joined(separator: ",") + "]"), ("name", text(name)), ("os", text(os))]
             if resume { fields.append(("resume", "1")) }
+            if pair { fields.append(("pair", "1")) }  // NB7 (§14.2): this computer speaks the pairing section
         case .offer(let offer):
             let items = offer.items.map { item in
                 "{\"name\":\(text(item.name))" + (item.isFolder ? ",\"folder\":true}" : "}")
@@ -493,10 +532,11 @@ public enum SuperDropMessages {
             fields = [("t", text("list")), ("id", text(id)), ("part", String(part)), ("entries", "[" + rows.joined(separator: ",") + "]")]
             if last { fields.append(("last", "true")) }
         case .accept(let id): fields = [("t", text("accept")), ("id", text(id))]
-        case .decline(let id, let reason, let max):
+        case .decline(let id, let reason, let max, let wait):
             fields = [("t", text("decline")), ("id", text(id))]
             if let reason { fields.append(("reason", text(reason.rawValue))) }
             if reason == .size, let max { fields.append(("max", String(max))) }
+            if reason == .busy, let wait { fields.append(("wait", String(wait))) }
         case .cancel(let id, let reason):
             fields = [("t", text("cancel")), ("id", text(id))]
             if let reason { fields.append(("reason", text(reason.rawValue))) }
@@ -537,6 +577,13 @@ public enum SuperDropMessages {
                 }
                 fields.append(("skip", "[" + rows.joined(separator: ",") + "]"))
             }
+        case .pair(let commit, let alone):
+            fields = [("t", text("pair")), ("commit", text(commit))]
+            if alone { fields.append(("alone", "true")) }
+        case .pairNonce(let nonce): fields = [("t", text("pairnonce")), ("n", text(nonce))]
+        case .pairOpen(let nonce): fields = [("t", text("pairopen")), ("n", text(nonce))]
+        case .pairMatch(let ok): fields = [("t", text("pairmatch")), ("ok", ok ? "true" : "false")]
+        case .pairWant: fields = [("t", text("pairwant"))]
         }
         return Data(("{" + fields.map { "\(SuperDropJSON.quote($0.0)):\($0.1)" }.joined(separator: ",") + "}").utf8)
     }

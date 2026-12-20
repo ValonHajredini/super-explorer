@@ -1,0 +1,276 @@
+{
+  "about": "Rule book section 14. IDs here are made up (the first 20 bytes of SHA-256 of a label); the maths is the same for real ones.",
+  "commitDomain": "superdrop-pair-commit-v1",
+  "codeDomain": "superdrop-pair-v1",
+  "codes": [
+    {
+      "name": "plain",
+      "initiatorID": "WYUEIAQT-FW3SHWXR-XHGA2AEZ-ZWY5DYO7",
+      "responderID": "UP4DSPFV-WZZ7NGDD-LX5KKAPM-7NISESKX",
+      "initiatorIDHex": "b6284402132db723daf1b9cc0d0099cdb1d1e1df",
+      "responderIDHex": "a3f8393cb5b673f698635dfaa501ecfb51224957",
+      "nonceInitiator": "90c25e389b9cdf641350c7572c1d030f051747d44809a6ec1243eb9227fc0c96",
+      "nonceResponder": "433d46ffcc5cd2238a19974a19da7eb21770b0d908ed20ebb2b91ceb230b6d40",
+      "commitment": "14ce7a2f14db756db8252a74610021585bc307004e4fa5f37c7b7a4f7cf87bdf",
+      "digest": "e8cb7add2aee6dd68a45cf99834c0da304b1ef980a3d3af5366d47ed73d4b85f",
+      "code": 649373,
+      "display": "649 373"
+    },
+    {
+      "name": "swapped roles",
+      "initiatorID": "UP4DSPFV-WZZ7NGDD-LX5KKAPM-7NISESKX",
+      "responderID": "WYUEIAQT-FW3SHWXR-XHGA2AEZ-ZWY5DYO7",
+      "initiatorIDHex": "a3f8393cb5b673f698635dfaa501ecfb51224957",
+      "responderIDHex": "b6284402132db723daf1b9cc0d0099cdb1d1e1df",
+      "nonceInitiator": "90c25e389b9cdf641350c7572c1d030f051747d44809a6ec1243eb9227fc0c96",
+      "nonceResponder": "433d46ffcc5cd2238a19974a19da7eb21770b0d908ed20ebb2b91ceb230b6d40",
+      "commitment": "a9cc274e49de758b57a99306e98dddadd00efc3ac57205f14a9aaa297cc5bf30",
+      "digest": "407da443b4f4a3152ea41e9790ae94c76b52c8b7e0dd52cd95d3ebf67bb17f04",
+      "code": 975875,
+      "display": "975 875"
+    },
+    {
+      "name": "same nonces, other order",
+      "initiatorID": "WYUEIAQT-FW3SHWXR-XHGA2AEZ-ZWY5DYO7",
+      "responderID": "UP4DSPFV-WZZ7NGDD-LX5KKAPM-7NISESKX",
+      "initiatorIDHex": "b6284402132db723daf1b9cc0d0099cdb1d1e1df",
+      "responderIDHex": "a3f8393cb5b673f698635dfaa501ecfb51224957",
+      "nonceInitiator": "433d46ffcc5cd2238a19974a19da7eb21770b0d908ed20ebb2b91ceb230b6d40",
+      "nonceResponder": "90c25e389b9cdf641350c7572c1d030f051747d44809a6ec1243eb9227fc0c96",
+      "commitment": "231edb28ba1f5031ec64831c996404c0bc41b2f35abbc5f78fa9296e9202f32c",
+      "digest": "221ba74a55a4fadbe4af2f89c67078ad882f21ae443e9947116e2a9e518c42c1",
+      "code": 237642,
+      "display": "237 642"
+    },
+    {
+      "name": "code under 10",
+      "initiatorID": "NXWV4YSM-LMG7YUDS-ZADWCXTV-UZZVCVJD",
+      "responderID": "UQHOV4QX-ZWAAAFPK-WERKIFM6-HS4B3Y5Q",
+      "initiatorIDHex": "6ded5e624c5b0dfc5072c807615e75a673515523",
+      "responderIDHex": "a40eeaf217cd800015eab122a4159e3cb81de3b0",
+      "nonceInitiator": "40081c66fe2ee786a31bf5db0fc9cba7518f55da84da9c14441bf5bddb8a5ce4",
+      "nonceResponder": "bd474d7bb065d34dbb06a2b7186cd736fa4fa4734d209a38b803c5227871ca10",
+      "commitment": "fc561d666a2fa181c1451091df9b824df103102c975e9d782445139df0f6820f",
+      "digest": "23e1ca859bbc77848903da4118747c833bb218745f8713010793442f4a6ff115",
+      "code": 5,
+      "display": "000 005"
+    },
+    {
+      "name": "code starting with 100",
+      "initiatorID": "ZRVGCDEG-XH5TJMPO-JESYAAAA-JFLYPCR4",
+      "responderID": "3IZTVUEA-G2IUTFSS-XCLHQ5GJ-OSZ4XSRF",
+      "initiatorIDHex": "cc6a610c86b9fb34b1ee49258000004957878a3c",
+      "responderIDHex": "da333ad0803691499652b8967874c974b3cbca25",
+      "nonceInitiator": "348135b2a9ed668d41ad0dd09b8aaa22c5cd5e5503901c6e582c8144841008fc",
+      "nonceResponder": "1c0d2649d8533858f1622fa8b2735b4b7534433dcf371080a5f46c49f991daed",
+      "commitment": "add255e425682d775fca81d004cbb855a662b5905a257a7ee6800c1f3aafd7b7",
+      "digest": "646153a2f4f1427a7996b7cfa6515f48110cdc5fdc1d7e1fcaaa78239af05d3d",
+      "code": 100002,
+      "display": "100 002"
+    },
+    {
+      "name": "code over 999990",
+      "initiatorID": "SYKQPKY2-FXGLCAXG-2ZYDMZT2-PNF5ZIZ6",
+      "responderID": "54OBKX5Q-FTDTHGTI-NSYCEVMJ-IQBLUOOF",
+      "initiatorIDHex": "961507ab1a2dccb102e6d67036667a7b4bdca33e",
+      "responderIDHex": "ef1c155fb02cc7339a686cb02255894402ba39c5",
+      "nonceInitiator": "da0095d736abb5eeb7f4879e3c3d3fe6c1efff66284582cd3e66590cc1bf5cfe",
+      "nonceResponder": "09d7d79eba38b85e55c9bdfec3d20cd6c85687a446ba3c07ba7ceaa28849b0a5",
+      "commitment": "2f30a0f355a2a11c68358a25a5b3e54a61fe4d23942123d69a027440cd4880e8",
+      "digest": "cb40787ba32ec35192c70d0ceefaaa21ba22688859a64500d38b77ef896a5f07",
+      "code": 999995,
+      "display": "999 995"
+    }
+  ],
+  "openings": [
+    {
+      "name": "the right nonce opens it",
+      "commitment": "7ccaaeb238010a7b6aad7910dde5afe42e5c483ded2c64d910a46eabcea41fdf",
+      "initiatorIDHex": "b6284402132db723daf1b9cc0d0099cdb1d1e1df",
+      "responderIDHex": "a3f8393cb5b673f698635dfaa501ecfb51224957",
+      "nonce": "df84b3d3214f2556bbc5ae1bdb6331c7d0dca589a44fa515b602c31421c4d625",
+      "opens": true
+    },
+    {
+      "name": "another nonce does not",
+      "commitment": "7ccaaeb238010a7b6aad7910dde5afe42e5c483ded2c64d910a46eabcea41fdf",
+      "initiatorIDHex": "b6284402132db723daf1b9cc0d0099cdb1d1e1df",
+      "responderIDHex": "a3f8393cb5b673f698635dfaa501ecfb51224957",
+      "nonce": "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa",
+      "opens": false
+    },
+    {
+      "name": "the IDs in the other order do not",
+      "commitment": "7ccaaeb238010a7b6aad7910dde5afe42e5c483ded2c64d910a46eabcea41fdf",
+      "initiatorIDHex": "a3f8393cb5b673f698635dfaa501ecfb51224957",
+      "responderIDHex": "b6284402132db723daf1b9cc0d0099cdb1d1e1df",
+      "nonce": "df84b3d3214f2556bbc5ae1bdb6331c7d0dca589a44fa515b602c31421c4d625",
+      "opens": false
+    }
+  ],
+  "messages": [
+    {
+      "name": "pair",
+      "json": {
+        "t": "pair",
+        "commit": "7ccaaeb238010a7b6aad7910dde5afe42e5c483ded2c64d910a46eabcea41fdf"
+      },
+      "valid": true
+    },
+    {
+      "name": "pair, alone",
+      "json": {
+        "t": "pair",
+        "commit": "7ccaaeb238010a7b6aad7910dde5afe42e5c483ded2c64d910a46eabcea41fdf",
+        "alone": true
+      },
+      "valid": true
+    },
+    {
+      "name": "pair, upper-case commit",
+      "json": {
+        "t": "pair",
+        "commit": "7CCAAEB238010A7B6AAD7910DDE5AFE42E5C483DED2C64D910A46EABCEA41FDF"
+      },
+      "valid": false
+    },
+    {
+      "name": "pair, short commit",
+      "json": {
+        "t": "pair",
+        "commit": "7ccaaeb238010a7b6aad7910dde5afe42e5c483ded2c64d910a46eabcea41f"
+      },
+      "valid": false
+    },
+    {
+      "name": "pairnonce",
+      "json": {
+        "t": "pairnonce",
+        "n": "df84b3d3214f2556bbc5ae1bdb6331c7d0dca589a44fa515b602c31421c4d625"
+      },
+      "valid": true
+    },
+    {
+      "name": "pairnonce, 31 bytes",
+      "json": {
+        "t": "pairnonce",
+        "n": "df84b3d3214f2556bbc5ae1bdb6331c7d0dca589a44fa515b602c31421c4d6"
+      },
+      "valid": false
+    },
+    {
+      "name": "pairopen",
+      "json": {
+        "t": "pairopen",
+        "n": "df84b3d3214f2556bbc5ae1bdb6331c7d0dca589a44fa515b602c31421c4d625"
+      },
+      "valid": true
+    },
+    {
+      "name": "pairmatch yes",
+      "json": {
+        "t": "pairmatch",
+        "ok": true
+      },
+      "valid": true
+    },
+    {
+      "name": "pairmatch no",
+      "json": {
+        "t": "pairmatch",
+        "ok": false
+      },
+      "valid": true
+    },
+    {
+      "name": "pairmatch with a string",
+      "json": {
+        "t": "pairmatch",
+        "ok": "true"
+      },
+      "valid": false
+    },
+    {
+      "name": "pairmatch without ok",
+      "json": {
+        "t": "pairmatch"
+      },
+      "valid": false
+    },
+    {
+      "name": "pairwant",
+      "json": {
+        "t": "pairwant"
+      },
+      "valid": true
+    },
+    {
+      "name": "decline busy with wait",
+      "json": {
+        "t": "decline",
+        "id": "0123456789abcdef0123456789abcdef",
+        "reason": "busy",
+        "wait": 540
+      },
+      "valid": true
+    }
+  ],
+  "names": [
+    {
+      "a": "OFFICE-PC",
+      "b": "office-pc",
+      "keyA": "office-pc",
+      "keyB": "office-pc",
+      "same": true
+    },
+    {
+      "a": "OFFICE-PC",
+      "b": "Office-PC",
+      "keyA": "office-pc",
+      "keyB": "office-pc",
+      "same": true
+    },
+    {
+      "a": "Straße",
+      "b": "STRASSE",
+      "keyA": "strasse",
+      "keyB": "strasse",
+      "same": true
+    },
+    {
+      "a": "Café",
+      "b": "Café",
+      "keyA": "café",
+      "keyB": "café",
+      "same": true
+    },
+    {
+      "a": "ǅ",
+      "b": "ǆ",
+      "keyA": "ǆ",
+      "keyB": "ǆ",
+      "same": true
+    },
+    {
+      "a": "Anna",
+      "b": "Anna 2",
+      "keyA": "anna",
+      "keyB": "anna 2",
+      "same": false
+    },
+    {
+      "a": "OFFICE-PC",
+      "b": "OFFICE_PC",
+      "keyA": "office-pc",
+      "keyB": "office_pc",
+      "same": false
+    },
+    {
+      "a": "Ισσός",
+      "b": "ΙΣΣΌΣ",
+      "keyA": "ισσόσ",
+      "keyB": "ισσόσ",
+      "same": true
+    }
+  ]
+}

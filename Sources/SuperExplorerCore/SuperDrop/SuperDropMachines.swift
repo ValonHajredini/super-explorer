@@ -12,6 +12,10 @@ public enum SuperDropOutcome: Equatable, Sendable {
     case tooLarge(max: Int64?)
     /// The receiving computer had too many questions or connections open.
     case busy
+    /// NB7 (§14.7), sender: the receiving computer is not taking more questions from this one right now — try again in `waitSeconds`.
+    case limited(waitSeconds: Int)
+    /// NB7: a line that only paired (§14.6) — its pairing ended, whatever the result; nothing was offered.
+    case pairingOnly
     /// Nobody answered the question (sender: the line closed or 2 minutes passed with no answer; receiver: the 2 minutes ran out).
     case noAnswer
     /// The sender closed the line while the question was open.
@@ -93,6 +97,8 @@ public struct SuperDropReceiveMachine: Sendable {
         case userAccepted, userDeclined, userCancelled
         /// The app has a question from this sender open already: answer `decline` with the reason `busy` (§9.3 rule 8).
         case busy
+        /// NB7 (§14.7): a stranger asked too often — decline with `busy` and the seconds it must wait.
+        case limited(waitSeconds: Int)
         case answerTimeout, helloTimeout
         /// Nothing came for `SuperDropReceiving.idleSeconds` while the files were being received.
         case idleTimeout
@@ -203,6 +209,10 @@ public struct SuperDropReceiveMachine: Sendable {
         case .busy:
             guard phase == .asking, let offer else { return [] }
             return [.send(.decline(id: offer.id, reason: .busy))] + end(.busy)
+        case .limited(let wait):
+            // NB7 (§14.7): a stranger asked too often — the same answer as busy, plus how long to wait
+            guard phase == .asking, let offer else { return [] }
+            return [.send(.decline(id: offer.id, reason: .busy, wait: wait))] + end(.busy)
         case .userDeclined:
             guard phase == .asking, let offer else { return [] }
             return [.send(.decline(id: offer.id, reason: nil))] + end(.declined)
@@ -532,10 +542,10 @@ public struct SuperDropSendMachine: Sendable {
         case (.awaitAnswer, .accept(let id)) where id == offer.id:
             phase = .sending
             return [.beginSending]
-        case (.awaitAnswer, .decline(let id, let reason, let max)) where id == offer.id:
+        case (.awaitAnswer, .decline(let id, let reason, let max, let wait)) where id == offer.id:
             switch reason {
             case .space: return end(.noSpace)
-            case .busy: return end(.busy)
+            case .busy: return end(wait.map { .limited(waitSeconds: $0) } ?? .busy)
             case .size: return end(.tooLarge(max: max))
             case nil: return end(.declined)
             }

@@ -37,10 +37,16 @@ struct SuperDropQuestionCard: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("\(prefix).title")
-                    Text(SuperDropMapView.systemName(question.from.os) + " · " + question.from.id.shortString)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("\(prefix).from")
+                    HStack(spacing: 5) {
+                        Text(SuperDropMapView.systemName(question.from.os) + " · " + question.from.id.shortString)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("\(prefix).from")
+                        if isTrusted {
+                            SuperDropTrustedSeal()
+                                .accessibilityIdentifier("\(prefix).trusted")
+                        }
+                    }
                 }
             }
             if question.offer.isOneFile {
@@ -82,7 +88,13 @@ struct SuperDropQuestionCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("\(prefix).no-room")
             }
+            trustBlock
             HStack {
+                if !isTrusted {
+                    Button(String(localized: "Block")) { SuperDropTrust.shared.blockComputer(question.from.id) }
+                        .help(String(localized: "Refuse this computer’s questions from now on"))
+                        .accessibilityIdentifier("\(prefix).block")
+                }
                 Spacer()
                 if question.hasRoom {
                     Button(String(localized: "Decline")) { question.decline(via: style == .map ? .card : .popover) }
@@ -96,6 +108,49 @@ struct SuperDropQuestionCard: View {
                         .keyboardShortcut(.defaultAction)
                         .accessibilityIdentifier("\(prefix).dismiss")
                 }
+            }
+        }
+    }
+
+    private var trust: SuperDropTrust { SuperDropTrust.shared }
+    private var isTrusted: Bool { trust.isTrusted(question.from.id) }
+
+    /// NB7 (§14): the warning for a computer that is dressed as one the person trusts, and the code both screens must show.
+    @ViewBuilder private var trustBlock: some View {
+        if let trusted = trust.lookalike(of: question.from.id, name: question.from.name) {
+            Label(SuperDropTrustText.lookalikeWarning(trustedName: trusted), systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline)
+                .foregroundStyle(Color.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("\(prefix).lookalike")
+        }
+        if let pairing = trust.pairing(with: question.from.id) {
+            if pairing.isActive, !isTrusted, let code = pairing.code {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(SuperDropTrustText.codeLine(code: code, computer: question.from.name))
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("\(prefix).code")
+                    if pairing.waitsForThem {
+                        Text(SuperDropTrustText.waitingForThem(computer: question.from.name))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("\(prefix).waiting")
+                    } else {
+                        HStack {
+                            Button(String(localized: "They don’t match")) { pairing.press(false) }
+                                .accessibilityIdentifier("\(prefix).no-match")
+                            Button(String(localized: "They match")) { pairing.press(true) }
+                                .accessibilityIdentifier("\(prefix).match")
+                        }
+                    }
+                }
+            } else if let message = pairing.message {
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("\(prefix).pair-message")
             }
         }
     }
@@ -149,7 +204,7 @@ struct SuperDropQuestionCard: View {
 }
 
 /// The card's ground: glass on macOS 26 when it floats over the map; the popover's own material is its ground in the popover.
-private struct CardBackground: ViewModifier {
+struct CardBackground: ViewModifier {
     let isMap: Bool
 
     func body(content: Content) -> some View {

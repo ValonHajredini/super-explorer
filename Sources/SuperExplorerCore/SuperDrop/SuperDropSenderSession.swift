@@ -67,6 +67,19 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     /// The file now going out (its path in the list) and how many files are finished.
     public var onFile: (@Sendable (String, Int) -> Void)?
     public var onEnd: (@Sendable (SuperDropOutcome) -> Void)?
+    // NB7: pairing (rule book §14)
+    /// This computer's own ID; set it to speak the pairing section (the hello then says `pair:1`).
+    public var me: SuperDropID?
+    /// This computer already trusts the other one: it does not start a pairing by itself (only when asked with `pairwant`) and confirms the code on its own.
+    public var trustsPeer = false
+    /// The code is known (on the queue).
+    public var onPairCode: (@Sendable (String) -> Void)?
+    /// The pairing ended (once).
+    public var onPairResult: (@Sendable (SuperDropPairingResult) -> Void)?
+    /// Tests: seconds a pairing may take.
+    public var pairingSeconds = Double(SuperDropPairCode.timeoutSeconds)
+    private var pairing: SuperDropPairingEngine?
+    private var speaksPairing = false
     /// What the receiver said it changed in the names (its `saved`); read in `onEnd`, nil when it changed none.
     public private(set) var names: SuperDropNamesReport?
 
@@ -114,6 +127,11 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
             line.onFrame = { [self] frame in received(frame) }
             line.onBadFrame = { [self] in run(machine.handle(.malformed)) }
             line.onEnd = { [self] _ in
+                if lingering {
+                    pairing?.cancel()
+                    endLinger()
+                    return
+                }
                 // a handshake the check refused is the person's mistake to hear about ("not the computer you picked"), not "lost"
                 run(machine.handle(refusal.isWrongComputer ? .wrongComputer : .connectionClosed))
             }
@@ -124,6 +142,12 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     }
 
     public func cancel() { queue.async { [self] in run(machine.handle(.userCancelled)) } }
+    /// This side's person pressed "They match" (`true`) or "They don't match" (`false`) (§14.5).
+    public func pairingPress(_ ok: Bool) { queue.async { [self] in pairing?.press(ok) } }
+    /// End the pairing with nothing stored (a block, "Not now"); the transfer goes on.
+    public func cancelPairing() { queue.async { [self] in pairing?.cancel() } }
+    /// The code the pairing shows, once known.
+    public var pairingCode: String? { queue.sync { pairing?.code } }
     /// Put the transfer away: the line is closed and the transfer waits (quit, §13.9). The end reaches `onEnd` as `.paused` when the other computer speaks §13.
     public func pause() { queue.async { [self] in line.close() } }
     /// Break the line as a cable pulled out would (tests only: the e2e seam `superdrop.test.cut-line`).
@@ -134,6 +158,19 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     // MARK: on the queue
 
     private func received(_ frame: SuperDropFrame) {
+        if lingering {
+            // only the pairing is still alive on this line
+            if case .control(let json) = frame, case .success(let message) = SuperDropMessages.decode(json) {
+                switch message {
+                case .pairNonce, .pairOpen, .pairMatch: pairing?.received(message)
+                case .ping: break
+                default: pairing?.cancel()
+                }
+            } else {
+                pairing?.cancel()
+            }
+            return
+        }
         guard case .control(let json) = frame else { return run(machine.handle(.malformed)) }  // the other end sends no file
         switch SuperDropMessages.decode(json) {
         case .failure: run(machine.handle(.malformed))
@@ -144,12 +181,56 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
             }
             if case .hello = message {
                 machine.peerResumes = speaksResume && SuperDropMessages.helloAdvertisesResume(json)
+                speaksPairing = me != nil && SuperDropMessages.helloAdvertisesPairing(json)
             }
+            if handlePairing(message) { return }
             var isLater = false
             if case .error(let code, _, _) = message, code == "later" { isLater = true }  // "come back later" is no proof the transfer is held (§13.8)
             if machine.peerResumes, !isLater { record?.contact = Date().timeIntervalSince1970 }
             run(machine.handle(.received(message)))
             if case .hello = message, machine.peerResumes, !ended { line.startKeepAlive(pingSeconds: pingSeconds, deadSeconds: deadSeconds) }
+            // the offer is out; a computer that is not trusted yet starts the pairing right behind it (§14.4)
+            if case .hello = message, speaksPairing, !trustsPeer, !ended { startPairing() }
+        }
+    }
+
+    private func startPairing() {
+        guard let me, pairing == nil, !ended else { return }
+        let engine = SuperDropPairingEngine(role: .initiator, me: me, peer: expectedPeer, queue: queue, timeoutSeconds: pairingSeconds) { [weak self] message in
+            guard let self, !ended || lingering else { return }
+            line.send(.control(SuperDropMessages.encode(message)))
+        }
+        engine.onCode = { [weak self] code in
+            guard let self else { return }
+            onPairCode?(code)
+            if trustsPeer { engine.press(true) }  // it was trusted before: the other side only needs this computer's yes (§14.5)
+        }
+        engine.onResult = { [weak self] result in
+            guard let self else { return }
+            onPairResult?(result)
+            if lingering {
+                endLinger()
+            } else if result == .failed {
+                run(machine.handle(.malformed))
+            }
+        }
+        pairing = engine
+        engine.start(alone: false)
+    }
+
+    /// The pairing messages (§14.3) are taken before the machine sees them (it would end the line on a message it does not know).
+    private func handlePairing(_ message: SuperDropMessage) -> Bool {
+        switch message {
+        case .pairWant:
+            guard speaksPairing else { run(machine.handle(.malformed)); return true }
+            if pairing == nil { startPairing() }
+            return true
+        case .pairNonce, .pairOpen, .pairMatch, .pair:
+            guard let pairing else { run(machine.handle(.malformed)); return true }
+            pairing.received(message)
+            return true
+        default:
+            return false
         }
     }
 
@@ -159,7 +240,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         for action in actions {
             switch action {
             case .send(let message):
-                if !ended { line.send(.control(SuperDropMessages.encode(message, resume: speaksResume))) }
+                if !ended { line.send(.control(SuperDropMessages.encode(message, resume: speaksResume, pair: me != nil))) }
                 if case .resume = message {
                     helloTimer?.cancel()
                     helloTimer = after(helloSeconds) { [weak self] in self?.run(.helloTimeout) }  // `have` must come soon
@@ -381,22 +462,40 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         idleTimer = after(idleSeconds) { [weak self] in self?.run(.idleTimeout) }
     }
 
+    /// The transfer is over but the line stays until the pairing under way has its result (§14.5: files and trust are independent).
+    private var lingering = false
+
+    private func endLinger() {
+        guard lingering else { return }
+        lingering = false
+        pairing = nil
+        onPairCode = nil
+        onPairResult = nil
+        line.finish()
+    }
+
     private func finish(_ outcome: SuperDropOutcome) {
         guard !ended else { return }
         ended = true
         helloTimer?.cancel()
         answerTimer?.cancel()
         idleTimer?.cancel()
+        let linger = pairing?.isRunning == true && SuperDropReceiverSession.lingers(after: outcome)
+        if !linger { pairing?.cancel() }
         try? handle?.close()
         handle = nil
         if outcome == .done { names = machine.peerNames }
         if outcome == .paused { saveRecord() }
-        line.finish()
+        if linger { lingering = true } else { line.finish() }
         onEnd?(outcome)
         onPhase = nil
         onBytes = nil
         onFile = nil
         onEnd = nil
+        if !linger {
+            onPairCode = nil
+            onPairResult = nil
+        }
     }
 
     /// Bytes handed over so far (for a test; read on the queue).

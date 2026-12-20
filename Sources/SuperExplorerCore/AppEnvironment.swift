@@ -85,6 +85,8 @@ public struct AppEnvironment: Sendable, Equatable {
     /// `SE_SUPERDROP_ANSWER_TIMEOUT_MS` — **only with `SE_E2E=1`**: how long a question waits for Accept / Decline (default 2 minutes), so a test
     /// can see "No answer" in a second. nil otherwise (NB2).
     public var superDropAnswerTimeoutMilliseconds: Int?
+    /// `SE_SUPERDROP_PAIRING_MS` — **only with `SE_E2E=1`**: how long a pairing may take before nothing is trusted (default 2 minutes), so a test sees the timeout (NB7). nil otherwise.
+    public var superDropPairingMilliseconds: Int?
     /// `SE_SUPERDROP_CONTACT_LIMIT_MS` — **only with `SE_E2E=1`**: how long a paused transfer waits for the other computer before both say "No contact for 24 hours"
     /// (default 24 hours), so a test sees it in a second (NB6). nil otherwise.
     public var superDropContactLimitMilliseconds: Int?
@@ -167,6 +169,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.superDropName = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NAME") : nil
         self.superDropRealBonjour = env["SE_E2E"] == "1" && env["SE_E2E_REAL_BONJOUR"] == "1"
         self.superDropAnswerTimeoutMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_ANSWER_TIMEOUT_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
+        self.superDropPairingMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_PAIRING_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
         self.superDropContactLimitMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_CONTACT_LIMIT_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
         self.superDropFreeBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_FREE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
         self.superDropMaxFileBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_MAX_FILE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil

@@ -1,0 +1,206 @@
+import Foundation
+import Synchronization
+
+/// NB7 (rule book §14.8): one computer the person trusted or blocked — its full ID, the name it had and since when.
+public struct SuperDropTrustEntry: Codable, Equatable, Sendable {
+    public var id: SuperDropID
+    public var name: String
+    public var since: Date
+
+    public init(id: SuperDropID, name: String, since: Date) {
+        self.id = id
+        self.name = name
+        self.since = since
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, since }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let id = SuperDropID.parse(try c.decode(String.self, forKey: .id)) else { throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "not an ID") }
+        self.id = id
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        since = Date(timeIntervalSince1970: (try? c.decodeIfPresent(Double.self, forKey: .since)) ?? 0)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id.string, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(since.timeIntervalSince1970.rounded(), forKey: .since)
+    }
+}
+
+/// The two lists (§14.8). A computer is in at most one of them. Decoding is lossy: a damaged entry is dropped, a damaged file is two empty lists —
+/// it never crashes and never makes anybody trusted.
+public struct SuperDropTrustBook: Codable, Equatable, Sendable {
+    public var trusted: [SuperDropTrustEntry] = []
+    public var blocked: [SuperDropTrustEntry] = []
+
+    public init(trusted: [SuperDropTrustEntry] = [], blocked: [SuperDropTrustEntry] = []) {
+        self.trusted = trusted
+        self.blocked = blocked
+        normalize()
+    }
+
+    private enum CodingKeys: String, CodingKey { case trusted, blocked }
+    private struct Lossy: Decodable {
+        let entry: SuperDropTrustEntry?
+        init(from decoder: Decoder) throws { entry = try? SuperDropTrustEntry(from: decoder) }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        trusted = ((try? c.decodeIfPresent([Lossy].self, forKey: .trusted)) ?? []).compactMap(\.entry)
+        blocked = ((try? c.decodeIfPresent([Lossy].self, forKey: .blocked)) ?? []).compactMap(\.entry)
+        normalize()
+    }
+
+    /// No computer twice; a computer that is on both lists is blocked (the safer reading).
+    private mutating func normalize() {
+        var seen = Set<SuperDropID>()
+        blocked = blocked.filter { seen.insert($0.id).inserted }
+        trusted = trusted.filter { seen.insert($0.id).inserted }
+    }
+
+    public func isTrusted(_ id: SuperDropID) -> Bool { trusted.contains { $0.id == id } }
+    public func isBlocked(_ id: SuperDropID) -> Bool { blocked.contains { $0.id == id } }
+    public func trustedEntry(_ id: SuperDropID) -> SuperDropTrustEntry? { trusted.first { $0.id == id } }
+
+    /// Both pressed "They match" (§14.5). Keeps the date of an earlier trust; a blocked computer is unblocked by it.
+    public mutating func trust(_ id: SuperDropID, name: String, now: Date) {
+        blocked.removeAll { $0.id == id }
+        if let index = trusted.firstIndex(where: { $0.id == id }) {
+            trusted[index].name = name
+        } else {
+            trusted.append(SuperDropTrustEntry(id: id, name: name, since: now))
+        }
+    }
+
+    public mutating func stopTrusting(_ id: SuperDropID) { trusted.removeAll { $0.id == id } }
+
+    public mutating func block(_ id: SuperDropID, name: String, now: Date) {
+        trusted.removeAll { $0.id == id }
+        if !isBlocked(id) { blocked.append(SuperDropTrustEntry(id: id, name: name, since: now)) }
+    }
+
+    public mutating func unblock(_ id: SuperDropID) { blocked.removeAll { $0.id == id } }
+
+    /// A trusted computer that renames itself keeps its place and shows its new name (§14.5). `true` when something changed.
+    @discardableResult
+    public mutating func noteName(_ id: SuperDropID, name: String) -> Bool {
+        guard let index = trusted.firstIndex(where: { $0.id == id }), trusted[index].name != name, !name.isEmpty else { return false }
+        trusted[index].name = name
+        return true
+    }
+
+    /// §14.9: a computer that is NOT trusted but calls itself what a trusted one is called. Returns that trusted entry (the name the person trusts),
+    /// or nil. Names are compared the way §11.5 compares two names (one key for both systems) after the white space is trimmed.
+    public func lookalike(of id: SuperDropID, name: String) -> SuperDropTrustEntry? {
+        guard !isTrusted(id) else { return nil }
+        let key = Self.nameKey(name)
+        guard !key.isEmpty else { return nil }
+        return trusted.first { Self.nameKey($0.name) == key }
+    }
+
+    public static func nameKey(_ name: String) -> String { SuperDropNameRules.collisionKey(SuperDropName.clean(name)) }
+}
+
+/// Where the lists live: settings namespace `superdrop-trust`, one file. **The app writes it; the login helper only reads** (`readOnly`).
+/// The file is read at every look (it is small) so a change of the app reaches the helper without a signal.
+public struct SuperDropTrustStore: Sendable {
+    public static let namespace = "superdrop-trust"
+    private let settings: SettingsStore
+    public let readOnly: Bool
+
+    public init(settings: SettingsStore, readOnly: Bool = false) {
+        self.settings = settings
+        self.readOnly = readOnly
+    }
+
+    public func book() -> SuperDropTrustBook { settings.get(Self.namespace, as: SuperDropTrustBook.self, fallback: SuperDropTrustBook()) }
+
+    /// Change the lists and write them. Returns the new book; a read-only store (the helper) changes and writes nothing.
+    @discardableResult
+    public func update(_ change: (inout SuperDropTrustBook) -> Void) -> SuperDropTrustBook {
+        var book = book()
+        guard !readOnly else { return book }
+        let before = book
+        change(&book)
+        if book != before { try? settings.set(Self.namespace, book) }
+        return book
+    }
+}
+
+/// What a computer is allowed to do when it asks (§14.10–§14.11).
+public enum SuperDropAdmission: Equatable, Sendable {
+    /// Show the question (or the pairing request).
+    case show
+    /// The person blocked this computer: no card, no notification, no badge, no sound.
+    case blocked
+    /// A stranger asked too often (or all strangers together did): not now, try again in `waitSeconds`.
+    case limited(waitSeconds: Int)
+}
+
+/// How often strangers may ask (§14.10). Computers the person trusts are never limited. The clock is handed in.
+public final class SuperDropStrangerLimits: Sendable {
+    public static let perComputer = 3
+    public static let allStrangers = 12
+    public static let windowSeconds = 600
+
+    private struct State {
+        var each: [SuperDropID: [Date]] = [:]
+        var all: [Date] = []
+    }
+    private let state = Mutex(State())
+    private let perComputerMax: Int
+    private let allMax: Int
+    private let window: TimeInterval
+
+    public init(perComputer: Int = perComputer, allStrangers: Int = allStrangers, windowSeconds: Int = windowSeconds) {
+        perComputerMax = perComputer
+        allMax = allStrangers
+        window = TimeInterval(windowSeconds)
+    }
+
+    /// A question from a stranger: records it and answers `nil`, or says how many seconds until it may be asked (nothing is recorded then).
+    public func admit(_ id: SuperDropID, now: Date) -> Int? {
+        state.withLock { state in
+            let cutoff = now.addingTimeInterval(-window)
+            state.all.removeAll { $0 <= cutoff }
+            for key in Array(state.each.keys) {
+                state.each[key]?.removeAll { $0 <= cutoff }
+                if state.each[key]?.isEmpty == true { state.each[key] = nil }
+            }
+            var waits: [TimeInterval] = []
+            if let mine = state.each[id], mine.count >= perComputerMax, let oldest = mine.first { waits.append(oldest.addingTimeInterval(window).timeIntervalSince(now)) }
+            if state.all.count >= allMax, let oldest = state.all.first { waits.append(oldest.addingTimeInterval(window).timeIntervalSince(now)) }
+            if let wait = waits.max() { return max(1, Int(wait.rounded(.up))) }
+            state.each[id, default: []].append(now)
+            state.all.append(now)
+            return nil
+        }
+    }
+}
+
+/// The one decision both the app and the helper take before a question or a pairing request is shown (§14.10): blocked first, a trusted
+/// computer is let through, a stranger is counted.
+public final class SuperDropAdmitter: Sendable {
+    public let store: SuperDropTrustStore
+    public let limits: SuperDropStrangerLimits
+    private let clock: @Sendable () -> Date
+
+    public init(store: SuperDropTrustStore, limits: SuperDropStrangerLimits = SuperDropStrangerLimits(), clock: @escaping @Sendable () -> Date = { Date() }) {
+        self.store = store
+        self.limits = limits
+        self.clock = clock
+    }
+
+    public func admit(_ id: SuperDropID) -> SuperDropAdmission {
+        let book = store.book()
+        if book.isBlocked(id) { return .blocked }
+        if book.isTrusted(id) { return .show }
+        if let wait = limits.admit(id, now: clock()) { return .limited(waitSeconds: wait) }
+        return .show
+    }
+}

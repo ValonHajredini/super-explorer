@@ -43,6 +43,32 @@ final class SuperDropFeature: Feature {
                 symbol: symbol, when: { _ in SuperDropService.shared.selected != nil },
                 run: { _ in if let id = SuperDropService.shared.selected { SuperDropSend.choose(for: id) } }))
 
+        // NB7 (rule book §14): trust or block the computer picked on the map; the node's menu and Settings run the same code
+        func picked(_ test: (SuperDropTrust, SuperDropID) -> Bool) -> Bool {
+            guard let id = SuperDropService.shared.selected else { return false }
+            return test(SuperDropTrust.shared, id)
+        }
+        let trustCommands: [(String, Int, String, Int, (SuperDropTrust, SuperDropID) -> Bool, (SuperDropTrust, SuperDropID) -> Void)] = [
+            ("superdrop.trust", 2, String(localized: "Trust Computer with Super Drop…"), 482, { !$0.isTrusted($1) && !$0.isBlocked($1) }, { $0.startTrusting($1) }),
+            ("superdrop.stop-trusting", 3, String(localized: "Stop Trusting Computer"), 483, { $0.isTrusted($1) }, { $0.stopTrusting($1) }),
+            ("superdrop.block", 4, String(localized: "Block Computer with Super Drop"), 484, { !$0.isBlocked($1) }, { $0.blockComputer($1) }),
+            ("superdrop.unblock", 5, String(localized: "Unblock Computer"), 485, { $0.isBlocked($1) }, { $0.unblock($1) }),
+        ]
+        for item in trustCommands {
+            app.commands.add(
+                Command(
+                    id: item.0, order: item.3, title: item.2, menu: .file(46, order: item.1), symbol: item.0 == "superdrop.trust" ? "checkmark.seal" : nil,
+                    when: { _ in picked(item.4) }, run: { _ in if let id = SuperDropService.shared.selected { item.5(SuperDropTrust.shared, id) } }))
+        }
+        if AppServices.shared.environment.isE2E {
+            // what a click on They match / They don't match does, for the newest pairing that waits for the person
+            for (id, ok) in [("superdrop.test.pair-match", true), ("superdrop.test.pair-no-match", false)] {
+                var command = Command(id: id, order: 486, title: ok ? "Super Drop: They match" : "Super Drop: They don't match", run: { _ in SuperDropTrust.shared.pressNewest(ok) })
+                command.runWithoutWindow = { SuperDropTrust.shared.pressNewest(ok) }
+                app.commands.add(command)
+            }
+        }
+
         // the two answers a test gives to the question that was asked last (a real click on the card does the same)
         if AppServices.shared.environment.isE2E {
             app.commands.add(

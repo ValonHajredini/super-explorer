@@ -32,6 +32,9 @@ final class SuperDropIncoming: TransferQuestionCard {
     let hasRoom: Bool
     /// Not nil: a file of the transfer is bigger than this Mac's volume can hold (the most a file may be there). The card says so and has no Accept (NB5).
     let tooLargeLimit: Int64?
+    /// NB7: the sender speaks pairing (its code will come unless this computer trusts it) and when the question arrived.
+    let peerPairs: Bool
+    let asked = Date()
     /// The names this Mac changes (or changed) to be able to write the transfer (NB5); nil = none.
     private(set) var names: SuperDropNamesReport?
     /// This computer's name, for "N names were changed on …".
@@ -60,8 +63,9 @@ final class SuperDropIncoming: TransferQuestionCard {
 
     init(
         from: SuperDropPerson, offer: SuperDropOffer, hasRoom: Bool, session: SuperDropReceiverSession, tooLargeLimit: Int64? = nil,
-        computerName: String = ""
+        computerName: String = "", peerPairs: Bool = false
     ) {
+        self.peerPairs = peerPairs
         self.from = from
         self.offer = offer
         self.hasRoom = hasRoom
@@ -80,6 +84,7 @@ final class SuperDropIncoming: TransferQuestionCard {
         offer = held.offer
         hasRoom = true
         tooLargeLimit = nil
+        peerPairs = false
         self.computerName = computerName
         session = nil
         transferID = held.offer.id
@@ -293,6 +298,10 @@ final class SuperDropExchanges {
     @ObservationIgnored private var me: SuperDropService.Me?
     @ObservationIgnored private let gate = IncomingGate()
     @ObservationIgnored private var models: [ObjectIdentifier: SuperDropIncoming] = [:]
+    // NB7: the pairings (rule book §14), by the session that carries them
+    @ObservationIgnored private var receiverPairings: [ObjectIdentifier: SuperDropPairingModel] = [:]
+    @ObservationIgnored private var senderPairings: [ObjectIdentifier: SuperDropPairingModel] = [:]
+    @ObservationIgnored private var pairingLines: [UUID: SuperDropPairingSession] = [:]
 
     // NB6: a broken line continues where it stopped (rule book §13)
     /// Tests only (`superdrop.test.cut-line`): the "network" is down, no line comes up in either direction until `restore-line`.
@@ -365,7 +374,41 @@ final class SuperDropExchanges {
         session.book = AppServices.shared.superDropBook
         let gate = self.gate
         let key = ObjectIdentifier(session)
+        // NB7 (rule book §14): blocked and too-frequent computers are refused before any card; nothing of them reaches the person
+        let trust = SuperDropTrust.shared
+        let admitter = trust.admitter
+        let trustStore = trust.store
+        session.me = me.id
+        session.pairingSeconds = Double(environment.superDropPairingMilliseconds ?? SuperDropPairCode.timeoutSeconds * 1000) / 1000
+        session.wantsPairing = { peer in
+            let book = trustStore.book()
+            return !book.isTrusted(peer) && !book.isBlocked(peer)
+        }
+        session.onPairingRequest = { peer, _ in
+            switch admitter.admit(peer) {
+            case .show: return .show
+            case .blocked:
+                Self.onMain { trust.refused(.blocked) }
+                return .blocked
+            case .limited(let wait):
+                Self.onMain { trust.refused(.limited(waitSeconds: wait)) }
+                return .limited(waitSeconds: wait)
+            }
+        }
+        session.onPairStarted = { [weak self] alone, name, os in Self.onMain { self?.receiverPairingStarted(session, alone: alone, name: name, os: os) } }
+        session.onPairCode = { [weak self] code in Self.onMain { self?.receiverPairingCode(session, code: code) } }
+        session.onPairResult = { [weak self] result, _ in Self.onMain { self?.receiverPairingResult(session, result: result) } }
         session.onQuestion = { [weak self] question in
+            let admission = admitter.admit(question.peer)
+            switch admission {
+            case .blocked:
+                Self.onMain { trust.refused(admission) }
+                return .blocked
+            case .limited(let wait):
+                Self.onMain { trust.refused(admission) }
+                return .limited(waitSeconds: wait)
+            case .show: break
+            }
             // one question at a time from one sender (rule book §9.6)
             guard gate.ask(question.peer, key: key) else { return .busy }
             Self.onMain { self?.question(question, session: session) }
@@ -392,9 +435,10 @@ final class SuperDropExchanges {
     private func question(_ question: SuperDropReceiverSession.Question, session: SuperDropReceiverSession) {
         handshakes += 1
         let name = question.peerName.isEmpty ? SuperDropName.fallback(for: question.peer) : question.peerName
+        SuperDropTrust.shared.noteName(question.peer, name: name)
         let model = SuperDropIncoming(
             from: SuperDropPerson(id: question.peer, name: name, os: question.peerOS), offer: question.offer, hasRoom: question.hasRoom,
-            session: session, tooLargeLimit: question.tooLargeLimit, computerName: me?.name ?? "")
+            session: session, tooLargeLimit: question.tooLargeLimit, computerName: me?.name ?? "", peerPairs: question.peerPairs)
         models[ObjectIdentifier(session)] = model
         incoming.append(model)
         if incoming.count > 24 { incoming.removeAll { !$0.isOpen && $0.state != .receiving && $0.state != .paused && $0.state != .noContact && incoming.count > 24 } }
@@ -406,12 +450,102 @@ final class SuperDropExchanges {
         }
     }
 
-    fileprivate func questionsChanged() {
-        TransferCenter.shared.questions = incoming.filter(\.isOpen)
-        let open = incoming.filter(\.needsAnswer).map { model in
-            SuperDropQuestionInfo(transferID: model.transferID, peer: model.from.id.string, sender: Self.senderLine(model), offer: model.offer)
+    func questionsChanged() {
+        TransferCenter.shared.questions = incoming.filter(\.isOpen) + SuperDropTrust.shared.requests
+        let trust = SuperDropTrust.shared
+        var waiting = false
+        var open: [SuperDropQuestionInfo] = []
+        for model in incoming where model.needsAnswer {
+            var info = SuperDropQuestionInfo(transferID: model.transferID, peer: model.from.id.string, sender: Self.senderLine(model), offer: model.offer)
+            info.trusted = trust.isTrusted(model.from.id)
+            info.lookalike = trust.lookalike(of: model.from.id, name: model.from.name).map { SuperDropNotificationText.oneLine($0) } ?? ""
+            if !info.trusted, let pairing = trust.pairing(with: model.from.id), pairing.isActive, let code = pairing.code { info.code = code }
+            // a notification is made once, so it waits (a moment) for the code the other computer's pairing brings (§14.4)
+            if model.peerPairs, !info.trusted, info.code.isEmpty, Date().timeIntervalSince(model.asked) < Self.codeWait {
+                waiting = true
+                continue
+            }
+            open.append(info)
         }
         for presenter in presenters { presenter.questionsDidChange(open: open) }
+        if waiting && !codeRecheck {
+            codeRecheck = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.codeWait + 0.05) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.codeRecheck = false
+                    self?.questionsChanged()
+                }
+            }
+        }
+    }
+
+    /// How long a notification waits for the code before it is made without one (the card shows it the moment it is known).
+    static let codeWait: TimeInterval = 1.5
+    @ObservationIgnored private var codeRecheck = false
+
+    // MARK: pairings (NB7, rule book §14)
+
+    private func receiverPairingStarted(_ session: SuperDropReceiverSession, alone: Bool, name: String, os: SuperDropOS) {
+        guard let id = session.peerID else { return }
+        let person = SuperDropPerson(id: id, name: name.isEmpty ? SuperDropName.fallback(for: id) : name, os: os)
+        SuperDropTrust.shared.noteName(id, name: person.name)
+        let model = SuperDropTrust.shared.begin(
+            peer: person, alone: alone, incoming: true, press: { [weak session] ok in session?.pairingPress(ok) },
+            cancelLine: { [weak session] in session?.cancelPairing() })
+        receiverPairings[ObjectIdentifier(session)] = model
+        if alone {
+            questionsShown += 1
+            if !NSApp.isActive {
+                attentionRequests += 1
+                NSApp.requestUserAttention(.informationalRequest)
+            }
+        }
+    }
+
+    private func receiverPairingCode(_ session: SuperDropReceiverSession, code: String) {
+        guard let model = receiverPairings[ObjectIdentifier(session)] else { return }
+        SuperDropTrust.shared.code(code, model: model)
+    }
+
+    private func receiverPairingResult(_ session: SuperDropReceiverSession, result: SuperDropPairingResult) {
+        guard let model = receiverPairings.removeValue(forKey: ObjectIdentifier(session)) else { return }
+        SuperDropTrust.shared.finished(result, model: model)
+    }
+
+    private func senderPairing(_ session: SuperDropSenderSession, model: SuperDropOutgoing) -> SuperDropPairingModel {
+        if let found = senderPairings[ObjectIdentifier(session)] { return found }
+        let made = SuperDropTrust.shared.begin(
+            peer: model.to, alone: false, incoming: false, press: { [weak session] ok in session?.pairingPress(ok) },
+            cancelLine: { [weak session] in session?.cancelPairing() })
+        senderPairings[ObjectIdentifier(session)] = made
+        return made
+    }
+
+    /// Node menu ▸ Trust…: a line that only pairs (§14.6).
+    func startPairing(with peer: SuperDropPeer, endpoint: NWEndpoint?) {
+        guard let tls, let me else { return }
+        let person = SuperDropPerson(id: peer.id, name: peer.hello.name, os: peer.hello.os)
+        let trust = SuperDropTrust.shared
+        if let running = trust.pairing(with: person.id), running.isActive { return }
+        let id = UUID()
+        guard let endpoint else {
+            let model = trust.begin(peer: person, alone: true, incoming: false, press: { _ in }, cancelLine: {})
+            trust.finished(.failed, model: model)
+            return
+        }
+        let seconds = Double(AppServices.shared.environment.superDropPairingMilliseconds ?? SuperDropPairCode.timeoutSeconds * 1000) / 1000
+        let line = SuperDropPairingSession(me: me.id, peer: person.id, endpoint: endpoint, tls: tls, helloName: me.name, os: me.os.token, pairingSeconds: seconds)
+        let model = trust.begin(peer: person, alone: true, incoming: false, press: { [weak line] ok in line?.press(ok) }, cancelLine: { [weak line] in line?.cancel() })
+        pairingLines[id] = line
+        line.onCode = { code in Self.onMain { trust.code(code, model: model) } }
+        line.onResult = { result in Self.onMain { trust.finished(result, model: model) } }
+        line.onEnd = { [weak self] outcome in
+            Self.onMain {
+                self?.pairingLines[id] = nil
+                trust.lineEnded(outcome, model: model)
+            }
+        }
+        line.start()
     }
 
     /// The sender's name as one plain line for a notification.
@@ -630,6 +764,7 @@ final class SuperDropExchanges {
 
     private func ended(session: SuperDropReceiverSession, outcome: SuperDropOutcome, files: [URL]) {
         let key = ObjectIdentifier(session)
+        SuperDropTrust.shared.noteLineOutcome("receiver: \(outcome)")
         guard let model = models.removeValue(forKey: key) else { return }
         // another line carries the transfer now (the sender came back before this one noticed it was dead): nothing changes (§13.7)
         if outcome == .notOurs { return }
@@ -674,7 +809,7 @@ final class SuperDropExchanges {
         case .noAnswer: model.finish(.timedOut)
         case .noSpace: model.finish(.failed, reason: String(localized: "There isn’t enough space on this Mac."))
         case .tooLarge: model.finish(.failed, reason: String(localized: "A file is bigger than this Mac’s disk can hold."))
-        case .busy, .senderGaveUp, .cancelledByPeer, .peerForgot: model.finish(.cancelled, reason: String(localized: "Cancelled by \(sender)"))
+        case .busy, .limited, .pairingOnly, .senderGaveUp, .cancelledByPeer, .peerForgot: model.finish(.cancelled, reason: String(localized: "Cancelled by \(sender)"))
         case .cancelledByUser: model.finish(.cancelled)
         case .failed(let failure):
             model.finish(.failed, reason: Self.words(failure, computer: sender, file: model.displayName))
@@ -773,6 +908,25 @@ final class SuperDropExchanges {
             throttleMilliseconds: throttle, outgoing: outgoingFiles, peerName: model.to.name)
         model.set(.waiting)
         attach(session, to: model)
+        // NB7: the pairing that rides on the first contact (§14.3); a computer that is trusted already only has to confirm
+        let trust = SuperDropTrust.shared
+        session.me = me.id
+        session.trustsPeer = trust.isTrusted(model.to.id)
+        session.pairingSeconds = Double(AppServices.shared.environment.superDropPairingMilliseconds ?? SuperDropPairCode.timeoutSeconds * 1000) / 1000
+        session.onPairCode = { [weak self, weak session, weak model] code in
+            Self.onMain {
+                guard let self, let session, let model else { return }
+                trust.code(code, model: self.senderPairing(session, model: model))
+            }
+        }
+        session.onPairResult = { [weak self, weak session, weak model] result in
+            Self.onMain {
+                guard let self, let session, let model else { return }
+                let pairing = self.senderPairing(session, model: model)
+                self.senderPairings[ObjectIdentifier(session)] = nil
+                trust.finished(result, model: pairing)
+            }
+        }
         session.start()
     }
 
@@ -898,6 +1052,8 @@ final class SuperDropExchanges {
                 model.set(.failed, reason: String(localized: "\(computer) can’t store a file this big"))
             }
         case .busy: model.set(.failed, reason: String(localized: "\(computer) is busy. Try again in a moment."))
+        case .limited(let wait): model.set(.failed, reason: SuperDropTrustText.limited(computer: computer, waitSeconds: wait))
+        case .pairingOnly: break
         case .cancelledByUser: model.set(.cancelled)
         case .cancelledByPeer, .senderGaveUp, .peerForgot: model.set(.cancelled, reason: String(localized: "Cancelled by \(computer)"))
         case .failed(let failure): model.set(.failed, reason: Self.words(failure, computer: computer, file: model.name))
@@ -1156,6 +1312,7 @@ final class SuperDropExchanges {
             "connections": gate.live, "awake": ["started": awakeStarted, "ended": awakeEnded, "active": awakeStarted - awakeEnded],
             "attentionRequests": attentionRequests, "questionsShown": questionsShown,
             "notifications": SuperDropNotifications.shared.testState,
+            "trust": SuperDropTrust.shared.testState,
         ]
     }
 }

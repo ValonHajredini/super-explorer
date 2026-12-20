@@ -5,6 +5,7 @@ import SwiftUI
 /// the menu bar while Super Explorer is closed. Stock `Form`, the secondary notes the other panes use.
 struct SuperDropSettingsView: View {
     private let background = SuperDropBackground.shared
+    private let trust = SuperDropTrust.shared
 
     var body: some View {
         Form {
@@ -33,12 +34,63 @@ struct SuperDropSettingsView: View {
                 note(Text("This copy of Super Explorer has no Super Drop helper, so it cannot receive files when closed."))
                     .accessibilityIdentifier("settings.superdrop.unavailable")
             }
+
+            // NB7 (§14): the computers the person trusts and the ones they blocked
+            Section {
+                computers(trust.book.trusted, kind: "trusted", empty: String(localized: "No computer is trusted yet. Choose Trust… in a computer’s menu on the map.")) { entry in
+                    Button(String(localized: "Stop Trusting")) { trust.stopTrusting(entry.id) }
+                        .accessibilityIdentifier("settings.superdrop.stop-trusting:\(entry.id.string)")
+                }
+            } header: {
+                Text("Trusted computers").font(.headline)
+            }
+            Section {
+                computers(trust.book.blocked, kind: "blocked", empty: String(localized: "No computer is blocked.")) { entry in
+                    Button(String(localized: "Unblock")) { trust.unblock(entry.id) }
+                        .accessibilityIdentifier("settings.superdrop.unblock:\(entry.id.string)")
+                }
+            } header: {
+                Text("Blocked computers").font(.headline)
+            }
         }
         .formStyle(.columns)
         .padding(20)
         .frame(width: 640, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear { background.refresh() }
+        .onAppear {
+            background.refresh()
+            trust.reload()
+        }
+    }
+
+    /// One list: name, short ID, since — and the one action. A stock grid of labelled rows.
+    @ViewBuilder private func computers<Action: View>(
+        _ list: [SuperDropTrustEntry], kind: String, empty: String, @ViewBuilder action: @escaping (SuperDropTrustEntry) -> Action
+    ) -> some View {
+        if list.isEmpty {
+            note(Text(verbatim: empty))
+                .accessibilityIdentifier("settings.superdrop.\(kind).empty")
+        } else {
+            ForEach(list, id: \.id) { entry in
+                LabeledContent {
+                    action(entry)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)
+                            if kind == "trusted" { SuperDropTrustedSeal() }
+                        }
+                        .accessibilityIdentifier("settings.superdrop.\(kind).name:\(entry.id.string)")
+                        Text("\(entry.id.shortString) · since \(entry.since.formatted(.dateTime.day().month().year()))")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings.superdrop.\(kind).detail:\(entry.id.string)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("settings.superdrop.\(kind):\(entry.id.string)")
+            }
+        }
     }
 
     private func note(_ text: Text) -> some View {

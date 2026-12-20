@@ -498,6 +498,7 @@ final class HelperController {
             "liveLines": receiver.liveLines,
             "handshakes": receiver.handshakes,
             "refused": receiver.refused,
+            "blockedRefusals": receiver.blockedRefusals, "limitedRefusals": receiver.limitedRefusals,
             "appRunning": appLock.isHeldByAnother(),
             "announcingLockHeld": announcingLock.isHeld,
             "switchOn": SuperDropBackgroundSettings.read(settings).receiveWhenClosed,
@@ -509,7 +510,7 @@ final class HelperController {
                     "transferID": model.transferID, "from": ["id": model.peer.string, "name": model.peerName], "name": model.displayName,
                     "size": model.offer.size, "items": model.offer.itemCount, "savedCount": model.savedCount, "state": model.state.rawValue, "bytes": model.bytes, "hasRoom": model.hasRoom,
                     "savedPath": model.savedPath ?? "", "quarantine": model.quarantined, "reason": model.reason ?? "",
-                    "answerable": model.needsAnswer,
+                    "answerable": model.needsAnswer, "trusted": model.trusted, "lookalike": model.lookalike,
                 ]
             },
             "answers": receiver.answerLog.map { ["transferID": $0.transferID, "via": $0.via, "outcome": $0.outcome] },

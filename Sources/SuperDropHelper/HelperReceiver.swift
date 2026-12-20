@@ -21,6 +21,9 @@ final class HelperIncoming {
     var quarantined = false
     var reason: String?
     var questionState: SuperDropQuestionState
+    /// NB7 (§14): the sender is a computer the person trusts / is dressed as one they trust (read from the app's lists, never written here).
+    var trusted = false
+    var lookalike = ""
 
     init(question: SuperDropReceiverSession.Question, session: SuperDropReceiverSession) {
         transferID = question.offer.id
@@ -42,7 +45,10 @@ final class HelperIncoming {
     }
 
     var info: SuperDropQuestionInfo {
-        SuperDropQuestionInfo(transferID: transferID, peer: peer.string, sender: senderLine, offer: offer)
+        var info = SuperDropQuestionInfo(transferID: transferID, peer: peer.string, sender: senderLine, offer: offer)
+        info.trusted = trusted
+        info.lookalike = lookalike
+        return info
     }
 }
 
@@ -57,6 +63,9 @@ final class HelperReceiver {
     private(set) var incoming: [HelperIncoming] = []
     private(set) var handshakes = 0
     private(set) var refused: [String] = []
+    /// NB7: questions refused before any card or notification (counted for the test state only).
+    private(set) var blockedRefusals = 0
+    private(set) var limitedRefusals = 0
     private(set) var answerLog: [(transferID: String, via: String, outcome: String)] = []
     var acceptsNew = false
 
@@ -72,11 +81,16 @@ final class HelperReceiver {
     private var models: [ObjectIdentifier: HelperIncoming] = [:]
     /// NB6: the transfers this helper holds while it waits for the sender to come back (§13.4). For an id it does not hold it answers `later`: the app may hold it.
     let book = SuperDropReceiveBook()
+    /// NB7: the app's trusted / blocked lists, **read only** (the helper never writes them), and the stranger limits (§14.10).
+    let trustStore: SuperDropTrustStore
+    let admitter: SuperDropAdmitter
 
     init(environment: AppEnvironment, ops: FileOperations) {
         book.answerUnknownAsLater()
         self.environment = environment
         self.ops = ops
+        trustStore = SuperDropTrustStore(settings: SettingsStore(userData: environment.userData), readOnly: true)
+        admitter = SuperDropAdmitter(store: trustStore)
     }
 
     func configure(tls: SuperDropTLS?, name: String, os: SuperDropOS) {
@@ -113,7 +127,17 @@ final class HelperReceiver {
         session.book = book
         let gate = self.gate
         let key = ObjectIdentifier(session)
+        let admitter = self.admitter
         session.onQuestion = { [weak self] question in
+            switch admitter.admit(question.peer) {
+            case .blocked:
+                Self.onMain { self?.blockedRefusals += 1 }
+                return .blocked
+            case .limited(let wait):
+                Self.onMain { self?.limitedRefusals += 1 }
+                return .limited(waitSeconds: wait)
+            case .show: break
+            }
             guard gate.ask(question.peer, key: key) else { return .busy }  // one question at a time from one sender (rule book §9.6)
             Self.onMain { self?.question(question, session: session) }
             return .show
@@ -136,6 +160,9 @@ final class HelperReceiver {
     private func question(_ question: SuperDropReceiverSession.Question, session: SuperDropReceiverSession) {
         handshakes += 1
         let model = HelperIncoming(question: question, session: session)
+        let trust = trustStore.book()
+        model.trusted = trust.isTrusted(question.peer)
+        model.lookalike = trust.lookalike(of: question.peer, name: model.peerName).map { SuperDropNotificationText.oneLine($0.name) } ?? ""
         models[ObjectIdentifier(session)] = model
         incoming.append(model)
         if incoming.count > 24 { incoming.removeAll { !$0.needsAnswer && $0.state != .receiving && incoming.count > 24 } }
@@ -198,7 +225,7 @@ final class HelperReceiver {
         case .tooLarge:
             model.state = .failed
             model.reason = String(localized: "A file is bigger than this Mac’s disk can hold.")
-        case .busy, .senderGaveUp, .cancelledByPeer:
+        case .busy, .limited, .pairingOnly, .senderGaveUp, .cancelledByPeer:
             model.state = .cancelled
             model.reason = String(localized: "“\(sender)” cancelled.")
         case .cancelledByUser: model.state = .cancelled
