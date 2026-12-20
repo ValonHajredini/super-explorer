@@ -28,6 +28,9 @@ public enum SuperDropConnectResult: Equatable, Sendable {
     case notSuperDrop
     /// The TLS handshake failed.
     case tlsFailed
+    /// A retry of a remembered computer: the certificate belongs to another computer than the one remembered at this address. The line was closed at the handshake: nothing was
+    /// read from it, nothing was sent beyond the handshake, and the computer is not added (§19.4).
+    case wrongComputer
     /// Nothing answered, or the line never came up in time.
     case noAnswer
 }
@@ -47,11 +50,12 @@ public final class SuperDropConnectSession: @unchecked Sendable {  // confined t
     /// Called once, on the session's queue.
     public var onResult: (@Sendable (SuperDropConnectResult) -> Void)?
 
-    public init(endpoint: NWEndpoint, tls: SuperDropTLS, timeoutSeconds: Double = Double(SuperDropReceiving.helloSeconds)) {
+    /// `expecting`: the ID a remembered computer had (a quiet retry); the handshake then refuses any other certificate. `nil` = the first time, the certificate gives the ID (§8.3).
+    public init(endpoint: NWEndpoint, tls: SuperDropTLS, expecting: SuperDropID? = nil, timeoutSeconds: Double = Double(SuperDropReceiving.helloSeconds)) {
         queue = DispatchQueue(label: "app.superexplorer.superdrop.connect")
         let refusal = SuperDropRefusal()
         self.refusal = refusal
-        let connection = NWConnection(to: endpoint, using: tls.parameters(expecting: nil, onRefused: { refusal.set($0) }))
+        let connection = NWConnection(to: endpoint, using: tls.parameters(expecting: expecting, onRefused: { refusal.set($0) }))
         line = SuperDropLine(connection: connection, queue: queue)
         self.timeoutSeconds = timeoutSeconds
     }
@@ -99,6 +103,7 @@ public final class SuperDropConnectSession: @unchecked Sendable {  // confined t
     /// The system's error text, read the way the line gives it (`"\(NWError)"`): a refusal or a missing route is "nothing answered"; the handshake the other end broke is a TLS failure.
     static func classify(_ text: String, refusal: String?) -> SuperDropConnectResult {
         if let refusal {
+            if refusal.hasPrefix("wrong computer") { return .wrongComputer }
             if refusal.hasPrefix("wrong protocol") || refusal.hasPrefix("no certificate") { return .notSuperDrop }
             return .tlsFailed
         }

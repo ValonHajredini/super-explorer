@@ -84,6 +84,20 @@ public enum SuperDropCheckStatus: String, Equatable, Sendable {
 
 public enum SuperDropCheckID: String, CaseIterable, Sendable {
     case running, localNetwork, firewall, network, vpn, visibility, found, versions
+
+    /// The check's name in a sentence that points at it ("Fix “Local Network access” first").
+    public var name: String {
+        switch self {
+        case .running: String(localized: "Super Drop is running")
+        case .localNetwork: String(localized: "Local Network access")
+        case .firewall: String(localized: "The firewall")
+        case .network: String(localized: "A network")
+        case .vpn: String(localized: "A VPN")
+        case .visibility: String(localized: "Who can see this Mac")
+        case .found: String(localized: "Computers on this network")
+        case .versions: String(localized: "Versions")
+        }
+    }
 }
 
 public struct SuperDropCheck: Equatable, Sendable, Identifiable {
@@ -107,6 +121,9 @@ public struct SuperDropCheck: Equatable, Sendable, Identifiable {
 public enum SuperDropDiagnosis {
     /// How long the app looks before "no other computer has answered" is a problem (§19.1.1).
     public static let lookSeconds = 15.0
+
+    /// The checks "computers are found" cannot be judged without (§19.1.1).
+    public static let prerequisites: Set<SuperDropCheckID> = [.running, .localNetwork, .network]
 
     public static func checks(for facts: SuperDropDiagnosisFacts) -> [SuperDropCheck] {
         let first = [running(facts), localNetwork(facts), firewall(facts), network(facts), vpn(facts), visibility(facts)]
@@ -173,8 +190,12 @@ public enum SuperDropDiagnosis {
     }
 
     static func found(_ f: SuperDropDiagnosisFacts, earlier: [SuperDropCheck]) -> SuperDropCheck {
-        if earlier.contains(where: { $0.status == .problem }) {
-            return SuperDropCheck(.found, .unknown, String(localized: "Not checked yet. Fix the problem above first."))
+        // §19.1.1: looking for computers needs three things: a running service, the system's leave to use the local network and a network. The firewall, a VPN and
+        // who can see this Mac are independent facts about this Mac (they may be the reason nothing is found, and each is judged on its own), so they never hold this check back.
+        if let blocking = earlier.first(where: { Self.prerequisites.contains($0.id) && $0.status == .problem }) {
+            return SuperDropCheck(
+                .found, .unknown,
+                String(localized: "\(SuperDropCheckID.found.name): not checked yet. Fix “\(blocking.id.name)” first."))
         }
         let guestHint = String(localized: "Guest networks and some office networks keep computers apart — try another network, or connect by address.")
         if !f.unreachable.isEmpty, f.unreachable.count >= f.computersOnMap {

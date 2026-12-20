@@ -124,3 +124,26 @@ public enum SuperDropConnectText {
     public static func notNeeded(_ name: String) -> String { String(localized: "\(name) is already on the map.") }
     public static let addedByAddress = String(localized: "Added by address")
 }
+
+/// NB12 (rule book §19.4): which of this Mac's own addresses are shown as "Address:" in its block. Pure; the app reads the interfaces and hands them over.
+/// Only addresses another computer on the network can use: never loopback (127.x), never link-local (169.254.x, a cable with no router), never a tunnel or a bridge
+/// (only `en…` interfaces: Wi-Fi, Ethernet, adapters), never an address that is not IPv4 text. Ordered by interface name, every one listed once.
+public enum SuperDropLocalAddresses {
+    public static func choose(from interfaces: [(name: String, address: String)]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in interfaces.sorted(by: { ($0.name, $0.address) < ($1.name, $1.address) }) {
+            guard item.name.hasPrefix("en"), SuperDropTypedAddress.parse(item.address)?.kind == .ipv4 else { continue }
+            let octets = item.address.split(separator: ".").compactMap { Int($0) }
+            guard octets.count == 4, octets[0] != 127, octets[0] != 0, octets[0] < 224, !(octets[0] == 169 && octets[1] == 254) else { continue }
+            if seen.insert(item.address).inserted { result.append(item.address) }
+        }
+        return result
+    }
+
+    /// The text of the "Address:" line: each address with `:port` only when the port is not the default, several joined by ", ".
+    public static func text(addresses: [String], port: Int) -> String? {
+        let lines = addresses.map { SuperDropTypedAddress(host: $0, port: port, kind: .ipv4).text }
+        return lines.isEmpty ? nil : lines.joined(separator: ", ")
+    }
+}

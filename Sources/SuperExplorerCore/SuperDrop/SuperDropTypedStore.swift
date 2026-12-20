@@ -11,8 +11,11 @@ public struct SuperDropTypedEntry: Codable, Equatable, Sendable {
     /// The last time the computer answered.
     public var lastSeen: Date
     public var appVersion: String?
+    /// The fingerprints of the networks this computer answered on when it was added or last answered (never shown, never sent). A quiet retry runs only on one of them (§19.4);
+    /// none (the network could not be told) = never retried by itself.
+    public var networks: [String]
 
-    public init(id: SuperDropID, name: String, os: String, model: String? = nil, address: String, lastSeen: Date, appVersion: String? = nil) {
+    public init(id: SuperDropID, name: String, os: String, model: String? = nil, address: String, lastSeen: Date, appVersion: String? = nil, networks: [String] = []) {
         self.id = id
         self.name = name
         self.os = os
@@ -20,9 +23,16 @@ public struct SuperDropTypedEntry: Codable, Equatable, Sendable {
         self.address = address
         self.lastSeen = lastSeen
         self.appVersion = appVersion
+        self.networks = Self.cleaned(networks)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, os, model, address, lastSeen, appVersion }
+    /// Only fingerprints this version makes, no repeats, at most 8 (a settings file may hold anything).
+    static func cleaned(_ networks: [String]) -> [String] {
+        var seen = Set<String>()
+        return Array(networks.filter { SuperDropNetworkFingerprint.isFingerprint($0) && seen.insert($0).inserted }.prefix(8))
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, os, model, address, lastSeen, appVersion, networks }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -38,6 +48,7 @@ public struct SuperDropTypedEntry: Codable, Equatable, Sendable {
         let seen = (try? c.decodeIfPresent(Double.self, forKey: .lastSeen)) ?? 0
         lastSeen = Date(timeIntervalSince1970: seen.isFinite ? seen : 0)
         appVersion = ((try? c.decodeIfPresent(String.self, forKey: .appVersion)) ?? nil).flatMap { SuperDropAppVersion.valid($0) }
+        networks = Self.cleaned(((try? c.decodeIfPresent([String].self, forKey: .networks)) ?? nil) ?? [])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -49,6 +60,7 @@ public struct SuperDropTypedEntry: Codable, Equatable, Sendable {
         try c.encode(address, forKey: .address)
         try c.encode(lastSeen.timeIntervalSince1970.isFinite ? lastSeen.timeIntervalSince1970.rounded() : 0, forKey: .lastSeen)
         try c.encodeIfPresent(appVersion, forKey: .appVersion)
+        if !networks.isEmpty { try c.encode(networks, forKey: .networks) }
     }
 }
 
@@ -117,5 +129,22 @@ public struct SuperDropTypedStore: Sendable {
         change(&book)
         if book != before { try? settings.set(Self.namespace, book) }
         return book
+    }
+}
+
+/// NB12 (rule book §19.4): whether a remembered computer may be tried again quietly now. Pure. **A retry is an outgoing line that shows this Mac's certificate (its ID) to whatever
+/// answers at that address**, so it follows what this Mac shows of itself on the network it is on:
+/// * Nobody here: no retry at all (this Mac does not show itself on this network).
+/// * Only trusted computers: only a computer that is trusted.
+/// * Only on a network the computer answered on (its fingerprint is in `entry.networks`): a café or a hotspot never gets a line meant for the office. A network that cannot be told
+///   (no fingerprint, or still being read) retries nothing.
+public enum SuperDropTypedRetry {
+    public static func mayRetry(entry: SuperDropTypedEntry, mode: SuperDropVisibility, entryIsTrusted: Bool, currentNetworks: [String]) -> Bool {
+        switch mode {
+        case .nobody: return false
+        case .trusted: if !entryIsTrusted { return false }
+        case .everyone: break
+        }
+        return !Set(entry.networks).isDisjoint(with: currentNetworks)
     }
 }

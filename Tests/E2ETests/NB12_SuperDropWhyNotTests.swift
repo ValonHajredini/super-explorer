@@ -57,6 +57,9 @@ struct SuperDropWhyNotTests {
             let s0 = try await anna.app.state()
             #expect(Self.why(s0)["checks"].array.compactMap { $0["id"].string } == ["running", "localNetwork", "firewall", "network", "vpn", "visibility", "found", "versions"], "the fixed order")
             #expect(Self.check(s0, "running")["status"].string == "ok")
+            let names = ["running": "Super Drop is running", "localNetwork": "Local Network access", "firewall": "The firewall", "network": "A network", "vpn": "A VPN", "visibility": "Who can see this Mac", "found": "Computers on this network", "versions": "Versions"]
+            let els0 = try await anna.app.elements()
+            for (id, name) in names { #expect(els0.first { $0.identifier == "superdrop.why.name:\(id)" }?.text == name || els0.first { $0.identifier == "superdrop.why.name:\(id)" }?.label == name, "the row of \(id) names its check") }
             #expect(Self.check(s0, "visibility")["status"].string == "ok")
             #expect(Self.check(s0, "found")["status"].string == "unknown", "still looking: \(Self.check(s0, "found"))")
             #expect(Self.why(s0)["firewallReads"].int == nil || Self.why(s0)["firewallReads"].int ?? 0 >= 0)
@@ -68,7 +71,7 @@ struct SuperDropWhyNotTests {
             let s1 = try await anna.app.state()
             #expect(Self.check(s1, "localNetwork")["sentence"].string == "macOS doesn’t allow Super Explorer to find computers on your network.")
             #expect(Self.check(s1, "localNetwork")["fix"].string == "openPrivacySettings")
-            #expect(Self.check(s1, "found")["sentence"].string == "Not checked yet. Fix the problem above first.", "later checks wait for the first problem")
+            #expect(Self.check(s1, "found")["sentence"].string == "Computers on this network: not checked yet. Fix “Local Network access” first.", "the look waits for what it depends on, and names it")
             #expect(Self.why(s1)["firstProblem"].string == "localNetwork")
             _ = try await anna.app.waitForElement(timeout: 5, "the fix button") { $0.identifier == "superdrop.why.fix:localNetwork" }
             try await anna.app.click(identifier: "superdrop.why.fix:localNetwork")
@@ -144,7 +147,7 @@ struct SuperDropWhyNotTests {
             let address = try #require(Self.sd(s)["address"].string)
             #expect(address.hasPrefix("127.0.0.1"), "this computer's address: \(address)")
             let els = try await anna.app.elements()
-            let shownAddress = els.first { $0.identifier.contains("superdrop.me.address") }  // SwiftUI joins the ids of two lines of one node ("a-b")
+            let shownAddress = els.first { $0.identifier == "superdrop.me.address" }
             #expect(shownAddress != nil && [shownAddress?.text, shownAddress?.label, shownAddress?.value].contains { ($0 ?? "").contains(address) }, "the address on my block: \(String(describing: shownAddress)) vs \(address); mine: \(els.filter { $0.identifier.hasPrefix("superdrop.me") }.map { "\($0.identifier)=\($0.text)" })")
 
             try await anna.app.click(identifier: "superdrop.why.fix:found")
@@ -265,6 +268,85 @@ struct SuperDropWhyNotTests {
         await zoe.app.quit()
     }
 
+    // MARK: 2b · a remembered address is tried quietly, and only where it was added and only when this Mac shows itself (§19.4)
+
+    @Test("A remembered address is not tried while this Mac is Nobody here, nor on another network; a certificate of another computer closes at once and adds nothing")
+    func quietRetriesKeepTheirRules() async throws {
+        var netA = try Net()
+        var netB = try Net()
+        defer { netA.delete(); netB.delete() }
+        let anna = try await netA.launch("ANNA-MBP")
+        let office = try await netB.launch("OFFICE-PC")
+        var annaApp = anna
+        func relaunch(_ env: [String: String] = [:]) async throws {
+            await annaApp.app.quit()
+            try? FileManager.default.removeItem(at: anna.userData.appendingPathComponent("settings/session.json"))
+            let again = try await SuperDropReceiveWhenClosedTests.relaunch(anna, netA, env: env)
+            annaApp = Computer(name: anna.name, app: again, home: anna.home, userData: anna.userData)
+            try await annaApp.openMap()
+        }
+        do {
+            try await anna.openMap()
+            try await office.openMap()
+            let officeID = try await office.id()
+            let officeAddress = try #require(try await office.sd()["address"].string)
+            let wrong = anna.userData.appendingPathComponent("e2e-superdrop-connect.json")
+            try JSONSerialization.data(withJSONObject: ["address": officeAddress]).write(to: wrong)
+            _ = try await anna.app.command("superdrop.test.connect-to")
+            try await anna.app.waitUntil(timeout: 20, "Office is on the map by its address") { !Self.peer($0, officeID).isNull }
+            try await anna.app.waitForNoSheet()
+            let s0 = try await anna.app.state()
+            #expect(Self.sd(s0)["typed"].array.first?["networks"].int == 1, "the entry remembers the network it answered on")
+
+            // 1 · Nobody here: the remembered address is not touched, not even a handshake reaches the other computer
+            _ = try await anna.app.command("superdrop.visibility.nobody")
+            try await anna.app.waitUntil(timeout: 8, "Anna is Nobody here") { Self.sd($0)["visibility"]["mode"].string == "nobody" }
+            try await relaunch()
+            try await annaApp.app.waitUntil(timeout: 20, "the quiet retry was considered and refused") { (Self.connect($0)["retriesSkipped"].int ?? 0) >= 1 }
+            let h1 = try await annaApp.app.state()
+            #expect(Self.connect(h1)["retries"].int == 0, "no retry while Nobody")
+            #expect(Self.peer(h1, officeID)["offline"].bool != false, "Office is not on the map as a computer that is there (grey or absent): \(Self.peer(h1, officeID))")
+
+            // 2 · Everyone again: now it is tried, and Office is back
+            _ = try await annaApp.app.command("superdrop.visibility.everyone")
+            try await annaApp.app.waitUntil(timeout: 25, "Office is back by the remembered address") { !Self.peer($0, officeID).isNull }
+            let h2 = try await annaApp.app.state()
+            #expect((Self.connect(h2)["retries"].int ?? 0) >= 1)
+
+            // 3 · another network (a café where this Mac shows itself): the address was added at home, so it is not tried
+            try await relaunch(["SE_SUPERDROP_NETWORK_ID": "cafe"])
+            _ = try await annaApp.app.command("superdrop.visibility.everyone")
+            try await annaApp.app.waitUntil(timeout: 8, "Anna shows herself in the café") { Self.sd($0)["visibility"]["mode"].string == "everyone" }
+            try await relaunch(["SE_SUPERDROP_NETWORK_ID": "cafe"])
+            try await annaApp.app.waitUntil(timeout: 20, "considered and refused in the café") { (Self.connect($0)["retriesSkipped"].int ?? 0) >= 1 }
+            let h3 = try await annaApp.app.state()
+            #expect(Self.connect(h3)["retries"].int == 0 && Self.peer(h3, officeID)["offline"].bool != false, "not tried on another network")
+
+            // 4 · the address now answers with a certificate of ANOTHER computer: closed at once, nothing is added, the entry stays as it was
+            await annaApp.app.quit()  // (so the file is not written while it is changed; `relaunch` quits a second time, which is harmless)
+            let store = anna.userData.appendingPathComponent("settings/superdrop-typed.json")
+            let text = try String(contentsOf: store, encoding: .utf8)
+            #expect(text.contains(officeID))
+            let impostor = (officeID.first == "A" ? "B" : "A") + officeID.dropFirst()  // another computer's ID, in the same shape
+            try text.replacingOccurrences(of: officeID, with: impostor).write(to: store, atomically: true, encoding: .utf8)
+            try await relaunch()
+            try await annaApp.app.waitUntil(timeout: 25, "the retry ran and said wrong computer") { Self.connect($0)["log"].array.contains { $0["outcome"].string == "wrong-computer" } }
+            let h4 = try await annaApp.app.state()
+            #expect(Self.peer(h4, officeID).isNull, "the computer that really answered was not added")
+            #expect(Self.sd(h4)["typed"].array.allSatisfy { $0["live"].bool == false }, "the remembered one did not come alive")
+            #expect(Self.peer(h4, impostor).isNull || Self.peer(h4, impostor)["offline"].bool == true, "it stays grey")
+            #expect(Self.sd(h4)["typed"].array.count == 1 && Self.sd(h4)["typed"].array.first?["id"].string == impostor, "the entry is as it was")
+            let officeIncoming = Self.sd(try await office.app.state())["incoming"].array
+            #expect(Self.sd(h4)["outgoing"].array.isEmpty && officeIncoming.isEmpty, "nothing was sent or asked")
+        } catch {
+            await annaApp.app.quit()
+            await office.app.quit()
+            throw error
+        }
+        await annaApp.app.quit()
+        await office.app.quit()
+    }
+
     // MARK: 3 · a computer that needs an update
 
     @Test("An older computer is named on both maps with the reason; Send Files… is dimmed; Check for Updates runs the update check; nothing is sent or asked")
@@ -272,7 +354,7 @@ struct SuperDropWhyNotTests {
         var net = try Net()
         defer { net.delete() }
         let (anna, office) = try await SuperDropSendTests.pair(
-            &net, a: ["SE_SUPERDROP_PROTOCOLS": "2", "SE_SUPERDROP_APP_VERSION": "2.0.0", "SE_UPDATE_FEED": "http://127.0.0.1:9/none"], b: ["SE_SUPERDROP_APP_VERSION": "0.9.0"])
+            &net, a: ["SE_SUPERDROP_PROTOCOLS": "2", "SE_SUPERDROP_APP_VERSION": "2.0.0"], b: ["SE_SUPERDROP_APP_VERSION": "0.9.0", "SE_UPDATE_FEED": "http://127.0.0.1:9/none"])
         do {
             let annaID = try await anna.id()
             let officeID = try await office.id()
@@ -281,10 +363,10 @@ struct SuperDropWhyNotTests {
             try await office.app.waitUntil(timeout: 15, "Anna is newer, on Office's map") { !(Self.sd($0)["incompatible"].array.first { $0["id"].string == annaID }?.isNull ?? true) }
             let onAnna = try #require(Self.sd(try await anna.app.state())["incompatible"].array.first { $0["id"].string == officeID })
             #expect(onAnna["subtitle"].string == "Needs an update")
-            #expect(onAnna["reason"].string == "OFFICE-PC has Super Explorer 0.9.0, which can’t send to this one. It needs an update.", "\(onAnna["reason"])")
+            #expect(onAnna["reason"].string == "OFFICE-PC has Super Explorer 0.9.0, which can’t work with this one. It needs an update.", "\(onAnna["reason"])")
             let onOffice = try #require(Self.sd(try await office.app.state())["incompatible"].array.first { $0["id"].string == annaID })
             #expect(onOffice["subtitle"].string == "Newer version of Super Explorer")
-            #expect(onOffice["reason"].string == "This Mac needs an update to send to ANNA-MBP.")
+            #expect(onOffice["reason"].string == "This Mac needs an update to work with ANNA-MBP.")
 
             // Send Files… is dimmed on both, with the reason under the node
             for (computer, other, reason) in [(anna, officeID, onAnna["reason"].string ?? ""), (office, annaID, onOffice["reason"].string ?? "")] {
@@ -298,15 +380,16 @@ struct SuperDropWhyNotTests {
             let h12 = try await anna.app.state()
             let h13 = try await office.app.state()
             #expect(Self.sd(h12)["outgoing"].array.isEmpty && Self.sd(h13)["incoming"].array.isEmpty, "nothing was sent or asked")
+            // Check for Updates belongs to the Mac that is the old one: Office has it (and it runs the same check as the menu), Anna's Office is the old one, so her map has none
+            let annaEls = try await anna.app.elements()
+            #expect(annaEls.first { $0.identifier == "superdrop.check-updates:\(officeID)" } == nil, "the newer Mac has nothing to update, so no button")
             _ = try await anna.app.screenshot("NB12-needs-update")
-
-            // Check for Updates runs the same check as the menu (on the older side the newer one has nothing to find, but the check runs)
-            let before = try await anna.app.state().feature("updates")["requests"].int ?? 0
-            try await anna.app.click(identifier: "superdrop.check-updates:\(officeID)")
-            try await anna.app.waitUntil(timeout: 10, "the update check ran") { ($0.feature("updates")["requests"].int ?? 0) > before }
             try await office.app.click(identifier: "superdrop.peer:\(annaID)")
-            let h14 = try await office.app.elements()
-            #expect(h14.first { $0.identifier == "superdrop.check-updates:\(annaID)" } != nil, "Office has the button too")
+            _ = try await office.app.waitForElement(timeout: 8, "Office's button") { $0.identifier == "superdrop.check-updates:\(annaID)" }
+            let before = try await office.app.state().feature("updates")["requests"].int ?? 0
+            try await office.app.click(identifier: "superdrop.check-updates:\(annaID)")
+            try await office.app.waitUntil(timeout: 10, "the update check ran") { ($0.feature("updates")["requests"].int ?? 0) > before }
+            _ = try await office.app.screenshot("NB12-needs-update-older")
 
             // the checklist lists it: on the older computer's map it says what to do, on the newer one it names the computer
             try await Self.openPanel(anna)

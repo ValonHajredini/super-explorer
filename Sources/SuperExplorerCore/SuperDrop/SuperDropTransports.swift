@@ -123,6 +123,7 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
         let wasAnnouncing = announcing
         announcing = new != nil
         if wasAnnouncing == announcing, new == nil { return }
+        if announcing && !wasAnnouncing { usePreferred = true }
         listenerRetry?.cancel()
         listenerRetry = nil
         listener?.cancel()
@@ -175,7 +176,8 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
             let parameters = makeParameters()
             parameters.includePeerToPeer = false
             let listener: NWListener
-            if usePreferred, let preferredPort, let port = NWEndpoint.Port(rawValue: preferredPort) {
+            // §19.3: the fixed port is for a computer that shows itself (an address typed for it works); a computer that is "Nobody" here answers nobody and has no reason to be found at a known port
+            if announcing, usePreferred, let preferredPort, let port = NWEndpoint.Port(rawValue: preferredPort) {
                 listener = try NWListener(using: parameters, on: port)
             } else {
                 listener = try NWListener(using: parameters)
@@ -199,7 +201,7 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
             listener.start(queue: .main)
             self.listener = listener
         } catch {
-            if usePreferred, preferredPort != nil {
+            if announcing, usePreferred, preferredPort != nil {
                 // the stable port could not be taken: any port, at once (the address then shows its port)
                 usePreferred = false
                 startListener()
@@ -228,7 +230,7 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
             advertising = false
             current.cancel()
             listener = nil
-            if usePreferred, preferredPort != nil, case .posix(let code) = error, code == .EADDRINUSE {
+            if announcing, usePreferred, preferredPort != nil, case .posix(let code) = error, code == .EADDRINUSE {
                 usePreferred = false
                 startListener()
                 return

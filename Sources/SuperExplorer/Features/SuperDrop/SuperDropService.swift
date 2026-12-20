@@ -79,6 +79,9 @@ final class SuperDropService {
     private(set) var unreachable: Set<SuperDropID> = []
     /// Whether a computer was ever on the map in this run.
     private(set) var sawComputer = false
+    /// Quiet retries made and held back by the rule (test state).
+    private(set) var typedRetries = 0
+    private(set) var typedRetriesSkipped = 0
     /// How often a typed connection was tried, and what the last one said (test state).
     private(set) var connectLog: [[String: String]] = []
 
@@ -325,6 +328,7 @@ final class SuperDropService {
         transport.setAnnouncement(Self.hello(me, mode: mode))
         visibilityRepublished += 1
         SuperDropExchanges.shared.refreshHiddenPauses()
+        retryTyped()
     }
 
     /// How often the announcement was changed for a new mode (test state).
@@ -516,15 +520,15 @@ extension SuperDropService {
     var myAddressText: String? {
         guard started, let port = linePort else { return nil }
         let environment = AppServices.shared.environment
-        let host: String?
-        if environment.isE2E, environment.superDropNetworkDir != nil { host = "127.0.0.1" } else { host = SuperDropMyAddress.primaryIPv4() }
-        guard let host else { return nil }
-        return SuperDropTypedAddress(host: host, port: Int(port), kind: .ipv4).text
+        // only under e2e with a folder for a network the computers are on this very Mac: loopback is the one address that works there; a real run never shows it
+        let hosts = environment.isE2E && environment.superDropNetworkDir != nil ? ["127.0.0.1"] : SuperDropMyAddress.lanIPv4s()
+        return SuperDropLocalAddresses.text(addresses: hosts, port: Int(port))
     }
 
     /// Reach the computer at an address the person typed (§19.4): an ordinary line, the certificate gives its ID, its hello says who it is; nothing is sent.
     /// It never skips what the other computer decides (it may refuse), and what this Mac decides (a blocked computer is not added).
-    func connect(typed text: String, quiet: Bool = false, completion: @escaping @MainActor (ConnectOutcome) -> Void) {
+    /// `expecting`: the ID the computer at this address had (a quiet retry of a remembered one): the handshake refuses any other certificate, so nothing is read from it, sent to it or added.
+    func connect(typed text: String, quiet: Bool = false, expecting: SuperDropID? = nil, completion: @escaping @MainActor (ConnectOutcome) -> Void) {
         guard let address = SuperDropTypedAddress.parse(text), let endpoint = address.endpoint else {
             completion(.failed(SuperDropConnectText.notAnAddress))
             return
@@ -533,7 +537,7 @@ extension SuperDropService {
             completion(.failed(String(localized: "Super Drop isn’t running on this Mac.")))
             return
         }
-        let session = SuperDropConnectSession(endpoint: endpoint, tls: connectTLS)
+        let session = SuperDropConnectSession(endpoint: endpoint, tls: connectTLS, expecting: expecting)
         connectSessions.append(session)
         session.onResult = { [weak self, weak session] result in
             DispatchQueue.main.async {
@@ -569,7 +573,8 @@ extension SuperDropService {
                 version: versions.max() ?? 1, id: info.id, name: name, os: SuperDropOS(token: info.os), appVersion: info.appVersion, oldestVersion: versions.min() ?? 1)
             let wasOnMap = peers.contains { $0.id == info.id && !$0.isOffline } && typedLive[info.id] == nil
             typedLive[info.id] = TypedComputer(hello: hello, endpoint: endpoint, address: address.text)
-            let entry = SuperDropTypedEntry(id: info.id, name: name, os: info.os, address: address.text, lastSeen: Date(), appVersion: info.appVersion)
+            let entry = SuperDropTypedEntry(
+                id: info.id, name: name, os: info.os, address: address.text, lastSeen: Date(), appVersion: info.appVersion, networks: currentNetworkFingerprints())
             typedBook = typedStore.update { $0.remember(entry) }
             unreachable.remove(info.id)
             applyRecords()
@@ -581,6 +586,9 @@ extension SuperDropService {
         case .notSuperDrop:
             log("not-super-drop")
             return .failed(SuperDropConnectText.notSuperDrop(shown))
+        case .wrongComputer:
+            log("wrong-computer")
+            return .failed(SuperDropConnectText.tlsFailed(shown))
         case .tlsFailed:
             log("tls")
             return .failed(SuperDropConnectText.tlsFailed(shown))
@@ -591,11 +599,28 @@ extension SuperDropService {
     }
 
     /// Quietly try every remembered computer again (at launch and when the network changes): the ones that answer are on the map; the others stay grey. No sheet, no word.
+    /// §19.4: a retry shows this Mac's certificate to whatever answers at the address, so `SuperDropTypedRetry` decides first: not while this Mac is hidden on this network, only
+    /// trusted computers while it shows itself to those, and only on a network the computer answered on. The handshake then accepts that computer's ID and no other.
+    /// A never-used user has no service (`started`) and no remembered computers.
     func retryTyped() {
-        guard started else { return }
-        for entry in typedBook.entries where typedLive[entry.id] == nil {
-            connect(typed: entry.address, quiet: true) { _ in }
+        guard started, isInUse else { return }
+        let visibility = SuperDropVisibilityCenter.shared
+        guard !visibility.isPending else { return }
+        let networks = currentNetworkFingerprints()
+        let trust = SuperDropTrust.shared
+        for entry in typedBook.entries where typedLive[entry.id] == nil && !trust.isBlocked(entry.id) {
+            guard SuperDropTypedRetry.mayRetry(entry: entry, mode: visibility.mode, entryIsTrusted: trust.isTrusted(entry.id), currentNetworks: networks) else {
+                typedRetriesSkipped += 1
+                continue
+            }
+            typedRetries += 1
+            connect(typed: entry.address, quiet: true, expecting: entry.id) { _ in }
         }
+    }
+
+    /// The networks this Mac is on now (fingerprints only; a link that cannot be told adds none).
+    func currentNetworkFingerprints() -> [String] {
+        SuperDropVisibilityCenter.shared.links.compactMap { $0.isPending ? nil : $0.fingerprint }
     }
 
     /// Take a computer off the map that was added by address, and forget its address (the node's menu: "Forget Address").
@@ -668,24 +693,21 @@ extension SuperDropService {
 
 /// This Mac's own address for the line under its name (§19.3): the first IPv4 address of a wired or Wi-Fi interface that is not link-local.
 enum SuperDropMyAddress {
-    static func primaryIPv4() -> String? {
+    static func lanIPv4s() -> [String] {
         var head: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&head) == 0, let first = head else { return nil }
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
         defer { freeifaddrs(head) }
-        var candidates: [(String, String)] = []
+        var candidates: [(name: String, address: String)] = []
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let entry = cursor {
             defer { cursor = entry.pointee.ifa_next }
             let flags = Int32(entry.pointee.ifa_flags)
             guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let addr = entry.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
             let name = String(cString: entry.pointee.ifa_name)
-            guard name.hasPrefix("en") else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
-            let text = String(cString: host)
-            if text.hasPrefix("169.254.") { continue }
-            candidates.append((name, text))
+            candidates.append((name, String(cString: host)))
         }
-        return candidates.sorted { $0.0 < $1.0 }.first?.1
+        return SuperDropLocalAddresses.choose(from: candidates)
     }
 }

@@ -164,7 +164,13 @@ struct SuperDropMapView: View {
             .opacity(SuperDropWhyModel.shared.isOpen ? 0.15 : 1)
             // NB12 (§19.1): the checks sit ON the map, over the top of it, never in a window of their own
             .overlay(alignment: .top) {
-                if SuperDropWhyModel.shared.isOpen { SuperDropWhyPanel(why: SuperDropWhyModel.shared) }
+                if SuperDropWhyModel.shared.isOpen {
+                    // the card never grows past the room the map has: at the smallest map its rows scroll (§19.1)
+                    GeometryReader { geometry in
+                        SuperDropWhyPanel(why: SuperDropWhyModel.shared, maxHeight: geometry.size.height)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    }
+                }
             }
             SuperDropWhyLine(why: SuperDropWhyModel.shared)
             // NB7: a computer that wants to trust this one asks with a small card of its own (§14.6)
@@ -303,6 +309,7 @@ struct SuperDropMapView: View {
                     diameter: meSize, isMe: true, colour: SuperDropProfileCenter.shared.profile.colour
                 )
                 .position(Self.blockCenter(disc: plan.center, diameter: meSize))
+                ownLines(below: plan.center, diameter: meSize)
                 ForEach(service.peers) { peer in
                     node(
                         id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
@@ -462,9 +469,12 @@ struct SuperDropMapView: View {
                         .frame(maxWidth: 190)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("superdrop.update-reason:\(peer.id.string)")
-                    Button(String(localized: "Check for Updates")) { SuperDropWhyModel.shared.perform(.checkForUpdates) }
-                        .controlSize(.small)
-                        .accessibilityIdentifier("superdrop.check-updates:\(peer.id.string)")
+                    // only on the Mac that is the old one: when the OTHER computer needs the update, this button would change nothing (§19.6)
+                    if compat.thisNeedsUpdate {
+                        Button(String(localized: "Check for Updates")) { SuperDropWhyModel.shared.perform(.checkForUpdates) }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("superdrop.check-updates:\(peer.id.string)")
+                    }
                 }
                 if let seen = peer.lastSeen {
                     // a computer that is away cannot be sent to: the reason is in words, not only a dimmed button
@@ -542,9 +552,11 @@ struct SuperDropMapView: View {
         let names = outgoing?.state == .sent && outgoing?.names != nil ? Self.namesHeight + 4 : 0
         let held = exchanges.heldIncoming(for: peer.id) != nil ? Self.statusHeight + Self.buttonHeight + 4 : 0
         let status = outgoing == nil ? 0 : Self.statusHeight + names
-        let compatible = service.incompatibility(of: peer.id) == nil
+        let incompatibility = service.incompatibility(of: peer.id)
+        let compatible = incompatibility == nil
+        let updateButton = incompatibility?.thisNeedsUpdate == true ? Self.buttonHeight + 8 : 0
         let reason = service.selected == peer.id && peer.isOffline && outgoing?.isActive != true ? Self.statusHeight + 4
-            : (service.selected == peer.id && !compatible && outgoing?.isActive != true ? Self.statusHeight * 3 + 4 + Self.buttonHeight + 8 : 0)
+            : (service.selected == peer.id && !compatible && outgoing?.isActive != true ? Self.statusHeight * 3 + 4 + updateButton : 0)
         let button = hasButton ? Self.buttonHeight + reason : 0
         let trust = trustParts(for: peer).height
         let rest = held + (held > 0 && status + button > 0 ? 4 : 0) + status + button + (status > 0 && button > 0 ? 4 : 0)
@@ -634,47 +646,12 @@ struct SuperDropMapView: View {
                     .lineLimit(1)
             }
             .frame(width: 150)
-            .overlay(alignment: .bottom) {
-                if isMe {
-                    // NB9 (§16.1): what this computer shows of itself on this network. It hangs under the words and is no part of the node's
-                    // layout, so the map's room (and the card's) is what it was; the ring strokes still give way to it (`blocks`).
-                    Text(SuperDropVisibilityCenter.shared.stateText)
-                        .font(.caption)
-                        // orange only while the question is open (a new network nobody answered yet); a choice the person made is plain secondary text
-                        .foregroundStyle(SuperDropVisibilityCenter.shared.isNew ? Color.orange : Color.secondary)
-                        .lineLimit(1)
-                        .offset(y: Self.stateHeight)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(SuperDropVisibilityCenter.shared.stateText)
-                        .accessibilityIdentifier("superdrop.me.state")
-                }
-            }
-            .background(alignment: .bottom) {
-                // NB12 (§19.3): and under it where other computers can reach this one by typing; a number the person can read out or copy
-                if isMe, let address = service.myAddressText {
-                    Text(String(localized: "Address: \(address)"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .offset(y: Self.stateHeight * 2)
-                        .help(String(localized: "Type this address on the other computer to connect to this one."))
-                        .contextMenu {
-                            Button(String(localized: "Copy Address")) {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(address, forType: .string)
-                            }
-                        }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(String(localized: "Address: \(address)"))
-                        .accessibilityIdentifier("superdrop.me.address")
-                }
-            }
             .opacity(!isMe && SuperDropTrust.shared.isBlocked(id) ? 0.45 : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // this Mac's node keeps its children: the line under it says who can see this Mac (NB9) and is an element of its own
-        .accessibilityElement(children: isMe ? .contain : .ignore)
+        // the lines under this Mac's node are elements of their own, siblings of the node (`ownLines`), never children of it
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road, lastSeen: lastSeen))
         .accessibilityActions {
             if !isMe { nodeActions(id: id, offline: offline) }
@@ -690,6 +667,43 @@ struct SuperDropMapView: View {
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(String(localized: "ID \(id.string)"))
+    }
+
+    /// NB9 (§16.1) and NB12 (§19.4): the two lines under this computer's own node, what it shows of itself on this network and where other computers reach it by typing. They hang under
+    /// the words, are no part of the node's layout (the map's room is what it was; the ring strokes still give way to them, `blocks`) and are **two elements of their own, each with its own
+    /// identifier** — as children of the node SwiftUI joined their identifiers ("a-b"), so a test (and VoiceOver) could not tell them apart.
+    @ViewBuilder private func ownLines(below disc: CGPoint, diameter: CGFloat) -> some View {
+        let address = service.myAddressText
+        let lines = CGFloat(address == nil ? 1 : 2)
+        VStack(spacing: 0) {
+            Text(SuperDropVisibilityCenter.shared.stateText)
+                .font(.caption)
+                // orange only while the question is open (a new network nobody answered yet); a choice the person made is plain secondary text
+                .foregroundStyle(SuperDropVisibilityCenter.shared.isNew ? Color.orange : Color.secondary)
+                .lineLimit(1)
+                .frame(height: Self.stateHeight)
+                .accessibilityLabel(SuperDropVisibilityCenter.shared.stateText)
+                .accessibilityIdentifier("superdrop.me.state")
+            if let address {
+                Text(String(localized: "Address: \(address)"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(height: Self.stateHeight)
+                    .help(String(localized: "Type this address on the other computer to connect to this one."))
+                    .contextMenu {
+                        Button(String(localized: "Copy Address")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(address, forType: .string)
+                        }
+                    }
+                    .accessibilityLabel(String(localized: "Address: \(address)"))
+                    .accessibilityIdentifier("superdrop.me.address")
+            }
+        }
+        .frame(maxWidth: 230)
+        .position(x: disc.x, y: disc.y + diameter / 2 + Self.labelHeight + lines * Self.stateHeight / 2)
     }
 
     /// "OFFICE-PC, Windows, ID IASV…OCI3, trusted" (VoiceOver); a blocked one says so, a lookalike carries its warning.

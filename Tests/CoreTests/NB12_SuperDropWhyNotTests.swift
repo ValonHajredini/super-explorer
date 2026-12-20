@@ -268,15 +268,25 @@ struct NB12_DiagnosisTests {
         #expect(checks(SuperDropDiagnosisFacts(visibility: .trusted))[5].sentence == "This Mac only shows itself to computers you trust on this network.")
     }
 
-    @Test func checkSevenIsNotAnsweredWhileSomethingEarlierIsWrong() {
-        for f in [
-            SuperDropDiagnosisFacts(running: .no), SuperDropDiagnosisFacts(localNetworkAllowed: .no), SuperDropDiagnosisFacts(firewallBlocks: .yes),
-            SuperDropDiagnosisFacts(onNetwork: .no), SuperDropDiagnosisFacts(vpnOn: .yes), SuperDropDiagnosisFacts(visibility: .nobody),
-        ] {
+    @Test func checkSevenWaitsForTheChecksItDependsOnAndNamesThem() {
+        // §19.1.1: the service, the system's leave and a network are what looking needs; each is named in the sentence
+        let dependent: [(SuperDropDiagnosisFacts, String)] = [
+            (SuperDropDiagnosisFacts(running: .no), "Super Drop is running"),
+            (SuperDropDiagnosisFacts(localNetworkAllowed: .no), "Local Network access"),
+            (SuperDropDiagnosisFacts(onNetwork: .no), "A network"),
+        ]
+        for (f, name) in dependent {
             var f = f
             f.secondsLooking = 60
             let found = checks(f)[6]
-            #expect(found.status == .unknown && found.sentence == "Not checked yet. Fix the problem above first." && found.fix == nil)
+            #expect(found.status == .unknown && found.sentence == "Computers on this network: not checked yet. Fix “\(name)” first." && found.fix == nil, "\(found.sentence)")
+        }
+        // the firewall, a VPN and who can see this Mac are independent facts: each is judged on its own and none holds the look back (they may be why nothing is found)
+        for f in [SuperDropDiagnosisFacts(firewallBlocks: .yes), SuperDropDiagnosisFacts(vpnOn: .yes), SuperDropDiagnosisFacts(visibility: .nobody)] {
+            var f = f
+            f.secondsLooking = 60
+            let found = checks(f)[6]
+            #expect(found.status == .problem, "\(found.sentence)")
         }
         // "can't tell" is not a problem: check 7 still runs
         var f = SuperDropDiagnosisFacts(firewallBlocks: .unknown, vpnOn: .unknown)
@@ -395,5 +405,78 @@ struct NB12_SystemFactsTests {
         #expect(F.vpnTakesTraffic(routes: "Routing tables\n") == .unknown)
         #expect(F.vpnConnected(ncList: "* (Connected)      ABC VPN \"Work\" [VPN:com.x]"))
         #expect(!F.vpnConnected(ncList: "Available network connection services in the current set (*=enabled):\n"))
+    }
+}
+
+@Suite("NB12 · review: retries, wrong computers, addresses, wording")
+struct NB12_ReviewTests {
+    private static let home = String(repeating: "ab", count: 16)
+    private static let office = String(repeating: "cd", count: 16)
+    private func entry(_ n: UInt8, networks: [String]) -> SuperDropTypedEntry {
+        SuperDropTypedEntry(id: id(n), name: "PC", os: "win", address: "10.0.0.5", lastSeen: now, networks: networks)
+    }
+
+    @Test func aRetryObeysWhatThisMacShowsOnThisNetwork() {
+        let e = entry(1, networks: [Self.home])
+        // everyone here, on the network the computer answered on
+        #expect(SuperDropTypedRetry.mayRetry(entry: e, mode: .everyone, entryIsTrusted: false, currentNetworks: [Self.home]))
+        // Nobody here: never
+        #expect(!SuperDropTypedRetry.mayRetry(entry: e, mode: .nobody, entryIsTrusted: true, currentNetworks: [Self.home]))
+        // only trusted: only a trusted computer
+        #expect(!SuperDropTypedRetry.mayRetry(entry: e, mode: .trusted, entryIsTrusted: false, currentNetworks: [Self.home]))
+        #expect(SuperDropTypedRetry.mayRetry(entry: e, mode: .trusted, entryIsTrusted: true, currentNetworks: [Self.home]))
+        // another network (a café): never, whatever the mode
+        for mode in SuperDropVisibility.allCases {
+            #expect(!SuperDropTypedRetry.mayRetry(entry: e, mode: mode, entryIsTrusted: true, currentNetworks: [Self.office]))
+        }
+        // a network that cannot be told, or none yet: nothing
+        #expect(!SuperDropTypedRetry.mayRetry(entry: e, mode: .everyone, entryIsTrusted: true, currentNetworks: []))
+        // an entry from before the network was remembered is never retried by itself
+        #expect(!SuperDropTypedRetry.mayRetry(entry: entry(2, networks: []), mode: .everyone, entryIsTrusted: true, currentNetworks: [Self.home]))
+        // two links: either one will do
+        #expect(SuperDropTypedRetry.mayRetry(entry: e, mode: .everyone, entryIsTrusted: false, currentNetworks: [Self.office, Self.home]))
+    }
+
+    @Test func theNetworksOfAnEntrySurviveTheFileAndAnOldFileHasNone() throws {
+        var book = SuperDropTypedBook()
+        book.remember(entry(1, networks: [Self.home, Self.home, "junk", Self.office]))
+        let decoded = try JSONDecoder().decode(SuperDropTypedBook.self, from: JSONEncoder().encode(book))
+        #expect(decoded.entries.first?.networks == [Self.home, Self.office], "no repeats, nothing this version does not make")
+        let old = Data(#"{"entries":[{"id":"\#(id(3).string)","name":"PC","os":"win","address":"10.0.0.5","lastSeen":1}]}"#.utf8)
+        let older = try JSONDecoder().decode(SuperDropTypedBook.self, from: old)
+        #expect(older.entries.count == 1 && older.entries[0].networks.isEmpty)
+        let many = entry(4, networks: (0..<20).map { String(format: "%032x", $0) })
+        #expect(many.networks.count == 8)
+    }
+
+    @Test func aCertificateOfAnotherComputerIsItsOwnResult() {
+        #expect(SuperDropConnectSession.classify("", refusal: "wrong computer \(id(9).string)") == .wrongComputer)
+        #expect(SuperDropConnectSession.classify("", refusal: "wrong protocol") == .notSuperDrop)
+        #expect(SuperDropConnectSession.classify("", refusal: "no usable key") == .tlsFailed)
+    }
+
+    @Test func theAddressLineNeverShowsALoopbackOrALinkLocalOrATunnel() {
+        let all: [(name: String, address: String)] = [
+            ("lo0", "127.0.0.1"), ("en1", "169.254.7.7"), ("utun3", "100.64.0.2"), ("bridge0", "192.168.2.1"), ("en0", "192.168.1.23"), ("en5", "10.0.0.4"),
+            ("en0", "192.168.1.23"), ("en7", "127.0.0.2"), ("en8", "0.0.0.0"), ("en9", "224.0.0.1"), ("en2", "not-an-address"),
+        ]
+        #expect(SuperDropLocalAddresses.choose(from: all) == ["192.168.1.23", "10.0.0.4"])
+        #expect(SuperDropLocalAddresses.choose(from: [("lo0", "127.0.0.1")]).isEmpty)
+        #expect(SuperDropLocalAddresses.text(addresses: [], port: 45871) == nil)
+        #expect(SuperDropLocalAddresses.text(addresses: ["192.168.1.23"], port: 45871) == "192.168.1.23")
+        #expect(SuperDropLocalAddresses.text(addresses: ["192.168.1.23", "10.0.0.4"], port: 50210) == "192.168.1.23:50210, 10.0.0.4:50210")
+    }
+
+    @Test func theUpdateIsOnlyOfferedToTheComputerThatIsBehind() {
+        let other = SuperDropIncompatibility(verdict: .peerNeedsUpdate, appVersion: "0.9.0")
+        let mine = SuperDropIncompatibility(verdict: .thisNeedsUpdate, appVersion: nil)
+        #expect(!other.thisNeedsUpdate && mine.thisNeedsUpdate)
+        #expect(other.reason(name: "OFFICE-PC") == "OFFICE-PC has Super Explorer 0.9.0, which can’t work with this one. It needs an update.")
+        #expect(mine.reason(name: "ANNA-MBP") == "This Mac needs an update to work with ANNA-MBP.")
+        // the checklist's button follows the same side
+        let facts = SuperDropDiagnosisFacts(incompatible: [SuperDropIncompatibleComputer(name: "OFFICE-PC", incompatibility: other)])
+        #expect(SuperDropDiagnosis.checks(for: facts)[7].fix == nil)
+        let behind = SuperDropDiagnosisFacts(incompatible: [SuperDropIncompatibleComputer(name: "ANNA-MBP", incompatibility: mine)])
+        #expect(SuperDropDiagnosis.checks(for: behind)[7].fix == .checkForUpdates)
     }
 }

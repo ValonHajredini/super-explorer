@@ -67,7 +67,7 @@ struct SuperDropVisibilityTests {
     /// What the map says under this computer's own node.
     static func stateLine(_ computer: Computer, _ text: String) async throws {
         do {
-            _ = try await computer.app.waitForElement(timeout: 8, "the line under my node reads \(text)") { $0.identifier.contains("superdrop.me.state") && $0.text.hasSuffix(text) }
+            _ = try await computer.app.waitForElement(timeout: 8, "the line under my node reads \(text)") { $0.identifier == "superdrop.me.state" && $0.text.hasSuffix(text) }
         } catch {
             let seen = try await computer.app.elements().filter { $0.identifier.hasPrefix("superdrop.me") }.map { "\($0.identifier) label=\($0.label) value=\($0.value)" }
             Issue.record("elements: \(seen)")

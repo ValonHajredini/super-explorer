@@ -194,6 +194,12 @@ struct SuperDropWhyLine: View {
 
 struct SuperDropWhyPanel: View {
     let why: SuperDropWhyModel
+    /// The room the map has for the card: the rows scroll when they do not fit.
+    var maxHeight: CGFloat = .infinity
+    @State private var rowsHeight: CGFloat = 0
+
+    /// What the card keeps for its title row, its padding and its distance from the top.
+    private static let chrome: CGFloat = 16 * 2 + 28 + 10 + 12 + 12
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -208,9 +214,18 @@ struct SuperDropWhyPanel: View {
                     .accessibilityLabel(String(localized: "Close"))
                     .accessibilityIdentifier("superdrop.why.close")
             }
-            ForEach(why.checks) { check in
-                row(check)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(why.checks) { check in
+                        row(check)
+                    }
+                }
+                .background(GeometryReader { geometry in Color.clear.preference(key: SuperDropWhyRowsHeight.self, value: geometry.size.height) })
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: rowsHeight > 0 ? max(60, min(rowsHeight, maxHeight - Self.chrome)) : nil)
+            .onPreferenceChange(SuperDropWhyRowsHeight.self) { rowsHeight = $0 }
+            .accessibilityIdentifier("superdrop.why.rows")
         }
         .padding(16)
         .frame(width: 520)
@@ -237,7 +252,12 @@ struct SuperDropWhyPanel: View {
                 .foregroundStyle(color)
                 .frame(width: 18)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                // every row names its check (§19.1): the name is what "Fix “…” first" points at
+                Text(check.id.name)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("superdrop.why.name:\(check.id.rawValue)")
                 Text(check.sentence)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("superdrop.why.sentence:\(check.id.rawValue)")
@@ -256,7 +276,7 @@ struct SuperDropWhyPanel: View {
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(String(localized: "\(statusWord(check.status)): \(check.sentence)"))
+        .accessibilityLabel(String(localized: "\(check.id.name), \(statusWord(check.status)): \(check.sentence)"))
         .accessibilityIdentifier("superdrop.why.check:\(check.id.rawValue)")
     }
 
@@ -267,4 +287,9 @@ struct SuperDropWhyPanel: View {
         case .unknown: String(localized: "Can’t tell")
         }
     }
+}
+
+private struct SuperDropWhyRowsHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

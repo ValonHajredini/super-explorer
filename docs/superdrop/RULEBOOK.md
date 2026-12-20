@@ -1374,13 +1374,13 @@ use them (a word that is about the system, like "Mac" / "PC", is the system's ow
 
 #### 19.1.1 Check 7
 
-It is judged only when 1–5 are fine or "can't tell" and this computer is seen by others (6 fine). Then:
+It is judged when what looking needs is not a problem: **1 (running), 2 (Local Network) and 4 (a network)** — a service that is not running, a system that refuses the app the local network, or no network cannot find anything, so asking "is anyone there?" would only repeat them. **3 (the firewall), 5 (a VPN) and 6 (who can see this Mac) are independent facts** and never hold it back: each is judged on its own, and each may be the very reason nothing is found (the checklist shows them all, each on its own row). Then:
 
 * a computer has been seen in this run → fine;
 * none, and the app has looked for **less than 15 seconds** → "can't tell": "Still looking for other computers…";
 * none after **15 seconds** → ✕ "No other computer has answered on this network. Guest networks and some office networks keep computers apart — try another network, or connect by address.";
 * a computer **is on the map** but **every connection to it failed** (the line did not come up, for a reason other than §19.6, a refusal or a busy answer) → ✕ "“NAME” is on the map, but this Mac can't connect to it. Guest networks and some office networks keep computers apart — try another network, or connect by address." (with two or more: "2 computers are on the map, but this Mac can't connect to them. …").
-* while an earlier check is a problem the check says "can't tell": "Not checked yet. Fix the problem above first."
+* while 1, 2 or 4 is a problem the check says "can't tell" and **names the check that holds it back** (every row of the list names its check; none says "above"): "Computers on this network: not checked yet. Fix “Local Network access” first." The names of the checks are: Super Drop is running · Local Network access · The firewall · A network · A VPN · Who can see this Mac · Computers on this network · Versions.
 
 ### 19.2 How each fact is read (Mac)
 
@@ -1403,16 +1403,19 @@ None of these reads asks for an administrator's password, changes anything, or s
 
 ### 19.3 The default port
 
-A computer SHOULD listen on one **fixed, unassigned port from the registered range**: **45871** (TCP). It tries it first and, when it is taken, listens on any port the system gives; only then is the port "not the
-default". The announcement (§1) always carries the real port; a reader that connects uses what it found, so nothing depends on the default except **typing an address** (§19.4): an address without a port means 45871.
+A computer that **shows itself** (§16: everyone, or trusted only) SHOULD listen on one **fixed, unassigned port from the registered range**: **45871** (TCP). It tries it first and, when it is taken, listens on any port the system gives; only then is the port "not the
+default". **A computer that is Nobody on the network it is on announces nothing, so it has no use for the fixed port and listens on any port the system gives** (decision of NB12's review): a stranger who scans a café for 45871 then finds nothing at all on a hidden computer, and
+nothing that already works needs the fixed port from it — a transfer that is resumed, a trusted computer that reconnects and a join line all use the port the announcement (§1) or the hello gave. Only a person typing an address needs 45871, and a hidden computer is not reachable by typing anyway (§19.4).
+When the mode changes to one that shows the computer, it moves to 45871 again at the next announcement. The announcement (§1) always carries the real port; a reader that connects uses what it found, so nothing depends on the default except **typing an address** (§19.4): an address without a port means 45871.
 
 45871 is in the registered range 1024–49151 and has no entry in this Mac's snapshot of the IANA service names (`/etc/services`). The live registry was NOT consulted (no network lookup was made); verify it before
 a public release (`https://www.iana.org/assignments/service-names-port-numbers/`). A change of the default is a change of this section and of both apps in the same release.
 
 ### 19.4 The address, and typing it
 
-* **My address.** The block of this computer on the map shows **"Address: 192.168.1.23"**: the IPv4 address of the active network service (Wi-Fi or cable; the first that has one, never a link-local `169.254.x.x` one;
-  several are joined with ", "), and **the port only when it is not 45871** ("192.168.1.23:52001"). The text can be selected and copied. Nothing is shown when the computer has no address.
+* **My address.** The block of this computer on the map shows **"Address: 192.168.1.23"**: the IPv4 address of every network service another computer can reach (an `en…` interface: Wi-Fi, cable, an adapter; **never loopback `127.x`, never a link-local `169.254.x.x`, never a
+  tunnel or bridge**; ordered by interface name, each once, joined with ", "), and **the port only when it is not 45871** ("192.168.1.23:52001"). The text can be selected and copied. Nothing is shown when the computer has no such address. (Only the test build, which runs several computers
+  on one Mac, shows `127.0.0.1`.)
 * **What can be typed.** One text: an IPv4 address (`192.168.1.23`), an IPv6 address in brackets (`[fe80::1%en0]`, with or without a zone, and with `:port` after the bracket), or a host name (`anna-mbp.local`, ASCII letters,
   digits, `-` and `.`), with an optional `:port` (1–65535; `0`, `65536` and words are refused). White space around it is ignored; a scheme (`http://`), a path, a user name, a space inside, an empty text and a
   name longer than 253 bytes are refused ("That isn't an address."). An IPv6 address MUST be in brackets: a bare one (two or more `:` and no brackets) is refused, because a trailing group could be a port.
@@ -1425,7 +1428,11 @@ a public release (`https://www.iana.org/assignments/service-names-port-numbers/`
 * **Words for what can go wrong** (each with the address): "Nothing answered at 192.168.1.23." · "192.168.1.23 answered, but it isn't Super Drop." · "The secure connection to 192.168.1.23 failed." (the TLS handshake) · "The computer at 192.168.1.23 didn't take the connection." (the §14 answer) ·
   "The computer at 192.168.1.23 uses a version of Super Drop that this one can't talk to." + §19.6.
 * **What is remembered.** The app remembers the computers added by address: the ID, the name, the system and model it had, the address typed (host and port), when it last answered and its app version (the `av` it said), **at most 32**, the one not heard
-  longest goes first. It is kept on this computer only and never sent anywhere. It tries them quietly again when the app starts and when the network changes; one that does not answer stays on the map **grey** (§17.3) while it is
+  longest goes first. It is kept on this computer only and never sent anywhere. It tries them quietly again when the app starts and when the network changes, **under rules** — a retry shows this computer's certificate to whatever answers at that address, so it is a kind of announcement:
+  **(a)** it obeys the mode of the network this computer is on (§16): **Nobody here = no retry at all**, trusted only = only a computer that is trusted (the retry then says no name either: it is a plain line, and what it learns of the other is used only for the map);
+  **(b)** only on a network where the computer answered: the entry keeps the fingerprints (§16.3) of the networks it was added or answered on (at most 8, never shown or sent), and a retry on another network — a café with the address of an office computer — is not made; an entry with none (from before this rule) is not retried by itself, only by a person typing the address again;
+  **(c)** the line expects the remembered ID: an answer whose certificate gives another ID closes at once, adds nothing to the map, changes nothing in the list and sends nothing beyond the handshake (the person who typed the address the first time still gets "the secure connection failed");
+  **(d)** it starts nothing: a user who never used Super Drop has no service and no remembered computers (NB11). One that does not answer stays on the map **grey** (§17.3) while it is
   remembered, and one that is also found by browsing needs no address. A person can forget one (its menu: **Forget Address**). A damaged file is no computers.
 * **Default port on the wire.** Because of §19.3 a person usually types only the address.
 
@@ -1443,9 +1450,9 @@ marked "newer", with Send Files… dimmed. The oldest version that still works t
 ### 19.6 What the person is told
 
 * **A computer that cannot work with this one.** Under it on the map: **"Needs an update"** (the other one is older) or **"Newer version of Super Explorer"** (this one is older; Windows: "Super Drop"). **Send Files…** is dimmed, with the reason under the node and in its tooltip:
-  * the other needs the update, version known: "ANNA-MBP has Super Explorer 0.9.12, which can't send to this one. It needs an update." (`av` or the hello's `av`);
-  * the other needs the update, version unknown: "ANNA-MBP has an older version of Super Explorer, which can't send to this one. It needs an update.";
-  * this one needs the update: "This Mac needs an update to send to ANNA-MBP." with the button **Check for Updates** (the app's own updater; Windows: the app's own).
+  * the other needs the update, version known: "ANNA-MBP has Super Explorer 0.9.12, which can't work with this one. It needs an update." (`av` or the hello's `av`);
+  * the other needs the update, version unknown: "ANNA-MBP has an older version of Super Explorer, which can't work with this one. It needs an update.";
+  * this one needs the update: "This Mac needs an update to work with ANNA-MBP." with the button **Check for Updates** (the app's own updater; Windows: the app's own).
   Nothing is sent, nothing is asked, and no question is shown to the other person.
 * **The other side of a failed hello.** A computer that receives a hello it has no number in common with sends `error` `version` as §9.2 says, closes, and marks the sender on its own map the same way, with the same words from its side. It does not show a question or a notification.
 * **In the checklist (check 8)** each such computer is one line with the same sentence; the **Check for Updates** button appears when this computer is the one that needs it.

@@ -66,12 +66,12 @@ public struct SuperDropIncompatibility: Equatable, Sendable {
     /// Why Send Files… is dimmed (rule book §19.6). `name` is the other computer's name.
     public func reason(name: String) -> String {
         switch verdict {
-        case .thisNeedsUpdate: String(localized: "This Mac needs an update to send to \(name).")
+        case .thisNeedsUpdate: String(localized: "This Mac needs an update to work with \(name).")
         default:
             if let appVersion {
-                String(localized: "\(name) has Super Explorer \(appVersion), which can’t send to this one. It needs an update.")
+                String(localized: "\(name) has Super Explorer \(appVersion), which can’t work with this one. It needs an update.")
             } else {
-                String(localized: "\(name) has an older version of Super Explorer, which can’t send to this one. It needs an update.")
+                String(localized: "\(name) has an older version of Super Explorer, which can’t work with this one. It needs an update.")
             }
         }
     }

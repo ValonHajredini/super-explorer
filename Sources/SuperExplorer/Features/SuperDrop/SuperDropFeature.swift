@@ -352,9 +352,9 @@ enum SuperDropProbe {
         result["connect"] =
             [
                 "asks": connect.asks, "lastAddress": connect.lastAddress ?? "", "lastResult": connect.lastResult ?? "", "lastError": connect.lastError ?? "",
-                "sheetShown": connect.sheetShown, "connecting": connect.connecting ?? "", "log": service.connectLog,
+                "sheetShown": connect.sheetShown, "connecting": connect.connecting ?? "", "log": service.connectLog, "retries": service.typedRetries, "retriesSkipped": service.typedRetriesSkipped,
             ] as [String: Any]
-        result["typed"] = service.typedBook.entries.map { ["id": $0.id.string, "name": $0.name, "address": $0.address, "live": service.typedLive[$0.id] != nil] as [String: Any] }
+        result["typed"] = service.typedBook.entries.map { ["id": $0.id.string, "name": $0.name, "address": $0.address, "live": service.typedLive[$0.id] != nil, "networks": $0.networks.count] as [String: Any] }
         result["addedByAddress"] = service.addedByAddress.map(\.string).sorted()
         result["incompatible"] = service.peers.compactMap { peer -> [String: Any]? in
             guard let compat = service.incompatibility(of: peer.id) else { return nil }
