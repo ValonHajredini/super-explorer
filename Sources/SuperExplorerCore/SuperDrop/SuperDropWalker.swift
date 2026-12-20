@@ -19,6 +19,10 @@ public struct SuperDropManifest: Sendable {
         public var bigValues: [String: Data]?
         /// The path on disk below the top-level item when a name had to be changed on the wire (`Icon\r` → `Icon_`); nil = the same as the wire path.
         public var diskRelative: String?
+        /// What the file was when the list was made (NB6, §13.6): modification time in ns, device and inode. 0 = not known. A resume compares them.
+        public var mtimeNs: Int64 = 0
+        public var device: Int64 = 0
+        public var inode: UInt64 = 0
 
         public init(path: String, size: Int64, isFolder: Bool, top: Int, link: String? = nil, mac: SuperDropMacData? = nil, bigValues: [String: Data]? = nil, diskRelative: String? = nil) {
             self.path = path
@@ -287,7 +291,11 @@ public enum SuperDropWalker {
                         manifest.entries.append(.init(path: childWire, size: 0, isFolder: false, top: top, link: standInLink, mac: SuperDropMacData(created: mac.created, modified: mac.modified, flags: mac.flags, macName: mac.macName), diskRelative: diskRelative))
                     }
                 } else {
-                    manifest.entries.append(.init(path: childWire, size: size, isFolder: false, top: top, mac: mac, bigValues: bigValues, diskRelative: diskRelative))
+                    var entry = SuperDropManifest.Entry(path: childWire, size: size, isFolder: false, top: top, mac: mac, bigValues: bigValues, diskRelative: diskRelative)
+                    entry.mtimeNs = SuperDropStamp.nanoseconds(info.st_mtimespec)
+                    entry.device = Int64(info.st_dev)
+                    entry.inode = UInt64(info.st_ino)
+                    manifest.entries.append(entry)
                     manifest.fileCount += 1
                     manifest.size += size + mac.bigBytes
                 }

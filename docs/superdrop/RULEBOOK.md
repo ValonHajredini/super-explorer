@@ -18,11 +18,12 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/paths.json` | §9.10: a list path → the path written on a **Mac** receiver (numbered when two names are one), or the reason the whole transfer is refused |
 | `samples/names.json` | §11: one component, or a whole list, + the receiving system (`mac` / `windows`) → the names written, and what counts as changed. Made by `samples/make_names.py`, an implementation that shares no code with the Mac app |
 | `samples/certificate.json` | §8.2, §8.3: a certificate → the public key → the ID |
+| `samples/resume.json` | §13: who may resume a transfer, which files start again after a pause, the progress after a `have`, and when no contact has lasted too long. The messages of §13 are in `samples/frames.json` |
 
-**Status of this version (NB5):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
+**Status of this version (NB6):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
 to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. **Every name arrives
 safely on the other system** (§11: the receiving system's own name rules, the sender is told which names were changed) and **a file the receiving disk cannot
-hold is declined before any byte** (§9.3, §10.3). Not yet: links and the Mac-only data of a file (NB5b), resume (NB6), "trusted computers" (NB7)
+hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Not yet: "trusted computers" (NB7)
 (§9.7 lists the names that are reserved for them). §6 says what the hello is NOT.
 
 ---
@@ -359,11 +360,11 @@ Rules:
    somehow still open.)
 10. `cancel` may come at any time from either side after the offer, **also while the list is still being sent**. The side that cancels or gets a
     `cancel` removes everything it holds of the transfer at once; the sender stops reading files. Each side says who cancelled: the one that got
-    the `cancel` shows "Cancelled by NAME" (the other computer's name from its hello), the one that cancelled shows "Cancelled".
+    the `cancel` shows "Cancelled by NAME" (the other computer's name from its hello), the one that cancelled shows "Cancelled". A transfer that is **paused** (§13.3) can be cancelled too: that side forgets it and removes what it holds, the other side learns it at its next contact (§13.3).
 11. **A sender keeps one transfer per computer going.** A second transfer to the same computer (same ID) **waits in line**: it opens its
     connection when the first has ended (any way), and shows "Waiting for the transfer before it…" until then. Transfers to different computers run side by side.
     One connection carries one transfer.
-12. **A transfer that stands still is ended.** After the person's yes (also while the receiver is still waiting for the rest of the list) each side
+12. **A transfer that stands still is ended** (between two computers that speak §13 the clock is §13.2's 15 seconds and the end is a pause, §13.3). After the person's yes (also while the receiver is still waiting for the rest of the list) each side
     restarts a **60 second** clock whenever the other side shows life: the receiver on every frame it gets; the sender whenever the network took a piece it wrote, and again when it sent `done`
     (now it waits for `saved`). When the clock runs out the receiver sends `{"t":"error","code":"internal","id":…}`, the sender sends
     `{"t":"cancel","id":…}`; each then removes what it holds, closes the connection and shows the "NAME can’t be reached." sentence of §9.4.
@@ -396,8 +397,7 @@ A reader **ignores** every member it does not know, and a sender MUST NOT rely o
 exist so that later stories add them without a new version:
 
 - (NB5b used its reservation: links are `{"p":…,"l":"target"}` entries and what a file carries beyond its bytes is the entry's `m`, both in §12. NB5 itself added `largest`, `decline` `size` + `max` and `saved` `names`.)
-- NB6 (resume, per-piece checks): `pieces` (SHA-256 of each piece), `pieceSize`, `resume`, `have` (what the receiver already holds),
-  and a `data` frame's offset already allows a restart at any byte.
+- NB6 used its reservation (§13): `resume` (a hello member and a message), `have`, `file` `at`, and added `ping`, `change`, `go` and the error codes `unknown` and `later`. Still reserved for per-piece checks: `pieces` (SHA-256 of each piece), `pieceSize`.
 - NB7 (trusted computers): `proof`, `contact`, `autoAccept`.
 
 ### 9.8 What a reader does with what it does not know
@@ -452,7 +452,7 @@ and closes the connection at the first one that breaks a rule, **before it creat
    a **hidden temporary folder in that folder** that no listing shows and that an app that was killed removes at its next start
    (the Mac: F1's staging folder and ledger). The whole tree of the transfer is built inside it, each top-level item under its cleaned name.
    The Windows app does the same with its own convention. A temporary name never collides with a user's file, and **nothing of a cancelled,
-   declined, failed or timed-out transfer remains** — a transfer is all or nothing here (NB6 adds resume).
+   declined, failed or timed-out transfer remains** — a transfer is all or nothing here. The one exception is a transfer that is **paused** (§13.3): its working folder stays, with its record, until it is finished, cancelled, removed or its time is over (§13.5, §13.8).
 2. **Check, then land.** Every file is checked when its `fileend` arrives (§9.3 rule 6): the **size** and the **SHA-256**. Only when `done`
    arrives and every file is whole and correct are the **top-level items** moved, one by one, to their real names, and each move **never overwrites**:
    if the name is taken the item is called `name 2.ext`, `name 3.ext`… (a folder: `Photos 2`, `Photos 3`) — the move is an exclusive rename, so two
@@ -771,6 +771,133 @@ Before a byte is written (`error` `protocol`): an `m` that breaks §12.2; an att
 collides, something written through it); a transfer whose Mac data adds up beyond §12.5; a Mac name `n` that is invalid. During the transfer: a stream whose size is not `s` + Σ `x` (the usual size check), a hash that
 does not match (§10.2).
 
+## 13. A broken connection continues where it stopped (resume)
+
+*Added by NB6. Nothing in §1–§12 changes meaning; §9.3 rule 12 and §10.1 gain the words this section needs.*
+
+A transfer that is accepted can lose its line: a cable, a Wi-Fi change, a sleeping lid, an app that is quit. Until NB6 that ended the transfer and removed what had arrived.
+From here on **a line that breaks pauses the transfer**; the sender goes looking for the same computer and, when it is back, the conversation **continues**: files that were
+checked are not sent again, the file that was in progress continues from the last piece the receiver had safely on disk, and **the person is not asked again**.
+
+### 13.1 Who may continue (the one rule that matters)
+
+1. **Only the same computer can continue.** A `resume` (§13.4) is accepted only on a **new TLS line whose peer ID — the one check of §8.3, nothing else — is the ID the transfer was agreed with**, for a
+   transfer id the receiver still holds. Anything else is answered `error` `unknown` (§13.4) and **writes nothing**: no byte, no file, no change of the receiver's record, no new contact time.
+2. A resume **never asks the person again**, **never changes the agreed list** (except through §13.6, which changes the *size* of a file the receiver agreed to hold, after the receiver's own checks) and
+   **never writes past an agreed size or outside the transfer's working folder** (§10.1).
+3. **The sender reconnects, the receiver waits.** The receiver never calls the sender.
+
+### 13.2 Saying that this app can (the hello) and keeping the line honest (ping)
+
+1. A computer that speaks this section adds **`"resume":1`** to its `hello` (§9.2). A reader that does not know it ignores it (§9.8). **Everything in this section is used only when both hellos carry it.** A
+   computer that is talking to a peer without it behaves as in NB4: a broken line ends the transfer and removes what had arrived.
+2. **`ping`** — `{"t":"ping"}`, no other member — is sent by each side **every 5 seconds** from its hello on, whatever else is on the line, and is otherwise ignored. A side that receives **nothing at all
+   for 15 seconds** (no frame of any kind: a ping, a data frame, any message) treats the line as **dead**: it closes it and the transfer is paused (§13.3). This replaces the 60 second clock of §9.3 rule 12 for
+   an accepted transfer between two computers that speak this section (a peer that is silent is a dead line, not a failed transfer). A side MAY also switch TCP keep-alive on; the 15 seconds is the rule. **Long local work does not silence the line**: a side that re-reads a big partial file to rebuild a SHA-256 (§13.5 rule 3, which can take longer than 15 seconds for tens of gigabytes) keeps sending its ping and does not count its own busy time as the other side's silence — otherwise the other side would cut the line each time and the transfer would never continue.
+
+### 13.3 What a pause is
+
+A transfer is **paused** when it had been accepted (the receiver has sent `accept`) and the line ends in any way **other than** `saved`, `decline`, `cancel` or `error`: the peer closed it, the network failed,
+the 15 seconds of §13.2 ran out, the app was quit. Nothing else is a pause: a wrong hash, a full disk or a bad message still end the transfer and remove what arrived (§10).
+
+* **A line that breaks before the sender has the answer is a pause too.** After it has sent the `offer` and the list, a sender whose line ends while it waits for the answer cannot know whether `accept` was said and lost on the way, or the question is still unanswered, was declined or timed out.
+  So it **writes the transfer down when it sends the offer** (as for any paused transfer, §13.6, marked "not yet seen accepted"), shows "Paused — waiting for NAME" and asks to resume like any other break (§13.4). The receiver answers by §13.4 rule 1, with
+  nothing new: a transfer it **accepted** is held, so `have` (the sender then sends no offer and the person is asked nothing twice); a question that was never answered, was declined or ran out **died with its line** (§9.3 rule 9) and nothing is held, so `error unknown` — and the answer is the same
+  `unknown` as for any transfer it does not hold, so it says nothing about which of the three happened. A sender whose resume of such a transfer is answered `unknown` ends it as it ends a question nobody answered: **"No answer"** (it cannot tell "declined" from "never asked"; if it did read `decline` it ends as "Declined" as before).
+  Any other answer is §13.4's (`saved` → done, `later` → stays paused). The 120 seconds a question may wait (§9.3 rule 9) still apply to a line that stays up: a sender whose line is still open when they pass ends as "No answer". Sample: `samples/resume.json` → `break_before_the_answer_is_seen`.
+* **The receiver keeps** the working folder (§10.1) and everything in it, and writes its **record** (§13.5). **It removes nothing that arrived.** It shows "Paused — waiting for NAME" (NAME is the sender's name from its hello) with the bar where it stood.
+* **The sender keeps** the list and, for every file it has not finished, what it needs to read it again (§13.6), and shows "Paused — waiting for NAME" with the bar where the receiver said it stopped. It does not stay awake for a paused transfer.
+* **Cancel works at any time**, paused or not, on either side. A side that cancels a paused transfer **forgets it and removes what it holds** at once; the other side learns it at the next contact
+  (its `resume` is answered `error` `unknown`, and it says "NAME no longer has this transfer") or by §13.8. Cancelling is also the way to remove a transfer that cannot continue.
+* **Quitting an app is a pause**, never a cancel: the app writes its state first, then quits. The next launch continues by itself (the sender looks for the receiver; the receiver waits and announces as usual).
+
+### 13.4 The conversation of a resume
+
+```
+sender                                                     receiver
+  hello (resume:1) ──────────────────────────────►
+  ◄────────────────────────────────── hello (resume:1)
+  resume {id}  ──────────────────────────────────►    the peer ID is checked against the transfer (§13.1)
+  ◄─ have {id, next, at}   or   error unknown | later   or   saved {id}
+  [change {id, files:[{i,s}]}  ──►   ◄── go {id, skip:[…]}]    only when a file changed (§13.6)
+  for each file from `next`, in list order:   file {id, i, at?} , data , fileend    (as §9.3 rule 5)
+  done ──►                                              ◄── saved
+```
+
+| Message | Members (besides `t`) | Meaning |
+|---|---|---|
+| `ping` | none | Keep-alive (§13.2). Ignored. |
+| `resume` | `id` | Sender, the **first** message after the hello of a new line, **instead of `offer`**: "continue transfer `id`." Any other message first, or a `resume` after an `offer`, closes the connection. |
+| `have` | `id`; `next` (the **list index** of the first file entry that is not yet whole and checked: every file entry before it is whole, checked and kept; `entries.length` when there is none); `at` (how many of file `next`'s **own bytes** are safe on disk, 0 when none or when `next` is `entries.length`) | The receiver's answer to `resume`: exactly what its record says (§13.5). |
+| `change` | `id`; `files` (an array of `{"i":<list index>,"s":<the file's size now>}` — **only files whose size is now different from the list**, in list order, at most 2,000) | Sender, at most once, right after `have`: see §13.6. |
+| `go` | `id`; `skip` (optional: an array of `{"i":<list index>,"reason":"space"\|"size","max":<bytes, with size only>}`; absent when none) | Receiver's answer to `change`: the files it will not take at their new size. The others go on. |
+| `file` | `id`, `i`, **`at`** (optional, default 0: only for the first file after `have`: the offset the data frames of this file begin at) | As §9.3, with a start. |
+| `error` codes | `unknown` — the receiver has no such transfer for this computer (it never had it, it was cancelled or removed, or the ID is another computer's); `later` — "I may hold it but cannot answer now": the sender keeps the transfer paused and tries again | The connection is closed after either. |
+
+Rules:
+
+1. A receiver that holds the transfer **and** whose peer ID is the agreed one answers `have`. A transfer that is **finished and saved** is answered `saved {id}` (with `names`, §11.8, if it had any): the sender is done. A receiver that
+   knows the id but is **not the program that holds the working folder** (the Mac's login helper while the app owns it) answers `later`. In every other case: `unknown`. **Both `unknown` replies carry no detail** — whether
+   the id exists for another computer is never revealed.
+2. `have.next`, `have.at` and every `at` are checked by both sides. The sender refuses a `have` whose `next` is not 0 … `entries.length`, whose `next` is not a file entry (or `entries.length`), or whose `at` is more than that file's size: it
+   closes the line and keeps the transfer paused (a receiver that says so is broken, not a reason to resend everything). The receiver refuses a `file` whose `i` is not the next file entry it expects (§9.3 rule 5, counting from `have.next`, skipping `go.skip`), whose `at` is not 0 or — for the first file only — exactly
+   its `have.at`, or a data frame whose offset is not the bytes of that file so far (starting at `at`): `error` `protocol`, and the transfer is **paused**, not removed (the line was not trusted, the data is).
+3. **The receiver continues the file at `have.at`** and discards, before it writes, every byte of that file past it (§13.5). A `file` with `at` 0 starts the file again from byte 0 (§13.6).
+4. After a `resume`, `done` and `saved` are as in §9.3 rules 5–6: the receiver's count of finished files, **minus the files of `go.skip`**, and the total of the bytes it holds, must match the list as changed by §13.6; the final check is **one SHA-256 over the whole file** (and its Mac data, §12), as always.
+5. The sender's progress after a `have` is: the sizes of the files before `next`, plus `at`. A bar **never goes back** over a pause.
+
+### 13.5 What "safe on disk" means (the receiver's record)
+
+1. The receiver writes every file's bytes to the working folder as they arrive. **Safe** means: written **and `fsync`ed** (the Mac uses `fsync(2)`; `F_FULLFSYNC` is not needed — a power cut may lose the last seconds, never what the record says).
+   A finished file is `fsync`ed before it is called finished.
+2. The receiver keeps a small **record** next to the working folder's contents, in two files so a long list is not rewritten: `list.json` (written once, when the transfer is accepted: the offer and the list parts exactly as they were
+   received, the peer ID, the destination folder, the name rules that were applied) and `resume.json` (the dynamic part): `id`, `next`, `at`, `bytes` (the sum of the bytes finished and the safe `at`), `filesDone`, `skipped` (list indices), `sizes` (list index → the size a
+   `change` set), `contact` (when the peer was last heard from, in seconds since 1970), `state`. **`resume.json` is replaced atomically** (written beside, then renamed over), **after** the partial file was `fsync`ed.
+   It is written **at the latest every 5 seconds while data arrives and at least every 32 MiB**, when a file is finished (at most once per second, so 10,000 small files do not make 10,000 writes), and **always, exactly**, when the line ends. A damaged or missing `resume.json` or `list.json` means the transfer cannot be
+   continued (the working folder is removed at the next sweep; the sender's `resume` is answered `unknown`).
+3. On `resume` the receiver reports exactly what the record says. **A crash may leave more bytes in the partial file than the record says; the receiver truncates the file to `at` before it writes.** It **rebuilds the SHA-256 of the part it keeps by reading those
+   bytes back** (a hash's state cannot be saved) before it answers `have`; the sender, when told `at`, does the same with its own file before it sends the next byte.
+4. **A working folder that belongs to a paused transfer survives launches** until the transfer is finished, cancelled, removed, or its time (§13.8) is over; the Mac's staging ledger (F1) keeps such a folder and sweeps everything else as before.
+   A working folder with no valid `resume.json`, or older than **30 days since the last contact**, is removed at launch.
+
+### 13.6 A file that changed while the line was down
+
+1. Before it sends a file, after a resume, the sender looks at the file again. A file that is **not yet finished** (index ≥ `have.next`) counts as **changed** when its size, its modification date (to the nanosecond the system gives) or its file identity (the volume and the file's number) is
+   not what they were when the list was made. **A changed file is sent again from byte 0** (its `file` has no `at`; the receiver removes what it holds of it). Every other file keeps its offset; files before `have.next` are never touched.
+2. A changed file whose **size** is different is announced in one `change` message before any `file`: `files` lists `{i, s}` with the new size (the sender sends no `change` when no size differs). The receiver checks each one **as it checks an offer**:
+   its volume's file-size limit (§10.3: `size`, with `max`) and, for the growth of all of them together, the free space plus the 64 MiB reserve (`space`). A file that fails is listed in `go.skip` with the reason. **A skipped file is not sent and is not written; the rest of the transfer continues**; the receiver
+   leaves it out of its counts, the sender says "NAME can’t store files over 4 GB" / "not enough space on NAME" with that file's name in the transfer's note (the words of §9.4).
+3. The list's other members (the `m` of §12 included) are not changed by a resume: a file whose Mac data (its attributes' sizes) differs from the list cannot continue; the sender cancels that transfer with `cancel` `disk`.
+4. A file that is **gone** or cannot be read ends the transfer as in §9.3 (`cancel` `disk`); the receiver removes what arrived.
+
+### 13.7 Finding each other again
+
+The sender asks the discovery of §1 for the **ID** (never the address): the peer's new announcement is its new address. It tries to connect, with these rules:
+
+1. **When:** at once when the peer **reappears on the map**, when the **network changes** (interfaces or addresses), when the computer **wakes**, and otherwise **after 5, 10, 20, 40, then every 60 seconds** since the line broke. A transfer is **never retried more often than once
+   every 5 seconds**, the triggers included. A connection that is being made is not interrupted by a trigger.
+2. **Only the ID counts.** A new address that announces another ID is not the peer. A TLS handshake that shows another ID ends that attempt (§8.3), not the transfer.
+3. **What the receiver does meanwhile: nothing.** It announces as always and answers a `resume` when it comes (§13.4). Several new lines for one transfer: the newest valid `resume` wins and the receiver closes the older line (which it may still believe in).
+
+### 13.8 The 24 hours
+
+1. Each side counts the time since it **last heard from the other** (any frame of a line, a good `have`, a `saved`; an `error` `later` does **not** count). **After 24 hours with no contact** a paused transfer **stops waiting**: both sides say **"No contact with NAME for 24 hours"** and offer
+   **Try again** (wait another 24 hours; the sender looks again at once) and **Remove** (the receiver deletes what it holds of the transfer and its record; the sender forgets it).
+2. The two sides do not agree on the time: one side may be asked first. A `resume` that arrives after one side removed gets `unknown` (§13.4).
+3. The limit may be set shorter only in a test.
+4. **A computer that was quit or off during the pause counts that time too** (the time is wall-clock, seconds since 1970).
+
+### 13.9 What a person sees
+
+A paused transfer is a row, not a failure: **"Paused — waiting for NAME"** (the receiver's row: the sender's name), the bar where it stopped, **Cancel**; on the map the same words under the computer. After 24 hours: **"No contact with NAME for 24 hours"** with **Try again** and **Remove**.
+A paused transfer does not make the Mac stay awake. When it continues, the row goes back to its progress line **without a new question card and without a click**.
+
+### 13.10 Samples both apps run
+
+* `samples/frames.json` — the new messages (`ping`, `resume`, `have`, `change`, `go`, `file` with `at`, the two new `error` codes, the hello with `resume`) and the bad ones (a `have` with a negative `at`, a `file` with a bad `at`, a `change` entry with no size…).
+* `samples/resume.json` — the rules as tables: **who may resume** (§13.4 rule 1: transfer known or not, same ID or not, finished or not, which app holds it → the reply), **the changed-file rule** (§13.6: what the list said, what the file is now, whether it is the file in progress → continue at `at` / start again / start again with a new size),
+  **a break before the answer is seen** (§13.3: what the receiver replies and what the sender ends as), **the sender's progress after a `have`**, and **when no contact has lasted too long** (§13.8).
+
 ---
 
-*Sections 13 on are added by later stories: resume (NB6), trusted computers (NB7), keeping a computer on the map when it vanishes without saying goodbye (NB10).*
+*Sections 14 on are added by later stories: trusted computers (NB7), keeping a computer on the map when it vanishes without saying goodbye (NB10).*

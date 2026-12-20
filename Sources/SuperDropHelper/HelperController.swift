@@ -85,8 +85,10 @@ final class HelperController {
                 onResponse: { [weak self] in self?.handle($0) }, showsBanner: { _ in true })
         }
         // leftovers of a run that died mid-receive (our own ledger only: never the app's, never another live process's)
+        // — except a transfer a lost line left half way (NB6, §13.5): its working folder stays and its sender may come back for it. While this looks, an id nobody knows is answered `later`.
         let ledger = self.ledger
-        Task.detached { _ = ledger.sweepLeftovers() }
+        let book = receiver.book
+        Task.detached { _ = book.recover(ledger: ledger, keepUnknownAsLater: true) }
 
         menu.owner = self
         menu.install()

@@ -166,6 +166,15 @@ public struct SuperDropList: Sendable {
         hardLimit = SuperDropNameRules.maxPath(of: rules.system) - destinationLength - 1
     }
 
+    /// A file whose size changed while the line was down (NB6, rule book §13.6): its own bytes are `size` now. The list's other members (the Mac data) stay as agreed.
+    /// `fileCount` and the names do not change; the total and the biggest file follow.
+    public mutating func changeSize(ofEntry index: Int, to size: Int64) {
+        guard entries.indices.contains(index), entries[index].isFile, size >= 0 else { return }
+        totalSize += size - entries[index].size
+        entries[index].size = size
+        largestFile = max(largestFile, size)
+    }
+
     /// Add part `part`. `nil` = good; a refusal closes the line.
     public mutating func add(part: Int, entries incoming: [SuperDropEntry], last: Bool) -> SuperDropPaths.Refusal? {
         if isComplete || part != nextPart { return .outOfOrder }

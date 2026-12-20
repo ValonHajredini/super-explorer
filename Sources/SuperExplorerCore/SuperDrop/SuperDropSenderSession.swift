@@ -17,7 +17,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     public let queue: DispatchQueue
     private let line: SuperDropLine
     private let refusal: SuperDropRefusal
-    private let manifest: SuperDropManifest
+    private var manifest: SuperDropManifest
     private var listParts: [SuperDropMessage]
     private var fileEntries: [Int]
     private var nextFile = 0
@@ -44,6 +44,22 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     private var idleTimer: DispatchWorkItem?
     private var ended = false
     public let offer: SuperDropOffer
+    // NB6: resume (rule book §13)
+    private let resuming: Bool
+    private let expectedPeer: SuperDropID
+    private let recordedName: String
+    private let speaksResume: Bool
+    /// List indices the receiver will not take (§13.6).
+    private var skippedSet: Set<Int>
+    /// Where the first file continues (0 = from its first byte) and the first list index that still goes out (resume only).
+    private var firstAt: Int64 = 0
+    private var firstIndex = -1
+    /// What the sender keeps to continue after this app was quit, and where (nil: nothing is written down).
+    public private(set) var record: SuperDropOutgoingRecord?
+    private let outgoing: SuperDropOutgoingFiles?
+    /// Seconds between pings and of silence that ends a line (§13.2); tests shorten them.
+    public var pingSeconds = SuperDropResume.pingSeconds
+    public var deadSeconds = SuperDropResume.deadSeconds
 
     public var onPhase: (@Sendable (Phase) -> Void)?
     /// Bytes handed to the network and taken by it so far (all files).
@@ -62,7 +78,8 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     public init(
         manifest: SuperDropManifest, offer: SuperDropOffer, peer: SuperDropID, endpoint: NWEndpoint, tls: SuperDropTLS, helloName: String, os: String,
         answerSeconds: Double = Double(SuperDropReceiving.answerSeconds) + 10, helloSeconds: Double = Double(SuperDropReceiving.helloSeconds),
-        pieceBytes: Int = SuperDropFrame.maxPieceBytes, throttleMilliseconds: Int = 0, idleSeconds: Double = Double(SuperDropReceiving.idleSeconds)
+        pieceBytes: Int = SuperDropFrame.maxPieceBytes, throttleMilliseconds: Int = 0, idleSeconds: Double = Double(SuperDropReceiving.idleSeconds),
+        resuming record: SuperDropOutgoingRecord? = nil, outgoing: SuperDropOutgoingFiles? = nil, speaksResume: Bool = true, peerName: String = ""
     ) {
         queue = DispatchQueue(label: "app.superexplorer.superdrop.send")
         let refusal = SuperDropRefusal()
@@ -73,7 +90,15 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         self.offer = offer
         listParts = manifest.parts(id: offer.id)
         fileEntries = manifest.entries.indices.filter { !manifest.entries[$0].isFolder && manifest.entries[$0].link == nil }
-        machine = SuperDropSendMachine(offer: offer, helloName: helloName, os: os)
+        resuming = record != nil
+        expectedPeer = peer
+        recordedName = peerName
+        self.speaksResume = speaksResume
+        self.outgoing = outgoing
+        self.record = record
+        skippedSet = Set(record?.skipped ?? [])
+        let shape = record == nil ? nil : SuperDropSendMachine.Shape(isFile: manifest.entries.map { !$0.isFolder && $0.link == nil }, size: manifest.entries.map(\.size))
+        machine = SuperDropSendMachine(offer: offer, helloName: helloName, os: os, resuming: shape, unanswered: record?.unanswered == true)
         self.pieceBytes = max(1, min(pieceBytes, SuperDropFrame.maxPieceBytes))
         self.throttleMilliseconds = throttleMilliseconds
         self.helloSeconds = helloSeconds
@@ -99,6 +124,12 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
     }
 
     public func cancel() { queue.async { [self] in run(machine.handle(.userCancelled)) } }
+    /// Put the transfer away: the line is closed and the transfer waits (quit, §13.9). The end reaches `onEnd` as `.paused` when the other computer speaks §13.
+    public func pause() { queue.async { [self] in line.close() } }
+    /// Break the line as a cable pulled out would (tests only: the e2e seam `superdrop.test.cut-line`).
+    public func cutLine() { queue.async { [self] in line.cut() } }
+    /// The record as it is now (after the session ended).
+    public func currentRecord() -> SuperDropOutgoingRecord? { queue.sync { record } }
 
     // MARK: on the queue
 
@@ -106,7 +137,19 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         guard case .control(let json) = frame else { return run(machine.handle(.malformed)) }  // the other end sends no file
         switch SuperDropMessages.decode(json) {
         case .failure: run(machine.handle(.malformed))
-        case .success(let message): run(machine.handle(.received(message)))
+        case .success(let message):
+            if case .ping = message {  // the line lives; nothing moved (§13.2)
+                record?.contact = Date().timeIntervalSince1970
+                return
+            }
+            if case .hello = message {
+                machine.peerResumes = speaksResume && SuperDropMessages.helloAdvertisesResume(json)
+            }
+            var isLater = false
+            if case .error(let code, _, _) = message, code == "later" { isLater = true }  // "come back later" is no proof the transfer is held (§13.8)
+            if machine.peerResumes, !isLater { record?.contact = Date().timeIntervalSince1970 }
+            run(machine.handle(.received(message)))
+            if case .hello = message, machine.peerResumes, !ended { line.startKeepAlive(pingSeconds: pingSeconds, deadSeconds: deadSeconds) }
         }
     }
 
@@ -116,8 +159,20 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         for action in actions {
             switch action {
             case .send(let message):
-                if !ended { line.send(.control(SuperDropMessages.encode(message))) }
+                if !ended { line.send(.control(SuperDropMessages.encode(message, resume: speaksResume))) }
+                if case .resume = message {
+                    helloTimer?.cancel()
+                    helloTimer = after(helloSeconds) { [weak self] in self?.run(.helloTimeout) }  // `have` must come soon
+                    onPhase?(.waiting)
+                }
                 if case .offer = message {
+                    // written down before the answer: a break from here on may or may not have come after "yes" (§13.3)
+                    if record == nil, speaksResume, machine.peerResumes, let outgoing {
+                        let made = SuperDropOutgoingRecord.make(manifest: manifest, offer: offer, peer: expectedPeer, peerName: recordedName, unanswered: true)
+                        record = made
+                        outgoing.write(made)
+                        machine.holdsRecord = true
+                    }
                     helloTimer?.cancel()
                     answerTimer = after(answerSeconds) { [weak self] in self?.run(.answerTimeout) }
                     onPhase?(.waiting)
@@ -128,15 +183,77 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
                 listParts = []
             case .beginSending:
                 answerTimer?.cancel()
-                onPhase?(.sending)
-                armIdleTimer()
-                sendNextFile()
-            case .ask, .beginWriting, .openFile, .checkFile, .verify:
+                helloTimer?.cancel()
+                beginSending()
+            case .checkChanges(let next, let at):
+                checkChanges(next: next, at: at)
+            case .ask, .beginWriting, .openFile, .removeFile, .checkFile, .verify:
                 break
             case .finish(let outcome):
                 finish(outcome)
             }
         }
+    }
+
+    /// The receiver said yes (or, after a resume, `go`): the files go out. A first time the transfer is written down (§13.9).
+    private func beginSending() {
+        if resuming {
+            for skip in machine.skipped { skippedSet.insert(skip.index) }
+            record?.skipped = skippedSet.sorted()
+            let from = max(0, machine.next)
+            firstIndex = from
+            fileEntries = manifest.entries.indices.filter { $0 >= from && !manifest.entries[$0].isFolder && manifest.entries[$0].link == nil && !skippedSet.contains($0) }
+            // what the receiver holds counts as sent: the files before `next` and the first file's `at`
+            sent = SuperDropResume.bytesAfterHave(
+                sizes: manifest.entries.indices.map { index in
+                    let entry = manifest.entries[index]
+                    return entry.isFolder || entry.link != nil || skippedSet.contains(index) ? 0 : entry.size + (entry.mac?.bigBytes ?? 0)
+                }, next: from, at: firstAt)
+            nextFile = 0
+            record?.unanswered = nil
+            saveRecord()
+        } else if record?.unanswered == true {
+            record?.unanswered = nil  // the receiver said yes
+            saveRecord()
+        }
+        onPhase?(.sending)
+        onBytes?(sent)
+        armIdleTimer()
+        sendNextFile()
+    }
+
+    /// Resume (§13.6): look at every file from list index `next` on and say which are not what the list said.
+    private func checkChanges(next: Int, at: Int64) {
+        var changes: [SuperDropSizeChange] = []
+        var firstChanged = false
+        for index in next..<manifest.entries.count {
+            let entry = manifest.entries[index]
+            guard !entry.isFolder, entry.link == nil, !skippedSet.contains(index) else { continue }
+            guard let now = SuperDropStamp.read(manifest.sourcePath(ofEntry: index)) else { return run(machine.handle(.diskFailed)) }  // gone: `cancel disk`
+            let listed = SuperDropStamp(size: entry.size, mtimeNs: entry.mtimeNs, device: entry.device, inode: entry.inode)
+            guard SuperDropChangeRule.changed(listed: listed, now: now) else { continue }
+            if index == next { firstChanged = true }
+            if now.size != entry.size {
+                changes.append(SuperDropSizeChange(index: index, size: now.size))
+                record?.sizes.removeAll { $0.first == Int64(index) }
+                record?.sizes.append([Int64(index), now.size])
+            }
+            manifest.entries[index].size = now.size
+            manifest.entries[index].mtimeNs = now.mtimeNs
+            manifest.entries[index].device = now.device
+            manifest.entries[index].inode = now.inode
+            record?.items[index].mtimeNs = now.mtimeNs
+            record?.items[index].device = now.device
+            record?.items[index].inode = now.inode
+        }
+        firstAt = firstChanged ? 0 : at
+        run(machine.handle(.changesChecked(changes)))
+    }
+
+    private func saveRecord() {
+        record?.bytes = sent
+        guard let record, let outgoing else { return }
+        outgoing.write(record)
     }
 
     /// Begin the next file of the list: `file`, its pieces, `fileend` — no answer is awaited in between (§9.3 rule 10).
@@ -155,8 +272,24 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         bigIndex = 0
         bigData = nil
         bigPosition = 0
+        var at: Int64 = 0
+        if resuming, index == firstIndex || nextFile == 0, firstAt > 0, entry.size >= firstAt {
+            // the first file after a resume goes on where the receiver has it: its own SHA-256 rebuilds from our file (§13.5)
+            at = firstAt
+            firstAt = 0
+            do {
+                var remaining = at
+                while remaining > 0 {
+                    guard let piece = try opened.read(upToCount: Int(min(remaining, 1 << 20))), !piece.isEmpty else { return run(machine.handle(.diskFailed)) }
+                    hasher.update(data: piece)
+                    line.busy()  // a big partial file takes a while: the other side must hear the line is alive
+                    remaining -= Int64(piece.count)
+                }
+            } catch { return run(machine.handle(.diskFailed)) }
+            fileSent = at
+        }
         onFile?(entry.path, nextFile)
-        line.send(.control(SuperDropMessages.encode(.file(id: offer.id, index: index))))
+        line.send(.control(SuperDropMessages.encode(.file(id: offer.id, index: index, at: at))))
         sendNextPiece(entry: entry, index: index)
     }
 
@@ -257,6 +390,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         try? handle?.close()
         handle = nil
         if outcome == .done { names = machine.peerNames }
+        if outcome == .paused { saveRecord() }
         line.finish()
         onEnd?(outcome)
         onPhase = nil

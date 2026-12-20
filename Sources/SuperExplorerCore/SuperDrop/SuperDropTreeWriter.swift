@@ -71,6 +71,66 @@ public final class SuperDropTreeWriter: @unchecked Sendable {
         fileFD = fd
     }
 
+    /// Open file `components` again to continue it (NB6, rule book §13.4): the file this writer's earlier run made in the working place — never a file that was
+    /// not made by it, because the working place is ours alone — is cut (or, when it is missing, made) so that exactly `length` bytes of it are kept, and the next
+    /// write goes after them. Still `O_NOFOLLOW` and beneath the root: a link planted where the file was is refused. `length` 0 = start the file over.
+    public func resumeFile(_ components: [String], keeping length: Int64) throws {
+        endFileQuietly()
+        let parent = try directory(Array(components.dropLast()))
+        guard let name = components.last else { throw Failure.cannotMake }
+        var fd = openat(parent, name, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | Self.resolveBeneath, 0o644)
+        if fd < 0, errno == EACCES {
+            // a file that was finished (and made read-only by its Mac data) before the record caught up: it is ours, make it writable again
+            _ = fchmodat(parent, name, 0o644, AT_SYMLINK_NOFOLLOW)
+            fd = openat(parent, name, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | Self.resolveBeneath, 0o644)
+        }
+        guard fd >= 0 else { throw Failure.cannotMake }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size >= length, ftruncate(fd, off_t(length)) == 0,
+            lseek(fd, off_t(length), SEEK_SET) == off_t(length)
+        else {
+            Darwin.close(fd)
+            throw Failure.cannotWrite
+        }
+        fileFD = fd
+    }
+
+    /// Take away what is held of file `components` (a file the receiver will not take after all, §13.6). A missing file is fine.
+    public func removeFile(_ components: [String]) {
+        guard let parent = try? directory(Array(components.dropLast())), let name = components.last else { return }
+        unlinkat(parent, name, 0)
+    }
+
+    /// The first `count` bytes of file `components`, fed to `update` (the hash of what a continued file already holds). Reads through a descriptor of its own.
+    public func readBack(_ components: [String], count: Int64, into update: (Data) -> Void) throws {
+        let parent = try directory(Array(components.dropLast()))
+        guard let name = components.last else { throw Failure.cannotMake }
+        let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | Self.resolveBeneath)
+        guard fd >= 0 else { throw Failure.cannotWrite }
+        defer { Darwin.close(fd) }
+        var remaining = count
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
+        while remaining > 0 {
+            let want = Int(min(Int64(buffer.count), remaining))
+            let got = Darwin.read(fd, &buffer, want)
+            if got < 0 {
+                if errno == EINTR { continue }
+                throw Failure.cannotWrite
+            }
+            if got == 0 { throw Failure.cannotWrite }  // shorter than what was promised
+            update(Data(buffer[0..<got]))
+            remaining -= Int64(got)
+        }
+    }
+
+    /// What is written so far is on the disk (not only in the system's cache): the point from which a continued transfer may start (rule book §13.5).
+    public func sync() {
+        if fileFD >= 0 { fsync(fileFD) }
+    }
+
+    /// Fsync each finished file when set (a transfer that can be continued): a file the record calls whole must be whole after a power cut. Off for a transfer that cannot.
+    public var durable = false
+
     public func write(_ data: Data) throws {
         guard fileFD >= 0 else { throw Failure.cannotWrite }
         try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
@@ -91,6 +151,7 @@ public final class SuperDropTreeWriter: @unchecked Sendable {
         guard fileFD >= 0 else { return }
         if let application { application.apply(fd: fileFD, isFolder: false) }
         SuperDropQuarantine.mark(fd: fileFD)
+        if durable { fsync(fileFD) }
         Darwin.close(fileFD)
         fileFD = -1
     }

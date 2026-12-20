@@ -237,7 +237,34 @@ struct SuperDropMapView: View {
                         .frame(height: Self.namesHeight, alignment: .top)
                 }
             }
-            if let outgoing, outgoing.isActive {
+            if let held = exchanges.heldIncoming(for: peer.id), let text = held.pausedText {
+                // NB6: a transfer this Mac is receiving waits for its sender (the same words as its row)
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("superdrop.incoming-status:\(peer.id.string)")
+                HStack {
+                    if held.state == .noContact {
+                        Button(String(localized: "Try again")) { exchanges.tryAgain(held) }
+                            .accessibilityIdentifier("superdrop.try-again:\(peer.id.string)")
+                    }
+                    Button(held.state == .noContact ? String(localized: "Remove") : String(localized: "Cancel")) { exchanges.cancel(held) }
+                        .accessibilityIdentifier("superdrop.cancel-incoming:\(peer.id.string)")
+                }
+                .controlSize(.small)
+            }
+            if let outgoing, outgoing.state == .noContact {
+                HStack {
+                    Button(String(localized: "Try again")) { exchanges.tryAgain(outgoing) }
+                        .accessibilityIdentifier("superdrop.try-again:\(peer.id.string)")
+                    Button(String(localized: "Remove")) { exchanges.cancel(outgoing) }
+                        .accessibilityIdentifier("superdrop.cancel:\(peer.id.string)")
+                }
+                .controlSize(.small)
+            } else if let outgoing, outgoing.isActive {
                 Button(String(localized: "Cancel")) { exchanges.cancel(outgoing) }
                     .controlSize(.small)
                     .accessibilityIdentifier("superdrop.cancel:\(peer.id.string)")
@@ -262,9 +289,10 @@ struct SuperDropMapView: View {
         let outgoing = exchanges.outgoing(for: peer.id)
         let hasButton = outgoing?.isActive == true || service.selected == peer.id
         let names = outgoing?.state == .sent && outgoing?.names != nil ? Self.namesHeight + 4 : 0
+        let held = exchanges.heldIncoming(for: peer.id) != nil ? Self.statusHeight + Self.buttonHeight + 4 : 0
         let status = outgoing == nil ? 0 : Self.statusHeight + names
         let button = hasButton ? Self.buttonHeight : 0
-        return status + button + (status > 0 && button > 0 ? 4 : 0)
+        return held + (held > 0 && status + button > 0 ? 4 : 0) + status + button + (status > 0 && button > 0 ? 4 : 0)
     }
 
     /// The node is placed by its disc's centre (that is what sits on the ring); the words hang below.

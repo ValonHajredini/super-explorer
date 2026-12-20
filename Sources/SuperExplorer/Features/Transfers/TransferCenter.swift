@@ -30,7 +30,7 @@ final class TransferCenter {
     /// How far along everything shown that is running is, 0…1 — `nil` when any of it has no honest percentage (the ring then turns instead).
     /// A transfer waiting for its turn has done nothing and counts for nothing yet.
     var overallFraction: Double? {
-        let running = visible.filter { !$0.isWaiting }
+        let running = visible.filter { !$0.isWaiting && !$0.isPaused }
         guard !running.isEmpty else { return nil }
         var done: Int64 = 0
         var total: Int64 = 0
@@ -40,6 +40,21 @@ final class TransferCenter {
             total += all
         }
         return total > 0 ? Double(done) / Double(total) : nil
+    }
+
+    /// Everything shown waits for another computer (NB6): the ring stays, filled where the transfers stopped, and does not turn.
+    var allPaused: Bool { !visible.isEmpty && visible.allSatisfy(\.isPaused) }
+
+    /// How far the paused transfers are (0…1), for the ring while all of them wait.
+    var pausedFraction: Double {
+        var done: Int64 = 0
+        var total: Int64 = 0
+        for transfer in visible {
+            guard let all = transfer.snapshot.bytesTotal, all > 0 else { continue }
+            done += min(transfer.snapshot.bytesDone, all)
+            total += all
+        }
+        return total > 0 ? Double(done) / Double(total) : 0
     }
 
     @ObservationIgnored private let lanes = TransferLanes()
@@ -145,7 +160,8 @@ final class TransferCenter {
     /// half-written left. What the quit does.
     func cancelAllAndWait(timeout: Duration) async {
         guard !transfers.isEmpty else { return }
-        for transfer in transfers { transfer.cancel() }
+        // a Super Drop transfer is put away, not cancelled: it goes on at the next launch (NB6); a copy or move is cancelled as before
+        for transfer in transfers where transfer.onQuit?() != true { transfer.cancel() }
         let deadline = ContinuousClock.now + timeout
         while !transfers.isEmpty, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))

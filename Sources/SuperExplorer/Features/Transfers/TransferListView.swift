@@ -53,6 +53,16 @@ struct TransferRowView: View {
                 if let names = transfer.changedNames {
                     SuperDropNamesLine(report: names, computer: nil, future: false, identifier: "transfers.row.\(index).names")
                 }
+                if case .noContact = transfer.pause {
+                    HStack(spacing: 8) {
+                        Button(String(localized: "Try again")) { transfer.onTryAgain?() }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("transfers.row.\(index).try-again")
+                        Button(String(localized: "Remove")) { transfer.onRemove?() }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("transfers.row.\(index).remove")
+                    }
+                }
                 // the file being written; the line keeps its height while there is none so the row does not jump
                 Text(transfer.currentName.isEmpty ? " " : transfer.currentName)
                     .font(.caption)

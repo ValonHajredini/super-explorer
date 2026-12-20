@@ -94,7 +94,14 @@ final class TransferToolbarButton: NSButton {
         toolTip = text
         toolbarItem?.toolTip = text
         setAccessibilityLabel(text)
-        if let fraction = center.overallFraction {
+        if center.allPaused {
+            // every transfer waits for another computer: the ring stays where they stopped and does not turn
+            let fraction = center.pausedFraction
+            stopSpinning()
+            shownRing = fraction
+            glyph.image = Self.ring(fraction)
+            setAccessibilityValue(String(localized: "Paused"))
+        } else if let fraction = center.overallFraction {
             stopSpinning()
             shownRing = fraction
             glyph.image = Self.ring(fraction)

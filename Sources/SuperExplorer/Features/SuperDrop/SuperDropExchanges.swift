@@ -21,6 +21,8 @@ struct SuperDropPerson: Equatable {
 final class SuperDropIncoming: TransferQuestionCard {
     enum State: String {
         case asking, receiving, saved, declined, timedOut, cancelled, failed
+        /// NB6: the line broke and the transfer waits for the sender (rule book §13); `noContact` after 24 hours without contact.
+        case paused, noContact
     }
 
     let transferID: String
@@ -47,7 +49,10 @@ final class SuperDropIncoming: TransferQuestionCard {
     private(set) var dismissed = false
     /// NB3: one question, one answer — the first thing that leaves `open` (the card, the notification, the timeout, the sender) wins.
     private(set) var questionState: SuperDropQuestionState
-    @ObservationIgnored let session: SuperDropReceiverSession
+    /// The line that carries the transfer now; `nil` while it is paused with no line (and for a transfer found again at launch).
+    @ObservationIgnored fileprivate(set) var session: SuperDropReceiverSession?
+    /// The last time the sender was heard from (NB6: the 24 hours count from here).
+    @ObservationIgnored fileprivate(set) var contact = Date()
     @ObservationIgnored fileprivate(set) var transfer: Transfer?
     @ObservationIgnored fileprivate var lastBytes: Int64 = 0
     @ObservationIgnored fileprivate var lastFiles = 0
@@ -65,6 +70,33 @@ final class SuperDropIncoming: TransferQuestionCard {
         self.session = session
         transferID = offer.id
         questionState = SuperDropQuestionState(hasRoom: hasRoom)
+    }
+
+    /// A transfer the app found again at launch (NB6): it was agreed with the person long ago, so its question is answered.
+    init(restored held: SuperDropHeld, computerName: String) {
+        let saved = held.saved
+        from = SuperDropPerson(
+            id: held.peer, name: saved.peerName.isEmpty ? SuperDropName.fallback(for: held.peer) : saved.peerName, os: SuperDropOS(token: saved.peerOS))
+        offer = held.offer
+        hasRoom = true
+        tooLargeLimit = nil
+        self.computerName = computerName
+        session = nil
+        transferID = held.offer.id
+        var question = SuperDropQuestionState(hasRoom: true)
+        _ = question.answer(.accept, via: .card)
+        questionState = question
+        state = .paused
+        contact = Date(timeIntervalSince1970: held.progress.contact)
+    }
+
+    /// The words under the sender's node on the map while the transfer waits (NB6).
+    var pausedText: String? {
+        switch state {
+        case .paused: String(localized: "Paused — waiting for \(from.name)")
+        case .noContact: String(localized: "No contact with \(from.name) for 24 hours")
+        default: nil
+        }
     }
 
     /// What the transfer is called in a sentence: the plain name of the one item picked, else "3 items" (rule book §9.4). The sender's text is
@@ -88,12 +120,18 @@ final class SuperDropIncoming: TransferQuestionCard {
         SuperDropExchanges.shared.questionsChanged()
     }
 
-    fileprivate func setBytes(_ value: Int64) { bytes = value }
+    /// The bar never goes back: what a break loses in flight is sent again, the bar stays where it was (NB6).
+    fileprivate func setBytes(_ value: Int64) { bytes = max(bytes, value) }
     fileprivate func setNames(_ report: SuperDropNamesReport?) { names = report }
     fileprivate func setFile(_ path: String, done: Int) {
         current = path
-        filesDone = done
+        filesDone = max(filesDone, done)
     }
+    fileprivate func setState(_ new: State, contact: Date? = nil) {
+        state = new
+        if let contact { self.contact = contact }
+    }
+    fileprivate func attach(_ session: SuperDropReceiverSession?) { self.session = session }
     fileprivate func resolve(_ change: (inout SuperDropQuestionState) -> Bool) -> Bool { change(&questionState) }
     fileprivate func finish(_ new: State, reason: String? = nil, saved: [URL] = [], quarantined: Bool = false) {
         state = new
@@ -113,6 +151,8 @@ final class SuperDropIncoming: TransferQuestionCard {
 final class SuperDropOutgoing: Identifiable {
     enum State: String {
         case preparing, queued, waiting, declined, noAnswer, sending, sent, cancelled, failed
+        /// NB6: the line broke and the transfer waits for the receiver (rule book §13); `noContact` after 24 hours without contact.
+        case paused, noContact
     }
 
     let id = UUID()
@@ -145,6 +185,13 @@ final class SuperDropOutgoing: Identifiable {
     @ObservationIgnored fileprivate var awake: (any NSObjectProtocol)?
     /// The connection was started (the earlier send to this computer is over).
     @ObservationIgnored fileprivate var started = false
+    /// NB6: what the transfer needs to go on (written down for a restart), the last time the other computer was heard from, and when to try again.
+    @ObservationIgnored fileprivate var record: SuperDropOutgoingRecord?
+    @ObservationIgnored fileprivate(set) var contact = Date()
+    @ObservationIgnored fileprivate var attempt = 0
+    @ObservationIgnored fileprivate var lastAttempt: Date?
+    @ObservationIgnored fileprivate var nextAttempt = Date()
+    @ObservationIgnored fileprivate var lastSeen: String?
 
     init(to: SuperDropPerson, sources: [URL], sequence: Int) {
         self.to = to
@@ -153,7 +200,8 @@ final class SuperDropOutgoing: Identifiable {
         name = sources.count == 1 ? sources[0].lastPathComponent : Formatting.itemCount(sources.count)
     }
 
-    var isActive: Bool { state == .preparing || state == .queued || state == .waiting || state == .sending }
+    var isActive: Bool { state == .preparing || state == .queued || state == .waiting || state == .sending || isPaused }
+    var isPaused: Bool { state == .paused || state == .noContact }
 
     /// The words under the computer's node on the map.
     var statusText: String {
@@ -168,6 +216,8 @@ final class SuperDropOutgoing: Identifiable {
         case .sent: String(localized: "Sent")
         case .cancelled: reason ?? String(localized: "Cancelled")
         case .failed: reason ?? String(localized: "Couldn’t send")
+        case .paused: String(localized: "Paused — waiting for \(to.name)")
+        case .noContact: String(localized: "No contact with \(to.name) for 24 hours")
         }
     }
 
@@ -186,10 +236,18 @@ final class SuperDropOutgoing: Identifiable {
         self.offer = offer
         self.manifest = manifest
     }
-    fileprivate func setBytes(_ value: Int64) { bytes = value }
+    fileprivate func setBytes(_ value: Int64) { bytes = max(bytes, value) }
     fileprivate func setFile(_ path: String, done: Int) {
         current = path
-        filesDone = done
+        filesDone = max(filesDone, done)
+    }
+    /// A transfer found again at launch (NB6).
+    fileprivate func setRestored(_ offer: SuperDropOffer, manifest: SuperDropManifest, record: SuperDropOutgoingRecord) {
+        setOffer(offer, manifest: manifest)
+        self.record = record
+        contact = Date(timeIntervalSince1970: record.contact)
+        started = true
+        state = .paused
     }
 }
 
@@ -236,11 +294,33 @@ final class SuperDropExchanges {
     @ObservationIgnored private let gate = IncomingGate()
     @ObservationIgnored private var models: [ObjectIdentifier: SuperDropIncoming] = [:]
 
+    // NB6: a broken line continues where it stopped (rule book §13)
+    /// Tests only (`superdrop.test.cut-line`): the "network" is down, no line comes up in either direction until `restore-line`.
+    private(set) var lineCut = false
+    /// How many times a held transfer was taken up again by a new line (receiver) and how many new lines the sender made for one (test state).
+    private(set) var resumes = 0
+    private(set) var reconnects = 0
+    private(set) var quitPauses = 0
+    @ObservationIgnored private var quitting = false
+    @ObservationIgnored private var outgoingFiles: SuperDropOutgoingFiles?
+    @ObservationIgnored private var ticker: Timer?
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var resumeObservers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var restoredOutgoing = false
+    /// A network change was heard (the path monitor, or a test): paused sends try again soon.
+    static let networkChanged = Notification.Name("SuperDropExchanges.networkChanged")
+
+    /// After this long without contact a paused transfer asks the person (24 hours; tests shorten it).
+    private var contactLimit: TimeInterval {
+        AppServices.shared.environment.superDropContactLimitMilliseconds.map { Double($0) / 1000 } ?? SuperDropResume.contactLimit
+    }
+
     private init() {}
 
     func configure(tls: SuperDropTLS?, me: SuperDropService.Me?) {
         self.tls = tls
         self.me = me
+        if tls != nil { startResume() }
     }
 
     /// The parameters of the listener (rule book §8): TLS 1.3 with a certificate on both sides; the sender's ID is learned there.
@@ -253,6 +333,9 @@ final class SuperDropExchanges {
 
     var asking: [SuperDropIncoming] { incoming.filter(\.isOpen) }
 
+    /// A transfer this Mac is receiving from `id` that waits for it (NB6): the map says so under that computer.
+    func heldIncoming(for id: SuperDropID) -> SuperDropIncoming? { incoming.first { $0.from.id == id && ($0.state == .paused || $0.state == .noContact) } }
+
     // MARK: the destination
 
     /// Where files go: the user's Downloads (under e2e the fixture home's).
@@ -264,7 +347,7 @@ final class SuperDropExchanges {
 
     /// A connection came in on the listener: take it (the handshake runs), or close it at once when four are open.
     func accept(connection: NWConnection) {
-        guard tls != nil, let me, gate.enter() else {
+        guard tls != nil, let me, !lineCut, gate.enter() else {
             connection.cancel()
             return
         }
@@ -279,6 +362,7 @@ final class SuperDropExchanges {
             freeBytes: { forced ?? Self.freeBytes(in: destination) },
             maxFileSize: { forcedMax ?? SuperDropReceiving.maxFileSize(in: destination) },
             rules: SuperDropNameRules(system: environment.superDropReceiverRules ?? .mac), answerSeconds: answer)
+        session.book = AppServices.shared.superDropBook
         let gate = self.gate
         let key = ObjectIdentifier(session)
         session.onQuestion = { [weak self] question in
@@ -289,6 +373,7 @@ final class SuperDropExchanges {
         }
         // the question is answered: the same sender may ask the next one while this transfer runs (rule book §9.6)
         session.onAccepted = { gate.answered(peer: session.peerID, key: key) }
+        session.onResumed = { [weak self] held, reconciled in Self.onMain { self?.resumed(held, reconciled, session: session) } }
         session.onNames = { [weak self] report in Self.onMain { self?.namesKnown(report, session: session) } }
         session.onBytes = { [weak self] bytes in Self.onMain { self?.received(bytes, session: session) } }
         session.onFile = { [weak self] path, done in Self.onMain { self?.receivedFile(path, done: done, session: session) } }
@@ -312,7 +397,7 @@ final class SuperDropExchanges {
             session: session, tooLargeLimit: question.tooLargeLimit, computerName: me?.name ?? "")
         models[ObjectIdentifier(session)] = model
         incoming.append(model)
-        if incoming.count > 24 { incoming.removeAll { !$0.isOpen && $0.state != .receiving && incoming.count > 24 } }
+        if incoming.count > 24 { incoming.removeAll { !$0.isOpen && $0.state != .receiving && $0.state != .paused && $0.state != .noContact && incoming.count > 24 } }
         questionsShown += 1
         questionsChanged()
         if !NSApp.isActive {
@@ -352,13 +437,23 @@ final class SuperDropExchanges {
         answerLog.append(AnswerRecord(transferID: model.transferID, via: route.rawValue, outcome: answer.rawValue))
         switch answer {
         case .accept: begin(model)
-        case .decline: model.session.decline()
+        case .decline: model.session?.decline()
         }
         questionsChanged()
         return true
     }
 
     private func begin(_ model: SuperDropIncoming) {
+        let transfer = makeReceiveRow(model)
+        model.transfer = transfer
+        model.awake = Self.stayAwake(String(localized: "Receiving files with Super Drop"))
+        awakeStarted += 1
+        model.finish(.receiving)
+        model.session?.accept()
+    }
+
+    /// The transfers row of a receiving transfer: Cancel stops it (also while it is paused: the sender hears at its next contact), ⌘Q puts it away (NB6).
+    private func makeReceiveRow(_ model: SuperDropIncoming) -> Transfer {
         let title = TransferText.receiveTitle(items: model.offer.itemCount, computer: model.from.name)
         let one = model.offer.isOneFile
         let transfer = TransferCenter.shared.beginNetwork(
@@ -366,14 +461,127 @@ final class SuperDropExchanges {
             total: model.offer.size, window: nil)
         transfer.tracker.setTotals(bytes: model.offer.size, files: model.offer.count)
         transfer.tracker.setCurrent(model.displayName)
-        let session = model.session
-        _ = transfer.tracker.onCancel { session.cancel() }
-        model.transfer = transfer
+        _ = transfer.tracker.onCancel { [weak self, weak model] in
+            Task { @MainActor in if let self, let model { self.cancel(model) } }
+        }
+        transfer.onTryAgain = { [weak self, weak model] in if let self, let model { self.tryAgain(model) } }
+        transfer.onRemove = { [weak self, weak model] in if let self, let model { self.cancel(model) } }
+        transfer.onQuit = { [weak self, weak model] in
+            guard let self, let model else { return false }
+            return self.pauseForQuit(model)
+        }
         if let names = model.names { Self.showNames(names, computer: model.computerName, on: transfer) }
-        model.awake = Self.stayAwake(String(localized: "Receiving files with Super Drop"))
-        awakeStarted += 1
-        model.finish(.receiving)
-        session.accept()
+        return transfer
+    }
+
+    /// Cancel a receiving transfer: a running one tells the sender, a paused one is removed here (what arrived goes with it) and the sender hears at its next contact.
+    func cancel(_ model: SuperDropIncoming) {
+        switch model.state {
+        case .receiving:
+            model.session?.cancel()
+        case .paused, .noContact:
+            removeHeld(model, state: .cancelled)
+        default: break
+        }
+    }
+
+    private func removeHeld(_ model: SuperDropIncoming, state: SuperDropIncoming.State) {
+        let book = AppServices.shared.superDropBook
+        if let held = book.held(id: model.transferID) { AppServices.shared.fileOperations.endReceive(held.holder) }
+        book.remove(id: model.transferID)
+        if let transfer = model.transfer {
+            TransferCenter.shared.endNetwork(transfer)
+            model.transfer = nil
+        }
+        model.finish(state, reason: nil)
+        questionsChanged()
+    }
+
+    /// "Try again" after 24 hours without contact: wait for another 24 hours.
+    func tryAgain(_ model: SuperDropIncoming) {
+        guard model.state == .noContact else { return }
+        let now = Date()
+        let book = AppServices.shared.superDropBook
+        book.update(id: model.transferID) { $0.contact = now.timeIntervalSince1970 }
+        if let held = book.held(id: model.transferID) { _ = SuperDropResumeFiles.writeProgress(held.progress, in: held.holder.folder) }
+        model.setState(.paused, contact: now)
+        model.transfer?.pause = .waiting(computer: model.from.name)
+    }
+
+    /// ⌘Q: put the transfer away instead of cancelling it (§13.9). `true` = the transfer is dealt with, the quit does not cancel it.
+    private func pauseForQuit(_ model: SuperDropIncoming) -> Bool {
+        quitting = true
+        quitPauses += 1
+        if model.state == .receiving, let session = model.session {
+            session.pause()  // its end comes back through `ended` as `.paused` and takes the row away
+        } else if let transfer = model.transfer {
+            TransferCenter.shared.endNetwork(transfer)
+            model.transfer = nil
+        }
+        return true
+    }
+
+    /// A held transfer was taken up again by a new line (§13.4): no question, no click — the row is back to receiving.
+    private func resumed(_ held: SuperDropHeld, _ reconciled: SuperDropReconciled, session: SuperDropReceiverSession) {
+        resumes += 1
+        let model = incoming.last { $0.transferID == held.saved.id && $0.from.id == held.peer } ?? restoredModel(held)
+        models[ObjectIdentifier(session)] = model
+        model.attach(session)
+        model.setState(.receiving, contact: Date())
+        if model.transfer == nil {
+            let transfer = makeReceiveRow(model)
+            transfer.tracker.add(bytes: reconciled.bytes)
+            for _ in 0..<reconciled.filesDone { transfer.tracker.fileFinished() }
+            model.transfer = transfer
+            model.lastBytes = reconciled.bytes
+            model.lastFiles = reconciled.filesDone
+            model.setBytes(reconciled.bytes)
+        }
+        model.transfer?.pause = nil
+        if model.awake == nil {
+            model.awake = Self.stayAwake(String(localized: "Receiving files with Super Drop"))
+            awakeStarted += 1
+        }
+        questionsChanged()
+    }
+
+    private func restoredModel(_ held: SuperDropHeld) -> SuperDropIncoming {
+        let model = SuperDropIncoming(restored: held, computerName: me?.name ?? "")
+        incoming.append(model)
+        return model
+    }
+
+    /// At launch: the transfers a working folder holds (§13.5) are back as paused rows, waiting for their sender. Nothing is asked again.
+    func restore(held: [SuperDropHeld]) {
+        for one in held where !incoming.contains(where: { $0.transferID == one.saved.id }) {
+            let model = restoredModel(one)
+            let reconciled = SuperDropResumeFiles.reconcile(list: one.list, progress: one.progress, items: one.holder.items)
+            let transfer = makeReceiveRow(model)
+            transfer.tracker.add(bytes: reconciled.bytes)
+            for _ in 0..<reconciled.filesDone { transfer.tracker.fileFinished() }
+            model.lastBytes = reconciled.bytes
+            model.lastFiles = reconciled.filesDone
+            model.setBytes(reconciled.bytes)
+            model.setFile("", done: reconciled.filesDone)
+            transfer.pause = .waiting(computer: model.from.name)
+            model.transfer = transfer
+        }
+        questionsChanged()
+    }
+
+    /// The line of a receiving transfer broke after it was accepted and written down: the transfer waits (§13.3).
+    private func paused(_ model: SuperDropIncoming) {
+        model.attach(nil)
+        let now = Date()
+        model.setState(.paused, contact: now)
+        if quitting {
+            if let transfer = model.transfer {
+                TransferCenter.shared.endNetwork(transfer)
+                model.transfer = nil
+            }
+        } else {
+            model.transfer?.pause = .waiting(computer: model.from.name)
+        }
     }
 
     /// The list is in and the receiving system changes some names (NB5): the card says so before the person answers, the row while it runs.
@@ -423,6 +631,15 @@ final class SuperDropExchanges {
     private func ended(session: SuperDropReceiverSession, outcome: SuperDropOutcome, files: [URL]) {
         let key = ObjectIdentifier(session)
         guard let model = models.removeValue(forKey: key) else { return }
+        // another line carries the transfer now (the sender came back before this one noticed it was dead): nothing changes (§13.7)
+        if outcome == .notOurs { return }
+        if outcome == .paused {
+            endAwake(model.awake)
+            model.awake = nil
+            if model.session === session { paused(model) }
+            questionsChanged()
+            return
+        }
         if let transfer = model.transfer {
             TransferCenter.shared.endNetwork(transfer)
             model.transfer = nil
@@ -457,10 +674,11 @@ final class SuperDropExchanges {
         case .noAnswer: model.finish(.timedOut)
         case .noSpace: model.finish(.failed, reason: String(localized: "There isn’t enough space on this Mac."))
         case .tooLarge: model.finish(.failed, reason: String(localized: "A file is bigger than this Mac’s disk can hold."))
-        case .busy, .senderGaveUp, .cancelledByPeer: model.finish(.cancelled, reason: String(localized: "Cancelled by \(sender)"))
+        case .busy, .senderGaveUp, .cancelledByPeer, .peerForgot: model.finish(.cancelled, reason: String(localized: "Cancelled by \(sender)"))
         case .cancelledByUser: model.finish(.cancelled)
         case .failed(let failure):
             model.finish(.failed, reason: Self.words(failure, computer: sender, file: model.displayName))
+        case .paused, .notOurs: break  // handled above
         }
         if wasAccepted {
             switch outcome {
@@ -524,7 +742,7 @@ final class SuperDropExchanges {
     private func pump(peer: SuperDropID) {
         let mine = outgoing.filter { $0.to.id == peer && $0.isActive }.sorted { $0.sequence < $1.sequence }
         // a queued send needs a transfers row of its own (the line says why it has not started)
-        for model in mine where model.state == .queued && model.transfer == nil && mine.first(where: { $0.started }) != nil {
+        for model in mine where model.state == .queued && model.transfer == nil && mine.first(where: { $0.started && !$0.isPaused }) != nil {
             let transfer = TransferCenter.shared.beginNetwork(
                 kind: .send, title: TransferText.sendTitle(items: model.items, computer: model.to.name), total: model.size, window: nil)
             transfer.tracker.setTotals(bytes: model.size, files: model.files)
@@ -535,7 +753,8 @@ final class SuperDropExchanges {
             }
             model.transfer = transfer
         }
-        guard !mine.contains(where: { $0.started }), let next = mine.first, next.state == .queued else { return }
+        // a paused send (NB6) waits for its computer; it does not keep the next one waiting
+        guard !mine.contains(where: { $0.started && !$0.isPaused }), let next = mine.first(where: { $0.state == .queued }) else { return }
         start(next)
     }
 
@@ -551,34 +770,58 @@ final class SuperDropExchanges {
         let session = SuperDropSenderSession(
             manifest: manifest, offer: offer, peer: model.to.id, endpoint: endpoint, tls: tls, helloName: me.name, os: me.os.token,
             answerSeconds: Double(SuperDropReceiving.answerSeconds) + 10, pieceBytes: throttle > 0 ? 256 * 1024 : SuperDropFrame.maxPieceBytes,
-            throttleMilliseconds: throttle)
-        model.session = session
+            throttleMilliseconds: throttle, outgoing: outgoingFiles, peerName: model.to.name)
         model.set(.waiting)
+        attach(session, to: model)
+        session.start()
+    }
+
+    private func attach(_ session: SuperDropSenderSession, to model: SuperDropOutgoing) {
+        model.session = session
         session.onPhase = { phase in Self.onMain { [weak self] in self?.phase(phase, model: model) } }
         session.onBytes = { bytes in Self.onMain { [weak self] in self?.sent(bytes, model: model) } }
         session.onFile = { path, done in Self.onMain { [weak self] in self?.sentFile(path, done: done, model: model) } }
-        session.onEnd = { outcome in Self.onMain { [weak self] in self?.ended(outcome, model: model) } }
-        session.start()
+        session.onEnd = { outcome in Self.onMain { [weak self] in self?.ended(outcome, model: model, from: session) } }
     }
 
     private func phase(_ phase: SuperDropSenderSession.Phase, model: SuperDropOutgoing) {
         guard model.isActive else { return }
         switch phase {
         case .connecting: break
-        case .waiting: model.set(.waiting)
+        case .waiting: if !model.isPaused { model.set(.waiting) }
         case .sending:
             model.set(.sending)
-            let one = model.items == 1 && model.files == 1
-            let title = one ? TransferText.sendTitle(file: model.name, computer: model.to.name) : TransferText.sendTitle(items: model.items, computer: model.to.name)
-            let transfer = TransferCenter.shared.beginNetwork(kind: .send, title: title, total: model.size, window: nil)
-            transfer.tracker.setTotals(bytes: model.size, files: model.files)
-            transfer.tracker.setCurrent(model.name)
-            let session = model.session
-            _ = transfer.tracker.onCancel { session?.cancel() }
-            model.transfer = transfer
-            model.awake = Self.stayAwake(String(localized: "Sending files with Super Drop"))
-            awakeStarted += 1
+            model.attempt = 0
+            if let transfer = model.transfer {
+                transfer.pause = nil  // a paused row goes on where it stopped
+            } else {
+                model.transfer = makeSendRow(model)
+            }
+            if model.awake == nil {
+                model.awake = Self.stayAwake(String(localized: "Sending files with Super Drop"))
+                awakeStarted += 1
+            }
         }
+    }
+
+    /// The transfers row of a sending transfer: Cancel stops it (running or paused), ⌘Q puts it away (NB6).
+    private func makeSendRow(_ model: SuperDropOutgoing) -> Transfer {
+        let one = model.items == 1 && model.files == 1
+        let title = one ? TransferText.sendTitle(file: model.name, computer: model.to.name) : TransferText.sendTitle(items: model.items, computer: model.to.name)
+        let transfer = TransferCenter.shared.beginNetwork(kind: .send, title: title, total: model.size, window: nil)
+        transfer.tracker.setTotals(bytes: model.size, files: model.files)
+        transfer.tracker.setCurrent(model.name)
+        let id = model.id
+        _ = transfer.tracker.onCancel { [weak self] in
+            Task { @MainActor in if let model = self?.outgoing.first(where: { $0.id == id }) { self?.cancel(model) } }
+        }
+        transfer.onTryAgain = { [weak self, weak model] in if let self, let model { self.tryAgain(model) } }
+        transfer.onRemove = { [weak self, weak model] in if let self, let model { self.cancel(model) } }
+        transfer.onQuit = { [weak self, weak model] in
+            guard let self, let model else { return false }
+            return self.pauseForQuit(model)
+        }
+        return transfer
     }
 
     private func sent(_ bytes: Int64, model: SuperDropOutgoing) {
@@ -599,14 +842,44 @@ final class SuperDropExchanges {
         }
     }
 
-    private func ended(_ outcome: SuperDropOutcome, model: SuperDropOutgoing) {
+    private func ended(_ outcome: SuperDropOutcome, model: SuperDropOutgoing, from session: SuperDropSenderSession) {
+        // a line that was let go of (an older attempt) says nothing about the transfer
+        guard model.session === session else { return }
+        endAwake(model.awake)
+        model.awake = nil
+        let computer = model.to.name
+        if outcome == .paused {
+            let record = session.currentRecord() ?? model.record
+            model.session = nil
+            guard let record else {
+                // nothing was written down (the other computer does not speak resume): as before NB6, the line was lost
+                if let transfer = model.transfer { TransferCenter.shared.endNetwork(transfer); model.transfer = nil }
+                model.set(.failed, reason: Self.words(.connectionLost, computer: computer, file: model.name))
+                pump(peer: model.to.id)
+                return
+            }
+            model.record = record
+            model.contact = Date(timeIntervalSince1970: record.contact)
+            model.lastAttempt = Date()
+            model.nextAttempt = Date().addingTimeInterval(SuperDropResume.retryDelay(attempt: model.attempt))
+            model.attempt += 1
+            model.set(.paused)
+            if quitting {
+                if let transfer = model.transfer { TransferCenter.shared.endNetwork(transfer); model.transfer = nil }
+            } else {
+                let transfer = model.transfer ?? makeSendRow(model)
+                model.transfer = transfer
+                transfer.pause = .waiting(computer: computer)
+            }
+            pump(peer: model.to.id)
+            return
+        }
         if let transfer = model.transfer {
             TransferCenter.shared.endNetwork(transfer)
             model.transfer = nil
         }
-        endAwake(model.awake)
-        model.awake = nil
-        let computer = model.to.name
+        outgoingFiles?.remove(id: model.transferID)
+        model.record = nil
         switch outcome {
         case .done:
             model.setBytes(model.size)
@@ -626,8 +899,9 @@ final class SuperDropExchanges {
             }
         case .busy: model.set(.failed, reason: String(localized: "\(computer) is busy. Try again in a moment."))
         case .cancelledByUser: model.set(.cancelled)
-        case .cancelledByPeer, .senderGaveUp: model.set(.cancelled, reason: String(localized: "Cancelled by \(computer)"))
+        case .cancelledByPeer, .senderGaveUp, .peerForgot: model.set(.cancelled, reason: String(localized: "Cancelled by \(computer)"))
         case .failed(let failure): model.set(.failed, reason: Self.words(failure, computer: computer, file: model.name))
+        case .paused, .notOurs: break
         }
         model.session = nil
         pump(peer: model.to.id)
@@ -637,6 +911,16 @@ final class SuperDropExchanges {
     func cancel(_ model: SuperDropOutgoing) {
         guard model.isActive else { return }
         switch model.state {
+        case .paused, .noContact:
+            // no line: the transfer is forgotten here and the other computer hears at its next contact (§13.3)
+            outgoingFiles?.remove(id: model.transferID)
+            model.record = nil
+            if let transfer = model.transfer {
+                TransferCenter.shared.endNetwork(transfer)
+                model.transfer = nil
+            }
+            model.set(.cancelled)
+            pump(peer: model.to.id)
         case .preparing, .queued:
             model.cancelFlag.set()
             model.prepare?.cancel()
@@ -680,6 +964,155 @@ final class SuperDropExchanges {
         }
     }
 
+    // MARK: resume (NB6, rule book §13)
+
+    /// Called once the line is configured: the sends written down by an earlier run come back as paused rows, and the watching for a way
+    /// to continue begins — the computer reappearing on the map, a network change, the Mac waking up and a slow clock (§13.7).
+    private func startResume() {
+        guard outgoingFiles == nil else { return }
+        let folder = AppServices.shared.environment.userData.appendingPathComponent("superdrop/outgoing", isDirectory: true)
+        outgoingFiles = SuperDropOutgoingFiles(folder: folder)
+        restoreOutgoing()
+        ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] _ in Task { @MainActor in self?.heard() } }
+        monitor.start(queue: DispatchQueue(label: "app.superexplorer.superdrop.path"))
+        pathMonitor = monitor
+        let wake = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.heard() }
+        }
+        let change = NotificationCenter.default.addObserver(forName: Self.networkChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.heard() }
+        }
+        resumeObservers = [wake, change]
+    }
+
+    /// Something happened that may have made a way to the other computer (wake, network change): every paused send looks again at once (never within 5 s of its last try).
+    @ObservationIgnored private var kick = false
+    /// How many times a wake or a network change was heard (test state).
+    private(set) var kicks = 0
+    private func heard() {
+        kicks += 1
+        kick = true
+    }
+
+    private func restoreOutgoing() {
+        guard !restoredOutgoing, let files = outgoingFiles else { return }
+        restoredOutgoing = true
+        for record in files.loadAll() {
+            guard let id = SuperDropID.parse(record.peer), let restored = record.restore(), !outgoing.contains(where: { $0.transferID == record.id }) else {
+                files.remove(id: record.id)
+                continue
+            }
+            sendCounter += 1
+            let model = SuperDropOutgoing(to: SuperDropPerson(id: id, name: record.peerName.isEmpty ? SuperDropName.fallback(for: id) : record.peerName, os: .mac), sources: [], sequence: sendCounter)
+            model.setRestored(restored.offer, manifest: restored.manifest, record: record)
+            model.nextAttempt = Date()
+            outgoing.append(model)
+            let transfer = makeSendRow(model)
+            if let bytes = record.bytes, bytes > 0 {
+                transfer.tracker.add(bytes: bytes)
+                model.lastBytes = bytes
+                model.setBytes(bytes)
+            }
+            transfer.pause = .waiting(computer: model.to.name)
+            model.transfer = transfer
+        }
+    }
+
+    /// Once a second, only while something waits.
+    private func tick() {
+        let now = Date()
+        let limit = contactLimit
+        for model in incoming where model.state == .paused {
+            if SuperDropResume.isExpired(contact: model.contact, now: now, limit: limit) {
+                model.setState(.noContact)
+                model.transfer?.pause = .noContact(computer: model.from.name)
+            }
+        }
+        var tried = false
+        for model in outgoing where model.state == .paused {
+            if SuperDropResume.isExpired(contact: model.contact, now: now, limit: limit) {
+                model.set(.noContact)
+                model.transfer?.pause = .noContact(computer: model.to.name)
+                continue
+            }
+            tried = reconnectIfDue(model, now: now) || tried
+        }
+        _ = tried
+        kick = false
+    }
+
+    /// Look for the computer by its ID and, when it is on the map, make a new line for the same transfer (§13.7).
+    @discardableResult
+    private func reconnectIfDue(_ model: SuperDropOutgoing, now: Date) -> Bool {
+        guard model.session == nil, !lineCut, let tls, let me, let record = model.record else { return false }
+        let seen = SuperDropService.shared.endpointTexts[model.to.id.string]
+        let reappeared = seen != nil && seen != model.lastSeen
+        model.lastSeen = seen
+        guard let endpoint = SuperDropService.shared.endpoint(of: model.to.id), seen != nil else { return false }
+        if let last = model.lastAttempt, now.timeIntervalSince(last) < SuperDropResume.minimumRetrySeconds { return false }
+        guard reappeared || kick || now >= model.nextAttempt else { return false }
+        guard let restored = record.restore() else { return false }
+        model.endpoint = endpoint
+        model.lastAttempt = now
+        model.nextAttempt = now.addingTimeInterval(SuperDropResume.retryDelay(attempt: model.attempt))
+        reconnects += 1
+        let throttle = AppServices.shared.environment.copyThrottleMilliseconds
+        let session = SuperDropSenderSession(
+            manifest: restored.manifest, offer: restored.offer, peer: model.to.id, endpoint: endpoint, tls: tls, helloName: me.name, os: me.os.token,
+            answerSeconds: Double(SuperDropReceiving.answerSeconds) + 10, pieceBytes: throttle > 0 ? 256 * 1024 : SuperDropFrame.maxPieceBytes,
+            throttleMilliseconds: throttle, resuming: record, outgoing: outgoingFiles, peerName: model.to.name)
+        attach(session, to: model)
+        session.start()
+        return true
+    }
+
+    /// "Try again" after 24 hours without contact: wait for another 24 hours.
+    func tryAgain(_ model: SuperDropOutgoing) {
+        guard model.state == .noContact else { return }
+        let now = Date()
+        model.contact = now
+        model.record?.contact = now.timeIntervalSince1970
+        if let record = model.record { outgoingFiles?.write(record) }
+        model.attempt = 0
+        model.lastAttempt = nil
+        model.nextAttempt = now
+        model.set(.paused)
+        model.transfer?.pause = .waiting(computer: model.to.name)
+    }
+
+    /// ⌘Q: put the transfer away instead of cancelling it (§13.9). `true` = dealt with; the quit then does not cancel it.
+    private func pauseForQuit(_ model: SuperDropOutgoing) -> Bool {
+        quitting = true
+        quitPauses += 1
+        if let session = model.session {
+            session.pause()  // its end comes back through `ended` as `.paused`, which writes the record and takes the row away
+        } else if let transfer = model.transfer {
+            if model.state == .queued || model.state == .preparing { return false }
+            TransferCenter.shared.endNetwork(transfer)
+            model.transfer = nil
+        }
+        return true
+    }
+
+    // MARK: tests only (inert without SE_E2E=1: the commands are not registered)
+
+    /// The cable is pulled: every line breaks and none comes up until `restoreLine`.
+    func cutLine() {
+        lineCut = true
+        for model in models.values { model.session?.cutLine() }
+        for model in outgoing { model.session?.cutLine() }
+    }
+
+    func restoreLine() {
+        lineCut = false
+    }
+
+    /// The Mac woke up / the network changed.
+    func postWake() { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil) }
+    func postNetworkChange() { NotificationCenter.default.post(name: Self.networkChanged, object: nil) }
+
     // MARK: for the test state
 
     /// The report as the driver reads it: the count and every listed change.
@@ -702,7 +1135,8 @@ final class SuperDropExchanges {
                     "files": model.offer.count, "folders": model.offer.folders, "top": model.offer.top, "links": model.offer.links,
                     "topNames": model.offer.items.map { ["name": $0.name, "folder": $0.isFolder] }, "current": model.current,
                     "filesDone": model.filesDone, "savedPaths": model.savedPaths, "tooLargeLimit": model.tooLargeLimit ?? NSNull(),
-                    "names": Self.namesState(model.names),
+                    "names": Self.namesState(model.names), "paused": model.state == .paused || model.state == .noContact,
+                    "pausedText": model.pausedText ?? NSNull(), "contact": model.contact.timeIntervalSince1970,
                 ]
             },
             "outgoing": outgoing.map { model -> [String: Any] in
@@ -711,9 +1145,14 @@ final class SuperDropExchanges {
                     "size": model.size, "state": model.state.rawValue, "bytes": model.bytes, "reason": model.reason ?? NSNull(),
                     "status": model.statusText, "items": model.items, "files": model.files, "links": model.links,
                     "current": model.current, "filesDone": model.filesDone, "sequence": model.sequence,
-                    "queued": model.state == .queued, "names": Self.namesState(model.names),
+                    "queued": model.state == .queued, "names": Self.namesState(model.names), "paused": model.isPaused,
+                    "contact": model.contact.timeIntervalSince1970, "attempts": model.attempt,
                 ]
             },
+            "resume": [
+                "lineCut": lineCut, "kicks": kicks, "resumes": resumes, "reconnects": reconnects, "quitPauses": quitPauses,
+                "contactLimit": contactLimit, "restored": restoredOutgoing,
+            ],
             "connections": gate.live, "awake": ["started": awakeStarted, "ended": awakeEnded, "active": awakeStarted - awakeEnded],
             "attentionRequests": attentionRequests, "questionsShown": questionsShown,
             "notifications": SuperDropNotifications.shared.testState,

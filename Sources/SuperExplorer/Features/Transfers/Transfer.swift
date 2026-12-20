@@ -32,6 +32,18 @@ final class Transfer: Identifiable {
     /// Super Drop (NB5): the names the receiving system changed, and the computer's name for the row's line ("2 names were changed on OFFICE-PC" + Show).
     var changedNames: SuperDropNamesReport?
     var changedNamesComputer = ""
+    /// Super Drop (NB6): the line broke and the transfer waits for the other computer, or has waited too long. The row says so, the bar stays where it stopped,
+    /// and the ring does not turn for it.
+    enum Pause: Equatable {
+        case waiting(computer: String)
+        case noContact(computer: String)
+    }
+    var pause: Pause?
+    var isPaused: Bool { pause != nil }
+    /// The row's "Try again" and "Remove" (only while no contact has been made for the limit) and what ⌘Q does with it: `true` = put away, not cancelled.
+    @ObservationIgnored var onTryAgain: (() -> Void)?
+    @ObservationIgnored var onRemove: (() -> Void)?
+    @ObservationIgnored var onQuit: (() -> Bool)?
 
     @ObservationIgnored let startedAt: TimeInterval
     @ObservationIgnored private var rate = TransferRate()
@@ -70,6 +82,11 @@ final class Transfer: Identifiable {
     var line: String {
         if isCancelling { return String(localized: "Cancelling…") }
         if waitsInLine { return TransferText.waitingForEarlierSend }
+        switch pause {
+        case .waiting(let computer): return String(localized: "Paused — waiting for \(computer)")
+        case .noContact(let computer): return String(localized: "No contact with \(computer) for 24 hours")
+        case nil: break
+        }
         return TransferText.progressLine(snapshot, kind: kind, timeLeft: timeLeft, speed: speed)
     }
     /// The file being written right now.
@@ -130,6 +147,7 @@ final class Transfer: Identifiable {
             "bytesDone": snapshot.bytesDone, "bytesTotal": snapshot.bytesTotal.map { $0 as Any } ?? NSNull(),
             "filesDone": snapshot.filesDone, "filesTotal": snapshot.filesTotal.map { $0 as Any } ?? NSNull(),
             "fraction": fraction.map { $0 as Any } ?? NSNull(), "speed": speed ?? "", "inLine": waitsInLine, "published": publisher != nil && isVisible,
+            "paused": pause.map { p -> String in if case .waiting = p { return "waiting" } else { return "noContact" } } ?? "",
         ]
     }
 }

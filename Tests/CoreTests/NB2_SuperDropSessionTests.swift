@@ -29,6 +29,8 @@ final class SessionHarness: @unchecked Sendable {
     let freeBytes: Int64?
     let rules: SuperDropNameRules
     let queue = DispatchQueue(label: "test.harness.receiver")
+    /// NB6: set it and every receiving session speaks resume (§13) and holds an accepted transfer in it.
+    nonisolated(unsafe) var book: SuperDropReceiveBook?
 
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var receiverID: SuperDropID { receiverTLS.id }
@@ -57,6 +59,7 @@ final class SessionHarness: @unchecked Sendable {
                 questions.add(question)
                 return .show
             }
+            session.book = book
             session.onBytes = { [self] bytes in receivedBytes.set(bytes) }
             session.onEnd = { [self] outcome, urls in
                 _ = session.peerID  // like the app: the hook holds its session, so the session must let the hook go when it is over
