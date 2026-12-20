@@ -128,6 +128,26 @@ struct NB7_SuperDropPairingMachineTests {
         #expect(i2.handle(.received(.pairNonce(nonce: "zz"))) == [.finish(.failed)])
     }
 
+    @Test func theWireOrderIsCommitThenOtherNonceThenOpening() {
+        var (i, r) = pair()
+        // the initiator says nothing but the commitment until the responder's nonce is in
+        let start = i.handle(.start(alone: false))
+        #expect(start.count == 1)
+        guard case .send(.pair(let commit, _)) = start[0] else { Issue.record("the first message is the commitment"); return }
+        #expect(i.code == nil)
+        // the responder answers with its nonce only to a commitment, and opens nothing of its own
+        let answer = r.handle(.received(.pair(commit: commit, alone: false)))
+        #expect(answer.count == 1)
+        guard case .send(.pairNonce(let n)) = answer[0] else { Issue.record("the answer is the responder's nonce"); return }
+        #expect(r.code == nil)
+        // only now does the initiator open, and the code shows after the opening is sent
+        let open = i.handle(.received(.pairNonce(nonce: n)))
+        guard case .send(.pairOpen) = open[0], case .showCode = open[1] else { Issue.record("open, then the code"); return }
+        // an opening that comes before the commitment, or a nonce before a start, is out of turn
+        var (_, r2) = pair()
+        #expect(r2.handle(.received(.pairOpen(nonce: SuperDropHex.encode(ni)))) == [.finish(.failed)])
+    }
+
     @Test func aNonceHandedBackIsAReflectionAndFails() {
         var (i, _) = pair()
         _ = i.handle(.start(alone: false))
