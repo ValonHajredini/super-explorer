@@ -193,6 +193,82 @@ struct NB8_SuperDropRulesTests {
         #expect(lane(registry.join(id: "T3", token: "t", peer: peer)) == 1 && lane(registry.join(id: "T3", token: "t", peer: peer)) == nil)
     }
 
+    @Test func theTokenIsComparedWholeNeverByItsFirstDifferenceOrItsLength() {
+        let token = SuperDropOffer.makeID()
+        #expect(SuperDropLaneRegistry.sameToken(token, token))
+        #expect(!SuperDropLaneRegistry.sameToken(token, String(token.dropLast())))  // a prefix
+        #expect(!SuperDropLaneRegistry.sameToken(token, token + "0"))  // a longer one
+        #expect(!SuperDropLaneRegistry.sameToken(token, token + String(repeating: "0", count: 256)))  // longer by a multiple of 256
+        #expect(!SuperDropLaneRegistry.sameToken(token, "0" + token.dropFirst()) || token.first == "0")
+        #expect(!SuperDropLaneRegistry.sameToken(token, ""))
+        #expect(!SuperDropLaneRegistry.sameToken("", "x"))
+        #expect(SuperDropLaneRegistry.sameToken("", ""))
+    }
+
+    @Test func aReceiverThatTakesNoLinesAtAllNeverTrapsOnAJoin() {
+        final class Host: SuperDropLaneHost, @unchecked Sendable { func attachLane(_ lane: Int, line: SuperDropLine) {} }
+        let registry = SuperDropLaneRegistry()
+        let host = Host()
+        let peer = SuperDropID(bytes: [UInt8](repeating: 1, count: 20))!
+        for cap in [-3, 0, 1] {
+            registry.register(id: "C\(cap)", token: "t", peer: peer, host: host, cap: cap)
+            if case .joined = registry.join(id: "C\(cap)", token: "t", peer: peer) { Issue.record("cap \(cap) took a line") }
+        }
+    }
+
+    /// The receiving machine on three lines of a hostile sender: the rules of §15.4 and §15.5 that stop a file from being written twice or from outside its own bytes.
+    private func machineOnThreeLines() -> (SuperDropReceiveMachine, String) {
+        let id = "0123456789abcdef0123456789abcdef"
+        let entries = (0..<3).map { SuperDropEntry(path: "f\($0).bin", size: 10) }
+        var m = SuperDropReceiveMachine(helloName: "B", os: "mac", freeBytes: nil)
+        m.peerResumes = true
+        _ = m.handle(.start)
+        _ = m.handle(.received(.hello(versions: [1], name: "A", os: "mac")))
+        _ = m.handle(.received(.offer(SuperDropOffer(id: id, count: 3, folders: 0, size: 30, top: 3, items: entries.map { .init(name: $0.path) }))))
+        _ = m.handle(.received(.list(id: id, part: 0, entries: entries, last: true)))
+        _ = m.handle(.userAccepted)
+        m.laneJoined()
+        return (m, id)
+    }
+
+    @Test func aHostileSenderCannotWriteOneFileOnTwoLinesOutsideItsBytesOrOverlapping() {
+        // a file that is open on line 0 and begun again on line 1 starts over on line 1: it is never open on two lines at once
+        var (m, id) = machineOnThreeLines()
+        #expect(m.handle(.received(.file(id: id, index: 0)), lane: 0) == [.openFile(index: 0)])
+        #expect(m.handle(.received(.file(id: id, index: 0)), lane: 1) == [.dropOpenFile(lane: 0), .openFile(index: 0)])
+        #expect(m.openFile(onLane: 0) == nil && m.openFile(onLane: 1) == 0)
+        // ... but only from its first byte
+        var (m2, id2) = machineOnThreeLines()
+        _ = m2.handle(.received(.file(id: id2, index: 0)), lane: 0)
+        #expect(m2.handle(.received(.file(id: id2, index: 0, at: 5)), lane: 1).contains(.finish(.failed(.protocolViolation))))
+        // data must follow its own file's bytes: no overlap, no gap, nothing past the size
+        var (m3, id3) = machineOnThreeLines()
+        _ = m3.handle(.received(.file(id: id3, index: 1)), lane: 2)
+        #expect(m3.handle(.dataReceived(offset: 0, count: 4), lane: 2) == [])
+        var overlap = m3
+        #expect(overlap.handle(.dataReceived(offset: 2, count: 4), lane: 2).contains(.finish(.failed(.protocolViolation))))
+        var gap = m3
+        #expect(gap.handle(.dataReceived(offset: 6, count: 1), lane: 2).contains(.finish(.failed(.protocolViolation))))
+        var past = m3
+        #expect(past.handle(.dataReceived(offset: 4, count: 7), lane: 2).contains(.finish(.failed(.protocolViolation))))
+        // data on a line with no open file, and the end of a file that is open on another line
+        var idle = m3
+        #expect(idle.handle(.dataReceived(offset: 0, count: 1), lane: 1).contains(.finish(.failed(.protocolViolation))))
+        var wrongLane = m3
+        _ = wrongLane.handle(.dataReceived(offset: 4, count: 6), lane: 2)
+        #expect(wrongLane.handle(.received(.fileEnd(id: id3, index: 1, sha256: String(repeating: "0", count: 64))), lane: 1).contains(.finish(.failed(.protocolViolation))))
+        // a file that is whole already is never written again: what a line sends for it is ignored, and only from its first byte
+        var (m4, id4) = machineOnThreeLines()
+        _ = m4.handle(.received(.file(id: id4, index: 0)), lane: 0)
+        _ = m4.handle(.dataReceived(offset: 0, count: 10), lane: 0)
+        #expect(m4.handle(.received(.fileEnd(id: id4, index: 0, sha256: String(repeating: "0", count: 64))), lane: 0) == [.checkFile(index: 0, sha256: String(repeating: "0", count: 64))])
+        var again = m4
+        #expect(again.handle(.received(.file(id: id4, index: 0)), lane: 1) == [])
+        #expect(again.isStale(lane: 1) && again.openFile(onLane: 1) == nil)
+        var offsetAgain = m4
+        #expect(offsetAgain.handle(.received(.file(id: id4, index: 0, at: 3)), lane: 1).contains(.finish(.failed(.protocolViolation))))
+    }
+
     @Test func theHelloSaysHowManyLinesAreTakenAndNoMemberMeansOne() {
         let withLines = SuperDropMessages.encode(.hello(versions: [1], name: "A", os: "mac"), resume: true, lines: 4)
         #expect(SuperDropMessages.helloLines(withLines) == 4)

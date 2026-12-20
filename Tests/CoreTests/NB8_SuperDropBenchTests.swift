@@ -85,10 +85,12 @@ struct NB8_SuperDropBenchTests {
         guard ProcessInfo.processInfo.environment["SE_BENCH_BUDGET"] == "1", only.isEmpty else { return }
         func row(_ name: String, _ value: String, _ budget: String, _ ok: Bool) { print("NB8 BENCH | \(name.padding(toLength: 28, withPad: " ", startingAt: 0)) | \(value.padding(toLength: 22, withPad: " ", startingAt: 0)) | \(budget.padding(toLength: 26, withPad: " ", startingAt: 0)) | \(ok ? "ok" : "MISSED")") }
         print("NB8 BENCH | case                         | measured (median of \(runs))   | budget                     | result")
-        let okBig = big <= 2.0, okMid = mid <= big * 1.5, okSmall = small <= 1.8, okLines = peakBig == 1 && peakMid >= 2
-        row("1 GiB, one file", String(format: "%.2f s (%.0f MB/s)", big, 1073.741824 / big), "<= 2.0 s (today 1.8 s)", okBig)
+        // the budgets come from main before NB8, measured back to back on this Mac under a load of 7 to 17 (six runs each, medians): 1 GiB 1.52 s, 10,000 x 2 KiB 1.36 s —
+        // a quarter of margin on top of those, never "just above what this branch measured" (the branch: 1.65 s and 1.25 s)
+        let okBig = big <= 1.9, okMid = mid <= big * 1.5, okSmall = small <= 1.7, okLines = peakBig == 1 && peakMid >= 2
+        row("1 GiB, one file", String(format: "%.2f s (%.0f MB/s)", big, 1073.741824 / big), "<= 1.9 s (main 1.52 s)", okBig)
         row("10,000 x 100 KiB", String(format: "%.2f s (%.2fx the 1 GiB)", mid, mid / big), "<= 1.5x the 1 GiB file", okMid)
-        row("10,000 x 2 KiB", String(format: "%.2f s", small), "<= 1.8 s (today 1.7 s)", okSmall)
+        row("10,000 x 2 KiB", String(format: "%.2f s", small), "<= 1.7 s (main 1.36 s)", okSmall)
         row("lines: big / many files", "\(peakBig) / \(peakMid)", "1 / at least 2", okLines)
         #expect(okBig && okMid && okSmall && okLines)
     }

@@ -249,8 +249,12 @@ struct SuperDropMapView: View {
                     .accessibilityIdentifier("superdrop.pair-code:\(peer.id.string)")
                 HStack {
                     Button(String(localized: "They don’t match")) { pairing.press(false) }
+                        .lineLimit(1)
+                        .fixedSize()
                         .accessibilityIdentifier("superdrop.pair-no-match:\(peer.id.string)")
                     Button(String(localized: "They match")) { pairing.press(true) }
+                        .lineLimit(1)
+                        .fixedSize()
                         .accessibilityIdentifier("superdrop.pair-match:\(peer.id.string)")
                 }
                 .controlSize(.small)
@@ -338,7 +342,7 @@ struct SuperDropMapView: View {
 
     /// Under a node: the answer to the file sent (up to two lines) and the button. The height is fixed from what is shown, so the
     /// rings can give way to exactly this room (0 = nothing under the node).
-    private static let actionsWidth: CGFloat = 190
+    private static let actionsWidth: CGFloat = 230  // wide enough for "They don’t match" and "They match" side by side (NB7), never cut off
     private static let actionsGap: CGFloat = 4
     fileprivate static let statusHeight: CGFloat = 34
     fileprivate static let buttonHeight: CGFloat = 28

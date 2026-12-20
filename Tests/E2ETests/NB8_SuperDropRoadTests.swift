@@ -164,6 +164,7 @@ struct NB8_SuperDropRoadTests {
             var notes: [String] = []
             var cableLines = false
             var shot = false
+            var mapLine = ""
             while Date().timeIntervalSince(plugged) < 60 {
                 try await Task.sleep(for: .milliseconds(300))
                 let state = try await anna.app.state()
@@ -173,15 +174,21 @@ struct NB8_SuperDropRoadTests {
                 notes.append("\(Int((m["bytes"].double ?? 0) / 1000))k/\(m["state"].string ?? "")/\(m["lines"].int ?? -1)/\(m["road"].string ?? "")")
                 if m["road"].string == "cable" && (m["lines"].int ?? 0) >= 2 { cableLines = true }
                 let rows = state.feature("transfers")["transfers"].array.map { $0["speed"].string ?? "" }
-                if !shot, cableLines, rows.contains(where: { $0.hasSuffix("over Cable") }) {
+                if !shot, cableLines, rows.contains(where: { $0.hasSuffix("over Cable") }),
+                    let line = try? await anna.app.elements().text(identifier: "superdrop.status:\(officeID)"), line.hasPrefix("Sending"), line.hasSuffix("over Cable")
+                {
                     shot = true
-                    // the map while it runs over the cable (the popover's own list cannot be drawn in-process: its text is empty there)
-                    try await anna.app.screenshot("NB8-faster")
+                    // the map while it runs over the cable: its status line under the node carries the speed and the road, as the row's does
+                    // (the popover's own list cannot be drawn in-process: its text is empty there)
+                    mapLine = line
+                    // in-process: the compositor capture waits for the (flat, in the VM) fallback for many seconds, by which time the transfer would be over
+                    try await anna.app.screenshot("NB8-faster", method: .inProcess)
                 }
                 if m["state"].string == "sent" || m["state"].string == "saved" { break }
             }
             #expect(cableLines, "a line on the cable carries it too: \(notes)")
             #expect(shot, "the speed line names the cable")
+            #expect(mapLine.contains("MB/s over Cable") || mapLine.contains("kB/s over Cable") || mapLine.contains("KB/s over Cable"), "the map's status line says how fast and over which road: \(mapLine)")
             var best = 0.0
             for i in points.indices { for j in points.indices where j > i && points[j].0.timeIntervalSince(points[i].0) >= 1 {
                 best = max(best, (points[j].1 - points[i].1) / points[j].0.timeIntervalSince(points[i].0)); break

@@ -33,7 +33,7 @@ public final class SuperDropLaneRegistry: Sendable {
 
     /// A transfer was accepted and wants extra lines.
     public func register(id: String, token: String, peer: SuperDropID, host: SuperDropLaneHost, cap: Int = SuperDropLaneRegistry.maxLines) {
-        state.withLock { $0[id] = Entry(token: token, peer: peer, host: host, cap: min(cap, Self.maxLines)) }
+        state.withLock { $0[id] = Entry(token: token, peer: peer, host: host, cap: max(1, min(cap, Self.maxLines))) }
     }
 
     /// The transfer is over (finished, cancelled, paused): no line joins it any more.
@@ -45,13 +45,21 @@ public final class SuperDropLaneRegistry: Sendable {
     /// A line that showed `peer`'s key and says `join {id, tok}`.
     public func join(id: String, token: String, peer: SuperDropID) -> Join {
         state.withLock {
-            guard var entry = $0[id], entry.peer == peer, entry.token == token, let host = entry.host,
+            guard var entry = $0[id], entry.peer == peer, Self.sameToken(entry.token, token), let host = entry.host, entry.cap > 1,
                 let lane = (1..<entry.cap).first(where: { !entry.used.contains($0) })
             else { return .refused }
             entry.used.insert(lane)
             $0[id] = entry
             return .joined(host: host, lane: lane)
         }
+    }
+
+    /// The token a line shows against the one that was handed out: every byte is looked at whatever the first difference is, so the time it takes says nothing about how much of a guess was right (§15.3).
+    static func sameToken(_ expected: String, _ shown: String) -> Bool {
+        let a = Array(expected.utf8), b = Array(shown.utf8)
+        var difference = a.count ^ b.count
+        for index in 0..<a.count { difference |= Int(a[index] ^ (index < b.count ? b[index] : 0)) }
+        return difference == 0
     }
 
     /// An extra line ended: its lane may be used again.

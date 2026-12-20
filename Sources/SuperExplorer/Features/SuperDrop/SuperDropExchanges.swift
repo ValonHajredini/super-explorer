@@ -223,13 +223,20 @@ final class SuperDropOutgoing: Identifiable {
         case .declined: String(localized: "Declined")
         case .noAnswer: String(localized: "No answer")
         case .sending:
-            size > 0 ? String(localized: "Sending… \(min(100, Int(Double(bytes) / Double(size) * 100))) %") : String(localized: "Sending…")
+            sendingText
         case .sent: String(localized: "Sent")
         case .cancelled: reason ?? String(localized: "Cancelled")
         case .failed: reason ?? String(localized: "Couldn’t send")
         case .paused: String(localized: "Paused — waiting for \(to.name)")
         case .noContact: String(localized: "No contact with \(to.name) for 24 hours")
         }
+    }
+
+    /// "Sending… 42 % · 118 MB/s over Cable" (NB8, §15.1): the same speed line the transfers row shows, so the map says how fast and over which road too.
+    private var sendingText: String {
+        let percent = size > 0 ? String(localized: "Sending… \(min(100, Int(Double(bytes) / Double(size) * 100))) %") : String(localized: "Sending…")
+        guard let speed = transfer?.speed, !speed.isEmpty else { return percent }
+        return percent + " · " + speed
     }
 
     fileprivate func set(_ new: State, reason: String? = nil) {
