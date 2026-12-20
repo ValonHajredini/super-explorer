@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// How a transfer ended, for either side (NB2). The UI words, the test state and the log all come from this.
 public enum SuperDropOutcome: Equatable, Sendable {
@@ -78,8 +79,25 @@ public enum SuperDropAction: Equatable, Sendable {
 
 /// The version both sides speak: the highest number in both lists, or `nil`.
 public enum SuperDropVersions {
-    public static let supported = [1]
-    public static func choose(peer: [Int], mine: [Int] = supported) -> Int? { Set(peer).intersection(mine).max() }
+    /// The numbers this app speaks: `[1]` today (rule book §9.2). An e2e launch may set another list (`SE_SUPERDROP_PROTOCOLS`) to prove "needs an update" (NB12).
+    public static var supported: [Int] { state.withLock { $0.supported } }
+    /// The newest and the oldest number spoken: what the TXT record's `v` and `vmin` say (§2.1).
+    public static var newest: Int { supported.max() ?? 1 }
+    public static var oldest: Int { supported.min() ?? 1 }
+    /// This app's own version, as the hello says it (`av`): `nil` = none is said. Set once at launch from the bundle (§19.4).
+    public static var appVersion: String? { state.withLock { $0.appVersion } }
+    public static func choose(peer: [Int], mine: [Int]? = nil) -> Int? { Set(peer).intersection(mine ?? supported).max() }
+
+    /// Set the numbers this app speaks (a list with a number that is not 1…65535, or an empty one, is ignored) and the version it says.
+    public static func configure(supported list: [Int]? = nil, appVersion: String?? = nil) {
+        state.withLock {
+            if let list, !list.isEmpty, list.allSatisfy({ (1...65535).contains($0) }) { $0.supported = Array(Set(list)).sorted() }
+            if let appVersion { $0.appVersion = appVersion.flatMap { SuperDropAppVersion.valid($0) } }
+        }
+    }
+
+    private struct State { var supported = [1]; var appVersion: String? }
+    private static let state = Mutex(State())
 }
 
 // MARK: the receiving side
@@ -523,6 +541,8 @@ public struct SuperDropSendMachine: Sendable {
     private let hello: SuperDropMessage
     /// The other computer's hello carried `resume:1` (§13.2). Set by the session.
     public var peerResumes = false
+    /// NB12 (§19.4): the `wait` the other computer's `error busy` carried (set by the session before the message is handled).
+    public var busyWait: Int?
     /// Resume (§13.4): the conversation starts with `resume` instead of `offer`; `shape` checks the receiver's answer.
     private let shape: Shape?
     /// After `have`: the list index of the first file still to send and the offset in it; `go.skip` (files the receiver will not take).
@@ -660,7 +680,7 @@ public struct SuperDropSendMachine: Sendable {
                 return end(.failed(.peerError(code)))
             case "later": return shape != nil ? end(.paused) : end(.failed(.peerError(code)))
             case "space": return end(.noSpace)
-            case "busy": return end(.busy)
+            case "busy": return end(busyWait.map { .limited(waitSeconds: $0) } ?? .busy)
             case "version": return end(.failed(.version))
             default: return end(.failed(.peerError(code)))
             }

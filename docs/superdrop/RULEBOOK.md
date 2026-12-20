@@ -22,12 +22,13 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/resume.json` | §13: who may resume a transfer, which files start again after a pause, the progress after a `have`, and when no contact has lasted too long. The messages of §13 are in `samples/frames.json` |
 | `samples/roads.json` | §15.1: which kind of road is the better one, and what the map shows for a computer found on several. The hello with `lines`, `tok` and `join` are in `samples/frames.json` |
 | `samples/placements.json` | §17: a place (angle, distance) → the point it is drawn at; where a computer dropped on another or on me ends up (`settle`); which automatic slot is next with hand-placed computers around (`slots`); how out-of-range places are clamped. Made by `samples/make_placements.py`, an implementation that shares no code with the Mac app, which also adds the `c` cases (`colour_decode`, `colour_encode`) to `samples/txt.json` and the `chosen` cases to `samples/identicon.json` (§17.6) |
+| `samples/versions.json` | §19.5–§19.6: the numbers two computers speak (the hello's `v` list, or a TXT record's `v` and `vmin`) → works / the other computer needs the update / this computer needs the update. Made by `samples/make_versions.py`, an implementation that shares no code with the Mac app, which also adds the `av` and `vmin` cases (`av_decode`, `av_encode`) to `samples/txt.json` (§19.4) |
 | `samples/visibility.json` | §16: the three modes → the TXT a computer announces (or nothing), what a reader draws for a hello (by trust), whether a question is let in, when a question is accepted without asking, and the network fingerprint from captured inputs. Made by `samples/make_visibility.py`, an implementation that shares no code with the Mac app |
 
-**Status of this version (NB11):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
+**Status of this version (NB12):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
 to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. **Every name arrives
 safely on the other system** (§11: the receiving system's own name rules, the sender is told which names were changed) and **a file the receiving disk cannot
-hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Since NB10 **the person can arrange the map by hand and it stays that way, a trusted computer that went away stays on the map greyed with "last seen", the person can choose the name and colour others see, and the map has a list form** (§17). Since NB9 **the person chooses who can see this computer (everyone, only computers they trust, nobody) per network, a new network starts hidden and asks once, received files go to a folder of the person's choice, and a trusted computer can be accepted without asking** (§16). Since NB11 **a person can send from anywhere in the app: a right-click, a drop on a computer, the Drop Stack, a menu line, with the same words on both systems, and a history of the last 100 transfers** (§18). §6 says what the hello is NOT.
+hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Since NB10 **the person can arrange the map by hand and it stays that way, a trusted computer that went away stays on the map greyed with "last seen", the person can choose the name and colour others see, and the map has a list form** (§17). Since NB9 **the person chooses who can see this computer (everyone, only computers they trust, nobody) per network, a new network starts hidden and asks once, received files go to a folder of the person's choice, and a trusted computer can be accepted without asking** (§16). Since NB11 **a person can send from anywhere in the app: a right-click, a drop on a computer, the Drop Stack, a menu line, with the same words on both systems, and a history of the last 100 transfers** (§18). Since NB12 **a person who cannot see another computer gets a checklist that says why, in a fixed order, with the one button that fixes it; can connect to a computer by typing its address (the port is a fixed one); and is told when the other computer is too old (or this one is) and needs an update** (§19). §6 says what the hello is NOT.
 
 ---
 
@@ -66,10 +67,12 @@ The TXT record is DNS-SD's (RFC 6763 §6): a sequence of strings, each one lengt
 | `n` | no | The computer's name, UTF-8, **at most 63 bytes**, cut on a character (Unicode scalar) boundary, never in the middle of a character. |
 | `os` | no | `mac` or `win`, compared **ASCII case-insensitively** (`MAC` is `mac`). Anything else (including no key, or a value that is not UTF-8) is shown as a plain "Computer"; it is NOT a reason to reject the record. |
 | `md` | no | A model hint, printable ASCII (0x20…0x7E), at most 31 bytes: `MacBook`, `Mac`, `Laptop`, `Desktop`. Used only to pick a laptop or a desktop picture. A reader trims **spaces (0x20) only** from both ends first, then keeps it if it is not empty, at most 31 bytes and every byte is 0x20…0x7E (a tab, a byte above 0x7E: no model). A writer writes the same trimmed text, or no `md` at all. |
+| `av` | no | NB12 (§19.4). The app's version, for people and for "needs an update": **1 to 16 ASCII characters, digits and dots only, starting and ending with a digit, never two dots in a row** (`0.9.19`, `1.0`). A reader ignores anything else (too long, a letter, a space, empty) and goes on as if there were none; the hello stays valid. Never written with `vis=trusted`. |
+| `vmin` | no | NB12 (§19.4). The **oldest protocol number** the computer still speaks, ASCII digits like `v`. Written **only when it is not 1**. A reader takes it when it is a whole number from 1 to `v`; anything else (0, a letter, a number above `v`) is 1. Also written (and read) with `vis=trusted`: it is a fact about the protocol, not about the person. |
 | `c` | no | NB10 (§17.6). The colour the person chose for this computer: one of the eight hue names of §4 (`red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`), ASCII, compared case-insensitively. A reader ignores anything else and uses the colour of the ID. Never a hex value. Written only with the ordinary record (not with `vis=trusted`). |
 | `vis` | no | NB9 (§16.2). The exact text `trusted` (ASCII, case-insensitive) says: this computer shows itself to computers its person trusts only, and the record has **no `n`**. Anything else, or no key, is the ordinary record. |
 
-An app MUST write the keys in this order: `v`, `id`, `n`, `os`, `md` (md only when there is one), `c` (only when the person chose a colour, and not with `vis=trusted`), `vis` (only `vis=trusted`, and then without `n`: §16.2). A reader MUST NOT depend on the order.
+An app MUST write the keys in this order: `v`, `id`, `n`, `os`, `md` (md only when there is one), `av` (only when the app knows its version, and not with `vis=trusted`), `vmin` (only when it is not 1), `c` (only when the person chose a colour, and not with `vis=trusted`), `vis` (only `vis=trusted`, and then without `n`: §16.2). A reader MUST NOT depend on the order.
 
 **Text is strict UTF-8** wherever a value is read as text (`id`, `n`, `os`, `md`): overlong forms, UTF-16 surrogates (`ED A0 80`…) and code points above U+10FFFF are **not** UTF-8, and a byte order mark (`EF BB BF`) is just the character U+FEFF — a reader MUST NOT strip it (so `id=<BOM>NGF6…` is `bad-id`, not an ID). Many platforms' "decode as UTF-8" calls swallow a BOM or repair bad bytes: use the strict one.
 
@@ -102,6 +105,7 @@ A reader turns TXT bytes into a hello, or into one of four **rejections**. It ap
    * `os`: `mac` → Mac, `win` → Windows, anything else or none → "Computer". The value is kept (ASCII lower-cased) in case a later
      story gives another system a name; two computers of an unknown system are drawn the same.
    * `md`: as the key table says; otherwise none.
+   * `av` and `vmin`: as the key table says (§19.4). The first `av` wins like any key, even when it is bad.
    * `c`: read as strict UTF-8, ASCII-lower-cased; one of the eight hue names → the chosen colour, anything else (an unknown word, a hex value, an empty value, spaces around it, not UTF-8) → none. The first `c` wins like any key.
    * **Unknown keys are ignored.**
 7. **One computer, several services.** A computer is on the map **once per ID**: when two services announce the same ID (a clone that
@@ -298,7 +302,8 @@ Everything after the handshake is a sequence of **frames** in each direction:
 2. Both sides take the **highest version in both lists**. None in common: the side that notices sends `{"t":"error","code":"version"}`
    and closes. This book adds nothing to a version already published; a change that an old reader cannot ignore gets a new version number.
 3. A connection that has not finished the hello (and, on the receiver, the offer) within **10 seconds** of the handshake is closed.
-4. *(NB8)* The first message after the hello of a line that **joins** a running transfer is `join`, not `offer` (§15.3); the hello may carry `lines` (§15.2).
+4. *(NB12)* The hello MAY carry `"av"` (the app's version, a string as in §2.1) and `"vmin"` (the oldest protocol number still spoken, an integer; absent = 1). A reader ignores them when they are not as §2.1 says. They change nothing about step 2: **the lists in `v` decide**, and a side that finds no common number now also knows who needs the update (§19.5), says so to its own person and sends nothing else.
+5. *(NB8)* The first message after the hello of a line that **joins** a running transfer is `join`, not `offer` (§15.3); the hello may carry `lines` (§15.2).
 
 ### 9.3 The conversation (one or many items)
 
@@ -1338,3 +1343,115 @@ Outcomes map from the conversation: `saved`/`sent` → Sent or Received; the oth
 ### 18.5 Samples
 
 There is no sample file: nothing here is bytes. The order of §18.1 and the history merge are tested by each app with its own vectors in the shape given above.
+
+## 19. Why can't I see the other computer? (NB12)
+
+Four things, on both systems: a **checklist** that finds the reason, a **stable port** and an **address** that can be typed, a way to **connect by address**, and the
+words for **"too old"**. None of it adds a message to the wire: a connection made by a typed address is an ordinary §8 / §9 line, and the checks only read facts about
+the computer the app runs on. **Nothing here starts Super Drop for a person who never opened it** (§1.1, NB11): the checks run only while the person looks at the map.
+
+### 19.1 The checks, in this order
+
+A panel on the map ("Don't see a computer?", under the map, and the command **Why Can't I See a Computer?**) runs these checks **in this order** and shows each one
+as **✓** (fine), **✕** (a problem) or **?** ("can't tell"), with one sentence and at most **one** button. A check that cannot be read is "can't tell", **never an error**.
+It runs again when the network changes, when the app comes forward and on **Check Again**. Every sentence is localised; these are the English words, and both systems
+use them (a word that is about the system, like "Mac" / "PC", is the system's own).
+
+| # | Check | Fine | Problem (✕) | Button |
+|---|---|---|---|---|
+| 1 | Super Drop is running | "Super Drop is running on this Mac." | "Super Drop isn't running on this Mac." + the reason in a sentence of its own, when there is one | — |
+| 2 | Local Network access (Mac only) | "This Mac may use your local network." | "macOS doesn't allow Super Explorer to find computers on your network." | **Open Privacy Settings** |
+| 3 | The firewall | "The firewall isn't blocking Super Explorer." | "The firewall blocks connections to Super Explorer." (Windows: "Windows Firewall blocks Super Drop on this network.") | **Open Firewall Settings** |
+| 4 | A network at all | "This Mac is on a network." | "This Mac isn't on a network." | — |
+| 5 | A VPN taking the traffic | "No VPN is taking this Mac's traffic." | "A VPN is on and may keep this Mac from seeing computers on your network. Turn it off, or allow local network access in the VPN app." | — |
+| 6 | Who can see this computer (§16) | "Other computers can see this Mac." | Nobody: "This Mac is hidden on this network." · only trusted: "This Mac only shows itself to computers you trust on this network." | **Change Who Can See This Mac** |
+| 7 | Computers are found | "Another computer has been found on this network." | see 19.1.1 | **Connect by Address…** |
+| 8 | The other computers' versions | "Every computer found works with this one." | one line per computer, see 19.6 | **Check for Updates** (only when this computer needs it) |
+
+"Mac" is "PC" on Windows. "can't tell" sentences: "Can't tell whether this Mac may use your local network.", "Can't tell what the firewall does.", "Can't tell whether this Mac is on a network.",
+"Can't tell whether a VPN is on." Windows adds, after 3, one more check of its own: "This network is set to Public, which keeps other computers from seeing this PC." with
+**Open Network Settings** (the network category of §16.5); it is not on the Mac.
+
+#### 19.1.1 Check 7
+
+It is judged only when 1–5 are fine or "can't tell" and this computer is seen by others (6 fine). Then:
+
+* a computer has been seen in this run → fine;
+* none, and the app has looked for **less than 15 seconds** → "can't tell": "Still looking for other computers…";
+* none after **15 seconds** → ✕ "No other computer has answered on this network. Guest networks and some office networks keep computers apart — try another network, or connect by address.";
+* a computer **is on the map** but **every connection to it failed** (the line did not come up, for a reason other than §19.6, a refusal or a busy answer) → ✕ "“NAME” is on the map, but this Mac can't connect to it. Guest networks and some office networks keep computers apart — try another network, or connect by address." (with two or more: "2 computers are on the map, but this Mac can't connect to them. …").
+* while an earlier check is a problem the check says "can't tell": "Not checked yet. Fix the problem above first."
+
+### 19.2 How each fact is read (Mac)
+
+None of these reads asks for an administrator's password, changes anything, or shows a question to the person.
+
+1. **Running.** The service has started and its listener is up (`advertising`); if the key store or the listener failed, the reason the app already has.
+2. **Local Network.** From the state of the app's own browser and listener, never from a probe that would raise the system's question: DNS-SD reports **`kDNSServiceErr_PolicyDenied` (−65570)** and the
+   path goes `.waiting`. A listener or browser that works is "allowed"; one that has not tried yet is "can't tell". The button opens **Privacy & Security ▸ Local Network**
+   by a fixed `x-apple.systempreferences:` URL, never one built from data.
+3. **Firewall.** `/usr/libexec/ApplicationFirewall/socketfilterfw` with `--getglobalstate`, `--getblockall`, `--getstealthmode` and `--getappblocked <this app's executable>`, **without administrator rights** (checked on
+   macOS 27.2.1: all four answer an ordinary user: "Firewall is disabled. (State = 0)", "Firewall has block all state set to disabled.", "Firewall stealth mode is off",
+   "Incoming connection to <path> is permitted."). **Blocked** = the firewall is on and either *block all* is on or the app's line ends in "is blocked."; *stealth mode alone is fine*
+   (it only keeps the computer from answering pings); a failed or unreadable answer is "can't tell". The tool runs as a process with an argument list (never a shell), off the main thread, ends after a
+   few seconds and its answer is kept for **30 seconds**. The button opens **Network ▸ Firewall** by a fixed URL.
+4. **Network.** The system's path monitor (`NWPathMonitor`): "satisfied" with an interface that is not loopback = a network.
+5. **VPN.** A VPN takes the traffic when the **default route that is not tied to an interface** (`netstat -rn -f inet`: the line `default … UGSc…` without the `I` flag) leaves by a `utun`, `ipsec`, `ppp`, `tun` or `tap`
+   interface, or `scutil --nc list` has a line that says `(Connected)`. **Never by the existence of an interface**: macOS always has `utun0`…`utun5` of its own. A read that fails is "can't tell".
+6. **Visibility.** §16: the mode of this network.
+7. **Found / failing.** The map's own list and the connection attempts the app made.
+
+### 19.3 The default port
+
+A computer SHOULD listen on one **fixed, unassigned port from the registered range**: **45871** (TCP). It tries it first and, when it is taken, listens on any port the system gives; only then is the port "not the
+default". The announcement (§1) always carries the real port; a reader that connects uses what it found, so nothing depends on the default except **typing an address** (§19.4): an address without a port means 45871.
+
+45871 is in the registered range 1024–49151 and has no entry in this Mac's snapshot of the IANA service names (`/etc/services`). The live registry was NOT consulted (no network lookup was made); verify it before
+a public release (`https://www.iana.org/assignments/service-names-port-numbers/`). A change of the default is a change of this section and of both apps in the same release.
+
+### 19.4 The address, and typing it
+
+* **My address.** The block of this computer on the map shows **"Address: 192.168.1.23"**: the IPv4 address of the active network service (Wi-Fi or cable; the first that has one, never a link-local `169.254.x.x` one;
+  several are joined with ", "), and **the port only when it is not 45871** ("192.168.1.23:52001"). The text can be selected and copied. Nothing is shown when the computer has no address.
+* **What can be typed.** One text: an IPv4 address (`192.168.1.23`), an IPv6 address in brackets (`[fe80::1%en0]`, with or without a zone, and with `:port` after the bracket), or a host name (`anna-mbp.local`, ASCII letters,
+  digits, `-` and `.`), with an optional `:port` (1–65535; `0`, `65536` and words are refused). White space around it is ignored; a scheme (`http://`), a path, a user name, a space inside, an empty text and a
+  name longer than 253 bytes are refused ("That isn't an address."). An IPv6 address MUST be in brackets: a bare one (two or more `:` and no brackets) is refused, because a trailing group could be a port.
+* **What happens.** The app opens an ordinary §8 line to that address and port, reads the other computer's certificate (§8.3: the key gives the ID), and reads its hello. The computer is put on the map **only after**
+  both are good: the same ID is not a second computer, and an ID that is already on the map from discovery stays what it is (the typed address is only remembered for it). It is shown with **"Added by address"** under it,
+  its road told as §15.1 tells it; Send Files…, trust, block and every menu line work as for any computer.
+* **It never gets around anything.** A typed connection is a connection of a stranger like any other: **§16 (visibility), §14 (blocked, the limits on strangers) decide first.** A computer that is hidden from the
+  caller, or that blocks it, or is tired of its questions, answers the normal §14 answer (`error` `busy`, with `wait`) **at the hello, before anything is learned about it**, and the caller says "NAME didn't take the connection" without adding it
+  to the map; the refusal is counted like any other. (Nobody sees a computer's name or ID through a typed address that they could not see by browsing.)
+* **Words for what can go wrong** (each with the address): "Nothing answered at 192.168.1.23." · "192.168.1.23 answered, but it isn't Super Drop." · "The secure connection to 192.168.1.23 failed." (the TLS handshake) · "The computer at 192.168.1.23 didn't take the connection." (the §14 answer) ·
+  "The computer at 192.168.1.23 uses a version of Super Drop that this one can't talk to." + §19.6.
+* **What is remembered.** The app remembers the computers added by address: the ID, the name, the system and model it had, the address typed (host and port), when it last answered and its app version (the `av` it said), **at most 32**, the one not heard
+  longest goes first. It is kept on this computer only and never sent anywhere. It tries them quietly again when the app starts and when the network changes; one that does not answer stays on the map **grey** (§17.3) while it is
+  remembered, and one that is also found by browsing needs no address. A person can forget one (its menu: **Forget Address**). A damaged file is no computers.
+* **Default port on the wire.** Because of §19.3 a person usually types only the address.
+
+### 19.5 Which two computers work together
+
+Each computer speaks a list of protocol numbers (today: `[1]`). The hello of the line carries the list (`v`, §9.2); the TXT record carries the newest (`v`) and the oldest (`vmin`, §2.1; absent = 1), and the computer is taken to speak every
+number from `vmin` to `v`. Two computers **work together** when their lists have a number in common; they use the highest common one. Otherwise **the one whose highest number is lower needs the update**:
+
+* the other computer's highest number is **above** this one's → **this computer needs the update** ("newer"),
+* otherwise the other computer's is **below** (or, with a gap, not above) → **the other computer needs the update** ("older").
+
+`samples/versions.json` has the vectors (`lists` for the line's hello, `ranges` for a TXT record). A reader that sees a TXT `v` above everything it speaks does **not** reject the record (§2.3 step 4): the computer is on the map,
+marked "newer", with Send Files… dimmed. The oldest version that still works together is **protocol 1**: a later version that stops speaking 1 MUST write `vmin` honestly (its lowest number), or an old computer will believe it works.
+
+### 19.6 What the person is told
+
+* **A computer that cannot work with this one.** Under it on the map: **"Needs an update"** (the other one is older) or **"Newer version of Super Explorer"** (this one is older; Windows: "Super Drop"). **Send Files…** is dimmed, with the reason under the node and in its tooltip:
+  * the other needs the update, version known: "ANNA-MBP has Super Explorer 0.9.12, which can't send to this one. It needs an update." (`av` or the hello's `av`);
+  * the other needs the update, version unknown: "ANNA-MBP has an older version of Super Explorer, which can't send to this one. It needs an update.";
+  * this one needs the update: "This Mac needs an update to send to ANNA-MBP." with the button **Check for Updates** (the app's own updater; Windows: the app's own).
+  Nothing is sent, nothing is asked, and no question is shown to the other person.
+* **The other side of a failed hello.** A computer that receives a hello it has no number in common with sends `error` `version` as §9.2 says, closes, and marks the sender on its own map the same way, with the same words from its side. It does not show a question or a notification.
+* **In the checklist (check 8)** each such computer is one line with the same sentence; the **Check for Updates** button appears when this computer is the one that needs it.
+* **No guessing.** A computer with no `av` and a hello that cannot be read is not called "too old": it is only "can't connect" (check 7).
+
+### 19.7 Samples
+
+`samples/versions.json` (§19.5, made by `samples/make_versions.py`) and the `av_decode` / `av_encode` cases in `samples/txt.json` (§2.1, §19.4: a good `av`, none, sixteen and seventeen characters, a bad one, the first `av` wins, `vmin`, with `vis=trusted`). The words of 19.1 and 19.6 and the address text of 19.4 are
+not bytes; each app tests them with its own vectors in the shape given above.

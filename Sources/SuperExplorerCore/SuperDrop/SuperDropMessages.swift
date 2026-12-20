@@ -237,6 +237,37 @@ public enum SuperDropMessages {
         return Int(value)
     }
 
+    /// `{"t":"error","code":"busy"[,"wait":N]}` — the answer to a computer that must not be told anything (§14.7, §19.4).
+    public static func encodeBusy(wait: Int?) -> Data {
+        var fields = [("t", SuperDropJSON.quote("error")), ("code", SuperDropJSON.quote("busy"))]
+        if let wait, (1...86_400).contains(wait) { fields.append(("wait", String(wait))) }
+        return Data(("{" + fields.map { "\(SuperDropJSON.quote($0.0)):\($0.1)" }.joined(separator: ",") + "}").utf8)
+    }
+
+    /// The `wait` an `error busy` carries (1…86,400 seconds), else nil.
+    public static func errorWait(_ json: Data) -> Int? {
+        guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "error",
+            let raw = object["wait"], let value = SuperDropJSON.integer(raw), (1...86_400).contains(value)
+        else { return nil }
+        return Int(value)
+    }
+
+    /// NB12 (§19.4): the app version a hello says (`av`), when it is a good one.
+    public static func helloAppVersion(_ json: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello",
+            let text = object["av"] as? String
+        else { return nil }
+        return SuperDropAppVersion.valid(text)
+    }
+
+    /// NB12 (§19.4): the oldest protocol number a hello says it still speaks (`vmin`), else 1; never above its newest `v`.
+    public static func helloOldest(_ json: Data, newest: Int) -> Int {
+        guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello",
+            let raw = object["vmin"], let value = SuperDropJSON.integer(raw)
+        else { return 1 }
+        return SuperDropAppVersion.oldest(Int(clamping: value), newest: newest)
+    }
+
     /// Does this hello say `pair: 1` (§14.2)? Only then does the other computer take `pair`, `pairnonce`, `pairopen`, `pairmatch` and `pairwant`.
     public static func helloAdvertisesPairing(_ json: Data) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello",
@@ -539,6 +570,8 @@ public enum SuperDropMessages {
         case .hello(let versions, let name, let os):
             // `resume: 1` (NB6, §13.2): this computer speaks the resume section
             fields = [("t", text("hello")), ("v", "[" + versions.map(String.init).joined(separator: ",") + "]"), ("name", text(name)), ("os", text(os))]
+            if let av = SuperDropVersions.appVersion { fields.append(("av", text(av))) }  // NB12 (§19.4)
+            if SuperDropVersions.oldest > 1 { fields.append(("vmin", String(SuperDropVersions.oldest))) }
             if resume { fields.append(("resume", "1")) }
             if pair { fields.append(("pair", "1")) }  // NB7 (§14.2): this computer speaks the pairing section
             if lines > 1 { fields.append(("lines", String(min(4, lines)))) }  // NB8 (§15.1): this computer takes up to N lines for one transfer

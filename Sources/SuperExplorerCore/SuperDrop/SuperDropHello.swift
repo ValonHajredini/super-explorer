@@ -40,7 +40,7 @@ public enum SuperDropHelloRejection: Error, Equatable, Sendable {
 /// optionally, `md` (a model hint). **It is not proof of anything**: anyone can announce any ID. The TLS handshake of NB2 proves the key.
 public struct SuperDropHello: Equatable, Sendable {
     /// The protocol version this app speaks (what rule book "Super Drop protocol 1" is).
-    public static let protocolVersion = 1
+    public static var protocolVersion: Int { SuperDropVersions.newest }
     public static let maxNameBytes = 63
     public static let maxModelBytes = 31
     public static let maxRecordBytes = 1300
@@ -58,11 +58,19 @@ public struct SuperDropHello: Equatable, Sendable {
     /// Never written with `vis=trusted` (that record says nothing a stranger could use, §16.2).
     public var colour: String?
     public static let colourKey = "c"
+    /// NB12 (rule book §19.4): the app's version (`av`), for the words "ANNA-MBP has Super Explorer 0.9.12…". `nil` = none said. Never written with `vis=trusted`.
+    public var appVersion: String?
+    /// NB12: the oldest protocol number the computer still speaks (`vmin`; 1 = not written).
+    public var oldestVersion: Int
+    public static let appVersionKey = "av"
+    public static let oldestKey = "vmin"
 
     public init(
         version: Int = SuperDropHello.protocolVersion, id: SuperDropID, name: String, os: SuperDropOS, model: String? = nil,
-        visibility: SuperDropWireVisibility = .everyone, colour: String? = nil
+        visibility: SuperDropWireVisibility = .everyone, colour: String? = nil, appVersion: String? = nil, oldestVersion: Int = 1
     ) {
+        self.appVersion = appVersion.flatMap { SuperDropAppVersion.valid($0) }
+        self.oldestVersion = SuperDropAppVersion.oldest(oldestVersion, newest: version)
         self.colour = colour.flatMap { SuperDropIdenticon.hueName(chosen: $0) }
         self.version = version
         self.id = id
@@ -81,6 +89,8 @@ public struct SuperDropHello: Equatable, Sendable {
         if visibility == .everyone { result.append(("n", Data(SuperDropName.forWire(name).utf8))) }
         result.append(("os", Data(os.token.utf8)))
         if let model = SuperDropName.model(model) { result.append(("md", Data(model.utf8))) }
+        if visibility == .everyone, let appVersion { result.append((Self.appVersionKey, Data(appVersion.utf8))) }
+        if oldestVersion > 1 { result.append((Self.oldestKey, Data(String(oldestVersion).utf8))) }
         if visibility == .everyone, let colour { result.append((Self.colourKey, Data(colour.utf8))) }
         if visibility == .trustedOnly { result.append((SuperDropWireVisibility.key, Data(SuperDropWireVisibility.trustedValue.utf8))) }
         return result
@@ -139,8 +149,18 @@ public struct SuperDropHello: Equatable, Sendable {
         let visibility = SuperDropWireVisibility(txt: entries[SuperDropWireVisibility.key])
         // "only computers I trust" says nothing but the ID and the system (§16.2): a colour next to it is not read either (§17.6)
         let colour = visibility == .everyone ? entries[colourKey].flatMap { strictUTF8($0) }.flatMap { SuperDropIdenticon.hueName(chosen: $0) } : nil
-        return .success(SuperDropHello(version: version, id: id, name: name, os: os, model: model, visibility: visibility, colour: colour))
+        let appVersion = visibility == .everyone ? entries[appVersionKey].flatMap { strictUTF8($0) }.flatMap { SuperDropAppVersion.valid($0) } : nil
+        let oldest = SuperDropAppVersion.oldest(entries[oldestKey].flatMap { versionNumber($0) }, newest: version)
+        return .success(
+            SuperDropHello(
+                version: version, id: id, name: name, os: os, model: model, visibility: visibility, colour: colour, appVersion: appVersion, oldestVersion: oldest))
     }
+}
+
+/// `v` / `vmin` text: 1 to 5 ASCII digits worth 1…65535, else `nil`.
+private func versionNumber(_ bytes: Data) -> Int? {
+    guard !bytes.isEmpty, bytes.count <= 5, bytes.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }), let value = Int(String(decoding: bytes, as: UTF8.self)), (1...65535).contains(value) else { return nil }
+    return value
 }
 
 /// NB9 (rule book §16.2): what the hello says about who may see the computer. Only two states exist on the wire: a computer that shows itself to nobody

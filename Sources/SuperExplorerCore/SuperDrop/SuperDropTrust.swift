@@ -273,6 +273,16 @@ public final class SuperDropAdmitter: Sendable {
         self.mode = mode
     }
 
+    /// NB12 (§19.4): asked when a line comes up, **before this computer says anything of itself**: is this caller one this computer must tell nothing — because it shows itself
+    /// to nobody it does not trust (§16), or because the person blocked it (§14)? Not the stranger limit: that counts questions, and a transfer's extra lines and a resume are no questions.
+    /// Nothing is counted here. `.show` = go on.
+    public func peek(_ id: SuperDropID) -> SuperDropAdmission {
+        let book = store.book()
+        if !SuperDropVisibilityGate.allows(mode(), peer: id, trust: book) { return .limited(waitSeconds: SuperDropVisibilityGate.refusalWaitSeconds) }
+        if book.isBlocked(id) { return .blocked }
+        return .show
+    }
+
     public func admit(_ id: SuperDropID) -> SuperDropAdmission {
         let book = store.book()
         // §16.4: a computer this Mac does not show itself to gets the stranger limit's answer, whoever it is told to be; nothing of it is counted or shown
