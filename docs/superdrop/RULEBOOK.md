@@ -1158,6 +1158,7 @@ A computer **always browses**, in every mode, so the person can still send.
 
 The record is §2's with **no `n` key** and the key `vis=trusted`, in the order `v`, `id`, `os`, `md`, `vis`. A reader that knows nothing of `vis` shows the fallback name `Computer <short ID>` (§2.3) - it is a valid hello. The key is read **only** when its value is exactly `trusted` (ASCII, case-insensitive); everything else is the ordinary record (so a later version's other word shows the computer as an ordinary one, with the fallback name).
 "Nobody" has no record: the computer is not on the map of any other computer and no listener is announced. The ID is the same in every mode (§3).
+**No `c` either (NB10, §17.6):** a computer that shows itself only to trusted computers does not send the colour it chose, and a reader ignores a `c` it finds next to `vis=trusted` (the picture then takes the colour of the ID). The pattern is the ID's in every case.
 
 ### 16.3 What a reader draws
 
@@ -1227,7 +1228,7 @@ A person may drag a computer to a place of their own. A **hand placement** is `{
 
 ### 17.2 Nodes never overlap
 
-A node is a block of **150 × 114 points** (the picture and its name and system line); this computer's block is **150 × 165** and centred 34.5 points below
+A node is a block of **150 × 114 points** (the picture and its name and system line); this computer's block (its picture, its words and the line that says who can see it, with a little room) is **150 × 177** and centred 40.5 points below
 the middle. Two computers' blocks **collide** when they overlap by more than a tolerance of 20 points on both axes (so near neighbours may touch); a computer's block and this computer's own block collide on any overlap (its words are never drawn over).
 
 * **A drop** that collides with this computer or another computer is moved to the **nearest free place**: candidates are the drop's point plus `(dx, dy)` on a 10-point grid out to 700 points, nearest first, ties **smaller dy then smaller dx**; each candidate is turned back into `{angle, distance}` (the same ellipse as above, found by bisection) and rejected if its distance is outside `0.5 … 3` or it collides. Nothing is ever left under this computer or outside the ring area. A drop that collides with nothing stays where it was dropped (clamped).
@@ -1261,7 +1262,7 @@ A person may choose the **name** others see and the **colour** of the picture:
 
 * The name is cleaned and cut by §2.2 **as it is typed**; the field says when the 63-byte limit is reached. An **empty** name means the computer name (§2.2), as before. Everything that shows this computer's name uses the chosen one: the hello, the line's hello (§9.2), the login helper (§8 of NB3b), notifications. With `vis=trusted` (§16) the name is still not sent.
 * The colour is one of the **eight hue names** of §4 or **Automatic** (the ID's hue). It is written as `c` (§2.1) after `md`, only when chosen, **never as a hex value**, and not with `vis=trusted`. **The pattern of the picture is always the ID's** (§4).
-* A reader ignores a `c` it does not know (§2.3) and uses the ID's hue. **A reader's stored name for a trusted computer (§14.10) still changes only from an authenticated line (§8.3)**, never from a hello: so a new name of a trusted computer shows at the next authenticated contact, while a stranger's new name shows at once. A new colour is only a hello key and shows at once for everyone who draws the hello.
+* A reader ignores a `c` it does not know (§2.3), and any `c` in a record with `vis=trusted` (§16.2), and uses the ID's hue. **A reader's stored name for a trusted computer (§14.10) still changes only from an authenticated line (§8.3)**, never from a hello: so a new name of a trusted computer shows at the next authenticated contact, while a stranger's new name shows at once. A new colour is only a hello key and shows at once for everyone who draws the hello.
 * A change takes effect within **a second**: the computer announces again and the next line's hello carries the new name.
 * Kept in a settings file of its own on this computer (the Mac: `settings/superdrop-me.json`); a damaged file is no choice.
 

@@ -169,6 +169,32 @@
       }
     },
     {
+      "name": "a drop under this computer's words (and the line about who can see it) is moved clear of them",
+      "drop": {
+        "angle": 0.5,
+        "distance": 1.0
+      },
+      "shrink": 1.0,
+      "others": [],
+      "settled": {
+        "angle": 0.5,
+        "distance": 1.2308
+      }
+    },
+    {
+      "name": "the same with a smaller first ring",
+      "drop": {
+        "angle": 0.5,
+        "distance": 1.0
+      },
+      "shrink": 0.88,
+      "others": [],
+      "settled": {
+        "angle": 0.5,
+        "distance": 1.3846
+      }
+    },
+    {
       "name": "a place far outside is clamped to the last ring",
       "drop": {
         "angle": 0.75,

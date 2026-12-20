@@ -1013,6 +1013,26 @@
       }
     },
     {
+      "name": "a colour next to vis=trusted is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06633d7465616c0b7669733d74727573746564",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": null
+      }
+    },
+    {
+      "name": "a colour with vis=everyone written out is read",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06633d7465616c0c7669733d65766572796f6e65",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": "teal"
+      }
+    },
+    {
       "name": "no colour",
       "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e",
       "expect": {

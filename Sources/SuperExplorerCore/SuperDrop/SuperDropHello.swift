@@ -137,7 +137,8 @@ public struct SuperDropHello: Equatable, Sendable {
         let os = SuperDropOS(token: entries["os"].flatMap { strictUTF8($0) }.map { asciiLowercased($0) } ?? "")
         let model = entries["md"].flatMap { SuperDropName.model(strictUTF8($0)) }
         let visibility = SuperDropWireVisibility(txt: entries[SuperDropWireVisibility.key])
-        let colour = entries[colourKey].flatMap { strictUTF8($0) }.flatMap { SuperDropIdenticon.hueName(chosen: $0) }
+        // "only computers I trust" says nothing but the ID and the system (§16.2): a colour next to it is not read either (§17.6)
+        let colour = visibility == .everyone ? entries[colourKey].flatMap { strictUTF8($0) }.flatMap { SuperDropIdenticon.hueName(chosen: $0) } : nil
         return .success(SuperDropHello(version: version, id: id, name: name, os: os, model: model, visibility: visibility, colour: colour))
     }
 }

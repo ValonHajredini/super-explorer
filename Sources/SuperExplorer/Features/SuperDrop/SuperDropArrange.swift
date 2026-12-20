@@ -84,8 +84,9 @@ enum SuperDropArrange {
     private(set) static var resetAsks = 0
 
     /// The words of an offline computer's Send Files… when it cannot be used.
+    /// The node says when it was last seen; this line says why it cannot be sent to (one or two lines, never cut off).
     static func offlineReason(_ name: String, lastSeen: Date, now: Date) -> String {
-        String(localized: "“\(name)” is not on this network now. \(SuperDropLastSeen.text(since: lastSeen, now: now)).")
+        String(localized: "“\(name)” is not on this network now.")
     }
 }
 
@@ -123,6 +124,18 @@ nonisolated struct SuperDropListRow: Identifiable, Equatable, Sendable {
     var offline: Bool
     var colour: String?
     var warning: String?
+
+    /// What a screen reader says for the row: the same facts as the node's label (name, system, trusted, road, status, and why a grey one cannot be sent to).
+    var spokenLabel: String {
+        var parts = [name, system]
+        if trusted { parts.append(String(localized: "trusted")) }
+        if blocked { parts.append(String(localized: "blocked")) }
+        if warning != nil { parts.append(String(localized: "looks like a trusted computer")) }
+        if !road.isEmpty { parts.append(String(localized: "reached over \(road)")) }
+        if !status.isEmpty { parts.append(status.lowercasedFirst) }
+        if offline { parts.append(String(localized: "not on this network now, so files can’t be sent to it")) }
+        return parts.joined(separator: ", ")
+    }
 
     @MainActor
     static func rows(from service: SuperDropService) -> [SuperDropListRow] {
@@ -168,7 +181,8 @@ struct SuperDropListView: View {
                             .accessibilityLabel(String(localized: "Looks like a trusted computer"))
                     }
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.spokenLabel)
                 .accessibilityIdentifier("superdrop.list.name:\(row.id.string)")
             }
             .width(min: 140, ideal: 200)

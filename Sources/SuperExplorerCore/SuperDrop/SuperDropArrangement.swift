@@ -34,9 +34,9 @@ public struct SuperDropArrangement: Equatable, Sendable {
     /// A computer is a block of 150 × 114 (its disc and its two lines of words) whose disc centre is the place: the block runs 38 above and 76 below it.
     public static let nodeSize = (width: 150.0, height: 114.0)
     public static let nodeCentreOffset = 19.0
-    /// This computer's own block (disc 96 + its lines) around the middle: x ±75, y −48…117.
-    public static let meSize = (width: 150.0, height: 165.0)
-    public static let meCentre = SuperDropPoint(x: 0, y: 34.5)
+    /// This computer's own block (disc 96 + its lines) around the middle: x ±75, y −48…129 (the words, and the line that says who can see this Mac, with room to spare).
+    public static let meSize = (width: 150.0, height: 177.0)
+    public static let meCentre = SuperDropPoint(x: 0, y: 40.5)
     /// Two blocks may overlap by this much (the NB1 ring itself puts neighbours that close): more is a collision.
     public static let tolerance = 20.0
     /// The search for a free place goes in steps of this many points, up to this far from where the computer was dropped.

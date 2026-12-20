@@ -356,9 +356,11 @@ struct SuperDropArrangeTests {
             let suffix = appearance == .dark ? "-dark" : ""
             var net = try Net()
             defer { net.delete() }
-            let (anna, officeFirst) = try await SuperDropSendTests.pair(&net, appearance: appearance)
+            // Anna declares two roads, so the list's Road column has a word to show
+            let (anna, officeFirst) = try await SuperDropSendTests.pair(&net, a: ["SE_SUPERDROP_ROADS": "wifi,cable"], appearance: appearance)
             var office = officeFirst
             var zoe: Computer?
+            var nova: Computer?
             do {
                 let annaID = try await anna.id()
                 let zoeApp = try await net.launch("ZOE-PC", appearance: appearance)
@@ -416,22 +418,47 @@ struct SuperDropArrangeTests {
                     _ = try await office.app.waitForElement(timeout: 8, "the list") { $0.identifier == "superdrop.list" }
                     try await Self.showList(office, false)
                     _ = try await office.app.waitForElement(timeout: 8, "the map is back") { $0.identifier == "superdrop.map" }
-                } else {
-                    try await office.app.screenshot("NB10-list\(suffix)")
+                } else if let still = zoe {
+                    await still.app.quit()
+                    zoe = nil
+                    try await office.app.waitUntil(timeout: 15, "Zoe left the list") { $0.feature("superdrop")["list"].array.allSatisfy { $0["id"].string != zoeID } }
                 }
-                if appearance == .light {
-                    try await Self.showList(office, true)
-                    try await office.app.screenshot("NB10-list")
+                // the picture: Anna on her roads, a trusted computer that is away ("Last seen …"), both in the same table as the map shows them
+                if try await office.app.state().feature("superdrop")["viewMode"].string == "list" {
+                    try await Self.showList(office, false)  // the nodes are on the map: trusting goes through their menu
+                    _ = try await office.app.waitForElement(timeout: 8, "the map is back") { $0.identifier == "superdrop.map" }
                 }
+                let away = try await net.launch("NOVA-PC", appearance: appearance)
+                nova = away
+                try await away.openMap()
+                let awayID = try await away.id()
+                try await Self.sees(office, awayID)
+                try await SuperDropTrustTests.trustEachOther(office, away)
+                await away.app.quit()
+                nova = nil
+                try await office.app.waitUntil(timeout: 20, "Nova is grey") { Self.peer($0, awayID)["offline"].bool == true }
+                try await Self.showList(office, true)
+                _ = try await office.app.waitForElement(timeout: 8, "the list") { $0.identifier == "superdrop.list" }
+                let after = try await office.app.state()
+                let greyRow = try #require(after.feature("superdrop")["list"].array.first { $0["id"].string == awayID })
+                #expect((greyRow["status"].string ?? "").hasPrefix("Last seen"), "the list says last seen: \(greyRow["status"])")
+                #expect(Self.peer(after, awayID)["lastSeen"].string == greyRow["status"].string, "the map and the list say the same")
+                let annaRow = try #require(after.feature("superdrop")["list"].array.first { $0["id"].string == annaID })
+                #expect(annaRow["road"].string == "Cable", "Anna's road in the list: \(annaRow["road"])")
+                let greyLabel = try await office.app.elements().first { $0.identifier == "superdrop.list.name:\(awayID)" }?.label ?? ""
+                #expect(greyLabel.lowercased().contains("last seen"), "VoiceOver reads the grey row: \(greyLabel)")
+                try await office.app.screenshot("NB10-list\(suffix)")
             } catch {
                 await anna.app.quit()
                 await office.app.quit()
                 await zoe?.app.quit()
+                await nova?.app.quit()
                 throw error
             }
             await anna.app.quit()
             await office.app.quit()
             await zoe?.app.quit()
+            await nova?.app.quit()
         }
     }
 }

@@ -194,7 +194,7 @@ struct SuperDropMapView: View {
         GeometryReader { room in
             let vertical = hasVerticalNeighbour
             let shrink = Plan.shrink(rings: ringCount, room: room.size, verticalNeighbour: vertical)
-            let need = Plan.need(rings: ringCount, shrink: shrink, verticalNeighbour: vertical)
+            let need = held(Plan.need(rings: ringCount, shrink: shrink, verticalNeighbour: vertical), shrink: shrink, verticalNeighbour: vertical)
             let canvas = CGSize(width: max(need.width, room.size.width), height: max(need.height, room.size.height))
             ScrollView([.horizontal, .vertical]) {
                 // the map is as big as the room above the question card (and beside the sidebar) and grows past it only when that is less
@@ -216,6 +216,26 @@ struct SuperDropMapView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Super Drop map"))
         .animation(.default, value: service.peers.map(\.id))
+    }
+
+    /// `need`, made big enough to hold every computer's words **and what hangs under the picked one** (its button, the reason a grey computer cannot be sent
+    /// to, the answer to a file): a computer dropped low on the map must not have those cut off at the canvas's edge (NB10 review). The pane scrolls instead.
+    private func held(_ need: CGSize, shrink: CGFloat, verticalNeighbour: Bool) -> CGSize {
+        let geometry = SuperDropArrangement(shrink: Double(shrink))
+        let margins = Plan.margins(verticalNeighbour: verticalNeighbour)
+        let lean = (margins.top - margins.bottom) / 2
+        let pad: CGFloat = 12
+        var result = need
+        for peer in service.peers {
+            let p = peer.placement.map { geometry.point(of: $0) } ?? geometry.point(ofSlot: peer.slot)
+            let actions = actionsHeight(for: peer)
+            let width = actions > 0 ? max(Self.blockWidth, Self.actionsWidth) : Self.blockWidth
+            let bottom = CGFloat(p.y) + nodeSize / 2 + Self.labelHeight + 6 + (actions > 0 ? Self.actionsGap + actions : 0)
+            let top = -CGFloat(p.y) + nodeSize / 2 + 3
+            result.width = max(result.width, 2 * (abs(CGFloat(p.x)) + width / 2 + pad))
+            result.height = max(result.height, 2 * (bottom + pad + lean), 2 * (top + pad - lean))
+        }
+        return result
     }
 
     private func map(_ plan: Plan) -> some View {
@@ -402,6 +422,7 @@ struct SuperDropMapView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                        .truncationMode(.middle)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("superdrop.offline-reason:\(peer.id.string)")
@@ -602,7 +623,10 @@ struct SuperDropMapView: View {
         if trust.isTrusted(id) { label += ", " + String(localized: "trusted") }
         if trust.isBlocked(id) { label += ", " + String(localized: "blocked") }
         if let warning = trust.lookalike(of: id, name: name) { label += ", " + SuperDropTrustText.lookalikeWarning(trustedName: warning) }
-        if let lastSeen { label += ", " + SuperDropLastSeen.text(since: lastSeen, now: service.clock).lowercasedFirst }
+        if let lastSeen {
+            label += ", " + SuperDropLastSeen.text(since: lastSeen, now: service.clock).lowercasedFirst
+            label += ", " + String(localized: "not on this network now, so files can’t be sent to it")
+        }
         return label
     }
 
@@ -905,7 +929,7 @@ enum SuperDropMapProbe {
     static var points: [String: [Double]] = [:]
 }
 
-extension String {
+nonisolated extension String {
     /// "Last seen 2 hours ago" → "last seen 2 hours ago", for the middle of a sentence.
     var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }

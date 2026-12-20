@@ -88,7 +88,7 @@ final class SuperDropFeature: Feature {
             var command = Command(
                 id: "superdrop.move-\(String(describing: item.0))", order: 495 + index,
                 title: item.2.isEmpty ? item.0.title : "\(item.0.title)  (\(item.2))", menu: .file(48, order: index + 1),
-                when: { _ in picked { _, id in SuperDropService.shared.peers.contains { $0.id == id && !$0.isOffline } } },
+                when: { ctx in ctx.pane.isSuperDrop && picked { _, id in SuperDropService.shared.peers.contains { $0.id == id && !$0.isOffline } } },
                 run: { _ in if let id = SuperDropService.shared.selected { SuperDropArrange.move(id, item.0) } })
             if !item.1.isEmpty { if let chord = KeyChord("opt+shift+\(item.1)") { command.extraKeys = [chord] } }
             app.commands.add(command)

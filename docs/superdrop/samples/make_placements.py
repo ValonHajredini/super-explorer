@@ -14,8 +14,8 @@ FIRST = (160.0, 140.0)
 STEP = (140.0, 130.0)
 NODE = (150.0, 114.0)
 NODE_CENTRE_OFFSET = 19.0
-ME = (150.0, 165.0)
-ME_CENTRE = (0.0, 34.5)
+ME = (150.0, 177.0)
+ME_CENTRE = (0.0, 40.5)
 TOL = 20.0
 GRID = 10.0
 REACH = 700.0
@@ -151,11 +151,12 @@ def pt(p):
 
 
 def append_keys(filename, extra):
-    """Adds keys at the end of a sample file as text, so the file's own formatting is untouched (idempotent: it stops when the first key is there)."""
+    """Adds keys at the end of a sample file as text, so the file's own formatting is untouched (idempotent: an earlier run's keys at the end are replaced)."""
     path = os.path.join(HERE, filename)
     text = open(path).read()
-    if f'"{next(iter(extra))}"' in text:
-        return
+    first = f'"{next(iter(extra))}"'
+    if first in text:  # made before: cut what an earlier run appended (it is always the tail of the file) and write it again
+        text = text[: text.rfind(",", 0, text.index(first))] + "\n}\n"
     body = json.dumps(extra, indent=2, ensure_ascii=True)[2:-2]  # the lines between the braces
     cut = text.rstrip().rfind("}")
     head = text[:cut].rstrip()
@@ -191,6 +192,8 @@ def main():
     case("a drop a little beside another computer is nudged", (0.27, 1.0), [(0.25, 1.0)])
     case("a drop beside two computers", (0.5, 1.0), [(0.5, 1.0), (0.45, 1.0)])
     case("the same with a smaller first ring", (0.25, 1.0), [(0.25, 1.0)], 0.88)
+    case("a drop under this computer's words (and the line about who can see it) is moved clear of them", (0.5, 1.0), [])
+    case("the same with a smaller first ring", (0.5, 1.0), [], 0.88)
     case("a place far outside is clamped to the last ring", (0.75, 9.0), [])
     case("a place far from every other computer stays", (0.75, 2.0), [(0.25, 1.0), (0.5, 1.0)])
 
@@ -254,6 +257,8 @@ def main():
         ("a number is ignored", entry("c", "3"), None),
         ("the first of two colours counts", entry("c", "blue") + entry("c", "red"), "blue"),
         ("not UTF-8 is ignored", bytes([4]) + b"c=" + bytes([0xFF, 0xFE]), None),
+        ("a colour next to vis=trusted is ignored", entry("c", "teal") + entry("vis", "trusted"), None),
+        ("a colour with vis=everyone written out is read", entry("c", "teal") + entry("vis", "everyone"), "teal"),
         ("no colour", b"", None),
     ]:
         dec.append({"name": name, "txt_hex": base(extra).hex(), "expect": {"result": "ok", "id": ID_A, "n": "OFFICE-PC", "c": expect}})
