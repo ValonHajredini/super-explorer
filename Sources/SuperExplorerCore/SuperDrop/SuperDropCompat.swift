@@ -55,10 +55,10 @@ public struct SuperDropIncompatibility: Equatable, Sendable {
         self.appVersion = appVersion
     }
 
-    /// "Needs an update" / "Newer version of Super Explorer": the line under the node (rule book §19.6).
+    /// "Needs an update" / "Newer version": the line under the node (rule book §19.6).
     public var subtitle: String {
         switch verdict {
-        case .thisNeedsUpdate: String(localized: "Newer version of Super Explorer")
+        case .thisNeedsUpdate: String(localized: "Newer version")
         default: String(localized: "Needs an update")
         }
     }

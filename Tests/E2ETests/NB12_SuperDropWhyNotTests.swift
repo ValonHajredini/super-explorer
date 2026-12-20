@@ -71,7 +71,7 @@ struct SuperDropWhyNotTests {
             let s1 = try await anna.app.state()
             #expect(Self.check(s1, "localNetwork")["sentence"].string == "macOS doesn’t allow Super Explorer to find computers on your network.")
             #expect(Self.check(s1, "localNetwork")["fix"].string == "openPrivacySettings")
-            #expect(Self.check(s1, "found")["sentence"].string == "Computers on this network: not checked yet. Fix “Local Network access” first.", "the look waits for what it depends on, and names it")
+            #expect(Self.check(s1, "found")["sentence"].string == "Not checked yet. Fix “Local Network access” first.", "the look waits for what it depends on, and names it")
             #expect(Self.why(s1)["firstProblem"].string == "localNetwork")
             _ = try await anna.app.waitForElement(timeout: 5, "the fix button") { $0.identifier == "superdrop.why.fix:localNetwork" }
             try await anna.app.click(identifier: "superdrop.why.fix:localNetwork")
@@ -315,6 +315,8 @@ struct SuperDropWhyNotTests {
 
             // 3 · another network (a café where this Mac shows itself): the address was added at home, so it is not tried
             try await relaunch(["SE_SUPERDROP_NETWORK_ID": "cafe"])
+            // answer the café's question once it is asked, as a person does (a choice made before the network is read would be the old network's)
+            try await annaApp.app.waitUntil(timeout: 20, "the café is a new network") { Self.sd($0)["visibility"]["isNew"].bool == true }
             _ = try await annaApp.app.command("superdrop.visibility.everyone")
             try await annaApp.app.waitUntil(timeout: 8, "Anna shows herself in the café") { Self.sd($0)["visibility"]["mode"].string == "everyone" }
             try await relaunch(["SE_SUPERDROP_NETWORK_ID": "cafe"])
@@ -365,7 +367,7 @@ struct SuperDropWhyNotTests {
             #expect(onAnna["subtitle"].string == "Needs an update")
             #expect(onAnna["reason"].string == "OFFICE-PC has Super Explorer 0.9.0, which can’t work with this one. It needs an update.", "\(onAnna["reason"])")
             let onOffice = try #require(Self.sd(try await office.app.state())["incompatible"].array.first { $0["id"].string == annaID })
-            #expect(onOffice["subtitle"].string == "Newer version of Super Explorer")
+            #expect(onOffice["subtitle"].string == "Newer version")
             #expect(onOffice["reason"].string == "This Mac needs an update to work with ANNA-MBP.")
 
             // Send Files… is dimmed on both, with the reason under the node

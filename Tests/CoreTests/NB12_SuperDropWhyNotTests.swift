@@ -119,7 +119,7 @@ struct NB12_CompatibilityTests {
         #expect(older.subtitle == "Needs an update")
         #expect(older.reason(name: "ANNA-MBP").contains("ANNA-MBP has Super Explorer 0.9.12"))
         let newer = SuperDropIncompatibility(verdict: .thisNeedsUpdate)
-        #expect(newer.subtitle == "Newer version of Super Explorer")
+        #expect(newer.subtitle == "Newer version")
         #expect(newer.reason(name: "ANNA-MBP").hasPrefix("This Mac needs an update"))
         #expect(!SuperDropIncompatibility(verdict: .peerNeedsUpdate).reason(name: "X").contains("nil"))
     }
@@ -279,7 +279,7 @@ struct NB12_DiagnosisTests {
             var f = f
             f.secondsLooking = 60
             let found = checks(f)[6]
-            #expect(found.status == .unknown && found.sentence == "Computers on this network: not checked yet. Fix “\(name)” first." && found.fix == nil, "\(found.sentence)")
+            #expect(found.status == .unknown && found.sentence == "Not checked yet. Fix “\(name)” first." && found.fix == nil, "\(found.sentence)")
         }
         // the firewall, a VPN and who can see this Mac are independent facts: each is judged on its own and none holds the look back (they may be why nothing is found)
         for f in [SuperDropDiagnosisFacts(firewallBlocks: .yes), SuperDropDiagnosisFacts(vpnOn: .yes), SuperDropDiagnosisFacts(visibility: .nobody)] {

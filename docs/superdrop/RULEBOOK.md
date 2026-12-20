@@ -1380,7 +1380,7 @@ It is judged when what looking needs is not a problem: **1 (running), 2 (Local N
 * none, and the app has looked for **less than 15 seconds** → "can't tell": "Still looking for other computers…";
 * none after **15 seconds** → ✕ "No other computer has answered on this network. Guest networks and some office networks keep computers apart — try another network, or connect by address.";
 * a computer **is on the map** but **every connection to it failed** (the line did not come up, for a reason other than §19.6, a refusal or a busy answer) → ✕ "“NAME” is on the map, but this Mac can't connect to it. Guest networks and some office networks keep computers apart — try another network, or connect by address." (with two or more: "2 computers are on the map, but this Mac can't connect to them. …").
-* while 1, 2 or 4 is a problem the check says "can't tell" and **names the check that holds it back** (every row of the list names its check; none says "above"): "Computers on this network: not checked yet. Fix “Local Network access” first." The names of the checks are: Super Drop is running · Local Network access · The firewall · A network · A VPN · Who can see this Mac · Computers on this network · Versions.
+* while 1, 2 or 4 is a problem the check says "can't tell" and **names the check that holds it back** (every row of the list names its check; none says "above"): "Not checked yet. Fix “Local Network access” first." The names of the checks are: Super Drop is running · Local Network access · The firewall · A network · A VPN · Who can see this Mac · Computers on this network · Versions.
 
 ### 19.2 How each fact is read (Mac)
 
@@ -1449,7 +1449,7 @@ marked "newer", with Send Files… dimmed. The oldest version that still works t
 
 ### 19.6 What the person is told
 
-* **A computer that cannot work with this one.** Under it on the map: **"Needs an update"** (the other one is older) or **"Newer version of Super Explorer"** (this one is older; Windows: "Super Drop"). **Send Files…** is dimmed, with the reason under the node and in its tooltip:
+* **A computer that cannot work with this one.** Under it on the map: **"Needs an update"** (the other one is older) or **"Newer version"** (this one is older; short enough to fit under a node). **Send Files…** is dimmed, with the reason under the node and in its tooltip:
   * the other needs the update, version known: "ANNA-MBP has Super Explorer 0.9.12, which can't work with this one. It needs an update." (`av` or the hello's `av`);
   * the other needs the update, version unknown: "ANNA-MBP has an older version of Super Explorer, which can't work with this one. It needs an update.";
   * this one needs the update: "This Mac needs an update to work with ANNA-MBP." with the button **Check for Updates** (the app's own updater; Windows: the app's own).

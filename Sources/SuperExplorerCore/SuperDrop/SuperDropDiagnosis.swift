@@ -195,7 +195,7 @@ public enum SuperDropDiagnosis {
         if let blocking = earlier.first(where: { Self.prerequisites.contains($0.id) && $0.status == .problem }) {
             return SuperDropCheck(
                 .found, .unknown,
-                String(localized: "\(SuperDropCheckID.found.name): not checked yet. Fix “\(blocking.id.name)” first."))
+                String(localized: "Not checked yet. Fix “\(blocking.id.name)” first."))
         }
         let guestHint = String(localized: "Guest networks and some office networks keep computers apart — try another network, or connect by address.")
         if !f.unreachable.isEmpty, f.unreachable.count >= f.computersOnMap {

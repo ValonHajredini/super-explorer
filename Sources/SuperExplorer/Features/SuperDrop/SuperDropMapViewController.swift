@@ -334,7 +334,7 @@ struct SuperDropMapView: View {
         }
     }
 
-    /// The line under a computer's name: its system and short ID; "Needs an update" / "Newer version of Super Explorer" (§19.6); "Added by address" (§19.4).
+    /// The line under a computer's name: its system and short ID; "Needs an update" / "Newer version" (§19.6); "Added by address" (§19.4).
     private func peerSubtitle(_ peer: SuperDropPeer) -> String {
         if let compat = service.incompatibility(of: peer.id) { return compat.subtitle }
         if service.addedByAddress.contains(peer.id) { return String(localized: "Added by address") }
