@@ -314,26 +314,24 @@ struct SuperDropTrustTests {
                 let w23 = try await anna.app.state()
                 #expect(Self.trustedIDs(w23) == [officeID], "the real one is still trusted")
 
-                if appearance == .light {
-                    // Settings ▸ Super Drop lists both
-                    try await anna.app.menu(["Super Explorer", "Settings…"])
-                    try await anna.app.waitUntil("Settings is open") { $0.feature("settings")["isOpen"].bool == true }
-                    let number = try #require(try await anna.app.state().feature("settings")["windowNumber"].int)
-                    let settings = anna.app.overlay(number)
-                    try await settings.click(label: "Super Drop")
-                    _ = try await settings.waitForElement(identifier: "settings.superdrop.stop-trusting:\(officeID)", timeout: 8)
-                    _ = try await settings.waitForElement(identifier: "settings.superdrop.unblock:\(twinID)", timeout: 8)
-                    let list = try await settings.elements()
-                    #expect(list.text(identifier: "settings.superdrop.trusted.name:\(officeID)") == "OFFICE-PC")
-                    #expect((list.text(identifier: "settings.superdrop.trusted.detail:\(officeID)") ?? "").contains(String(officeID.prefix(4))), "the short ID is shown")
-                    #expect(list.text(identifier: "settings.superdrop.blocked.name:\(twinID)") == "OFFICE-PC")
-                    try await settings.screenshot("NB7-settings")
-                    // Stop Trusting from the list
-                    try await settings.click(identifier: "settings.superdrop.stop-trusting:\(officeID)")
-                    try await anna.app.waitUntil(timeout: 8, "Stop Trusting did it") { Self.trustedIDs($0).isEmpty }
-                    let w24 = try await anna.app.state()
-                    #expect(Self.blockedIDs(w24) == [twinID])
-                }
+                // Settings ▸ Super Drop lists both
+                try await anna.app.menu(["Super Explorer", "Settings…"])
+                try await anna.app.waitUntil("Settings is open") { $0.feature("settings")["isOpen"].bool == true }
+                let number = try #require(try await anna.app.state().feature("settings")["windowNumber"].int)
+                let settings = anna.app.overlay(number)
+                try await settings.click(label: "Super Drop")
+                _ = try await settings.waitForElement(identifier: "settings.superdrop.stop-trusting:\(officeID)", timeout: 8)
+                _ = try await settings.waitForElement(identifier: "settings.superdrop.unblock:\(twinID)", timeout: 8)
+                let list = try await settings.elements()
+                #expect(list.text(identifier: "settings.superdrop.trusted.name:\(officeID)") == "OFFICE-PC")
+                #expect((list.text(identifier: "settings.superdrop.trusted.detail:\(officeID)") ?? "").contains(String(officeID.prefix(4))), "the short ID is shown")
+                #expect(list.text(identifier: "settings.superdrop.blocked.name:\(twinID)") == "OFFICE-PC")
+                try await settings.screenshot("NB7-settings\(suffix)")
+                // Stop Trusting from the list
+                try await settings.click(identifier: "settings.superdrop.stop-trusting:\(officeID)")
+                try await anna.app.waitUntil(timeout: 8, "Stop Trusting did it") { Self.trustedIDs($0).isEmpty }
+                let w24 = try await anna.app.state()
+                #expect(Self.blockedIDs(w24) == [twinID])
             } catch {
                 await Self.quitAll([anna, office] + (twin.map { [$0] } ?? []))
                 throw error
