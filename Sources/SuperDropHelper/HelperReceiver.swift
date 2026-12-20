@@ -117,6 +117,9 @@ final class HelperReceiver {
         me = (name, os)
     }
 
+    /// NB10: the name the person chose in the app; what the next line's hello says (a line already open keeps what it said).
+    func rename(_ name: String) { me = (name, me?.os ?? .mac) }
+
     var liveLines: Int { gate.live }
     var open: [HelperIncoming] { incoming.filter(\.needsAnswer) }
     var receiving: [HelperIncoming] { incoming.filter { $0.state == .receiving } }

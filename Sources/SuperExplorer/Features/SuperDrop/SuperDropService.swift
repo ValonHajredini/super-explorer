@@ -16,6 +16,8 @@ final class SuperDropService {
         var name: String
         var os: SuperDropOS
         var model: String?
+        /// NB10 (§17.6): the colour name the person chose for this Mac (one of the eight hue names), `nil` = the one the ID gives.
+        var colour: String?
     }
 
     private(set) var me: Me?
@@ -43,6 +45,17 @@ final class SuperDropService {
     /// The port of this computer's own line (NB2), once it is listening.
     var linePort: UInt16? { transport?.listeningPort }
     @ObservationIgnored private var book: SuperDropPeerBook?
+    /// NB10 (§17.3, §17.5): the places the person chose and when each computer was last seen, kept by ID in settings namespace `superdrop-arrangement`.
+    @ObservationIgnored private let arrangementStore = SuperDropArrangementStore(settings: AppServices.shared.settings)
+    private(set) var arrangement = SuperDropArrangementBook()
+    /// The clock the map reads "Last seen …" against: set again every minute while the service runs (an `@Observable` so the words follow).
+    private(set) var clock = Date()
+    @ObservationIgnored private var clockTimer: Timer?
+    /// Offline computers that were never on the map in this run (trusted ones from the last run) are shown only once the first look at the network has had time to find them.
+    @ObservationIgnored private var settled = false
+    /// How often a placement was saved / reset (test state).
+    private(set) var placementsSaved = 0
+    private(set) var arrangementResets = 0
     @ObservationIgnored private var transport: (any SuperDropTransport)?
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
 
@@ -106,11 +119,27 @@ final class SuperDropService {
             try? AppServices.shared.settings.set("superdrop", settings)
         }
 
-        let name = SuperDropName.clean(SuperDropMachine.computerName(environment: environment))
         let model = SuperDropMachine.modelHint()
-        let me = Me(id: identity.id, name: name.isEmpty ? SuperDropName.fallback(for: identity.id) : name, os: .mac, model: model)
+        let profile = SuperDropProfileCenter.shared.profile
+        let me = Me(
+            id: identity.id, name: profile.effectiveName(computerName: SuperDropMachine.computerName(environment: environment), id: identity.id),
+            os: .mac, model: model, colour: profile.colour)
         self.me = me
-        book = SuperDropPeerBook(me: me.id)
+        arrangement = arrangementStore.book()
+        var peerBook = SuperDropPeerBook(me: me.id)
+        peerBook.placements = arrangement.placements
+        book = peerBook
+        clock = Date()
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tickMinute() } }
+        RunLoop.main.add(timer, forMode: .common)
+        clockTimer = timer
+        // trusted computers from the last run that are not announcing now come onto the map (grey) once the network has had a moment to answer
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(AppServices.shared.environment.isE2E ? 2 : 4))
+            guard let self, started else { return }
+            settled = true
+            applyRecords()
+        }
         // NB9: the mode of the network this Mac is on, read before the first announcement (a new network starts as "Nobody": nothing is announced)
         let visibility = SuperDropVisibilityCenter.shared
         visibility.start()
@@ -170,7 +199,72 @@ final class SuperDropService {
     /// The hello this computer announces in `mode` (§16.2); `nil` = nothing at all.
     static func hello(_ me: Me, mode: SuperDropVisibility) -> SuperDropHello? {
         guard let wire = mode.wire else { return nil }
-        return SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model, visibility: wire)
+        return SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model, visibility: wire, colour: me.colour)
+    }
+
+    /// NB10 (§17.6): the person chose another name or colour (Settings, or this Mac's menu on the map): announce the new hello within a moment and let
+    /// every line that says this Mac's name use it. A trusted computer keeps what it stored for this one until it hears an authenticated hello (NB7).
+    func profileChanged() {
+        guard started, var me else { return }
+        let profile = SuperDropProfileCenter.shared.profile
+        me.name = profile.effectiveName(computerName: SuperDropMachine.computerName(environment: AppServices.shared.environment), id: me.id)
+        me.colour = profile.colour
+        guard me != self.me else { return }
+        self.me = me
+        SuperDropExchanges.shared.meChanged(me)
+        if let transport { transport.setAnnouncement(Self.hello(me, mode: SuperDropVisibilityCenter.shared.mode)) }
+        profileRepublished += 1
+    }
+
+    /// How often the announcement was changed for a new name or colour (test state).
+    private(set) var profileRepublished = 0
+
+    // MARK: NB10: arrangement
+
+    /// The person dropped a computer's node at a place (§17.3): it is settled (nearest free spot) and kept. `shrink` is what the map drew its rings at.
+    @discardableResult
+    func place(_ id: SuperDropID, wanted: SuperDropPlacement, shrink: Double) -> SuperDropPlacement? {
+        guard var book, book.peers[id] != nil else { return nil }
+        let geometry = SuperDropArrangement(shrink: shrink)
+        let others = otherPoints(excluding: id, in: book, geometry: geometry)
+        let settled = geometry.settle(wanted, others: others)
+        book.placements[id] = settled
+        self.book = book
+        arrangement = arrangementStore.update { $0.setPlacement(settled, for: id, at: Date()) }
+        placementsSaved += 1
+        publish(book)
+        return settled
+    }
+
+    /// Where the others are on the map now (their block centres), so a dropped node never lands on one.
+    func otherPoints(excluding id: SuperDropID?, in book: SuperDropPeerBook? = nil, geometry: SuperDropArrangement) -> [SuperDropPoint] {
+        guard let book = book ?? self.book else { return [] }
+        return book.peers.values.filter { $0.id != id }.map { peer in
+            peer.placement.map { geometry.point(of: $0) } ?? geometry.point(ofSlot: peer.slot)
+        }
+    }
+
+    /// Reset Arrangement (§17.3): every computer goes back to the places it is given by itself. The last-seen dates stay.
+    func resetArrangement() {
+        guard var book else { return }
+        book.resetPlacements()
+        self.book = book
+        arrangement = arrangementStore.update { $0.resetPlacements() }
+        arrangementResets += 1
+        publish(book)
+    }
+
+    /// Whether any computer on the map was put there by hand (the map offers Reset Arrangement then).
+    var hasHandPlaced: Bool { peers.contains { $0.placement != nil } }
+
+    private func publish(_ book: SuperDropPeerBook) {
+        changes += 1
+        let ordered = book.ordered
+        if ordered != peers { peers = ordered }
+    }
+
+    private func tickMinute() {
+        clock = Date()
     }
 
     /// NB9: the person chose another mode, or the network changed: announce the new hello (or none) within a moment (§16.1), and draw again what the others show.
@@ -192,6 +286,10 @@ final class SuperDropService {
     }
 
     func stop() {
+        rememberSeen()
+        clockTimer?.invalidate()
+        clockTimer = nil
+        settled = false
         transport?.stop()
         transport = nil
         SuperDropBackground.shared.releaseAnnouncing()  // after the transport: the helper takes the same name next
@@ -204,6 +302,15 @@ final class SuperDropService {
 
     /// The whole set of records the network shows now: everything that is a Super Drop computer other than me is on the map, everything
     /// that was and is not any more is off it.
+    /// Quitting: every computer announcing right now was seen now (the dates are the ones "Last seen" will say next run).
+    private func rememberSeen() {
+        guard let book else { return }
+        let now = Date()
+        let live = book.peers.values.filter { !$0.isOffline }
+        guard !live.isEmpty else { return }
+        arrangement = arrangementStore.update { for peer in live { $0.noteSeen(peer.id, at: now, os: peer.hello.os.token, model: peer.hello.model) } }
+    }
+
     private func found(_ records: [SuperDropFound]) {
         lastRecords = records
         applyRecords()
@@ -243,11 +350,38 @@ final class SuperDropService {
             case .failure: notSuperDrop += 1
             }
         }
+        let now = Date()
         // the ones that left go first, so a place they free can go to a computer that was waiting for one (the map's cap)
-        for id in book.peers.keys where !drawn.contains(id) {  // a computer that is now hidden (§16.2) leaves like one that is gone
-            if book.remove(id) != .unchanged { changes += 1 }
+        for id in Array(book.peers.keys) where !drawn.contains(id) {  // a computer that is now hidden (§16.2) leaves like one that is gone
+            // NB10 (§17.5): unless the person trusts it - then it stays, grey, with the time it was last seen
+            if let peer = book.peers[id], trust.isTrusted(id), !trust.isBlocked(id) {
+                var hello = peer.hello
+                if let entry = trust.trustedEntry(id), !entry.name.isEmpty { hello.name = entry.name }
+                if peer.lastSeen == nil { arrangement = arrangementStore.update { $0.noteSeen(id, at: now, os: hello.os.token, model: hello.model) } }
+                let seenAt = peer.lastSeen ?? now
+                if book.markOffline(hello, lastSeen: seenAt) != .unchanged { changes += 1 }
+            } else if book.remove(id) != .unchanged {
+                changes += 1
+            }
+        }
+        // trusted computers the last run knew and that are not announcing now (shown once the network has had a moment)
+        if settled {
+            for entry in trust.trusted where !drawn.contains(entry.id) && book.peers[entry.id] == nil && !trust.isBlocked(entry.id) {
+                guard entry.id != book.me, let known = arrangement.entry(entry.id) else { continue }
+                let hello = SuperDropHello(
+                    id: entry.id, name: entry.name.isEmpty ? SuperDropName.fallback(for: entry.id) : entry.name,
+                    os: known.os.map { SuperDropOS(token: $0) } ?? .other("other"), model: known.model)
+                if book.markOffline(hello, lastSeen: min(known.seen, now)) != .unchanged { changes += 1 }
+            }
         }
         for hello in hellos where book.upsert(hello) != .unchanged { changes += 1 }
+        // what the arrangement book remembers about the computers announcing now (written at most once a minute per computer)
+        for hello in hellos {
+            let stored = arrangement.entry(hello.id)
+            if stored == nil || now.timeIntervalSince(stored!.seen) > 60 || stored!.os != hello.os.token || stored!.model != hello.model {
+                arrangement = arrangementStore.update { $0.noteSeen(hello.id, at: now, os: hello.os.token, model: hello.model) }
+            }
+        }
         rejected = notSuperDrop
         hiddenByMode = hiddenNow
         hiddenForTests = hiddenReach

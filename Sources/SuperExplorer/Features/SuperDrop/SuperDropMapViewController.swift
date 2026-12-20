@@ -66,6 +66,7 @@ struct SuperDropMapView: View {
         let center: CGPoint
         let rings: Int
         let first: CGSize
+        let shrink: CGFloat
 
         static let stepX: CGFloat = 140
         static let stepY: CGFloat = 130
@@ -107,10 +108,18 @@ struct SuperDropMapView: View {
             let lean = (m.top - m.bottom) / 2
             center = CGPoint(x: canvas.width / 2, y: canvas.height / 2 + lean - (hasPeers ? 0 : 6))
             first = CGSize(width: Self.baseX * shrink, height: Self.baseY * shrink)
+            self.shrink = shrink
         }
 
         func radii(ring: Int) -> CGSize {
             CGSize(width: first.width + Self.stepX * CGFloat(ring), height: first.height + Self.stepY * CGFloat(ring))
+        }
+
+        /// Where a computer is drawn (its disc's centre): the place the person gave it (NB10, §17.1), else its automatic slot (§5).
+        func point(of peer: SuperDropPeer) -> CGPoint {
+            guard let placement = peer.placement else { return point(slot: peer.slot) }
+            let p = SuperDropArrangement(shrink: Double(shrink)).point(of: placement)
+            return CGPoint(x: center.x + CGFloat(p.x), y: center.y + CGFloat(p.y))
         }
 
         func point(slot: Int) -> CGPoint {
@@ -123,15 +132,29 @@ struct SuperDropMapView: View {
 
     /// A computer straight above or below this one on its ring: its block sticks out above / below the ring.
     private var hasVerticalNeighbour: Bool {
-        service.peers.contains { abs(cos(SuperDropMapSlots.angle(of: $0.slot) * 2 * .pi)) > 0.9 }
+        service.peers.contains { abs(cos((($0.placement?.angle) ?? SuperDropMapSlots.angle(of: $0.slot)) * 2 * .pi)) > 0.9 }
     }
 
-    private var ringCount: Int { max(1, (service.peers.map { SuperDropMapSlots.position(of: $0.slot).ring }.max() ?? 0) + 1) }
+    private var ringCount: Int {
+        max(1, service.peers.map { $0.placement.map { max(1, Int($0.distance.rounded(.up))) } ?? SuperDropMapSlots.position(of: $0.slot).ring + 1 }.max() ?? 1)
+    }
+
+    /// The disc being dragged right now (its centre in the map's own points), or nil.
+    private struct Dragging: Equatable {
+        var id: SuperDropID
+        var point: CGPoint
+    }
+    @State private var dragging: Dragging?
 
     var body: some View {
         // a question card is a bar under the map, never over it: the map's area ends above the card and the map centres in what is left
         VStack(spacing: 0) {
-            mapArea
+            viewSwitch
+            if SuperDropViewChoice.shared.showsList {
+                SuperDropListView(service: service)
+            } else {
+                mapArea
+            }
             // NB7: a computer that wants to trust this one asks with a small card of its own (§14.6)
             ForEach(SuperDropTrust.shared.requests) { request in
                 SuperDropPairingRequestCard(model: request, style: .map)
@@ -151,11 +174,27 @@ struct SuperDropMapView: View {
         .animation(.default, value: exchanges.asking.first?.transferID)
     }
 
+    /// Map | List (NB10, §17.5): a stock segmented control above the computers; the choice is remembered.
+    private var viewSwitch: some View {
+        let choice = SuperDropViewChoice.shared
+        return Picker(String(localized: "Show computers as"), selection: Binding(get: { choice.showsList }, set: { choice.set(list: $0) })) {
+            Text(String(localized: "Map")).tag(false)
+            Text(String(localized: "List")).tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .accessibilityIdentifier("superdrop.view-switch")
+    }
+
     private var mapArea: some View {
         GeometryReader { room in
             let vertical = hasVerticalNeighbour
             let shrink = Plan.shrink(rings: ringCount, room: room.size, verticalNeighbour: vertical)
-            let need = Plan.need(rings: ringCount, shrink: shrink, verticalNeighbour: vertical)
+            let need = held(Plan.need(rings: ringCount, shrink: shrink, verticalNeighbour: vertical), shrink: shrink, verticalNeighbour: vertical)
             let canvas = CGSize(width: max(need.width, room.size.width), height: max(need.height, room.size.height))
             ScrollView([.horizontal, .vertical]) {
                 // the map is as big as the room above the question card (and beside the sidebar) and grows past it only when that is less
@@ -167,12 +206,36 @@ struct SuperDropMapView: View {
         }
         .focusable()
         .focusEffectDisabled()
-        .onKeyPress(keys: [.leftArrow, .upArrow]) { _ in move(by: -1) }
-        .onKeyPress(keys: [.rightArrow, .downArrow]) { _ in move(by: 1) }
+        .onKeyPress(keys: [.leftArrow, .upArrow, .rightArrow, .downArrow]) { press in arrow(press) }
+        .onKeyPress(.return) {
+            guard let id = service.selected, service.peers.first(where: { $0.id == id })?.isOffline == false else { return .ignored }
+            SuperDropSend.choose(for: id)
+            return .handled
+        }
         .onKeyPress(.escape) { service.select(nil); return .handled }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Super Drop map"))
         .animation(.default, value: service.peers.map(\.id))
+    }
+
+    /// `need`, made big enough to hold every computer's words **and what hangs under the picked one** (its button, the reason a grey computer cannot be sent
+    /// to, the answer to a file): a computer dropped low on the map must not have those cut off at the canvas's edge (NB10 review). The pane scrolls instead.
+    private func held(_ need: CGSize, shrink: CGFloat, verticalNeighbour: Bool) -> CGSize {
+        let geometry = SuperDropArrangement(shrink: Double(shrink))
+        let margins = Plan.margins(verticalNeighbour: verticalNeighbour)
+        let lean = (margins.top - margins.bottom) / 2
+        let pad: CGFloat = 12
+        var result = need
+        for peer in service.peers {
+            let p = peer.placement.map { geometry.point(of: $0) } ?? geometry.point(ofSlot: peer.slot)
+            let actions = actionsHeight(for: peer)
+            let width = actions > 0 ? max(Self.blockWidth, Self.actionsWidth) : Self.blockWidth
+            let bottom = CGFloat(p.y) + nodeSize / 2 + Self.labelHeight + 6 + (actions > 0 ? Self.actionsGap + actions : 0)
+            let top = -CGFloat(p.y) + nodeSize / 2 + 3
+            result.width = max(result.width, 2 * (abs(CGFloat(p.x)) + width / 2 + pad))
+            result.height = max(result.height, 2 * (bottom + pad + lean), 2 * (top + pad - lean))
+        }
+        return result
     }
 
     private func map(_ plan: Plan) -> some View {
@@ -182,36 +245,51 @@ struct SuperDropMapView: View {
             let height = diameter + Self.labelHeight + extra + (actions > 0 ? Self.actionsGap + actions : 0)
             return CGRect(x: disc.x - width / 2, y: disc.y - diameter / 2, width: width, height: height)
         }
+        // a computer being dragged is drawn under the pointer; every other one where it is (placed by hand, or at its slot)
+        func disc(_ peer: SuperDropPeer) -> CGPoint {
+            if let dragging, dragging.id == peer.id { return dragging.point }
+            return plan.point(of: peer)
+        }
+        SuperDropMapProbe.shrink = Double(plan.shrink)
+        SuperDropMapProbe.points = Dictionary(
+            uniqueKeysWithValues: service.peers.map { ($0.id.string, [Double(disc($0).x - plan.center.x), Double(disc($0).y - plan.center.y)]) })
         var blocks: [CGRect] = []
         if service.me != nil { blocks.append(block(at: plan.center, diameter: meSize, extra: Self.stateHeight)) }
         // the words and the button under a computer are part of its block: no ring stroke runs through them either
         for peer in service.peers {
-            blocks.append(block(at: plan.point(slot: peer.slot), diameter: nodeSize, actions: actionsHeight(for: peer)))
+            blocks.append(block(at: disc(peer), diameter: nodeSize, actions: actionsHeight(for: peer)))
         }
         return ZStack {
+            // the empty map: its menu offers Reset Arrangement (NB10, §17.3), dimmed while nothing is placed by hand
+            Color.clear
+                .contentShape(Rectangle())
+                .contextMenu {
+                    Button(String(localized: "Reset Arrangement…")) { SuperDropArrange.askReset() }
+                        .disabled(!service.hasHandPlaced)
+                }
+                .accessibilityHidden(true)
             rings(plan: plan, avoiding: blocks)
             if let me = service.me {
                 node(
                     id: me.id, name: me.name, system: String(localized: "This Mac"), subtitle: String(localized: "This Mac") + " · " + me.id.shortString,
-                    diameter: meSize, isMe: true
+                    diameter: meSize, isMe: true, colour: SuperDropProfileCenter.shared.profile.colour
                 )
                 .position(Self.blockCenter(disc: plan.center, diameter: meSize))
                 ForEach(service.peers) { peer in
                     node(
                         id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
                         subtitle: Self.systemName(peer.hello.os) + " · " + peer.id.shortString, diameter: nodeSize, isMe: false,
-                        road: service.shownRoad(of: peer.id)
+                        road: service.shownRoad(of: peer.id), colour: peer.hello.colour, lastSeen: peer.lastSeen
                     )
-                    .position(Self.blockCenter(disc: plan.point(slot: peer.slot), diameter: nodeSize))
+                    .simultaneousGesture(dragGesture(for: peer, plan: plan))
+                    .position(Self.blockCenter(disc: disc(peer), diameter: nodeSize))
                 }
                 // under each computer: what became of the file sent to it, and the button that sends one
                 ForEach(service.peers) { peer in
                     let height = actionsHeight(for: peer)
                     if height > 0 {
                         actions(for: peer)
-                            .position(
-                                x: plan.point(slot: peer.slot).x,
-                                y: plan.point(slot: peer.slot).y + nodeSize / 2 + Self.labelHeight + Self.actionsGap + height / 2)
+                            .position(x: disc(peer).x, y: disc(peer).y + nodeSize / 2 + Self.labelHeight + Self.actionsGap + height / 2)
                     }
                 }
             }
@@ -336,7 +414,19 @@ struct SuperDropMapView: View {
             } else if selected {
                 Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: peer.id) }
                     .controlSize(.regular)
+                    .disabled(peer.isOffline)
                     .accessibilityIdentifier("superdrop.send:\(peer.id.string)")
+                if let seen = peer.lastSeen {
+                    // a computer that is away cannot be sent to: the reason is in words, not only a dimmed button
+                    Text(SuperDropArrange.offlineReason(peer.hello.name, lastSeen: seen, now: service.clock))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("superdrop.offline-reason:\(peer.id.string)")
+                }
             }
         }
         .frame(width: Self.actionsWidth, height: actionsHeight(for: peer), alignment: .top)
@@ -402,7 +492,8 @@ struct SuperDropMapView: View {
         let names = outgoing?.state == .sent && outgoing?.names != nil ? Self.namesHeight + 4 : 0
         let held = exchanges.heldIncoming(for: peer.id) != nil ? Self.statusHeight + Self.buttonHeight + 4 : 0
         let status = outgoing == nil ? 0 : Self.statusHeight + names
-        let button = hasButton ? Self.buttonHeight : 0
+        let reason = service.selected == peer.id && peer.isOffline && outgoing?.isActive != true ? Self.statusHeight + 4 : 0
+        let button = hasButton ? Self.buttonHeight + reason : 0
         let trust = trustParts(for: peer).height
         let rest = held + (held > 0 && status + button > 0 ? 4 : 0) + status + button + (status > 0 && button > 0 ? 4 : 0)
         return trust + (trust > 0 && rest > 0 ? 4 : 0) + rest
@@ -457,19 +548,21 @@ struct SuperDropMapView: View {
         return Text(subtitle + " · ") + Text(Image(systemName: symbol)) + Text(" " + word)
     }
 
-    private func node(id: SuperDropID, name: String, system: String, subtitle: String, diameter: CGFloat, isMe: Bool, road: SuperDropRoadKind? = nil) -> some View {
+    private func node(id: SuperDropID, name: String, system: String, subtitle: String, diameter: CGFloat, isMe: Bool, road: SuperDropRoadKind? = nil, colour: String? = nil, lastSeen: Date? = nil) -> some View {
         let selected = service.selected == id
+        let offline = lastSeen != nil
         return Button {
             service.select(isMe ? nil : id)
         } label: {
             VStack(spacing: 6) {
-                SuperDropPicture(id: id)
+                SuperDropPicture(id: id, colour: colour, grey: offline)  // a computer that is away is grey (§17.3)
                     .frame(width: diameter * 0.52, height: diameter * 0.52)
                     .frame(width: diameter, height: diameter)
                     .modifier(DiscBackground(selected: selected, isMe: isMe))
                 HStack(spacing: 4) {
                     Text(name)
                         .font(isMe ? .headline : .subheadline.weight(.medium))
+                        .foregroundStyle(offline ? Color.secondary : Color.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if !isMe, SuperDropTrust.shared.isTrusted(id) {
@@ -477,7 +570,7 @@ struct SuperDropMapView: View {
                             .accessibilityIdentifier("superdrop.trusted:\(id.string)")
                     }
                 }
-                subtitleText(subtitle, road: road)
+                (lastSeen.map { Text(SuperDropLastSeen.text(since: $0, now: service.clock)) } ?? subtitleText(subtitle, road: road))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -504,15 +597,16 @@ struct SuperDropMapView: View {
         .buttonStyle(.plain)
         // this Mac's node keeps its children: the line under it says who can see this Mac (NB9) and is an element of its own
         .accessibilityElement(children: isMe ? .contain : .ignore)
-        .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road))
+        .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road, lastSeen: lastSeen))
+        .accessibilityActions {
+            if !isMe { nodeActions(id: id, offline: offline) }
+        }
         .accessibilityIdentifier(isMe ? "superdrop.me" : "superdrop.peer:\(id.string)")
         .contextMenu {
             if isMe {
-                visibilityMenu()
-            } else {
-                Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: id) }
-                Divider()
-                trustMenu(for: id)
+                SuperDropMeMenu()
+            } else if let peer = service.peers.first(where: { $0.id == id }) {
+                SuperDropNodeMenu(peer: peer, service: service)
             }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -520,38 +614,26 @@ struct SuperDropMapView: View {
     }
 
     /// "OFFICE-PC, Windows, ID IASV…OCI3, trusted" (VoiceOver); a blocked one says so, a lookalike carries its warning.
-    private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool, road: SuperDropRoadKind? = nil) -> String {
-        if isMe { return String(localized: "\(name), this Mac, ID \(id.shortString)") }
+    private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool, road: SuperDropRoadKind? = nil, lastSeen: Date? = nil) -> String {
+        // this Mac's node says who can see it (NB9, §17.4)
+        if isMe { return String(localized: "\(name), this Mac, ID \(id.shortString), \(SuperDropVisibilityCenter.shared.stateText)") }
         var label = String(localized: "\(name), \(system), ID \(id.shortString)")
         if let word = road?.word { label += ", " + String(localized: "reached over \(word)") }
         let trust = SuperDropTrust.shared
         if trust.isTrusted(id) { label += ", " + String(localized: "trusted") }
         if trust.isBlocked(id) { label += ", " + String(localized: "blocked") }
         if let warning = trust.lookalike(of: id, name: name) { label += ", " + SuperDropTrustText.lookalikeWarning(trustedName: warning) }
+        if let lastSeen {
+            label += ", " + SuperDropLastSeen.text(since: lastSeen, now: service.clock).lowercasedFirst
+            label += ", " + String(localized: "not on this network now, so files can’t be sent to it")
+        }
         return label
     }
 
-    /// "Everyone here · Only computers I trust · Nobody", the current one ticked (§16.1): the same choice as Settings and the commands.
-    @ViewBuilder private func visibilityMenu() -> some View {
-        let visibility = SuperDropVisibilityCenter.shared
-        ForEach(SuperDropVisibility.allCases, id: \.self) { mode in
-            Toggle(mode.choiceText, isOn: Binding(get: { visibility.mode == mode && !visibility.isNew }, set: { _ in visibility.choose(mode) }))
-        }
-    }
-
-    /// Trust… / Stop Trusting, Block / Unblock: the same lines as File ▸ and the commands.
-    @ViewBuilder private func trustMenu(for id: SuperDropID) -> some View {
-        let trust = SuperDropTrust.shared
-        if trust.isBlocked(id) {
-            Button(String(localized: "Unblock")) { trust.unblock(id) }
-        } else {
-            if trust.isTrusted(id) {
-                Button(String(localized: "Stop Trusting")) { trust.stopTrusting(id) }
-                Toggle(String(localized: "Accept without asking"), isOn: Binding(get: { trust.book.trustedEntry(id)?.acceptWithoutAsking == true }, set: { trust.setAcceptWithoutAsking(id, $0) }))
-            } else {
-                Button(String(localized: "Trust…")) { trust.startTrusting(id) }
-            }
-            Button(String(localized: "Block")) { trust.blockComputer(id) }
+    /// The screen reader's actions on a computer (§17.4): the same things as its menu, and the steps that stand for the drag.
+    @ViewBuilder private func nodeActions(id: SuperDropID, offline: Bool) -> some View {
+        ForEach(SuperDropArrange.actions(for: id, offline: offline), id: \.title) { action in
+            Button(action.title) { action.run() }
         }
     }
 
@@ -577,6 +659,41 @@ struct SuperDropMapView: View {
         case .windows: String(localized: "Windows")
         case .other: String(localized: "Computer")
         }
+    }
+
+    /// Drag a computer and it stays where it is dropped (NB10, §17.1): the place is angle and distance from this Mac, so it survives a resize.
+    /// A drop on another computer (or on this one) settles on the nearest free place (§17.2).
+    private func dragGesture(for peer: SuperDropPeer, plan: Plan) -> some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                let start = plan.point(of: peer)
+                dragging = Dragging(id: peer.id, point: CGPoint(x: start.x + value.translation.width, y: start.y + value.translation.height))
+            }
+            .onEnded { value in
+                let start = plan.point(of: peer)
+                let end = CGPoint(x: start.x + value.translation.width, y: start.y + value.translation.height)
+                dragging = nil
+                let geometry = SuperDropArrangement(shrink: Double(plan.shrink))
+                let wanted = geometry.placement(at: SuperDropPoint(x: Double(end.x - plan.center.x), y: Double(end.y - plan.center.y)))
+                service.select(peer.id)
+                service.place(peer.id, wanted: wanted, shrink: Double(plan.shrink))
+            }
+    }
+
+    /// An arrow: walks the computers; with ⌥⇧ it moves the picked computer one step (§17.4).
+    private func arrow(_ press: KeyPress) -> KeyPress.Result {
+        if press.modifiers.contains(.option), press.modifiers.contains(.shift) {
+            guard let id = service.selected else { return .ignored }
+            let step: SuperDropArrange.Step
+            switch press.key {
+            case .leftArrow: step = .left
+            case .rightArrow: step = .right
+            case .upArrow: step = .up
+            default: step = .down
+            }
+            return SuperDropArrange.move(id, step) ? .handled : .ignored
+        }
+        return move(by: press.key == .leftArrow || press.key == .upArrow ? -1 : 1)
     }
 
     /// ← ↑ and → ↓ walk the computers in the order of their places.
@@ -609,16 +726,26 @@ private struct DiscBackground: ViewModifier {
 /// app draws the same picture for the same computer.
 struct SuperDropPicture: View {
     let id: SuperDropID
+    /// NB10 (§17.6): the colour the computer chose for itself (one of the eight hue names); the pattern stays the ID's.
+    var colour: String?
+    /// A computer that is away: the same pattern in grey (drawn grey, not filtered: a filter is not applied by every renderer).
+    var grey = false
+
+    init(id: SuperDropID, colour: String? = nil, grey: Bool = false) {
+        self.id = id
+        self.colour = colour
+        self.grey = grey
+    }
 
     var body: some View {
-        let picture = SuperDropIdenticon(id: id)
+        let picture = SuperDropIdenticon(id: id, chosen: colour)
         Canvas { context, size in
             let cell = min(size.width, size.height) / 5
             let origin = CGPoint(x: (size.width - cell * 5) / 2, y: (size.height - cell * 5) / 2)
             for (row, line) in picture.cells.enumerated() {
                 for (column, on) in line.enumerated() where on {
                     let rect = CGRect(x: origin.x + CGFloat(column) * cell, y: origin.y + CGFloat(row) * cell, width: cell, height: cell)
-                    context.fill(Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: cell * 0.18), with: .color(Self.color(picture.hueIndex)))
+                    context.fill(Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: cell * 0.18), with: .color(grey ? Color.gray : Self.color(picture.drawnHueIndex)))
                 }
             }
         }
@@ -797,4 +924,12 @@ struct SuperDropBackgroundLine: View {
 /// What the map drew last, for the tests.
 enum SuperDropMapProbe {
     static var ring: [String: Double] = [:]
+    /// NB10: the ring shrink the map was drawn at (the keyboard and VoiceOver steps use the same geometry) and where each computer's disc is, relative to this Mac's.
+    static var shrink: Double = 1
+    static var points: [String: [Double]] = [:]
+}
+
+nonisolated extension String {
+    /// "Last seen 2 hours ago" → "last seen 2 hours ago", for the middle of a sentence.
+    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }

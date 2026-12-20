@@ -41,6 +41,10 @@ final class HelperController {
     private(set) var mode = SuperDropVisibility.nobody
     private(set) var networkIsNew = false
     private var announcedMode: SuperDropVisibility?
+    /// NB10 (§17.6): the name and colour the person chose in the app (the same settings file, read only), as last announced.
+    private var announcedProfile: SuperDropProfile?
+    private var colour: String?
+    private lazy var profiles = SuperDropProfileStore(settings: settings, readOnly: true)
     /// NB9 (§16.5): a router whose hardware address is not known yet stays quiet for a few seconds before it counts as a network that cannot be told.
     private var pendingTracker = SuperDropPendingTracker()
     private var lastBundleCheck = Date.distantPast
@@ -172,9 +176,23 @@ final class HelperController {
         mode = state.mode
         networkIsNew = state.isNew
         HelperReceiver.setMode(state.mode)
-        guard network == .announcing, announcedMode != state.mode, let me else { return }
+        guard network == .announcing, let me else { return }
+        // NB10: a name or colour the person changed in the app is announced at the next look (a second at most), and the line says it too
+        let profile = profiles.profile()
+        let profileChanged = profile != announcedProfile
+        guard announcedMode != state.mode || profileChanged else { return }
         announcedMode = state.mode
-        transport?.setAnnouncement(state.mode.wire.map { SuperDropHello(id: me.id, name: me.name, os: .mac, model: SuperDropMachine.modelHint(), visibility: $0) })
+        announcedProfile = profile
+        var current = me
+        if profileChanged {
+            current = (id: me.id, name: profile.effectiveName(computerName: SuperDropMachine.computerName(environment: environment), id: me.id))
+            self.me = current
+            colour = profile.colour
+            receiver.rename(current.name)
+        }
+        let shownColour = colour
+        transport?.setAnnouncement(
+            state.mode.wire.map { SuperDropHello(id: current.id, name: current.name, os: .mac, model: SuperDropMachine.modelHint(), visibility: $0, colour: shownColour) })
     }
 
     private func goActive() {
@@ -209,11 +227,13 @@ final class HelperController {
         }
         problem = nil
         self.identity = identity
-        let name = SuperDropName.clean(SuperDropMachine.computerName(environment: environment))
-        let me = (id: identity.id, name: name.isEmpty ? SuperDropName.fallback(for: identity.id) : name)
+        let profile = profiles.profile()
+        let me = (id: identity.id, name: profile.effectiveName(computerName: SuperDropMachine.computerName(environment: environment), id: identity.id))
         self.me = me
+        colour = profile.colour
+        announcedProfile = profile
         let wire = mode.wire
-        let hello = SuperDropHello(id: me.id, name: me.name, os: .mac, model: SuperDropMachine.modelHint(), visibility: wire ?? .everyone)
+        let hello = SuperDropHello(id: me.id, name: me.name, os: .mac, model: SuperDropMachine.modelHint(), visibility: wire ?? .everyone, colour: profile.colour)
         announcedMode = mode
         let transport: any SuperDropTransport
         if let folder = environment.superDropNetworkDir, environment.isE2E {

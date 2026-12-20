@@ -40,7 +40,8 @@ final class SuperDropFeature: Feature {
         app.commands.add(
             Command(
                 id: "superdrop.send-file", order: 471, title: String(localized: "Send Files with Super Drop…"), menu: .file(46, order: 1),
-                symbol: symbol, when: { _ in SuperDropService.shared.selected != nil },
+                symbol: symbol,
+                when: { _ in SuperDropService.shared.selected.map { id in SuperDropService.shared.peers.first { $0.id == id }?.isOffline == false } ?? false },
                 run: { _ in if let id = SuperDropService.shared.selected { SuperDropSend.choose(for: id) } }))
 
         // NB7 (rule book §14): trust or block the computer picked on the map; the node's menu and Settings run the same code
@@ -78,6 +79,33 @@ final class SuperDropFeature: Feature {
                     let trust = SuperDropTrust.shared
                     trust.setAcceptWithoutAsking(id, trust.book.trustedEntry(id)?.acceptWithoutAsking != true)
                 }))
+        // NB10 (rule book §17.4): move the picked computer one step. ⌥⇧ + an arrow, taken by the KeyRouter (`extraKeys`, never while a text is
+        // edited) and not as a menu key equivalent, which would take ⌥⇧← (select by word) from every text field; the lines name the chord in their title.
+        let steps: [(SuperDropArrange.Step, String, String)] = [
+            (.left, "left", "⌥⇧←"), (.right, "right", "⌥⇧→"), (.up, "up", "⌥⇧↑"), (.down, "down", "⌥⇧↓"), (.closer, "", ""), (.farther, "", ""),
+        ]
+        for (index, item) in steps.enumerated() {
+            var command = Command(
+                id: "superdrop.move-\(String(describing: item.0))", order: 495 + index,
+                title: item.2.isEmpty ? item.0.title : "\(item.0.title)  (\(item.2))", menu: .file(48, order: index + 1),
+                when: { ctx in ctx.pane.isSuperDrop && picked { _, id in SuperDropService.shared.peers.contains { $0.id == id && !$0.isOffline } } },
+                run: { _ in if let id = SuperDropService.shared.selected { SuperDropArrange.move(id, item.0) } })
+            if !item.1.isEmpty { if let chord = KeyChord("opt+shift+\(item.1)") { command.extraKeys = [chord] } }
+            app.commands.add(command)
+        }
+        app.commands.add(
+            Command(
+                id: "superdrop.reset-arrangement", order: 501, title: String(localized: "Reset Super Drop Arrangement…"), menu: .file(48, order: 7),
+                when: { _ in SuperDropService.shared.hasHandPlaced }, run: { _ in SuperDropArrange.askReset() }))
+        // the Map | List choice (View ▸), also the switch above the computers
+        for list in [true, false] {
+            app.commands.add(
+                Command(
+                    id: list ? "superdrop.show-list" : "superdrop.show-map", order: list ? 503 : 504,
+                    title: list ? String(localized: "Show Super Drop as List") : String(localized: "Show Super Drop as Map"),
+                    menu: .view(46, order: list ? 1 : 2), when: { ctx in ctx.pane.isSuperDrop && SuperDropViewChoice.shared.showsList != list },
+                    run: { _ in SuperDropViewChoice.shared.set(list: list) }))
+        }
         if AppServices.shared.environment.isE2E {
             // the network the Mac is on is a file under e2e (the app, its helper and the test agree through it); this reads it again, as a change of the path would
             // a stranger that already knew where a hidden computer is (rule book §16.4): asks it anyway, with the file in <userData>/e2e-superdrop-ask.json
@@ -181,6 +209,21 @@ final class SuperDropFeature: Feature {
             }
         }
 
+        if AppServices.shared.environment.isE2E {
+            // what a screen reader's custom action does (the driver cannot run one by name): "superdrop.test.action" reads <userData>/e2e-superdrop-action.json
+            // ({"id": "<ID>", "action": "Move Left"}) and runs the same code the action runs; the names are in the state (`nodes[].actions`)
+            var command = Command(
+                id: "superdrop.test.action", order: 505, title: "Super Drop: run a screen reader action on a computer",
+                run: { _ in SuperDropProbe.runAction() })
+            command.runWithoutWindow = { SuperDropProbe.runAction() }
+            app.commands.add(command)
+            // the answer to Reset Arrangement's question without a sheet to click
+            app.commands.add(
+                Command(
+                    id: "superdrop.test.reset-arrangement", order: 506, title: "Super Drop: reset the arrangement without asking",
+                    run: { _ in SuperDropService.shared.resetArrangement() }))
+        }
+
         app.testState.add(TestStateContribution(id: "superdrop") { SuperDropProbe.snapshot() })
 
         SuperDropService.shared.startIfUsed()
@@ -209,6 +252,17 @@ enum SuperDropActions {
 }
 
 enum SuperDropProbe {
+    /// The e2e way to press a screen reader's custom action on a computer (see `superdrop.test.action`).
+    @MainActor static func runAction() {
+        let file = AppServices.shared.environment.userData.appendingPathComponent("e2e-superdrop-action.json")
+        guard let data = try? Data(contentsOf: file), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let idText = json["id"] as? String, let action = json["action"] as? String, let id = SuperDropID.parse(idText)
+        else { return }
+        try? FileManager.default.removeItem(at: file)
+        let offline = SuperDropService.shared.peers.first { $0.id == id }?.isOffline ?? false
+        SuperDropArrange.actions(for: id, offline: offline).first { $0.title == action }?.run()
+    }
+
     @MainActor static func snapshot() -> [String: Any] {
         let service = SuperDropService.shared
         func person(_ id: SuperDropID, _ name: String, _ os: SuperDropOS) -> [String: Any] {
@@ -218,6 +272,12 @@ enum SuperDropProbe {
             "peers": service.peers.map { peer -> [String: Any] in
                 var item = person(peer.id, peer.hello.name, peer.hello.os)
                 item["slot"] = peer.slot
+                // NB10: grey, when last seen, the colour it announces, where it was put, what a screen reader is offered, the node's label
+                item["offline"] = peer.isOffline
+                item["lastSeen"] = peer.lastSeen.map { SuperDropLastSeen.text(since: $0, now: service.clock) } ?? ""
+                item["colour"] = peer.hello.colour ?? ""
+                item["actions"] = SuperDropArrange.actions(for: peer.id, offline: peer.isOffline).map(\.title)
+                if let place = peer.placement { item["placement"] = ["angle": place.angle, "distance": place.distance] }
                 // NB8 (§15.1): the road the map shows, and every road the computer was seen on, best first
                 item["road"] = service.shownRoad(of: peer.id)?.token ?? ""
                 item["roadWord"] = service.shownRoad(of: peer.id)?.word ?? ""
@@ -245,6 +305,35 @@ enum SuperDropProbe {
                 "handshakes": SuperDropExchanges.shared.handshakes, "refused": SuperDropExchanges.shared.refusedState,
             ] as [String: Any]
         result["me"] = service.me.map { person($0.id, $0.name, $0.os) } ?? NSNull()
+        // NB10 (§17): placements, the grey computers, my name and colour, the list, what a screen reader is offered
+        let profile = SuperDropProfileCenter.shared
+        result["arrange"] =
+            [
+                "placed": service.peers.compactMap { peer -> [String: Any]? in
+                    guard let place = peer.placement else { return nil }
+                    return ["id": peer.id.string, "angle": place.angle, "distance": place.distance]
+                },
+                "points": SuperDropMapProbe.points, "shrink": SuperDropMapProbe.shrink,
+                "saved": service.placementsSaved, "resets": service.arrangementResets, "resetAsks": SuperDropArrange.resetAsks,
+                "hasHandPlaced": service.hasHandPlaced,
+                "offline": service.peers.filter(\.isOffline).map { peer -> [String: Any] in
+                    ["id": peer.id.string, "name": peer.hello.name, "lastSeen": SuperDropLastSeen.text(since: peer.lastSeen ?? service.clock, now: service.clock)]
+                },
+                "colours": Dictionary(uniqueKeysWithValues: service.peers.map { ($0.id.string, $0.hello.colour ?? "") }),
+                "stepNames": SuperDropArrange.Step.allCases.map(\.title),
+            ] as [String: Any]
+        result["profile"] =
+            [
+                "name": profile.profile.name ?? "", "colour": profile.profile.colour ?? "", "changes": profile.changes,
+                "republished": service.profileRepublished, "announcedName": service.me?.name ?? "", "announcedColour": service.me?.colour ?? "",
+            ] as [String: Any]
+        result["list"] = SuperDropListRow.rows(from: service).map { row -> [String: Any] in
+            [
+                "id": row.id.string, "name": row.name, "system": row.system, "shortID": row.shortID, "road": row.road, "status": row.status,
+                "trusted": row.trusted, "blocked": row.blocked, "offline": row.offline, "colour": row.colour ?? "", "warning": row.warning ?? "",
+            ]
+        }
+        result["viewMode"] = SuperDropViewChoice.shared.showsList ? "list" : "map"
         return result
     }
 }

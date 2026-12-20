@@ -909,5 +909,192 @@
       },
       "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0a6e3d436f6d7075746572066f733d6d6163"
     }
+  ],
+  "colour_about": "Rule book section 17.6: the hello's optional key c is one of the eight hue names of section 4, written after md and before vis, and only with vis=everyone. A reader takes it case-insensitively, ignores anything else (unknown, empty, with spaces, not UTF-8) and then uses the colour of the ID; the first c wins.",
+  "colour_decode": [
+    {
+      "name": "a colour",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06633d7465616c",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": "teal"
+      }
+    },
+    {
+      "name": "upper case is read as lower case",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06633d5445414c",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": "teal"
+      }
+    },
+    {
+      "name": "every hue",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e08633d707572706c65",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": "purple"
+      }
+    },
+    {
+      "name": "an unknown colour is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e09633d6d6167656e7461",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": null
+      }
+    },
+    {
+      "name": "a hex value is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e09633d23666630303030",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": null
+      }
+    },
+    {
+      "name": "an empty colour is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e02633d",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": null
+      }
+    },
+    {
+      "name": "a colour with spaces is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e07633d207465616c",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": null
+      }
+    },
+    {
+      "name": "a number is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e03633d33",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": null
+      }
+    },
+    {
+      "name": "the first of two colours counts",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06633d626c756505633d726564",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": "blue"
+      }
+    },
+    {
+      "name": "not UTF-8 is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e04633dfffe",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": null
+      }
+    },
+    {
+      "name": "a colour next to vis=trusted is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06633d7465616c0b7669733d74727573746564",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": null
+      }
+    },
+    {
+      "name": "a colour with vis=everyone written out is read",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06633d7465616c0c7669733d65766572796f6e65",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": "teal"
+      }
+    },
+    {
+      "name": "no colour",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "c": null
+      }
+    }
+  ],
+  "colour_encode": [
+    {
+      "name": "Anna Studio, colour teal, everyone",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Anna Studio",
+        "os": "mac",
+        "md": "MacBookPro",
+        "c": "teal",
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0d6e3d416e6e612053747564696f066f733d6d61630d6d643d4d6163426f6f6b50726f06633d7465616c"
+    },
+    {
+      "name": "OFFICE-PC, colour pink, everyone",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "c": "pink",
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06633d70696e6b"
+    },
+    {
+      "name": "OFFICE-PC, colour teal, trusted",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "c": "teal",
+        "vis": "trusted"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0b7669733d74727573746564"
+    },
+    {
+      "name": "OFFICE-PC, colour None, everyone",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "c": null,
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e"
+    }
   ]
 }
