@@ -50,7 +50,7 @@ struct SuperDropHandOverTests {
     }
 
     @Test("lock(waitingUpTo:) gets the lock when the holder lets go in time, and gives up when it does not")
-    func lockWaits() async throws {
+    func lockWaits() throws {
         let ud = try folder()
         defer { try? FileManager.default.removeItem(at: ud) }
         let locks = SuperDropLocks(userData: ud)
@@ -60,12 +60,17 @@ struct SuperDropHandOverTests {
         let start = Date()
         #expect(!waiter.lock(waitingUpTo: 0.2))
         #expect(Date().timeIntervalSince(start) >= 0.19)
-        let release = Task.detached {
-            try? await Task.sleep(for: .milliseconds(150))
+        // The holder lets go from a thread of its own, never from the cooperative pool: `lock(waitingUpTo:)` blocks this
+        // test's pool thread, and with Swift Testing's parallel suites filling the pool a detached task could be scheduled
+        // after the 2 s (it failed ~1 run in 8 of the whole unit suite; CLAUDE.md, FLK: no second thread on a clock).
+        let released = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 0.15)
             holder.unlock()
+            released.signal()
         }
         #expect(waiter.lock(waitingUpTo: 2))
-        await release.value
+        released.wait()
     }
 
     @Test("A lock dies with the process that held it: a child that exits without unlocking leaves it free")
