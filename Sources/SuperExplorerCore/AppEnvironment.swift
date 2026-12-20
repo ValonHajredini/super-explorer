@@ -114,6 +114,12 @@ public struct AppEnvironment: Sendable, Equatable {
     public var superDropNotifications: SuperDropNotificationAuthorization?
     /// NB9 (e2e only): the name of the network this app believes it is on (`SE_SUPERDROP_NETWORK_ID`; `none` = one that cannot be fingerprinted).
     public var superDropNetworkID: String?
+    /// NB12 (e2e only): `SE_SUPERDROP_PROTOCOLS` — the protocol versions this app says it speaks (`2`, `1,2`), so a test makes a computer that is too new or too old. nil = the real list.
+    public var superDropProtocols: [Int]?
+    /// NB12 (e2e only): `SE_SUPERDROP_APP_VERSION` — the app version this app announces (`av`), instead of the bundle's.
+    public var superDropAppVersion: String?
+    /// NB12 (e2e only): `SE_SUPERDROP_DEFAULT_PORT` — the port the directory transport tries first (the real one always tries 45871).
+    public var superDropDefaultPort: Int?
 
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
@@ -194,6 +200,10 @@ public struct AppEnvironment: Sendable, Equatable {
         self.superDropReceiverRules = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_RECEIVER_RULES").flatMap { SuperDropSystem(rawValue: $0.lowercased()) } : nil
         self.superDropHostileSender = env["SE_E2E"] == "1" && env["SE_SUPERDROP_HOSTILE_SENDER"] == "1"
         self.superDropNetworkID = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NETWORK_ID") : nil
+        self.superDropProtocols = env["SE_E2E"] == "1"
+            ? nonEmpty("SE_SUPERDROP_PROTOCOLS").map { $0.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.filter { $0 > 0 } }.flatMap { $0.isEmpty ? nil : $0 } : nil
+        self.superDropAppVersion = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_APP_VERSION").flatMap { SuperDropAppVersion.valid($0) } : nil
+        self.superDropDefaultPort = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_DEFAULT_PORT").flatMap { Int($0) }.flatMap { (1...65535).contains($0) ? $0 : nil } : nil
         self.superDropNotifications = env["SE_E2E"] == "1" ? (nonEmpty("SE_SUPERDROP_NOTIFICATIONS").flatMap { SuperDropNotificationAuthorization(rawValue: $0) } ?? .allowed) : nil
         self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.spotlightRoot = env["SE_E2E"] == "1" ? nonEmpty("SE_SPOTLIGHT_ROOT").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil

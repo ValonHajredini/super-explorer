@@ -152,6 +152,16 @@ final class HelperReceiver {
         let gate = self.gate
         let key = ObjectIdentifier(session)
         let admitter = self.admitter
+        // NB12 (§19.5): a typed address is answered before the hello with the same blocked / hidden refusals
+        session.admitCaller = { [weak self] peer in
+            switch admitter.peek(peer) {
+            case .show: return .show
+            case .blocked:
+                Self.onMain { self?.blockedRefusals += 1 }
+                return .blocked
+            case .limited(let wait): return .limited(waitSeconds: wait)
+            }
+        }
         session.onQuestion = { [weak self] question in
             switch admitter.admit(question.peer) {
             case .blocked:

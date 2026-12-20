@@ -20,7 +20,7 @@ enum SuperDropSendAnywhere {
     /// Can this computer take a send right now? (Announcing, not blocked, not this Mac.)
     static func canSend(to id: SuperDropID) -> Bool {
         guard let peer = SuperDropService.shared.peers.first(where: { $0.id == id }) else { return false }
-        return !peer.isOffline && !SuperDropTrust.shared.isBlocked(id)
+        return !peer.isOffline && !SuperDropTrust.shared.isBlocked(id) && SuperDropService.shared.incompatibility(of: id) == nil
     }
 
     /// The one entry for every way in. False when nothing was sent (a grey or blocked computer, nothing sendable). A refusal that the person
@@ -52,6 +52,9 @@ enum SuperDropSendAnywhere {
         } else if SuperDropTrust.shared.isBlocked(id) {
             title = String(localized: "“\(name)” is blocked")
             detail = String(localized: "Unblock it in Settings ▸ Super Drop to send files to it.")
+        } else if let reason = SuperDropService.shared.incompatibility(of: id) {
+            title = String(localized: "“\(name)” needs an update")
+            detail = reason.reason(name: name)
         } else {
             title = String(localized: "“\(name)” can’t be reached right now")
             detail = String(localized: "Super Drop sends only to a computer that is on the map and announcing itself. Try again when it is back.")
@@ -80,7 +83,7 @@ enum SuperDropSendAnywhere {
             for entry in result.entries {
                 lines.append(
                     ContextMenuLine(
-                        id: "\(idPrefix).to:\(entry.id.string)", title: entry.name, state: entry.isTrusted ? .on : .off, isEnabled: entry.isEnabled,
+                        id: "\(idPrefix).to:\(entry.id.string)", title: entry.name, state: entry.isTrusted ? .on : .off, isEnabled: entry.isEnabled && SuperDropService.shared.incompatibility(of: entry.id) == nil,
                         run: { send(files(), to: entry.id, via: "menu") }))
             }
             lines.append(

@@ -228,6 +228,7 @@ enum SuperDropSend {
     @MainActor static func choose(for peer: SuperDropID) {
         let service = SuperDropService.shared
         guard let found = service.peers.first(where: { $0.id == peer }), !found.isOffline else { return }  // NB10: a grey computer cannot be sent to
+        guard service.incompatibility(of: peer) == nil else { return }  // NB12 (§19.6): a computer that needs an update is not asked anything
         let environment = AppServices.shared.environment
         if environment.isE2E {
             // a test answers the panel from a file (`{"paths": […]}`, `{"path": …}` or `{"cancel": true}`); it is read once

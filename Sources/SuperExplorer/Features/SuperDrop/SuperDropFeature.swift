@@ -41,7 +41,7 @@ final class SuperDropFeature: Feature {
             Command(
                 id: "superdrop.send-file", order: 471, title: String(localized: "Send Files with Super Drop…"), menu: .file(46, order: 1),
                 symbol: symbol,
-                when: { _ in SuperDropService.shared.selected.map { id in SuperDropService.shared.peers.first { $0.id == id }?.isOffline == false } ?? false },
+                when: { _ in SuperDropService.shared.selected.map { id in SuperDropService.shared.peers.first { $0.id == id }?.isOffline == false && SuperDropService.shared.incompatibility(of: id) == nil } ?? false },
                 run: { _ in if let id = SuperDropService.shared.selected { SuperDropSend.choose(for: id) } }))
 
         // NB7 (rule book §14): trust or block the computer picked on the map; the node's menu and Settings run the same code
@@ -108,6 +108,33 @@ final class SuperDropFeature: Feature {
                     run: { _ in
                         SuperDropHistoryPage.shared.isShown = false  // NB11: leaving the history page
                         SuperDropViewChoice.shared.set(list: list)
+                    }))
+        }
+        // NB12 (rule book §19): the checklist ("Why Can't I See a Computer?") and the typed address
+        app.commands.add(
+            Command(
+                id: "superdrop.diagnose", order: 507, title: String(localized: "Why Can’t I See a Computer?"), menu: .go(60, order: 2),
+                runWithoutWindow: { SuperDropActions.open(in: nil); SuperDropWhyModel.shared.open() },
+                run: { ctx in
+                    SuperDropActions.open(in: ctx.window)
+                    SuperDropWhyModel.shared.open()
+                }))
+        app.commands.add(
+            Command(
+                id: "superdrop.connect", order: 508, title: String(localized: "Connect to Computer by Address…"), menu: .file(49, order: 1),
+                symbol: "network",
+                run: { _ in SuperDropConnect.begin() }))
+        if AppServices.shared.environment.isE2E {
+            // a sheet's field is typed by the driver in the tests of the sheet; every other test gives the address in a file (`{"address": "…"}`), read once
+            app.commands.add(
+                Command(
+                    id: "superdrop.test.connect-to", order: 509, title: "Super Drop: connect to the address in the file",
+                    run: { _ in
+                        let url = AppServices.shared.environment.userData.appendingPathComponent("e2e-superdrop-connect.json")
+                        guard let data = try? Data(contentsOf: url), let job = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let text = job["address"] as? String else { return }
+                        try? FileManager.default.removeItem(at: url)
+                        SuperDropService.shared.start()
+                        SuperDropConnect.shared.attempt(text)
                     }))
         }
         if AppServices.shared.environment.isE2E {
@@ -309,6 +336,31 @@ enum SuperDropProbe {
                 "handshakes": SuperDropExchanges.shared.handshakes, "refused": SuperDropExchanges.shared.refusedState,
             ] as [String: Any]
         result["me"] = service.me.map { person($0.id, $0.name, $0.os) } ?? NSNull()
+        // NB12 (§19): the checklist, the typed computers, the computers that need an update, my own address
+        let why = SuperDropWhyModel.shared
+        let connect = SuperDropConnect.shared
+        result["why"] =
+            [
+                "open": why.isOpen, "recomputes": why.recomputes, "firewallReads": why.firewallReads, "settingsOpened": why.settingsOpened,
+                "checks": why.checks.map { check -> [String: Any] in
+                    ["id": check.id.rawValue, "status": check.status.rawValue, "sentence": check.sentence, "details": check.details, "fix": check.fix?.rawValue ?? ""]
+                },
+                "firstProblem": why.firstProblem?.id.rawValue ?? "",
+            ] as [String: Any]
+        result["address"] = service.myAddressText ?? ""
+        result["defaultPort"] = SuperDropTypedAddress.defaultPort
+        result["connect"] =
+            [
+                "asks": connect.asks, "lastAddress": connect.lastAddress ?? "", "lastResult": connect.lastResult ?? "", "lastError": connect.lastError ?? "",
+                "sheetShown": connect.sheetShown, "connecting": connect.connecting ?? "", "log": service.connectLog,
+            ] as [String: Any]
+        result["typed"] = service.typedBook.entries.map { ["id": $0.id.string, "name": $0.name, "address": $0.address, "live": service.typedLive[$0.id] != nil] as [String: Any] }
+        result["addedByAddress"] = service.addedByAddress.map(\.string).sorted()
+        result["incompatible"] = service.peers.compactMap { peer -> [String: Any]? in
+            guard let compat = service.incompatibility(of: peer.id) else { return nil }
+            return ["id": peer.id.string, "subtitle": compat.subtitle, "reason": compat.reason(name: peer.hello.name), "appVersion": compat.appVersion ?? ""]
+        }
+        result["versions"] = ["supported": SuperDropVersions.supported, "appVersion": SuperDropVersions.appVersion]
         // NB10 (§17): placements, the grey computers, my name and colour, the list, what a screen reader is offered
         let profile = SuperDropProfileCenter.shared
         result["arrange"] =

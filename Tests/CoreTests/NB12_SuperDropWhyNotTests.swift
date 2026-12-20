@@ -357,3 +357,43 @@ struct NB12_PeekTests {
         #expect(blocking.peek(id(3)) == .show)
     }
 }
+
+@Suite("NB12 · what the Mac's tools say")
+struct NB12_SystemFactsTests {
+    typealias F = SuperDropSystemFacts
+
+    @Test func firewallReads() {
+        #expect(F.firewallIsOn(globalState: "Firewall is enabled. (State = 1)") == true)
+        #expect(F.firewallIsOn(globalState: "Firewall is disabled. (State = 0)") == false)
+        #expect(F.firewallIsOn(globalState: "garbage") == nil)
+        #expect(F.blocksAll("Firewall has block all state set to enabled.") == true)
+        #expect(F.blocksAll("Firewall has block all state set to disabled.") == false)
+        #expect(F.appIsBlocked("Incoming connection to /Applications/X.app/Contents/MacOS/X is blocked.") == true)
+        #expect(F.appIsBlocked("Incoming connection to /A is permitted.") == false)
+    }
+
+    @Test func firewallVerdict() {
+        let on = "Firewall is enabled. (State = 1)"
+        let off = "Firewall is disabled. (State = 0)"
+        let allOff = "Firewall has block all state set to disabled."
+        let allOn = "Firewall has block all state set to enabled."
+        let ok = "Incoming connection to /A is permitted."
+        let blocked = "Incoming connection to /A is blocked."
+        #expect(F.firewallBlocks(globalState: off, blockAll: nil, appBlocked: nil) == .no)
+        #expect(F.firewallBlocks(globalState: on, blockAll: allOff, appBlocked: ok) == .no)
+        #expect(F.firewallBlocks(globalState: on, blockAll: allOn, appBlocked: ok) == .yes)
+        #expect(F.firewallBlocks(globalState: on, blockAll: allOff, appBlocked: blocked) == .yes)
+        #expect(F.firewallBlocks(globalState: on, blockAll: allOff, appBlocked: nil) == .unknown)
+        #expect(F.firewallBlocks(globalState: nil, blockAll: allOn, appBlocked: blocked) == .unknown)
+    }
+
+    @Test func vpnFromRoutes() {
+        let plain = "default            192.168.1.1        UGScg                 en0\ndefault            fe80::%utun0       UGcIg               utun0\n"
+        #expect(F.vpnTakesTraffic(routes: plain) == .no)
+        let vpn = "default            10.8.0.1           UGScg               utun7\ndefault            192.168.1.1        UGScIg                en0\n"
+        #expect(F.vpnTakesTraffic(routes: vpn) == .yes)
+        #expect(F.vpnTakesTraffic(routes: "Routing tables\n") == .unknown)
+        #expect(F.vpnConnected(ncList: "* (Connected)      ABC VPN \"Work\" [VPN:com.x]"))
+        #expect(!F.vpnConnected(ncList: "Available network connection services in the current set (*=enabled):\n"))
+    }
+}
