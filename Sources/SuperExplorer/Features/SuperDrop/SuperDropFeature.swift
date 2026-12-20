@@ -103,8 +103,12 @@ final class SuperDropFeature: Feature {
                 Command(
                     id: list ? "superdrop.show-list" : "superdrop.show-map", order: list ? 503 : 504,
                     title: list ? String(localized: "Show Super Drop as List") : String(localized: "Show Super Drop as Map"),
-                    menu: .view(46, order: list ? 1 : 2), when: { ctx in ctx.pane.isSuperDrop && SuperDropViewChoice.shared.showsList != list },
-                    run: { _ in SuperDropViewChoice.shared.set(list: list) }))
+                    menu: .view(46, order: list ? 1 : 2),
+                    when: { ctx in ctx.pane.isSuperDrop && (SuperDropViewChoice.shared.showsList != list || SuperDropHistoryPage.shared.isShown) },
+                    run: { _ in
+                        SuperDropHistoryPage.shared.isShown = false  // NB11: leaving the history page
+                        SuperDropViewChoice.shared.set(list: list)
+                    }))
         }
         if AppServices.shared.environment.isE2E {
             // the network the Mac is on is a file under e2e (the app, its helper and the test agree through it); this reads it again, as a change of the path would

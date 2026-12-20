@@ -335,6 +335,7 @@ final class HelperController {
         if receivingPosted.remove(model.transferID) != nil { notifier.remove(ids: ["receiving.\(model.transferID)"]) }
         let sender = model.senderLine
         let peer = model.peer.string
+        recordHistory(model, outcome, files)
         switch outcome {
         case .done:
             // the helper does not journal (U1's history belongs to the app: the next launch of the app has no entry for what arrived while it was closed)
@@ -354,6 +355,24 @@ final class HelperController {
         default: break
         }
         questionsChanged()
+    }
+
+    /// NB11 (§18.4): the helper keeps its OWN history file (two programs never write one file); the app shows both merged by date.
+    private func recordHistory(_ model: HelperIncoming, _ outcome: SuperDropOutcome, _ files: [URL]) {
+        let result: SuperDropHistoryEntry.Outcome
+        switch outcome {
+        case .done: result = .received
+        case .declined: result = .declined
+        case .noAnswer: result = .noAnswer
+        case .paused, .notOurs: return
+        case .cancelledByUser, .busy, .limited, .pairingOnly, .senderGaveUp, .cancelledByPeer, .peerForgot: result = .cancelled
+        case .noSpace, .tooLarge, .failed: result = .failed
+        }
+        let names = outcome == .done && !files.isEmpty ? files.map(\.lastPathComponent) : model.offer.items.map(\.name)
+        SuperDropHistoryStore(settings: settings, writer: .helper).record(
+            SuperDropHistoryEntry(
+                id: model.transferID, date: Date(), direction: .received, outcome: result, peerID: model.peer.string, peerName: model.peerName,
+                names: names, size: model.offer.size, reason: result == .failed ? model.reason : nil, paths: outcome == .done ? files.map(\.path) : []))
     }
 
     /// What the person pressed in a notification.

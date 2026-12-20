@@ -24,10 +24,10 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/placements.json` | §17: a place (angle, distance) → the point it is drawn at; where a computer dropped on another or on me ends up (`settle`); which automatic slot is next with hand-placed computers around (`slots`); how out-of-range places are clamped. Made by `samples/make_placements.py`, an implementation that shares no code with the Mac app, which also adds the `c` cases (`colour_decode`, `colour_encode`) to `samples/txt.json` and the `chosen` cases to `samples/identicon.json` (§17.6) |
 | `samples/visibility.json` | §16: the three modes → the TXT a computer announces (or nothing), what a reader draws for a hello (by trust), whether a question is let in, when a question is accepted without asking, and the network fingerprint from captured inputs. Made by `samples/make_visibility.py`, an implementation that shares no code with the Mac app |
 
-**Status of this version (NB8):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
+**Status of this version (NB11):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
 to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. **Every name arrives
 safely on the other system** (§11: the receiving system's own name rules, the sender is told which names were changed) and **a file the receiving disk cannot
-hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Since NB10 **the person can arrange the map by hand and it stays that way, a trusted computer that went away stays on the map greyed with "last seen", the person can choose the name and colour others see, and the map has a list form** (§17). Since NB9 **the person chooses who can see this computer (everyone, only computers they trust, nobody) per network, a new network starts hidden and asks once, received files go to a folder of the person's choice, and a trusted computer can be accepted without asking** (§16). §6 says what the hello is NOT.
+hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Since NB10 **the person can arrange the map by hand and it stays that way, a trusted computer that went away stays on the map greyed with "last seen", the person can choose the name and colour others see, and the map has a list form** (§17). Since NB9 **the person chooses who can see this computer (everyone, only computers they trust, nobody) per network, a new network starts hidden and asks once, received files go to a folder of the person's choice, and a trusted computer can be accepted without asking** (§16). Since NB11 **a person can send from anywhere in the app: a right-click, a drop on a computer, the Drop Stack, a menu line, with the same words on both systems, and a history of the last 100 transfers** (§18). §6 says what the hello is NOT.
 
 ---
 
@@ -1271,3 +1271,70 @@ A person may choose the **name** others see and the **colour** of the picture:
 `samples/placements.json` holds the point of a place, what `settle` makes of a drop next to other computers (with two window sizes), the clamping of places and which automatic slot comes next with hand-placed computers around. `samples/txt.json` (`colour_decode`, `colour_encode`) and `samples/identicon.json` (`chosen`) hold the colour key. The words of "Last seen" come from the system's formatter and are not a protocol matter.
 
 ---
+
+## 18. Sending from anywhere in the app (NB11)
+
+Nothing in this section is on the wire: **every way in ends in the one send of §9** (the same offer, list, limits, trust rules, roads, lines and resume). It fixes the **words** and the **small rules** both apps show, so a person who uses a Mac and a Windows PC finds the same sentences. A line below is written in English; an app puts it through its own localisation, and keeps the parts in `“ ”` and the numbers as the system writes them.
+
+### 18.1 The computers a menu offers
+
+Every place that lists computers to send to (a right-click menu, the File menu, the Drop Stack's button, a sidebar's computers) uses **one list**, built from the map's model (§5, §17.5), in this order:
+
+1. a computer that **announces now** and is **trusted** (§14), by name (case- and accent-insensitive, then by ID), each with a **check**;
+2. a computer that announces now and is **not trusted**, by name, no check;
+3. a **grey** computer (§17.3: trusted, not announcing) is **shown and disabled**, with "Last seen …" as its tooltip or second line. A menu that has no room for a second line shows it disabled and unchanged;
+4. a **blocked** computer (§14.7) is **never listed**.
+
+At most **12** computers are shown in a menu (a sidebar: **8**, then "More…"); the rest are reached with the line **Other Computers…**, which opens the map in choose mode (§18.3). The list is read **when the menu opens**, never kept. A computer's line is its name only (the lookalike warning of §14.4 is added as the same words the map uses). With nobody on the map: **one disabled line "No computers nearby"** (and no "Other Computers…"). The last lines, after a divider: **Open Super Drop**. **A person who has never opened Super Drop** (it is not running and was never used) gets **only Open Super Drop**: nobody has looked, so no line says that nobody is nearby, and building a menu, the palette or a sidebar never starts the service, announces, browses or asks for a permission — only choosing Open Super Drop does. Sidebar rows and the Drop Stack's button do not exist until Super Drop has been used.
+
+The menu's own words:
+
+| Place | Words |
+|---|---|
+| Submenu title, and the File menu line | **Send with Super Drop** |
+| The command that opens choose mode (menu line, palette) | **Send with Super Drop…** |
+| After the computers | **Other Computers…**, then a divider, then **Open Super Drop** |
+| Nobody there | **No computers nearby** (disabled) |
+| A grey computer's tooltip | **Last seen** + the system's relative date |
+
+The submenu is offered **only when the selection holds something that can be sent**: at least one file, folder or package that exists; a link that points nowhere, a file the person cannot read and a selection that is only the "folder you are in" background are not. (An app that sends the folder it shows when nothing is selected MAY; the Mac app does not.) A selection of more than **10,000** items is still sent (the walk of §9.3 has its own limits); the menu does not check them.
+
+### 18.2 Drops
+
+Dropping files or folders **on a computer** (a sidebar row, a node on the map) sends them to it, as if the person had picked them in Send Files…. The drop is always a **copy**: the sender's files are never moved, renamed, trashed or journaled as moved, and the app answers the drag with **copy** (never "move"), so the source app is not told that anything left. The drop target:
+
+* is **lit** while a drag that holds sendable items is over it, and only then;
+* **refuses** (no highlight, the "not allowed" cursor) for a **grey** computer, a **blocked** one, this computer itself and a drag with nothing sendable;
+* does nothing for a drop on empty space of the map;
+* takes folders, packages, many items and a drag from another application in the same way.
+
+What is sent when the drag is of the app's own **Drop Stack** (Super Explorer) is the stack's available items; the stack **keeps** them.
+
+### 18.3 Choose mode
+
+"Send with Super Drop…" (and **Other Computers…**) opens the map and a strip above it:
+
+> **Choose a computer to send** *what* — **Cancel**
+
+where *what* is the name of the one thing in quotes (“Report.pdf”), or "3 items" (the number of top-level items). **A click on a computer, or Return on the selected one, sends and leaves choose mode; Cancel and Esc leave it and send nothing.** A grey or blocked computer cannot be chosen, and one that went grey or away between the menu and the click is **refused with words, never silently**: "“NAME” can’t be reached right now" (it is not announcing: "Super Drop sends only to a computer that is on the map and announcing itself. Try again when it is back."), "“NAME” is blocked" (unblock it in the settings) or "There is nothing to send"; nothing is sent and choose mode stays so another computer can be picked. Choose mode ends by itself when the map is left.
+
+### 18.4 History
+
+An app keeps the **last 100 transfers**, both directions, on this computer only (never sent, never read by another computer; paths and words, **never file contents**). One line:
+
+| Part | Words |
+|---|---|
+| When | the system's relative date and time |
+| Direction and computer | **To** *name* / **From** *name* (the name as it was when the transfer ended) |
+| What | the label of §9.4: one thing → its name (“Report.pdf”); several → "Photos and 2 more", then " · " and the size ("1.2 GB") |
+| Outcome | **Sent** · **Received** · **Declined** · **No answer** · **Cancelled** · **Failed**, and for Failed " — " and the reason in the words the transfer's row used |
+
+Outcomes map from the conversation: `saved`/`sent` → Sent or Received; the other side said no → Declined (a sender) / Declined (a receiver that declined, or a question that timed out is **No answer**); a Cancel by either side → Cancelled; every `error`, a refusal for space or size, a lost line that did not resume → Failed.
+
+* **Show in Folder** (Windows: **Show in Explorer**) opens the folder the items are in with them selected: a received item in the folder it landed in, a sent item in the folder it was sent from. An item that **is no longer there** is shown as such: the line says **Gone**, and the button is disabled when none of its items is. The app never recreates or searches for them.
+* Two programs that receive (the app and its login helper, NB3b) each write **their own** history file; the person sees both **merged by date**, never a second list. A damaged file is an empty history, never a failure; an entry with a date that is not a real one (not a number, or outside the years 2000 to 2200) is dropped.
+* **Clear History** asks first; it empties the app's own file and records the moment, so everything the helper wrote **before** that moment is hidden too (a program never writes the other's file); later transfers show again. It asks first ("Clear the Super Drop history?" — "This removes the list on this computer. Files that were sent or received are not touched." — **Clear History** / **Cancel**).
+
+### 18.5 Samples
+
+There is no sample file: nothing here is bytes. The order of §18.1 and the history merge are tested by each app with its own vectors in the shape given above.

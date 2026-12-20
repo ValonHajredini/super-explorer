@@ -55,12 +55,19 @@ struct SidebarItem: Identifiable {
     /// Highlighted as the current row although it names no folder the pane is in (S1: the "Results by folder" filter in use).
     /// Wins over the row whose `url` is the pane's folder.
     var isCurrent = false
+    /// NB11: files dropped ON a row that names no folder (`url == nil`) are this delegate's. The row lights the way the system lights a
+    /// drop target while the delegate accepts, and does nothing for a delegate that refuses. A row with a `url` keeps D1's folder drop
+    /// (`SidebarDropSeam`): this field is never looked at for it.
+    var fileDrop: (@MainActor (WindowContext) -> any DropDelegate)?
+    /// NB11: read in the row's body (an `@Observable` keeps it live): the row wears the accent frame while a drag that `fileDrop` would take is over it.
+    var isDropTarget: (@MainActor () -> Bool)?
 
     init(
         id: String, title: String, symbol: String? = nil, icon: NSImage? = nil, url: URL? = nil, trailingText: String? = nil,
         accessibilityID: String? = nil, activate: (@MainActor (WindowContext) -> Void)? = nil,
         isDimmed: Bool = false, help: String? = nil, accessory: SidebarAccessory? = nil, menu: [SidebarMenuItem] = [],
-        tint: NSColor? = nil, isCurrent: Bool = false
+        tint: NSColor? = nil, isCurrent: Bool = false, fileDrop: (@MainActor (WindowContext) -> any DropDelegate)? = nil,
+        isDropTarget: (@MainActor () -> Bool)? = nil
     ) {
         self.id = id
         self.title = title
@@ -76,6 +83,8 @@ struct SidebarItem: Identifiable {
         self.menu = menu
         self.tint = tint
         self.isCurrent = isCurrent
+        self.fileDrop = fileDrop
+        self.isDropTarget = isDropTarget
     }
 }
 

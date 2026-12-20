@@ -148,6 +148,21 @@ final class SuperDropIncoming: TransferQuestionCard {
         savedPaths = saved.map(\.path)
         savedPath = saved.first?.path
         self.quarantined = quarantined
+        // NB11 (§18.4): the history keeps how it ended (paths and words only)
+        let outcome: SuperDropHistoryEntry.Outcome
+        switch new {
+        case .saved: outcome = .received
+        case .declined: outcome = .declined
+        case .timedOut: outcome = .noAnswer
+        case .cancelled: outcome = .cancelled
+        case .failed: outcome = .failed
+        default: return
+        }
+        let names = new == .saved && !saved.isEmpty ? saved.map(\.lastPathComponent) : offer.items.map(\.name)
+        SuperDropHistory.shared.record(
+            SuperDropHistoryEntry(
+                id: transferID, date: Date(), direction: .received, outcome: outcome, peerID: from.id.string, peerName: from.name, names: names,
+                size: offer.size, reason: self.reason, paths: saved.map(\.path)))
     }
 }
 
@@ -246,6 +261,21 @@ final class SuperDropOutgoing: Identifiable {
     fileprivate func set(_ new: State, reason: String? = nil) {
         state = new
         self.reason = reason
+        // NB11 (§18.4): the history keeps how it ended (paths and words only); a transfer that is still going is not in it
+        let outcome: SuperDropHistoryEntry.Outcome
+        switch new {
+        case .sent: outcome = .sent
+        case .declined: outcome = .declined
+        case .noAnswer: outcome = .noAnswer
+        case .cancelled: outcome = .cancelled
+        case .failed: outcome = .failed
+        default: return
+        }
+        SuperDropHistory.shared.record(
+            SuperDropHistoryEntry(
+                id: transferID.isEmpty ? id.uuidString.lowercased() : transferID, date: Date(), direction: .sent, outcome: outcome,
+                peerID: to.id.string, peerName: to.name, names: sources.map(\.lastPathComponent), size: size, reason: reason,
+                paths: sources.map(\.path)))
     }
     fileprivate func setNames(_ report: SuperDropNamesReport?) { names = report }
     fileprivate func setLines(_ count: Int, road: SuperDropRoadKind?) {

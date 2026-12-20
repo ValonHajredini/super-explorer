@@ -25,6 +25,8 @@ final class SuperDropService {
     private(set) var advertising = false
     private(set) var browsing = false
     private(set) var started = false
+    /// How many times this run started the service (NB11: stays 0 for a person who never opened Super Drop, whatever menus they build).
+    @ObservationIgnored private(set) var startCount = 0
     private(set) var transportName = "none"
     private(set) var keyStoreName = "none"
     /// This launch made the key (first start, or a clone's new key).
@@ -65,6 +67,10 @@ final class SuperDropService {
 
     var isUsed: Bool { AppServices.shared.settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings()).used }
 
+    /// NB11: true once Super Drop is running or was used before; reads no disk while it runs, and `started` is observable, so a view that asks follows it.
+    /// A person who never opened Super Drop gets false: nothing of NB11 (sidebar rows, the stack's menu, the "No computers" lines) shows or starts anything.
+    var isInUse: Bool { started || isUsed }
+
     /// Called from the feature at launch: a user who opened the map before is announced from the start.
     func startIfUsed() { if isUsed { start() } }
 
@@ -94,6 +100,7 @@ final class SuperDropService {
     }
 
     private func begin() {
+        startCount += 1
         guard !started else { return }
         let environment = AppServices.shared.environment
         // the Keychain only for a Team-ID-signed build (a rebuild of an ad-hoc one would raise a Keychain question every time); never in a test.
