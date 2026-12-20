@@ -107,29 +107,13 @@ struct SuperDropManyFilesTests {
             try await anna.app.waitUntil(timeout: 5, "Anna waits") { Self.outgoing($0)["state"].string == "waiting" }
             #expect(try await anna.sd()["outgoing"].array.count == 1)
 
-            // NB7: a first contact's code line arrives up to ~1.5 s after the question and the card grows with it: read the layout once it has settled
-            // (both nodes above the card, and the same answer twice in a row), never at the moment the card first shows
-            let annaID = try await anna.id()
-            var els = try await office.app.elements()
-            func settled(_ list: [UIElement]) -> Bool {
-                guard let card = list.first(where: { $0.identifier == "superdrop.question.map" }) else { return false }
-                return ["superdrop.me", "superdrop.peer:\(annaID)"].allSatisfy { id in
-                    list.first(where: { $0.identifier == id }).map { $0.frame.maxY <= card.frame.minY + 1 } ?? false
-                }
-            }
-            let settleBy = Date().addingTimeInterval(5)
-            while Date() < settleBy {
-                if settled(els), let again = try? await office.app.elements(), settled(again),
-                    again.first(where: { $0.identifier == "superdrop.question.map" })?.frame == els.first(where: { $0.identifier == "superdrop.question.map" })?.frame
-                { els = again; break }
-                try await Task.sleep(for: .milliseconds(250))
-                els = try await office.app.elements()
-            }
+            let els = try await office.app.elements()
             #expect(els.identifiers(withPrefix: "superdrop.question.map.item").count == 2)
             #expect(els.contains { $0.identifier == "superdrop.question.map.detail" })
             // the card is a bar under the map: the map keeps its room above it, never under it, and the ring only gets smaller (same shape,
             // same sizes of words): compare with the same window before the question came
             let card = try #require(els.first { $0.identifier == "superdrop.question.map" })
+            let annaID = try await anna.id()
             for id in ["superdrop.me", "superdrop.peer:\(annaID)"] {
                 let node = try #require(els.first { $0.identifier == id }, "\(id)")
                 #expect(node.frame.maxY <= card.frame.minY + 1, "\(id) ends above the question card")

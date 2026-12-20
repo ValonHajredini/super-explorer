@@ -20,11 +20,12 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/certificate.json` | §8.2, §8.3: a certificate → the public key → the ID |
 | `samples/pairing.json` | §14: the commitment, the six digits and their display for each vector, which openings open a commitment, which pairing messages are valid, which name pairs collide. Made by `samples/make_pairing.py`, an implementation that shares no code with the Mac app |
 | `samples/resume.json` | §13: who may resume a transfer, which files start again after a pause, the progress after a `have`, and when no contact has lasted too long. The messages of §13 are in `samples/frames.json` |
+| `samples/roads.json` | §15.1: which kind of road is the better one, and what the map shows for a computer found on several. The hello with `lines`, `tok` and `join` are in `samples/frames.json` |
 
-**Status of this version (NB7):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
+**Status of this version (NB8):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
 to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. **Every name arrives
 safely on the other system** (§11: the receiving system's own name rules, the sender is told which names were changed) and **a file the receiving disk cannot
-hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Not yet: sending without asking (§9.7 lists the reserved name). §6 says what the hello is NOT.
+hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Not yet: sending without asking (§9.7 lists the reserved name). §6 says what the hello is NOT.
 
 ---
 
@@ -286,6 +287,7 @@ Everything after the handshake is a sequence of **frames** in each direction:
 2. Both sides take the **highest version in both lists**. None in common: the side that notices sends `{"t":"error","code":"version"}`
    and closes. This book adds nothing to a version already published; a change that an old reader cannot ignore gets a new version number.
 3. A connection that has not finished the hello (and, on the receiver, the offer) within **10 seconds** of the handshake is closed.
+4. *(NB8)* The first message after the hello of a line that **joins** a running transfer is `join`, not `offer` (§15.3); the hello may carry `lines` (§15.2).
 
 ### 9.3 The conversation (one or many items)
 
@@ -795,6 +797,8 @@ checked are not sent again, the file that was in progress continues from the las
    for 15 seconds** (no frame of any kind: a ping, a data frame, any message) treats the line as **dead**: it closes it and the transfer is paused (§13.3). This replaces the 60 second clock of §9.3 rule 12 for
    an accepted transfer between two computers that speak this section (a peer that is silent is a dead line, not a failed transfer). A side MAY also switch TCP keep-alive on; the 15 seconds is the rule. **Long local work does not silence the line**: a side that re-reads a big partial file to rebuild a SHA-256 (§13.5 rule 3, which can take longer than 15 seconds for tens of gigabytes) keeps sending its ping and does not count its own busy time as the other side's silence — otherwise the other side would cut the line each time and the transfer would never continue.
 
+*(NB8, §15.5)* With more than one line a line that breaks does not pause the transfer while another line lives; a pause is the end of the **last** line.
+
 ### 13.3 What a pause is
 
 A transfer is **paused** when it had been accepted (the receiver has sent `accept`) and the line ends in any way **other than** `saved`, `decline`, `cancel` or `error`: the peer closed it, the network failed,
@@ -1054,6 +1058,76 @@ open a commitment; which pairing messages are valid; which name pairs collide.
 * `messages[]` — the JSON of `pair`, `pairnonce`, `pairopen`, `pairmatch`, `pairwant` and `decline` with `wait`, and whether a reader must take (`valid`) or refuse it.
 * `names[]` — two names, their collision keys, and whether they are `same` (the lookalike rule).
 
+## 15. The fastest road, and more than one line (NB8)
+
+*Added by NB8. Nothing in §1–§14 changes meaning; §9.2, §9.3 and §13 gain the words this section needs. Everything here is used only when both hellos carry `lines` (§15.2); against a computer without it the transfer is NB6 as before: one line.*
+
+### 15.1 Roads: which way to a computer is the best, and what the person is told
+
+A **road** is one network interface a computer was found on. Its **kind** is the system's own word for the interface, never a guess from an address:
+
+| Kind | The system says | The person reads |
+|---|---|---|
+| `cable` | wired Ethernet (also a USB or Thunderbolt Ethernet adapter: the system calls them all wired Ethernet) | **Cable** (SF Symbol `cable.connector`) |
+| `wifi` | Wi-Fi | **Wi-Fi** (`wifi`) |
+| `other` | anything else (loopback, a bridge such as Thunderbolt Bridge, a VPN, cellular) | nothing |
+
+1. **The order is cable, Wi-Fi, other.** The sender tries the roads in that order and prefers the first that works. A kind that is not wired Ethernet or Wi-Fi is used when it is all there is and is **never named**: the map says nothing rather than something wrong. (Decision for Thunderbolt Bridge: the system types a bridge as `other`, so it is not told; it could not be measured on the machine of NB8, which has Wi-Fi only — a hand check. A Windows app maps wired Ethernet to `cable`, Wi-Fi to `wifi` and the rest to `other`.)
+2. **What the map shows for a computer** is the best kind among the roads it was seen on: with Cable and Wi-Fi both up the map says **Cable**; with Wi-Fi alone **Wi-Fi**; with nothing that can be told, nothing. It is a word beside the computer's name in plain system text (a Mac: "Mac · IASV…OCI3 · Cable"), with the symbol, and the same text is what a screen reader says. It is a **display of the connection, not a proof** (a hello is not an identity, §6): the line is checked by §8.3 as always.
+3. **The row that shows a transfer names the road its lines run on**: "12 MB/s over Cable". With lines on several roads it names the best one. When the road is not known the speed stands alone.
+4. **Trying the roads.** A sender that has a road for a computer connects over each interface it was seen on, holding the connection to that interface (`requiredInterface`), cable first. The first line that completes its hello is the transfer's line; a road that has not connected within **2 seconds** is dropped without a word and never makes the transfer fail. A road that appears later (a cable plugged in) is tried the same way (§15.3).
+
+### 15.2 Saying that this app takes more lines (the hello) and the token
+
+1. A computer that takes more than one line for one transfer adds **`"lines":N`** (2…4: how many it takes at once) to its `hello`. A reader that does not know it ignores it (§9.8); a missing member, `1`, or anything that is not a whole number from 1 to 4 means **one line**. The number of lines a transfer may use is the smaller of the two hellos' numbers, and the **hard cap is 4**.
+2. Extra lines need the resume machinery (§13): `lines` is read only from a hello that also carries `resume:1`.
+3. **The line token.** The receiver, when both hellos carry `lines` greater than 1, adds **`"tok"`** — 32 random lower-case hex digits, new for every transfer — to its `accept` (and to its `go`, §13.4, for a continued transfer). The token travels inside the TLS line and is known to the two computers only. It is **not** a secret from the person and is never shown or logged.
+
+### 15.3 An extra line: `join`
+
+1. The sender opens a new TLS line (the same §8.3 check, the same hello, with `lines`), and, **instead of an `offer` or a `resume`, its first message after the hello is `join`**: `{"t":"join","id":"<transfer id>","tok":"<token>"}`. `tok` is 32 lower-case hex digits; anything else is a malformed message (§9.8).
+2. The receiver accepts a `join` **only** when all of these are true: the line's peer ID is the ID the transfer was agreed with; `id` is a transfer this receiver is receiving now (accepted, not finished, not paused); `tok` is the token it handed out for it; fewer than 4 lines (the first included) are in use. It then answers **`joined`** — `{"t":"joined","id":"<transfer id>"}` — and the line belongs to the transfer.
+3. **Everything else gets the one answer an unknown transfer gets** (`error` `unknown`, §13.4) and the line is closed. Nothing is written, no record changes, no contact time moves. A wrong token, a wrong computer, a fifth line, a finished or paused transfer and a transfer that never existed cannot be told apart from outside.
+4. **A join is not a question and not a transfer.** It is never shown to the person, never counted by the limits of §14.8 (they count transfers, never lines), and the trust, pairing and block rules of §14 are applied once, to the transfer, on its first line. A blocked or limited computer cannot join because it cannot have an accepted transfer.
+5. The extra line keeps its own ping and its 15 seconds of silence (§13.2). Frames of every kind of §9.1 travel on every line; there is no line that is "only for" something. **Data for any file may arrive on any line** (§15.5).
+
+### 15.4 How many lines: decided by measuring
+
+The number of lines is not a setting and not a guess about the network. The sender begins with **one line** and uses these numbers (the Mac app's, the contract is the rule and not the clock):
+
+1. **Add a line** when all of these hold: at least 0.5 s have passed since the transfer began; there are **files nobody has begun** (more lines would have something to carry); the bytes still to send would take at least **1 s** at the speed just measured; fewer than the cap are in use.
+2. **Keep it or take it away.** One second after a line was added, compare the speed of all lines with the speed just before it. **At least 10 % faster: keep it** (and try the next, under the same conditions). **Otherwise take that line away** (it finishes what it carries; nothing is lost, §15.5) and **add no line again** for the rest of the transfer, unless the road changes (§15.6).
+3. **Never more than 4 lines**, never more than the receiver said, never a line for a transfer with one file left to begin.
+4. **A big file is not split into ranges.** A line carries whole files from a shared list. Measured on loopback (Mac, TLS 1.3, debug build): one line carries 1 GiB at about 690–790 MB/s, which is above gigabit (118 MB/s) and wireless; with one big file the extra lines had nothing to carry and the rule opened none. What gains from a second line is a **tree of many files**: the receiver writes and hashes each file on its own, so two lines let two writers run (10,000 files of 100 KiB took 2.29× the time of a 1 GiB file before NB8 with one line and one write per frame; with batched writes and the one extra line the rule opens it takes about 1.2×). A link faster than one TLS stream (10 GbE) may gain from ranges of one file on several lines; that is not built and is a later story if measured.
+
+### 15.5 Lines come and go: the work list
+
+1. **The work list.** The sender keeps the files of the agreed list, in list order, that no line has begun. A line that has nothing to send takes the next file from the list **whole** (`file`, data frames, `fileend`, as §9.3 rule on files), so **every file goes out exactly once** and a folder is always created before what it holds (the receiver writes a file's folders itself, §10.1).
+2. **A file may arrive on any line, in any order.** The receiver keeps one record of the transfer (§13.5) whatever the number of lines: the file it has fully checked, the file it has open on each line. Frames of one file never arrive on two lines at once.
+3. **A line that ends** (a road goes away, a cable is pulled, a line is taken away by §15.4, a line cut) — **while another line is alive** — does not pause the transfer. The file that line was sending goes back to the work list **and starts again from its beginning** on another line; the receiver discards what that line had written of it. Nothing is asked again, the row never says "Paused".
+4. **A file given again that the receiver already has whole** (a lost line may have lost only the news that it was finished) is **ignored**: its data on the new line is read and dropped, and the file is not written twice.
+5. **With no line left**, the transfer is **paused** as §13.3 says, and continues as §13.4 with however many lines come back. The record's `next` is the lowest file that is not whole and checked.
+6. **Cancel on any line ends the transfer on every line** (§9.3 rule on cancel); `done` is sent once, on one line, when the work list is empty and every line has finished what it carries; `saved` ends the transfer on every line.
+7. **Progress** is the sum of all lines. The speed is the sum.
+
+### 15.6 A better road appears (a cable is plugged in)
+
+1. When a better road (§15.1 rule 1) to the computer appears while the transfer runs — a browse result with a new interface, or the system's path monitor — the sender opens **one line on it** (§15.3) at once, without waiting for §15.4, and measures as there. The row does not say "Paused", nothing is asked again, nothing is sent twice.
+2. When a road **disappears** while a line on another road is alive, the lines on the gone road are closed at once and their files go back to the list (§15.5 rule 3), so the transfer is not slowed by waiting 15 seconds for a silence. With no other line it is §13's pause.
+3. The line count rule starts measuring again after a change of road: a number that was right for the old road says nothing about the new one.
+
+### 15.7 Many small files (the cost of one file)
+
+Speed for many small files is the cost of **one file**, so a sender and a receiver SHOULD keep it small, and MUST NOT change any rule of §9 or §13 to do so:
+
+1. The sender SHOULD read ahead (a bounded amount: 4 MiB per line) and send a small file's `file`, its data and its `fileend` **in one write**, with several small files in one write (about 512 KiB or 64 files); the frames are the same bytes as if sent one by one (§9.1).
+2. The receiver SHOULD NOT write its record (§13.5) after every small file: the rule there ("at least every 5 seconds, every 32 MiB, on each finished file at most once a second") already allows this, and the e2e and benchmark runs depend on it.
+3. **The budget** (loopback, this Mac, `make superdrop-bench`): 10,000 files of 100 KiB take at most **1.5×** the time of one file of the same size (1 GiB); the first case and 10,000 files of 2 KiB are no slower than before NB8. A release that misses a budget is not released.
+
+### 15.8 What a Windows app must do
+
+Say `lines:N` only when it implements §15.3 and §15.5 completely. Map the system's wired Ethernet to `cable`, Wi-Fi to `wifi`, everything else to `other` and show the words of §15.1. Answer every `join` it cannot match as an unknown transfer (§15.3 rule 3). The proof is `samples/frames.json` (the hello with `lines`, `accept` and `go` with `tok`, `join`, `joined` and the malformed ones) and `samples/roads.json` (kinds and what the map shows).
+
 ---
 
-*Sections 15 on are added by later stories: keeping a computer on the map when it vanishes without saying goodbye (NB10).*
+*Sections 16 on are added by later stories: keeping a computer on the map when it vanishes without saying goodbye (NB10).*

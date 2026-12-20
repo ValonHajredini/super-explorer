@@ -60,6 +60,8 @@ public enum SuperDropAction: Equatable, Sendable {
     case openFile(index: Int, at: Int64 = 0)
     /// Receiver: file entry `index` will not be taken (§13.6): remove what is held of it.
     case removeFile(index: Int)
+    /// Receiver (NB8, §15.5): the file being written on line `lane` was given to another line: close and forget it there; the next `openFile` starts it over.
+    case dropOpenFile(lane: Int)
     /// Sender (resume): look at the files from list index `next` on (their size, date, identity) and answer `changesChecked`.
     case checkChanges(next: Int, at: Int64)
     /// Receiver: file `index` is complete — its bytes and size are as the list said; compare its SHA-256 with `sha256` and answer `fileChecked`.
@@ -118,11 +120,32 @@ public struct SuperDropReceiveMachine: Sendable {
     /// Bytes of finished files plus the bytes of the file being written.
     public private(set) var bytesReceived: Int64 = 0
     public private(set) var filesDone = 0
-    /// The list index of the file being written.
-    public private(set) var currentFile: Int?
-    public private(set) var currentBytes: Int64 = 0
+    /// The file being written on each line (NB8: lane 0 is the line the transfer began on; a transfer that never gets another line only ever has lane 0).
+    private var lanes: [Int: (file: Int, bytes: Int64)] = [:]
+    /// Files whose `fileend` was taken and whose bytes and SHA-256 are being checked (off the line's queue, NB8): in the order they were handed out, per line.
+    private var pending: [Int: [Int]] = [:]
+    private var pendingCount: Int { pending.values.reduce(0) { $0 + $1.count } }
+    /// The list index of the file being written on the first line.
+    public var currentFile: Int? { lanes[0]?.file }
+    public var currentBytes: Int64 { lanes[0]?.bytes ?? 0 }
+    /// The files being written now, every line: list index and bytes of the stream so far (the session's record, §15.6).
+    public var openFiles: [(file: Int, bytes: Int64)] { lanes.values.map { ($0.file, $0.bytes) } }
+    /// Is any file being written on any line (the session's question before it records where the transfer is).
+    public var hasOpenFile: Bool { !lanes.isEmpty }
+    /// NB8: another line joined, so files may arrive in any order and on any line (§15.4). Set by the session; never goes back.
+    public private(set) var multiLane = false
+    /// Files that were begun in this run (a file begun twice is a violation once files may come in any order).
+    private var started: Set<Int> = []
+    /// Files whose bytes and SHA-256 were checked in this run.
+    public private(set) var checked: Set<Int> = []
+    /// Lines whose open file was given to another line while they still lived (§15.5): what they still send for it is ignored until their next `file`.
+    private var stale: Set<Int> = []
+    /// `done` came while other lines still had files to finish: the transfer is verified when the last one is checked (§15.4).
+    private var doneSeen = false
     public private(set) var peerVersion: Int?
     public private(set) var outcome: SuperDropOutcome?
+    /// NB8 (§15.2): the token this receiver handed out in `accept` / `go`, which an extra line must show (set by the session; nil = no extra lines).
+    public var lineToken: String?
     private let hello: SuperDropMessage
     private let freeBytes: Int64?
     private let maxFileSize: Int64?
@@ -169,7 +192,27 @@ public struct SuperDropReceiveMachine: Sendable {
     /// The person said yes and it is waiting for the rest of the list.
     public var isAcceptPending: Bool { acceptedByPerson && phase == .asking }
 
-    public mutating func handle(_ event: Event) -> [SuperDropAction] {
+    /// Another line joined the transfer (§15): from now on a file may begin on any line, in any order.
+    public mutating func laneJoined() { multiLane = true }
+
+    /// A line other than the first ended with a file open (§15.5): the file is not counted; the sender gives it to another line and it starts over.
+    public mutating func abandon(lane: Int) {
+        guard let state = lanes[lane] else { return }
+        started.remove(state.file)
+        bytesReceived -= state.bytes
+        lanes[lane] = nil
+    }
+
+    /// What this line still sends is for a file that went to another line (§15.5): the session drops it.
+    public func isStale(lane: Int) -> Bool { stale.contains(lane) }
+    /// How many files are being checked off the queue (the session's record waits for them: §15.6).
+    public var pendingChecks: Int { pendingCount }
+
+    /// The file being written on `lane`, if any.
+    public func openFile(onLane lane: Int) -> Int? { lanes[lane]?.file }
+
+    /// `lane`: the line the event came on (0 = the first).
+    public mutating func handle(_ event: Event, lane: Int = 0) -> [SuperDropAction] {
         guard phase != .finished else { return [] }
         switch event {
         case .start:
@@ -188,15 +231,15 @@ public struct SuperDropReceiveMachine: Sendable {
             if phase == .receiving, pausesOnLoss { return end(.paused) }
             return phase == .receiving || isAcceptPending ? [.send(.error(code: "internal", id: offer?.id))] + end(.failed(.timedOut)) : []
         case .received(let message):
-            return received(message)
+            return received(message, lane: lane)
         case .dataReceived(let offset, let count):
             // `Int64(exactly:)`: an offset of 2^63 or more is just "out of order", never a trap
-            guard phase == .receiving, let list, let file = currentFile, let start = Int64(exactly: offset), start == currentBytes,
-                currentBytes + Int64(count) <= list.entries[file].streamSize
+            guard phase == .receiving, let list, let state = lanes[lane], let start = Int64(exactly: offset), start == state.bytes,
+                state.bytes + Int64(count) <= list.entries[state.file].streamSize
             else {
                 return end(.failed(.protocolViolation))  // bytes before accept, outside a file, out of order or past the file's end
             }
-            currentBytes += Int64(count)
+            lanes[lane]?.bytes += Int64(count)
             bytesReceived += Int64(count)
             return []
         case .userAccepted:
@@ -205,7 +248,7 @@ public struct SuperDropReceiveMachine: Sendable {
             guard list?.isComplete == true else { return [] }  // the accept goes out with the last part
             return beginReceiving(offer)
         case .diskFailed:
-            return [.send(.error(code: "disk", id: offer?.id, index: currentFile))] + end(.failed(.disk))
+            return [.send(.error(code: "disk", id: offer?.id, index: lanes[lane]?.file ?? currentFile))] + end(.failed(.disk))
         case .busy:
             guard phase == .asking, let offer else { return [] }
             return [.send(.decline(id: offer.id, reason: .busy))] + end(.busy)
@@ -220,11 +263,12 @@ public struct SuperDropReceiveMachine: Sendable {
             guard let offer, phase == .asking || phase == .receiving || phase == .verifying else { return end(.cancelledByUser) }
             return [.send(.cancel(id: offer.id, reason: .person))] + end(.cancelledByUser)
         case .fileChecked(let good):
-            guard phase == .receiving, let file = currentFile, let offer else { return [] }
+            guard phase == .receiving, let file = pending[lane]?.first, let offer else { return [] }
+            pending[lane]?.removeFirst()
             guard good else { return [.send(.error(code: "checksum", id: offer.id, index: file))] + end(.failed(.checksum)) }
             filesDone += 1
-            currentFile = nil
-            currentBytes = 0
+            checked.insert(file)
+            if doneSeen, isComplete { return beginVerifying() }
             return []
         case .verified(let good):
             guard phase == .verifying, let offer else { return [] }
@@ -236,10 +280,27 @@ public struct SuperDropReceiveMachine: Sendable {
     private mutating func beginReceiving(_ offer: SuperDropOffer) -> [SuperDropAction] {
         phase = .receiving
         expectedBytes = list?.totalSize ?? 0
-        return [.send(.accept(id: offer.id)), .beginWriting(offer)]
+        return [.send(.accept(id: offer.id, tok: lineToken)), .beginWriting(offer)]
     }
 
-    private mutating func received(_ message: SuperDropMessage) -> [SuperDropAction] {
+    /// Every file of the list is whole and checked and no line has a file open.
+    private var isComplete: Bool {
+        guard let list else { return false }
+        return lanes.isEmpty && pendingCount == 0 && filesDone + skipped.count == list.fileCount && bytesReceived == expectedBytes
+    }
+
+    /// Every file has been received to its end (some may still be being checked).
+    private var isAllReceived: Bool {
+        guard let list else { return false }
+        return lanes.isEmpty && filesDone + pendingCount + skipped.count == list.fileCount && bytesReceived == expectedBytes
+    }
+
+    private mutating func beginVerifying() -> [SuperDropAction] {
+        phase = .verifying
+        return [.verify]
+    }
+
+    private mutating func received(_ message: SuperDropMessage, lane: Int = 0) -> [SuperDropAction] {
         switch (phase, message) {
         case (.awaitHello, .hello(let versions, _, _)):
             guard let version = SuperDropVersions.choose(peer: versions) else {
@@ -276,18 +337,38 @@ public struct SuperDropReceiveMachine: Sendable {
         case (.verifying, .cancel(let id, _)) where id == offer?.id:
             return end(.cancelledByPeer)
         case (.receiving, .file(let id, let index, let at)) where id == offer?.id:
-            guard currentFile == nil, let list else { return violation() }
+            guard lanes[lane] == nil, let list else { return violation() }
+            stale.remove(lane)
             changeAllowed = false
-            while cursor < list.entries.count, !list.entries[cursor].isFile || skipped.contains(cursor) { cursor += 1 }  // the next file entry
-            guard cursor < list.entries.count, cursor == index else { return violation() }
+            var taken: [SuperDropAction] = []
+            if multiLane {
+                // §15.4: on several lines the files go out in the sender's own order, so any file that was not begun and is not skipped may be next
+                guard index >= resumePosition, index < list.entries.count, list.entries[index].isFile, !skipped.contains(index) else { return violation() }
+                if started.contains(index), checked.contains(index) || pending.values.contains(where: { $0.contains(index) }) {
+                    // §15.5: the sender gives a file again that a lost line may or may not have finished: it is whole here already, so what this line sends for it is ignored
+                    guard at == 0 else { return violation() }
+                    stale.insert(lane)
+                    return []
+                }
+                if started.contains(index) {
+                    // §15.5: the sender gives a file that was open on a line it lost to this line, and the receiver has not noticed that line is gone yet: the file starts over here
+                    guard at == 0, let other = lanes.first(where: { $0.value.file == index && $0.key != lane }) else { return violation() }
+                    abandon(lane: other.key)
+                    stale.insert(other.key)
+                    taken = [.dropOpenFile(lane: other.key)]
+                }
+            } else {
+                while cursor < list.entries.count, !list.entries[cursor].isFile || skipped.contains(cursor) { cursor += 1 }  // the next file entry
+                guard cursor < list.entries.count, cursor == index else { return violation() }
+            }
             // `at` is 0, or — for the first file after a resume only — exactly the byte the receiver said it holds (§13.4 rule 2)
             guard at == 0 || (index == resumeIndex && at == resumeAt) else { return violation() }
             if index == resumeIndex, at == 0, resumeAt > 0 { bytesReceived -= resumeAt }  // the file starts over: what it held is not counted any more
             if index == resumeIndex { resumeIndex = -1 }
-            cursor += 1
-            currentFile = index
-            currentBytes = at
-            return [.openFile(index: index, at: at)]
+            cursor = max(cursor, index + 1)
+            started.insert(index)
+            lanes[lane] = (index, at)
+            return taken + [.openFile(index: index, at: at)]
         case (.receiving, .change(let id, let files)) where id == offer?.id:
             guard changeAllowed, var list else { return violation() }
             changeAllowed = false
@@ -323,20 +404,25 @@ public struct SuperDropReceiveMachine: Sendable {
             }
             self.list = list
             var actions: [SuperDropAction] = skip.map { .removeFile(index: $0.index) }
-            actions.append(.send(.go(id: id, skip: skip)))
+            actions.append(.send(.go(id: id, skip: skip, tok: lineToken)))
             return actions
         case (.receiving, .fileEnd(let id, let index, let sha256)) where id == offer?.id:
-            guard let list, let file = currentFile, file == index else { return end(.failed(.protocolViolation)) }
-            guard currentBytes == list.entries[file].streamSize else {
+            if stale.contains(lane), lanes[lane] == nil { return [] }  // the end of a file that was given to another line
+            guard let list, let state = lanes[lane], state.file == index else { return end(.failed(.protocolViolation)) }
+            let file = state.file
+            guard state.bytes == list.entries[file].streamSize else {
                 return [.send(.error(code: "size", id: id, index: index))] + end(.failed(.checksum))
             }
+            lanes[lane] = nil
+            pending[lane, default: []].append(file)
             return [.checkFile(index: index, sha256: sha256)]
         case (.receiving, .done(let id)) where id == offer?.id:
-            guard currentFile == nil, let list, filesDone + skipped.count == list.fileCount, bytesReceived == expectedBytes else {
-                return violation()
-            }
-            phase = .verifying
-            return [.verify]
+            if isComplete { return beginVerifying() }
+            // the files are checked off the line's queue, and on several lines the others' last files may still be on their way (§15.4): verify when the last one is checked
+            if doneSeen { return [] }  // a `done` said again on another line (§15.5)
+            guard multiLane || isAllReceived else { return violation() }
+            doneSeen = true
+            return []
         case (_, .ping):
             return []
         case (_, .error(let code, _, _)):
@@ -378,8 +464,12 @@ public struct SuperDropReceiveMachine: Sendable {
         bytesReceived = bytes
         self.skipped = skipped
         expectedBytes = expected
-        currentFile = nil
-        currentBytes = 0
+        lanes = [:]
+        pending = [:]
+        stale = []
+        started = []
+        checked = []
+        doneSeen = false
         changeAllowed = true
         return [.send(.have(id: offer.id, next: next, at: at))]
     }
@@ -428,6 +518,8 @@ public struct SuperDropSendMachine: Sendable {
     public private(set) var peerVersion: Int?
     /// What the receiver said it changed in the names (from its `saved`; nil = nothing, or it did not say).
     public private(set) var peerNames: SuperDropNamesReport?
+    /// NB8: the token of an extra line, from the receiver's `accept` / `go` (nil when it did not give one).
+    public private(set) var lineToken: String?
     private let hello: SuperDropMessage
     /// The other computer's hello carried `resume:1` (§13.2). Set by the session.
     public var peerResumes = false
@@ -535,11 +627,13 @@ public struct SuperDropSendMachine: Sendable {
         case (.awaitHave, .saved(let id, let names)) where id == offer.id:
             peerNames = names
             return end(.done)
-        case (.awaitGo, .go(let id, let skip)) where id == offer.id:
+        case (.awaitGo, .go(let id, let skip, let tok)) where id == offer.id:
+            lineToken = tok
             skipped = skip
             phase = .sending
             return [.beginSending]
-        case (.awaitAnswer, .accept(let id)) where id == offer.id:
+        case (.awaitAnswer, .accept(let id, let tok)) where id == offer.id:
+            lineToken = tok
             phase = .sending
             return [.beginSending]
         case (.awaitAnswer, .decline(let id, let reason, let max, let wait)) where id == offer.id:

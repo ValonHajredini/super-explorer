@@ -96,6 +96,12 @@ public struct AppEnvironment: Sendable, Equatable {
     /// `SE_SUPERDROP_MAX_FILE_BYTES` — **only with `SE_E2E=1`**: what the receiving side takes for the biggest file its Downloads volume can hold (the real answer is
     /// the volume's own, `volumeMaximumFileSizeKey`), so a test sees "can't store files over 4 GB" without a FAT disk (NB5).
     public var superDropMaxFileBytes: Int64?
+    /// `SE_SUPERDROP_LINES` — **only with `SE_E2E=1`**: the most lines this computer uses for one transfer, 1…4; `1` makes it a computer from before NB8 (it says no `lines` in its hello). nil = the default of 4 (NB8).
+    public var superDropLines: Int?
+    /// `SE_SUPERDROP_ROADS` — **only with `SE_E2E=1`**: the roads this computer declares in the shared folder (`cable`, `wifi`, `other`, comma-separated), each a listener of its own (NB8).
+    public var superDropRoads: [SuperDropRoadKind] = []
+    /// `SE_SUPERDROP_ROAD_THROTTLE_MS` — **only with `SE_E2E=1`**: a pause in ms after every piece a line sends, by the kind of road it runs on (`wifi=40,cable=2`) (NB8).
+    public var superDropRoadThrottle: [SuperDropRoadKind: Int] = [:]
     /// `SE_SUPERDROP_RECEIVER_RULES` (`windows` or `mac`) — **only with `SE_E2E=1`**: the system whose name rules the receiving side applies (NB5). A Mac that applies
     /// `windows` writes the names the Windows app must write, so the whole path of a changed name is tested without a Windows computer.
     public var superDropReceiverRules: SuperDropSystem?
@@ -172,6 +178,16 @@ public struct AppEnvironment: Sendable, Equatable {
         self.superDropPairingMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_PAIRING_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
         self.superDropContactLimitMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_CONTACT_LIMIT_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
         self.superDropFreeBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_FREE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
+        if env["SE_E2E"] == "1" {
+            self.superDropLines = nonEmpty("SE_SUPERDROP_LINES").flatMap { Int($0) }.map { min(4, max(1, $0)) }
+            self.superDropRoads = (nonEmpty("SE_SUPERDROP_ROADS") ?? "").split(separator: ",").compactMap { SuperDropRoadKind(token: String($0).trimmingCharacters(in: .whitespaces)) }
+            var throttle: [SuperDropRoadKind: Int] = [:]
+            for part in (nonEmpty("SE_SUPERDROP_ROAD_THROTTLE_MS") ?? "").split(separator: ",") {
+                let pair = part.split(separator: "=")
+                if pair.count == 2, let kind = SuperDropRoadKind(token: String(pair[0])), let ms = Int(pair[1]) { throttle[kind] = max(0, ms) }
+            }
+            self.superDropRoadThrottle = throttle
+        }
         self.superDropMaxFileBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_MAX_FILE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
         self.superDropReceiverRules = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_RECEIVER_RULES").flatMap { SuperDropSystem(rawValue: $0.lowercased()) } : nil
         self.superDropHostileSender = env["SE_E2E"] == "1" && env["SE_SUPERDROP_HOSTILE_SENDER"] == "1"

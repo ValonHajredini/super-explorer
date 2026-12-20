@@ -197,6 +197,12 @@ final class SuperDropOutgoing: Identifiable {
     @ObservationIgnored fileprivate var lastAttempt: Date?
     @ObservationIgnored fileprivate var nextAttempt = Date()
     @ObservationIgnored fileprivate var lastSeen: String?
+    /// NB8 (§15): how many lines carry the transfer and the road of the best of them (nil: it cannot be told). The map and the row say it.
+    private(set) var lines = 1
+    private(set) var road: SuperDropRoadKind?
+    @ObservationIgnored fileprivate var peakLines = 1
+    @ObservationIgnored fileprivate var chosenRoad: SuperDropRoadKind?
+    @ObservationIgnored fileprivate var probing = false
 
     init(to: SuperDropPerson, sources: [URL], sequence: Int) {
         self.to = to
@@ -231,6 +237,11 @@ final class SuperDropOutgoing: Identifiable {
         self.reason = reason
     }
     fileprivate func setNames(_ report: SuperDropNamesReport?) { names = report }
+    fileprivate func setLines(_ count: Int, road: SuperDropRoadKind?) {
+        lines = count
+        self.road = road
+        peakLines = max(peakLines, count)
+    }
     fileprivate func setOffer(_ offer: SuperDropOffer, manifest: SuperDropManifest) {
         size = offer.size
         transferID = offer.id
@@ -372,6 +383,7 @@ final class SuperDropExchanges {
             maxFileSize: { forcedMax ?? SuperDropReceiving.maxFileSize(in: destination) },
             rules: SuperDropNameRules(system: environment.superDropReceiverRules ?? .mac), answerSeconds: answer)
         session.book = AppServices.shared.superDropBook
+        if let lines = environment.superDropLines { session.maxLines = lines }
         let gate = self.gate
         let key = ObjectIdentifier(session)
         // NB7 (rule book §14): blocked and too-frequent computers are refused before any card; nothing of them reaches the person
@@ -901,12 +913,50 @@ final class SuperDropExchanges {
             TransferCenter.shared.endNetwork(transfer)
             model.transfer = nil
         }
-        let throttle = AppServices.shared.environment.copyThrottleMilliseconds
+        model.set(.waiting)
+        let roads = SuperDropService.shared.orderedRoads(of: model.to.id)
+        guard roads.count > 1 else {
+            launch(model, manifest: manifest, offer: offer, endpoint: endpoint, road: roads.first, tls: tls, me: me)
+            return
+        }
+        // NB8 (§15.1): the computer was seen on several roads: try them best first and keep the first that connects within 2 s
+        model.probing = true
+        Task { @MainActor [weak self, weak model] in
+            let chosen = await SuperDropRoadProbe.firstThatConnects(roads)
+            guard let self, let model, model.probing else { return }
+            model.probing = false
+            guard model.isActive, model.session == nil else { return }
+            self.launch(model, manifest: manifest, offer: offer, endpoint: chosen?.endpoint ?? endpoint, road: chosen ?? roads.first, tls: tls, me: me)
+        }
+    }
+
+    /// A sender session for a model, its first line on `road` (§15.1).
+    private func makeSender(
+        _ model: SuperDropOutgoing, manifest: SuperDropManifest, offer: SuperDropOffer, endpoint: NWEndpoint, road: SuperDropRoadEndpoint?,
+        tls: SuperDropTLS, me: SuperDropService.Me, resuming: SuperDropOutgoingRecord? = nil
+    ) -> SuperDropSenderSession {
+        let environment = AppServices.shared.environment
+        let throttle = environment.copyThrottleMilliseconds
+        let roadThrottle = environment.superDropRoadThrottle
         let session = SuperDropSenderSession(
             manifest: manifest, offer: offer, peer: model.to.id, endpoint: endpoint, tls: tls, helloName: me.name, os: me.os.token,
-            answerSeconds: Double(SuperDropReceiving.answerSeconds) + 10, pieceBytes: throttle > 0 ? 256 * 1024 : SuperDropFrame.maxPieceBytes,
-            throttleMilliseconds: throttle, outgoing: outgoingFiles, peerName: model.to.name)
-        model.set(.waiting)
+            answerSeconds: Double(SuperDropReceiving.answerSeconds) + 10,
+            pieceBytes: throttle > 0 || !roadThrottle.isEmpty ? 256 * 1024 : SuperDropFrame.maxPieceBytes,
+            throttleMilliseconds: throttle, resuming: resuming, outgoing: outgoingFiles, peerName: model.to.name,
+            interface: road?.interface, roadKind: road?.kind)
+        session.roadThrottleMilliseconds = roadThrottle
+        if let lines = environment.superDropLines { session.maxLines = lines }
+        session.onLines = { count, kind in Self.onMain { [weak self] in self?.linesChanged(count, road: kind, model: model) } }
+        model.chosenRoad = road?.kind
+        if let kind = road?.kind { model.setLines(1, road: kind) }
+        return session
+    }
+
+    private func launch(
+        _ model: SuperDropOutgoing, manifest: SuperDropManifest, offer: SuperDropOffer, endpoint: NWEndpoint, road: SuperDropRoadEndpoint?,
+        tls: SuperDropTLS, me: SuperDropService.Me
+    ) {
+        let session = makeSender(model, manifest: manifest, offer: offer, endpoint: endpoint, road: road, tls: tls, me: me)
         attach(session, to: model)
         // NB7: the pairing that rides on the first contact (§14.3); a computer that is trusted already only has to confirm
         let trust = SuperDropTrust.shared
@@ -927,7 +977,26 @@ final class SuperDropExchanges {
                 trust.finished(result, model: pairing)
             }
         }
+        session.setRoads(SuperDropService.shared.orderedRoads(of: model.to.id))
         session.start()
+    }
+
+    /// The lines carrying a send changed (§15.4): the row's road and the map's text follow.
+    private func linesChanged(_ count: Int, road: SuperDropRoadKind?, model: SuperDropOutgoing) {
+        guard model.isActive else { return }
+        model.setLines(count, road: road)
+        model.transfer?.road = road
+        model.transfer?.lineCount = count
+    }
+
+    /// The roads to a computer changed (a cable was plugged in or pulled out): sends to it learn of it at once (§15.3, §15.5).
+    func roadsChanged(of id: SuperDropID, now: [SuperDropRoadEndpoint], before: [SuperDropRoadEndpoint]) {
+        let gone = Set(before.map(\.kind)).subtracting(now.map(\.kind))
+        for model in outgoing where model.to.id == id && model.isActive {
+            guard let session = model.session else { continue }
+            session.setRoads(now)
+            for kind in gone { session.roadGone(kind) }
+        }
     }
 
     private func attach(_ session: SuperDropSenderSession, to model: SuperDropOutgoing) {
@@ -965,6 +1034,8 @@ final class SuperDropExchanges {
         let transfer = TransferCenter.shared.beginNetwork(kind: .send, title: title, total: model.size, window: nil)
         transfer.tracker.setTotals(bytes: model.size, files: model.files)
         transfer.tracker.setCurrent(model.name)
+        transfer.road = model.road
+        transfer.lineCount = model.lines
         let id = model.id
         _ = transfer.tracker.onCancel { [weak self] in
             Task { @MainActor in if let model = self?.outgoing.first(where: { $0.id == id }) { self?.cancel(model) } }
@@ -1214,12 +1285,11 @@ final class SuperDropExchanges {
         model.lastAttempt = now
         model.nextAttempt = now.addingTimeInterval(SuperDropResume.retryDelay(attempt: model.attempt))
         reconnects += 1
-        let throttle = AppServices.shared.environment.copyThrottleMilliseconds
-        let session = SuperDropSenderSession(
-            manifest: restored.manifest, offer: restored.offer, peer: model.to.id, endpoint: endpoint, tls: tls, helloName: me.name, os: me.os.token,
-            answerSeconds: Double(SuperDropReceiving.answerSeconds) + 10, pieceBytes: throttle > 0 ? 256 * 1024 : SuperDropFrame.maxPieceBytes,
-            throttleMilliseconds: throttle, resuming: record, outgoing: outgoingFiles, peerName: model.to.name)
+        let roads = SuperDropService.shared.orderedRoads(of: model.to.id)
+        let first = roads.first
+        let session = makeSender(model, manifest: restored.manifest, offer: restored.offer, endpoint: first?.endpoint ?? endpoint, road: first, tls: tls, me: me, resuming: record)
         attach(session, to: model)
+        session.setRoads(roads)
         session.start()
         return true
     }
@@ -1293,6 +1363,7 @@ final class SuperDropExchanges {
                     "filesDone": model.filesDone, "savedPaths": model.savedPaths, "tooLargeLimit": model.tooLargeLimit ?? NSNull(),
                     "names": Self.namesState(model.names), "paused": model.state == .paused || model.state == .noContact,
                     "pausedText": model.pausedText ?? NSNull(), "contact": model.contact.timeIntervalSince1970,
+                    "lines": model.session?.laneCount ?? 0, "peakLines": model.session?.peakLaneCount ?? 0,
                 ]
             },
             "outgoing": outgoing.map { model -> [String: Any] in
@@ -1303,6 +1374,8 @@ final class SuperDropExchanges {
                     "current": model.current, "filesDone": model.filesDone, "sequence": model.sequence,
                     "queued": model.state == .queued, "names": Self.namesState(model.names), "paused": model.isPaused,
                     "contact": model.contact.timeIntervalSince1970, "attempts": model.attempt,
+                    "lines": model.lines, "peakLines": model.peakLines, "road": model.road?.token ?? "", "chosenRoad": model.chosenRoad?.token ?? "",
+                    "linesOpened": model.session?.linesOpened ?? 0, "lineRoads": model.session?.lineSnapshot().map { $0?.token ?? "" } ?? [],
                 ]
             },
             "resume": [
