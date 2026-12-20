@@ -1029,15 +1029,19 @@ same collision key (§11.5: NFC, full case folding, NFD — the key that decides
 question card and its notification say "Not the OFFICE-PC you trust" and **it gets no check**. It can still be trusted by its own pairing (it is then a second trusted computer with a name that looks the same;
 the person has been told), and blocked.
 
-A **trusted** computer that renames itself **keeps its check** (the ID counts, not the name) and is shown with its new name; the stored name is updated the next time it is seen. The key and the stored name are
+A **trusted** computer that renames itself **keeps its check** (the ID counts, not the name) and is shown with its new name; the stored name is updated the next time it is seen **over an authenticated line** (the TLS-proved ID of a question or a pairing; the name in the announcement on the network is anybody's word and never changes a stored entry). The key and the stored name are
 **never used to decide anything but the warning**.
 
 ### 14.10 What is kept
 
 On each computer, **per trusted computer and per blocked computer**: its full ID (§3 text), the name it had when it was last seen (cleaned, for the lists and §14.9) and the date (seconds since 1970) it was added.
 Nothing else is kept: no nonce, no code, no key beyond the ID. The two lists are one file the app writes; the login helper (NB3b) **only reads** it and applies the same blocked refusals and stranger limits, and shows
-the check on a trusted sender's question. A damaged or unreadable file means two empty lists (never a crash, and never a block lifted by accident: the app rewrites the file only from what it could read, or from nothing
-after the person's own change).
+the check on a trusted sender's question. A name is stored cleaned (§5) and at most 80 characters; each list holds at most 2,000 computers.
+
+**A damaged file fails safe and never silently.** What cannot be read is not guessed: a file that is not the two lists, or an entry that is not a computer, trusts nobody (a lost block is a computer that may ask again — a
+stranger, with the limits of §14.8). The file is never thrown away unseen: the first time the app writes over a damaged file it keeps the damaged bytes as `superdrop-trust.damaged.json` beside it (once; the first
+evidence stays), and while the file reads as damaged the app says so in Settings ▸ Super Drop ("a computer you blocked may be able to ask again"). The login helper never writes, so it never changes or copies the file.
+A missing file is simply two empty lists and says nothing.
 
 ### 14.11 What a Windows app must do
 
