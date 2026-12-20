@@ -199,6 +199,14 @@ extension View {
             self.dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in
                 handler(SidebarDropSeam.SidebarDrop(urls: urls.map(\.fileNormalized), folder: url, window: context))
             }
+        } else if item.url == nil, let fileDrop = item.fileDrop {
+            // NB11: a row that names no folder (a computer of Super Drop) takes files through its own delegate
+            self.onDrop(of: [UTType.fileURL], delegate: fileDrop(context))
+                .overlay {
+                    if item.isDropTarget?() == true {
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
         } else {
             self
         }

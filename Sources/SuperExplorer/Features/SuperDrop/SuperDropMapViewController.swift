@@ -1,6 +1,7 @@
 import AppKit
 import SuperExplorerCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The Super Drop pane: this computer in the middle, the others around it (NB1).
 final class SuperDropMapViewController: NSViewController, FocusableContent {
@@ -150,7 +151,10 @@ struct SuperDropMapView: View {
         // a question card is a bar under the map, never over it: the map's area ends above the card and the map centres in what is left
         VStack(spacing: 0) {
             viewSwitch
-            if SuperDropViewChoice.shared.showsList {
+            SuperDropChooseStrip()
+            if SuperDropHistoryPage.shared.isShown {
+                SuperDropHistoryView()
+            } else if SuperDropViewChoice.shared.showsList {
                 SuperDropListView(service: service)
             } else {
                 mapArea
@@ -177,9 +181,18 @@ struct SuperDropMapView: View {
     /// Map | List (NB10, §17.5): a stock segmented control above the computers; the choice is remembered.
     private var viewSwitch: some View {
         let choice = SuperDropViewChoice.shared
-        return Picker(String(localized: "Show computers as"), selection: Binding(get: { choice.showsList }, set: { choice.set(list: $0) })) {
-            Text(String(localized: "Map")).tag(false)
-            Text(String(localized: "List")).tag(true)
+        let history = SuperDropHistoryPage.shared
+        // Map | List | History (NB11, §18.4): the first two are the remembered choice, History is a look at the past (not remembered)
+        let page = Binding<Int>(
+            get: { history.isShown ? 2 : (choice.showsList ? 1 : 0) },
+            set: { value in
+                history.isShown = value == 2
+                if value != 2 { choice.set(list: value == 1) } else { SuperDropHistory.shared.refresh() }
+            })
+        return Picker(String(localized: "Show computers as"), selection: page) {
+            Text(String(localized: "Map")).tag(0)
+            Text(String(localized: "List")).tag(1)
+            Text(String(localized: "History")).tag(2)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -209,10 +222,16 @@ struct SuperDropMapView: View {
         .onKeyPress(keys: [.leftArrow, .upArrow, .rightArrow, .downArrow]) { press in arrow(press) }
         .onKeyPress(.return) {
             guard let id = service.selected, service.peers.first(where: { $0.id == id })?.isOffline == false else { return .ignored }
+            // NB11: in the choose mode Return sends what was picked to the selected computer
+            if SuperDropChooseMode.shared.isActive { SuperDropChooseMode.shared.choose(id); return .handled }
             SuperDropSend.choose(for: id)
             return .handled
         }
-        .onKeyPress(.escape) { service.select(nil); return .handled }
+        .onKeyPress(.escape) {
+            if SuperDropChooseMode.shared.isActive { SuperDropChooseMode.shared.cancel(); return .handled }
+            service.select(nil)
+            return .handled
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Super Drop map"))
         .animation(.default, value: service.peers.map(\.id))
@@ -552,6 +571,12 @@ struct SuperDropMapView: View {
         let selected = service.selected == id
         let offline = lastSeen != nil
         return Button {
+            // NB11 (§18.3): while the map asks which computer, a click on one sends what was picked
+            if !isMe, SuperDropChooseMode.shared.isActive {
+                service.select(id)
+                SuperDropChooseMode.shared.choose(id)
+                return
+            }
             service.select(isMe ? nil : id)
         } label: {
             VStack(spacing: 6) {
@@ -602,6 +627,7 @@ struct SuperDropMapView: View {
             if !isMe { nodeActions(id: id, offline: offline) }
         }
         .accessibilityIdentifier(isMe ? "superdrop.me" : "superdrop.peer:\(id.string)")
+        .modifier(NodeDrop(id: id, isMe: isMe))
         .contextMenu {
             if isMe {
                 SuperDropMeMenu()
@@ -932,4 +958,21 @@ enum SuperDropMapProbe {
 nonisolated extension String {
     /// "Last seen 2 hours ago" → "last seen 2 hours ago", for the middle of a sentence.
     var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
+}
+
+
+/// NB11 (§18.2): files dropped on a computer's node are sent to it (a copy); the node wears the accent frame while it would take them.
+private struct NodeDrop: ViewModifier {
+    let id: SuperDropID
+    let isMe: Bool
+
+    func body(content: Content) -> some View {
+        if isMe {
+            content
+        } else {
+            content
+                .onDrop(of: [UTType.fileURL], delegate: SuperDropComputerDrop(id: id))
+                .overlay { SuperDropDropLightFrame(id: id, cornerRadius: 16) }
+        }
+    }
 }

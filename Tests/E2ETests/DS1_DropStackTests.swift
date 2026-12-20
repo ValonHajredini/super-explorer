@@ -567,7 +567,9 @@ struct DS1_DropStackTests {
             let add = try #require(outline.firstIndex(of: "Add to Drop Stack"), "\(outline)")
             let tags = try #require(outline.firstIndex(of: "Tags"), "\(outline)")
             #expect(share < add && add < tags && outline.last == "Tags", "\(outline)")
-            #expect(outline[share + 1] == "-" && outline[tags - 1] == "-", "each block has its divider: \(outline)")
+            // NB11: "Send with Super Drop ▸" sits right after Share, in the same block
+            let afterShare = outline[share + 1].hasPrefix("Send with Super Drop") ? share + 2 : share + 1
+            #expect(outline[afterShare] == "-" && outline[tags - 1] == "-", "each block has its divider: \(outline)")
 
             #expect(try await app.menu(["Context Menu", "Add to Drop Stack"]).performed)
             try await app.waitUntil("the three are in the stack, each at its own place") {
