@@ -800,6 +800,11 @@ checked are not sent again, the file that was in progress continues from the las
 A transfer is **paused** when it had been accepted (the receiver has sent `accept`) and the line ends in any way **other than** `saved`, `decline`, `cancel` or `error`: the peer closed it, the network failed,
 the 15 seconds of §13.2 ran out, the app was quit. Nothing else is a pause: a wrong hash, a full disk or a bad message still end the transfer and remove what arrived (§10).
 
+* **A line that breaks before the sender has the answer is a pause too.** After it has sent the `offer` and the list, a sender whose line ends while it waits for the answer cannot know whether `accept` was said and lost on the way, or the question is still unanswered, was declined or timed out.
+  So it **writes the transfer down when it sends the offer** (as for any paused transfer, §13.6, marked "not yet seen accepted"), shows "Paused — waiting for NAME" and asks to resume like any other break (§13.4). The receiver answers by §13.4 rule 1, with
+  nothing new: a transfer it **accepted** is held, so `have` (the sender then sends no offer and the person is asked nothing twice); a question that was never answered, was declined or ran out **died with its line** (§9.3 rule 9) and nothing is held, so `error unknown` — and the answer is the same
+  `unknown` as for any transfer it does not hold, so it says nothing about which of the three happened. A sender whose resume of such a transfer is answered `unknown` ends it as it ends a question nobody answered: **"No answer"** (it cannot tell "declined" from "never asked"; if it did read `decline` it ends as "Declined" as before).
+  Any other answer is §13.4's (`saved` → done, `later` → stays paused). The 120 seconds a question may wait (§9.3 rule 9) still apply to a line that stays up: a sender whose line is still open when they pass ends as "No answer". Sample: `samples/resume.json` → `break_before_the_answer_is_seen`.
 * **The receiver keeps** the working folder (§10.1) and everything in it, and writes its **record** (§13.5). **It removes nothing that arrived.** It shows "Paused — waiting for NAME" (NAME is the sender's name from its hello) with the bar where it stood.
 * **The sender keeps** the list and, for every file it has not finished, what it needs to read it again (§13.6), and shows "Paused — waiting for NAME" with the bar where the receiver said it stopped. It does not stay awake for a paused transfer.
 * **Cancel works at any time**, paused or not, on either side. A side that cancels a paused transfer **forgets it and removes what it holds** at once; the other side learns it at the next contact
@@ -891,7 +896,7 @@ A paused transfer does not make the Mac stay awake. When it continues, the row g
 
 * `samples/frames.json` — the new messages (`ping`, `resume`, `have`, `change`, `go`, `file` with `at`, the two new `error` codes, the hello with `resume`) and the bad ones (a `have` with a negative `at`, a `file` with a bad `at`, a `change` entry with no size…).
 * `samples/resume.json` — the rules as tables: **who may resume** (§13.4 rule 1: transfer known or not, same ID or not, finished or not, which app holds it → the reply), **the changed-file rule** (§13.6: what the list said, what the file is now, whether it is the file in progress → continue at `at` / start again / start again with a new size),
-  **the sender's progress after a `have`**, and **when no contact has lasted too long** (§13.8).
+  **a break before the answer is seen** (§13.3: what the receiver replies and what the sender ends as), **the sender's progress after a `have`**, and **when no contact has lasted too long** (§13.8).
 
 ---
 

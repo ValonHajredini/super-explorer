@@ -42,6 +42,44 @@ struct NB6_SuperDropResumeRulesTests {
         }
     }
 
+    /// §13.3: a line that breaks before the sender reads the answer. The receiver's reply is the same table as above; the sender turns it into what NB2 shows.
+    @Test func aBreakBeforeTheAnswerIsSeen() throws {
+        let doc = try FrameSamples.load("resume.json")
+        for row in try #require(doc["break_before_the_answer_is_seen"] as? [[String: Any]]) {
+            let name = row["name"] as! String
+            let book = SuperDropReceiveBook()
+            if let owner = row["held_for"] as? String { book.add(held(for: Self.ids[owner]!)) }
+            if let owner = row["finished_for"] as? String { book.markFinished(id: Self.transfer, peer: Self.ids[owner]!) }
+            if (row["elsewhere"] as? Bool) == true { book.noteElsewhere([Self.transfer]) }
+            let reply: SuperDropMessage
+            let word: String
+            switch book.answer(id: Self.transfer, peer: Self.ids[row["asked_by"] as! String]!) {
+            case .proceed: word = "have"; reply = .have(id: Self.transfer, next: 0, at: 0)
+            case .unknown: word = "error unknown"; reply = .error(code: "unknown", id: Self.transfer, index: nil)
+            case .later: word = "error later"; reply = .error(code: "later", id: Self.transfer, index: nil)
+            case .saved: word = "saved"; reply = .saved(id: Self.transfer, names: nil)
+            }
+            #expect(word == (row["answer"] as! String), "\(name)")
+            // the sender: an offer that went out, a line that broke, a resume of a transfer it never saw accepted
+            let offer = SuperDropOffer(id: Self.transfer, name: "a", size: 10)
+            var machine = SuperDropSendMachine(
+                offer: offer, helloName: "A", os: "mac", resuming: .init(isFile: [true], size: [10]), unanswered: true)
+            machine.peerResumes = true
+            _ = machine.handle(.start)
+            _ = machine.handle(.received(.hello(versions: [1], name: "B", os: "mac")))
+            _ = machine.handle(.received(reply))
+            let shows: String
+            switch machine.outcome {
+            case .noAnswer: shows = "No answer"
+            case .paused: shows = "Paused"
+            case .done: shows = "done"
+            case nil: shows = machine.phase == .finished ? "?" : "continues"
+            default: shows = "other"
+            }
+            #expect(shows == (row["sender_shows"] as! String), "\(name)")
+        }
+    }
+
     @Test func theChangedFileRule() throws {
         let doc = try FrameSamples.load("resume.json")
         func stamp(_ item: [String: Any]) -> SuperDropStamp {

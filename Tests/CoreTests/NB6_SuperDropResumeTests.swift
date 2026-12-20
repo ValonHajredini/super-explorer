@@ -298,4 +298,93 @@ struct NB6_SuperDropResumeSessionTests {
         #expect(try Data(contentsOf: landed.appendingPathComponent("c.bin")) == Data(contentsOf: c))
         #expect(h.questions.count == 1)
     }
+
+    /// The sender's queue is held while `body` runs, then a cut is the first thing it does: whatever the receiver sent meanwhile is never read.
+    private func blindSender(_ session: SuperDropSenderSession, while body: () async -> Void) async {
+        let gate = DispatchSemaphore(value: 0)
+        session.queue.async { gate.wait() }
+        session.cutLine()
+        await body()
+        gate.signal()
+    }
+
+    @Test func aLineCutRightAfterAcceptStillContinuesWithoutANewQuestion() async throws {
+        let h = try await SessionHarness()
+        defer { h.stop() }
+        h.book = SuperDropReceiveBook()
+        let outgoing = outgoingFiles(h)
+        let file = try bigFile(h, "Report.bin", bytes: 1_200_000)
+        let (first, log) = try sender(h, files: [file], outgoing: outgoing)
+        first.start()
+        #expect(await h.until { h.questions.count == 1 })
+        let id = h.questions.all[0].offer.id
+        // the receiver says yes; the sender's line is gone before it reads the word
+        await blindSender(first) {
+            h.sessions.all[0].accept()
+            #expect(await h.until { h.book?.held(id: id) != nil })
+        }
+        #expect(await h.until({ log.end.get != nil && h.receiverEnds.count == 1 }, seconds: 20))
+        #expect(log.end.get == .paused)  // not "No answer": it cannot know
+        #expect(h.receiverEnds.all == [.paused])
+        let record = try #require(outgoing.load(id: id))
+        #expect(record.unanswered == true)
+        let (second, again) = try sender(h, files: [file], record: record, outgoing: outgoing)
+        second.start()
+        #expect(await h.until({ again.end.get != nil && h.receiverEnds.count == 2 }, seconds: 20))
+        #expect(again.end.get == .done)
+        #expect(h.questions.count == 1)
+        #expect(try Data(contentsOf: h.downloads.appendingPathComponent("Report.bin")) == Data(contentsOf: file))
+        #expect(h.book?.held(id: id) == nil)
+    }
+
+    @Test func aLineCutBeforeAnyAnswerEndsAsNoAnswerAndTheReceiverKeepsNothing() async throws {
+        let h = try await SessionHarness()
+        defer { h.stop() }
+        h.book = SuperDropReceiveBook()
+        let outgoing = outgoingFiles(h)
+        let file = try bigFile(h, "Report.bin", bytes: 400_000)
+        let (first, log) = try sender(h, files: [file], outgoing: outgoing)
+        first.start()
+        #expect(await h.until { h.questions.count == 1 })
+        let id = h.questions.all[0].offer.id
+        first.cutLine()  // nobody answered: the question dies with its line (NB2)
+        #expect(await h.until({ log.end.get != nil && h.receiverEnds.count == 1 }, seconds: 20))
+        #expect(log.end.get == .paused)
+        #expect(h.receiverEnds.all == [.senderGaveUp])
+        #expect(h.book?.held(id: id) == nil)
+        // it asks again, and hears what a transfer the receiver never held gets: unknown, which for this one is "no answer"
+        let record = try #require(outgoing.load(id: id))
+        let (second, again) = try sender(h, files: [file], record: record, outgoing: outgoing)
+        second.start()
+        #expect(await h.until({ again.end.get != nil && h.receiverEnds.count == 2 }, seconds: 20))
+        #expect(again.end.get == .noAnswer)
+        #expect(h.receiverEnds.all.last == .notOurs)
+        #expect(h.questions.count == 1)  // no second question
+        #expect(h.visibleNames.isEmpty)
+    }
+
+    @Test func aDeclineTheSenderNeverReadIsNoAnswerToo() async throws {
+        let h = try await SessionHarness()
+        defer { h.stop() }
+        h.book = SuperDropReceiveBook()
+        let outgoing = outgoingFiles(h)
+        let file = try bigFile(h, "Report.bin", bytes: 400_000)
+        let (first, log) = try sender(h, files: [file], outgoing: outgoing)
+        first.start()
+        #expect(await h.until { h.questions.count == 1 })
+        let id = h.questions.all[0].offer.id
+        await blindSender(first) {
+            h.sessions.all[0].decline()
+            #expect(await h.until { h.receiverEnds.count == 1 })
+        }
+        #expect(await h.until({ log.end.get != nil }, seconds: 20))
+        #expect(log.end.get == .paused)
+        let record = try #require(outgoing.load(id: id))
+        let (second, again) = try sender(h, files: [file], record: record, outgoing: outgoing)
+        second.start()
+        #expect(await h.until({ again.end.get != nil }, seconds: 20))
+        #expect(again.end.get == .noAnswer)  // the same answer for "declined" and "never asked": nothing says which
+        #expect(h.questions.count == 1)
+        #expect(h.visibleNames.isEmpty)
+    }
 }

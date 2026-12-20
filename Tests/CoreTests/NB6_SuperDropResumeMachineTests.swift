@@ -32,6 +32,13 @@ struct NB6_SuperDropResumeMachineTests {
         _ = asking.handle(.start)
         _ = asking.handle(.received(.hello(versions: [1], name: "B", os: "mac")))
         #expect(asking.handle(.connectionClosed) == [.finish(.noAnswer)])
+        // ... unless the transfer is written down: then the answer may have been said, so it is a pause and `resume` finds out (§13.3)
+        var written = SuperDropSendMachine(offer: Self.offer, helloName: "A", os: "mac")
+        written.peerResumes = true
+        written.holdsRecord = true
+        _ = written.handle(.start)
+        _ = written.handle(.received(.hello(versions: [1], name: "B", os: "mac")))
+        #expect(written.handle(.connectionClosed) == [.finish(.paused)])
     }
 
     @Test func cancelWhilePausedOrSendingEndsItForGood() {

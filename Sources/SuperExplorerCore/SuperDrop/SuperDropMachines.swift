@@ -428,9 +428,16 @@ public struct SuperDropSendMachine: Sendable {
     public private(set) var at: Int64 = 0
     public private(set) var skipped: [SuperDropSkip] = []
 
-    public init(offer: SuperDropOffer, helloName: String, os: String, resuming shape: Shape? = nil) {
+    /// A line that breaks while the answer is awaited cannot tell whether the person said yes: with the transfer written down (§13.3) it pauses
+    /// and asks to resume like any other break. Set by the session once the record is on disk.
+    public var holdsRecord = false
+    /// A resume of a transfer that was never seen accepted (§13.3): the receiver's `unknown` then means "no answer", not "it forgot".
+    private let unanswered: Bool
+
+    public init(offer: SuperDropOffer, helloName: String, os: String, resuming shape: Shape? = nil, unanswered: Bool = false) {
         self.offer = offer
         self.shape = shape
+        self.unanswered = unanswered && shape != nil
         hello = .hello(versions: SuperDropVersions.supported, name: helloName, os: os)
     }
 
@@ -461,7 +468,8 @@ public struct SuperDropSendMachine: Sendable {
             return phase == .sending || phase == .awaitSaved ? [.send(.cancel(id: offer.id))] + end(.failed(.timedOut)) : []
         case .connectionClosed:
             // the receiver closes the line when its question runs out (§9.3 rule 9): to the sender that is "no answer"
-            if phase == .awaitAnswer { return end(.noAnswer) }
+            // unless the transfer is written down: then the answer may have been said, and `resume` finds out (§13.3)
+            if phase == .awaitAnswer { return holdsRecord ? end(.paused) : end(.noAnswer) }
             // a resume attempt that never got through (the computer is not there yet) is just another pause (§13.7)
             if shape != nil, phase == .awaitHello || phase == .awaitHave || phase == .awaitGo { return end(.paused) }
             return pausesOnLoss ? end(.paused) : end(.failed(.connectionLost))
@@ -542,7 +550,10 @@ public struct SuperDropSendMachine: Sendable {
             return []
         case (_, .error(let code, _, _)):
             switch code {
-            case "unknown": return shape != nil ? end(.peerForgot) : end(.failed(.peerError(code)))
+            case "unknown":
+                // for a transfer that was never seen accepted, "I do not hold it" is what an unanswered or declined question looks like (§13.3)
+                if shape != nil { return unanswered ? end(.noAnswer) : end(.peerForgot) }
+                return end(.failed(.peerError(code)))
             case "later": return shape != nil ? end(.paused) : end(.failed(.peerError(code)))
             case "space": return end(.noSpace)
             case "busy": return end(.busy)

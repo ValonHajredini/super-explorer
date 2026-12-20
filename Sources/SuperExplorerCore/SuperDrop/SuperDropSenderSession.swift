@@ -98,7 +98,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
         self.record = record
         skippedSet = Set(record?.skipped ?? [])
         let shape = record == nil ? nil : SuperDropSendMachine.Shape(isFile: manifest.entries.map { !$0.isFolder && $0.link == nil }, size: manifest.entries.map(\.size))
-        machine = SuperDropSendMachine(offer: offer, helloName: helloName, os: os, resuming: shape)
+        machine = SuperDropSendMachine(offer: offer, helloName: helloName, os: os, resuming: shape, unanswered: record?.unanswered == true)
         self.pieceBytes = max(1, min(pieceBytes, SuperDropFrame.maxPieceBytes))
         self.throttleMilliseconds = throttleMilliseconds
         self.helloSeconds = helloSeconds
@@ -166,6 +166,13 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
                     onPhase?(.waiting)
                 }
                 if case .offer = message {
+                    // written down before the answer: a break from here on may or may not have come after "yes" (§13.3)
+                    if record == nil, speaksResume, machine.peerResumes, let outgoing {
+                        let made = SuperDropOutgoingRecord.make(manifest: manifest, offer: offer, peer: expectedPeer, peerName: recordedName, unanswered: true)
+                        record = made
+                        outgoing.write(made)
+                        machine.holdsRecord = true
+                    }
                     helloTimer?.cancel()
                     answerTimer = after(answerSeconds) { [weak self] in self?.run(.answerTimeout) }
                     onPhase?(.waiting)
@@ -203,9 +210,10 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
                     return entry.isFolder || entry.link != nil || skippedSet.contains(index) ? 0 : entry.size + (entry.mac?.bigBytes ?? 0)
                 }, next: from, at: firstAt)
             nextFile = 0
+            record?.unanswered = nil
             saveRecord()
-        } else if record == nil, speaksResume, machine.peerResumes, outgoing != nil {
-            record = SuperDropOutgoingRecord.make(manifest: manifest, offer: offer, peer: expectedPeer, peerName: recordedName)
+        } else if record?.unanswered == true {
+            record?.unanswered = nil  // the receiver said yes
             saveRecord()
         }
         onPhase?(.sending)

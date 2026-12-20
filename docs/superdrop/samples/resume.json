@@ -1,5 +1,5 @@
 {
- "about": "Rule book \u00a713 as tables. Both apps (Mac, Windows) must give exactly these answers. `who_may_resume`: what a receiver answers to `resume {id}` on a line whose certificate showed the peer. `changed_file`: whether a file that is not yet finished is sent again from byte 0 (\u00a713.6). `progress_after_have`: the sender's bar after `have` (\u00a713.4 rule 5). `contact_limit`: whether a paused transfer has stopped waiting (\u00a713.8); times are seconds.",
+ "about": "Rule book §13 as tables. Both apps (Mac, Windows) must give exactly these answers. `who_may_resume`: what a receiver answers to `resume {id}` on a line whose certificate showed the peer. `changed_file`: whether a file that is not yet finished is sent again from byte 0 (§13.6). `progress_after_have`: the sender's bar after `have` (§13.4 rule 5). `contact_limit`: whether a paused transfer has stopped waiting (§13.8); times are seconds. `break_before_the_answer_is_seen`: a sender whose line broke after it sent the offer and the list and before it read the answer (§13.3) resumes; `receiver` is what the receiver is in when the resume arrives, `answer` its reply, `sender_shows` what the sender ends as.",
  "who_may_resume": [
   {
    "name": "held for this computer",
@@ -263,6 +263,58 @@
    "now": 1003,
    "limit": 2,
    "expired": true
+  }
+ ],
+ "break_before_the_answer_is_seen": [
+  {
+   "name": "the person said yes before the line broke",
+   "receiver": "accepted and holds it",
+   "held_for": "A",
+   "asked_by": "A",
+   "answer": "have",
+   "sender_shows": "continues"
+  },
+  {
+   "name": "the person said yes and the transfer has since finished",
+   "receiver": "finished and saved",
+   "held_for": null,
+   "finished_for": "A",
+   "asked_by": "A",
+   "answer": "saved",
+   "sender_shows": "done"
+  },
+  {
+   "name": "the question was never answered: it died with its line",
+   "receiver": "holds nothing",
+   "held_for": null,
+   "asked_by": "A",
+   "answer": "error unknown",
+   "sender_shows": "No answer"
+  },
+  {
+   "name": "the person said no",
+   "receiver": "holds nothing",
+   "held_for": null,
+   "asked_by": "A",
+   "answer": "error unknown",
+   "sender_shows": "No answer"
+  },
+  {
+   "name": "another computer asks for the id of an accepted transfer",
+   "receiver": "accepted and holds it",
+   "held_for": "A",
+   "asked_by": "B",
+   "answer": "error unknown",
+   "sender_shows": "No answer"
+  },
+  {
+   "name": "the receiver cannot answer now",
+   "receiver": "another program of this user holds it",
+   "held_for": null,
+   "elsewhere": true,
+   "asked_by": "A",
+   "answer": "error later",
+   "sender_shows": "Paused"
   }
  ]
 }

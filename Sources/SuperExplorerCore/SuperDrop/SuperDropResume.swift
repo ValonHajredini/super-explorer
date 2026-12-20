@@ -454,15 +454,17 @@ public struct SuperDropOutgoingRecord: Codable, Equatable, Sendable {
     public var contact: Double
     /// How many bytes had been sent when the record was written (the paused row's bar after a restart; not a wire value).
     public var bytes: Int64?
+    /// Written when the offer went out, before any answer (§13.3): the receiver has not been seen to accept. Cleared once it did (nil = accepted).
+    public var unanswered: Bool?
 
-    public static func make(manifest: SuperDropManifest, offer: SuperDropOffer, peer: SuperDropID, peerName: String, now: Date = Date()) -> SuperDropOutgoingRecord {
+    public static func make(manifest: SuperDropManifest, offer: SuperDropOffer, peer: SuperDropID, peerName: String, unanswered: Bool = false, now: Date = Date()) -> SuperDropOutgoingRecord {
         SuperDropOutgoingRecord(
             id: offer.id, peer: peer.string, peerName: peerName,
             offer: String(decoding: SuperDropMessages.encode(.offer(offer)), as: UTF8.self),
             parts: manifest.parts(id: offer.id).map { String(decoding: SuperDropMessages.encode($0), as: UTF8.self) },
             tops: manifest.tops.map { Top(source: $0.source, wireName: $0.wireName, isFolder: $0.isFolder) },
             items: manifest.entries.map { Item(top: $0.top, diskRelative: $0.diskRelative, mtimeNs: $0.mtimeNs, device: $0.device, inode: $0.inode) },
-            created: now.timeIntervalSince1970, contact: now.timeIntervalSince1970)
+            created: now.timeIntervalSince1970, contact: now.timeIntervalSince1970, unanswered: unanswered ? true : nil)
     }
 
     /// The manifest and the offer again, with the sizes that changed since applied. `nil` = the record does not hold together.
