@@ -17,8 +17,11 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         public var hasRoom: Bool
         /// Not nil: the question is shown only because a file is bigger than the volume can hold (the number is the most a file may be there); Accept is off.
         public var tooLargeLimit: Int64?
+        /// NB7: the sender says it speaks the pairing section (hello `pair:1`): a code will come.
+        public var peerPairs: Bool
 
-        public init(offer: SuperDropOffer, peer: SuperDropID, peerName: String, peerOS: SuperDropOS, hasRoom: Bool, tooLargeLimit: Int64? = nil) {
+        public init(offer: SuperDropOffer, peer: SuperDropID, peerName: String, peerOS: SuperDropOS, hasRoom: Bool, tooLargeLimit: Int64? = nil, peerPairs: Bool = false) {
+            self.peerPairs = peerPairs
             self.offer = offer
             self.peer = peer
             self.peerName = peerName
@@ -28,7 +31,9 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         }
     }
 
-    public enum Verdict: Sendable { case show, busy }
+    /// `.busy`: another question from the same computer is open. NB7 (§14.10): `.blocked` — the person blocked this computer, answered like `busy` and never shown;
+    /// `.limited` — a stranger asked too often, answered like `busy` plus how long to wait.
+    public enum Verdict: Sendable, Equatable { case show, busy, blocked, limited(waitSeconds: Int) }
 
     private let line: SuperDropLine
     private let destination: URL
@@ -84,6 +89,30 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
 
     /// Asked when a question is ready: `.busy` when another question from the same computer is open.
     public var onQuestion: (@Sendable (Question) -> Verdict)?
+    // NB7: pairing (rule book §14)
+    /// This computer's own ID; set it to speak the pairing section (the hello then says `pair:1`). The login helper leaves it nil: it never pairs.
+    public var me: SuperDropID?
+    /// A line that only wants to pair (`pair` with `alone`): may it? `.show` lets it, anything else is answered `error busy` and the line is closed. Never shown to the person.
+    public var onPairingRequest: (@Sendable (SuperDropID, String) -> Verdict)?
+    /// Does this computer want the other one to start a pairing (it does not trust it yet)? Asked at the other's hello; `true` sends `pairwant`.
+    public var wantsPairing: (@Sendable (SuperDropID) -> Bool)?
+    /// The pairing's code is known (on the line's queue).
+    public var onPairCode: (@Sendable (String) -> Void)?
+    /// The pairing ended (once). `alone`: this line existed only for it.
+    public var onPairResult: (@Sendable (SuperDropPairingResult, _ alone: Bool) -> Void)?
+    /// The other computer started a pairing (before its code is known): `alone`.
+    public var onPairStarted: (@Sendable (_ alone: Bool, _ peerName: String, _ peerOS: SuperDropOS) -> Void)?
+    /// Tests: seconds a pairing may take.
+    public var pairingSeconds = Double(SuperDropPairCode.timeoutSeconds)
+    private var pairing: SuperDropPairingEngine?
+    private var speaksPairing = false
+    private var pairAlone = false
+    private var pairRefused = false
+    /// The question was put to the app (its verdict is in); a `pair` that came earlier waits for it (§14.10: no code before the computer is let in).
+    private var pairAsked = false
+    /// The transfer is over but the line stays until the pairing under way has its result (§14.5: files and trust are independent).
+    private var lingering = false
+    private var pendingPair: SuperDropMessage?
     /// Bytes of all files received so far.
     public var onBytes: (@Sendable (Int64) -> Void)?
     /// The file now being received (its path in the list) and how many files are finished.
@@ -127,7 +156,14 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         line.onReady = { [self] peer in ready(peer) }
         line.onFrame = { [self] frame in received(frame) }
         line.onBadFrame = { [self] in run(machine.handle(.malformed)) }
-        line.onEnd = { [self] _ in run(machine.handle(.connectionClosed)) }
+        line.onEnd = { [self] _ in
+            if lingering {
+                pairing?.cancel()
+                endLinger()
+                return
+            }
+            run(machine.handle(.connectionClosed))
+        }
         line.start()
     }
 
@@ -136,6 +172,12 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     public func accept() { line.queue.async { [self] in acceptNow() } }
     public func decline() { line.queue.async { [self] in run(machine.handle(.userDeclined)) } }
     public func cancel() { line.queue.async { [self] in run(machine.handle(.userCancelled)) } }
+    /// This side's person pressed "They match" (`true`) or "They don't match" (`false`) (§14.5).
+    public func pairingPress(_ ok: Bool) { line.queue.async { [self] in pairing?.press(ok) } }
+    /// "Not now": end the pairing with nothing stored and nothing said to the other side but the line's end (the transfer, if any, goes on).
+    public func cancelPairing() { line.queue.async { [self] in pairing?.cancel() } }
+    /// The code the pairing shows, once known.
+    public var pairingCode: String? { line.queue.sync { pairing?.code } }
     /// Put the transfer away: the line is closed and the transfer waits for the sender (quit, §13.9). The end reaches `onEnd` as `.paused` once the record is written.
     public func pause() { line.queue.async { [self] in line.close() } }
     /// Break the line as a cable pulled out would (tests only: the e2e seam `superdrop.test.cut-line`).
@@ -173,6 +215,19 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     }
 
     private func received(_ frame: SuperDropFrame) {
+        if lingering {
+            // only the pairing is still alive on this line
+            if case .control(let json) = frame, case .success(let message) = SuperDropMessages.decode(json) {
+                switch message {
+                case .pairNonce, .pairOpen, .pairMatch: pairing?.received(message)
+                case .ping: break
+                default: pairing?.cancel()
+                }
+            } else {
+                pairing?.cancel()
+            }
+            return
+        }
         guard !ended else { return }
         switch frame {
         case .control(let json):
@@ -182,12 +237,14 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                 run(machine.handle(.malformed))
             case .success(let message):
                 if case .ping = message { return }  // a ping proves the line lives, not that the transfer moves (§13.2)
+                if handlePairing(message, json: json) { return }
                 armIfAccepted()
                 if case .hello(_, let name, let os) = message {
                     peerName = SuperDropName.clean(name)
                     peerOS = SuperDropOS(token: os)
                     speaksResume = book != nil && SuperDropMessages.helloAdvertisesResume(json)
                     machine.peerResumes = speaksResume
+                    speaksPairing = me != nil && SuperDropMessages.helloAdvertisesPairing(json)
                 }
                 if case .resume(let id) = message, speaksResume, machine.phase == .awaitOffer { return handleResume(id) }
                 if case .offer(let offer) = message {
@@ -197,6 +254,9 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                 if case .list = message, speaksResume { partTexts.append(String(decoding: json, as: UTF8.self)) }
                 run(machine.handle(.received(message)))
                 if case .hello = message, speaksResume, !ended { line.startKeepAlive(pingSeconds: pingSeconds, deadSeconds: deadSeconds) }
+                if case .hello = message, speaksPairing, !ended, let peer, wantsPairing?(peer) == true {
+                    line.send(.control(SuperDropMessages.encode(.pairWant)))  // §14.4: this side does not trust the sender yet — it may start
+                }
                 if case .change(_, let files) = message, isRestored, !ended { noteChanges(files) }
                 if !namesTold, !ended, machine.list?.isComplete == true, let report = machine.namesReport {
                     namesTold = true
@@ -215,6 +275,68 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             }
             onBytes?(machine.bytesReceived)
             noteData(bytes.count)
+        }
+    }
+
+    /// The pairing messages (§14.3), taken before the machine sees them: it would end the line on a message it does not know. `true` when `message` was one.
+    private func handlePairing(_ message: SuperDropMessage, json: Data) -> Bool {
+        switch message {
+        case .pair(_, let alone):
+            guard speaksPairing, let me, let peer, pairing == nil else {
+                run(machine.handle(.malformed))  // a computer that did not say `pair:1`, or a second pairing on the line
+                return true
+            }
+            if alone {
+                // a line made only to pair: no offer will come, so the hello timer is let go and the pairing's own limit takes its place (§14.6)
+                helloTimer?.cancel()
+                let verdict = onPairingRequest?(peer, peerName) ?? .show
+                guard verdict == .show else {
+                    line.send(.control(SuperDropMessages.encode(.error(code: "busy", id: nil, index: nil))))
+                    finish(.busy)
+                    return true
+                }
+            } else if pairRefused {
+                return true  // the question was refused: no code for this computer (§14.10)
+            } else if !pairAsked {
+                pendingPair = message  // the offer is still being read: answered once the computer is let in
+                return true
+            }
+            pairAlone = alone
+            let engine = SuperDropPairingEngine(role: .responder, me: me, peer: peer, queue: line.queue, timeoutSeconds: pairingSeconds) { [weak self] message in
+                guard let self, !ended || lingering else { return }
+                line.send(.control(SuperDropMessages.encode(message)))
+            }
+            engine.onCode = { [weak self] code in self?.onPairCode?(code) }
+            engine.onResult = { [weak self] result in self?.pairingEnded(result) }
+            pairing = engine
+            onPairStarted?(alone, peerName, peerOS)
+            engine.received(message)
+            return true
+        case .pairNonce, .pairOpen, .pairMatch:
+            guard let pairing else {
+                run(machine.handle(.malformed))  // a pairing message with no pairing under way
+                return true
+            }
+            pairing.received(message)
+            return true
+        case .pairWant:
+            run(machine.handle(.malformed))  // only a receiver says it
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func pairingEnded(_ result: SuperDropPairingResult) {
+        onPairResult?(result, pairAlone)
+        if lingering {
+            endLinger()
+            return
+        }
+        if result == .failed {
+            finish(.failed(.protocolViolation))
+        } else if pairAlone {
+            finish(result == .timedOut ? .failed(.timedOut) : .pairingOnly)
         }
     }
 
@@ -237,16 +359,23 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         for action in actions {
             switch action {
             case .send(let message):
-                if !ended { line.send(.control(SuperDropMessages.encode(message, resume: book != nil))) }
+                if !ended { line.send(.control(SuperDropMessages.encode(message, resume: book != nil, pair: me != nil))) }
             case .ask(let offer, let hasRoom, let limit):
                 helloTimer?.cancel()
                 guard let peer else { break }
-                let question = Question(offer: offer, peer: peer, peerName: peerName, peerOS: peerOS, hasRoom: hasRoom, tooLargeLimit: limit)
+                let question = Question(offer: offer, peer: peer, peerName: peerName, peerOS: peerOS, hasRoom: hasRoom, tooLargeLimit: limit, peerPairs: speaksPairing)
                 let verdict = onQuestion?(question) ?? .show
-                if verdict == .busy {
-                    run(machine.handle(.busy))
-                } else if hasRoom {
-                    answerTimer = after(answerSeconds) { [weak self] in self?.run { $0.handle(.answerTimeout) } }
+                pairAsked = true
+                if verdict != .show { pairRefused = true }
+                switch verdict {
+                case .busy, .blocked: run(machine.handle(.busy))
+                case .limited(let wait): run(machine.handle(.limited(waitSeconds: wait)))
+                case .show:
+                    if hasRoom { answerTimer = after(answerSeconds) { [weak self] in self?.run { $0.handle(.answerTimeout) } } }
+                    if let waiting = pendingPair, !ended {
+                        pendingPair = nil
+                        _ = handlePairing(waiting, json: Data())
+                    }
                 }
             case .beginWriting:
                 beginWriting()
@@ -513,6 +642,25 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         }
     }
 
+    /// The transfer ended in a way that leaves the line sound: a pairing on it is not cut off with it (§14.5).
+    static func lingers(after outcome: SuperDropOutcome) -> Bool {
+        switch outcome {
+        // a question nobody answered is closed by its receiver (§9.3 rule 9): the sender hears "No answer" from that close, so nothing lingers
+        case .done, .declined, .noSpace, .tooLarge: true
+        default: false
+        }
+    }
+
+    private func endLinger() {
+        guard lingering else { return }
+        lingering = false
+        pairing = nil
+        onPairCode = nil
+        onPairResult = nil
+        onPairStarted = nil
+        line.finish()
+    }
+
     private func finish(_ outcome: SuperDropOutcome) {
         guard !ended else { return }
         ended = true
@@ -547,10 +695,22 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         }
         holder = nil
         if outcome == .done { names = machine.namesReport }
-        if superseded { line.close() } else { line.finish() }
+        let linger = !superseded && pairing?.isRunning == true && Self.lingers(after: outcome)
+        if superseded { line.close() } else if !linger { line.finish() }
         onEnd?(outcome, outcome == .done ? saved : [])
         // let go of everything the app hung on this session (they point back at it): it is released with its line
+        if linger {
+            lingering = true
+        } else {
+            pairing?.cancel()
+            pairing = nil
+            onPairCode = nil
+            onPairResult = nil
+            onPairStarted = nil
+        }
         onQuestion = nil
+        onPairingRequest = nil
+        wantsPairing = nil
         onBytes = nil
         onFile = nil
         onAccepted = nil

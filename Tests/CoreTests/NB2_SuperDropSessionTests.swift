@@ -31,6 +31,10 @@ final class SessionHarness: @unchecked Sendable {
     let queue = DispatchQueue(label: "test.harness.receiver")
     /// NB6: set it and every receiving session speaks resume (§13) and holds an accepted transfer in it.
     nonisolated(unsafe) var book: SuperDropReceiveBook?
+    /// NB7: what a test adds to every receiving session before it starts (the pairing hooks, the admission rule).
+    nonisolated(unsafe) var configure: (@Sendable (SuperDropReceiverSession) -> Void)?
+    /// NB7: the question hook replaces the default one (which shows every question).
+    nonisolated(unsafe) var verdict: (@Sendable (SuperDropReceiverSession.Question) -> SuperDropReceiverSession.Verdict)?
 
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var receiverID: SuperDropID { receiverTLS.id }
@@ -57,8 +61,9 @@ final class SessionHarness: @unchecked Sendable {
                 freeBytes: { [freeBytes] in freeBytes }, rules: rules, answerSeconds: answerSeconds, idleSeconds: idleSeconds)
             session.onQuestion = { [self] question in
                 questions.add(question)
-                return .show
+                return verdict?(question) ?? .show
             }
+            configure?(session)
             session.book = book
             session.onBytes = { [self] bytes in receivedBytes.set(bytes) }
             session.onEnd = { [self] outcome, urls in

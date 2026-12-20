@@ -18,13 +18,13 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/paths.json` | §9.10: a list path → the path written on a **Mac** receiver (numbered when two names are one), or the reason the whole transfer is refused |
 | `samples/names.json` | §11: one component, or a whole list, + the receiving system (`mac` / `windows`) → the names written, and what counts as changed. Made by `samples/make_names.py`, an implementation that shares no code with the Mac app |
 | `samples/certificate.json` | §8.2, §8.3: a certificate → the public key → the ID |
+| `samples/pairing.json` | §14: the commitment, the six digits and their display for each vector, which openings open a commitment, which pairing messages are valid, which name pairs collide. Made by `samples/make_pairing.py`, an implementation that shares no code with the Mac app |
 | `samples/resume.json` | §13: who may resume a transfer, which files start again after a pause, the progress after a `have`, and when no contact has lasted too long. The messages of §13 are in `samples/frames.json` |
 
-**Status of this version (NB6):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
+**Status of this version (NB7):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
 to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. **Every name arrives
 safely on the other system** (§11: the receiving system's own name rules, the sender is told which names were changed) and **a file the receiving disk cannot
-hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Not yet: "trusted computers" (NB7)
-(§9.7 lists the names that are reserved for them). §6 says what the hello is NOT.
+hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Not yet: sending without asking (§9.7 lists the reserved name). §6 says what the hello is NOT.
 
 ---
 
@@ -231,7 +231,7 @@ A Windows app need not produce **the same bytes** (the serial and the signature 
 whose public key is the identity key and that the system's TLS stack accepts for both server and client use. **What a peer checks** is
 only §8.3. A peer MUST NOT look at the dates, the subject, the issuer, the extensions or the chain: the certificate is self-signed on
 purpose, and the TLS stack is told to accept any chain so that the one check below is the only one. (Trust in a computer the person
-knows is a later story, NB7: it will add to §8.3, never replace it.) `samples/certificate.json` is a certificate made by another tool
+knows is §14, NB7: it adds to §8.3, never replaces it.) `samples/certificate.json` is a certificate made by another tool
 and the ID that must come out of it.
 
 ### 8.3 Whose line is this (the one check)
@@ -383,8 +383,8 @@ transfers panel's row: done of total, the file being received, the speed ("12 MB
 
 ### 9.5 The offer asks, the person decides
 
-An `offer` is only a request. An app never accepts by itself: there is no "auto accept" in this version (NB7 adds trusted computers
-and will say what changes here).
+An `offer` is only a request. An app never accepts by itself: there is no "auto accept" in this version. NB7's trusted computers (§14) change nothing here: a trusted computer
+is still asked about every transfer; trust adds a check mark and a code to compare, and refusals for blocked computers and strangers who ask too often, never an automatic yes.
 
 ### 9.6 Sizes
 
@@ -398,7 +398,7 @@ exist so that later stories add them without a new version:
 
 - (NB5b used its reservation: links are `{"p":…,"l":"target"}` entries and what a file carries beyond its bytes is the entry's `m`, both in §12. NB5 itself added `largest`, `decline` `size` + `max` and `saved` `names`.)
 - NB6 used its reservation (§13): `resume` (a hello member and a message), `have`, `file` `at`, and added `ping`, `change`, `go` and the error codes `unknown` and `later`. Still reserved for per-piece checks: `pieces` (SHA-256 of each piece), `pieceSize`.
-- NB7 (trusted computers): `proof`, `contact`, `autoAccept`.
+- NB7 used none of its reservation for files: it added `pair` (a hello member and a message), `pairnonce`, `pairopen`, `pairmatch`, `pairwant` and `decline` `wait` (§14). Still reserved: `proof`, `contact`, `autoAccept` ("send without asking" is a later switch, NB9).
 
 ### 9.8 What a reader does with what it does not know
 
@@ -900,4 +900,160 @@ A paused transfer does not make the Mac stay awake. When it continues, the row g
 
 ---
 
-*Sections 14 on are added by later stories: trusted computers (NB7), keeping a computer on the map when it vanishes without saying goodbye (NB10).*
+## 14. Trusting a computer, blocking one, and not being flooded (NB7)
+
+*Added by NB7. Nothing in §1–§13 changes meaning; §8.2's last sentence, §9.5 and §9.7 gain the words this section needs.*
+
+§8.3 proves **which key** is on the other end of a line. It cannot say **whose** key that is: a name in a hello is a claim, and a computer on the same network
+can call itself "OFFICE-PC". This section lets two people **check with their own eyes** that the two computers they are looking at are the two computers
+they mean, and then remember it. It adds **a check to the person's judgement, never a replacement for §8.3**: the line, the ID and every rule of §9–§13
+stay as they are, and **a trusted computer is still asked about every file** (§9.5: there is no automatic accept in this version; `autoAccept` stays reserved, §9.7).
+
+### 14.1 What the person sees (the words an app must be able to say)
+
+| Where | What |
+|---|---|
+| The receiver's question (card, popover, notification) from a computer that is **not** trusted | "Code 482 913 — check that OFFICE-PC shows the same", a **They match** and a **They don't match** button next to Accept / Decline, and **Block** |
+| The sender's status line | "Ask them to check code 482 913" and its own **They match** / **They don't match** |
+| A person who chose "Trust…" on a node (no file) | the other side gets a card "ANNA-MBP wants to trust this Mac — code 482 913" with **They match** and **Not now** (and **Block**) |
+| A computer both sides pressed "They match" for | a green check (`checkmark.seal.fill`, the system's green) on its node, on its cards and in the lists, until the person says **Stop Trusting** |
+| Pressed "They don't match" on either side | "The codes don't match. Someone may be between you and OFFICE-PC. Nothing was trusted." |
+| A computer that is **not** a trusted one but has a trusted one's name (§14.9) | "Not the OFFICE-PC you trust" — on its node, its question card and its notification, and **no check** |
+| A stranger that asked too often (§14.8) | on its own screen: "OFFICE-PC isn't taking more questions from you right now. Try again in 9 minutes." |
+
+Accepting or declining files **never depends on** trust and never decides it. A code is shown only to a computer that may ask (§14.7): a blocked or limited computer is never shown one.
+
+### 14.2 Saying that this app can (the hello)
+
+A computer that speaks this section adds **`"pair":1`** to its `hello` (§9.2). Everything in §14.3–§14.6 is used only when **both** hellos carry it; a computer talking to a peer without
+it asks no code, shows no code and stores nothing. A reader that does not know the member ignores it (§9.8).
+
+### 14.3 The code: a commitment first, then both nonces
+
+The pairing runs **on the already authenticated line** (§8), at the same time as the offer. The two sides have fixed roles for the line: the **initiator** is the side that opened the TLS connection
+(the sender, or the side that chose "Trust…"), the **responder** is the side that accepted it. `ID_I` and `ID_R` are the **20 raw bytes** of §3 (not their text), initiator first. A **nonce** is **32
+random bytes** drawn fresh for every attempt; a nonce is written in a message as **64 lower-case hexadecimal digits**.
+
+```
+initiator                                         responder
+   │  pair      {commit = SHA-256("superdrop-pair-commit-v1" ‖ ID_I ‖ ID_R ‖ nonce_I)}  │
+   │ ─────────────────────────────────────────────────────────────────────────────────► │
+   │  pairnonce {n = nonce_R}                                                            │
+   │ ◄───────────────────────────────────────────────────────────────────────────────── │
+   │  pairopen  {n = nonce_I}      (both now compute and show the code)                  │
+   │ ─────────────────────────────────────────────────────────────────────────────────► │
+```
+
+The text `"superdrop-pair-commit-v1"` and `"superdrop-pair-v1"` are the ASCII bytes with no terminator. The **commitment is sent before the other nonce is known**: the initiator can no longer
+choose its nonce to steer the six digits, and the responder's nonce is sent before the initiator's is opened, so neither side can pick a code. The responder, on `pairopen`, recomputes the
+commitment from the opened nonce; **if it differs the pairing fails and the line is closed** (§14.6).
+
+The six digits are
+
+```
+digest = SHA-256("superdrop-pair-v1" ‖ ID_I ‖ ID_R ‖ nonce_I ‖ nonce_R)
+code   = (the first four bytes of digest, as one big-endian unsigned 32-bit number) mod 1 000 000
+```
+
+shown as six digits **zero-padded** with one **space** between the groups of three: `482 913`, `000 005`, `100 002`. (An app may show a thin space or a larger gap; the characters it makes the person
+read are these six digits.) Because the **IDs are inside** the hash, a person in the middle who terminates the line to each computer with its own keys makes the two sides compute **different**
+codes (their IDs are different) and the people see it.
+One guess in a million is the most an attacker who cannot choose the code gets per attempt, which is why §14.8 limits attempts.
+
+### 14.4 Who starts
+
+| Situation | What happens |
+|---|---|
+| A sender connects to a receiver it does **not** trust | the sender is the initiator and starts the pairing right after the offer (`pair`, §14.3) |
+| The sender **already trusts** the receiver, the receiver does not trust the sender | the receiver says **`pairwant`** (`{"t":"pairwant"}`, no other member) right after its hello; the sender then starts the pairing and, because it trusts the receiver already, **confirms the code on its own** (it sends `pairmatch` `true` as soon as the code is known). Only the receiver's person has to press |
+| The receiver already trusts the sender | the receiver confirms by itself the same way; only the sender's person presses |
+| Both already trust each other | no pairing: nothing is shown (a trusted computer's question carries the check, §14.1) |
+| "Trust…" with no file | the person's computer opens a line, sends its hello and **`pair` with `"alone":true`** (no offer follows; the line exists for the pairing only). The responder shows its request card (§14.1) |
+
+The responder **does not answer a `pair` before it has decided to let the computer ask at all** (§14.7): a `pair` that arrives with the offer, before the verdict, is held until the verdict. A
+`pair` for a computer that was refused is never answered. Both a `pair` and a `pairwant` on a line whose hello did not say `pair:1` end the line with `error protocol`. A **resumed** transfer (§13)
+does not pair (its two sides were agreed already).
+
+### 14.5 Both people press; the line carries it
+
+When a person presses on a side, that side sends **`pairmatch`** `{"t":"pairmatch","ok":true}` (**They match**) or `{"t":"pairmatch","ok":false}` (**They don't match**) — the member `ok` is a JSON
+**boolean** (a number or a string is a bad message). A side marks the other computer trusted **only when it has pressed yes itself AND a `pairmatch` with `ok: true` has arrived from the other side**;
+whichever comes first waits for the other. A `pairmatch` with `ok: false`, from either side, ends the pairing with **nothing stored** on either computer and the "codes don't match" message on both.
+A side answers once: a second `pairmatch` from the other side, or a press after the answer, changes nothing (a second `pairmatch` from the other side is a repeat: the pairing fails). A
+`pairmatch` before the code is known is a violation, too.
+
+**Trusted is stored on each side on its own**, from its own two facts. If A has trusted B but B has since removed A, A's next send gives B a fresh code; A's side confirms by itself (§14.4), so B's one press is
+enough to be trusted by B. Trust is **local**: nothing on the wire says "I trust you" after the pairing is over.
+
+### 14.6 When a pairing ends, and with what
+
+The messages of §14.3 are only valid in this order: `pair` (responder, once) → `pairnonce` (initiator, once) → `pairopen` (responder, once) → `pairmatch` from each side (once). **Anything else is a violation**:
+a message out of turn or from the wrong side, a repeat (a replayed nonce included), a nonce or commitment that is not exactly 64 lower-case hex digits, a `pairopen` that does not open the commitment, a
+`pairmatch` whose `ok` is not a boolean. A violation ends the pairing **and closes the line** with `error` `protocol` (§9.3 rule 4); **nothing is stored and no code stays on screen**.
+
+A pairing that has no result **two minutes after its first message** ends with nothing stored ("Trusting OFFICE-PC timed out. Nothing was trusted."). The line closing for any reason before a result
+ends it, too, with nothing stored. A pairing may **outlive the file transfer** it started with (it is the person's comparison, not the transfer's): the line stays open until the pairing is over
+or the two minutes are up, then it is closed by the side that sent or read last (§9.3 rule 13). A question that **nobody answered** is the exception: the receiver closes the line as §9.3 rule 9 says (the sender reads that as "No answer"), and a pairing on it ends with it. A person can end it at once with **Not now** or **Block**; the transfer is untouched by that.
+
+### 14.7 Blocked computers
+
+A person can **Block** a computer from its node menu, from a stranger's question card or pairing card, and **Unblock** it in Settings. The block is by **ID** (§3), never by name.
+A computer that is blocked is refused **at the earliest point**, before any card, notification, badge, sound or code exists on the person's screen:
+
+* on a **question**: the offer is answered `decline` with reason **`busy`** and the line is closed, as for a computer that asked twice (§9.3 rule 8). `blocked` is **not** a reason on the wire. A block must not tell the
+  blocked computer that it was blocked: it only learns what it learns from a busy one ("OFFICE-PC is busy"), which keeps the person from being asked "why?" again and again and keeps an attacker from knowing the block worked.
+  The refusal does **not** carry `wait` (a busy computer does not say when it is free; a limited one does, §14.8).
+* on a **pairing with no file** (`pair` with `alone`): `error` with code `busy` and the line is closed.
+* the computer may still **appear on the map**, drawn as blocked.
+
+A computer is on **at most one** of the two lists (trusted, blocked). Blocking a trusted computer removes the trust; trusting a blocked one is only possible after unblocking it. A reader of a stored list that has
+one ID on both treats it as **blocked** (the safer reading).
+
+### 14.8 Strangers are limited, trusted computers are not
+
+A computer that is **neither trusted nor blocked** (a stranger) may ask at most
+
+* **3 questions per computer**, and
+* **12 questions in all strangers together,**
+
+in any **600 seconds** (a sliding window, counted from the time each one asked). **A pairing with no file counts as a question.** **A refused one is not counted** (a flood does not push
+the window forward). The 4th question of one stranger, or the 13th stranger-question, is refused on arrival **at once** (no card, no notification, no badge, no sound, no code): `decline` with reason `busy`
+**and `wait`**, the whole number of seconds until the oldest counted question leaves the window (at least 1, at most 86 400), then the line is closed. A sender that reads `busy` with `wait` says
+"OFFICE-PC isn't taking more questions from you right now. Try again in 9 minutes." (minutes rounded up); a `wait` that is not an integer in `1…86400` is ignored. **A trusted computer is never limited.** The limit belongs
+to the app that is **taking** the question; the numbers are `3`, `12` and `600` and are not configurable in this version.
+
+### 14.9 The same name, another computer (the lookalike warning)
+
+A name is cheap: the person who trusted "OFFICE-PC" must not be fooled by another computer that calls itself the same. **A computer that is not trusted, whose cleaned name (§11.1, `SuperDropName.clean`) has the
+same collision key (§11.5: NFC, full case folding, NFD — the key that decides that two names are one on a receiving disk) as the name a trusted computer was stored under, is a lookalike.** Its node, its
+question card and its notification say "Not the OFFICE-PC you trust" and **it gets no check**. It can still be trusted by its own pairing (it is then a second trusted computer with a name that looks the same;
+the person has been told), and blocked.
+
+A **trusted** computer that renames itself **keeps its check** (the ID counts, not the name) and is shown with its new name; the stored name is updated the next time it is seen **over an authenticated line** (the TLS-proved ID of a question or a pairing; the name in the announcement on the network is anybody's word and never changes a stored entry). The key and the stored name are
+**never used to decide anything but the warning**.
+
+### 14.10 What is kept
+
+On each computer, **per trusted computer and per blocked computer**: its full ID (§3 text), the name it had when it was last seen (cleaned, for the lists and §14.9) and the date (seconds since 1970) it was added.
+Nothing else is kept: no nonce, no code, no key beyond the ID. The two lists are one file the app writes; the login helper (NB3b) **only reads** it and applies the same blocked refusals and stranger limits, and shows
+the check on a trusted sender's question. A name is stored cleaned (§5) and at most 80 characters; each list holds at most 2,000 computers.
+
+**A damaged file fails safe and never silently.** What cannot be read is not guessed: a file that is not the two lists, or an entry that is not a computer, trusts nobody (a lost block is a computer that may ask again — a
+stranger, with the limits of §14.8). The file is never thrown away unseen: the first time the app writes over a damaged file it keeps the damaged bytes as `superdrop-trust.damaged.json` beside it (once; the first
+evidence stays), and while the file reads as damaged the app says so in Settings ▸ Super Drop ("a computer you blocked may be able to ask again"). The login helper never writes, so it never changes or copies the file.
+A missing file is simply two empty lists and says nothing.
+
+### 14.11 What a Windows app must do
+
+Add `"pair":1` to its hello only when it implements §14.3–§14.6 completely; check `pairmatch` as §14.5; answer a blocked or limited computer as §14.7 and §14.8; compute the lookalike with §11.5's own folding. The proof is
+`samples/pairing.json` (generated by `samples/make_pairing.py`, an implementation that shares no code with the Mac app): the commitment, the digest and the displayed code for each vector; which openings
+open a commitment; which pairing messages are valid; which name pairs collide.
+
+* `codes[]` — `initiatorID` / `responderID` (text and hex), `nonceInitiator`, `nonceResponder`, `commitment` (hex), `digest` (hex), `code` (the number) and `display` (`"482 913"`).
+* `openings[]` — a commitment and a nonce: `opens` says whether the nonce opens it.
+* `messages[]` — the JSON of `pair`, `pairnonce`, `pairopen`, `pairmatch`, `pairwant` and `decline` with `wait`, and whether a reader must take (`valid`) or refuse it.
+* `names[]` — two names, their collision keys, and whether they are `same` (the lookalike rule).
+
+---
+
+*Sections 15 on are added by later stories: keeping a computer on the map when it vanishes without saying goodbye (NB10).*

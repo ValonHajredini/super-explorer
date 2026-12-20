@@ -17,8 +17,20 @@ public struct SuperDropQuestionInfo: Equatable, Sendable {
     public var size: Int64
     /// What the title says is coming: "a file" or "1,000 items" (`SuperDropOfferText.what`).
     public var what: String
+    /// NB7 (§14): the code to compare ("482 913"), when the pairing has one; empty = none.
+    public var code: String
+    /// NB7: the sender is a computer the person trusts (the check).
+    public var trusted: Bool
+    /// NB7 (§14.9): the name of the trusted computer this one is dressed as; empty = nobody.
+    public var lookalike: String
 
-    public init(transferID: String, peer: String, sender: String, fileName: String, size: Int64, what: String = String(localized: "a file")) {
+    public init(
+        transferID: String, peer: String, sender: String, fileName: String, size: Int64, what: String = String(localized: "a file"),
+        code: String = "", trusted: Bool = false, lookalike: String = ""
+    ) {
+        self.code = code
+        self.trusted = trusted
+        self.lookalike = lookalike
         self.transferID = transferID
         self.peer = peer
         self.sender = sender
@@ -28,10 +40,10 @@ public struct SuperDropQuestionInfo: Equatable, Sendable {
     }
 
     /// The question of an offer, as the notification and the helper show it.
-    public init(transferID: String, peer: String, sender: String, offer: SuperDropOffer) {
+    public init(transferID: String, peer: String, sender: String, offer: SuperDropOffer, code: String = "", trusted: Bool = false, lookalike: String = "") {
         self.init(
             transferID: transferID, peer: peer, sender: sender, fileName: SuperDropOfferText.nameList(offer), size: offer.size,
-            what: SuperDropOfferText.what(offer))
+            what: SuperDropOfferText.what(offer), code: code, trusted: trusted, lookalike: lookalike)
     }
 }
 
@@ -104,7 +116,8 @@ public struct SuperDropNotificationContent: Equatable, Sendable {
         SuperDropNotificationContent(
             id: question.transferID, category: SuperDropNotificationCategory.question, thread: question.peer,
             title: String(localized: "“\(question.sender)” wants to send you \(question.what)"),
-            body: SuperDropNotificationText.detail(name: question.fileName, size: question.size),
+            body: ([SuperDropNotificationText.detail(name: question.fileName, size: question.size)] + SuperDropTrustText.notificationLines(question))
+                .joined(separator: "\n"),
             userInfo: ["transferID": question.transferID, "peer": question.peer], sound: true)
     }
 

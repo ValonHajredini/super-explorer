@@ -140,6 +140,8 @@ public enum SuperDropHandOverSignal {
     public static let settingChanged = Notification.Name("app.superexplorer.superdrop.setting-changed")
     /// The helper's "Super Drop Settings…": the app shows its Settings on the Super Drop pane (the marker file `<user data>/superdrop/open-settings`).
     public static let openSettings = Notification.Name("app.superexplorer.superdrop.open-settings")
+    /// NB7: the trusted / blocked lists changed (the helper reads them fresh at every look anyway; a hint only).
+    public static let trustChanged = Notification.Name("app.superexplorer.superdrop.trust-changed")
 }
 
 /// Where the helper lives in the app bundle, and who it is.

@@ -13,6 +13,9 @@ public struct SettingsStore: Sendable {
 
     public enum SettingsError: Error { case badNamespace(String) }
 
+    /// The file a namespace lives in (for a store that has to look at the bytes itself, e.g. to tell a damaged file from a missing one).
+    public func fileURL(_ ns: String) throws -> URL { try file(ns) }
+
     func file(_ ns: String) throws -> URL {
         // a namespace is a plain file stem: no slashes, no dots at the start, never empty
         guard !ns.isEmpty, !ns.contains("/"), !ns.hasPrefix("."), !ns.contains("\0") else {
