@@ -190,7 +190,7 @@ struct DropStackCardView: View {
             }
             // NB11: send what the stack holds to a computer with Super Drop (a copy: the stack keeps its items). Only once Super Drop was used,
             // so the card stays as short as it was for everybody else.
-            if SuperDropService.shared.isUsed {
+            if SuperDropService.shared.isInUse {
                 SuperDropStackSendMenu(roots: { store.roots.map { URL(fileURLWithPath: $0) } }, enabled: canGo)
             }
             Toggle(isOn: Binding(get: { store.keepAfterMove }, set: { store.setKeepAfterMove($0) })) {

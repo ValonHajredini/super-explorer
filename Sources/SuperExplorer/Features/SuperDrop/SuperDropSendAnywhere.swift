@@ -23,17 +23,41 @@ enum SuperDropSendAnywhere {
         return !peer.isOffline && !SuperDropTrust.shared.isBlocked(id)
     }
 
-    /// The one entry for every way in. False when nothing was sent (a grey or blocked computer, nothing sendable).
+    /// The one entry for every way in. False when nothing was sent (a grey or blocked computer, nothing sendable). A refusal that the person
+    /// asked for with a click (not a drop, which is refused by its cursor) says why in words (§18.5).
     @discardableResult
     static func send(_ files: [URL], to id: SuperDropID, via way: String) -> Bool {
         let items = SuperDropSendable.items(files)
         guard !items.isEmpty, canSend(to: id), let peer = SuperDropService.shared.peers.first(where: { $0.id == id }) else {
             log.append(["way": way, "to": id.string, "sent": false, "count": items.count])
+            if way != "drop" { explainRefusal(items: items, to: id) }
             return false
         }
         SuperDropSend.send(items, to: peer)
         log.append(["way": way, "to": id.string, "sent": true, "count": items.count, "names": items.map(\.lastPathComponent)])
         return true
+    }
+
+    /// What the last refusal said (test state).
+    private(set) static var lastRefusal: [String: String] = [:]
+
+    private static func explainRefusal(items: [URL], to id: SuperDropID) {
+        let peer = SuperDropService.shared.peers.first { $0.id == id }
+        let name = peer.map { SuperDropHistoryText.plain($0.hello.name) } ?? String(localized: "That computer")
+        let title: String
+        let detail: String
+        if items.isEmpty {
+            title = String(localized: "There is nothing to send")
+            detail = String(localized: "Super Drop sends files, folders and packages. Links and items that can’t be read are left out.")
+        } else if SuperDropTrust.shared.isBlocked(id) {
+            title = String(localized: "“\(name)” is blocked")
+            detail = String(localized: "Unblock it in Settings ▸ Super Drop to send files to it.")
+        } else {
+            title = String(localized: "“\(name)” can’t be reached right now")
+            detail = String(localized: "Super Drop sends only to a computer that is on the map and announcing itself. Try again when it is back.")
+        }
+        lastRefusal = ["title": title, "detail": detail]
+        PlainAlert.present(on: AppServices.shared.windows.focused?.window, title: title, detail: detail, buttons: [String(localized: "OK")], style: .informational) { _ in }
     }
 
     /// What a test may read: every way in that was used, in order.
@@ -48,7 +72,9 @@ enum SuperDropSendAnywhere {
     static func lines(idPrefix: String, files: @escaping @MainActor () -> [URL], context: WindowContext?) -> [ContextMenuLine] {
         let result = list(limit: SuperDropMenuList.menuCap)
         var lines: [ContextMenuLine] = []
-        if result.isEmpty {
+        if !SuperDropService.shared.isInUse {
+            // never used: no word about who is nearby (nobody has looked), and this builds nothing of Bonjour — only "Open Super Drop" starts it
+        } else if result.isEmpty {
             lines.append(ContextMenuLine(id: "\(idPrefix).nobody", title: SuperDropSendText.nobodyNearby, isEnabled: false))
         } else {
             for entry in result.entries {
@@ -60,7 +86,7 @@ enum SuperDropSendAnywhere {
             lines.append(
                 ContextMenuLine(id: "\(idPrefix).others", title: SuperDropSendText.otherComputers, run: { SuperDropChooseMode.shared.begin(files(), in: context) }))
         }
-        lines.append(.separator(id: "\(idPrefix).sep"))
+        if !lines.isEmpty { lines.append(.separator(id: "\(idPrefix).sep")) }
         lines.append(ContextMenuLine(id: "\(idPrefix).open", title: SuperDropSendText.openSuperDrop, run: { SuperDropActions.open(in: context) }))
         return lines
     }
@@ -95,7 +121,11 @@ final class SuperDropChooseMode {
     /// Sends to `id` and leaves the mode. A grey or blocked computer is not a choice: the mode stays.
     @discardableResult
     func choose(_ id: SuperDropID) -> Bool {
-        guard isActive, SuperDropSendAnywhere.canSend(to: id) else { return false }
+        guard isActive else { return false }
+        guard SuperDropSendAnywhere.canSend(to: id) else {
+            SuperDropSendAnywhere.send(files, to: id, via: "choose")  // refused, with words; the mode stays
+            return false
+        }
         let picked = files
         files = []
         chosen += 1
@@ -159,8 +189,17 @@ final class SuperDropDropLight {
 struct SuperDropComputerDrop: DropDelegate {
     let id: SuperDropID
 
-    private var items: [URL] { SuperDropSendable.items(FileDrop.shared.currentDrag().urls) }
-    private var accepts: Bool { SuperDropSendAnywhere.canSend(to: id) && !items.isEmpty }
+    /// Asked on every pointer move: what the drag in flight holds is looked at once per drag (the pasteboard's change count moves with each drag),
+    /// never `lstat`ed again for every move (D1's rule: 1,000 files stay instant). The drop itself looks again.
+    private static var cache: (token: Int, hasItems: Bool)?
+    private var hasItems: Bool {
+        let token = FileDrop.shared.dragPasteboard.changeCount
+        if let cached = Self.cache, cached.token == token { return cached.hasItems }
+        let found = !SuperDropSendable.items(FileDrop.shared.currentDrag().urls).isEmpty
+        Self.cache = (token, found)
+        return found
+    }
+    private var accepts: Bool { SuperDropSendAnywhere.canSend(to: id) && hasItems }
 
     func validateDrop(info: DropInfo) -> Bool { accepts }
 
@@ -172,7 +211,7 @@ struct SuperDropComputerDrop: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         SuperDropDropLight.shared.exit(id)
-        return SuperDropSendAnywhere.send(items, to: id, via: "drop")
+        return SuperDropSendAnywhere.send(FileDrop.shared.currentDrag().urls, to: id, via: "drop")
     }
 }
 
@@ -270,7 +309,7 @@ final class SuperDropSendAnywhereFeature: Feature {
         app.commands.add(
             Command(
                 id: "superdrop.send-nobody", order: 530, title: SuperDropSendText.nobodyNearby, menu: slotPlacement(20),
-                when: { _ in false }, menuHidden: { _ in !SuperDropSendAnywhere.list(limit: 1).isEmpty }, run: { _ in }))
+                when: { _ in false }, menuHidden: { _ in !SuperDropService.shared.isInUse || !SuperDropSendAnywhere.list(limit: 1).isEmpty }, run: { _ in }))
         app.commands.add(
             Command(
                 id: "superdrop.send-others", order: 531, title: SuperDropSendText.otherComputers, menu: slotPlacement(1, group: 49),
@@ -331,7 +370,7 @@ final class SuperDropSendAnywhereFeature: Feature {
                     return rows
                 },
                 hidesWhenEmpty: true,
-                isOff: { !SuperDropService.shared.isUsed }))
+                isOff: { !SuperDropService.shared.isInUse }))
 
         if AppServices.shared.environment.isE2E {
             // the Drop Stack's menu and the history's button are SwiftUI controls whose menus / cells a test cannot press: these run what they run.
@@ -376,6 +415,7 @@ final class SuperDropSendAnywhereFeature: Feature {
             ]
         }
         return [
+            "serviceStarts": SuperDropService.shared.startCount, "inUse": SuperDropService.shared.isInUse,
             "menu": result.entries.map { ["id": $0.id.string, "name": $0.name, "trusted": $0.isTrusted, "enabled": $0.isEnabled] as [String: Any] },
             "menuHidden": result.hidden,
             "sidebarRows": sidebar.entries.map { ["id": $0.id.string, "name": $0.name, "trusted": $0.isTrusted, "enabled": $0.isEnabled] as [String: Any] },
@@ -386,6 +426,7 @@ final class SuperDropSendAnywhereFeature: Feature {
             "historyShown": SuperDropHistoryPage.shared.isShown,
             "history": history,
             "historyShow": SuperDropHistory.shared.lastShown,
+            "refusal": SuperDropSendAnywhere.lastRefusal,
         ]
     }
 }

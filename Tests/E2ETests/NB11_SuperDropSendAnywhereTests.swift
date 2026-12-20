@@ -59,15 +59,15 @@ struct SuperDropSendAnywhereTests {
     /// A drop (or hover) at the middle of the element `identifier`.
     @discardableResult
     static func drop(
-        _ computer: Computer, on identifier: String, _ paths: [String], source: String = "foreign", phase: String = "drop"
+        _ computer: Computer, on identifier: String, _ paths: [String], source: String = "foreign", phase: String = "drop", modifiers: [String] = []
     ) async throws -> JSONValue {
         let element = try await computer.app.waitForElement(timeout: 8, "\(identifier) is on screen") { $0.identifier == identifier }
-        return try await dropAt(computer, x: element.frame.midX, y: element.frame.midY, paths, source: source, phase: phase)
+        return try await dropAt(computer, x: element.frame.midX, y: element.frame.midY, paths, source: source, phase: phase, modifiers: modifiers)
     }
 
     @discardableResult
-    static func dropAt(_ computer: Computer, x: Double, y: Double, _ paths: [String], source: String = "foreign", phase: String = "drop") async throws -> JSONValue {
-        let job: [String: Any] = ["urls": paths, "source": source, "modifiers": [String](), "phase": phase, "target": ["point": [x, y]]]
+    static func dropAt(_ computer: Computer, x: Double, y: Double, _ paths: [String], source: String = "foreign", phase: String = "drop", modifiers: [String] = []) async throws -> JSONValue {
+        let job: [String: Any] = ["urls": paths, "source": source, "modifiers": modifiers, "phase": phase, "target": ["point": [x, y]]]
         try JSONSerialization.data(withJSONObject: job).write(to: computer.userData.appendingPathComponent("e2e-drop.json"))
         _ = try? await computer.app.command("dragdrop.e2e-drop")
         return try await computer.app.state().feature("dragdrop")["e2e"]
@@ -132,19 +132,66 @@ struct SuperDropSendAnywhereTests {
         await office.app.quit()
     }
 
-    @Test("With nobody on the map the submenu has one dimmed line, No computers nearby; nothing is sent")
-    func nobodyNearby() async throws {
+    @Test("Someone who never opened Super Drop is not announced, browsed for or asked anything by NB11: every menu says only Open Super Drop; opening it starts the service once, and then nobody nearby is said")
+    func neverUsed() async throws {
         var net = try Net()
         defer { net.delete() }
         let office = try await net.launch("OFFICE-PC")
         do {
             let made = try SuperDropSendTests.makeFile(in: office.home.path, name: "Report.pdf", bytes: 10_000)
             try await Self.select(office, made.path)
-            #expect(try await Self.send(office.app.state())["menu"].array.isEmpty)
+            func quiet(_ what: String) async throws {
+                let state = try await office.app.state()
+                #expect(Self.send(state)["serviceStarts"].int == 0, "\(what): the service was never started")
+                #expect(state.feature("superdrop")["started"].bool == false && state.feature("superdrop")["advertising"].bool == false
+                    && state.feature("superdrop")["browsing"].bool == false, "\(what): nothing announces or browses")
+                #expect(Self.send(state)["inUse"].bool == false)
+            }
+            try await quiet("after selecting")
+
+            // the right-click menu: one line, Open Super Drop; nothing about who is nearby
+            try await office.app.rightClick(identifier: "entry:\(made.path)")
+            try await office.app.waitUntil("a context menu was built") { ($0.feature("contextmenu")["popups"].int ?? 0) > 0 }
+            let inMenu = try await office.app.menu(["Context Menu", "Send with Super Drop", "Open Super Drop"], perform: false)
+            #expect(inMenu.found, "\(inMenu)")
+            let no1 = try? await office.app.menu(["Context Menu", "Send with Super Drop", "No computers nearby"], perform: false)
+            #expect(no1?.found != true, "a person who never looked is not told nobody is nearby: \(String(describing: no1))")
+            try await quiet("after the right-click menu")
+
+            // File ▸, the palette, the driver's own poll of the menu: the same, and still nothing started
+            let open = try await office.app.menu(["File", "Send with Super Drop", "Open Super Drop"], perform: false)
+            #expect(open.found, "\(open)")
+            let no2 = try? await office.app.menu(["File", "Send with Super Drop", "No computers nearby"], perform: false)
+            #expect(no2?.found != true || no2?.hidden == true, "\(String(describing: no2))")
+            let others = try? await office.app.menu(["File", "Send with Super Drop", "Other Computers…"], perform: false)
+            #expect(others?.found != true || others?.hidden == true)
+            try await office.app.key("cmd+k")
+            try await office.app.waitUntil("the palette is open") { $0.feature("palette")["open"].bool == true }
+            try await office.app.type("super drop")
+            try await Task.sleep(for: .milliseconds(500))
+            try await office.app.key("escape")
+            _ = try await office.app.command("dropstack.add")
+            try await Task.sleep(for: .milliseconds(500))
+            try await quiet("after File menu, palette and the Drop Stack")
+            let rows = try await office.app.elements().filter { $0.identifier.hasPrefix("sidebar.superdrop.computer:") }
+            let sidebarRows = Self.send(try await office.app.state())["sidebarRows"].array
+            #expect(rows.isEmpty && sidebarRows.isEmpty, "no computer rows for a never-used Super Drop")
+            let stackSend = try await office.app.element(identifier: "dropstack.send")
+            #expect(stackSend == nil, "no Send menu on the stack card either")
+
+            // Open Super Drop is the one thing that starts it, once
+            let started = try await office.app.menu(["File", "Send with Super Drop", "Open Super Drop"])
+            #expect(started.found && started.performed, "\(started)")
+            try await office.app.waitUntil(timeout: 15, "the service is running") { $0.feature("superdrop")["started"].bool == true }
+            let after = try await office.app.state()
+            #expect(Self.send(after)["serviceStarts"].int == 1 && Self.send(after)["inUse"].bool == true, "\(Self.send(after))")
+
+            // now it has looked and nobody is there: the menu says so, dimmed; nothing is sent
+            try await office.app.click(identifier: "tab:0")
+            try await Self.select(office, made.path)
             let none = try await office.app.menu(["File", "Send with Super Drop", "No computers nearby"], perform: false)
             #expect(none.found && !none.enabled, "\(none)")
-            let others = try await office.app.menu(["File", "Send with Super Drop", "Other Computers…"], perform: false)
-            #expect(!others.found || others.hidden, "no Other Computers… without computers")
+            #expect(Self.ways(try await office.app.state()).isEmpty)
         } catch {
             await office.app.quit()
             throw error
@@ -201,6 +248,22 @@ struct SuperDropSendAnywhereTests {
             #expect(FileManager.default.fileExists(atPath: folder + "/a.txt") && FileManager.default.fileExists(atPath: two.path), "nothing moved")
             let journal = try await office.app.state().feature("fileops")["journal"].array
             #expect(!journal.contains { $0["op"].string == "move" || $0["op"].string == "trash" }, "the sender's files are never moved or trashed: \(journal)")
+
+            // ⌘ is D1's "move" on a folder row, ⌥ its "copy", ⌥⌘ the alias gesture: on a computer all of them are the same copy, and nothing leaves the sender
+            let three = try SuperDropSendTests.makeFile(in: office.home.path, name: "Third.txt", bytes: 4_000)
+            for keys in [["cmd"], ["opt"], ["opt", "cmd"], ["ctrl"]] {
+                let hovered = try await Self.drop(office, on: row, [three.path], source: "own", phase: "hover", modifiers: keys)
+                #expect(hovered["operation"].string == "copy", "\(keys): answered copy, never move or link: \(hovered)")
+                _ = try await Self.drop(office, on: row, [three.path], source: "own", phase: "exit", modifiers: keys)
+            }
+            let before = Self.sentWays(try await office.app.state()).count
+            let cmdDrop = try await Self.drop(office, on: row, [three.path], source: "own", modifiers: ["cmd"])
+            #expect(cmdDrop["operation"].string == "copy" && cmdDrop["performed"].bool == true, "\(cmdDrop)")
+            try await Self.accept(anna, from: office, name: "Third.txt")
+            #expect(FileManager.default.fileExists(atPath: three.path), "a ⌘ drop on a computer never moves the file")
+            #expect(Self.sentWays(try await office.app.state()).count == before + 1)
+            let journal2 = try await office.app.state().feature("fileops")["journal"].array
+            #expect(!journal2.contains { $0["op"].string == "move" || $0["op"].string == "trash" }, "\(journal2)")
 
             // a click on the row opens the map with that computer picked
             try await office.app.click(identifier: row)
@@ -274,6 +337,38 @@ struct SuperDropSendAnywhereTests {
             let listed = try await Self.send(office.app.state())["menu"].array
             #expect(listed.first?["name"].string == "ANNA-MBP" && listed.first?["enabled"].bool == false, "\(listed)")
             try await office.app.screenshot("NB11-map-drop")
+        } catch {
+            await anna.app.quit(); await office.app.quit()
+            throw error
+        }
+        await anna.app.quit()
+        await office.app.quit()
+    }
+
+    @Test("A computer that went grey between the menu and the click is refused with words, nothing is sent, and the choose mode stays for another pick")
+    func greyBetweenMenuAndClick() async throws {
+        var net = try Net()
+        defer { net.delete() }
+        let (anna, office) = try await SuperDropSendTests.pair(&net)
+        do {
+            let annaID = try await anna.id()
+            try await SuperDropTrustTests.trustEachOther(office, anna)
+            let made = try await Self.fileAndSelect(office, "Report.pdf", bytes: 20_000)
+            _ = try await office.app.command("superdrop.send-choose")
+            try await office.app.waitUntil(timeout: 8, "choose mode on the map") { Self.send($0)["choose"]["active"].bool == true }
+            await anna.app.quit()
+            try await office.app.waitUntil(timeout: 20, "Anna is grey") { SuperDropArrangeTests.peer($0, annaID)["offline"].bool == true }
+            try await office.app.waitUntil(timeout: 8, "the map is showing") { $0.pane.viewMode == "superdrop" }
+            _ = try await office.app.waitForElement(timeout: 10, "Anna's node, grey") { $0.identifier == "superdrop.peer:\(annaID)" }
+            try await office.app.click(identifier: "superdrop.peer:\(annaID)")
+            try await office.app.waitUntil(timeout: 8, "the refusal says why") { Self.send($0)["refusal"]["title"].string != nil }
+            let refusal = try await Self.send(office.app.state())["refusal"]
+            #expect(refusal["title"].string == "“ANNA-MBP” can’t be reached right now", "\(refusal)")
+            #expect(Self.sentWays(try await office.app.state()).isEmpty, "nothing was sent")
+            #expect(Self.send(try await office.app.state())["choose"]["active"].bool == true, "the mode stays so another computer can be picked")
+            _ = try await office.app.command("sidebar.alert-default")
+            _ = try await office.app.key("escape")
+            #expect(FileManager.default.fileExists(atPath: made.path))
         } catch {
             await anna.app.quit(); await office.app.quit()
             throw error
