@@ -170,6 +170,9 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // the session
     private let helloOS: String
     private var roads: [SuperDropRoadEndpoint] = []
     private var peerLines = 1
+    /// NB12: what the other computer's hello said about its versions (for "needs an update", rule book §19.6).
+    public private(set) var peerVersions: [Int]?
+    public private(set) var peerAppVersion: String?
     private var primaryLane: SuperDropSenderLane!
     /// The lines that carry the transfer (joined and alive), the first included; on `queue`.
     private var lanes: [SuperDropSenderLane] = []
@@ -340,11 +343,16 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // the session
                 record?.contact = Date().timeIntervalSince1970
                 return
             }
+            if case .hello(let versions, _, _) = message {
+                peerVersions = versions
+                peerAppVersion = SuperDropMessages.helloAppVersion(json)
+            }
             if case .hello = message {
                 machine.peerResumes = speaksResume && SuperDropMessages.helloAdvertisesResume(json)
                 speaksPairing = me != nil && SuperDropMessages.helloAdvertisesPairing(json)
                 peerLines = machine.peerResumes && speaksLines && maxLines > 1 ? SuperDropMessages.helloLines(json) : 1
             }
+            if case .error(let code, _, _) = message, code == "busy" { machine.busyWait = SuperDropMessages.errorWait(json) }
             if handlePairing(message) { return }
             var isLater = false
             if case .error(let code, _, _) = message, code == "later" { isLater = true }  // "come back later" is no proof the transfer is held (§13.8)

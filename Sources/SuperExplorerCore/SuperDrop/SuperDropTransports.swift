@@ -51,10 +51,13 @@ public struct SuperDropTransportStatus: Equatable {
     public var browsing = false
     /// A sentence for the log / test state when something is wrong (the Local Network answer was no, the port could not open).
     public var problem: String?
-    public init(advertising: Bool = false, browsing: Bool = false, problem: String? = nil) {
+    /// NB12 (§19.1.2): the system said "policy denied" to the listener or the browser: the person has not allowed this app on the local network.
+    public var localNetworkRefused = false
+    public init(advertising: Bool = false, browsing: Bool = false, problem: String? = nil, localNetworkRefused: Bool = false) {
         self.advertising = advertising
         self.browsing = browsing
         self.problem = problem
+        self.localNetworkRefused = localNetworkRefused
     }
 }
 
@@ -81,6 +84,8 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
     private var browsing = false
     private var listenerProblem: String?
     private var browserProblem: String?
+    private var listenerRefused = false
+    private var browserRefused = false
     private var listenerFailures = 0
     private var browserFailures = 0
     private var listenerRetry: Task<Void, Never>?
@@ -89,7 +94,10 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
     private var onResults: (@MainActor ([SuperDropFound]) -> Void)?
     private var makeParameters: (@MainActor () -> NWParameters)?
     private var onConnection: (@MainActor (NWConnection) -> Void)?
-    public init() {}
+    /// NB12 (rule book §19.3): the port the line tries first, so the same address works every day; when it is taken any free port is used.
+    private let preferredPort: UInt16?
+    private var usePreferred = true
+    public init(preferredPort: UInt16? = UInt16(SuperDropTypedAddress.defaultPort)) { self.preferredPort = preferredPort }
     public var listeningPort: UInt16? { listener?.port?.rawValue }
 
     public func start(
@@ -115,6 +123,7 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
         let wasAnnouncing = announcing
         announcing = new != nil
         if wasAnnouncing == announcing, new == nil { return }
+        if announcing && !wasAnnouncing { usePreferred = true }
         listenerRetry?.cancel()
         listenerRetry = nil
         listener?.cancel()
@@ -139,11 +148,13 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
         browsing = false
         listenerProblem = nil
         browserProblem = nil
+        listenerRefused = false
+        browserRefused = false
         publish()
     }
 
     private func publish() {
-        onStatus?(SuperDropTransportStatus(advertising: advertising, browsing: browsing, problem: listenerProblem ?? browserProblem))
+        onStatus?(SuperDropTransportStatus(advertising: advertising, browsing: browsing, problem: listenerProblem ?? browserProblem, localNetworkRefused: listenerRefused || browserRefused))
     }
 
     private static func network(_ error: NWError) -> SuperDropNetworkError {
@@ -164,7 +175,13 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
             guard let makeParameters else { return }
             let parameters = makeParameters()
             parameters.includePeerToPeer = false
-            let listener = try NWListener(using: parameters)
+            let listener: NWListener
+            // §19.3: the fixed port is for a computer that shows itself (an address typed for it works); a computer that is "Nobody" here answers nobody and has no reason to be found at a known port
+            if announcing, usePreferred, let preferredPort, let port = NWEndpoint.Port(rawValue: preferredPort) {
+                listener = try NWListener(using: parameters, on: port)
+            } else {
+                listener = try NWListener(using: parameters)
+            }
             if announcing {
                 listener.service = NWListener.Service(
                     name: hello.id.instanceName, type: SuperDropHello.serviceType, domain: SuperDropHello.domain,
@@ -184,6 +201,12 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
             listener.start(queue: .main)
             self.listener = listener
         } catch {
+            if announcing, usePreferred, preferredPort != nil {
+                // the stable port could not be taken: any port, at once (the address then shows its port)
+                usePreferred = false
+                startListener()
+                return
+            }
             listenerProblem = SuperDropNetworkProblem.sentence(.other, activity: .announcing)
             publish()
             scheduleListenerRetry()
@@ -197,15 +220,23 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
         case .ready:
             advertising = true
             listenerProblem = nil
+            listenerRefused = false
             listenerFailures = 0
         case .waiting(let error):
             advertising = false
+            listenerRefused = SuperDropNetworkProblem.isLocalNetworkRefused(Self.network(error))
             listenerProblem = SuperDropNetworkProblem.sentence(Self.network(error), activity: .announcing)
         case .failed(let error):
             advertising = false
-            listenerProblem = SuperDropNetworkProblem.sentence(Self.network(error), activity: .announcing)
             current.cancel()
             listener = nil
+            if announcing, usePreferred, preferredPort != nil, case .posix(let code) = error, code == .EADDRINUSE {
+                usePreferred = false
+                startListener()
+                return
+            }
+            listenerRefused = SuperDropNetworkProblem.isLocalNetworkRefused(Self.network(error))
+            listenerProblem = SuperDropNetworkProblem.sentence(Self.network(error), activity: .announcing)
             scheduleListenerRetry()
         case .cancelled:
             advertising = false
@@ -266,12 +297,15 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
         case .ready:
             browsing = true
             browserProblem = nil
+            browserRefused = false
             browserFailures = 0
         case .waiting(let error):
             browsing = false
+            browserRefused = SuperDropNetworkProblem.isLocalNetworkRefused(Self.network(error))
             browserProblem = SuperDropNetworkProblem.sentence(Self.network(error), activity: .searching)
         case .failed(let error):
             browsing = false
+            browserRefused = SuperDropNetworkProblem.isLocalNetworkRefused(Self.network(error))
             browserProblem = SuperDropNetworkProblem.sentence(Self.network(error), activity: .searching)
             current.cancel()
             browser = nil
@@ -319,17 +353,20 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
     private var onStatus: (@MainActor (SuperDropTransportStatus) -> Void)?
     private var onConnection: (@MainActor (NWConnection) -> Void)?
     private var running = false
+    /// NB12: only with `SE_SUPERDROP_DEFAULT_PORT` (a test of "the stable port"); otherwise any port, as before.
+    private let preferredPort: UInt16?
     public var listeningPort: UInt16? { listener?.port?.rawValue }
 
     /// `watch` (the app passes its FSEvents watcher) says at once when the folder changes; the poll every `pollSeconds` is the fallback and
     /// also drops the files of processes that are gone. It returns what stops the watching.
     public init(
-        folder: URL, pollSeconds: Double = 1, roads: [SuperDropRoadKind] = [],
+        folder: URL, pollSeconds: Double = 1, roads: [SuperDropRoadKind] = [], preferredPort: UInt16? = nil,
         watch: (@MainActor (URL, @escaping @MainActor () -> Void) -> (@MainActor () -> Void))? = nil
     ) {
         self.folder = folder
         self.pollSeconds = pollSeconds
         self.initialRoads = roads
+        self.preferredPort = preferredPort
         self.watch = watch
     }
 
@@ -399,7 +436,8 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
         file = folder.appendingPathComponent(hello.id.compact + ".json")
         // the real line: a TLS listener on a port of its own, found through the file instead of Bonjour
         do {
-            let listener = try NWListener(using: parameters(), on: .any)
+            let wanted = preferredPort.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any
+            let listener = try NWListener(using: parameters(), on: wanted)
             listener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor [weak self] in
                     if let self, self.running { self.onConnection?(connection) } else { connection.cancel() }

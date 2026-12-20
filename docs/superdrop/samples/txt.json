@@ -1096,5 +1096,353 @@
       },
       "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e"
     }
+  ],
+  "av_about": "Rule book section 19.4: the hello's optional keys av (the app's version: 1-16 ASCII characters, digits and dots, starting and ending with a digit, no two dots in a row; anything else is ignored, the first av wins) and vmin (the oldest protocol number the computer still speaks: written only when it is not 1, read only when it is 1 to v, else 1). Order: v, id, n, os, md, av, vmin, c, vis. A computer that shows itself to trusted computers only writes no av (a stranger gets nothing but the ID, the system and the numbers).",
+  "av_decode": [
+    {
+      "name": "an app version",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0961763d302e392e3139",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": "0.9.19",
+        "vmin": 1
+      }
+    },
+    {
+      "name": "no app version",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "sixteen characters are fine",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e1361763d312e322e332e342e352e362e372e3839",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": "1.2.3.4.5.6.7.89",
+        "vmin": 1
+      }
+    },
+    {
+      "name": "seventeen characters are no version",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e1461763d312e322e332e342e352e362e372e382e39",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "bad app version '0.9.x' is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0861763d302e392e78",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "bad app version 'v1.2' is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0761763d76312e32",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "bad app version '.1' is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0561763d2e31",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "bad app version '1.' is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0561763d312e",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "bad app version '1..2' is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0761763d312e2e32",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "bad app version '1. 2' is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0761763d312e2032",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "bad app version '' is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0361763d",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "bad app version '1.2-beta' is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0b61763d312e322d62657461",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "bad app version '\u0661.2' is ignored",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0761763dd9a12e32",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "the first av wins",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0961763d302e392e31390861763d392e392e39",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": "0.9.19",
+        "vmin": 1
+      }
+    },
+    {
+      "name": "a bad first av does not hide a good second one (the first still wins, and it is bad)",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0461763d780861763d312e322e33",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "av next to vis=trusted is not read",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0b7669733d747275737465640961763d302e392e3139",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "vmin 2 with v 2",
+      "txt_hex": "03763d322669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06766d696e3d32",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 2,
+        "av": null,
+        "vmin": 2
+      }
+    },
+    {
+      "name": "vmin 1 is the same as none",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06766d696e3d31",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 1,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "vmin 0 is 1",
+      "txt_hex": "03763d322669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06766d696e3d30",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 2,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "vmin x is 1",
+      "txt_hex": "03763d322669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06766d696e3d78",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 2,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "vmin above v is 1",
+      "txt_hex": "03763d322669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06766d696e3d33",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 2,
+        "av": null,
+        "vmin": 1
+      }
+    },
+    {
+      "name": "vmin is read next to vis=trusted",
+      "txt_hex": "03763d332669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e06766d696e3d320b7669733d74727573746564",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 3,
+        "av": null,
+        "vmin": 2
+      }
+    },
+    {
+      "name": "av and vmin and a colour together",
+      "txt_hex": "03763d322669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0861763d312e302e3006766d696e3d3206633d7465616c",
+      "expect": {
+        "result": "ok",
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "v": 2,
+        "av": "1.0.0",
+        "vmin": 2
+      }
+    }
+  ],
+  "av_encode": [
+    {
+      "name": "av written after md and before c",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Anna Studio",
+        "os": "mac",
+        "md": "MacBookPro",
+        "av": "0.9.19",
+        "vmin": 1,
+        "c": "teal",
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0d6e3d416e6e612053747564696f066f733d6d61630d6d643d4d6163426f6f6b50726f0961763d302e392e313906633d7465616c"
+    },
+    {
+      "name": "av only",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "av": "1.0.0",
+        "vmin": 1,
+        "c": null,
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0861763d312e302e30"
+    },
+    {
+      "name": "vmin 2",
+      "hello": {
+        "v": 2,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "av": null,
+        "vmin": 2,
+        "c": null,
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d322669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e06766d696e3d32"
+    },
+    {
+      "name": "av and vmin",
+      "hello": {
+        "v": 3,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "av": "2.0.1",
+        "vmin": 2,
+        "c": null,
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d332669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0861763d322e302e3106766d696e3d32"
+    },
+    {
+      "name": "vmin 1 is left out",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "av": "0.9.19",
+        "vmin": 1,
+        "c": null,
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e0961763d302e392e3139"
+    },
+    {
+      "name": "trusted only: vmin yes, av no",
+      "hello": {
+        "v": 2,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "av": "0.9.19",
+        "vmin": 2,
+        "c": "teal",
+        "vis": "trusted"
+      },
+      "txt_hex": "03763d322669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e06766d696e3d320b7669733d74727573746564"
+    }
   ]
 }

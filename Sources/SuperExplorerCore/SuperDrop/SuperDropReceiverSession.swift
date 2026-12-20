@@ -137,6 +137,13 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
     public var me: SuperDropID?
     /// A line that only wants to pair (`pair` with `alone`): may it? `.show` lets it, anything else is answered `error busy` and the line is closed. Never shown to the person.
     public var onPairingRequest: (@Sendable (SuperDropID, String) -> Verdict)?
+    /// NB12 (rule book §19.4): asked as soon as the certificate says who is calling, **before this computer says its own hello** — so a computer that must not be seen by the caller
+    /// (hidden on this network, blocked) tells it nothing, not even its name, however the caller got its address. `.show` goes on; anything else answers `error busy` (with the seconds
+    /// to wait for `.limited`) and closes. nil = nobody is turned away here (the login helper).
+    /// NB12: what the other computer's hello said about its versions (the protocol numbers it speaks and its app version): for "needs an update" when no number is in common.
+    public private(set) var peerVersions: [Int]?
+    public private(set) var peerAppVersion: String?
+    public var admitCaller: (@Sendable (SuperDropID) -> Verdict)?
     /// NB9 (§16.4): may this computer continue a paused transfer now? `false` = answered "later": the transfer waits (this Mac is not showing itself to it at the moment).
     public var mayResume: (@Sendable (SuperDropID) -> Bool)?
     /// Does this computer want the other one to start a pairing (it does not trust it yet)? Asked at the other's hello; `true` sends `pairwant`.
@@ -271,6 +278,13 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
             return
         }
         peer = certificatePeer
+        if let verdict = admitCaller?(certificatePeer), verdict != .show {
+            var wait: Int?
+            if case .limited(let seconds) = verdict { wait = seconds }
+            line.send(.control(SuperDropMessages.encodeBusy(wait: wait)))
+            finish(.busy)
+            return
+        }
         // the free space is looked at when the offer comes (the machine is made with it then)
         let made = SuperDropReceiveMachine(
             helloName: helloName, os: os, freeBytes: freeBytes(), maxFileSize: maxFileSize(), rules: rules,
@@ -304,7 +318,9 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
                 if case .ping = message { return }  // a ping proves the line lives, not that the transfer moves (§13.2)
                 if handlePairing(message, json: json) { return }
                 armIfAccepted()
-                if case .hello(_, let name, let os) = message {
+                if case .hello(let versions, let name, let os) = message {
+                    peerVersions = versions
+                    peerAppVersion = SuperDropMessages.helloAppVersion(json)
                     peerName = SuperDropName.clean(name)
                     peerOS = SuperDropOS(token: os)
                     speaksResume = book != nil && SuperDropMessages.helloAdvertisesResume(json)

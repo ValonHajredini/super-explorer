@@ -51,7 +51,8 @@ enum SuperDropArrange {
     static func actions(for id: SuperDropID, offline: Bool) -> [(title: String, run: @MainActor () -> Void)] {
         let trust = SuperDropTrust.shared
         var list: [(title: String, run: @MainActor () -> Void)] = []
-        if !offline { list.append((String(localized: "Send Files…"), { SuperDropSend.choose(for: id) })) }
+        if !offline, SuperDropService.shared.incompatibility(of: id) == nil { list.append((String(localized: "Send Files…"), { SuperDropSend.choose(for: id) })) }
+        if SuperDropService.shared.isTyped(id) { list.append((String(localized: "Forget Address"), { SuperDropService.shared.forgetTyped(id) })) }
         if trust.isBlocked(id) {
             list.append((String(localized: "Unblock"), { trust.unblock(id) }))
         } else {
@@ -236,7 +237,7 @@ struct SuperDropNodeMenu: View {
 
     var body: some View {
         Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: peer.id) }
-            .disabled(peer.isOffline)
+            .disabled(peer.isOffline || service.incompatibility(of: peer.id) != nil)
         Divider()
         let trust = SuperDropTrust.shared
         if trust.isBlocked(peer.id) {
@@ -249,6 +250,10 @@ struct SuperDropNodeMenu: View {
                 Button(String(localized: "Trust…")) { trust.startTrusting(peer.id) }
             }
             Button(String(localized: "Block")) { trust.blockComputer(peer.id) }
+        }
+        if service.isTyped(peer.id) {
+            Divider()
+            Button(String(localized: "Forget Address")) { service.forgetTyped(peer.id) }
         }
     }
 }
@@ -270,5 +275,7 @@ struct SuperDropMeMenu: View {
             }
         }
         Button(String(localized: "Name…")) { SettingsWindowController.shared.show(paneID: SuperDropBackground.paneID) }
+        Divider()
+        Button(String(localized: "Connect to Computer by Address…")) { SuperDropConnect.begin() }
     }
 }

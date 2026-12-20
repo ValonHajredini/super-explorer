@@ -60,6 +60,36 @@ final class SuperDropService {
     private(set) var arrangementResets = 0
     @ObservationIgnored private var transport: (any SuperDropTransport)?
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
+    @ObservationIgnored fileprivate var connectTLS: SuperDropTLS?
+    @ObservationIgnored fileprivate var connectSessions: [SuperDropConnectSession] = []
+    @ObservationIgnored fileprivate var pathMonitor: NWPathMonitor?
+    fileprivate var pathSatisfied: Bool?
+    @ObservationIgnored fileprivate var pathSeen = false
+    /// NB12 (§19.1.2): the system said "policy denied": the person has not allowed this app on the local network.
+    private(set) var localNetworkRefused = false
+    /// NB12 (§19.6): the computers on the map that cannot work with this one, and why (from their announcement, or from a hello that failed on the line).
+    private(set) var incompatible: [SuperDropID: SuperDropIncompatibility] = [:]
+    /// NB12 (§19.4): computers the person added by a typed address. `live` answered in this run; the others are remembered (grey on the map until they answer).
+    private(set) var typedLive: [SuperDropID: TypedComputer] = [:]
+    private(set) var typedBook = SuperDropTypedBook()
+    @ObservationIgnored let typedStore = SuperDropTypedStore(settings: AppServices.shared.settings)
+    /// When this run started looking (the checklist's "Still looking…" is about it).
+    private(set) var startedAt: Date?
+    /// A computer on the map every connection to failed (NB12 §19.1.7): the names (set by `noteUnreachable`).
+    private(set) var unreachable: Set<SuperDropID> = []
+    /// Whether a computer was ever on the map in this run.
+    private(set) var sawComputer = false
+    /// Quiet retries made and held back by the rule (test state).
+    private(set) var typedRetries = 0
+    private(set) var typedRetriesSkipped = 0
+    /// How often a typed connection was tried, and what the last one said (test state).
+    private(set) var connectLog: [[String: String]] = []
+
+    struct TypedComputer: Equatable {
+        var hello: SuperDropHello
+        var endpoint: NWEndpoint
+        var address: String
+    }
 
     private init() {}
 
@@ -119,6 +149,12 @@ final class SuperDropService {
             return
         }
         started = true
+        startedAt = Date()
+        localNetworkRefused = false
+        SuperDropVersions.configure(
+            supported: environment.isE2E ? environment.superDropProtocols : nil,
+            appVersion: .some(environment.isE2E ? (environment.superDropAppVersion ?? Self.bundleVersion) : Self.bundleVersion))
+        typedBook = typedStore.book()
         identityCreated = identity.isNew
         var settings = AppServices.shared.settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings())
         if !settings.used {
@@ -146,16 +182,17 @@ final class SuperDropService {
             guard let self, started else { return }
             settled = true
             applyRecords()
+            retryTyped()
         }
         // NB9: the mode of the network this Mac is on, read before the first announcement (a new network starts as "Nobody": nothing is announced)
         let visibility = SuperDropVisibilityCenter.shared
         visibility.start()
         let mode = visibility.mode
-        let hello = Self.hello(me, mode: mode) ?? SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model)
+        let hello = Self.hello(me, mode: mode) ?? SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model, appVersion: SuperDropVersions.appVersion, oldestVersion: SuperDropVersions.oldest)
 
         let transport: any SuperDropTransport
         if let folder = environment.superDropNetworkDir, environment.isE2E {
-            transport = SuperDropDirectoryTransport(folder: folder, roads: environment.superDropRoads) { folder, changed in
+            transport = SuperDropDirectoryTransport(folder: folder, roads: environment.superDropRoads, preferredPort: environment.superDropDefaultPort.map { UInt16($0) }) { folder, changed in
                 let token = AppServices.shared.directories.watcher.watch(folder, handler: changed)
                 return { token.cancel() }
             }
@@ -167,7 +204,9 @@ final class SuperDropService {
         self.transport = transport
         transportName = transport.name
         let tls = try? SuperDropTLS(key: identity.key)
+        connectTLS = tls
         SuperDropExchanges.shared.configure(tls: tls, me: me)
+        startPathMonitor()
         transport.start(
             hello: hello, announcing: mode != .nobody,
             parameters: { SuperDropExchanges.shared.listenerParameters() },
@@ -178,6 +217,7 @@ final class SuperDropService {
                 advertising = status.advertising
                 browsing = status.browsing
                 problem = status.problem  // cleared when the part that had it is ready again
+                if localNetworkRefused != status.localNetworkRefused { localNetworkRefused = status.localNetworkRefused }
             })
         // a goodbye for the others: the service leaves with the process (Bonjour does it itself; the shared folder needs the file removed)
         terminationObserver = NotificationCenter.default.addObserver(
@@ -206,7 +246,14 @@ final class SuperDropService {
     /// The hello this computer announces in `mode` (§16.2); `nil` = nothing at all.
     static func hello(_ me: Me, mode: SuperDropVisibility) -> SuperDropHello? {
         guard let wire = mode.wire else { return nil }
-        return SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model, visibility: wire, colour: me.colour)
+        return SuperDropHello(
+            id: me.id, name: me.name, os: me.os, model: me.model, visibility: wire, colour: me.colour,
+            appVersion: SuperDropVersions.appVersion, oldestVersion: SuperDropVersions.oldest)
+    }
+
+    /// The app's version as the hello says it (`av`): the bundle's short version when it is a good one.
+    static var bundleVersion: String? {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap { SuperDropAppVersion.valid($0) }
     }
 
     /// NB10 (§17.6): the person chose another name or colour (Settings, or this Mac's menu on the map): announce the new hello within a moment and let
@@ -281,6 +328,7 @@ final class SuperDropService {
         transport.setAnnouncement(Self.hello(me, mode: mode))
         visibilityRepublished += 1
         SuperDropExchanges.shared.refreshHiddenPauses()
+        retryTyped()
     }
 
     /// How often the announcement was changed for a new mode (test state).
@@ -294,6 +342,10 @@ final class SuperDropService {
 
     func stop() {
         rememberSeen()
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        for session in connectSessions { session.cancel() }
+        connectSessions = []
         clockTimer?.invalidate()
         clockTimer = nil
         settled = false
@@ -324,6 +376,10 @@ final class SuperDropService {
     }
 
     @ObservationIgnored private var lastRecords: [SuperDropFound] = []
+    /// Computers on the map that were put there by a typed address (and are not announcing themselves).
+    private(set) var addedByAddress: Set<SuperDropID> = []
+    /// Computers whose hello failed on a line (this one speaks no version of theirs): kept for this run (§19.6).
+    @ObservationIgnored private var flaggedIncompatible: [SuperDropID: SuperDropIncompatibility] = [:]
     /// Computers that announce for trusted computers only and are not trusted here: counted for the test state, never drawn (§16.3).
     private(set) var hiddenByMode = 0
     /// Tests only (`SE_E2E=1`): where the computers that are not drawn could be reached - what a stranger that already knew the address would use.
@@ -358,10 +414,28 @@ final class SuperDropService {
             }
         }
         let now = Date()
+        // NB12 (§19.4): a computer the person added by its address is on the map while it answers there, even when the network does not show it
+        var viaAddress = Set<SuperDropID>()
+        for (id, typed) in typedLive where !drawn.contains(id) && !trust.isBlocked(id) {
+            drawn.insert(id)
+            hellos.append(typed.hello)
+            reach[id] = typed.endpoint
+            viaAddress.insert(id)
+        }
+        addedByAddress = viaAddress
+        // what each computer on the map says about the versions it speaks (§19.5)
+        var compat: [SuperDropID: SuperDropIncompatibility] = [:]
+        for hello in hellos {
+            let verdict = SuperDropCompatibility.decide(mine: SuperDropVersions.supported, newest: hello.version, oldest: hello.oldestVersion)
+            if !verdict.works { compat[hello.id] = SuperDropIncompatibility(verdict: verdict, appVersion: hello.appVersion) }
+        }
+        for (id, flagged) in flaggedIncompatible where compat[id] == nil && drawn.contains(id) { compat[id] = flagged }
+        if compat != incompatible { incompatible = compat }
+        if !hellos.isEmpty { sawComputer = true }
         // the ones that left go first, so a place they free can go to a computer that was waiting for one (the map's cap)
         for id in Array(book.peers.keys) where !drawn.contains(id) {  // a computer that is now hidden (§16.2) leaves like one that is gone
             // NB10 (§17.5): unless the person trusts it - then it stays, grey, with the time it was last seen
-            if let peer = book.peers[id], trust.isTrusted(id), !trust.isBlocked(id) {
+            if let peer = book.peers[id], (trust.isTrusted(id) || typedBook.entry(id) != nil), !trust.isBlocked(id) {
                 var hello = peer.hello
                 if let entry = trust.trustedEntry(id), !entry.name.isEmpty { hello.name = entry.name }
                 if peer.lastSeen == nil { arrangement = arrangementStore.update { $0.noteSeen(id, at: now, os: hello.os.token, model: hello.model) } }
@@ -373,6 +447,11 @@ final class SuperDropService {
         }
         // trusted computers the last run knew and that are not announcing now (shown once the network has had a moment)
         if settled {
+            for entry in typedBook.entries where !drawn.contains(entry.id) && book.peers[entry.id] == nil && !trust.isBlocked(entry.id) && entry.id != book.me {
+                let hello = SuperDropHello(
+                    id: entry.id, name: entry.name.isEmpty ? SuperDropName.fallback(for: entry.id) : entry.name, os: SuperDropOS(token: entry.os), model: entry.model)
+                if book.markOffline(hello, lastSeen: min(entry.lastSeen, now)) != .unchanged { changes += 1 }
+            }
             for entry in trust.trusted where !drawn.contains(entry.id) && book.peers[entry.id] == nil && !trust.isBlocked(entry.id) {
                 guard entry.id != book.me, let known = arrangement.entry(entry.id) else { continue }
                 let hello = SuperDropHello(
@@ -424,5 +503,211 @@ struct SuperDropSettings: Codable, Equatable {
         used = (try? c.decodeIfPresent(Bool.self, forKey: .used)) ?? false
         notificationsLineDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .notificationsLineDismissed)) ?? false
         backgroundLineDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .backgroundLineDismissed)) ?? false
+    }
+}
+
+// MARK: NB12: typed addresses, versions and the checklist's facts
+
+extension SuperDropService {
+    /// How a typed connection ended, in the words the sheet shows.
+    enum ConnectOutcome: Equatable {
+        case added(name: String)
+        case alreadyOnMap(name: String)
+        case failed(String)
+    }
+
+    /// The number this Mac listens on and where other computers reach it: "192.168.1.23", with ":port" only when the port is not the default (§19.3).
+    var myAddressText: String? {
+        guard started, let port = linePort else { return nil }
+        let environment = AppServices.shared.environment
+        // only under e2e with a folder for a network the computers are on this very Mac: loopback is the one address that works there; a real run never shows it
+        let hosts = environment.isE2E && environment.superDropNetworkDir != nil ? ["127.0.0.1"] : SuperDropMyAddress.lanIPv4s()
+        return SuperDropLocalAddresses.text(addresses: hosts, port: Int(port))
+    }
+
+    /// Reach the computer at an address the person typed (§19.4): an ordinary line, the certificate gives its ID, its hello says who it is; nothing is sent.
+    /// It never skips what the other computer decides (it may refuse), and what this Mac decides (a blocked computer is not added).
+    /// `expecting`: the ID the computer at this address had (a quiet retry of a remembered one): the handshake refuses any other certificate, so nothing is read from it, sent to it or added.
+    func connect(typed text: String, quiet: Bool = false, expecting: SuperDropID? = nil, completion: @escaping @MainActor (ConnectOutcome) -> Void) {
+        guard let address = SuperDropTypedAddress.parse(text), let endpoint = address.endpoint else {
+            completion(.failed(SuperDropConnectText.notAnAddress))
+            return
+        }
+        guard started, let connectTLS, let me else {
+            completion(.failed(String(localized: "Super Drop isn’t running on this Mac.")))
+            return
+        }
+        let session = SuperDropConnectSession(endpoint: endpoint, tls: connectTLS, expecting: expecting)
+        connectSessions.append(session)
+        session.onResult = { [weak self, weak session] result in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if let session { self.connectSessions.removeAll { $0 === session } }
+                    completion(self.finishConnect(result, address: address, endpoint: endpoint, me: me.id, quiet: quiet))
+                }
+            }
+        }
+        session.start()
+    }
+
+    private func finishConnect(_ result: SuperDropConnectResult, address: SuperDropTypedAddress, endpoint: NWEndpoint, me: SuperDropID, quiet: Bool) -> ConnectOutcome {
+        let shown = address.text
+        func log(_ outcome: String) {
+            connectLog.append(["address": shown, "outcome": outcome, "quiet": quiet ? "yes" : "no"])
+            if connectLog.count > 40 { connectLog.removeFirst(connectLog.count - 40) }
+        }
+        switch result {
+        case .found(let info):
+            if info.id == me {
+                log("self")
+                return .failed(String(localized: "That’s this Mac."))
+            }
+            let name = info.name.isEmpty ? SuperDropName.fallback(for: info.id) : info.name
+            if SuperDropTrust.shared.isBlocked(info.id) {
+                log("blocked")
+                return .failed(String(localized: "“\(name)” is blocked on this Mac. Unblock it in Settings ▸ Super Drop first."))
+            }
+            let versions = info.versions.isEmpty ? [1] : info.versions
+            let hello = SuperDropHello(
+                version: versions.max() ?? 1, id: info.id, name: name, os: SuperDropOS(token: info.os), appVersion: info.appVersion, oldestVersion: versions.min() ?? 1)
+            let wasOnMap = peers.contains { $0.id == info.id && !$0.isOffline } && typedLive[info.id] == nil
+            typedLive[info.id] = TypedComputer(hello: hello, endpoint: endpoint, address: address.text)
+            let entry = SuperDropTypedEntry(
+                id: info.id, name: name, os: info.os, address: address.text, lastSeen: Date(), appVersion: info.appVersion, networks: currentNetworkFingerprints())
+            typedBook = typedStore.update { $0.remember(entry) }
+            unreachable.remove(info.id)
+            applyRecords()
+            log(wasOnMap ? "already" : "added")
+            return wasOnMap ? .alreadyOnMap(name: name) : .added(name: name)
+        case .refused:
+            log("refused")
+            return .failed(SuperDropConnectText.notTaken(shown))
+        case .notSuperDrop:
+            log("not-super-drop")
+            return .failed(SuperDropConnectText.notSuperDrop(shown))
+        case .wrongComputer:
+            log("wrong-computer")
+            return .failed(SuperDropConnectText.tlsFailed(shown))
+        case .tlsFailed:
+            log("tls")
+            return .failed(SuperDropConnectText.tlsFailed(shown))
+        case .noAnswer:
+            log("no-answer")
+            return .failed(SuperDropConnectText.nothingAnswered(shown))
+        }
+    }
+
+    /// Quietly try every remembered computer again (at launch and when the network changes): the ones that answer are on the map; the others stay grey. No sheet, no word.
+    /// §19.4: a retry shows this Mac's certificate to whatever answers at the address, so `SuperDropTypedRetry` decides first: not while this Mac is hidden on this network, only
+    /// trusted computers while it shows itself to those, and only on a network the computer answered on. The handshake then accepts that computer's ID and no other.
+    /// A never-used user has no service (`started`) and no remembered computers.
+    func retryTyped() {
+        guard started, isInUse else { return }
+        let visibility = SuperDropVisibilityCenter.shared
+        guard !visibility.isPending else { return }
+        let networks = currentNetworkFingerprints()
+        let trust = SuperDropTrust.shared
+        for entry in typedBook.entries where typedLive[entry.id] == nil && !trust.isBlocked(entry.id) {
+            guard SuperDropTypedRetry.mayRetry(entry: entry, mode: visibility.mode, entryIsTrusted: trust.isTrusted(entry.id), currentNetworks: networks) else {
+                typedRetriesSkipped += 1
+                continue
+            }
+            typedRetries += 1
+            connect(typed: entry.address, quiet: true, expecting: entry.id) { _ in }
+        }
+    }
+
+    /// The networks this Mac is on now (fingerprints only; a link that cannot be told adds none).
+    func currentNetworkFingerprints() -> [String] {
+        SuperDropVisibilityCenter.shared.links.compactMap { $0.isPending ? nil : $0.fingerprint }
+    }
+
+    /// Take a computer off the map that was added by address, and forget its address (the node's menu: "Forget Address").
+    func forgetTyped(_ id: SuperDropID) {
+        typedLive[id] = nil
+        typedBook = typedStore.update { $0.forget(id) }
+        applyRecords()
+    }
+
+    func isTyped(_ id: SuperDropID) -> Bool { typedBook.entry(id) != nil }
+
+    /// A connection to a computer on the map failed before it said anything (§19.1.7); any contact clears it.
+    func noteUnreachable(_ id: SuperDropID, _ unreachableNow: Bool) {
+        if unreachableNow { unreachable.insert(id) } else { unreachable.remove(id) }
+    }
+
+    /// A hello on a line showed no version in common: the computer is flagged on this Mac's map for this run (§19.6).
+    func flagIncompatible(_ id: SuperDropID, versions: [Int]?, appVersion: String?) {
+        let theirs = versions ?? [1]
+        let verdict = SuperDropCompatibility.decide(mine: SuperDropVersions.supported, peer: theirs)
+        guard !verdict.works else { return }
+        flaggedIncompatible[id] = SuperDropIncompatibility(verdict: verdict, appVersion: appVersion.flatMap { SuperDropAppVersion.valid($0) })
+        applyRecords()
+    }
+
+    /// The reason a computer on the map cannot be sent to, in a sentence (§19.6), or nil.
+    func incompatibility(of id: SuperDropID) -> SuperDropIncompatibility? { incompatible[id] }
+
+    // MARK: network path
+
+    fileprivate func startPathMonitor() {
+        pathMonitor?.cancel()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let changed = self.pathSatisfied != satisfied
+                    self.pathSatisfied = satisfied
+                    if changed || self.pathSeen { SuperDropWhyModel.shared.networkChanged() }
+                    if self.pathSeen && satisfied { self.retryTyped() }
+                    self.pathSeen = true
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "app.superexplorer.superdrop.path"))
+        pathMonitor = monitor
+    }
+
+    /// The checklist's facts that only this service knows (§19.2).
+    func serviceFacts() -> SuperDropDiagnosisFacts {
+        var facts = SuperDropDiagnosisFacts()
+        facts.running = started ? .yes : .no
+        facts.notRunningReason = started ? nil : problem
+        facts.localNetworkAllowed = localNetworkRefused ? .no : (started ? .yes : .unknown)
+        facts.onNetwork = pathSatisfied.map { $0 ? .yes : .no } ?? .unknown
+        facts.visibility = SuperDropVisibilityCenter.shared.mode
+        let live = peers.filter { !$0.isOffline }
+        facts.computersOnMap = live.count
+        facts.sawComputer = sawComputer
+        facts.secondsLooking = startedAt.map { Date().timeIntervalSince($0) } ?? 0
+        facts.unreachable = live.filter { unreachable.contains($0.id) }.map { $0.hello.name }
+        facts.incompatible = peers.compactMap { peer in
+            incompatible[peer.id].map { SuperDropIncompatibleComputer(name: peer.hello.name, incompatibility: $0) }
+        }
+        return facts
+    }
+}
+
+/// This Mac's own address for the line under its name (§19.3): the first IPv4 address of a wired or Wi-Fi interface that is not link-local.
+enum SuperDropMyAddress {
+    static func lanIPv4s() -> [String] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
+        defer { freeifaddrs(head) }
+        var candidates: [(name: String, address: String)] = []
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let entry = cursor {
+            defer { cursor = entry.pointee.ifa_next }
+            let flags = Int32(entry.pointee.ifa_flags)
+            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, let addr = entry.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let name = String(cString: entry.pointee.ifa_name)
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            candidates.append((name, String(cString: host)))
+        }
+        return SuperDropLocalAddresses.choose(from: candidates)
     }
 }

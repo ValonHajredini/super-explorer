@@ -453,6 +453,16 @@ final class SuperDropExchanges {
                 return .limited(waitSeconds: wait)
             }
         }
+        // NB12 (§19.5): a typed address is answered before this Mac says who it is, with the same refusals a question gets (blocked, hidden, not shown): no hello, no card
+        session.admitCaller = { peer in
+            switch admitter.peek(peer) {
+            case .show: return .show
+            case .blocked:
+                Self.onMain { trust.refused(.blocked) }
+                return .blocked
+            case .limited(let wait): return .limited(waitSeconds: wait)
+            }
+        }
         session.onPairStarted = { [weak self] alone, name, os in Self.onMain { self?.receiverPairingStarted(session, alone: alone, name: name, os: os) } }
         session.onPairCode = { [weak self] code in Self.onMain { self?.receiverPairingCode(session, code: code) } }
         session.onPairResult = { [weak self] result, _ in Self.onMain { self?.receiverPairingResult(session, result: result) } }
@@ -856,6 +866,10 @@ final class SuperDropExchanges {
     private func ended(session: SuperDropReceiverSession, outcome: SuperDropOutcome, files: [URL]) {
         let key = ObjectIdentifier(session)
         SuperDropTrust.shared.noteLineOutcome("receiver: \(outcome)")
+        // NB12 (§19.6): a hello with no version in common puts the other computer on this Mac's map as one that needs an update, with or without a card
+        if case .failed(.version) = outcome, let theirs = session.peerID {
+            SuperDropService.shared.flagIncompatible(theirs, versions: session.peerVersions, appVersion: session.peerAppVersion)
+        }
         guard let model = models.removeValue(forKey: key) else { return }
         // another line carries the transfer now (the sender came back before this one noticed it was dead): nothing changes (§13.7)
         if outcome == .notOurs { return }
@@ -1153,6 +1167,12 @@ final class SuperDropExchanges {
         endAwake(model.awake)
         model.awake = nil
         let computer = model.to.name
+        // NB12 (§19.1.7): a computer on the map that never answered the line is unreachable (guest-network hint); any hello clears it
+        if session.peerVersions != nil {
+            SuperDropService.shared.noteUnreachable(model.to.id, false)
+        } else if case .failed(let failure) = outcome, failure == .connectionLost || failure == .timedOut {
+            SuperDropService.shared.noteUnreachable(model.to.id, true)
+        }
         if outcome == .paused {
             let record = session.currentRecord() ?? model.record
             model.session = nil
@@ -1207,7 +1227,14 @@ final class SuperDropExchanges {
         case .pairingOnly: break
         case .cancelledByUser: model.set(.cancelled)
         case .cancelledByPeer, .senderGaveUp, .peerForgot: model.set(.cancelled, reason: String(localized: "Cancelled by \(computer)"))
-        case .failed(let failure): model.set(.failed, reason: Self.words(failure, computer: computer, file: model.name))
+        case .failed(let failure):
+            if case .version = failure {
+                SuperDropService.shared.flagIncompatible(model.to.id, versions: session.peerVersions, appVersion: session.peerAppVersion)
+                let compat = SuperDropService.shared.incompatibility(of: model.to.id)
+                model.set(.failed, reason: compat?.reason(name: computer) ?? Self.words(failure, computer: computer, file: model.name))
+            } else {
+                model.set(.failed, reason: Self.words(failure, computer: computer, file: model.name))
+            }
         case .paused, .notOurs: break
         }
         model.session = nil
@@ -1255,7 +1282,7 @@ final class SuperDropExchanges {
         case .connectionLost, .timedOut: String(localized: "\(computer) can’t be reached.")
         case .checksum: String(localized: "“\(file)” didn’t arrive intact.")
         case .disk: String(localized: "“\(file)” couldn’t be read or saved.")
-        case .version: String(localized: "\(computer) uses a different version of Super Drop.")
+        case .version: String(localized: "\(computer) and this Mac don’t speak the same version of Super Drop. One of them needs an update.")
         case .protocolViolation, .peerError: String(localized: "Something went wrong with \(computer).")
         }
     }

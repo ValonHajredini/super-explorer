@@ -152,13 +152,27 @@ struct SuperDropMapView: View {
         VStack(spacing: 0) {
             viewSwitch
             SuperDropChooseStrip()
-            if SuperDropHistoryPage.shared.isShown {
-                SuperDropHistoryView()
-            } else if SuperDropViewChoice.shared.showsList {
-                SuperDropListView(service: service)
-            } else {
-                mapArea
+            Group {
+                if SuperDropHistoryPage.shared.isShown {
+                    SuperDropHistoryView()
+                } else if SuperDropViewChoice.shared.showsList {
+                    SuperDropListView(service: service)
+                } else {
+                    mapArea
+                }
             }
+            .opacity(SuperDropWhyModel.shared.isOpen ? 0.15 : 1)
+            // NB12 (§19.1): the checks sit ON the map, over the top of it, never in a window of their own
+            .overlay(alignment: .top) {
+                if SuperDropWhyModel.shared.isOpen {
+                    // the card never grows past the room the map has: at the smallest map its rows scroll (§19.1)
+                    GeometryReader { geometry in
+                        SuperDropWhyPanel(why: SuperDropWhyModel.shared, maxHeight: geometry.size.height)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    }
+                }
+            }
+            SuperDropWhyLine(why: SuperDropWhyModel.shared)
             // NB7: a computer that wants to trust this one asks with a small card of its own (§14.6)
             ForEach(SuperDropTrust.shared.requests) { request in
                 SuperDropPairingRequestCard(model: request, style: .map)
@@ -273,7 +287,7 @@ struct SuperDropMapView: View {
         SuperDropMapProbe.points = Dictionary(
             uniqueKeysWithValues: service.peers.map { ($0.id.string, [Double(disc($0).x - plan.center.x), Double(disc($0).y - plan.center.y)]) })
         var blocks: [CGRect] = []
-        if service.me != nil { blocks.append(block(at: plan.center, diameter: meSize, extra: Self.stateHeight)) }
+        if service.me != nil { blocks.append(block(at: plan.center, diameter: meSize, extra: Self.stateHeight * 2)) }
         // the words and the button under a computer are part of its block: no ring stroke runs through them either
         for peer in service.peers {
             blocks.append(block(at: disc(peer), diameter: nodeSize, actions: actionsHeight(for: peer)))
@@ -285,6 +299,7 @@ struct SuperDropMapView: View {
                 .contextMenu {
                     Button(String(localized: "Reset Arrangement…")) { SuperDropArrange.askReset() }
                         .disabled(!service.hasHandPlaced)
+                    Button(String(localized: "Connect to Computer by Address…")) { SuperDropConnect.begin() }
                 }
                 .accessibilityHidden(true)
             rings(plan: plan, avoiding: blocks)
@@ -294,10 +309,11 @@ struct SuperDropMapView: View {
                     diameter: meSize, isMe: true, colour: SuperDropProfileCenter.shared.profile.colour
                 )
                 .position(Self.blockCenter(disc: plan.center, diameter: meSize))
+                ownLines(below: plan.center, diameter: meSize)
                 ForEach(service.peers) { peer in
                     node(
                         id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
-                        subtitle: Self.systemName(peer.hello.os) + " · " + peer.id.shortString, diameter: nodeSize, isMe: false,
+                        subtitle: peerSubtitle(peer), diameter: nodeSize, isMe: false,
                         road: service.shownRoad(of: peer.id), colour: peer.hello.colour, lastSeen: peer.lastSeen
                     )
                     .simultaneousGesture(dragGesture(for: peer, plan: plan))
@@ -318,11 +334,19 @@ struct SuperDropMapView: View {
         }
     }
 
+    /// The line under a computer's name: its system and short ID; "Needs an update" / "Newer version" (§19.6); "Added by address" (§19.4).
+    private func peerSubtitle(_ peer: SuperDropPeer) -> String {
+        if let compat = service.incompatibility(of: peer.id) { return compat.subtitle }
+        if service.addedByAddress.contains(peer.id) { return String(localized: "Added by address") }
+        return Self.systemName(peer.hello.os) + " · " + peer.id.shortString
+    }
+
     /// The words under a computer's node (the answer to the file sent to it) and, for the one picked, **Send File…** or Cancel.
     @ViewBuilder private func actions(for peer: SuperDropPeer) -> some View {
         let outgoing = exchanges.outgoing(for: peer.id)
         let selected = service.selected == peer.id
         let trust = trustParts(for: peer)
+        let compat = service.incompatibility(of: peer.id)
         VStack(spacing: 4) {
             if trust.blocked {
                 Text(String(localized: "Blocked"))
@@ -433,8 +457,25 @@ struct SuperDropMapView: View {
             } else if selected {
                 Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: peer.id) }
                     .controlSize(.regular)
-                    .disabled(peer.isOffline)
+                    .disabled(peer.isOffline || compat != nil)
                     .accessibilityIdentifier("superdrop.send:\(peer.id.string)")
+                if let compat {
+                    // NB12 (§19.6): why it is dimmed, and the one thing that fixes it
+                    Text(compat.reason(name: peer.hello.name))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 190)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("superdrop.update-reason:\(peer.id.string)")
+                    // only on the Mac that is the old one: when the OTHER computer needs the update, this button would change nothing (§19.6)
+                    if compat.thisNeedsUpdate {
+                        Button(String(localized: "Check for Updates")) { SuperDropWhyModel.shared.perform(.checkForUpdates) }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("superdrop.check-updates:\(peer.id.string)")
+                    }
+                }
                 if let seen = peer.lastSeen {
                     // a computer that is away cannot be sent to: the reason is in words, not only a dimmed button
                     Text(SuperDropArrange.offlineReason(peer.hello.name, lastSeen: seen, now: service.clock))
@@ -511,7 +552,11 @@ struct SuperDropMapView: View {
         let names = outgoing?.state == .sent && outgoing?.names != nil ? Self.namesHeight + 4 : 0
         let held = exchanges.heldIncoming(for: peer.id) != nil ? Self.statusHeight + Self.buttonHeight + 4 : 0
         let status = outgoing == nil ? 0 : Self.statusHeight + names
-        let reason = service.selected == peer.id && peer.isOffline && outgoing?.isActive != true ? Self.statusHeight + 4 : 0
+        let incompatibility = service.incompatibility(of: peer.id)
+        let compatible = incompatibility == nil
+        let updateButton = incompatibility?.thisNeedsUpdate == true ? Self.buttonHeight + 8 : 0
+        let reason = service.selected == peer.id && peer.isOffline && outgoing?.isActive != true ? Self.statusHeight + 4
+            : (service.selected == peer.id && !compatible && outgoing?.isActive != true ? Self.statusHeight * 3 + 4 + updateButton : 0)
         let button = hasButton ? Self.buttonHeight + reason : 0
         let trust = trustParts(for: peer).height
         let rest = held + (held > 0 && status + button > 0 ? 4 : 0) + status + button + (status > 0 && button > 0 ? 4 : 0)
@@ -601,27 +646,12 @@ struct SuperDropMapView: View {
                     .lineLimit(1)
             }
             .frame(width: 150)
-            .overlay(alignment: .bottom) {
-                if isMe {
-                    // NB9 (§16.1): what this computer shows of itself on this network. It hangs under the words and is no part of the node's
-                    // layout, so the map's room (and the card's) is what it was; the ring strokes still give way to it (`blocks`).
-                    Text(SuperDropVisibilityCenter.shared.stateText)
-                        .font(.caption)
-                        // orange only while the question is open (a new network nobody answered yet); a choice the person made is plain secondary text
-                        .foregroundStyle(SuperDropVisibilityCenter.shared.isNew ? Color.orange : Color.secondary)
-                        .lineLimit(1)
-                        .offset(y: Self.stateHeight)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(SuperDropVisibilityCenter.shared.stateText)
-                        .accessibilityIdentifier("superdrop.me.state")
-                }
-            }
             .opacity(!isMe && SuperDropTrust.shared.isBlocked(id) ? 0.45 : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // this Mac's node keeps its children: the line under it says who can see this Mac (NB9) and is an element of its own
-        .accessibilityElement(children: isMe ? .contain : .ignore)
+        // the lines under this Mac's node are elements of their own, siblings of the node (`ownLines`), never children of it
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road, lastSeen: lastSeen))
         .accessibilityActions {
             if !isMe { nodeActions(id: id, offline: offline) }
@@ -639,6 +669,43 @@ struct SuperDropMapView: View {
         .help(String(localized: "ID \(id.string)"))
     }
 
+    /// NB9 (§16.1) and NB12 (§19.4): the two lines under this computer's own node, what it shows of itself on this network and where other computers reach it by typing. They hang under
+    /// the words, are no part of the node's layout (the map's room is what it was; the ring strokes still give way to them, `blocks`) and are **two elements of their own, each with its own
+    /// identifier** — as children of the node SwiftUI joined their identifiers ("a-b"), so a test (and VoiceOver) could not tell them apart.
+    @ViewBuilder private func ownLines(below disc: CGPoint, diameter: CGFloat) -> some View {
+        let address = service.myAddressText
+        let lines = CGFloat(address == nil ? 1 : 2)
+        VStack(spacing: 0) {
+            Text(SuperDropVisibilityCenter.shared.stateText)
+                .font(.caption)
+                // orange only while the question is open (a new network nobody answered yet); a choice the person made is plain secondary text
+                .foregroundStyle(SuperDropVisibilityCenter.shared.isNew ? Color.orange : Color.secondary)
+                .lineLimit(1)
+                .frame(height: Self.stateHeight)
+                .accessibilityLabel(SuperDropVisibilityCenter.shared.stateText)
+                .accessibilityIdentifier("superdrop.me.state")
+            if let address {
+                Text(String(localized: "Address: \(address)"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(height: Self.stateHeight)
+                    .help(String(localized: "Type this address on the other computer to connect to this one."))
+                    .contextMenu {
+                        Button(String(localized: "Copy Address")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(address, forType: .string)
+                        }
+                    }
+                    .accessibilityLabel(String(localized: "Address: \(address)"))
+                    .accessibilityIdentifier("superdrop.me.address")
+            }
+        }
+        .frame(maxWidth: 230)
+        .position(x: disc.x, y: disc.y + diameter / 2 + Self.labelHeight + lines * Self.stateHeight / 2)
+    }
+
     /// "OFFICE-PC, Windows, ID IASV…OCI3, trusted" (VoiceOver); a blocked one says so, a lookalike carries its warning.
     private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool, road: SuperDropRoadKind? = nil, lastSeen: Date? = nil) -> String {
         // this Mac's node says who can see it (NB9, §17.4)
@@ -648,6 +715,8 @@ struct SuperDropMapView: View {
         let trust = SuperDropTrust.shared
         if trust.isTrusted(id) { label += ", " + String(localized: "trusted") }
         if trust.isBlocked(id) { label += ", " + String(localized: "blocked") }
+        if let compat = service.incompatibility(of: id) { label += ", " + compat.subtitle.lowercasedFirst }
+        if service.addedByAddress.contains(id) { label += ", " + String(localized: "added by address") }
         if let warning = trust.lookalike(of: id, name: name) { label += ", " + SuperDropTrustText.lookalikeWarning(trustedName: warning) }
         if let lastSeen {
             label += ", " + SuperDropLastSeen.text(since: lastSeen, now: service.clock).lowercasedFirst
