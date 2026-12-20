@@ -274,6 +274,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // confined to
                 while remaining > 0 {
                     guard let piece = try opened.read(upToCount: Int(min(remaining, 1 << 20))), !piece.isEmpty else { return run(machine.handle(.diskFailed)) }
                     hasher.update(data: piece)
+                    line.busy()  // a big partial file takes a while: the other side must hear the line is alive
                     remaining -= Int64(piece.count)
                 }
             } catch { return run(machine.handle(.diskFailed)) }

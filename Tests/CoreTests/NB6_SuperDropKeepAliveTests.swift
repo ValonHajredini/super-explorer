@@ -75,3 +75,26 @@ struct NB6_SuperDropKeepAliveTests {
         client.line.queue.async { client.line.close() }
     }
 }
+
+extension NB6_SuperDropKeepAliveTests {
+    /// Hashing what a big partial file already holds blocks the line's queue for longer than the dead time: `busy()` between the pieces keeps the line from being
+    /// taken for dead the moment the queue is free again.
+    @Test func aLongJobOnTheQueueDoesNotMakeTheLineLookDead() async throws {
+        let receiver = try await QuietReceiver(key: P256.Signing.PrivateKey(), pings: false)
+        defer { receiver.stop() }
+        let client = try LoopbackClient(to: receiver.port, key: P256.Signing.PrivateKey(), expecting: nil)
+        #expect(await client.waitReady())
+        client.line.queue.async { client.line.startKeepAlive(pingSeconds: 0.2, deadSeconds: 0.5) }
+        try await Task.sleep(for: .milliseconds(100))
+        client.line.queue.sync {  // a job of 1.2 s, in pieces
+            let end = DispatchTime.now() + 1.2
+            while DispatchTime.now() < end {
+                Thread.sleep(forTimeInterval: 0.05)
+                client.line.busy()
+            }
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(client.ending.get == nil)
+        client.line.queue.async { client.line.close() }
+    }
+}

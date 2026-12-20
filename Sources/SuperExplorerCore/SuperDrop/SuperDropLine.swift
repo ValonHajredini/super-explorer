@@ -33,6 +33,7 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
     private var keepAlive: DispatchSourceTimer?
     private var lastHeard = DispatchTime.now()
     private var lastPinged = DispatchTime.now()
+    private var keepAlivePing: Double?
     /// How many times the keep-alive ended a line that had gone silent (tests read it).
     private(set) public var silentEndings = 0
 
@@ -82,6 +83,7 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
     /// other end has sent nothing for `deadSeconds`. Call on the queue, once.
     public func startKeepAlive(pingSeconds: Double, deadSeconds: Double) {
         guard keepAlive == nil, !finished else { return }
+        keepAlivePing = pingSeconds
         lastHeard = .now()
         lastPinged = .now()
         let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -103,6 +105,19 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
         }
         keepAlive = timer
         timer.resume()
+    }
+
+    /// A long job on this queue (hashing the part of a big file that is already there, §13.5) holds up the keep-alive's own timer and the reading of the
+    /// other side's frames: call this between its pieces so the line is not taken for dead meanwhile, and the other side hears a ping when one is due.
+    /// Call on the queue.
+    public func busy() {
+        guard keepAlive != nil, !finished else { return }
+        let now = DispatchTime.now()
+        lastHeard = now
+        if Double(now.uptimeNanoseconds &- lastPinged.uptimeNanoseconds) / 1e9 >= (keepAlivePing ?? .infinity) {
+            lastPinged = now
+            send(.control(SuperDropMessages.encode(.ping)))
+        }
     }
 
     /// Break the line as a cable pulled out would (a test's seam; the callbacks run as for a line that failed).

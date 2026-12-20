@@ -414,7 +414,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             if isRestored || at > 0 {
                 try writer?.resumeFile(entry.diskComponents, keeping: at)
                 // the SHA-256 is one hash over the whole file: what is already held is read back into it (§13.5)
-                if at > 0 { try writer?.readBack(entry.diskComponents, count: at) { hasher.update(data: $0) } }
+                if at > 0 { try writer?.readBack(entry.diskComponents, count: at) { hasher.update(data: $0); line.busy() } }
             } else {
                 try writer?.beginFile(entry.diskComponents)
             }
