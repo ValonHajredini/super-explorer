@@ -104,7 +104,6 @@ struct SuperDropSendAnywhereTests {
             #expect(SuperDropSendTests.sha256(ofFileAt: anna.home.path("Downloads/Report.pdf")) == made.sha, "the same bytes")
             #expect(FileManager.default.fileExists(atPath: made.path), "a send copies: the original stays")
             #expect(Self.sentWays(try await office.app.state()) == ["menu"])
-            try await office.app.screenshot("NB11-context-menu-outline")
 
             // the submenu's other lines (the menu is read from the kept menu)
             let outline = try await office.app.state().feature("contextmenu")["lastOutline"].strings
@@ -214,7 +213,6 @@ struct SuperDropSendAnywhereTests {
             _ = try await office.app.waitForElement(timeout: 10, "Anna's row in the sidebar") { $0.identifier == row }
             let rows = try await Self.send(office.app.state())["sidebarRows"].array
             #expect(rows.compactMap { $0["name"].string } == ["ANNA-MBP"])
-            try await office.app.screenshot("NB11-sidebar")
 
             // while the drag rests on the row it lights; leaving takes the light away
             let hover = try await Self.drop(office, on: row, [one.path], phase: "hover")
@@ -625,10 +623,8 @@ struct SuperDropSendAnywhereTests {
     func realPopup() async throws {
         var net = try Net()
         defer { net.delete() }
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let picture = root.appendingPathComponent("docs/screenshots/NB11-context-menu.png").path
         let (anna, office) = try await SuperDropSendTests.pair(
-            &net, b: ["SE_POPUP_CAPTURE": picture, "SE_POPUP_SUBMENU": "Send with Super Drop"])
+            &net, b: ["SE_POPUP_SUBMENU": "Send with Super Drop"])
         do {
             _ = anna
             let made = try await Self.fileAndSelect(office, "Report.pdf")
@@ -656,7 +652,6 @@ struct SuperDropSendAnywhereTests {
             try await Self.rightClickMenu(office, report.path, ["Send with Super Drop", "ANNA-MBP"])
             try await Self.accept(anna, from: office, name: "Report.pdf")
             _ = try await office.app.waitForElement(timeout: 10, "Anna's row") { $0.identifier.hasPrefix("sidebar.superdrop.computer:") }
-            try await office.app.screenshot("NB11-sidebar-dark")
             _ = try await office.app.menu(["View", "Show Super Drop History"])
             try await office.app.waitUntil(timeout: 8, "the history page") { Self.send($0)["historyShown"].bool == true }
             try await office.app.screenshot("NB11-history-dark")
