@@ -1285,7 +1285,7 @@ Every place that lists computers to send to (a right-click menu, the File menu, 
 3. a **grey** computer (§17.3: trusted, not announcing) is **shown and disabled**, with "Last seen …" as its tooltip or second line. A menu that has no room for a second line shows it disabled and unchanged;
 4. a **blocked** computer (§14.7) is **never listed**.
 
-At most **12** computers are shown in a menu (a sidebar: **8**, then "More…"); the rest are reached with the line **Other Computers…**, which opens the map in choose mode (§18.3). The list is read **when the menu opens**, never kept. A computer's line is its name only (the lookalike warning of §14.4 is added as the same words the map uses). With nobody on the map: **one disabled line "No computers nearby"** (and no "Other Computers…"). The last lines, after a divider: **Open Super Drop**.
+At most **12** computers are shown in a menu (a sidebar: **8**, then "More…"); the rest are reached with the line **Other Computers…**, which opens the map in choose mode (§18.3). The list is read **when the menu opens**, never kept. A computer's line is its name only (the lookalike warning of §14.4 is added as the same words the map uses). With nobody on the map: **one disabled line "No computers nearby"** (and no "Other Computers…"). The last lines, after a divider: **Open Super Drop**. **A person who has never opened Super Drop** (it is not running and was never used) gets **only Open Super Drop**: nobody has looked, so no line says that nobody is nearby, and building a menu, the palette or a sidebar never starts the service, announces, browses or asks for a permission — only choosing Open Super Drop does. Sidebar rows and the Drop Stack's button do not exist until Super Drop has been used.
 
 The menu's own words:
 
@@ -1316,7 +1316,7 @@ What is sent when the drag is of the app's own **Drop Stack** (Super Explorer) i
 
 > **Choose a computer to send** *what* — **Cancel**
 
-where *what* is the name of the one thing in quotes (“Report.pdf”), or "3 items" (the number of top-level items). **A click on a computer, or Return on the selected one, sends and leaves choose mode; Cancel and Esc leave it and send nothing.** A grey or blocked computer cannot be chosen (a short line says why: its own words of §1.6 and §14.7). Choose mode ends by itself when the map is left.
+where *what* is the name of the one thing in quotes (“Report.pdf”), or "3 items" (the number of top-level items). **A click on a computer, or Return on the selected one, sends and leaves choose mode; Cancel and Esc leave it and send nothing.** A grey or blocked computer cannot be chosen, and one that went grey or away between the menu and the click is **refused with words, never silently**: "“NAME” can’t be reached right now" (it is not announcing: "Super Drop sends only to a computer that is on the map and announcing itself. Try again when it is back."), "“NAME” is blocked" (unblock it in the settings) or "There is nothing to send"; nothing is sent and choose mode stays so another computer can be picked. Choose mode ends by itself when the map is left.
 
 ### 18.4 History
 
@@ -1331,9 +1331,9 @@ An app keeps the **last 100 transfers**, both directions, on this computer only 
 
 Outcomes map from the conversation: `saved`/`sent` → Sent or Received; the other side said no → Declined (a sender) / Declined (a receiver that declined, or a question that timed out is **No answer**); a Cancel by either side → Cancelled; every `error`, a refusal for space or size, a lost line that did not resume → Failed.
 
-* **Show in Folder** (Windows: **Show in Explorer**) opens the folder the items are in with them selected: a received item in the folder it landed in, a sent item in the folder it was sent from. An item that **is no longer there** is shown as such: the line says **No longer there**, and the button is disabled when none of its items is. The app never recreates or searches for them.
-* Two programs that receive (the app and its login helper, NB3b) each write **their own** history file; the person sees both **merged by date**, never a second list. A damaged file is an empty history, never a failure.
-* **Clear History** asks first ("Clear the Super Drop history?" — "This removes the list on this computer. Files that were sent or received are not touched." — **Clear History** / **Cancel**).
+* **Show in Folder** (Windows: **Show in Explorer**) opens the folder the items are in with them selected: a received item in the folder it landed in, a sent item in the folder it was sent from. An item that **is no longer there** is shown as such: the line says **Gone**, and the button is disabled when none of its items is. The app never recreates or searches for them.
+* Two programs that receive (the app and its login helper, NB3b) each write **their own** history file; the person sees both **merged by date**, never a second list. A damaged file is an empty history, never a failure; an entry with a date that is not a real one (not a number, or outside the years 2000 to 2200) is dropped.
+* **Clear History** asks first; it empties the app's own file and records the moment, so everything the helper wrote **before** that moment is hidden too (a program never writes the other's file); later transfers show again. It asks first ("Clear the Super Drop history?" — "This removes the list on this computer. Files that were sent or received are not touched." — **Clear History** / **Cancel**).
 
 ### 18.5 Samples
 
