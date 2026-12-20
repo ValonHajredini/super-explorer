@@ -11,11 +11,25 @@ public protocol SuperDropTransport: AnyObject {
     /// Announce `hello` and keep telling `onResults` the services that are there now (the whole set, each time). The port announced is
     /// the one of a TLS listener made from `parameters()`; every connection it takes comes to `onConnection` (NB2, rule book §8).
     func start(
-        hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
-        onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void)
+        hello: SuperDropHello, announcing: Bool, parameters: @escaping @MainActor () -> NWParameters,
+        onConnection: @escaping @MainActor (NWConnection) -> Void, onResults: @escaping @MainActor ([SuperDropFound]) -> Void,
+        onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void)
+    /// NB9 (rule book §16): change what is announced while running. `nil` = announce nothing (the line stays up and the search goes on, so sending still works);
+    /// a hello = announce that one now (a changed hello replaces the old one within a second). Lines that are open are not touched.
+    func setAnnouncement(_ hello: SuperDropHello?)
     func stop()
     /// The port the line listens on (once it is ready).
     var listeningPort: UInt16? { get }
+}
+
+extension SuperDropTransport {
+    /// The usual start: announce `hello`.
+    public func start(
+        hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
+        onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+    ) {
+        start(hello: hello, announcing: true, parameters: parameters, onConnection: onConnection, onResults: onResults, onStatus: onStatus)
+    }
 }
 
 /// One Super Drop service the network shows: its TXT record as it came and where to connect (a Bonjour service endpoint, or loopback
@@ -60,6 +74,8 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var hello: SuperDropHello?
+    /// NB9: false = the line stays up but nothing is announced (no Bonjour service).
+    private var announcing = true
     private var running = false
     private var advertising = false
     private var browsing = false
@@ -77,10 +93,12 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
     public var listeningPort: UInt16? { listener?.port?.rawValue }
 
     public func start(
-        hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
-        onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+        hello: SuperDropHello, announcing: Bool, parameters: @escaping @MainActor () -> NWParameters,
+        onConnection: @escaping @MainActor (NWConnection) -> Void, onResults: @escaping @MainActor ([SuperDropFound]) -> Void,
+        onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
     ) {
         self.hello = hello
+        self.announcing = announcing
         self.makeParameters = parameters
         self.onConnection = onConnection
         self.onResults = onResults
@@ -88,6 +106,23 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
         running = true
         startListener()
         startBrowser()
+    }
+
+    /// A new hello (or none) is a new listener: the Bonjour service of a running listener is not changed in place. Connections already taken stay up.
+    public func setAnnouncement(_ new: SuperDropHello?) {
+        guard running else { return }
+        if let new { hello = new }
+        let wasAnnouncing = announcing
+        announcing = new != nil
+        if wasAnnouncing == announcing, new == nil { return }
+        listenerRetry?.cancel()
+        listenerRetry = nil
+        listener?.cancel()
+        listener = nil
+        advertising = false
+        listenerFailures = 0
+        startListener()
+        publish()
     }
 
     public func stop() {
@@ -130,9 +165,11 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
             let parameters = makeParameters()
             parameters.includePeerToPeer = false
             let listener = try NWListener(using: parameters)
-            listener.service = NWListener.Service(
-                name: hello.id.instanceName, type: SuperDropHello.serviceType, domain: SuperDropHello.domain,
-                txtRecord: NWTXTRecord(hello.txtData()))
+            if announcing {
+                listener.service = NWListener.Service(
+                    name: hello.id.instanceName, type: SuperDropHello.serviceType, domain: SuperDropHello.domain,
+                    txtRecord: NWTXTRecord(hello.txtData()))
+            }
             // NB2: whoever connects gets the TLS handshake (rule book §8); the session decides what happens next
             listener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor [weak self] in
@@ -278,6 +315,7 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
     private var last: [SuperDropFound] = []
     private var listener: NWListener?
     private var hello: SuperDropHello?
+    private var announcing = true
     private var onStatus: (@MainActor (SuperDropTransportStatus) -> Void)?
     private var onConnection: (@MainActor (NWConnection) -> Void)?
     private var running = false
@@ -337,11 +375,21 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
         announce(problem: nil)
     }
 
+    /// A new hello rewrites this computer's file; none removes it (the line stays up).
+    public func setAnnouncement(_ new: SuperDropHello?) {
+        guard running else { return }
+        if let new { hello = new }
+        announcing = new != nil
+        announce(problem: nil)
+    }
+
     public func start(
-        hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
-        onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+        hello: SuperDropHello, announcing: Bool, parameters: @escaping @MainActor () -> NWParameters,
+        onConnection: @escaping @MainActor (NWConnection) -> Void, onResults: @escaping @MainActor ([SuperDropFound]) -> Void,
+        onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
     ) {
         self.onResults = onResults
+        self.announcing = announcing
         self.hello = hello
         self.onStatus = onStatus
         self.onConnection = onConnection
@@ -381,6 +429,12 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
     /// Write this computer's file: its TXT and the port of its listener.
     private func announce(problem: String?) {
         guard let hello, let file else { return }
+        guard announcing else {
+            // NB9 "Nobody": no file, so nobody finds this computer; the search goes on
+            try? FileManager.default.removeItem(at: file)
+            onStatus?(SuperDropTransportStatus(advertising: false, browsing: true, problem: nil))
+            return
+        }
         var roads: [RoadRecord]?
         if !roadListeners.isEmpty {
             roads = roadListeners.sorted { $0.key < $1.key }.compactMap { kind, listener in listener.port.map { RoadRecord(kind: kind.token, port: Int($0.rawValue)) } }
@@ -443,11 +497,13 @@ public final class SuperDropSilentTransport: SuperDropTransport {
     public init() {}
     public var listeningPort: UInt16? { nil }
     public func start(
-        hello: SuperDropHello, parameters: @escaping @MainActor () -> NWParameters, onConnection: @escaping @MainActor (NWConnection) -> Void,
-        onResults: @escaping @MainActor ([SuperDropFound]) -> Void, onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
+        hello: SuperDropHello, announcing: Bool, parameters: @escaping @MainActor () -> NWParameters,
+        onConnection: @escaping @MainActor (NWConnection) -> Void, onResults: @escaping @MainActor ([SuperDropFound]) -> Void,
+        onStatus: @escaping @MainActor (SuperDropTransportStatus) -> Void
     ) {
         onResults([])
         onStatus(SuperDropTransportStatus())
     }
+    public func setAnnouncement(_ hello: SuperDropHello?) {}
     public func stop() {}
 }

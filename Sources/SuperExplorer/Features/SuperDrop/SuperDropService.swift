@@ -111,7 +111,11 @@ final class SuperDropService {
         let me = Me(id: identity.id, name: name.isEmpty ? SuperDropName.fallback(for: identity.id) : name, os: .mac, model: model)
         self.me = me
         book = SuperDropPeerBook(me: me.id)
-        let hello = SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model)
+        // NB9: the mode of the network this Mac is on, read before the first announcement (a new network starts as "Nobody": nothing is announced)
+        let visibility = SuperDropVisibilityCenter.shared
+        visibility.start()
+        let mode = visibility.mode
+        let hello = Self.hello(me, mode: mode) ?? SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model)
 
         let transport: any SuperDropTransport
         if let folder = environment.superDropNetworkDir, environment.isE2E {
@@ -129,7 +133,7 @@ final class SuperDropService {
         let tls = try? SuperDropTLS(key: identity.key)
         SuperDropExchanges.shared.configure(tls: tls, me: me)
         transport.start(
-            hello: hello,
+            hello: hello, announcing: mode != .nobody,
             parameters: { SuperDropExchanges.shared.listenerParameters() },
             onConnection: { SuperDropExchanges.shared.accept(connection: $0) },
             onResults: { [weak self] records in self?.found(records) },
@@ -163,6 +167,30 @@ final class SuperDropService {
     /// For the test state: where each computer on the map is reached, as text.
     var endpointTexts: [String: String] { Dictionary(uniqueKeysWithValues: endpoints.map { ($0.key.string, "\($0.value)") }) }
 
+    /// The hello this computer announces in `mode` (§16.2); `nil` = nothing at all.
+    static func hello(_ me: Me, mode: SuperDropVisibility) -> SuperDropHello? {
+        guard let wire = mode.wire else { return nil }
+        return SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model, visibility: wire)
+    }
+
+    /// NB9: the person chose another mode, or the network changed: announce the new hello (or none) within a moment (§16.1), and draw again what the others show.
+    func visibilityChanged() {
+        guard started, let me, let transport else { return }
+        let mode = SuperDropVisibilityCenter.shared.mode
+        transport.setAnnouncement(Self.hello(me, mode: mode))
+        visibilityRepublished += 1
+        SuperDropExchanges.shared.refreshHiddenPauses()
+    }
+
+    /// How often the announcement was changed for a new mode (test state).
+    private(set) var visibilityRepublished = 0
+
+    /// The trust book changed: a computer that shows itself to trusted computers only appears or disappears, under the name stored for it (§16.3).
+    func trustChanged() {
+        applyRecords()
+        SuperDropExchanges.shared.refreshHiddenPauses()
+    }
+
     func stop() {
         transport?.stop()
         transport = nil
@@ -177,16 +205,38 @@ final class SuperDropService {
     /// The whole set of records the network shows now: everything that is a Super Drop computer other than me is on the map, everything
     /// that was and is not any more is off it.
     private func found(_ records: [SuperDropFound]) {
+        lastRecords = records
+        applyRecords()
+    }
+
+    @ObservationIgnored private var lastRecords: [SuperDropFound] = []
+    /// Computers that announce for trusted computers only and are not trusted here: counted for the test state, never drawn (§16.3).
+    private(set) var hiddenByMode = 0
+    /// Tests only (`SE_E2E=1`): where the computers that are not drawn could be reached - what a stranger that already knew the address would use.
+    private(set) var hiddenForTests: [SuperDropID: (hello: SuperDropHello, endpoint: NWEndpoint)] = [:]
+
+    private func applyRecords() {
+        let records = lastRecords
         guard var book else { return }
+        let trust = SuperDropTrust.shared.book
+        var hiddenNow = 0
         var hellos: [SuperDropHello] = []
         var seen = Set<SuperDropID>()
+        var drawn = Set<SuperDropID>()
         var notSuperDrop = 0
         var reach: [SuperDropID: NWEndpoint] = [:]
+        var hiddenReach: [SuperDropID: (hello: SuperDropHello, endpoint: NWEndpoint)] = [:]
         var seenRoads: [SuperDropID: [SuperDropRoadEndpoint]] = [:]
         for record in records {
             switch SuperDropHello.decode(txt: record.txt) {
-            case .success(let hello):
-                guard hello.id != book.me, seen.insert(hello.id).inserted else { continue }  // two services of one ID: the first one counts
+            case .success(let raw):
+                guard raw.id != book.me, seen.insert(raw.id).inserted else { continue }  // two services of one ID: the first one counts
+                guard let hello = SuperDropReader.shown(raw, trust: trust) else {
+                    hiddenNow += 1
+                    if AppServices.shared.environment.isE2E, let endpoint = record.endpoint { hiddenReach[raw.id] = (raw, endpoint) }
+                    continue
+                }
+                drawn.insert(hello.id)
                 hellos.append(hello)
                 if let endpoint = record.endpoint { reach[hello.id] = endpoint }
                 seenRoads[hello.id] = record.roads
@@ -194,11 +244,13 @@ final class SuperDropService {
             }
         }
         // the ones that left go first, so a place they free can go to a computer that was waiting for one (the map's cap)
-        for id in book.peers.keys where !seen.contains(id) {
+        for id in book.peers.keys where !drawn.contains(id) {  // a computer that is now hidden (§16.2) leaves like one that is gone
             if book.remove(id) != .unchanged { changes += 1 }
         }
         for hello in hellos where book.upsert(hello) != .unchanged { changes += 1 }
         rejected = notSuperDrop
+        hiddenByMode = hiddenNow
+        hiddenForTests = hiddenReach
         endpoints = reach
         let before = roads
         if seenRoads != roads { roads = seenRoads }

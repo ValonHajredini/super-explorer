@@ -13,6 +13,8 @@ public enum SuperDropAnswerRoute: String, Sendable, Equatable {
     case notification, card, popover, test
     /// NB3b: the line in the login helper's menu bar menu.
     case menu
+    /// NB9: "Accept without asking" is on for that computer (rule book §16.7): nobody was asked.
+    case automatic
 }
 
 /// The life of one question (rule book §9: "a file is offered, the person answers"): `open`, then exactly one of answered, expired

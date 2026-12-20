@@ -6,18 +6,22 @@ public struct SuperDropTrustEntry: Codable, Equatable, Sendable {
     public var id: SuperDropID
     public var name: String
     public var since: Date
+    /// NB9 (rule book §16.7): questions from this trusted computer are accepted without a card. Off unless the person switched it on; lost with the entry when
+    /// the computer is no longer trusted. (Always false for a blocked entry.)
+    public var acceptWithoutAsking: Bool
 
-    public init(id: SuperDropID, name: String, since: Date) {
+    public init(id: SuperDropID, name: String, since: Date, acceptWithoutAsking: Bool = false) {
         self.id = id
         self.name = Self.stored(name)
         self.since = since
+        self.acceptWithoutAsking = acceptWithoutAsking
     }
 
     /// A name as it is kept and shown in the lists: cleaned the way every name from the wire is (§5) and short.
     public static func stored(_ name: String) -> String { String(SuperDropName.clean(name).prefix(maxNameLength)) }
     public static let maxNameLength = 80
 
-    private enum CodingKeys: String, CodingKey { case id, name, since }
+    private enum CodingKeys: String, CodingKey { case id, name, since, acceptWithoutAsking }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -25,6 +29,8 @@ public struct SuperDropTrustEntry: Codable, Equatable, Sendable {
         self.id = id
         name = Self.stored((try? c.decodeIfPresent(String.self, forKey: .name)) ?? "")
         since = Date(timeIntervalSince1970: (try? c.decodeIfPresent(Double.self, forKey: .since)) ?? 0)
+        // a file written before NB9 has no such key: off
+        acceptWithoutAsking = ((try? c.decodeIfPresent(Bool.self, forKey: .acceptWithoutAsking)) ?? false) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -32,6 +38,7 @@ public struct SuperDropTrustEntry: Codable, Equatable, Sendable {
         try c.encode(id.string, forKey: .id)
         try c.encode(name, forKey: .name)
         try c.encode(since.timeIntervalSince1970.rounded(), forKey: .since)
+        if acceptWithoutAsking { try c.encode(true, forKey: .acceptWithoutAsking) }
     }
 }
 
@@ -86,6 +93,12 @@ public struct SuperDropTrustBook: Codable, Equatable, Sendable {
     }
 
     public mutating func stopTrusting(_ id: SuperDropID) { trusted.removeAll { $0.id == id } }
+
+    /// NB9: "Accept without asking" for a trusted computer. Nothing happens for a computer that is not trusted (the switch lives in its entry).
+    public mutating func setAcceptWithoutAsking(_ id: SuperDropID, _ on: Bool) {
+        guard let index = trusted.firstIndex(where: { $0.id == id }) else { return }
+        trusted[index].acceptWithoutAsking = on
+    }
 
     public mutating func block(_ id: SuperDropID, name: String, now: Date) {
         trusted.removeAll { $0.id == id }
@@ -247,15 +260,23 @@ public final class SuperDropAdmitter: Sendable {
     public let store: SuperDropTrustStore
     public let limits: SuperDropStrangerLimits
     private let clock: @Sendable () -> Date
+    /// NB9 (§16.4): the mode this Mac shows itself in, asked at every question. Default: everyone (as before NB9).
+    private let mode: @Sendable () -> SuperDropVisibility
 
-    public init(store: SuperDropTrustStore, limits: SuperDropStrangerLimits = SuperDropStrangerLimits(), clock: @escaping @Sendable () -> Date = { Date() }) {
+    public init(
+        store: SuperDropTrustStore, limits: SuperDropStrangerLimits = SuperDropStrangerLimits(), clock: @escaping @Sendable () -> Date = { Date() },
+        mode: @escaping @Sendable () -> SuperDropVisibility = { .everyone }
+    ) {
         self.store = store
         self.limits = limits
         self.clock = clock
+        self.mode = mode
     }
 
     public func admit(_ id: SuperDropID) -> SuperDropAdmission {
         let book = store.book()
+        // §16.4: a computer this Mac does not show itself to gets the stranger limit's answer, whoever it is told to be; nothing of it is counted or shown
+        if !SuperDropVisibilityGate.allows(mode(), peer: id, trust: book) { return .limited(waitSeconds: SuperDropVisibilityGate.refusalWaitSeconds) }
         if book.isBlocked(id) { return .blocked }
         if book.isTrusted(id) { return .show }
         if let wait = limits.admit(id, now: clock()) { return .limited(waitSeconds: wait) }

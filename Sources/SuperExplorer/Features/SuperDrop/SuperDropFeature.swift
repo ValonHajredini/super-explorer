@@ -60,6 +60,42 @@ final class SuperDropFeature: Feature {
                     id: item.0, order: item.3, title: item.2, menu: .file(46, order: item.1), symbol: item.0 == "superdrop.trust" ? "checkmark.seal" : nil,
                     when: { _ in picked(item.4) }, run: { _ in if let id = SuperDropService.shared.selected { item.5(SuperDropTrust.shared, id) } }))
         }
+        // NB9 (rule book §16): who can see this Mac, and "Accept without asking" for the computer picked on the map. Settings and the node's menu run the same code.
+        for (index, mode) in SuperDropVisibility.allCases.enumerated() {
+            app.commands.add(
+                Command(
+                    id: "superdrop.visibility.\(mode.rawValue)", order: 488 + index, title: mode.choiceText, menu: .file(47, order: index + 1),
+                    checked: { _ in SuperDropVisibilityCenter.shared.mode == mode && !SuperDropVisibilityCenter.shared.isNew },
+                    runWithoutWindow: { SuperDropVisibilityCenter.shared.choose(mode) }, run: { _ in SuperDropVisibilityCenter.shared.choose(mode) }))
+        }
+        app.commands.add(
+            Command(
+                id: "superdrop.accept-without-asking", order: 492, title: String(localized: "Accept Files from This Computer without Asking"), menu: .file(46, order: 6),
+                when: { _ in picked { $0.isTrusted($1) } },
+                checked: { _ in picked { $0.book.trustedEntry($1)?.acceptWithoutAsking == true } },
+                run: { _ in
+                    guard let id = SuperDropService.shared.selected else { return }
+                    let trust = SuperDropTrust.shared
+                    trust.setAcceptWithoutAsking(id, trust.book.trustedEntry(id)?.acceptWithoutAsking != true)
+                }))
+        if AppServices.shared.environment.isE2E {
+            // the network the Mac is on is a file under e2e (the app, its helper and the test agree through it); this reads it again, as a change of the path would
+            // a stranger that already knew where a hidden computer is (rule book §16.4): asks it anyway, with the file in <userData>/e2e-superdrop-ask.json
+            let askHidden: @MainActor () -> Void = {
+                let url = AppServices.shared.environment.userData.appendingPathComponent("e2e-superdrop-ask.json")
+                guard let data = try? Data(contentsOf: url), let job = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let path = job["path"] as? String,
+                    let target = SuperDropService.shared.hiddenForTests.values.first
+                else { return }
+                try? FileManager.default.removeItem(at: url)
+                SuperDropExchanges.shared.send(files: [URL(fileURLWithPath: path)], to: SuperDropPeer(hello: target.hello, slot: 0), endpoint: target.endpoint, service: SuperDropService.shared)
+            }
+            var ask = Command(id: "superdrop.test.ask-hidden", order: 494, title: "Super Drop: ask a computer that is not drawn", run: { _ in askHidden() })
+            ask.runWithoutWindow = { askHidden() }
+            app.commands.add(ask)
+            var command = Command(id: "superdrop.test.network-refresh", order: 493, title: "Super Drop: read the network again", run: { _ in SuperDropVisibilityCenter.shared.networkMayHaveChanged(delay: .milliseconds(1)) })
+            command.runWithoutWindow = { SuperDropVisibilityCenter.shared.networkMayHaveChanged(delay: .milliseconds(1)) }
+            app.commands.add(command)
+        }
         if AppServices.shared.environment.isE2E {
             // what a click on They match / They don't match does, for the newest pairing that waits for the person
             for (id, ok) in [("superdrop.test.pair-match", true), ("superdrop.test.pair-no-match", false)] {
@@ -195,6 +231,10 @@ enum SuperDropProbe {
         ]
         for (key, value) in SuperDropExchanges.shared.testState { result[key] = value }
         result["background"] = SuperDropBackground.shared.testState
+        result["visibility"] = SuperDropVisibilityCenter.shared.testState.merging([
+            "hiddenByMode": service.hiddenByMode, "republished": service.visibilityRepublished,
+        ]) { $1 }
+        result["receiveFolder"] = SuperDropReceiveCenter.shared.testState
         result["mapRing"] = SuperDropMapProbe.ring
         result["endpoints"] = service.endpointTexts
         result["declaredRoads"] = service.declaredRoadTokens

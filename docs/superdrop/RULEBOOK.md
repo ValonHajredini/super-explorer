@@ -21,11 +21,12 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/pairing.json` | §14: the commitment, the six digits and their display for each vector, which openings open a commitment, which pairing messages are valid, which name pairs collide. Made by `samples/make_pairing.py`, an implementation that shares no code with the Mac app |
 | `samples/resume.json` | §13: who may resume a transfer, which files start again after a pause, the progress after a `have`, and when no contact has lasted too long. The messages of §13 are in `samples/frames.json` |
 | `samples/roads.json` | §15.1: which kind of road is the better one, and what the map shows for a computer found on several. The hello with `lines`, `tok` and `join` are in `samples/frames.json` |
+| `samples/visibility.json` | §16: the three modes → the TXT a computer announces (or nothing), what a reader draws for a hello (by trust), whether a question is let in, when a question is accepted without asking, and the network fingerprint from captured inputs. Made by `samples/make_visibility.py`, an implementation that shares no code with the Mac app |
 
 **Status of this version (NB8):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
 to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. **Every name arrives
 safely on the other system** (§11: the receiving system's own name rules, the sender is told which names were changed) and **a file the receiving disk cannot
-hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Not yet: sending without asking (§9.7 lists the reserved name). §6 says what the hello is NOT.
+hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Since NB9 **the person chooses who can see this computer (everyone, only computers they trust, nobody) per network, a new network starts hidden and asks once, received files go to a folder of the person's choice, and a trusted computer can be accepted without asking** (§16). §6 says what the hello is NOT.
 
 ---
 
@@ -63,8 +64,9 @@ The TXT record is DNS-SD's (RFC 6763 §6): a sequence of strings, each one lengt
 | `n` | no | The computer's name, UTF-8, **at most 63 bytes**, cut on a character (Unicode scalar) boundary, never in the middle of a character. |
 | `os` | no | `mac` or `win`, compared **ASCII case-insensitively** (`MAC` is `mac`). Anything else (including no key, or a value that is not UTF-8) is shown as a plain "Computer"; it is NOT a reason to reject the record. |
 | `md` | no | A model hint, printable ASCII (0x20…0x7E), at most 31 bytes: `MacBook`, `Mac`, `Laptop`, `Desktop`. Used only to pick a laptop or a desktop picture. A reader trims **spaces (0x20) only** from both ends first, then keeps it if it is not empty, at most 31 bytes and every byte is 0x20…0x7E (a tab, a byte above 0x7E: no model). A writer writes the same trimmed text, or no `md` at all. |
+| `vis` | no | NB9 (§16.2). The exact text `trusted` (ASCII, case-insensitive) says: this computer shows itself to computers its person trusts only, and the record has **no `n`**. Anything else, or no key, is the ordinary record. |
 
-An app MUST write the keys in this order: `v`, `id`, `n`, `os`, `md` (md only when there is one). A reader MUST NOT depend on the order.
+An app MUST write the keys in this order: `v`, `id`, `n`, `os`, `md` (md only when there is one), `vis` (only `vis=trusted`, and then without `n`: §16.2). A reader MUST NOT depend on the order.
 
 **Text is strict UTF-8** wherever a value is read as text (`id`, `n`, `os`, `md`): overlong forms, UTF-16 surrogates (`ED A0 80`…) and code points above U+10FFFF are **not** UTF-8, and a byte order mark (`EF BB BF`) is just the character U+FEFF — a reader MUST NOT strip it (so `id=<BOM>NGF6…` is `bad-id`, not an ID). Many platforms' "decode as UTF-8" calls swallow a BOM or repair bad bytes: use the strict one.
 
@@ -197,7 +199,7 @@ the screen around it says (§2.2 removes what could).
 
 An app that announces says its name, its system and its ID to **everybody on the local network**; so it announces only when the person
 has opened Super Drop at least once on that computer (after that it announces from launch). The person turns the announcement off by
-quitting the app. (Later stories add a switch and "visible to contacts only".)
+quitting the app. Since NB9 the person decides who can see the computer, on each network, and a new network starts hidden (§16).
 
 ---
 
@@ -1128,6 +1130,65 @@ Speed for many small files is the cost of **one file**, so a sender and a receiv
 
 Say `lines:N` only when it implements §15.3 and §15.5 completely. Map the system's wired Ethernet to `cable`, Wi-Fi to `wifi`, everything else to `other` and show the words of §15.1. Answer every `join` it cannot match as an unknown transfer (§15.3 rule 3). The proof is `samples/frames.json` (the hello with `lines`, `accept` and `go` with `tok`, `join`, `joined` and the malformed ones) and `samples/roads.json` (kinds and what the map shows).
 
+## 16. Who can see this computer, on which network, and where files go (NB9)
+
+### 16.1 The three choices
+
+A person chooses one of three for **each network** the computer is on:
+
+| Choice | The map says (own node) | What is announced | Who may ask |
+|---|---|---|---|
+| **Everyone here** | "Visible to everyone" | The hello of §2 as before | Everybody (§14's limits for strangers) |
+| **Only computers I trust** | "Only computers you trust" | The hello **without `n`**, with `vis=trusted` (§16.2) | Only computers the person trusts (§14) |
+| **Nobody** | "Hidden" | **Nothing at all**: no record, no listener name | Nobody (§16.4) |
+
+A change takes effect **within a second**: the app announces the new record (or withdraws the old one) at once. Sending from this computer works in every mode; transfers already running go on.
+A computer **always browses**, in every mode, so the person can still send.
+
+### 16.2 The hello of "Only computers I trust"
+
+The record is §2's with **no `n` key** and the key `vis=trusted`, in the order `v`, `id`, `os`, `md`, `vis`. A reader that knows nothing of `vis` shows the fallback name `Computer <short ID>` (§2.3) - it is a valid hello. The key is read **only** when its value is exactly `trusted` (ASCII, case-insensitive); everything else is the ordinary record (so a later version's other word shows the computer as an ordinary one, with the fallback name).
+"Nobody" has no record: the computer is not on the map of any other computer and no listener is announced. The ID is the same in every mode (§3).
+
+### 16.3 What a reader draws
+
+For a hello **with** `vis=trusted`: if the reader's person **trusts that ID** (§14) the computer is drawn **under the name the reader stored when it was trusted** (the hello has none) with the check of §14; **otherwise it is not drawn at all** - not as "Computer 7K3QM2XA", not in a list. A blocked ID is not trusted. A hello without it is drawn exactly as before. The ID is what counts: a computer with a trusted computer's *name* and another ID is a stranger.
+The reader never shows that a computer exists that it does not draw.
+
+### 16.4 Who may ask
+
+When the mode is **Only computers I trust** a question (§9.3 `offer`), a pairing request (§14.5) or a resumption (§13.4) from an ID that is **not trusted** is refused, and when it is **Nobody** every new one is refused, **with the same wire answer as §14.8's limit** ("ask again later", `wait` = the limit's window). Nothing is shown to the person (no card, no notification, no badge), nothing is counted against the §14.8 limit, and nobody learns the mode from the answer. A blocked computer is refused in "Everyone here" as §14.7 says.
+**A pairing the person starts themselves** (§14.4) is not an incoming request: it works in every mode (the other computer, if it hides, will refuse it with the same answer, and the person is told it is not available now).
+A transfer that was already **accepted** keeps going when the mode changes. A **paused** transfer (§13) whose other computer is no longer let in by the mode is **not resumed** (the receiver answers `later`, §13.4) until the mode lets it in again, and its row says "Waiting - this Mac is hidden" instead of "Paused - waiting for NAME".
+
+### 16.5 Networks
+
+The computer keeps a short list of the networks it has been on (at most **32**, the one used longest ago goes first when it is full), each with the choice the person made there. A **fingerprint** tells them apart:
+
+1. It is the first 16 bytes of SHA-256 over the text `sd-net-1|<router hardware address>|<router IPv4 address>`, as 32 lower-case hex digits. The hardware address is six pairs of lower-case hex digits separated by `:` (one-digit parts padded with `0`); the address is dotted decimal.
+2. It is made from what the system itself knows about the **router the computer reaches the internet through**. It needs **no permission** (never Location), nothing is sent to anyone, and it is never shown.
+3. **A computer that cannot make one counts every time as a new network**: no router, no hardware address for the router, an address that is not an address, or a hardware address that is all zeros or all ones. The router's address alone is never used (`192.168.1.1` is every home).
+4. The same router over Wi-Fi and over a cable is the same network.
+
+A network that is **not in the list is new**. On a new network the computer starts as **Nobody** and the person is asked once ("New network. Who can see this computer here?" with the three choices); the answer is remembered for that network. When the computer moves to another network the mode of that network applies **within a few seconds**. A damaged list, or an entry that cannot be read, makes the network new again - it never makes the computer more visible. **There is no migration**: a computer that had Super Drop on before NB9 starts as Nobody on every network until the person chooses.
+**Windows:** follow the network category the system gives the connection (Public: Nobody, Private: Only computers I trust), unless the person has chosen something else for that network.
+
+### 16.6 Where received files go
+
+The person may choose a folder; the default is Downloads. Everything that §10 says about Downloads - the free-space check, §10.3's size and §11.4's path budget, the hidden staging folder (on the same volume), the quarantine, the records of §13.5 - applies to **this folder**. If the folder is gone, is not a folder or cannot be written to, files go to **Downloads** instead and the person is **told once** (a line in the settings and on the map, until they dismiss it or choose another folder); a transfer never fails or loses a file for it. The folder is looked at again at the start of every transfer. A folder that was renamed or moved is found again by its bookmark.
+
+### 16.7 Accept without asking
+
+For each trusted computer the person may switch on "Accept without asking" (off by default; stopping to trust that computer turns it off). When a question arrives on a line whose **TLS-proven ID (§8.3) is a trusted ID with the switch on** - never a name, never a hello - it is accepted at once: no card. The person is told by a notification "Receiving 3 items from OFFICE-PC" (Show / Cancel) and the transfer shows as usual. Every other check still runs and still declines: free space (§10.3), the file size the disk can hold (§9.6), the list rules (§9.10), a block (§14.7), and §16.4.
+
+### 16.8 What is kept
+
+All of it stays on this computer, in files the app writes (the network list, the receive folder, the switch on the trust entry) and the login helper only reads. The helper follows the same rules: it works out the network itself, announces by the mode, refuses by §16.4, saves to the chosen folder and honours the switch.
+
+### 16.9 Samples
+
+`samples/visibility.json` holds, for both apps: the hello of each mode as TXT bytes and back; what a reader draws for a hello given who it trusts; whether a question is let in by mode and peer; when "accept without asking" applies; and the fingerprint of captured inputs.
+
 ---
 
-*Sections 16 on are added by later stories: keeping a computer on the map when it vanishes without saying goodbye (NB10).*
+*Sections 17 on are added by later stories: keeping a computer on the map when it vanishes without saying goodbye (NB10).*

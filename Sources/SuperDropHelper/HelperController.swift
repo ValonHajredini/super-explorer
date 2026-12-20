@@ -36,6 +36,11 @@ final class HelperController {
     private var identity: SuperDropIdentity?
     private var me: (id: SuperDropID, name: String)?
     private var looks = 0
+    /// NB9 (§16): the app writes the network list and the person's choices; the helper only reads them (`readOnly`) and works out the network itself.
+    private let visibility: SuperDropVisibilityResolver
+    private(set) var mode = SuperDropVisibility.nobody
+    private(set) var networkIsNew = false
+    private var announcedMode: SuperDropVisibility?
     private var lastBundleCheck = Date.distantPast
     private var bundleIsCurrent = true
     private var replacedByNewer = false
@@ -62,6 +67,7 @@ final class HelperController {
         ops = FileOperations(
             trasher: environment.trashDirectory.map(Trasher.folder) ?? .system, protectedFolders: [], ledger: ledger)
         receiver = HelperReceiver(environment: environment, ops: ops)
+        visibility = SuperDropVisibilityResolver(store: SuperDropVisibilityStore(settings: settings, readOnly: true), environment: environment)
         menu = HelperMenu()
         ownVersion = Self.version(of: Bundle.main.bundleURL)
         if environment.isE2E {
@@ -94,10 +100,11 @@ final class HelperController {
         menu.install()
         receiver.onChange = { [weak self] in self?.questionsChanged() }
         receiver.onOutcome = { [weak self] model, outcome, files in self?.outcome(model, outcome, files) }
+        receiver.onAutoAccepted = { [weak self] model in self?.announceReceiving(model) }
 
         // the app tells us at once when it opens, quits or the switch changes; the look is what decides
         let center = DistributedNotificationCenter.default()
-        for name in [SuperDropHandOverSignal.appChanged, SuperDropHandOverSignal.settingChanged] {
+        for name in [SuperDropHandOverSignal.appChanged, SuperDropHandOverSignal.settingChanged, SuperDropHandOverSignal.trustChanged] {
             signalObservers.append(
                 center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.look() }
@@ -156,7 +163,19 @@ final class HelperController {
         if network != .stopped { stopNetwork() }
     }
 
+    /// NB9 (§16): read the network and the person's choice for it; a change of mode is announced (or withdrawn) within a look.
+    private func refreshVisibility() {
+        let state = visibility.resolve().state
+        mode = state.mode
+        networkIsNew = state.isNew
+        HelperReceiver.setMode(state.mode)
+        guard network == .announcing, announcedMode != state.mode, let me else { return }
+        announcedMode = state.mode
+        transport?.setAnnouncement(state.mode.wire.map { SuperDropHello(id: me.id, name: me.name, os: .mac, model: SuperDropMachine.modelHint(), visibility: $0) })
+    }
+
     private func goActive() {
+        refreshVisibility()
         guard network != .announcing else { return }
         // the app (or a helper that is going quiet) may still hold the network name: wait for it, one look at a time
         guard announcingLock.tryLock() else {
@@ -190,7 +209,9 @@ final class HelperController {
         let name = SuperDropName.clean(SuperDropMachine.computerName(environment: environment))
         let me = (id: identity.id, name: name.isEmpty ? SuperDropName.fallback(for: identity.id) : name)
         self.me = me
-        let hello = SuperDropHello(id: me.id, name: me.name, os: .mac, model: SuperDropMachine.modelHint())
+        let wire = mode.wire
+        let hello = SuperDropHello(id: me.id, name: me.name, os: .mac, model: SuperDropMachine.modelHint(), visibility: wire ?? .everyone)
+        announcedMode = mode
         let transport: any SuperDropTransport
         if let folder = environment.superDropNetworkDir, environment.isE2E {
             transport = SuperDropDirectoryTransport(folder: folder, pollSeconds: 1, watch: nil)
@@ -204,7 +225,7 @@ final class HelperController {
         receiver.configure(tls: tls, name: me.name, os: .mac)
         receiver.acceptsNew = true
         transport.start(
-            hello: hello, parameters: { [weak self] in self?.receiver.listenerParameters() ?? NWParameters.tcp },
+            hello: hello, announcing: wire != nil, parameters: { [weak self] in self?.receiver.listenerParameters() ?? NWParameters.tcp },
             onConnection: { [weak self] connection in self?.receiver.accept(connection: connection) },
             onResults: { _ in },  // the helper does not look at the map
             onStatus: { [weak self] status in self?.problem = status.problem })
@@ -261,6 +282,16 @@ final class HelperController {
     // MARK: questions and notifications
 
     private var notified: Set<String> = []
+    private var receivingPosted: Set<String> = []
+
+    /// NB9 (§16.7): "Receiving 3 items from OFFICE-PC" with Show / Cancel, for a computer the person accepts without asking.
+    private func announceReceiving(_ model: HelperIncoming) {
+        guard receivingPosted.insert(model.transferID).inserted else { return }
+        notifier.post(
+            .receiving(
+                sender: model.senderLine, peer: model.peer.string, transferID: model.transferID, what: SuperDropOfferText.what(model.offer),
+                detail: SuperDropNotificationText.detail(name: SuperDropOfferText.nameList(model.offer), size: model.offer.size)))
+    }
 
     private func questionsChanged() {
         let open = receiver.open
@@ -278,6 +309,7 @@ final class HelperController {
     }
 
     private func outcome(_ model: HelperIncoming, _ outcome: SuperDropOutcome, _ files: [URL]) {
+        if receivingPosted.remove(model.transferID) != nil { notifier.remove(ids: ["receiving.\(model.transferID)"]) }
         let sender = model.senderLine
         let peer = model.peer.string
         switch outcome {
@@ -310,6 +342,11 @@ final class HelperController {
             if let id = response.transferID { receiver.answer(transferID: id, peer: response.peer, .decline, via: .notification) }
         case (SuperDropNotificationCategory.received, .show):
             if let path = response.path { show(URL(fileURLWithPath: path)) }
+        case (SuperDropNotificationCategory.receiving, .cancel):
+            if let id = response.transferID { receiver.cancelReceiving(transferID: id, peer: response.peer) }
+            notifier.remove(ids: ["receiving.\(response.transferID ?? "")"])
+        case (SuperDropNotificationCategory.receiving, .show):
+            openSuperExplorer()
         default: break
         }
     }
@@ -505,6 +542,9 @@ final class HelperController {
             "turnedOff": turnedOff,
             "shuttingDown": shuttingDown,
             "downloads": SuperDropReceiving.downloadsFolder(environment: environment).path,
+            "visibility": mode.rawValue, "networkIsNew": networkIsNew, "announcedMode": announcedMode?.rawValue ?? "none",
+            "receiveFolder": receiver.receiveStore.resolve(environment: environment).folder.path, "receiveFallbacks": receiver.receiveFallbacks,
+            "autoAccepted": receiver.autoAccepted,
             "incoming": receiver.incoming.map { model -> [String: Any] in
                 [
                     "transferID": model.transferID, "from": ["id": model.peer.string, "name": model.peerName], "name": model.displayName,

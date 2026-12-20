@@ -121,6 +121,28 @@ final class SuperDropNotifications: SuperDropQuestionPresenter {
         }
     }
 
+    // MARK: "Receiving 3 items from OFFICE-PC" (NB9, §16.7)
+
+    /// What "Accept without asking" says instead of a question. Taken away when the transfer ends or is paused.
+    func announceReceiving(_ model: SuperDropIncoming) {
+        let id = "receiving.\(model.transferID)"
+        guard !receivingPosted.contains(id) else { return }
+        receivingPosted.insert(id)
+        notifier.post(
+            .receiving(
+                sender: SuperDropNotificationText.oneLine(model.from.name).isEmpty ? SuperDropName.fallback(for: model.from.id) : SuperDropNotificationText.oneLine(model.from.name),
+                peer: model.from.id.string, transferID: model.transferID, what: SuperDropOfferText.what(model.offer),
+                detail: SuperDropNotificationText.detail(name: SuperDropOfferText.nameList(model.offer), size: model.offer.size)))
+    }
+
+    func endReceiving(transferID: String, paused: Bool) {
+        let id = "receiving.\(transferID)"
+        guard receivingPosted.remove(id) != nil else { return }
+        notifier.remove(ids: [id])
+    }
+
+    @ObservationIgnored private var receivingPosted = Set<String>()
+
     private func retireAll() {
         notifier.remove(ids: Array(posted.keys))
         posted.removeAll()
@@ -164,8 +186,11 @@ final class SuperDropNotifications: SuperDropQuestionPresenter {
                 transferID: id, peer: response.peer, response.action == .accept ? .accept : .decline, via: .notification)
             // a notification whose question is gone (answered in the app, timed out) has nothing left to say: off the screen
             if !answered { notifier.remove(ids: [id]) }
+        case .cancel:
+            if let id = response.transferID { SuperDropExchanges.shared.cancelReceiving(transferID: id, peer: response.peer) }
+            if let id = response.transferID { notifier.remove(ids: ["receiving.\(id)"]) }
         case .show:
-            show(file: response.path)
+            if response.category == SuperDropNotificationCategory.receiving { showMap() } else { show(file: response.path) }
         case .tap:
             if response.category == SuperDropNotificationCategory.received {
                 show(file: response.path)

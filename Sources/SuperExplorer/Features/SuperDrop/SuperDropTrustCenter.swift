@@ -27,7 +27,7 @@ final class SuperDropTrust {
 
     private init() {
         store = SuperDropTrustStore(settings: AppServices.shared.settings)
-        admitter = SuperDropAdmitter(store: store)
+        admitter = SuperDropAdmitter(store: store, mode: { SuperDropVisibilityCenter.currentMode })
         let reading = store.read()
         book = reading.book
         damaged = reading.isDamaged
@@ -80,10 +80,18 @@ final class SuperDropTrust {
         guard book.trustedEntry(id)?.name != name, !name.isEmpty else { return }
         store.update { $0.noteName(id, name: name) }
         refresh()
+        SuperDropService.shared.trustChanged()
+    }
+
+    /// "Accept without asking" for a trusted computer (§16.7). Off by default; stopping to trust turns it off with the entry.
+    func setAcceptWithoutAsking(_ id: SuperDropID, _ on: Bool) {
+        store.update { $0.setAcceptWithoutAsking(id, on) }
+        changed()
     }
 
     private func changed() {
         refresh()
+        SuperDropService.shared.trustChanged()
         DistributedNotificationCenter.default().postNotificationName(SuperDropHandOverSignal.trustChanged, object: nil, userInfo: nil, deliverImmediately: true)
         SuperDropExchanges.shared.questionsChanged()
     }
@@ -185,7 +193,7 @@ final class SuperDropTrust {
 
     var testState: [String: Any] {
         func entries(_ list: [SuperDropTrustEntry]) -> [[String: Any]] {
-            list.map { ["id": $0.id.string, "shortID": $0.id.shortString, "name": $0.name, "since": $0.since.timeIntervalSince1970] }
+            list.map { ["id": $0.id.string, "shortID": $0.id.shortString, "name": $0.name, "since": $0.since.timeIntervalSince1970, "acceptWithoutAsking": $0.acceptWithoutAsking] }
         }
         return [
             "trusted": entries(book.trusted), "blocked": entries(book.blocked),

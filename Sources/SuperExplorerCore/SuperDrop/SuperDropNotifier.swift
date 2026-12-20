@@ -71,10 +71,13 @@ public enum SuperDropNotificationCategory {
     public static let received = "superdrop.received"
     /// "Report.pdf from “Maya’s MacBook Pro” could not be saved" — nothing to press.
     public static let failed = "superdrop.failed"
+    /// NB9 (§16.7): "Receiving 3 items from “OFFICE-PC”" — Show / Cancel. Posted for a transfer that "Accept without asking" took in.
+    public static let receiving = "superdrop.receiving"
 
     public static let accept = "accept"
     public static let decline = "decline"
     public static let show = "show"
+    public static let cancel = "cancel"
 
     public static func actions(of category: String) -> [SuperDropNotificationAction] {
         switch category {
@@ -84,6 +87,11 @@ public enum SuperDropNotificationCategory {
                 SuperDropNotificationAction(id: decline, title: String(localized: "Decline")),
             ]
         case received: [SuperDropNotificationAction(id: show, title: String(localized: "Show"))]
+        case receiving:
+            [
+                SuperDropNotificationAction(id: show, title: String(localized: "Show")),
+                SuperDropNotificationAction(id: cancel, title: String(localized: "Cancel")),
+            ]
         default: []
         }
     }
@@ -127,6 +135,14 @@ public struct SuperDropNotificationContent: Equatable, Sendable {
             id: "arrived.\(transferID)", category: SuperDropNotificationCategory.received, thread: peer,
             title: String(localized: "\(name) arrived from “\(sender)”"), body: String(localized: "Saved in Downloads"),
             userInfo: ["path": file.path, "peer": peer], sound: false)
+    }
+
+    /// NB9 (§16.7): "Receiving 3 items from “OFFICE-PC”" — what "Accept without asking" says instead of a question. `what` is `SuperDropOfferText.what` ("a file", "3 items").
+    public static func receiving(sender: String, peer: String, transferID: String, what: String, detail: String) -> SuperDropNotificationContent {
+        SuperDropNotificationContent(
+            id: "receiving.\(transferID)", category: SuperDropNotificationCategory.receiving, thread: peer,
+            title: String(localized: "Receiving \(what) from “\(sender)”"), body: detail,
+            userInfo: ["transferID": transferID, "peer": peer], sound: false)
     }
 
     public static func notSaved(name: String, sender: String, peer: String, reason: String, transferID: String) -> SuperDropNotificationContent {
@@ -211,7 +227,7 @@ public final class SuperDropFakeNotifier: SuperDropNotifier {
 
 /// An answer or a tap, as the system's center hands it to the delegate (or a test hands it to the same place).
 public struct SuperDropNotificationResponse: Equatable, Sendable {
-    public enum Action: Equatable, Sendable { case accept, decline, show, tap }
+    public enum Action: Equatable, Sendable { case accept, decline, show, tap, cancel }
     public var action: Action
     public var category: String
     public var transferID: String?
@@ -265,6 +281,12 @@ public final class SuperDropSystemNotifier: SuperDropNotifier {
                 identifier: SuperDropNotificationCategory.received,
                 actions: [UNNotificationAction(identifier: SuperDropNotificationCategory.show, title: String(localized: "Show"), options: [.foreground])],
                 intentIdentifiers: [], options: []),
+            UNNotificationCategory(
+                identifier: SuperDropNotificationCategory.receiving,
+                actions: [
+                    UNNotificationAction(identifier: SuperDropNotificationCategory.show, title: String(localized: "Show"), options: [.foreground]),
+                    UNNotificationAction(identifier: SuperDropNotificationCategory.cancel, title: String(localized: "Cancel"), options: [.destructive]),
+                ], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: SuperDropNotificationCategory.failed, actions: [], intentIdentifiers: [], options: []),
         ])
         removeOldQuestions()
@@ -336,6 +358,7 @@ nonisolated final class SuperDropNotificationDelegate: NSObject, UNUserNotificat
         case SuperDropNotificationCategory.accept: action = .accept
         case SuperDropNotificationCategory.decline: action = .decline
         case SuperDropNotificationCategory.show: action = .show
+        case SuperDropNotificationCategory.cancel: action = .cancel
         case UNNotificationDefaultActionIdentifier: action = .tap
         default: return  // dismissed: the question stays where it is
         }
