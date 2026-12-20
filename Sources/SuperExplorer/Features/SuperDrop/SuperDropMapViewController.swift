@@ -195,7 +195,7 @@ struct SuperDropMapView: View {
                     id: me.id, name: me.name, system: String(localized: "This Mac"), subtitle: String(localized: "This Mac") + " · " + me.id.shortString,
                     diameter: meSize, isMe: true
                 )
-                .position(Self.blockCenter(disc: plan.center, diameter: meSize, extra: Self.stateHeight))
+                .position(Self.blockCenter(disc: plan.center, diameter: meSize))
                 ForEach(service.peers) { peer in
                     node(
                         id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
@@ -481,18 +481,22 @@ struct SuperDropMapView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            }
+            .frame(width: 150)
+            .overlay(alignment: .bottom) {
                 if isMe {
-                    // NB9 (§16.1): what this computer shows of itself on this network
+                    // NB9 (§16.1): what this computer shows of itself on this network. It hangs under the words and is no part of the node's
+                    // layout, so the map's room (and the card's) is what it was; the ring strokes still give way to it (`blocks`).
                     Text(SuperDropVisibilityCenter.shared.stateText)
                         .font(.caption)
                         .foregroundStyle(SuperDropVisibilityCenter.shared.mode == .nobody ? Color.orange : Color.secondary)
                         .lineLimit(1)
+                        .offset(y: Self.stateHeight)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(SuperDropVisibilityCenter.shared.stateText)
                         .accessibilityIdentifier("superdrop.me.state")
                 }
             }
-            .frame(width: 150)
             .opacity(!isMe && SuperDropTrust.shared.isBlocked(id) ? 0.45 : 1)
             .contentShape(Rectangle())
         }
