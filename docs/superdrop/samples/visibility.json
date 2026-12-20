@@ -1,5 +1,5 @@
 {
-  "about": "Rule book section 16. 'hellos': the hello of each mode as TXT bytes (nobody has none) and how a reader reads it (a hiding computer has no name: the fallback 'Computer <first 8 of the ID>'). 'decode': TXT with a vis key -> the mode read. 'readers': what a reader draws. 'gate': whether a question is let in. 'auto_accept': whether it is accepted without asking. 'fingerprints': router address + hardware address -> network fingerprint (null = the network counts as new).",
+  "about": "Rule book section 16. 'hellos': the hello of each mode as TXT bytes (nobody has none) and how a reader reads it (a hiding computer has no name: the fallback 'Computer <first 8 of the ID>'). 'decode': TXT with a vis key -> the mode read. 'readers': what a reader draws. 'gate': whether a question is let in. 'auto_accept': whether it is accepted without asking. 'fingerprints': router address + hardware address -> network fingerprint (null = the network counts as new). 'links': one network service (wired?, router, router hardware address, own addresses) -> fingerprint or null, and whether it is pending (section 16.5). 'networks': the answers of every network the computer is on (null = never asked) -> the mode that rules and whether the person is asked.",
   "hellos": [
     {
       "name": "OFFICE-PC, everyone",
@@ -432,6 +432,248 @@
       "router": "10.0.0.1",
       "router_mac": "b0:e4:d5:20:66",
       "fingerprint": null
+    }
+  ],
+  "links": [
+    {
+      "name": "wi-fi with a router",
+      "wired": false,
+      "router": "192.168.86.1",
+      "router_mac": "b0:e4:d5:20:66:d4",
+      "addresses": [
+        "192.168.86.179"
+      ],
+      "fingerprint": "1d4bb876bf839e70f0ce5b599dcdaba7",
+      "pending": false
+    },
+    {
+      "name": "the same router over a cable",
+      "wired": true,
+      "router": "192.168.86.1",
+      "router_mac": "b0:e4:d5:20:66:d4",
+      "addresses": [
+        "192.168.86.20"
+      ],
+      "fingerprint": "1d4bb876bf839e70f0ce5b599dcdaba7",
+      "pending": false
+    },
+    {
+      "name": "a router not resolved yet (just woke up)",
+      "wired": false,
+      "router": "192.168.86.1",
+      "router_mac": null,
+      "addresses": [
+        "192.168.86.179"
+      ],
+      "fingerprint": null,
+      "pending": true
+    },
+    {
+      "name": "a router with an unusable hardware address",
+      "wired": false,
+      "router": "192.168.86.1",
+      "router_mac": "00:00:00:00:00:00",
+      "addresses": [
+        "192.168.86.179"
+      ],
+      "fingerprint": null,
+      "pending": false
+    },
+    {
+      "name": "a cable between two Macs",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "169.254.46.12"
+      ],
+      "fingerprint": "f79aeed49668bd338c37dbbdc3d095f2",
+      "pending": false
+    },
+    {
+      "name": "the same cable at the next plug-in",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "169.254.201.5"
+      ],
+      "fingerprint": "f79aeed49668bd338c37dbbdc3d095f2",
+      "pending": false
+    },
+    {
+      "name": "a cable, addresses from a switch with no router",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "10.1.2.3"
+      ],
+      "fingerprint": "acf4a788faed67b2b840a71ec2e7fd2b",
+      "pending": false
+    },
+    {
+      "name": "wi-fi with no router",
+      "wired": false,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "169.254.9.9"
+      ],
+      "fingerprint": null,
+      "pending": false
+    },
+    {
+      "name": "a cable with no address",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [],
+      "fingerprint": null,
+      "pending": false
+    },
+    {
+      "name": "a cable with an address that is none",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "300.1.1.1"
+      ],
+      "fingerprint": null,
+      "pending": false
+    },
+    {
+      "name": "a router that is no address",
+      "wired": false,
+      "router": "300.1.1.1",
+      "router_mac": null,
+      "addresses": [
+        "192.168.86.179"
+      ],
+      "fingerprint": null,
+      "pending": false
+    }
+  ],
+  "networks": [
+    {
+      "name": "no network at all",
+      "networks": [],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": false
+    },
+    {
+      "name": "one new network",
+      "networks": [
+        {
+          "answer": null,
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": true
+    },
+    {
+      "name": "one network, everyone",
+      "networks": [
+        {
+          "answer": "everyone",
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "everyone",
+      "asks": false
+    },
+    {
+      "name": "wi-fi everyone, cable never asked",
+      "networks": [
+        {
+          "answer": "everyone",
+          "pending": false
+        },
+        {
+          "answer": null,
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": true
+    },
+    {
+      "name": "wi-fi everyone, cable trusted",
+      "networks": [
+        {
+          "answer": "everyone",
+          "pending": false
+        },
+        {
+          "answer": "trusted",
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "trusted",
+      "asks": false
+    },
+    {
+      "name": "wi-fi nobody, cable everyone",
+      "networks": [
+        {
+          "answer": "nobody",
+          "pending": false
+        },
+        {
+          "answer": "everyone",
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": false
+    },
+    {
+      "name": "known network, router not resolved yet",
+      "networks": [
+        {
+          "answer": null,
+          "pending": true
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": false
+    },
+    {
+      "name": "known network and a pending cable",
+      "networks": [
+        {
+          "answer": "everyone",
+          "pending": false
+        },
+        {
+          "answer": null,
+          "pending": true
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": false
+    },
+    {
+      "name": "still pending after 30 seconds",
+      "networks": [
+        {
+          "answer": null,
+          "pending": true
+        }
+      ],
+      "pending_expired": true,
+      "mode": "nobody",
+      "asks": true
     }
   ]
 }

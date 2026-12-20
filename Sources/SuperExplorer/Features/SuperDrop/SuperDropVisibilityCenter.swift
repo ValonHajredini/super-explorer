@@ -20,10 +20,15 @@ final class SuperDropVisibilityCenter {
     private(set) var mode = SuperDropVisibility.nobody
     /// The network was never seen: the map asks (§16.5).
     private(set) var isNew = false
-    /// The network's fingerprint (never shown, never sent): `nil` = it cannot be told, which counts as new every time.
-    private(set) var fingerprint: String?
-    /// A person's answer for a network that cannot be fingerprinted: kept until the network changes (nothing to remember it by).
+    /// The networks the Mac is on, primary first (never shown, never sent, never in the test state outside e2e): a link that cannot be told counts as new every time.
+    @ObservationIgnored private(set) var links: [SuperDropNetworkLink] = []
+    /// A person's answer for networks that cannot be fingerprinted: kept until the networks change (nothing to remember them by).
     @ObservationIgnored private var unlisted: SuperDropVisibility?
+    /// A router is there and its hardware address is not known yet (after waking up, after a lease): quiet, looked at again every couple of seconds, for at most 30 s.
+    private(set) var isPending = false
+    @ObservationIgnored private var pending = SuperDropPendingTracker()
+    /// How many networks the Mac is on (the settings say the choice applies to all of them).
+    var networkCount: Int { links.count }
     /// How many times the network was read, and how many times it was found to be another one (test state).
     private(set) var reads = 0
     private(set) var networkChanges = 0
@@ -43,6 +48,7 @@ final class SuperDropVisibilityCenter {
         guard !started else { return }
         started = true
         apply(resolver.resolve(), announce: false)
+        retryWhilePending()
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] _ in Task { @MainActor in self?.networkMayHaveChanged() } }
         monitor.start(queue: DispatchQueue(label: "app.superexplorer.superdrop.visibility.path"))
@@ -75,23 +81,39 @@ final class SuperDropVisibilityCenter {
     /// Read the network now (e2e `superdrop.test.network`, and after a change of the path).
     func refresh() {
         let resolver = self.resolver
+        let unknown = unlisted
+        let expired = pending.expired(now: Date())
         Task { [weak self] in
-            let result = await Task.detached(priority: .utility) { resolver.resolve() }.value
+            let result = await Task.detached(priority: .utility) { resolver.resolve(unknownChoice: unknown, pendingExpired: expired) }.value
             self?.apply(result, announce: true)
+            self?.retryWhilePending()
         }
+    }
+
+    /// A reading that is "not known yet" is read again soon (§16.5); it never asks, and after 30 s it counts as a network that cannot be told.
+    private func retryWhilePending() {
+        guard isPending else { return }
+        networkMayHaveChanged(delay: .seconds(SuperDropPendingTracker.retrySeconds))
     }
 
     private func apply(_ result: (identity: SuperDropNetworkIdentity, state: SuperDropVisibilityState), announce: Bool) {
         reads += 1
-        if result.identity.fingerprint != fingerprint || reads == 1 {
+        // a pending link has no fingerprint yet: it is the same network again once it has one, so it never counts as a change (a wake-up or a lease is not a new network)
+        let told = Set(result.identity.links.filter { !$0.isPending }.map { $0.fingerprint ?? "-" })
+        let before = Set(links.filter { !$0.isPending }.map { $0.fingerprint ?? "-" })
+        if reads == 1 || told != before {
             if reads > 1 { networkChanges += 1 }
-            unlisted = nil  // an answer for a network that could not be told belongs to that network only
+            unlisted = nil  // an answer for networks that could not be told belongs to those networks only
         }
-        fingerprint = result.identity.fingerprint
-        var state = result.state
-        if result.identity.fingerprint == nil, let unlisted { state = SuperDropVisibilityState(mode: unlisted, isNew: false) }
+        links = result.identity.links
+        let state = result.state
+        pending.note(pending: state.isPending, now: Date())
+        isPending = state.isPending
         // a network that is used is not forgotten
-        if state.isNew == false, result.identity.fingerprint != nil { store.update { _ = $0.touch(result.identity.fingerprint, now: Date()) } }
+        if !state.isNew, !state.isPending {
+            let now = Date()
+            store.update { book in for link in result.identity.links { _ = book.touch(link.fingerprint, now: now) } }
+        }
         let changed = state.mode != mode || state.isNew != isNew
         mode = state.mode
         isNew = state.isNew
@@ -100,12 +122,12 @@ final class SuperDropVisibilityCenter {
     }
 
     /// The person's choice for the network this Mac is on (the settings pop-up, the node's menu, the new-network line). Takes effect at once.
+    /// **It applies to every network the Mac is on right now** (§16.5): the most restrictive one rules, so a choice for one of them alone would change nothing on screen.
     func choose(_ new: SuperDropVisibility) {
-        if let fingerprint {
-            store.update { $0.set(new, for: fingerprint, now: Date()) }
-        } else {
-            unlisted = new
-        }
+        let now = Date()
+        let fingerprints = links.compactMap(\.fingerprint)
+        if !fingerprints.isEmpty { store.update { book in for fingerprint in fingerprints { book.set(new, for: fingerprint, now: now) } } }
+        if links.contains(where: { $0.fingerprint == nil && !$0.isPending }) { unlisted = new }
         let changed = new != mode || isNew
         mode = new
         isNew = false
@@ -119,7 +141,7 @@ final class SuperDropVisibilityCenter {
 
     var testState: [String: Any] {
         [
-            "mode": mode.rawValue, "isNew": isNew, "fingerprintKnown": fingerprint != nil, "stateText": stateText, "reads": reads, "networkChanges": networkChanges,
+            "mode": mode.rawValue, "isNew": isNew, "fingerprintKnown": links.contains { $0.fingerprint != nil }, "networkCount": links.count, "pending": isPending, "stateText": stateText, "reads": reads, "networkChanges": networkChanges,
             "networks": store.book().networks.count, "wire": mode.wire.map { $0 == .trustedOnly ? "trusted" : "everyone" } ?? "none",
         ]
     }

@@ -41,6 +41,8 @@ final class HelperController {
     private(set) var mode = SuperDropVisibility.nobody
     private(set) var networkIsNew = false
     private var announcedMode: SuperDropVisibility?
+    /// NB9 (§16.5): a router whose hardware address is not known yet stays quiet for a few seconds before it counts as a network that cannot be told.
+    private var pendingTracker = SuperDropPendingTracker()
     private var lastBundleCheck = Date.distantPast
     private var bundleIsCurrent = true
     private var replacedByNewer = false
@@ -165,7 +167,8 @@ final class HelperController {
 
     /// NB9 (§16): read the network and the person's choice for it; a change of mode is announced (or withdrawn) within a look.
     private func refreshVisibility() {
-        let state = visibility.resolve().state
+        let state = visibility.resolve(pendingExpired: pendingTracker.expired(now: Date())).state
+        pendingTracker.note(pending: state.isPending, now: Date())
         mode = state.mode
         networkIsNew = state.isNew
         HelperReceiver.setMode(state.mode)

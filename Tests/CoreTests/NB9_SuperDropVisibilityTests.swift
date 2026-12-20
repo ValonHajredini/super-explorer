@@ -489,4 +489,120 @@ struct NB9_SampleTests {
             #expect(SuperDropNetworkFingerprint.make(inputs) == item["fingerprint"] as? String, "\(item["name"]!)")
         }
     }
+
+    @Test func links() throws {
+        for item in try #require(try Self.load()["links"] as? [[String: Any]]) {
+            let inputs = SuperDropNetworkInputs(
+                gatewayIPv4: item["router"] as? String, gatewayMAC: item["router_mac"] as? String, isWired: item["wired"] as! Bool, addresses: item["addresses"] as! [String])
+            let link = SuperDropNetworkFingerprint.link(inputs)
+            #expect(link.fingerprint == item["fingerprint"] as? String, "\(item["name"]!)")
+            #expect(link.isPending == (item["pending"] as! Bool), "\(item["name"]!)")
+        }
+    }
+
+    @Test func networksAtOnce() throws {
+        for item in try #require(try Self.load()["networks"] as? [[String: Any]]) {
+            var book = SuperDropNetworkBook()
+            var links: [SuperDropNetworkLink] = []
+            for (index, n) in (item["networks"] as! [[String: Any]]).enumerated() {
+                if n["pending"] as! Bool { links.append(.pending); continue }
+                let key = String(format: "%032x", index + 1)
+                links.append(SuperDropNetworkLink(fingerprint: key))
+                if let answer = n["answer"] as? String { book.set(SuperDropVisibility(rawValue: answer)!, for: key, now: Date(timeIntervalSince1970: 1_800_000_000)) }
+            }
+            let state = book.state(for: links, pendingExpired: item["pending_expired"] as! Bool)
+            #expect(state.mode.rawValue == item["mode"] as? String, "\(item["name"]!)")
+            #expect(state.isNew == (item["asks"] as! Bool), "\(item["name"]!)")
+        }
+    }
+}
+
+@Suite("NB9 · several networks, cables and the wake-up")
+struct NB9_NetworksAtOnceTests {
+    private let wifi = SuperDropNetworkInputs(global: ["PrimaryInterface": "en0"], service: ["Router": "192.168.86.1", "ARPResolvedHardwareAddress": "B0:E4:D5:20:66:D4", "ARPResolvedIPAddress": "192.168.86.1", "InterfaceName": "en0", "Addresses": ["192.168.86.179"]], setup: ["Hardware": "AirPort"])
+    // captured on a Mac with a cable straight to another Mac: only self-assigned addresses, no router
+    private let cable = SuperDropNetworkInputs(global: [:], service: ["Addresses": ["169.254.46.12"], "InterfaceName": "en7"], setup: ["Hardware": "Ethernet"])
+    private let wifiNoRouter = SuperDropNetworkInputs(global: [:], service: ["Addresses": ["169.254.9.9"], "InterfaceName": "en0"], setup: ["Hardware": "AirPort"])
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func aCableWithNoRouterIsOneStableNetwork() {
+        let a = SuperDropNetworkFingerprint.link(cable)
+        var other = cable
+        other.addresses = ["169.254.201.5"]  // a new self-assigned number at the next plug-in
+        other.interface = "en3"
+        #expect(a.fingerprint != nil && !a.isPending)
+        #expect(SuperDropNetworkFingerprint.link(other) == a, "a new address or adapter is still the cable")
+        #expect(a.fingerprint != SuperDropNetworkFingerprint.link(wifi).fingerprint)
+        #expect(a.fingerprint.map(SuperDropNetworkFingerprint.isFingerprint) == true)
+    }
+
+    @Test func aWirelessLinkWithNoRouterCannotBeToldAndAsksEveryTime() {
+        #expect(SuperDropNetworkFingerprint.link(wifiNoRouter) == .unknown)
+        #expect(SuperDropNetworkFingerprint.link(SuperDropNetworkInputs()) == .unknown)
+        #expect(SuperDropNetworkFingerprint.link(SuperDropNetworkInputs(isWired: true, addresses: [])) == .unknown)
+    }
+
+    @Test func aRouterWhoseAddressIsNotResolvedYetIsPendingNotNew() {
+        var waking = wifi
+        waking.gatewayMAC = nil
+        #expect(SuperDropNetworkFingerprint.link(waking) == .pending)
+        var bad = wifi
+        bad.gatewayIPv4 = "300.1.1.1"
+        #expect(SuperDropNetworkFingerprint.link(bad) == .unknown)
+    }
+
+    @Test func aWakeUpOrALeaseOnAKnownNetworkNeverAsksAndNeverShowsMore() {
+        var book = SuperDropNetworkBook()
+        let home = SuperDropNetworkFingerprint.link(wifi)
+        book.set(.trusted, for: home.fingerprint, now: now)
+        // the same network again: the address renewed, the interface name the same
+        #expect(book.state(for: [home]) == SuperDropVisibilityState(mode: .trusted, isNew: false))
+        // for a moment the router's hardware address is not there: quiet, no question, nothing announced
+        let waking = book.state(for: [.pending])
+        #expect(waking.isPending && !waking.isNew && waking.mode == .nobody)
+        // and back: the same choice, no question
+        #expect(book.state(for: [home]) == SuperDropVisibilityState(mode: .trusted, isNew: false))
+    }
+
+    @Test func aPendingReadingThatNeverResolvesAsksAfterThirtySeconds() {
+        var tracker = SuperDropPendingTracker()
+        tracker.note(pending: true, now: now)
+        #expect(!tracker.expired(now: now.addingTimeInterval(29)))
+        tracker.note(pending: true, now: now.addingTimeInterval(29))
+        #expect(tracker.expired(now: now.addingTimeInterval(30)))
+        let book = SuperDropNetworkBook()
+        #expect(book.state(for: [.pending], pendingExpired: true) == SuperDropVisibilityState(mode: .nobody, isNew: true))
+        tracker.note(pending: false, now: now.addingTimeInterval(31))
+        #expect(!tracker.expired(now: now.addingTimeInterval(100)), "a reading that resolved starts the count again")
+    }
+
+    @Test func theMostRestrictiveNetworkRulesAndAnyUnansweredOneAsks() {
+        var book = SuperDropNetworkBook()
+        let home = SuperDropNetworkFingerprint.link(wifi)
+        let wire = SuperDropNetworkFingerprint.link(cable)
+        book.set(.everyone, for: home.fingerprint, now: now)
+        #expect(book.state(for: [home, wire]) == SuperDropVisibilityState(mode: .nobody, isNew: true), "the cable was never answered")
+        book.set(.trusted, for: wire.fingerprint, now: now)
+        #expect(book.state(for: [home, wire]) == SuperDropVisibilityState(mode: .trusted, isNew: false))
+        book.set(.nobody, for: home.fingerprint, now: now)
+        #expect(book.state(for: [home, wire]).mode == .nobody)
+        #expect(book.state(for: [home, wire]).isNew == false)
+    }
+
+    @Test func noNetworkAtAllShowsNothingAndAsksNothing() {
+        #expect(SuperDropNetworkBook().state(for: []) == SuperDropVisibilityState(mode: .nobody, isNew: false))
+    }
+
+    @Test func anAnswerForANetworkThatCannotBeToldIsKeptForThisRunOnly() {
+        let book = SuperDropNetworkBook()
+        #expect(book.state(for: [.unknown], unknownChoice: .everyone) == SuperDropVisibilityState(mode: .everyone, isNew: false))
+        #expect(book.state(for: [.unknown]) == SuperDropVisibilityState(mode: .nobody, isNew: true))
+    }
+
+    @Test func theTestStandInsNameSeveralNetworks() {
+        #expect(SuperDropNetworkIdentity.testIdentity("a,b").links.count == 2)
+        #expect(SuperDropNetworkIdentity.testIdentity("offline").links.isEmpty)
+        #expect(SuperDropNetworkIdentity.testIdentity("pending").links == [.pending])
+        #expect(SuperDropNetworkIdentity.testIdentity("none").links == [.unknown])
+    }
 }

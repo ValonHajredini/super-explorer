@@ -95,9 +95,23 @@ public struct SuperDropVisibilityState: Equatable, Sendable {
     public var mode: SuperDropVisibility
     /// The person has not chosen for this network yet: it starts as "Nobody" and the map asks once.
     public var isNew: Bool
-    public init(mode: SuperDropVisibility, isNew: Bool) {
+    /// A router is there but its hardware address is not known yet (§16.5): nothing is announced, nobody is asked, and the Mac looks again in a moment.
+    public var isPending: Bool
+    public init(mode: SuperDropVisibility, isNew: Bool, isPending: Bool = false) {
         self.mode = mode
         self.isNew = isNew
+        self.isPending = isPending
+    }
+}
+
+extension SuperDropVisibility {
+    /// 0 = shows least. **The most restrictive wins** when the Mac is on several networks (§16.5).
+    public var openness: Int {
+        switch self {
+        case .nobody: 0
+        case .trusted: 1
+        case .everyone: 2
+        }
     }
 }
 
@@ -142,6 +156,32 @@ public struct SuperDropNetworkBook: Codable, Equatable, Sendable {
     public func state(for fingerprint: String?, unlisted: SuperDropVisibility = .nobody) -> SuperDropVisibilityState {
         if let choice = choice(for: fingerprint) { return SuperDropVisibilityState(mode: choice.mode, isNew: false) }
         return SuperDropVisibilityState(mode: unlisted, isNew: unlisted == .nobody)
+    }
+
+    /// The state on every network the Mac is on at once (§16.5): **each is looked at on its own and the most restrictive mode rules**; the person is asked while any of them
+    /// is unanswered; a network still "pending" shows nothing and asks nothing yet (`pendingExpired` = it took too long: it counts as one that cannot be told).
+    /// `unknownChoice` is the answer the person gave in this run for networks that cannot be told (nothing to remember them by). No network at all = nothing to be visible on.
+    public func state(for links: [SuperDropNetworkLink], unlisted: SuperDropVisibility = .nobody, unknownChoice: SuperDropVisibility? = nil, pendingExpired: Bool = false) -> SuperDropVisibilityState {
+        guard !links.isEmpty else { return SuperDropVisibilityState(mode: .nobody, isNew: false) }
+        var mode = SuperDropVisibility.everyone
+        var isNew = false
+        var isPending = false
+        for link in links {
+            let one: SuperDropVisibilityState
+            if link.isPending && !pendingExpired {
+                one = SuperDropVisibilityState(mode: .nobody, isNew: false, isPending: true)
+                isPending = true
+            } else if let fingerprint = link.fingerprint {
+                one = state(for: fingerprint, unlisted: unlisted)
+            } else if let unknownChoice {
+                one = SuperDropVisibilityState(mode: unknownChoice, isNew: false)
+            } else {
+                one = SuperDropVisibilityState(mode: unlisted, isNew: unlisted == .nobody)
+            }
+            if one.mode.openness < mode.openness { mode = one.mode }
+            if one.isNew { isNew = true }
+        }
+        return SuperDropVisibilityState(mode: mode, isNew: isNew, isPending: isPending)
     }
 
     /// Remember the person's choice for this network. No fingerprint = nothing to remember it by (the caller keeps it for this run only).
@@ -195,12 +235,21 @@ public struct SuperDropVisibilityStore: Sendable {
 /// (`SuperDropNetworkProbe`); under e2e a test names it with `SE_SUPERDROP_NETWORK_ID` or the file `<user data>/superdrop/e2e-network-id` (a command writes it, so the app
 /// and its helper see the same one). **An e2e app with neither has a fixed network that starts as "Everyone here"**, so a test that is not about visibility never meets the question.
 public struct SuperDropNetworkIdentity: Sendable {
-    public var fingerprint: String?
+    /// Every network the Mac is on, the primary one first (§16.5).
+    public var links: [SuperDropNetworkLink]
     /// What a network not in the list starts as.
     public var unlisted: SuperDropVisibility
 
+    /// The primary network's fingerprint.
+    public var fingerprint: String? { links.first?.fingerprint }
+
     public init(fingerprint: String?, unlisted: SuperDropVisibility = .nobody) {
-        self.fingerprint = fingerprint
+        self.links = [SuperDropNetworkLink(fingerprint: fingerprint)]
+        self.unlisted = unlisted
+    }
+
+    public init(links: [SuperDropNetworkLink], unlisted: SuperDropVisibility = .nobody) {
+        self.links = links
         self.unlisted = unlisted
     }
 
@@ -218,12 +267,20 @@ public struct SuperDropNetworkIdentity: Sendable {
 
     /// Blocking when live (a read of the system's dynamic store): call off the main thread, or accept a millisecond.
     public static func current(environment: AppEnvironment) -> SuperDropNetworkIdentity {
-        guard environment.isE2E else { return SuperDropNetworkIdentity(fingerprint: SuperDropNetworkFingerprint.make(SuperDropNetworkProbe.read())) }
-        if let text = try? String(contentsOf: e2eFile(userData: environment.userData), encoding: .utf8) {
-            return SuperDropNetworkIdentity(fingerprint: testFingerprint(text))
+        guard environment.isE2E else {
+            return SuperDropNetworkIdentity(links: SuperDropNetworkProbe.readAll().map { SuperDropNetworkFingerprint.link($0) })
         }
-        if let id = environment.superDropNetworkID { return SuperDropNetworkIdentity(fingerprint: testFingerprint(id)) }
+        if let text = try? String(contentsOf: e2eFile(userData: environment.userData), encoding: .utf8) { return testIdentity(text) }
+        if let id = environment.superDropNetworkID { return testIdentity(id) }
         return e2eDefault
+    }
+
+    /// A test network: one name, or several separated by commas (the Mac is on all of them). `none` cannot be told, `pending` is not known yet, `offline` is no network at all.
+    public static func testIdentity(_ text: String) -> SuperDropNetworkIdentity {
+        let names = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if names.isEmpty { return SuperDropNetworkIdentity(links: [.unknown]) }
+        if names == ["offline"] { return SuperDropNetworkIdentity(links: []) }
+        return SuperDropNetworkIdentity(links: names.map { $0 == "pending" ? .pending : SuperDropNetworkLink(fingerprint: testFingerprint($0)) })
     }
 }
 
@@ -237,8 +294,8 @@ public struct SuperDropVisibilityResolver: Sendable {
         self.environment = environment
     }
 
-    public func resolve() -> (identity: SuperDropNetworkIdentity, state: SuperDropVisibilityState) {
+    public func resolve(unknownChoice: SuperDropVisibility? = nil, pendingExpired: Bool = false) -> (identity: SuperDropNetworkIdentity, state: SuperDropVisibilityState) {
         let identity = SuperDropNetworkIdentity.current(environment: environment)
-        return (identity, store.book().state(for: identity.fingerprint, unlisted: identity.unlisted))
+        return (identity, store.book().state(for: identity.links, unlisted: identity.unlisted, unknownChoice: unknownChoice, pendingExpired: pendingExpired))
     }
 }

@@ -114,8 +114,81 @@ for name, ip, mac in [
 ]:
     fps.append({"name": name, "router": ip, "router_mac": mac, "fingerprint": fingerprint(ip, mac)})
 
+def is_ip(ip):
+    parts = ip.split(".")
+    return len(parts) == 4 and all(p.isdigit() and 0 < len(p) <= 3 and int(p) <= 255 for p in parts) and ip != "0.0.0.0"
+
+
+def link(wired, router, mac, addresses):
+    """Section 16.5: one network service -> {'fingerprint': hex | None, 'pending': bool}."""
+    if router is not None:
+        fp = fingerprint(router, mac) if mac is not None else None
+        if fp:
+            return {"fingerprint": fp, "pending": False}
+        return {"fingerprint": None, "pending": bool(is_ip(router) and mac is None)}
+    if not wired or not addresses or not all(is_ip(a) for a in addresses):
+        return {"fingerprint": None, "pending": False}
+    kind = "selfassigned" if all(a.startswith("169.254.") for a in addresses) else "local"
+    return {"fingerprint": hashlib.sha256(("sd-net-1|link|wired|" + kind).encode()).digest()[:16].hex(), "pending": False}
+
+
+links = []
+for name, wired, router, mac, addresses in [
+    ("wi-fi with a router", False, "192.168.86.1", "b0:e4:d5:20:66:d4", ["192.168.86.179"]),
+    ("the same router over a cable", True, "192.168.86.1", "b0:e4:d5:20:66:d4", ["192.168.86.20"]),
+    ("a router not resolved yet (just woke up)", False, "192.168.86.1", None, ["192.168.86.179"]),
+    ("a router with an unusable hardware address", False, "192.168.86.1", "00:00:00:00:00:00", ["192.168.86.179"]),
+    ("a cable between two Macs", True, None, None, ["169.254.46.12"]),
+    ("the same cable at the next plug-in", True, None, None, ["169.254.201.5"]),
+    ("a cable, addresses from a switch with no router", True, None, None, ["10.1.2.3"]),
+    ("wi-fi with no router", False, None, None, ["169.254.9.9"]),
+    ("a cable with no address", True, None, None, []),
+    ("a cable with an address that is none", True, None, None, ["300.1.1.1"]),
+    ("a router that is no address", False, "300.1.1.1", None, ["192.168.86.179"]),
+]:
+    links.append({"name": name, "wired": wired, "router": router, "router_mac": mac, "addresses": addresses, **link(wired, router, mac, addresses)})
+
+RANK = {"nobody": 0, "trusted": 1, "everyone": 2}
+
+
+def combine(nets, expired=False):
+    """Section 16.5 items 2 and 5: nets = [{'answer': mode | None, 'pending': bool}] -> the mode and whether the person is asked."""
+    if not nets:
+        return {"mode": "nobody", "asks": False}
+    mode, asks = "everyone", False
+    for n in nets:
+        if n["pending"] and not expired:
+            m, ask = "nobody", False
+        elif n["answer"] is None:
+            m, ask = "nobody", True
+        else:
+            m, ask = n["answer"], False
+        if RANK[m] < RANK[mode]:
+            mode = m
+        asks = asks or ask
+    return {"mode": mode, "asks": asks}
+
+
+def net(answer=None, pending=False):
+    return {"answer": answer, "pending": pending}
+
+
+networks = []
+for name, nets, expired in [
+    ("no network at all", [], False),
+    ("one new network", [net()], False),
+    ("one network, everyone", [net("everyone")], False),
+    ("wi-fi everyone, cable never asked", [net("everyone"), net()], False),
+    ("wi-fi everyone, cable trusted", [net("everyone"), net("trusted")], False),
+    ("wi-fi nobody, cable everyone", [net("nobody"), net("everyone")], False),
+    ("known network, router not resolved yet", [net(pending=True)], False),
+    ("known network and a pending cable", [net("everyone"), net(pending=True)], False),
+    ("still pending after 30 seconds", [net(pending=True)], True),
+]:
+    networks.append({"name": name, "networks": nets, "pending_expired": expired, **combine(nets, expired)})
+
 doc = {
-    "about": "Rule book section 16. 'hellos': the hello of each mode as TXT bytes (nobody has none) and how a reader reads it (a hiding computer has no name: the fallback 'Computer <first 8 of the ID>'). 'decode': TXT with a vis key -> the mode read. 'readers': what a reader draws. 'gate': whether a question is let in. 'auto_accept': whether it is accepted without asking. 'fingerprints': router address + hardware address -> network fingerprint (null = the network counts as new).",
-    "hellos": hellos, "decode": decode, "readers": readers, "gate": gate, "auto_accept": auto, "fingerprints": fps,
+    "about": "Rule book section 16. 'hellos': the hello of each mode as TXT bytes (nobody has none) and how a reader reads it (a hiding computer has no name: the fallback 'Computer <first 8 of the ID>'). 'decode': TXT with a vis key -> the mode read. 'readers': what a reader draws. 'gate': whether a question is let in. 'auto_accept': whether it is accepted without asking. 'fingerprints': router address + hardware address -> network fingerprint (null = the network counts as new). 'links': one network service (wired?, router, router hardware address, own addresses) -> fingerprint or null, and whether it is pending (section 16.5). 'networks': the answers of every network the computer is on (null = never asked) -> the mode that rules and whether the person is asked.",
+    "hellos": hellos, "decode": decode, "readers": readers, "gate": gate, "auto_accept": auto, "fingerprints": fps, "links": links, "networks": networks,
 }
 print(json.dumps(doc, indent=2, ensure_ascii=False))
