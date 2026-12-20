@@ -793,7 +793,7 @@ checked are not sent again, the file that was in progress continues from the las
    computer that is talking to a peer without it behaves as in NB4: a broken line ends the transfer and removes what had arrived.
 2. **`ping`** — `{"t":"ping"}`, no other member — is sent by each side **every 5 seconds** from its hello on, whatever else is on the line, and is otherwise ignored. A side that receives **nothing at all
    for 15 seconds** (no frame of any kind: a ping, a data frame, any message) treats the line as **dead**: it closes it and the transfer is paused (§13.3). This replaces the 60 second clock of §9.3 rule 12 for
-   an accepted transfer between two computers that speak this section (a peer that is silent is a dead line, not a failed transfer). A side MAY also switch TCP keep-alive on; the 15 seconds is the rule.
+   an accepted transfer between two computers that speak this section (a peer that is silent is a dead line, not a failed transfer). A side MAY also switch TCP keep-alive on; the 15 seconds is the rule. **Long local work does not silence the line**: a side that re-reads a big partial file to rebuild a SHA-256 (§13.5 rule 3, which can take longer than 15 seconds for tens of gigabytes) keeps sending its ping and does not count its own busy time as the other side's silence — otherwise the other side would cut the line each time and the transfer would never continue.
 
 ### 13.3 What a pause is
 
