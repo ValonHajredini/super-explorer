@@ -161,19 +161,46 @@ struct NB11_HistoryTests {
         #expect(many.count == 100 && many.first?.id == "t159" && many.last?.id == "t60")
     }
 
-    @Test func clearHistoryFromTheAppClearsBothFilesTheHelperOnlyItsOwn() {
+    @Test func clearHistoryFromTheAppHidesBothFilesAndNeverWritesTheHelpers() throws {
         let root = tempFolder()
         defer { try? FileManager.default.removeItem(at: root) }
         let settings = SettingsStore(userData: root)
         let app = SuperDropHistoryStore(settings: settings, writer: .app)
         let helper = SuperDropHistoryStore(settings: settings, writer: .helper)
-        app.record(entry(1, at: 1))
-        helper.record(entry(2, at: 2, .received, direction: .received))
+        app.record(entry(1, at: 0))
+        helper.record(entry(2, at: 1, .received, direction: .received))
         helper.clear()
-        #expect(app.merged().map(\.id) == ["t1"])
-        helper.record(entry(2, at: 2, .received, direction: .received))
-        app.clear()
-        #expect(app.merged().isEmpty)
+        #expect(app.merged().map(\.id) == ["t1"], "a helper only empties its own file")
+        helper.record(entry(2, at: 1, .received, direction: .received))
+        let helperFile = try Data(contentsOf: settings.fileURL(SuperDropHistoryStore.helperNamespace))
+        app.clear(now: now.addingTimeInterval(10))
+        #expect(app.merged().isEmpty, "the person sees an empty list")
+        #expect(try Data(contentsOf: settings.fileURL(SuperDropHistoryStore.helperNamespace)) == helperFile, "the app never writes the helper's file")
+        // what comes after the clearing shows again, from either program
+        helper.record(entry(3, at: 20, .received, direction: .received))
+        app.record(entry(4, at: 30))
+        #expect(app.merged().map(\.id) == ["t4", "t3"])
+        #expect(helper.merged() == app.merged())
+    }
+
+    @Test func aHostileDateOrFileNeverReachesTheList() throws {
+        let root = tempFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let settings = SettingsStore(userData: root)
+        try FileManager.default.createDirectory(at: settings.directory, withIntermediateDirectories: true)
+        let good = entry(1, at: 0)
+        let encoded = String(data: try JSONEncoder().encode(good), encoding: .utf8)!
+        func one(_ date: String) -> String { #"{"id":"h","date":\#(date),"direction":"sent","outcome":"sent"}"# }
+        let json = #"{"clearedAt":1e300,"entries":["# + [one("1e300"), one("-1e300"), one("0"), one("99999999999"), encoded].joined(separator: ",") + "]}"
+        try Data(json.utf8).write(to: try settings.fileURL(SuperDropHistoryStore.appNamespace))
+        let store = SuperDropHistoryStore(settings: settings, writer: .app)
+        #expect(store.merged().map(\.id) == ["t1"], "an impossible date drops the entry; an impossible clearedAt is ignored")
+        #expect(store.own().clearedAt == nil)
+        // a huge size or a deep nest in a list does not trap
+        let weird = #"{"entries":[{"id":"w","date":1800000000,"direction":"sent","outcome":"sent","size":9223372036854775807,"names":["a"],"paths":[]}]}"#
+        try Data(weird.utf8).write(to: try settings.fileURL(SuperDropHistoryStore.appNamespace))
+        #expect(store.merged().count == 1)
+        _ = SuperDropHistoryText.summary(store.merged()[0])
     }
 
     @Test func showInFolderPicksTheFolderOfTheFirstItemThatIsStillThere() {

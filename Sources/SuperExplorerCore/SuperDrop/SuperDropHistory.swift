@@ -39,14 +39,20 @@ public struct SuperDropHistoryEntry: Codable, Equatable, Sendable, Identifiable 
         self.paths = Array(paths.prefix(Self.maxNames))
     }
 
+    /// 2000-01-01 … 2200-01-01: anything else (NaN and infinity cannot be in JSON, but 1e300 can) is refused.
+    static func isSaneDate(_ seconds: Double) -> Bool { seconds.isFinite && seconds >= 946_684_800 && seconds <= 7_258_118_400 }
+
     private enum CodingKeys: String, CodingKey { case id, date, direction, outcome, peerID, peerName, names, size, reason, paths }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let id = try c.decode(String.self, forKey: .id)
         guard !id.isEmpty, id.utf8.count <= 64 else { throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "bad id") }
+        // a hostile or damaged number (1e300, a date before 2000 or after 2200) is no date: the entry is dropped, never drawn
+        let seconds = try c.decode(Double.self, forKey: .date)
+        guard Self.isSaneDate(seconds) else { throw DecodingError.dataCorruptedError(forKey: .date, in: c, debugDescription: "bad date") }
         self.init(
-            id: id, date: Date(timeIntervalSince1970: try c.decode(Double.self, forKey: .date)),
+            id: id, date: Date(timeIntervalSince1970: seconds),
             direction: try c.decode(Direction.self, forKey: .direction), outcome: try c.decode(Outcome.self, forKey: .outcome),
             peerID: try? c.decodeIfPresent(String.self, forKey: .peerID), peerName: (try? c.decodeIfPresent(String.self, forKey: .peerName)) ?? "",
             names: (try? c.decodeIfPresent([String].self, forKey: .names)) ?? [], size: (try? c.decodeIfPresent(Int64.self, forKey: .size)) ?? 0,
@@ -72,8 +78,13 @@ public struct SuperDropHistoryEntry: Codable, Equatable, Sendable, Identifiable 
 public struct SuperDropHistoryFile: Codable, Equatable, Sendable {
     public static let maxEntries = 100
     public var entries: [SuperDropHistoryEntry] = []
+    /// Clear History: everything of either program dated at or before this is not shown (the app writes only its own file, so it cannot empty the helper's).
+    public var clearedAt: Date?
 
-    public init(entries: [SuperDropHistoryEntry] = []) { self.entries = Self.bounded(entries) }
+    public init(entries: [SuperDropHistoryEntry] = [], clearedAt: Date? = nil) {
+        self.entries = Self.bounded(entries)
+        self.clearedAt = clearedAt
+    }
 
     /// A damaged entry is dropped, never the whole file; a damaged file is an empty history.
     public init(from decoder: Decoder) throws {
@@ -81,9 +92,18 @@ public struct SuperDropHistoryFile: Codable, Equatable, Sendable {
         let raw = (try? container?.decodeIfPresent([Lossy<SuperDropHistoryEntry>].self, forKey: .entries)) ?? []
         var seen = Set<String>()
         entries = Self.bounded(raw.compactMap(\.value).filter { seen.insert($0.id).inserted })
+        if let seconds = (try? container?.decodeIfPresent(Double.self, forKey: .clearedAt)) ?? nil, SuperDropHistoryEntry.isSaneDate(seconds) {
+            clearedAt = Date(timeIntervalSince1970: seconds)
+        }
     }
 
-    private enum CodingKeys: String, CodingKey { case entries }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(entries, forKey: .entries)
+        try c.encodeIfPresent(clearedAt?.timeIntervalSince1970, forKey: .clearedAt)
+    }
+
+    private enum CodingKeys: String, CodingKey { case entries, clearedAt }
 
     private struct Lossy<T: Decodable>: Decodable {
         let value: T?
@@ -132,23 +152,26 @@ public struct SuperDropHistoryStore: Sendable {
         try? settings.set(writer.namespace, file)
     }
 
-    /// Clear History: the app clears its own file and the helper's too (the person sees one list); a helper never clears the app's.
-    public func clear() {
-        try? settings.set(writer.namespace, SuperDropHistoryFile())
-        if writer == .app { try? settings.set(Writer.helper.namespace, SuperDropHistoryFile()) }
+    /// Clear History: the app empties its own file and marks the moment in it; `merged()` then hides everything of the helper's file dated up to that
+    /// moment. **A program never writes the other's file** (two processes, one file = lost entries); the helper's file is left as it is and
+    /// its old entries are simply not shown. A helper's `clear()` (nobody calls it) only empties its own.
+    public func clear(now: Date = Date()) {
+        var file = SuperDropHistoryFile()
+        if writer == .app { file.clearedAt = now }
+        try? settings.set(writer.namespace, file)
     }
 
-    /// Both files, newest first, at most 100 (§18.4). The same transfer ID in both is shown once (the newer record).
+    /// Both files, newest first, at most 100 (§18.4). The same transfer ID in both is shown once (the newer record). What was cleared stays out.
     public func merged() -> [SuperDropHistoryEntry] {
-        Self.merge(
-            settings.get(Self.appNamespace, fallback: SuperDropHistoryFile()).entries,
-            settings.get(Self.helperNamespace, fallback: SuperDropHistoryFile()).entries)
+        let app = settings.get(Self.appNamespace, fallback: SuperDropHistoryFile())
+        let helper = settings.get(Self.helperNamespace, fallback: SuperDropHistoryFile())
+        return Self.merge(app.entries, helper.entries, clearedAt: app.clearedAt)
     }
 
-    public static func merge(_ a: [SuperDropHistoryEntry], _ b: [SuperDropHistoryEntry]) -> [SuperDropHistoryEntry] {
+    public static func merge(_ a: [SuperDropHistoryEntry], _ b: [SuperDropHistoryEntry], clearedAt: Date? = nil) -> [SuperDropHistoryEntry] {
         var byID: [String: SuperDropHistoryEntry] = [:]
         for entry in a + b where byID[entry.id].map({ $0.date < entry.date }) ?? true { byID[entry.id] = entry }
-        let sorted = byID.values.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
+        let sorted = byID.values.filter { entry in clearedAt.map { entry.date > $0 } ?? true }.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
         return Array(sorted.prefix(SuperDropHistoryFile.maxEntries))
     }
 }
