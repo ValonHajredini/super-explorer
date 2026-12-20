@@ -100,19 +100,24 @@ struct SuperDropSettingsView: View {
                 String(localized: "Trusted computers"), trust.book.trusted, kind: "trusted",
                 empty: String(localized: "No computer is trusted yet. Choose Trust… in a computer’s menu on the map.")
             ) { entry in
-                HStack(spacing: 12) {
-                    Toggle(String(localized: "Accept without asking"), isOn: Binding(get: { entry.acceptWithoutAsking }, set: { trust.setAcceptWithoutAsking(entry.id, $0) }))
-                        .toggleStyle(.checkbox)
-                        .controlSize(.small)
-                        .help(String(localized: "Files from this computer arrive at once, with a notification instead of a question."))
-                        .accessibilityIdentifier("settings.superdrop.accept-without-asking:\(entry.id.string)")
-                    Button(String(localized: "Stop Trusting")) { trust.stopTrusting(entry.id) }
-                        .accessibilityIdentifier("settings.superdrop.stop-trusting:\(entry.id.string)")
-                }
+                Button(String(localized: "Stop Trusting")) { trust.stopTrusting(entry.id) }
+                    .fixedSize()
+                    .accessibilityIdentifier("settings.superdrop.stop-trusting:\(entry.id.string)")
+            } detail: { entry in
+                // under the name, on its own line: beside the button it wrapped over three lines and the button was cut to "Stop Trusti…"
+                Toggle(String(localized: "Accept without asking"), isOn: Binding(get: { entry.acceptWithoutAsking }, set: { trust.setAcceptWithoutAsking(entry.id, $0) }))
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .help(String(localized: "Files from this computer arrive at once, with a notification instead of a question."))
+                    .accessibilityIdentifier("settings.superdrop.accept-without-asking:\(entry.id.string)")
             }
             computers(String(localized: "Blocked computers"), trust.book.blocked, kind: "blocked", empty: String(localized: "No computer is blocked.")) { entry in
                 Button(String(localized: "Unblock")) { trust.unblock(entry.id) }
+                    .fixedSize()
                     .accessibilityIdentifier("settings.superdrop.unblock:\(entry.id.string)")
+            } detail: { _ in
+                EmptyView()
             }
         }
         .formStyle(.columns)
@@ -142,8 +147,9 @@ struct SuperDropSettingsView: View {
     }
 
     /// One list: its title in the label column; a row per computer in the content column — name (and the seal), short ID and date, and the one action.
-    @ViewBuilder private func computers<Action: View>(
-        _ title: String, _ list: [SuperDropTrustEntry], kind: String, empty: String, @ViewBuilder action: @escaping (SuperDropTrustEntry) -> Action
+    @ViewBuilder private func computers<Action: View, Detail: View>(
+        _ title: String, _ list: [SuperDropTrustEntry], kind: String, empty: String, @ViewBuilder action: @escaping (SuperDropTrustEntry) -> Action,
+        @ViewBuilder detail: @escaping (SuperDropTrustEntry) -> Detail
     ) -> some View {
         LabeledContent(title) {
             if list.isEmpty {
@@ -167,6 +173,7 @@ struct SuperDropSettingsView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .accessibilityIdentifier("settings.superdrop.\(kind).detail:\(entry.id.string)")
+                                detail(entry)
                             }
                             Spacer(minLength: 8)
                             action(entry)

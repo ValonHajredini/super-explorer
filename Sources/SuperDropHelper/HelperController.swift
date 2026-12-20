@@ -406,7 +406,7 @@ final class HelperController {
             // The helper is a program of its own to macOS, so the first file it writes into Downloads would raise "would like to access
             // files in your Downloads folder" in the middle of a transfer (nobody at the Mac, maybe). Ask now, with the other two questions,
             // while the person has just said yes. A refusal is not an error here: a file that cannot be saved says so when it arrives.
-            let downloads = SuperDropReceiving.downloadsFolder(environment: environment)
+            let downloads = receiver.receiveStore.resolve(environment: environment).folder  // the chosen folder (NB9), else Downloads
             DispatchQueue.global(qos: .utility).async {
                 if let directory = opendir(downloads.path) { closedir(directory) }
             }

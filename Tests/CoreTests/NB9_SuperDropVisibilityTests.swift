@@ -164,6 +164,30 @@ struct NB9_AutoAcceptTests {
         #expect(book.trustedEntry(id(1))?.acceptWithoutAsking == false)
     }
 
+    @Test func aDamagedTrustFileMeansNoAutoAccept() throws {
+        let root = tempFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SuperDropTrustStore(settings: SettingsStore(userData: root))
+        store.update {
+            $0.trust(id(1), name: "Anna", now: now)
+            $0.setAcceptWithoutAsking(id(1), true)
+        }
+        #expect(SuperDropAutoAccept.applies(to: id(1), trust: store.book()))
+        let file = root.appendingPathComponent("settings/\(SuperDropTrustStore.namespace).json")
+        try Data("{\"trusted\": [".utf8).write(to: file)
+        let helper = SuperDropTrustStore(settings: SettingsStore(userData: root), readOnly: true)
+        #expect(!SuperDropAutoAccept.applies(to: id(1), trust: helper.book()))
+        #expect(!SuperDropAutoAccept.applies(to: id(1), trust: store.book()))
+    }
+
+    @Test func aBlockedComputerNeverAutoAcceptsEvenWithTheSwitch() {
+        var book = SuperDropTrustBook()
+        book.trust(id(1), name: "Anna", now: now)
+        book.setAcceptWithoutAsking(id(1), true)
+        book.block(id(1), name: "Anna", now: now)
+        #expect(!SuperDropAutoAccept.applies(to: id(1), trust: book))
+    }
+
     @Test func theSwitchSurvivesTheStore() {
         let root = tempFolder()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -489,7 +489,8 @@ struct SuperDropMapView: View {
                     // layout, so the map's room (and the card's) is what it was; the ring strokes still give way to it (`blocks`).
                     Text(SuperDropVisibilityCenter.shared.stateText)
                         .font(.caption)
-                        .foregroundStyle(SuperDropVisibilityCenter.shared.mode == .nobody ? Color.orange : Color.secondary)
+                        // orange only while the question is open (a new network nobody answered yet); a choice the person made is plain secondary text
+                        .foregroundStyle(SuperDropVisibilityCenter.shared.isNew ? Color.orange : Color.secondary)
                         .lineLimit(1)
                         .offset(y: Self.stateHeight)
                         .accessibilityElement(children: .ignore)
