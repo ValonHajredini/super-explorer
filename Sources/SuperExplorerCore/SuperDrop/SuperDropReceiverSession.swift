@@ -1,10 +1,30 @@
 import CryptoKit
 import Foundation
+import Synchronization
+
+/// One line of a transfer on the receiving side (NB8, §15): its own file being written and hashed. **Confined to its line's queue.**
+final class SuperDropReceiverLane: @unchecked Sendable {
+    let index: Int
+    let line: SuperDropLine
+    var hasher = SHA256()
+    /// The file being received: its position in its stream (the file's own bytes, then each big attribute's), and the big attribute being filled (NB5b).
+    var streamPosition: Int64 = 0
+    var entry: SuperDropList.Entry?
+    var bigIndex = 0
+    var bigBuffer = Data()
+    var bigValues: [String: Data] = [:]
+    init(index: Int, line: SuperDropLine) {
+        self.index = index
+        self.line = line
+    }
+}
 
 /// The receiving end of one connection (rule book §9, §10): drives `SuperDropReceiveMachine` over a `SuperDropLine`, writes the tree to a
-/// hidden working place, checks every file and gives each top-level item its name in the destination folder (all or nothing). **Everything runs on the line's queue**; the person's
-/// answers (`accept`, `decline`, `cancel`) are queued onto it from any thread. The app only listens (the hooks) and shows.
-public final class SuperDropReceiverSession: @unchecked Sendable {  // confined to `line.queue`
+/// hidden working place, checks every file and gives each top-level item its name in the destination folder (all or nothing). **The conversation runs on the first line's queue**; the person's
+/// answers (`accept`, `decline`, `cancel`) are queued onto it from any thread. The app only listens (the hooks) and shows. NB8 (§15): further lines of the same transfer
+/// (`join`) each write and hash their own files on their own queue; they share the machine (behind a lock), the writer and the record, and hand everything that is
+/// the conversation's (answers, the end, the landing) to the first queue.
+public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneHost {
     /// What the question shows.
     public struct Question: Sendable, Equatable {
         public var offer: SuperDropOffer
@@ -46,38 +66,61 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     private let answerSeconds: Double
     private let helloSeconds: Double
     private let idleSeconds: Double
-    private var machine: SuperDropReceiveMachine
+    /// The conversation. Every line's queue feeds it, so it is behind a lock held only for the machine's own (cheap) step; the disk and hashing run outside it.
+    private let core: Mutex<SuperDropReceiveMachine>
+    private var machine: SuperDropReceiveMachine { core.withLock { $0 } }
+    private func step(_ event: SuperDropReceiveMachine.Event, lane: Int = 0) -> [SuperDropAction] { core.withLock { $0.handle(event, lane: lane) } }
+    /// The lines of the transfer (NB8): lane 0 is the line this session was made for.
+    private let lanes = Mutex<[Int: SuperDropReceiverLane]>([:])
+    private let primary: SuperDropReceiverLane
     private var peer: SuperDropID?
     private var peerName = ""
     private var peerOS = SuperDropOS.other("")
     private var holder: SuperDropHolder?
     private var writer: SuperDropTreeWriter?
-    private var hasher = SHA256()
-    /// The file being received (NB5b): its position in its stream (the file's own bytes, then each big attribute's), and the big attribute being filled.
-    private var streamPosition: Int64 = 0
-    private var currentEntry: SuperDropList.Entry?
-    private var bigIndex = 0
-    private var bigBuffer = Data()
-    private var bigValues: [String: Data] = [:]
     private var saved: [URL] = []
     private var helloTimer: DispatchWorkItem?
     private var answerTimer: DispatchWorkItem?
     private var idleTimer: DispatchWorkItem?
-    private var ended = false
+    private let recordingBox = Mutex(false)
+    private let endedBox = Mutex(false)
+    private var ended: Bool {
+        get { endedBox.withLock { $0 } }
+        set { endedBox.withLock { $0 = newValue } }
+    }
+    /// The last moment anything came on any line (NB8: the wait of §9.3 rule 8 is for the whole transfer, not for one line).
+    private let activity = Mutex(DispatchTime.now())
     private var namesTold = false
     // NB6: resume (rule book §13)
     /// The offer and list parts as the sender wrote them (kept to write `list.json` when the person says yes).
     private var offerText: String?
     private var partTexts: [String] = []
     /// Set once the record of this transfer is on disk (a break then pauses it); a transfer without a record ends as before.
-    private var recording = false
+    private var recording: Bool {
+        get { recordingBox.withLock { $0 } }
+        set { recordingBox.withLock { $0 = newValue } }
+    }
+    /// The files a line gave up before their end (it was lost): they start over on another line over the half-written file (§15.5).
+    private let restarted = Mutex(Set<Int>())
+    /// The file each line has open (list index), so a lost line's file is known.
+    private let openIndex = Mutex([Int: Int]())
     private var isRestored = false
     private var superseded = false
     private var speaksResume = false
     private var floorIndex = 0
+    /// Files whose bytes and SHA-256 were checked (list index): the record's `next` is the first file not in it (NB8: on several lines files finish out of order).
+    private let finishedFiles = Mutex(Set<Int>())
     private var sizeChanges: [Int: Int64] = [:]
-    private var lastRecord = DispatchTime.now()
-    private var bytesSinceRecord: Int64 = 0
+    private let recordClock = Mutex((last: DispatchTime.now(), bytes: Int64(0)))
+    private let recordGate = NSLock()
+    // NB8: extra lines (rule book §15)
+    /// The other computer's hello said `lines:N` (N ≥ 2) and this one has a book: an extra line may join with `lineToken`.
+    private var speaksLines = false
+    private var lineToken: String?
+    /// How many lines this computer takes for one transfer (tests: 1 plays an old computer).
+    public var maxLines = SuperDropLaneRegistry.maxLines
+    /// This session's line became a lane of another session (`join`): it writes and ends nothing of its own.
+    private var handedOff = false
 
     /// Where held transfers are kept and looked up. `nil`: this session does not speak resume (a transfer that breaks is removed, as in NB4).
     public var book: SuperDropReceiveBook?
@@ -146,23 +189,25 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         self.answerSeconds = answerSeconds
         self.helloSeconds = helloSeconds
         self.idleSeconds = idleSeconds
-        machine = SuperDropReceiveMachine(helloName: helloName, os: os, freeBytes: nil)
+        core = Mutex(SuperDropReceiveMachine(helloName: helloName, os: os, freeBytes: nil))
+        primary = SuperDropReceiverLane(index: 0, line: line)
+        lanes.withLock { $0[0] = primary }
     }
 
     /// Begin: the line comes up (the sender's certificate is checked there) and the hello is said.
     public func start() {
         // a line that never finishes its handshake or never says hello is let go too
-        helloTimer = after(helloSeconds) { [weak self] in self?.run { $0.handle(.helloTimeout) } }
+        helloTimer = after(helloSeconds) { [weak self] in self?.run(.helloTimeout) }
         line.onReady = { [self] peer in ready(peer) }
         line.onFrame = { [self] frame in received(frame) }
-        line.onBadFrame = { [self] in run(machine.handle(.malformed)) }
+        line.onBadFrame = { [self] in run(step(.malformed)) }
         line.onEnd = { [self] _ in
             if lingering {
                 pairing?.cancel()
                 endLinger()
                 return
             }
-            run(machine.handle(.connectionClosed))
+            laneEnded(0)
         }
         line.start()
     }
@@ -170,8 +215,8 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     // MARK: what the person does (any thread)
 
     public func accept() { line.queue.async { [self] in acceptNow() } }
-    public func decline() { line.queue.async { [self] in run(machine.handle(.userDeclined)) } }
-    public func cancel() { line.queue.async { [self] in run(machine.handle(.userCancelled)) } }
+    public func decline() { line.queue.async { [self] in run(step(.userDeclined)) } }
+    public func cancel() { line.queue.async { [self] in run(step(.userCancelled)) } }
     /// This side's person pressed "They match" (`true`) or "They don't match" (`false`) (§14.5).
     public func pairingPress(_ ok: Bool) { line.queue.async { [self] in pairing?.press(ok) } }
     /// "Not now": end the pairing with nothing stored and nothing said to the other side but the line's end (the transfer, if any, goes on).
@@ -179,9 +224,26 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     /// The code the pairing shows, once known.
     public var pairingCode: String? { line.queue.sync { pairing?.code } }
     /// Put the transfer away: the line is closed and the transfer waits for the sender (quit, §13.9). The end reaches `onEnd` as `.paused` once the record is written.
-    public func pause() { line.queue.async { [self] in line.close() } }
-    /// Break the line as a cable pulled out would (tests only: the e2e seam `superdrop.test.cut-line`).
-    public func cutLine() { line.queue.async { [self] in line.cut() } }
+    public func pause() {
+        line.queue.async { [self] in line.close() }
+        for lane in laneList where lane.index != 0 { lane.line.queue.async { lane.line.close() } }
+    }
+    /// Break every line as a cable pulled out would (tests only: the e2e seam `superdrop.test.cut-line`).
+    public func cutLine() {
+        line.queue.async { [self] in line.cut() }
+        for lane in laneList where lane.index != 0 { lane.line.queue.async { lane.line.cut() } }
+    }
+    /// Break one line (tests only): the transfer goes on over the others (§15.5).
+    public func cutLane(_ index: Int) {
+        guard let lane = lanes.withLock({ $0[index] }) else { return }
+        lane.line.queue.async { lane.line.cut() }
+    }
+    /// How many lines the transfer has now (NB8; tests, state).
+    public var laneCount: Int { lanes.withLock { $0.count } }
+    /// The most lines (the first included) the transfer had at one moment (tests, state).
+    public var peakLaneCount: Int { peakLines.withLock { $0 } }
+    private let peakLines = Mutex(1)
+    private var laneList: [SuperDropReceiverLane] { lanes.withLock { Array($0.values) } }
     /// What a newer line runs to make this session let go (on this line's queue, waiting for it: after it returns this session writes nothing more).
     private func letGoClosure() -> @Sendable () -> Void {
         let queue = line.queue
@@ -208,10 +270,11 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         }
         peer = certificatePeer
         // the free space is looked at when the offer comes (the machine is made with it then)
-        machine = SuperDropReceiveMachine(
+        let made = SuperDropReceiveMachine(
             helloName: helloName, os: os, freeBytes: freeBytes(), maxFileSize: maxFileSize(), rules: rules,
             destinationLength: rules.length(destination.path))
-        run(machine.handle(.start))
+        core.withLock { $0 = made }
+        run(step(.start))
     }
 
     private func received(_ frame: SuperDropFrame) {
@@ -234,7 +297,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             switch SuperDropMessages.decode(json) {
             case .failure:
                 armIfAccepted()
-                run(machine.handle(.malformed))
+                run(step(.malformed))
             case .success(let message):
                 if case .ping = message { return }  // a ping proves the line lives, not that the transfer moves (§13.2)
                 if handlePairing(message, json: json) { return }
@@ -243,47 +306,145 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                     peerName = SuperDropName.clean(name)
                     peerOS = SuperDropOS(token: os)
                     speaksResume = book != nil && SuperDropMessages.helloAdvertisesResume(json)
-                    machine.peerResumes = speaksResume
+                    core.withLock { $0.peerResumes = speaksResume }
                     speaksPairing = me != nil && SuperDropMessages.helloAdvertisesPairing(json)
+                    // NB8 §15.1: both computers say `lines`: the receiver hands out the token an extra line proves itself with
+                    speaksLines = speaksResume && maxLines > 1 && SuperDropMessages.helloLines(json) > 1
+                    if speaksLines {
+                        let token = SuperDropOffer.makeID()
+                        lineToken = token
+                        core.withLock { $0.lineToken = token }
+                    }
                 }
-                if case .resume(let id) = message, speaksResume, machine.phase == .awaitOffer { return handleResume(id) }
+                if case .resume(let id) = message, speaksResume, core.withLock({ $0.phase == .awaitOffer }) { return handleResume(id) }
+                if case .join(let id, let token) = message, core.withLock({ $0.phase == .awaitOffer }) { return handleJoin(id: id, token: token) }
                 if case .offer(let offer) = message {
                     self.offer = offer
                     offerText = String(decoding: json, as: UTF8.self)
                 }
                 if case .list = message, speaksResume { partTexts.append(String(decoding: json, as: UTF8.self)) }
-                run(machine.handle(.received(message)))
+                run(step(.received(message)))
                 if case .hello = message, speaksResume, !ended { line.startKeepAlive(pingSeconds: pingSeconds, deadSeconds: deadSeconds) }
                 if case .hello = message, speaksPairing, !ended, let peer, wantsPairing?(peer) == true {
                     line.send(.control(SuperDropMessages.encode(.pairWant)))  // §14.4: this side does not trust the sender yet — it may start
                 }
                 if case .change(_, let files) = message, isRestored, !ended { noteChanges(files) }
-                if !namesTold, !ended, machine.list?.isComplete == true, let report = machine.namesReport {
+                if !namesTold, !ended, let report = core.withLock({ $0.list?.isComplete == true ? $0.namesReport : nil }) {
                     namesTold = true
                     onNames?(report)
                 }
             }
         case .data(let offset, let bytes):
-            armIfAccepted()
-            let actions = machine.handle(.dataReceived(offset: offset, count: bytes.count))
-            guard actions.isEmpty else { return run(actions) }  // bytes before the person said yes, out of order, past the end
-            do {
-                try splitStream(bytes)
-                hasher.update(data: bytes)
-            } catch {
-                return run(machine.handle(.diskFailed))
-            }
-            onBytes?(machine.bytesReceived)
-            noteData(bytes.count)
+            receivedData(primary, offset: offset, bytes: bytes)
         }
     }
+
+    /// Any frame of any line: the wait of §9.3 rule 8 starts again.
+    private func touch() { activity.withLock { $0 = .now() } }
+    /// One data frame of line `lane` (any queue): the machine checks it, the bytes go to the file open on that line, hashed in the same pass (§15.4).
+    private func receivedData(_ lane: SuperDropReceiverLane, offset: UInt64, bytes: Data) {
+        guard !ended else { return }
+        touch()
+        // what a line still sends for a file that is whole already or went to another line (§15.5) is read and let go
+        if core.withLock({ $0.isStale(lane: lane.index) && $0.openFile(onLane: lane.index) == nil }) { return }
+        let actions = step(.dataReceived(offset: offset, count: bytes.count), lane: lane.index)
+        guard actions.isEmpty else { return run(actions, from: lane) }  // bytes before the person said yes, out of order, past the end
+        do {
+            try splitStream(bytes, lane: lane)
+        } catch {
+            return run(step(.diskFailed, lane: lane.index), from: lane)
+        }
+        onBytes?(core.withLock { $0.bytesReceived })
+        noteData(bytes.count)
+    }
+
+    /// A frame of an extra line (its own queue): files, their ends, `done`, `cancel` and data; everything else is a violation (§15.3).
+    private func receivedExtra(_ frame: SuperDropFrame, lane: SuperDropReceiverLane) {
+        guard !ended else { return }
+        switch frame {
+        case .control(let json):
+            guard case .success(let message) = SuperDropMessages.decode(json) else { return run(step(.malformed, lane: lane.index), from: lane) }
+            if case .ping = message { return }
+            touch()
+            run(step(.received(message), lane: lane.index), from: lane)
+        case .data(let offset, let bytes):
+            receivedData(lane, offset: offset, bytes: bytes)
+        }
+    }
+
+    // MARK: more lines (NB8, rule book §15)
+
+    /// `join {id, tok}` was the first message after the hello of a new line (§15.3): it belongs to a transfer already running here, or it is refused like an unknown one.
+    private func handleJoin(id: String, token: String) {
+        helloTimer?.cancel()
+        guard let book, let peer, speaksLines else {
+            line.send(.control(SuperDropMessages.encode(.error(code: "unknown", id: id, index: nil), resume: true)))
+            return finish(.notOurs)
+        }
+        switch book.lines.join(id: id, token: token, peer: peer) {
+        case .refused:
+            line.send(.control(SuperDropMessages.encode(.error(code: "unknown", id: id, index: nil), resume: true)))
+            finish(.notOurs)
+        case .joined(let host, let lane):
+            handedOff = true
+            finish(.notOurs)  // the question, the gate and the app's model are let go; the line itself is not closed
+            host.attachLane(lane, line: line)
+        }
+    }
+
+    /// An extra line passed the join check (on that line's queue): it takes frames for this transfer from now on.
+    public func attachLane(_ index: Int, line extra: SuperDropLine) {
+        let lane = SuperDropReceiverLane(index: index, line: extra)
+        let accepted = lanes.withLock { table -> Bool in
+            guard !ended else { return false }
+            table[index] = lane
+            return true
+        }
+        guard accepted else {
+            extra.close()
+            return
+        }
+        core.withLock { $0.laneJoined() }
+        let now = lanes.withLock { $0.count }
+        peakLines.withLock { $0 = max($0, now) }
+        extra.onFrame = { [self] frame in receivedExtra(frame, lane: lane) }
+        extra.onBadFrame = { [self] in run(step(.malformed, lane: index), from: lane) }
+        extra.onEnd = { [self] _ in laneEnded(index) }
+        if let id = offer?.id { extra.send(.control(SuperDropMessages.encode(.joined(id: id)))) }
+        extra.startKeepAlive(pingSeconds: pingSeconds, deadSeconds: deadSeconds)
+    }
+
+    /// A line ended (on its own queue): the file it was writing goes back to the sender's work (§15.5); the transfer goes on over the other lines, or — with none left — as a transfer whose line broke (§13).
+    private func laneEnded(_ index: Int) {
+        let (removed, left) = lanes.withLock { table -> (SuperDropReceiverLane?, Int) in
+            let gone = table.removeValue(forKey: index)
+            return (gone, table.count)
+        }
+        if let removed {
+            // with another line alive the file goes back to the sender's work and starts over; with none the transfer pauses as it is, for NB6 to continue (§13)
+            if left > 0, let file = openIndex.withLock({ $0.removeValue(forKey: index) }) {
+                restarted.withLock { _ = $0.insert(file) }
+                core.withLock { $0.abandon(lane: index) }
+                writer?.finishFile(slot: index)
+                removed.entry = nil
+            }
+            if index != 0, let id = offer?.id, let book { book.lines.leave(id: id, lane: index, host: self) }
+        }
+        line.queue.async { [self] in
+            guard !ended else { return }
+            if lanes.withLock({ $0.isEmpty }) { run(step(.connectionClosed)) }
+        }
+    }
+
+    /// The line that carries the conversation: the first one that is still alive.
+    private var controlLine: SuperDropLine { lanes.withLock { $0.min { $0.key < $1.key }?.value.line } ?? line }
 
     /// The pairing messages (§14.3), taken before the machine sees them: it would end the line on a message it does not know. `true` when `message` was one.
     private func handlePairing(_ message: SuperDropMessage, json: Data) -> Bool {
         switch message {
         case .pair(_, let alone):
             guard speaksPairing, let me, let peer, pairing == nil else {
-                run(machine.handle(.malformed))  // a computer that did not say `pair:1`, or a second pairing on the line
+                run(step(.malformed))  // a computer that did not say `pair:1`, or a second pairing on the line
                 return true
             }
             if alone {
@@ -314,13 +475,13 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             return true
         case .pairNonce, .pairOpen, .pairMatch:
             guard let pairing else {
-                run(machine.handle(.malformed))  // a pairing message with no pairing under way
+                run(step(.malformed))  // a pairing message with no pairing under way
                 return true
             }
             pairing.received(message)
             return true
         case .pairWant:
-            run(machine.handle(.malformed))  // only a receiver says it
+            run(step(.malformed))  // only a receiver says it
             return true
         default:
             return false
@@ -341,25 +502,40 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     }
 
     private func armIfAccepted() {
-        if machine.phase == .receiving || machine.isAcceptPending { armIdleTimer() }
+        let waiting = core.withLock { $0.phase == .receiving || $0.isAcceptPending }
+        if waiting { armIdleTimer() }
     }
 
     private func acceptNow() {
-        guard machine.phase == .asking, !machine.isAcceptPending else { return }
+        guard core.withLock({ $0.phase == .asking && !$0.isAcceptPending }) else { return }
         answerTimer?.cancel()
-        run(machine.handle(.userAccepted))
+        run(step(.userAccepted))
         armIdleTimer()
         onAccepted?()
     }
 
     /// Feed the machine one event (for the timers, which hold the session weakly).
-    private func run(_ event: (inout SuperDropReceiveMachine) -> [SuperDropAction]) { run(event(&machine)) }
+    private func run(_ event: SuperDropReceiveMachine.Event) { run(step(event)) }
 
-    private func run(_ actions: [SuperDropAction]) {
+    /// `origin`: the line the event came on when it is not the first one. What belongs to the conversation (answers, questions, the end, the landing) goes on to the first
+    /// line's queue; what belongs to the file of that line (open, check) is done where it is, on that line's queue.
+    private func run(_ actions: [SuperDropAction], from origin: SuperDropReceiverLane? = nil) {
         for action in actions {
+            if let origin, origin.index != 0 {
+                switch action {
+                case .openFile, .checkFile, .dropOpenFile, .removeFile: break
+                default:
+                    line.queue.async { [self] in run([action]) }
+                    continue
+                }
+            }
+            let lane = origin ?? primary
             switch action {
             case .send(let message):
-                if !ended { line.send(.control(SuperDropMessages.encode(message, resume: book != nil, pair: me != nil))) }
+                if !ended { sendControl(message) }
+                if let tok = Self.token(of: message), let book, let id = offer?.id ?? Self.id(of: message), let peer {
+                    book.lines.register(id: id, token: tok, peer: peer, host: self, cap: maxLines)
+                }
             case .ask(let offer, let hasRoom, let limit):
                 helloTimer?.cancel()
                 guard let peer else { break }
@@ -368,10 +544,10 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                 pairAsked = true
                 if verdict != .show { pairRefused = true }
                 switch verdict {
-                case .busy, .blocked: run(machine.handle(.busy))
-                case .limited(let wait): run(machine.handle(.limited(waitSeconds: wait)))
+                case .busy, .blocked: run(step(.busy))
+                case .limited(let wait): run(step(.limited(waitSeconds: wait)))
                 case .show:
-                    if hasRoom { answerTimer = after(answerSeconds) { [weak self] in self?.run { $0.handle(.answerTimeout) } } }
+                    if hasRoom { answerTimer = after(answerSeconds) { [weak self] in self?.run(.answerTimeout) } }
                     if let waiting = pendingPair, !ended {
                         pendingPair = nil
                         _ = handlePairing(waiting, json: Data())
@@ -380,15 +556,17 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             case .beginWriting:
                 beginWriting()
             case .openFile(let index, let at):
-                openFile(index, at: at)
+                openFile(index, at: at, lane: lane)
             case .removeFile(let index):
-                if let entry = machine.list?.entries[index] { writer?.removeFile(entry.diskComponents) }
+                if let entry = core.withLock({ $0.list?.entries[index] }) { writer?.removeFile(entry.diskComponents) }
             case .checkChanges:
                 break
             case .checkFile(let index, let sha256):
-                checkFile(index, sha256: sha256)
+                checkFile(index, sha256: sha256, lane: lane)
             case .beginSending, .sendList:
                 break
+            case .dropOpenFile(let lane):
+                dropOpenFile(onLane: lane)
             case .verify:
                 verify()
             case .finish(let outcome):
@@ -397,15 +575,64 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         }
     }
 
+    /// The file a lane was writing goes to another line (NB8): close it there, the next `openFile` starts it over.
+    private func dropOpenFile(onLane lane: Int) {
+        if let file = openIndex.withLock({ $0.removeValue(forKey: lane) }) { restarted.withLock { _ = $0.insert(file) } }
+        writer?.finishFile(slot: lane)
+    }
+
+    /// The token a message hands out (`accept`, `go`).
+    private static func token(of message: SuperDropMessage) -> String? {
+        switch message {
+        case .accept(_, let tok): tok
+        case .go(_, _, let tok): tok
+        default: nil
+        }
+    }
+    private static func id(of message: SuperDropMessage) -> String? {
+        switch message {
+        case .accept(let id, _): id
+        case .go(let id, _, _): id
+        default: nil
+        }
+    }
+
+    /// A message of the conversation goes out on the first line that is alive (its own queue).
+    private func sendControl(_ message: SuperDropMessage) {
+        let data = SuperDropMessages.encode(message, resume: book != nil, pair: me != nil, lines: book != nil ? maxLines : 0)
+        let target = controlLine
+        if target === line {
+            line.send(.control(data))
+        } else {
+            target.queue.async { target.send(.control(data)) }
+        }
+    }
+
     /// A transfer that was accepted must keep moving (rule book §9.3 rule 8): every frame starts the wait again.
+    /// (NB8: one check for the whole transfer — every frame on any line only notes the time — instead of a new timer per frame.)
     private func armIdleTimer() {
-        idleTimer?.cancel()
-        idleTimer = after(idleSeconds) { [weak self] in self?.run { $0.handle(.idleTimeout) } }
+        touch()
+        guard idleTimer == nil else { return }
+        scheduleIdleCheck(after: idleSeconds)
+    }
+
+    private func scheduleIdleCheck(after delay: Double) {
+        idleTimer = after(delay) { [weak self] in
+            guard let self, !ended else { return }
+            idleTimer = nil
+            let last = activity.withLock { $0 }
+            let quiet = Double(DispatchTime.now().uptimeNanoseconds &- last.uptimeNanoseconds) / 1e9
+            if quiet >= idleSeconds {
+                run(.idleTimeout)
+            } else {
+                scheduleIdleCheck(after: idleSeconds - quiet + 0.01)
+            }
+        }
     }
 
     /// The person said yes and the whole list is good: make the working tree (every folder of the list; the files come as they are sent).
     private func beginWriting() {
-        guard let list = machine.list else { return run(machine.handle(.diskFailed)) }
+        guard let list = core.withLock({ $0.list }) else { return run(step(.diskFailed)) }
         do {
             let holder = try ops.beginReceive(in: destination)
             self.holder = holder
@@ -421,7 +648,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                 }
             }
         } catch {
-            return run(machine.handle(.diskFailed))
+            return run(step(.diskFailed))
         }
         answerTimer?.cancel()
         armIdleTimer()
@@ -430,7 +657,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
 
     /// The person said yes and the tree is made: write down what a restart needs (`list.json`, `resume.json`, §13.5) and hold the transfer in the book.
     private func startRecord() {
-        guard speaksResume, let book, let holder, let offer, let peer, let list = machine.list, let offerText else { return }
+        guard speaksResume, let book, let holder, let offer, let peer, let list = core.withLock({ $0.list }), let offerText else { return }
         let saved = SuperDropSavedList(
             id: offer.id, peer: peer.string, peerName: peerName, peerOS: peerOS.token, destination: destination.path, offer: offerText, parts: partTexts,
             created: Date().timeIntervalSince1970)
@@ -439,52 +666,57 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         writer?.durable = true
         recording = true
         floorIndex = 0
-        lastRecord = .now()
+        recordClock.withLock { $0 = (.now(), 0) }
         book.add(SuperDropHeld(holder: holder, saved: saved, progress: progress, peer: peer, offer: offer, list: list, destination: destination))
         _ = book.takeOver(id: offer.id, close: letGoClosure())
         partTexts = []
     }
 
-    /// Replace `resume.json` with where the transfer is on disk now (§13.5): the file being written is `fsync`ed first, so the record never says more than the disk has.
+    /// Replace `resume.json` with where the transfer is on disk now (§13.5): the files being written are `fsync`ed first, so the record never says more than the disk has.
+    /// NB8 (§15.6): on several lines files finish out of order, so `next` is the first file that is not whole and checked yet, and `at` is how much of it is held when a line
+    /// has it open (else 0: whatever comes after it is written again). One writer of the record at a time; a second one that finds it busy leaves the work to the first.
     private func recordProgress(state: String = "paused") {
-        guard recording, let holder, let id = offer?.id, let list = machine.list else { return }
+        guard recording, let holder, let id = offer?.id else { return }
+        guard recordGate.try() else { return }
+        defer { recordGate.unlock() }
+        let (list, skipped, open, checkedNow) = core.withLock { ($0.list, $0.skipped, $0.openFiles, $0.checked) }
+        guard let list else { return }
         writer?.sync()
         var next = floorIndex
-        while next < list.entries.count, !list.entries[next].isFile || machine.skipped.contains(next) { next += 1 }
+        let whole = finishedFiles.withLock { $0 }
+        while next < list.entries.count, !list.entries[next].isFile || skipped.contains(next) || whole.contains(next) || checkedNow.contains(next) { next += 1 }
+        floorIndex = next
         var at: Int64 = 0
-        if let file = machine.currentFile, file < list.entries.count {
-            next = file
-            at = min(machine.currentBytes, list.entries[file].size)
-        }
+        if let file = open.first(where: { $0.file == next }), next < list.entries.count { at = min(file.bytes, list.entries[next].size) }
         let progress = SuperDropProgress(
-            id: id, next: next, at: at, skipped: machine.skipped.sorted(), sizes: sizeChanges.sorted { $0.key < $1.key }.map { [Int64($0.key), $0.value] },
+            id: id, next: next, at: at, skipped: skipped.sorted(), sizes: sizeChanges.sorted { $0.key < $1.key }.map { [Int64($0.key), $0.value] },
             contact: Date().timeIntervalSince1970, state: state)
         _ = SuperDropResumeFiles.writeProgress(progress, in: holder.folder)
         book?.update(id: id) { $0 = progress }
         book?.setList(id: id, list)
-        lastRecord = .now()
-        bytesSinceRecord = 0
+        recordClock.withLock { $0 = (.now(), 0) }
     }
 
     private func noteData(_ count: Int) {
         guard recording else { return }
-        bytesSinceRecord += Int64(count)
-        if bytesSinceRecord >= SuperDropResume.recordBytes
-            || Double(DispatchTime.now().uptimeNanoseconds &- lastRecord.uptimeNanoseconds) / 1e9 >= SuperDropResume.recordSeconds
-        {
-            recordProgress()
+        let due = recordClock.withLock { clock -> Bool in
+            clock.bytes += Int64(count)
+            return clock.bytes >= SuperDropResume.recordBytes
+                || Double(DispatchTime.now().uptimeNanoseconds &- clock.last.uptimeNanoseconds) / 1e9 >= SuperDropResume.recordSeconds
         }
+        if due { recordProgress() }
     }
 
     /// The sender's `change` was taken (§13.6): remember the new sizes, and that skipped files stay skipped.
     private func noteChanges(_ files: [SuperDropSizeChange]) {
-        for change in files where !machine.skipped.contains(change.index) { sizeChanges[change.index] = change.size }
+        let skippedNow = core.withLock { $0.skipped }
+        for change in files where !skippedNow.contains(change.index) { sizeChanges[change.index] = change.size }
         recordProgress()
     }
 
     /// `resume {id}` came on this line as the first message after the hello (§13.4).
     private func handleResume(_ id: String) {
-        guard let book, let peer else { return run(machine.handle(.malformed)) }
+        guard let book, let peer else { return run(step(.malformed)) }
         helloTimer?.cancel()
         func refuse(_ code: String) {
             line.send(.control(SuperDropMessages.encode(.error(code: code, id: id, index: nil), resume: true)))
@@ -525,51 +757,64 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
         floorIndex = reconciled.next
         sizeChanges = Dictionary(uniqueKeysWithValues: held.progress.sizes.compactMap { $0.count == 2 ? (Int($0[0]), $0[1]) : nil })
         ops.ledger?.adopt(holder: held.holder.folder)
-        run(
-            machine.restore(
+        finishedFiles.withLock { $0 = [] }
+        restarted.withLock { $0 = [] }
+        let restoreActions = core.withLock {
+            $0.restore(
                 offer: held.offer, list: held.list, next: reconciled.next, at: reconciled.at, filesDone: reconciled.filesDone,
-                bytes: reconciled.bytes, skipped: Set(held.progress.skipped), expected: reconciled.expected))
+                bytes: reconciled.bytes, skipped: Set(held.progress.skipped), expected: reconciled.expected)
+        }
+        run(restoreActions)
         armIdleTimer()
         book.update(id: id) { $0.next = reconciled.next; $0.at = reconciled.at; $0.contact = Date().timeIntervalSince1970 }
         recordProgress()
         onResumed?(held, reconciled)
-        onBytes?(machine.bytesReceived)
+        onBytes?(core.withLock { $0.bytesReceived })
     }
 
-    private func openFile(_ index: Int, at: Int64) {
-        guard let entry = machine.list?.entries[index] else { return run(machine.handle(.diskFailed)) }
-        hasher = SHA256()
+    private func openFile(_ index: Int, at: Int64, lane: SuperDropReceiverLane) {
+        guard let entry = core.withLock({ $0.list?.entries[index] }) else { return run(step(.diskFailed, lane: lane.index), from: lane) }
+        lane.hasher = SHA256()
+        let slot = lane.index
         do {
-            if isRestored || at > 0 {
-                try writer?.resumeFile(entry.diskComponents, keeping: at)
+            if isRestored || at > 0 || restarted.withLock({ $0.remove(index) != nil }) {
+                try writer?.resumeFile(entry.diskComponents, keeping: at, slot: slot)
                 // the SHA-256 is one hash over the whole file: what is already held is read back into it (§13.5)
-                if at > 0 { try writer?.readBack(entry.diskComponents, count: at) { hasher.update(data: $0); line.busy() } }
+                if at > 0 { try writer?.readBack(entry.diskComponents, count: at) { lane.hasher.update(data: $0); lane.line.busy() } }
             } else {
-                try writer?.beginFile(entry.diskComponents)
+                try writer?.beginFile(entry.diskComponents, slot: slot)
             }
-        } catch { return run(machine.handle(.diskFailed)) }
-        currentEntry = entry
-        streamPosition = at
-        bigIndex = 0
-        bigBuffer = Data()
-        bigValues = [:]
-        onFile?(entry.path, machine.filesDone)
+        } catch { return run(step(.diskFailed, lane: lane.index), from: lane) }
+        openIndex.withLock { $0[slot] = index }
+        lane.entry = entry
+        lane.streamPosition = at
+        lane.bigIndex = 0
+        lane.bigBuffer = Data()
+        lane.bigValues = [:]
+        onFile?(entry.path, core.withLock { $0.filesDone })
     }
 
-    private func checkFile(_ index: Int, sha256: String) {
-        if let entry = currentEntry {
-            var values = bigValues
+    private func checkFile(_ index: Int, sha256: String, lane: SuperDropReceiverLane) {
+        if let entry = lane.entry {
+            var values = lane.bigValues
             for attribute in entry.mac?.attributes ?? [] { values[attribute.name] = attribute.value }
-            writer?.finishFile(applying: entry.mac == nil && rules.system == .mac ? nil : application(for: entry, values: values))
+            writer?.finishFile(applying: entry.mac == nil && rules.system == .mac ? nil : application(for: entry, values: values), slot: lane.index)
         } else {
-            writer?.finishFile()
+            writer?.finishFile(slot: lane.index)
         }
-        currentEntry = nil
-        let digest = SuperDropHex.encode(Array(hasher.finalize()))
-        floorIndex = max(floorIndex, index + 1)
-        run(machine.handle(.fileChecked(digest == sha256)))
-        if recording, !ended, Double(DispatchTime.now().uptimeNanoseconds &- lastRecord.uptimeNanoseconds) / 1e9 >= 1 { recordProgress() }
-        if !ended { onFile?(machine.list?.entries[index].path ?? "", machine.filesDone) }
+        lane.entry = nil
+        openIndex.withLock { $0[lane.index] = nil }
+        let digest = SuperDropHex.encode(Array(lane.hasher.finalize()))
+        let good = digest == sha256
+        if good { finishedFiles.withLock { _ = $0.insert(index) } }
+        let (actions, done, path) = core.withLock { machine -> ([SuperDropAction], Int, String) in
+            let actions = machine.handle(.fileChecked(good), lane: lane.index)
+            return (actions, machine.filesDone, machine.list?.entries[index].path ?? "")
+        }
+        if !actions.isEmpty { run(actions, from: lane) }
+        let due = recordClock.withLock { Double(DispatchTime.now().uptimeNanoseconds &- $0.last.uptimeNanoseconds) / 1e9 >= 1 }
+        if recording, !ended, due { recordProgress() }
+        if !ended { onFile?(path, done) }
     }
 
     private func application(for entry: SuperDropList.Entry, values: [String: Data]) -> SuperDropMacApplication {
@@ -578,27 +823,40 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     }
 
     /// Hand the bytes of one data frame to the file or, past its own bytes, to the big attribute being filled (§12.5). Every size was checked by the machine.
-    private func splitStream(_ bytes: Data) throws {
-        guard let entry = currentEntry else { try writer?.write(bytes); return }
+    /// The bytes are hashed and written from the frame's own buffer (no copy).
+    private func splitStream(_ bytes: Data, lane: SuperDropReceiverLane) throws {
+        let slot = lane.index
+        guard let entry = lane.entry else {
+            lane.hasher.update(data: bytes)
+            try writer?.write(bytes, slot: slot)
+            return
+        }
+        lane.hasher.update(data: bytes)
+        // the common case: the whole frame is the file's own bytes
+        if lane.streamPosition + Int64(bytes.count) <= entry.size {
+            try writer?.write(bytes, slot: slot)
+            lane.streamPosition += Int64(bytes.count)
+            return
+        }
         var rest = bytes[...]
         while !rest.isEmpty {
-            if streamPosition < entry.size {
-                let take = Int(min(Int64(rest.count), entry.size - streamPosition))
-                try writer?.write(Data(rest.prefix(take)))
+            if lane.streamPosition < entry.size {
+                let take = Int(min(Int64(rest.count), entry.size - lane.streamPosition))
+                try writer?.write(Data(rest.prefix(take)), slot: slot)
                 rest = rest.dropFirst(take)
-                streamPosition += Int64(take)
+                lane.streamPosition += Int64(take)
             } else {
                 let bigs = entry.mac?.big ?? []
-                guard bigIndex < bigs.count else { throw SuperDropTreeWriter.Failure.cannotWrite }
-                let item = bigs[bigIndex]
-                let take = Int(min(Int64(rest.count), item.size - Int64(bigBuffer.count)))
-                bigBuffer.append(rest.prefix(take))
+                guard lane.bigIndex < bigs.count else { throw SuperDropTreeWriter.Failure.cannotWrite }
+                let item = bigs[lane.bigIndex]
+                let take = Int(min(Int64(rest.count), item.size - Int64(lane.bigBuffer.count)))
+                lane.bigBuffer.append(rest.prefix(take))
                 rest = rest.dropFirst(take)
-                streamPosition += Int64(take)
-                if Int64(bigBuffer.count) == item.size {
-                    bigValues[item.name] = bigBuffer
-                    bigBuffer = Data()
-                    bigIndex += 1
+                lane.streamPosition += Int64(take)
+                if Int64(lane.bigBuffer.count) == item.size {
+                    lane.bigValues[item.name] = lane.bigBuffer
+                    lane.bigBuffer = Data()
+                    lane.bigIndex += 1
                 }
             }
         }
@@ -607,22 +865,22 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
     /// Every file is whole and checked: give each top-level item its name, all or none.
     private func verify() {
         // folders last, children first: a folder's dates are right only once nothing more is made in it (§12.7)
-        if let list = machine.list {
+        if let list = core.withLock({ $0.list }) {
             for entry in list.entries.reversed() where entry.isFolder {
                 writer?.finishFolder(entry.diskComponents, applying: application(for: entry, values: Dictionary(uniqueKeysWithValues: (entry.mac?.attributes ?? []).map { ($0.name, $0.value) })))
             }
         }
         writer?.close()
         writer = nil
-        guard let list = machine.list, let holder else { return run(machine.handle(.verified(false))) }
+        guard let list = core.withLock({ $0.list }), let holder else { return run(step(.verified(false))) }
         let tops = list.entries.filter(\.isTopLevel).map { (name: $0.path, isFolder: $0.isFolder) }
         do {
             saved = try ops.landReceived(holder, tops: tops, in: destination)
         } catch {
-            return run(machine.handle(.verified(false)))
+            return run(step(.verified(false)))
         }
         lockReceived(list: list, landed: saved)
-        run(machine.handle(.verified(true)))
+        run(step(.verified(true)))
     }
 
     /// *Locked* goes on last, once every item has its name (a locked item cannot be renamed or filled), children before the folder that holds them
@@ -680,6 +938,21 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
                 outcome = .failed(.connectionLost)
             }
         }
+        // NB8: the lines of this transfer end with it, and nobody can join it any more
+        if !handedOff {
+            if let id = offer?.id { book?.lines.unregister(id: id, host: self) }
+            let extras = lanes.withLock { table in
+                let list = table.filter { $0.key != 0 }.map(\.value)
+                for lane in list { table[lane.index] = nil }
+                return list
+            }
+            for lane in extras {
+                lane.line.onEnd = nil
+                lane.line.queue.async { [lane, outcome] in
+                    if case .done = outcome { lane.line.finish() } else { lane.line.close() }
+                }
+            }
+        }
         writer?.close()
         writer = nil
         if outcome == .notOurs, superseded {
@@ -694,9 +967,9 @@ public final class SuperDropReceiverSession: @unchecked Sendable {  // confined 
             }
         }
         holder = nil
-        if outcome == .done { names = machine.namesReport }
+        if outcome == .done { names = core.withLock { $0.namesReport } }
         let linger = !superseded && pairing?.isRunning == true && Self.lingers(after: outcome)
-        if superseded { line.close() } else if !linger { line.finish() }
+        if handedOff { /* the line lives on as a lane of the transfer it joined */ } else if superseded { line.close() } else if !linger { line.finish() }
         onEnd?(outcome, outcome == .done ? saved : [])
         // let go of everything the app hung on this session (they point back at it): it is released with its line
         if linger {

@@ -89,6 +89,17 @@ final class SuperDropFeature: Feature {
             app.commands.add(Command(id: "superdrop.test.network-change", order: 477, title: "Super Drop: the network changed", runWithoutWindow: { SuperDropExchanges.shared.postNetworkChange() }, run: { _ in SuperDropExchanges.shared.postNetworkChange() }))
         }
 
+        // NB8 (tests only): a cable is plugged in or pulled out of THIS computer's announcement (rule book §15.1); a road is a listener of its own
+        if AppServices.shared.environment.isE2E {
+            for kind in [SuperDropRoadKind.cable, .wifi] {
+                for plugged in [true, false] {
+                    let id = "superdrop.test.\(plugged ? "add" : "remove")-road.\(kind.token)"
+                    let action: @MainActor @Sendable () -> Void = { SuperDropService.shared.testRoad(kind, plugged: plugged) }
+                    app.commands.add(Command(id: id, order: 478, title: "Super Drop: \(plugged ? "plug in" : "pull out") \(kind.token)", runWithoutWindow: action, run: { _ in action() }))
+                }
+            }
+        }
+
         // NB3b: the app's lock first (the login helper goes quiet), before anything announces; Settings ▸ Super Drop has the switch
         SuperDropBackground.shared.start()
         app.settingsPanes.add(
@@ -171,6 +182,10 @@ enum SuperDropProbe {
             "peers": service.peers.map { peer -> [String: Any] in
                 var item = person(peer.id, peer.hello.name, peer.hello.os)
                 item["slot"] = peer.slot
+                // NB8 (§15.1): the road the map shows, and every road the computer was seen on, best first
+                item["road"] = service.shownRoad(of: peer.id)?.token ?? ""
+                item["roadWord"] = service.shownRoad(of: peer.id)?.word ?? ""
+                item["roads"] = service.orderedRoads(of: peer.id).map(\.kind.token)
                 return item
             },
             "advertising": service.advertising, "browsing": service.browsing, "started": service.started,
@@ -182,6 +197,7 @@ enum SuperDropProbe {
         result["background"] = SuperDropBackground.shared.testState
         result["mapRing"] = SuperDropMapProbe.ring
         result["endpoints"] = service.endpointTexts
+        result["declaredRoads"] = service.declaredRoadTokens
         result["pid"] = Int(ProcessInfo.processInfo.processIdentifier)
         result["tls"] =
             [

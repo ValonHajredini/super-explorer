@@ -628,6 +628,63 @@
     "id": "0123456789abcdef0123456789abcdef"
    },
    "encodes": true
+  },
+  {
+   "name": "hello, with resume and lines (§15.1; a line count of 1…4, read by an older app as the plain hello)",
+   "json": "{\"t\":\"hello\",\"v\":[1],\"name\":\"Maya’s MacBook Pro\",\"os\":\"mac\",\"resume\":1,\"lines\":4}",
+   "frame_hex": "00000054017b2274223a2268656c6c6f222c2276223a5b315d2c226e616d65223a224d617961e2809973204d6163426f6f6b2050726f222c226f73223a226d6163222c22726573756d65223a312c226c696e6573223a347d",
+   "message": {
+    "t": "hello",
+    "v": [
+     1
+    ],
+    "name": "Maya’s MacBook Pro",
+    "os": "mac"
+   },
+   "encodes": false
+  },
+  {
+   "name": "accept, with the line token (§15.2)",
+   "json": "{\"t\":\"accept\",\"id\":\"0123456789abcdef0123456789abcdef\",\"tok\":\"fedcba9876543210fedcba9876543210\"}",
+   "frame_hex": "00000060017b2274223a22616363657074222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22746f6b223a226665646362613938373635343332313066656463626139383736353433323130227d",
+   "message": {
+    "t": "accept",
+    "id": "0123456789abcdef0123456789abcdef",
+    "tok": "fedcba9876543210fedcba9876543210"
+   },
+   "encodes": true
+  },
+  {
+   "name": "go, with the line token (§15.2)",
+   "json": "{\"t\":\"go\",\"id\":\"0123456789abcdef0123456789abcdef\",\"tok\":\"fedcba9876543210fedcba9876543210\"}",
+   "frame_hex": "0000005c017b2274223a22676f222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22746f6b223a226665646362613938373635343332313066656463626139383736353433323130227d",
+   "message": {
+    "t": "go",
+    "id": "0123456789abcdef0123456789abcdef",
+    "tok": "fedcba9876543210fedcba9876543210"
+   },
+   "encodes": true
+  },
+  {
+   "name": "join (§15.3)",
+   "json": "{\"t\":\"join\",\"id\":\"0123456789abcdef0123456789abcdef\",\"tok\":\"fedcba9876543210fedcba9876543210\"}",
+   "frame_hex": "0000005e017b2274223a226a6f696e222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22746f6b223a226665646362613938373635343332313066656463626139383736353433323130227d",
+   "message": {
+    "t": "join",
+    "id": "0123456789abcdef0123456789abcdef",
+    "tok": "fedcba9876543210fedcba9876543210"
+   },
+   "encodes": true
+  },
+  {
+   "name": "joined (§15.3)",
+   "json": "{\"t\":\"joined\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000037017b2274223a226a6f696e6564222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "joined",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
   }
  ],
  "data": [
@@ -947,6 +1004,26 @@
    "name": "go, a skip with a reason that is not space or size",
    "json": "{\"t\":\"go\",\"id\":\"0123456789abcdef0123456789abcdef\",\"skip\":[{\"i\":1,\"reason\":\"disk\"}]}",
    "error": "invalid"
+  },
+  {
+   "name": "join without tok",
+   "json": "{\"t\":\"join\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "join with a tok that is not 32 lower-case hex digits",
+   "json": "{\"t\":\"join\",\"id\":\"0123456789abcdef0123456789abcdef\",\"tok\":\"FEDCBA9876543210FEDCBA9876543210\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "join without id",
+   "json": "{\"t\":\"join\",\"tok\":\"fedcba9876543210fedcba9876543210\"}",
+   "error": "missing"
+  },
+  {
+   "name": "joined without id",
+   "json": "{\"t\":\"joined\"}",
+   "error": "missing"
   }
  ],
  "limits": {

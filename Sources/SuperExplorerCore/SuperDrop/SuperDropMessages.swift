@@ -158,7 +158,8 @@ public enum SuperDropMessage: Equatable, Sendable {
     case offer(SuperDropOffer)
     /// A part of the list of everything that is sent (§9.10).
     case list(id: String, part: Int, entries: [SuperDropEntry], last: Bool)
-    case accept(id: String)
+    /// `tok` (NB8, §15.2): the line token the receiver hands out when both computers speak `lines`; an extra line proves it belongs to the transfer with it.
+    case accept(id: String, tok: String? = nil)
     /// `max`: with the reason `size`, the largest file the receiving volume can hold, in bytes.
     /// `wait` (NB7, §14.7): with the reason `busy`, how many seconds until the sender may ask again (a stranger who asked too often).
     case decline(id: String, reason: SuperDropDeclineReason?, max: Int64? = nil, wait: Int? = nil)
@@ -185,7 +186,12 @@ public enum SuperDropMessage: Equatable, Sendable {
     /// Sender: the files whose size is not what the list said (§13.6).
     case change(id: String, files: [SuperDropSizeChange])
     /// Receiver: the answer to `change` — the files it will not take.
-    case go(id: String, skip: [SuperDropSkip])
+    /// `tok` (NB8, §15.2): as in `accept`, for a continued transfer.
+    case go(id: String, skip: [SuperDropSkip], tok: String? = nil)
+    /// NB8 (§15.3), sender, first message of an extra line: this line belongs to transfer `id`; `tok` is the token the receiver handed out.
+    case join(id: String, tok: String)
+    /// NB8, receiver: the extra line is part of the transfer now.
+    case joined(id: String)
     /// NB7 (rule book §14.3): the sender's commitment to its nonce — `commit` is 64 lower-case hex digits. `alone`: no offer follows, the line only pairs.
     case pair(commit: String, alone: Bool = false)
     /// The responder's nonce (64 hex digits).
@@ -223,6 +229,14 @@ public enum SuperDropMessages {
         return value == 1
     }
 
+    /// How many lines at once this computer takes for one transfer (NB8, §15.1): the hello's `lines` member, 1…4; no member or anything else = 1.
+    public static func helloLines(_ json: Data) -> Int {
+        guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello",
+            let raw = object["lines"], let value = SuperDropJSON.integer(raw), (1...4).contains(value)
+        else { return 1 }
+        return Int(value)
+    }
+
     /// Does this hello say `pair: 1` (§14.2)? Only then does the other computer take `pair`, `pairnonce`, `pairopen`, `pairmatch` and `pairwant`.
     public static func helloAdvertisesPairing(_ json: Data) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello",
@@ -249,6 +263,11 @@ public enum SuperDropMessages {
             case .success(let id): return SuperDropHex.isLower(id, length: 32) ? .success(id) : .failure(.invalid("id"))
             case .failure(let error): return .failure(error)
             }
+        }
+        /// The `tok` member (NB8): 32 lower-case hex digits, else nil (absent or not a token).
+        func token() -> String? {
+            guard let text = object["tok"] as? String, !(object["tok"] is NSNumber), SuperDropHex.isLower(text, length: 32) else { return nil }
+            return text
         }
         /// A whole number member in `range`.
         func number(_ key: String, in range: ClosedRange<Int64>, from source: [String: Any]? = nil) -> Result<Int64, SuperDropMessageError> {
@@ -339,10 +358,19 @@ public enum SuperDropMessages {
             case .failure(let error): return .failure(error)
             case .success(let id):
                 switch type {
-                case "accept": return .success(.accept(id: id))
+                case "accept": return .success(.accept(id: id, tok: token()))
                 case "done": return .success(.done(id: id))
                 default: return .success(.saved(id: id, names: decodeNames(object["names"])))
                 }
+            }
+        case "join":
+            guard case .success(let id) = transferID() else { return .failure(failure(transferID())) }
+            guard let tok = token() else { return .failure(.invalid("tok")) }
+            return .success(.join(id: id, tok: tok))
+        case "joined":
+            switch transferID() {
+            case .failure(let error): return .failure(error)
+            case .success(let id): return .success(.joined(id: id))
             }
         case "ping":
             return .success(.ping)
@@ -384,7 +412,7 @@ public enum SuperDropMessages {
                     skip.append(SuperDropSkip(index: Int(index), reason: reason, max: max))
                 }
             }
-            return .success(.go(id: id, skip: skip))
+            return .success(.go(id: id, skip: skip, tok: token()))
         case "pair":
             guard case .success(let commit) = string("commit", maxBytes: 64), SuperDropHex.isLower(commit, length: 64) else { return .failure(.invalid("commit")) }
             var alone = false
@@ -503,7 +531,8 @@ public enum SuperDropMessages {
 
     /// The JSON text of a message, keys in the order the rule book shows them (a reader must not depend on it; the sample file does).
     /// `resume`: add the `resume:1` hello member (§13.2) — a hello is the only message it changes.
-    public static func encode(_ message: SuperDropMessage, resume: Bool = false, pair: Bool = false) -> Data {
+    /// `lines`: with `resume`, add the `lines:N` hello member (NB8, §15.1); 0 adds none.
+    public static func encode(_ message: SuperDropMessage, resume: Bool = false, pair: Bool = false, lines: Int = 0) -> Data {
         var fields: [(String, String)] = []
         func text(_ value: String) -> String { SuperDropJSON.quote(value) }
         switch message {
@@ -512,6 +541,7 @@ public enum SuperDropMessages {
             fields = [("t", text("hello")), ("v", "[" + versions.map(String.init).joined(separator: ",") + "]"), ("name", text(name)), ("os", text(os))]
             if resume { fields.append(("resume", "1")) }
             if pair { fields.append(("pair", "1")) }  // NB7 (§14.2): this computer speaks the pairing section
+            if lines > 1 { fields.append(("lines", String(min(4, lines)))) }  // NB8 (§15.1): this computer takes up to N lines for one transfer
         case .offer(let offer):
             let items = offer.items.map { item in
                 "{\"name\":\(text(item.name))" + (item.isFolder ? ",\"folder\":true}" : "}")
@@ -531,7 +561,11 @@ public enum SuperDropMessages {
             }
             fields = [("t", text("list")), ("id", text(id)), ("part", String(part)), ("entries", "[" + rows.joined(separator: ",") + "]")]
             if last { fields.append(("last", "true")) }
-        case .accept(let id): fields = [("t", text("accept")), ("id", text(id))]
+        case .accept(let id, let tok):
+            fields = [("t", text("accept")), ("id", text(id))]
+            if let tok { fields.append(("tok", text(tok))) }
+        case .join(let id, let tok): fields = [("t", text("join")), ("id", text(id)), ("tok", text(tok))]
+        case .joined(let id): fields = [("t", text("joined")), ("id", text(id))]
         case .decline(let id, let reason, let max, let wait):
             fields = [("t", text("decline")), ("id", text(id))]
             if let reason { fields.append(("reason", text(reason.rawValue))) }
@@ -569,8 +603,9 @@ public enum SuperDropMessages {
         case .have(let id, let next, let at): fields = [("t", text("have")), ("id", text(id)), ("next", String(next)), ("at", String(at))]
         case .change(let id, let files):
             fields = [("t", text("change")), ("id", text(id)), ("files", "[" + files.map { "{\"i\":\($0.index),\"s\":\($0.size)}" }.joined(separator: ",") + "]")]
-        case .go(let id, let skip):
+        case .go(let id, let skip, let tok):
             fields = [("t", text("go")), ("id", text(id))]
+            if let tok { fields.append(("tok", text(tok))) }
             if !skip.isEmpty {
                 let rows = skip.map { item in
                     "{\"i\":\(item.index),\"reason\":\(text(item.reason.rawValue))" + (item.reason == .size ? item.max.map { ",\"max\":\($0)" } ?? "" : "") + "}"

@@ -27,6 +27,9 @@ final class Transfer: Identifiable {
     private(set) var timeLeft: String?
     /// "12 MB/s" — Super Drop transfers only (NB4).
     private(set) var speed: String?
+    /// Super Drop (NB8): the road the lines of this transfer run on (the best one), and how many lines carry it; the speed line says "over Cable".
+    var road: SuperDropRoadKind?
+    var lineCount = 1
     /// A send that stands in line behind another one to the same computer (NB4): its row says so until it starts.
     var waitsInLine = false
     /// Super Drop (NB5): the names the receiving system changed, and the computer's name for the row's line ("2 names were changed on OFFICE-PC" + Show).
@@ -121,7 +124,7 @@ final class Transfer: Identifiable {
         }
         if left != timeLeft { timeLeft = left }
         var speedText: String?
-        if !publishes, elapsed >= TransferText.etaAfter, current.bytesDone > 0 { speedText = TransferText.speed(bytesPerSecond: rate.bytesPerSecond) }
+        if !publishes, elapsed >= TransferText.etaAfter, current.bytesDone > 0 { speedText = TransferText.speed(bytesPerSecond: rate.bytesPerSecond).map { SuperDropRoads.line(speed: $0, road: road) } }
         if speedText != speed { speed = speedText }
 
         if !isVisible, elapsed >= TransferText.showAfter {
@@ -146,7 +149,7 @@ final class Transfer: Identifiable {
             "visible": isVisible, "waiting": isWaiting, "cancelling": isCancelling, "line": line, "current": currentName,
             "bytesDone": snapshot.bytesDone, "bytesTotal": snapshot.bytesTotal.map { $0 as Any } ?? NSNull(),
             "filesDone": snapshot.filesDone, "filesTotal": snapshot.filesTotal.map { $0 as Any } ?? NSNull(),
-            "fraction": fraction.map { $0 as Any } ?? NSNull(), "speed": speed ?? "", "inLine": waitsInLine, "published": publisher != nil && isVisible,
+            "fraction": fraction.map { $0 as Any } ?? NSNull(), "speed": speed ?? "", "road": road?.token ?? "", "lines": lineCount, "inLine": waitsInLine, "published": publisher != nil && isVisible,
             "paused": pause.map { p -> String in if case .waiting = p { return "waiting" } else { return "noContact" } } ?? "",
         ]
     }

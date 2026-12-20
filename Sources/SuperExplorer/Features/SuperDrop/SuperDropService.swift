@@ -38,6 +38,8 @@ final class SuperDropService {
     private(set) var selected: SuperDropID?
     /// Where each computer on the map can be reached (Bonjour's service endpoint, or loopback in a test).
     @ObservationIgnored private var endpoints: [SuperDropID: NWEndpoint] = [:]
+    /// NB8 (§15.1): the roads each computer on the map was seen on. Observed: the map shows the best of them.
+    private(set) var roads: [SuperDropID: [SuperDropRoadEndpoint]] = [:]
     /// The port of this computer's own line (NB2), once it is listening.
     var linePort: UInt16? { transport?.listeningPort }
     @ObservationIgnored private var book: SuperDropPeerBook?
@@ -113,7 +115,7 @@ final class SuperDropService {
 
         let transport: any SuperDropTransport
         if let folder = environment.superDropNetworkDir, environment.isE2E {
-            transport = SuperDropDirectoryTransport(folder: folder) { folder, changed in
+            transport = SuperDropDirectoryTransport(folder: folder, roads: environment.superDropRoads) { folder, changed in
                 let token = AppServices.shared.directories.watcher.watch(folder, handler: changed)
                 return { token.cancel() }
             }
@@ -143,6 +145,19 @@ final class SuperDropService {
         ) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
     }
 
+    /// What the map says about the way to a computer: "Cable", "Wi-Fi", or nil when it cannot be told (§15.1).
+    func shownRoad(of id: SuperDropID) -> SuperDropRoadKind? { SuperDropRoads.shown((roads[id] ?? []).map { SuperDropRoad(kind: $0.kind) }) }
+    /// The roads to a computer, best first (§15.1).
+    func orderedRoads(of id: SuperDropID) -> [SuperDropRoadEndpoint] {
+        (roads[id] ?? []).enumerated().sorted { ($0.element.kind, $0.offset) < ($1.element.kind, $1.offset) }.map(\.element)
+    }
+    /// e2e (NB8): plug a road in or pull one out of THIS computer's announcement (`superdrop.test.add-road` / `remove-road`).
+    func testRoad(_ kind: SuperDropRoadKind, plugged: Bool) {
+        guard let transport = transport as? SuperDropDirectoryTransport else { return }
+        if plugged { transport.addRoad(kind) } else { transport.removeRoad(kind) }
+    }
+    var declaredRoadTokens: [String] { (transport as? SuperDropDirectoryTransport)?.declaredRoads.map(\.token) ?? [] }
+
     /// Where to connect to a computer on the map (nil: it announced no way in).
     func endpoint(of id: SuperDropID) -> NWEndpoint? { endpoints[id] }
     /// For the test state: where each computer on the map is reached, as text.
@@ -167,12 +182,14 @@ final class SuperDropService {
         var seen = Set<SuperDropID>()
         var notSuperDrop = 0
         var reach: [SuperDropID: NWEndpoint] = [:]
+        var seenRoads: [SuperDropID: [SuperDropRoadEndpoint]] = [:]
         for record in records {
             switch SuperDropHello.decode(txt: record.txt) {
             case .success(let hello):
                 guard hello.id != book.me, seen.insert(hello.id).inserted else { continue }  // two services of one ID: the first one counts
                 hellos.append(hello)
                 if let endpoint = record.endpoint { reach[hello.id] = endpoint }
+                seenRoads[hello.id] = record.roads
             case .failure: notSuperDrop += 1
             }
         }
@@ -183,6 +200,9 @@ final class SuperDropService {
         for hello in hellos where book.upsert(hello) != .unchanged { changes += 1 }
         rejected = notSuperDrop
         endpoints = reach
+        let before = roads
+        if seenRoads != roads { roads = seenRoads }
+        for (id, now) in seenRoads where before[id] != now { SuperDropExchanges.shared.roadsChanged(of: id, now: orderedRoads(of: id), before: before[id] ?? []) }
         self.book = book
         let ordered = book.ordered
         if let selected, book.peers[selected] == nil { self.selected = nil }

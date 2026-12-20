@@ -1,0 +1,98 @@
+{
+ "about": "Roads (rule book §15.1): the kind the system says an interface is, which road is better, and what the map shows for a computer found on several. `kind` is `cable` (wired Ethernet, also a USB or Thunderbolt Ethernet adapter), `wifi`, or `other` (anything else). A smaller `rank` is the better road. `shown` is what the map says: `null` = nothing.",
+ "ranks": {
+  "cable": 0,
+  "wifi": 1,
+  "other": 2
+ },
+ "system_types": [
+  {
+   "system": "wiredEthernet",
+   "kind": "cable"
+  },
+  {
+   "system": "wifi",
+   "kind": "wifi"
+  },
+  {
+   "system": "loopback",
+   "kind": "other"
+  },
+  {
+   "system": "cellular",
+   "kind": "other"
+  },
+  {
+   "system": "other",
+   "kind": "other"
+  }
+ ],
+ "shown": [
+  {
+   "name": "cable and Wi-Fi: Cable",
+   "roads": [
+    "wifi",
+    "cable"
+   ],
+   "best": "cable",
+   "shown": "cable",
+   "order": [
+    "cable",
+    "wifi"
+   ]
+  },
+  {
+   "name": "Wi-Fi alone",
+   "roads": [
+    "wifi"
+   ],
+   "best": "wifi",
+   "shown": "wifi",
+   "order": [
+    "wifi"
+   ]
+  },
+  {
+   "name": "cable alone",
+   "roads": [
+    "cable"
+   ],
+   "best": "cable",
+   "shown": "cable",
+   "order": [
+    "cable"
+   ]
+  },
+  {
+   "name": "a bridge only: nothing is told",
+   "roads": [
+    "other"
+   ],
+   "best": "other",
+   "shown": null,
+   "order": [
+    "other"
+   ]
+  },
+  {
+   "name": "a bridge and Wi-Fi: Wi-Fi",
+   "roads": [
+    "other",
+    "wifi"
+   ],
+   "best": "wifi",
+   "shown": "wifi",
+   "order": [
+    "wifi",
+    "other"
+   ]
+  },
+  {
+   "name": "no road known",
+   "roads": [],
+   "best": null,
+   "shown": null,
+   "order": []
+  }
+ ]
+}

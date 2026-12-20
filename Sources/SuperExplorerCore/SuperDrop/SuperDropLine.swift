@@ -28,6 +28,8 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
     private let connection: NWConnection
     private var reader = SuperDropFrameReader()
     private var finished = false
+    private var readPaused = false
+    private var waitingToRead = false
     private(set) public var peer: SuperDropID?
     /// NB6 keep-alive (§13.2): a `ping` goes out every `pingSeconds` and a line that has said nothing for `deadSeconds` is broken.
     private var keepAlive: DispatchSourceTimer?
@@ -61,6 +63,25 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
         guard !finished else { return completion?(false) ?? () }
         connection.send(
             content: frame.encoded(), completion: .contentProcessed { error in completion?(error == nil) })
+    }
+
+    /// Bytes that are already frames (`SuperDropFrame.encodedBatch`): one send, one completion (NB8).
+    public func send(raw: Data, completion: (@Sendable (Bool) -> Void)? = nil) {
+        guard !finished else { return completion?(false) ?? () }
+        connection.send(content: raw, completion: .contentProcessed { error in completion?(error == nil) })
+    }
+
+    /// Stop asking the network for more until `resumeReading` (NB8: a receiver whose disk is behind lets TCP's window close instead of holding the bytes in memory). On the queue.
+    public func pauseReading() { readPaused = true }
+
+    /// Ask for bytes again. On the queue.
+    public func resumeReading() {
+        guard readPaused else { return }
+        readPaused = false
+        if waitingToRead, !finished {
+            waitingToRead = false
+            receiveNext()
+        }
     }
 
     /// Everything sent so far goes out, then the line is closed (TLS close and TCP FIN): the last message is never lost to a quick close.
@@ -158,6 +179,8 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
             } else if isComplete {
                 end(.peerClosed)
                 connection.cancel()
+            } else if readPaused {
+                waitingToRead = true
             } else {
                 receiveNext()
             }

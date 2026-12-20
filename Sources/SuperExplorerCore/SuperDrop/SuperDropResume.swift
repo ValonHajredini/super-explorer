@@ -281,6 +281,8 @@ public enum SuperDropResumeFiles {
 
 /// The receiving computer's memory of the transfers it holds (§13.4): who may continue which one. Thread-safe; the app and the login helper each own one.
 public final class SuperDropReceiveBook: Sendable {
+    /// NB8 (§15.2): the transfers that take extra lines, and who may join them.
+    public let lines = SuperDropLaneRegistry()
     /// What a `resume` is answered with.
     public enum Answer: Sendable {
         /// The transfer is held for this computer: go on.

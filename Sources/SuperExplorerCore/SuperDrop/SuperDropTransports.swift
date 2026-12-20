@@ -23,9 +23,12 @@ public protocol SuperDropTransport: AnyObject {
 public struct SuperDropFound: Equatable {
     public var txt: Data
     public var endpoint: NWEndpoint?
-    public init(txt: Data, endpoint: NWEndpoint?) {
+    /// NB8 (§15.1): the roads this computer was seen on (a Bonjour result lists its interfaces; the e2e folder lists the roads a test declared). Empty = not known.
+    public var roads: [SuperDropRoadEndpoint]
+    public init(txt: Data, endpoint: NWEndpoint?, roads: [SuperDropRoadEndpoint] = []) {
         self.txt = txt
         self.endpoint = endpoint
+        self.roads = roads
     }
 }
 
@@ -204,7 +207,11 @@ public final class SuperDropBonjourTransport: SuperDropTransport {
             // Core decoder reads — never `.dictionary`, which would let the LAST of a repeated key win where the rule book says the first
             var records: [SuperDropFound] = []
             for result in results {
-                if case .bonjour(let txt) = result.metadata { records.append(SuperDropFound(txt: txt.data, endpoint: result.endpoint)) }
+                if case .bonjour(let txt) = result.metadata {
+                    // the interfaces the service was seen on tell the roads (§15.1): the system's own word for each, never a guess
+                    let roads = result.interfaces.map { SuperDropRoadEndpoint(kind: SuperDropRoadKind($0.type), interface: $0, endpoint: result.endpoint) }
+                    records.append(SuperDropFound(txt: txt.data, endpoint: result.endpoint, roads: roads))
+                }
             }
             Task { @MainActor [weak self] in
                 // a browser that was replaced or stopped has nothing to say
@@ -279,11 +286,12 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
     /// `watch` (the app passes its FSEvents watcher) says at once when the folder changes; the poll every `pollSeconds` is the fallback and
     /// also drops the files of processes that are gone. It returns what stops the watching.
     public init(
-        folder: URL, pollSeconds: Double = 1,
+        folder: URL, pollSeconds: Double = 1, roads: [SuperDropRoadKind] = [],
         watch: (@MainActor (URL, @escaping @MainActor () -> Void) -> (@MainActor () -> Void))? = nil
     ) {
         self.folder = folder
         self.pollSeconds = pollSeconds
+        self.initialRoads = roads
         self.watch = watch
     }
 
@@ -291,6 +299,42 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
         var txt: Data
         var port: Int
         var pid: Int32
+        /// NB8 (e2e only): the roads this computer declares, each a listener of its own (`kind`: cable | wifi | other).
+        var roads: [RoadRecord]?
+    }
+    private struct RoadRecord: Codable {
+        var kind: String
+        var port: Int
+    }
+
+    /// NB8 (e2e only): the roads this computer declares, with the listener of each.
+    private var roadListeners: [SuperDropRoadKind: NWListener] = [:]
+    private var makeParameters: (@MainActor () -> NWParameters)?
+    public var declaredRoads: [SuperDropRoadKind] { roadListeners.keys.sorted() }
+    private let initialRoads: [SuperDropRoadKind]
+
+    /// Plug a road in (e2e `superdrop.test.add-road`): a listener of its own, announced in this computer's file.
+    public func addRoad(_ kind: SuperDropRoadKind) {
+        guard running, roadListeners[kind] == nil, let makeParameters, let listener = try? NWListener(using: makeParameters(), on: .any) else { return }
+        listener.newConnectionHandler = { [weak self] connection in
+            Task { @MainActor [weak self] in
+                if let self, self.running { self.onConnection?(connection) } else { connection.cancel() }
+            }
+        }
+        listener.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor [weak self] in
+                if case .ready = state { self?.announce(problem: nil) }
+            }
+        }
+        roadListeners[kind] = listener
+        listener.start(queue: .main)
+    }
+
+    /// Pull a road out (e2e `superdrop.test.remove-road`): its listener goes, its line breaks, the file no longer lists it.
+    public func removeRoad(_ kind: SuperDropRoadKind) {
+        guard let listener = roadListeners.removeValue(forKey: kind) else { return }
+        listener.cancel()
+        announce(problem: nil)
     }
 
     public func start(
@@ -301,6 +345,7 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
         self.hello = hello
         self.onStatus = onStatus
         self.onConnection = onConnection
+        self.makeParameters = parameters
         running = true
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         file = folder.appendingPathComponent(hello.id.compact + ".json")
@@ -327,6 +372,7 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
         } catch {
             announce(problem: "The line could not open: \(error)")
         }
+        for kind in initialRoads { addRoad(kind) }
         stopWatching = watch?(folder) { [weak self] in self?.read() }
         timer = Timer.scheduledTimer(withTimeInterval: pollSeconds, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
         read()
@@ -335,7 +381,11 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
     /// Write this computer's file: its TXT and the port of its listener.
     private func announce(problem: String?) {
         guard let hello, let file else { return }
-        let record = Record(txt: hello.txtData(), port: Int(listeningPort ?? 0), pid: ProcessInfo.processInfo.processIdentifier)
+        var roads: [RoadRecord]?
+        if !roadListeners.isEmpty {
+            roads = roadListeners.sorted { $0.key < $1.key }.compactMap { kind, listener in listener.port.map { RoadRecord(kind: kind.token, port: Int($0.rawValue)) } }
+        }
+        let record = Record(txt: hello.txtData(), port: Int(listeningPort ?? 0), pid: ProcessInfo.processInfo.processIdentifier, roads: roads)
         if let problem {
             onStatus?(SuperDropTransportStatus(advertising: false, browsing: true, problem: problem))
             return
@@ -352,6 +402,8 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
         running = false
         listener?.cancel()
         listener = nil
+        for (_, road) in roadListeners { road.cancel() }
+        roadListeners = [:]
         stopWatching?()
         stopWatching = nil
         timer?.invalidate()
@@ -371,7 +423,12 @@ public final class SuperDropDirectoryTransport: SuperDropTransport {
             if record.pid > 0, kill(record.pid, 0) != 0, errno == ESRCH { continue }
             // a record with a port is a computer to connect to (on this machine); one without is only seen
             let endpoint = record.port > 0 ? NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(truncatingIfNeeded: record.port)) ?? .any) : nil
-            records.append(SuperDropFound(txt: record.txt, endpoint: endpoint))
+            let roads: [SuperDropRoadEndpoint] = (record.roads ?? []).compactMap { road in
+                guard let kind = SuperDropRoadKind(token: road.kind), road.port > 0 else { return nil }
+                let port = NWEndpoint.Port(rawValue: UInt16(truncatingIfNeeded: road.port)) ?? .any
+                return SuperDropRoadEndpoint(kind: kind, interface: nil, endpoint: .hostPort(host: "127.0.0.1", port: port))
+            }
+            records.append(SuperDropFound(txt: record.txt, endpoint: endpoint, roads: roads))
         }
         guard records != last else { return }
         last = records

@@ -197,7 +197,8 @@ struct SuperDropMapView: View {
                 ForEach(service.peers) { peer in
                     node(
                         id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
-                        subtitle: Self.systemName(peer.hello.os) + " · " + peer.id.shortString, diameter: nodeSize, isMe: false
+                        subtitle: Self.systemName(peer.hello.os) + " · " + peer.id.shortString, diameter: nodeSize, isMe: false,
+                        road: service.shownRoad(of: peer.id)
                     )
                     .position(Self.blockCenter(disc: plan.point(slot: peer.slot), diameter: nodeSize))
                 }
@@ -248,8 +249,12 @@ struct SuperDropMapView: View {
                     .accessibilityIdentifier("superdrop.pair-code:\(peer.id.string)")
                 HStack {
                     Button(String(localized: "They don’t match")) { pairing.press(false) }
+                        .lineLimit(1)
+                        .fixedSize()
                         .accessibilityIdentifier("superdrop.pair-no-match:\(peer.id.string)")
                     Button(String(localized: "They match")) { pairing.press(true) }
+                        .lineLimit(1)
+                        .fixedSize()
                         .accessibilityIdentifier("superdrop.pair-match:\(peer.id.string)")
                 }
                 .controlSize(.small)
@@ -337,7 +342,7 @@ struct SuperDropMapView: View {
 
     /// Under a node: the answer to the file sent (up to two lines) and the button. The height is fixed from what is shown, so the
     /// rings can give way to exactly this room (0 = nothing under the node).
-    private static let actionsWidth: CGFloat = 190
+    private static let actionsWidth: CGFloat = 230  // wide enough for "They don’t match" and "They match" side by side (NB7), never cut off
     private static let actionsGap: CGFloat = 4
     fileprivate static let statusHeight: CGFloat = 34
     fileprivate static let buttonHeight: CGFloat = 28
@@ -441,7 +446,13 @@ struct SuperDropMapView: View {
 
     // MARK: nodes
 
-    private func node(id: SuperDropID, name: String, system: String, subtitle: String, diameter: CGFloat, isMe: Bool) -> some View {
+    /// "Mac · IASV…OCI3 · [cable] Cable" (§15.1): the road with its SF Symbol, in plain words, when it can be told.
+    private func subtitleText(_ subtitle: String, road: SuperDropRoadKind?) -> Text {
+        guard let road, let word = road.word, let symbol = road.symbol else { return Text(subtitle) }
+        return Text(subtitle + " · ") + Text(Image(systemName: symbol)) + Text(" " + word)
+    }
+
+    private func node(id: SuperDropID, name: String, system: String, subtitle: String, diameter: CGFloat, isMe: Bool, road: SuperDropRoadKind? = nil) -> some View {
         let selected = service.selected == id
         return Button {
             service.select(isMe ? nil : id)
@@ -461,7 +472,7 @@ struct SuperDropMapView: View {
                             .accessibilityIdentifier("superdrop.trusted:\(id.string)")
                     }
                 }
-                Text(subtitle)
+                subtitleText(subtitle, road: road)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -472,7 +483,7 @@ struct SuperDropMapView: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe))
+        .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road))
         .accessibilityIdentifier(isMe ? "superdrop.me" : "superdrop.peer:\(id.string)")
         .contextMenu {
             if !isMe {
@@ -486,9 +497,10 @@ struct SuperDropMapView: View {
     }
 
     /// "OFFICE-PC, Windows, ID IASV…OCI3, trusted" (VoiceOver); a blocked one says so, a lookalike carries its warning.
-    private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool) -> String {
+    private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool, road: SuperDropRoadKind? = nil) -> String {
         if isMe { return String(localized: "\(name), this Mac, ID \(id.shortString)") }
         var label = String(localized: "\(name), \(system), ID \(id.shortString)")
+        if let word = road?.word { label += ", " + String(localized: "reached over \(word)") }
         let trust = SuperDropTrust.shared
         if trust.isTrusted(id) { label += ", " + String(localized: "trusted") }
         if trust.isBlocked(id) { label += ", " + String(localized: "blocked") }

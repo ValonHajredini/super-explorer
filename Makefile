@@ -24,7 +24,7 @@ DMG         := dist/$(APP_NAME)-$(VERSION).dmg
 # set by `make release` only: stamps SEDistributionBuild into the Info.plist
 STAMP_FLAGS :=
 
-.PHONY: build test app run e2e clean release dmg verify-dmg
+.PHONY: build test app run e2e clean release dmg verify-dmg superdrop-bench
 
 build:
 	swift build -c $(CONFIG)
@@ -56,6 +56,12 @@ app: build
 	codesign --force --sign - --timestamp=none "$(APP)"; \
 	codesign --verify --strict "$(APP)"; \
 	echo "built $(APP)"
+
+# NB8: Super Drop's speed budgets over loopback (1 GiB file, 10,000 x 100 KiB, 10,000 x 2 KiB, the line count), headless on this Mac: run it before every release.
+# Exits non-zero when a budget is missed. ~1 minute.
+superdrop-bench:
+	@SE_BENCH=1 SE_BENCH_BUDGET=1 SE_BENCH_RUNS=3 SE_BENCH_LOAD="$$(uptime | sed 's/.*averages: //')" swift test --skip E2ETests --filter NB8_SuperDropBenchTests 2>&1 | tee /private/tmp/se-superdrop-bench.log | grep "NB8 BENCH" ; \
+	grep -q "Test run with .* passed\|Test theThreeCases.* passed" /private/tmp/se-superdrop-bench.log && ! grep -q "MISSED\|✘" /private/tmp/se-superdrop-bench.log
 
 run: app
 	open "$(APP)"

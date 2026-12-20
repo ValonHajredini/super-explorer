@@ -41,6 +41,20 @@ public enum SuperDropFrame: Equatable, Sendable {
         }
     }
 
+    /// Several frames as one piece of bytes, in order (NB8: a small file's `file`, its data and its `fileend` go out in one send).
+    public static func encodedBatch(_ frames: [SuperDropFrame]) -> Data {
+        var out = Data()
+        for frame in frames { out.append(frame.encoded()) }
+        return out
+    }
+
+    /// The 13 bytes in front of a data frame's bytes (length, type, offset), so a caller that already holds the bytes can append them itself (NB8).
+    public static func appendDataHeader(to data: inout Data, offset: UInt64, count: Int) {
+        appendLength(count + 9, to: &data)
+        data.append(typeData)
+        for shift in stride(from: 56, through: 0, by: -8) { data.append(UInt8((offset >> UInt64(shift)) & 0xFF)) }
+    }
+
     private static func appendLength(_ value: Int, to data: inout Data) {
         for shift in stride(from: 24, through: 0, by: -8) { data.append(UInt8((value >> shift) & 0xFF)) }
     }
@@ -91,13 +105,19 @@ public struct SuperDropFrameReader: Sendable {
             return fail(.unknownType(type))
         }
         guard available >= 4 + length else { return nil }
-        let payload = buffer.subdata(in: (base + 5)..<(base + 4 + length))
+        if type == SuperDropFrame.typeControl {
+            let payload = buffer.subdata(in: (base + 5)..<(base + 4 + length))
+            consumed += 4 + length
+            compactIfNeeded()
+            return .success(.control(payload))
+        }
+        // one copy of the bytes, straight from the buffer (NB8: no second copy through an intermediate payload)
+        var offset: UInt64 = 0
+        for index in 0..<8 { offset = (offset << 8) | UInt64(buffer[base + 5 + index]) }
+        let bytes = buffer.subdata(in: (base + 13)..<(base + 4 + length))
         consumed += 4 + length
         compactIfNeeded()
-        if type == SuperDropFrame.typeControl { return .success(.control(payload)) }
-        var offset: UInt64 = 0
-        for index in 0..<8 { offset = (offset << 8) | UInt64(payload[payload.startIndex + index]) }
-        return .success(.data(offset: offset, bytes: payload.subdata(in: (payload.startIndex + 8)..<payload.endIndex)))
+        return .success(.data(offset: offset, bytes: bytes))
     }
 
     private mutating func fail(_ error: SuperDropFrameError) -> Result<SuperDropFrame, SuperDropFrameError> {
