@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 import SuperExplorerCore
 
 /// One question or transfer the helper holds: the same life as the app's `SuperDropIncoming`, without cards or transfer rows.
@@ -68,6 +69,16 @@ final class HelperReceiver {
     private(set) var limitedRefusals = 0
     private(set) var answerLog: [(transferID: String, via: String, outcome: String)] = []
     var acceptsNew = false
+    /// NB9 (§16): what this Mac shows on the network it is on now, for the sessions' queues (the helper looks at the network itself, with the same Core code as the app).
+    private nonisolated static let live = Mutex<SuperDropVisibility>(.nobody)
+    nonisolated static var currentMode: SuperDropVisibility { live.withLock { $0 } }
+    static func setMode(_ mode: SuperDropVisibility) { live.withLock { $0 = mode } }
+    /// NB9 (§16.7): a question from a computer the person accepts without asking was answered at once; the controller posts "Receiving …" for it.
+    var onAutoAccepted: (HelperIncoming) -> Void = { _ in }
+    private(set) var autoAccepted = 0
+    /// NB9 (§16.6): the folder the person chose for received files, read from the app's setting (the helper never writes it).
+    let receiveStore: SuperDropReceiveStore
+    private(set) var receiveFallbacks = 0
 
     var onChange: () -> Void = {}
     /// A question left `open` without an answer from the person, or a file was saved, or an accepted one did not make it.
@@ -90,7 +101,15 @@ final class HelperReceiver {
         self.environment = environment
         self.ops = ops
         trustStore = SuperDropTrustStore(settings: SettingsStore(userData: environment.userData), readOnly: true)
-        admitter = SuperDropAdmitter(store: trustStore)
+        admitter = SuperDropAdmitter(store: trustStore, mode: { HelperReceiver.currentMode })
+        receiveStore = SuperDropReceiveStore(settings: SettingsStore(userData: environment.userData), readOnly: true)
+    }
+
+    /// Where files go now: the chosen folder, else Downloads (looked at again for every transfer, §16.6).
+    func destinationFolder() -> URL {
+        let resolution = receiveStore.resolve(environment: environment)
+        if resolution.unusable != nil { receiveFallbacks += 1 }
+        return resolution.folder
     }
 
     func configure(tls: SuperDropTLS?, name: String, os: SuperDropOS) {
@@ -114,7 +133,7 @@ final class HelperReceiver {
             connection.cancel()
             return
         }
-        let destination = SuperDropReceiving.downloadsFolder(environment: environment)
+        let destination = destinationFolder()
         let line = SuperDropLine(connection: connection, queue: DispatchQueue(label: "app.superexplorer.superdrop.helper.receive"))
         let forced = environment.superDropFreeBytes
         let forcedMax = environment.superDropMaxFileBytes
@@ -125,6 +144,8 @@ final class HelperReceiver {
             maxFileSize: { forcedMax ?? SuperDropReceiving.maxFileSize(in: destination) }, rules: SuperDropNameRules(system: environment.superDropReceiverRules ?? .mac),
             answerSeconds: answer)
         session.book = book
+        let trustStore = self.trustStore
+        session.mayResume = { peer in SuperDropVisibilityGate.allows(HelperReceiver.currentMode, peer: peer, trust: trustStore.book()) }
         let gate = self.gate
         let key = ObjectIdentifier(session)
         let admitter = self.admitter
@@ -166,6 +187,13 @@ final class HelperReceiver {
         models[ObjectIdentifier(session)] = model
         incoming.append(model)
         if incoming.count > 24 { incoming.removeAll { !$0.needsAnswer && $0.state != .receiving && incoming.count > 24 } }
+        // NB9 (§16.7): a computer the person accepts without asking, proved by TLS to be that ID: answered at once, no question, a notification instead
+        if SuperDropAutoAccept.applies(to: question.peer, trust: trust), question.hasRoom, question.tooLargeLimit == nil,
+            answer(transferID: model.transferID, peer: model.peer.string, .accept, via: .automatic)
+        {
+            autoAccepted += 1
+            onAutoAccepted(model)
+        }
         onChange()
     }
 
@@ -182,6 +210,14 @@ final class HelperReceiver {
         case .decline: model.session.decline()
         }
         onChange()
+        return true
+    }
+
+    /// "Cancel" in the "Receiving …" notification.
+    @discardableResult
+    func cancelReceiving(transferID: String, peer: String?) -> Bool {
+        guard let model = incoming.last(where: { $0.transferID == transferID && (peer == nil || $0.peer.string == peer) }), model.state == .receiving else { return false }
+        model.session.cancel()
         return true
     }
 

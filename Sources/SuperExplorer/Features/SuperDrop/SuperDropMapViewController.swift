@@ -143,6 +143,8 @@ struct SuperDropMapView: View {
                     .padding(.vertical, 16)
                     .transition(.opacity)
             }
+            SuperDropNetworkLine(visibility: SuperDropVisibilityCenter.shared)
+            SuperDropReceiveFolderLine(receive: SuperDropReceiveCenter.shared)
             SuperDropNotificationsLine(notifications: SuperDropNotifications.shared)
             SuperDropBackgroundLine(background: SuperDropBackground.shared, notifications: SuperDropNotifications.shared)
         }
@@ -175,13 +177,13 @@ struct SuperDropMapView: View {
 
     private func map(_ plan: Plan) -> some View {
         // where each node's block (disc + words) is, so the ring strokes can stop short of it
-        func block(at disc: CGPoint, diameter: CGFloat, actions: CGFloat = 0) -> CGRect {
+        func block(at disc: CGPoint, diameter: CGFloat, actions: CGFloat = 0, extra: CGFloat = 0) -> CGRect {
             let width = actions > 0 ? max(Self.blockWidth, Self.actionsWidth) : Self.blockWidth
-            let height = diameter + Self.labelHeight + (actions > 0 ? Self.actionsGap + actions : 0)
+            let height = diameter + Self.labelHeight + extra + (actions > 0 ? Self.actionsGap + actions : 0)
             return CGRect(x: disc.x - width / 2, y: disc.y - diameter / 2, width: width, height: height)
         }
         var blocks: [CGRect] = []
-        if service.me != nil { blocks.append(block(at: plan.center, diameter: meSize)) }
+        if service.me != nil { blocks.append(block(at: plan.center, diameter: meSize, extra: Self.stateHeight)) }
         // the words and the button under a computer are part of its block: no ring stroke runs through them either
         for peer in service.peers {
             blocks.append(block(at: plan.point(slot: peer.slot), diameter: nodeSize, actions: actionsHeight(for: peer)))
@@ -407,8 +409,11 @@ struct SuperDropMapView: View {
     }
 
     /// The node is placed by its disc's centre (that is what sits on the ring); the words hang below.
-    private static func blockCenter(disc: CGPoint, diameter: CGFloat) -> CGPoint {
-        CGPoint(x: disc.x, y: disc.y + labelHeight / 2)
+    /// NB9: the line under this computer's own node ("Visible to everyone").
+    private static let stateHeight: CGFloat = 15
+
+    private static func blockCenter(disc: CGPoint, diameter: CGFloat, extra: CGFloat = 0) -> CGPoint {
+        CGPoint(x: disc.x, y: disc.y + (labelHeight + extra) / 2)
     }
 
     /// Test state only (`features.superdrop.mapRing`): the first ring as drawn, and the room it was drawn in.
@@ -478,15 +483,33 @@ struct SuperDropMapView: View {
                     .lineLimit(1)
             }
             .frame(width: 150)
+            .overlay(alignment: .bottom) {
+                if isMe {
+                    // NB9 (§16.1): what this computer shows of itself on this network. It hangs under the words and is no part of the node's
+                    // layout, so the map's room (and the card's) is what it was; the ring strokes still give way to it (`blocks`).
+                    Text(SuperDropVisibilityCenter.shared.stateText)
+                        .font(.caption)
+                        // orange only while the question is open (a new network nobody answered yet); a choice the person made is plain secondary text
+                        .foregroundStyle(SuperDropVisibilityCenter.shared.isNew ? Color.orange : Color.secondary)
+                        .lineLimit(1)
+                        .offset(y: Self.stateHeight)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(SuperDropVisibilityCenter.shared.stateText)
+                        .accessibilityIdentifier("superdrop.me.state")
+                }
+            }
             .opacity(!isMe && SuperDropTrust.shared.isBlocked(id) ? 0.45 : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
+        // this Mac's node keeps its children: the line under it says who can see this Mac (NB9) and is an element of its own
+        .accessibilityElement(children: isMe ? .contain : .ignore)
         .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road))
         .accessibilityIdentifier(isMe ? "superdrop.me" : "superdrop.peer:\(id.string)")
         .contextMenu {
-            if !isMe {
+            if isMe {
+                visibilityMenu()
+            } else {
                 Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: id) }
                 Divider()
                 trustMenu(for: id)
@@ -508,6 +531,14 @@ struct SuperDropMapView: View {
         return label
     }
 
+    /// "Everyone here · Only computers I trust · Nobody", the current one ticked (§16.1): the same choice as Settings and the commands.
+    @ViewBuilder private func visibilityMenu() -> some View {
+        let visibility = SuperDropVisibilityCenter.shared
+        ForEach(SuperDropVisibility.allCases, id: \.self) { mode in
+            Toggle(mode.choiceText, isOn: Binding(get: { visibility.mode == mode && !visibility.isNew }, set: { _ in visibility.choose(mode) }))
+        }
+    }
+
     /// Trust… / Stop Trusting, Block / Unblock: the same lines as File ▸ and the commands.
     @ViewBuilder private func trustMenu(for id: SuperDropID) -> some View {
         let trust = SuperDropTrust.shared
@@ -516,6 +547,7 @@ struct SuperDropMapView: View {
         } else {
             if trust.isTrusted(id) {
                 Button(String(localized: "Stop Trusting")) { trust.stopTrusting(id) }
+                Toggle(String(localized: "Accept without asking"), isOn: Binding(get: { trust.book.trustedEntry(id)?.acceptWithoutAsking == true }, set: { trust.setAcceptWithoutAsking(id, $0) }))
             } else {
                 Button(String(localized: "Trust…")) { trust.startTrusting(id) }
             }
@@ -599,6 +631,74 @@ struct SuperDropPicture: View {
     }
 }
 
+
+/// NB9 (§16.5): a network this Mac has not seen. Super Drop starts as **Nobody** there; the line asks once, and the answer is remembered for that network.
+struct SuperDropNetworkLine: View {
+    let visibility: SuperDropVisibilityCenter
+
+    var body: some View {
+        if visibility.isNew {
+            HStack(spacing: 10) {
+                Image(systemName: "wifi.router")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("New network. Who can see this Mac here?")
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("superdrop.network-line.text")
+                Spacer(minLength: 8)
+                ForEach(SuperDropVisibility.allCases, id: \.self) { mode in
+                    Button(mode.choiceText) { visibility.choose(mode) }
+                        .controlSize(.small)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityIdentifier("superdrop.network-line.\(mode.rawValue)")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(String(localized: "New network"))
+            .accessibilityIdentifier("superdrop.network-line")
+        }
+    }
+}
+
+/// NB9 (§16.6): the folder the person chose for received files cannot be used; files go to Downloads. Told once.
+struct SuperDropReceiveFolderLine: View {
+    let receive: SuperDropReceiveCenter
+
+    var body: some View {
+        if let text = receive.noticeText {
+            HStack(spacing: 10) {
+                Image(systemName: "folder.badge.questionmark")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                Text(verbatim: text)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("superdrop.receive-line.text")
+                Spacer(minLength: 8)
+                Button {
+                    receive.dismissNotice()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help(String(localized: "Hide this"))
+                .accessibilityLabel(String(localized: "Hide this"))
+                .accessibilityIdentifier("superdrop.receive-line.dismiss")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(String(localized: "Received files"))
+            .accessibilityIdentifier("superdrop.receive-line")
+        }
+    }
+}
 
 /// NB3: the one line under the map about notifications. Never a surprise: the system asks for permission only when **Allow Notifications**
 /// is pressed. Dismissible (the choice is remembered); not shown once notifications are allowed.

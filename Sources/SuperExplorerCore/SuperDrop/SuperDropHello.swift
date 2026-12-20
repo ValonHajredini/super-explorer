@@ -52,24 +52,31 @@ public struct SuperDropHello: Equatable, Sendable {
     public var name: String
     public var os: SuperDropOS
     public var model: String?
+    /// NB9 (rule book §16.2): who the computer shows itself to. `.trustedOnly` carries **no name** on the wire (`n` is left out) and the key `vis=trusted`.
+    public var visibility: SuperDropWireVisibility
 
-    public init(version: Int = SuperDropHello.protocolVersion, id: SuperDropID, name: String, os: SuperDropOS, model: String? = nil) {
+    public init(
+        version: Int = SuperDropHello.protocolVersion, id: SuperDropID, name: String, os: SuperDropOS, model: String? = nil,
+        visibility: SuperDropWireVisibility = .everyone
+    ) {
         self.version = version
         self.id = id
         self.name = name
         self.os = os
         self.model = model
+        self.visibility = visibility
     }
 
     // MARK: encoding
 
-    /// The `key=value` entries in the order the rule book writes them: `v`, `id`, `n`, `os`, `md` (only when there is a model).
+    /// The `key=value` entries in the order the rule book writes them: `v`, `id`, `n`, `os`, `md` (only when there is a model), `vis` (only when
+    /// not everybody may see the name). A computer that shows itself to trusted computers only writes **no `n`** (§16.2).
     public var entries: [(key: String, value: Data)] {
-        var result: [(String, Data)] = [
-            ("v", Data(String(version).utf8)), ("id", Data(id.string.utf8)),
-            ("n", Data(SuperDropName.forWire(name).utf8)), ("os", Data(os.token.utf8)),
-        ]
+        var result: [(String, Data)] = [("v", Data(String(version).utf8)), ("id", Data(id.string.utf8))]
+        if visibility == .everyone { result.append(("n", Data(SuperDropName.forWire(name).utf8))) }
+        result.append(("os", Data(os.token.utf8)))
         if let model = SuperDropName.model(model) { result.append(("md", Data(model.utf8))) }
+        if visibility == .trustedOnly { result.append((SuperDropWireVisibility.key, Data(SuperDropWireVisibility.trustedValue.utf8))) }
         return result
     }
 
@@ -123,7 +130,25 @@ public struct SuperDropHello: Equatable, Sendable {
         let name = entries["n"].flatMap { SuperDropName.fromWire($0) } ?? SuperDropName.fallback(for: id)
         let os = SuperDropOS(token: entries["os"].flatMap { strictUTF8($0) }.map { asciiLowercased($0) } ?? "")
         let model = entries["md"].flatMap { SuperDropName.model(strictUTF8($0)) }
-        return .success(SuperDropHello(version: version, id: id, name: name, os: os, model: model))
+        let visibility = SuperDropWireVisibility(txt: entries[SuperDropWireVisibility.key])
+        return .success(SuperDropHello(version: version, id: id, name: name, os: os, model: model, visibility: visibility))
+    }
+}
+
+/// NB9 (rule book §16.2): what the hello says about who may see the computer. Only two states exist on the wire: a computer that shows itself to nobody
+/// announces nothing at all.
+public enum SuperDropWireVisibility: Equatable, Sendable {
+    case everyone
+    /// "Only computers I trust": no name in the hello, `vis=trusted`.
+    case trustedOnly
+
+    public static let key = "vis"
+    public static let trustedValue = "trusted"
+
+    /// From the value of the `vis` key (nil = the key is not there). **Only the exact text `trusted` (ASCII, case-insensitive) restricts**; any other value is read as
+    /// everyone — a later version's word for a state this one does not know shows the computer as an ordinary one (with the fallback name, since it carries no `n`).
+    public init(txt value: Data?) {
+        if let value, let text = strictUTF8(value), asciiLowercased(text) == Self.trustedValue { self = .trustedOnly } else { self = .everyone }
     }
 }
 

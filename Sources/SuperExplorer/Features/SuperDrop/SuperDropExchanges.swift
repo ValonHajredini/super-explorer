@@ -95,9 +95,13 @@ final class SuperDropIncoming: TransferQuestionCard {
         contact = Date(timeIntervalSince1970: held.progress.contact)
     }
 
+    /// NB9: this Mac is hidden from the sender, so the paused transfer waits for the visibility, not only for the sender (set by `SuperDropExchanges.refreshHiddenPauses`).
+    var hiddenFromSender = false
+
     /// The words under the sender's node on the map while the transfer waits (NB6).
     var pausedText: String? {
         switch state {
+        case .paused where hiddenFromSender: String(localized: "Paused — this Mac is hidden. Waiting until it is visible to \(from.name)")
         case .paused: String(localized: "Paused — waiting for \(from.name)")
         case .noContact: String(localized: "No contact with \(from.name) for 24 hours")
         default: nil
@@ -301,6 +305,8 @@ final class SuperDropExchanges {
     private(set) var attentionRequests = 0
     /// How many questions were shown (an e2e app is never in the background, so this is what a test can count).
     private(set) var questionsShown = 0
+    /// NB9: how many questions "Accept without asking" took in (no card was made for them).
+    private(set) var autoAccepted = 0
     /// NB3: who shows the open questions to the person (the notifications); told on every change.
     @ObservationIgnored var presenters: [any SuperDropQuestionPresenter] = []
     /// NB3: how every question was settled, oldest first (the test state): an answer, or the end without one.
@@ -365,8 +371,8 @@ final class SuperDropExchanges {
 
     // MARK: the destination
 
-    /// Where files go: the user's Downloads (under e2e the fixture home's).
-    static func downloads() -> URL { SuperDropReceiving.downloadsFolder(environment: AppServices.shared.environment) }
+    /// Where files go: the folder the person chose in Settings (NB9, §16.6), else Downloads (under e2e the fixture home's). A chosen folder that cannot be used is Downloads.
+    static func downloads() -> URL { SuperDropReceiveCenter.shared.folder() }
 
     nonisolated static func freeBytes(in folder: URL) -> Int64? { SuperDropReceiving.freeBytes(in: folder) }
 
@@ -435,6 +441,8 @@ final class SuperDropExchanges {
         }
         // the question is answered: the same sender may ask the next one while this transfer runs (rule book §9.6)
         session.onAccepted = { gate.answered(peer: session.peerID, key: key) }
+        // NB9 (§16.4): a paused transfer is taken up again only while this Mac shows itself to that computer; until then it waits ("Paused — waiting…")
+        session.mayResume = { peer in SuperDropVisibilityGate.allows(SuperDropVisibilityCenter.currentMode, peer: peer, trust: trustStore.book()) }
         session.onResumed = { [weak self] held, reconciled in Self.onMain { self?.resumed(held, reconciled, session: session) } }
         session.onNames = { [weak self] report in Self.onMain { self?.namesKnown(report, session: session) } }
         session.onBytes = { [weak self] bytes in Self.onMain { self?.received(bytes, session: session) } }
@@ -461,6 +469,13 @@ final class SuperDropExchanges {
         models[ObjectIdentifier(session)] = model
         incoming.append(model)
         if incoming.count > 24 { incoming.removeAll { !$0.isOpen && $0.state != .receiving && $0.state != .paused && $0.state != .noContact && incoming.count > 24 } }
+        // NB9 (§16.7): "Accept without asking" — only for the ID the TLS handshake proved (`question.peer`), never for a name, and only while every other check says yes:
+        // no room or a file the disk cannot hold is still the card's "can't accept". The notification says what is coming; the TR1 row is the usual one.
+        if SuperDropAutoAccept.applies(to: question.peer, trust: SuperDropTrust.shared.book), question.hasRoom, question.tooLargeLimit == nil {
+            autoAccepted += 1
+            if answer(model, .accept, via: .automatic) { SuperDropNotifications.shared.announceReceiving(model) }
+            return
+        }
         questionsShown += 1
         questionsChanged()
         if !NSApp.isActive {
@@ -638,6 +653,14 @@ final class SuperDropExchanges {
         }
     }
 
+    /// "Cancel" in the notification of a transfer that "Accept without asking" took in.
+    @discardableResult
+    func cancelReceiving(transferID: String, peer: String?) -> Bool {
+        guard let model = incoming.last(where: { $0.transferID == transferID && (peer == nil || $0.from.id.string == peer) }), model.state == .receiving else { return false }
+        cancel(model)
+        return true
+    }
+
     private func removeHeld(_ model: SuperDropIncoming, state: SuperDropIncoming.State) {
         let book = AppServices.shared.superDropBook
         if let held = book.held(id: model.transferID) { AppServices.shared.fileOperations.endReceive(held.holder) }
@@ -719,6 +742,7 @@ final class SuperDropExchanges {
             transfer.pause = .waiting(computer: model.from.name)
             model.transfer = transfer
         }
+        refreshHiddenPauses()
         questionsChanged()
     }
 
@@ -734,6 +758,21 @@ final class SuperDropExchanges {
             }
         } else {
             model.transfer?.pause = .waiting(computer: model.from.name)
+        }
+        refreshHiddenPauses()
+    }
+
+    /// NB9 (§16.4): a paused transfer whose sender cannot see this Mac says so, and goes back to "waiting for NAME" the moment it can.
+    func refreshHiddenPauses() {
+        let mode = SuperDropVisibilityCenter.currentMode
+        let book = SuperDropTrust.shared.book
+        for model in incoming where model.state == .paused {
+            let hidden = !SuperDropVisibilityGate.allows(mode, peer: model.from.id, trust: book)
+            if model.hiddenFromSender != hidden { model.hiddenFromSender = hidden }
+            if let transfer = model.transfer {
+                let wanted: Transfer.Pause = hidden ? .hidden(computer: model.from.name) : .waiting(computer: model.from.name)
+                if transfer.pause != wanted { transfer.pause = wanted }
+            }
         }
     }
 
@@ -787,6 +826,7 @@ final class SuperDropExchanges {
         guard let model = models.removeValue(forKey: key) else { return }
         // another line carries the transfer now (the sender came back before this one noticed it was dead): nothing changes (§13.7)
         if outcome == .notOurs { return }
+        SuperDropNotifications.shared.endReceiving(transferID: model.transferID, paused: outcome == .paused)
         if outcome == .paused {
             endAwake(model.awake)
             model.awake = nil
@@ -1390,7 +1430,7 @@ final class SuperDropExchanges {
                 "contactLimit": contactLimit, "restored": restoredOutgoing,
             ],
             "connections": gate.live, "awake": ["started": awakeStarted, "ended": awakeEnded, "active": awakeStarted - awakeEnded],
-            "attentionRequests": attentionRequests, "questionsShown": questionsShown,
+            "attentionRequests": attentionRequests, "questionsShown": questionsShown, "autoAccepted": autoAccepted,
             "notifications": SuperDropNotifications.shared.testState,
             "trust": SuperDropTrust.shared.testState,
         ]

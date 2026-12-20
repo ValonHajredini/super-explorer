@@ -6,6 +6,10 @@ public struct SuperDropPeer: Equatable, Sendable, Identifiable {
     /// The place on the map (`SuperDropMapSlots`), kept for the session.
     public var slot: Int
     public var id: SuperDropID { hello.id }
+    public init(hello: SuperDropHello, slot: Int) {
+        self.hello = hello
+        self.slot = slot
+    }
 }
 
 /// What a change to the peer book was (for the test state and the log).

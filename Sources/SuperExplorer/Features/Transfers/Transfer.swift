@@ -40,6 +40,8 @@ final class Transfer: Identifiable {
     enum Pause: Equatable {
         case waiting(computer: String)
         case noContact(computer: String)
+        /// NB9 (§16.4): this Mac is hidden from that computer (Nobody, or Only computers I trust and it is not one), so the transfer waits until it is visible again.
+        case hidden(computer: String)
     }
     var pause: Pause?
     var isPaused: Bool { pause != nil }
@@ -88,6 +90,7 @@ final class Transfer: Identifiable {
         switch pause {
         case .waiting(let computer): return String(localized: "Paused — waiting for \(computer)")
         case .noContact(let computer): return String(localized: "No contact with \(computer) for 24 hours")
+        case .hidden(let computer): return String(localized: "Paused — this Mac is hidden. Waiting until it is visible to \(computer)")
         case nil: break
         }
         return TransferText.progressLine(snapshot, kind: kind, timeLeft: timeLeft, speed: speed)

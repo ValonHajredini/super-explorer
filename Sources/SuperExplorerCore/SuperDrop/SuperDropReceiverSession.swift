@@ -137,6 +137,8 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
     public var me: SuperDropID?
     /// A line that only wants to pair (`pair` with `alone`): may it? `.show` lets it, anything else is answered `error busy` and the line is closed. Never shown to the person.
     public var onPairingRequest: (@Sendable (SuperDropID, String) -> Verdict)?
+    /// NB9 (§16.4): may this computer continue a paused transfer now? `false` = answered "later": the transfer waits (this Mac is not showing itself to it at the moment).
+    public var mayResume: (@Sendable (SuperDropID) -> Bool)?
     /// Does this computer want the other one to start a pairing (it does not trust it yet)? Asked at the other's hello; `true` sends `pairwant`.
     public var wantsPairing: (@Sendable (SuperDropID) -> Bool)?
     /// The pairing's code is known (on the line's queue).
@@ -722,6 +724,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
             line.send(.control(SuperDropMessages.encode(.error(code: code, id: id, index: nil), resume: true)))
             finish(.notOurs)
         }
+        if let mayResume, !mayResume(peer) { return refuse("later") }
         switch book.answer(id: id, peer: peer) {
         case .unknown: refuse("unknown")
         case .later: refuse("later")
@@ -984,6 +987,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
         onQuestion = nil
         onPairingRequest = nil
         wantsPairing = nil
+        mayResume = nil
         onBytes = nil
         onFile = nil
         onAccepted = nil
