@@ -128,6 +128,13 @@ struct NB7_SuperDropPairingMachineTests {
         #expect(i2.handle(.received(.pairNonce(nonce: "zz"))) == [.finish(.failed)])
     }
 
+    @Test func aNonceHandedBackIsAReflectionAndFails() {
+        var (i, _) = pair()
+        _ = i.handle(.start(alone: false))
+        #expect(i.handle(.received(.pairNonce(nonce: SuperDropHex.encode(ni)))) == [.finish(.failed)])  // the initiator's own nonce
+        #expect(i.code == nil)
+    }
+
     @Test func aRepeatedMessageIsAFailure() {
         var (i, r) = pair()
         guard case .send(let commit) = i.handle(.start(alone: false)).first! else { return }

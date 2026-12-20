@@ -72,6 +72,56 @@ struct NB7_SuperDropTrustBookTests {
         }
     }
 
+    @Test func aDamagedFileIsReportedAndKeptBeforeTheAppWritesOverIt() throws {
+        let (store, root) = store()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("settings/\(SuperDropTrustStore.namespace).json")
+        let copy = root.appendingPathComponent("settings/\(SuperDropTrustStore.damagedCopyNamespace).json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // nothing there: nothing to report
+        #expect(!store.read().isDamaged)
+        for text in ["", "{", "[1,2,3]", "{\"trusted\": 7}", "\u{0}garbage"] {
+            try Data(text.utf8).write(to: file)
+            let reading = store.read()
+            #expect(reading.isUnreadable && reading.isDamaged, "\(text.debugDescription)")
+            #expect(reading.book.trusted.isEmpty && reading.book.blocked.isEmpty)
+        }
+        // a readable file that lost an entry (a blocked computer with a bad ID) says so too
+        let good = id(3).string
+        let partly = "{\"trusted\": [{\"id\": \"\(good)\", \"name\": \"A\", \"since\": 1}], \"blocked\": [{\"id\": \"nonsense\", \"name\": \"B\", \"since\": 1}]}"
+        try Data(partly.utf8).write(to: file)
+        let reading = store.read()
+        #expect(!reading.isUnreadable && reading.lostEntries == 1 && reading.isDamaged)
+        #expect(reading.book.isTrusted(id(3)))
+        // the helper never writes, whatever it finds
+        SuperDropTrustStore(settings: SettingsStore(userData: root), readOnly: true).update { $0.block(id(9), name: "X", now: Date()) }
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        // the app's first change keeps the damaged file aside, once
+        store.update { $0.block(id(4), name: "C", now: Date()) }
+        #expect(try String(contentsOf: copy, encoding: .utf8) == partly)
+        #expect(!store.read().isDamaged)
+        try Data("{".utf8).write(to: file)
+        store.update { $0.block(id(5), name: "D", now: Date()) }
+        #expect(try String(contentsOf: copy, encoding: .utf8) == partly, "the first evidence stays")
+    }
+
+    @Test func namesAreCleanedAndTheListsAreBounded() throws {
+        var book = SuperDropTrustBook()
+        book.trust(id(1), name: "  OFFICE\u{202E}-PC \u{7}", now: Date())
+        #expect(book.trusted[0].name == "OFFICE-PC")
+        book.noteName(id(1), name: String(repeating: "x", count: 500))
+        #expect(book.trusted[0].name.count == SuperDropTrustEntry.maxNameLength)
+        let many = (0..<(SuperDropTrustBook.maxEntries + 50)).map { n -> SuperDropTrustEntry in
+            var bytes = [UInt8](repeating: 0, count: 20)
+            bytes[0] = UInt8(n >> 8)
+            bytes[1] = UInt8(n & 255)
+            bytes[2] = 1
+            return SuperDropTrustEntry(id: SuperDropID(bytes: bytes)!, name: "n", since: Date())
+        }
+        #expect(SuperDropTrustBook(trusted: many, blocked: []).trusted.count == SuperDropTrustBook.maxEntries)
+        #expect(SuperDropTrustBook(trusted: [], blocked: many).blocked.count == SuperDropTrustBook.maxEntries)
+    }
+
     @Test func theStoreWritesAndReadsAndKeepsTheDate() throws {
         let (store, root) = store()
         defer { try? FileManager.default.removeItem(at: root) }

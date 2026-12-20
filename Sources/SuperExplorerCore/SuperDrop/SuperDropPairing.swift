@@ -133,7 +133,8 @@ public struct SuperDropPairingMachine: Sendable {
             phase = .awaitOpen
             return [.send(.pairNonce(nonce: SuperDropHex.encode(nonce)))]
         case (.pairNonce(let text), .initiator, .awaitNonce):
-            guard let bytes = SuperDropHex.decode(text), bytes.count == SuperDropPairCode.nonceBytes else { return end(.failed) }
+            // a nonce that is this side's own, handed back, is a reflection and no answer
+            guard let bytes = SuperDropHex.decode(text), bytes.count == SuperDropPairCode.nonceBytes, bytes != nonce else { return end(.failed) }
             peerNonce = bytes
             phase = .comparing
             return [.send(.pairOpen(nonce: SuperDropHex.encode(nonce))), .showCode(computeCode())]

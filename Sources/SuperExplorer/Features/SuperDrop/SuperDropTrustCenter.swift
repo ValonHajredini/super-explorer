@@ -16,6 +16,8 @@ final class SuperDropTrust {
 
     /// The lists as they are now (read again after every change).
     private(set) var book: SuperDropTrustBook
+    /// The file could not be read as saved (§14.10): the person is told in Settings ▸ Super Drop; nobody is trusted from what was lost.
+    private(set) var damaged = false
     /// How many questions and pairing requests were refused before any card (the test state; nothing else of them reaches the person).
     private(set) var blockedRefusals = 0
     private(set) var limitedRefusals = 0
@@ -26,7 +28,9 @@ final class SuperDropTrust {
     private init() {
         store = SuperDropTrustStore(settings: AppServices.shared.settings)
         admitter = SuperDropAdmitter(store: store)
-        book = store.book()
+        let reading = store.read()
+        book = reading.book
+        damaged = reading.isDamaged
     }
 
     // MARK: what is known of a computer
@@ -37,7 +41,13 @@ final class SuperDropTrust {
     /// A computer that is not trusted but calls itself what a trusted one is called: the name the person trusts (§14.9).
     func lookalike(of id: SuperDropID, name: String) -> String? { book.lookalike(of: id, name: name)?.name }
 
-    func reload() { book = store.book() }
+    func reload() { refresh() }
+
+    private func refresh() {
+        let reading = store.read()
+        book = reading.book
+        damaged = reading.isDamaged
+    }
 
     // MARK: changing the lists (every one is a command and a menu line too)
 
@@ -63,25 +73,17 @@ final class SuperDropTrust {
         changed()
     }
 
-    /// A trusted computer that renamed itself keeps its check and shows its new name (§14.5).
-    func noteNames(of peers: [SuperDropPeer]) {
-        var renamed = false
-        for peer in peers where book.isTrusted(peer.id) {
-            if book.trustedEntry(peer.id)?.name != peer.hello.name, !peer.hello.name.isEmpty { renamed = true }
-        }
-        guard renamed else { return }
-        store.update { book in for peer in peers { book.noteName(peer.id, name: peer.hello.name) } }
-        book = store.book()
-    }
-
+    /// A trusted computer that renamed itself keeps its check and shows its new name (§14.5). **Only a name that came over an authenticated line
+    /// counts** (the question's or the pairing's hello, from the ID the TLS handshake proved): the announcement on the network is anybody's word, and a
+    /// computer that copied a trusted ID there must not be able to rename the entry the same-name warning compares with.
     func noteName(_ id: SuperDropID, name: String) {
         guard book.trustedEntry(id)?.name != name, !name.isEmpty else { return }
         store.update { $0.noteName(id, name: name) }
-        book = store.book()
+        refresh()
     }
 
     private func changed() {
-        book = store.book()
+        refresh()
         DistributedNotificationCenter.default().postNotificationName(SuperDropHandOverSignal.trustChanged, object: nil, userInfo: nil, deliverImmediately: true)
         SuperDropExchanges.shared.questionsChanged()
     }
@@ -187,7 +189,7 @@ final class SuperDropTrust {
         }
         return [
             "trusted": entries(book.trusted), "blocked": entries(book.blocked),
-            "blockedRefusals": blockedRefusals, "limitedRefusals": limitedRefusals, "lastLimitedWait": lastLimitedWait,
+            "damaged": damaged, "blockedRefusals": blockedRefusals, "limitedRefusals": limitedRefusals, "lastLimitedWait": lastLimitedWait,
             "pairings": pairings.map { $0.testState }, "lineOutcomes": lineOutcomes,
             "limits": ["perComputer": SuperDropStrangerLimits.perComputer, "allStrangers": SuperDropStrangerLimits.allStrangers, "windowSeconds": SuperDropStrangerLimits.windowSeconds],
         ]
