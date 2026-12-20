@@ -5,10 +5,17 @@ public struct SuperDropPeer: Equatable, Sendable, Identifiable {
     public var hello: SuperDropHello
     /// The place on the map (`SuperDropMapSlots`), kept for the session.
     public var slot: Int
+    /// NB10 (§17.3): where the person put it by hand, or `nil` (it sits at its slot).
+    public var placement: SuperDropPlacement?
+    /// NB10 (§17.5): `nil` = it announces now. A date = a computer the person trusts that stopped announcing: it stays on the map, grey, "last seen" then.
+    public var lastSeen: Date?
     public var id: SuperDropID { hello.id }
-    public init(hello: SuperDropHello, slot: Int) {
+    public var isOffline: Bool { lastSeen != nil }
+    public init(hello: SuperDropHello, slot: Int, placement: SuperDropPlacement? = nil, lastSeen: Date? = nil) {
         self.hello = hello
         self.slot = slot
+        self.placement = placement
+        self.lastSeen = lastSeen
     }
 }
 
@@ -87,25 +94,71 @@ public struct SuperDropPeerBook: Equatable, Sendable {
     public private(set) var peers: [SuperDropID: SuperDropPeer] = [:]
     /// The computer that is me: never in the book.
     public let me: SuperDropID
+    /// NB10 (§17.3): the places the person chose, by ID. The service sets them from the arrangement store; a computer that appears takes its place at once.
+    public var placements: [SuperDropID: SuperDropPlacement] = [:] {
+        didSet { applyPlacements() }
+    }
 
     public init(me: SuperDropID) { self.me = me }
 
     /// The peers in the order they appeared (their slots), for drawing and for the test state.
-    public var ordered: [SuperDropPeer] { peers.values.sorted { $0.slot < $1.slot } }
+    public var ordered: [SuperDropPeer] { peers.values.sorted { ($0.slot, $0.id.string) < ($1.slot, $1.id.string) } }
 
-    /// A computer announced (or announced again). Me is ignored. A known one keeps its slot; a changed name / system / model is an update.
+    /// The slots computers sit at by themselves (a hand-placed computer gives its slot up).
+    private func takenSlots(excluding id: SuperDropID? = nil) -> Set<Int> {
+        Set(peers.values.filter { $0.placement == nil && $0.id != id }.map(\.slot))
+    }
+
+    /// The points of the hand-placed computers (§17.4: the slots near them are skipped).
+    public func placedPoints(excluding id: SuperDropID? = nil, arrangement: SuperDropArrangement = SuperDropArrangement()) -> [SuperDropPoint] {
+        peers.values.compactMap { $0.placement != nil && $0.id != id ? arrangement.point(of: $0.placement!) : nil }
+    }
+
+    private func freeSlot(excluding id: SuperDropID? = nil) -> Int {
+        SuperDropArrangement().nextFreeSlot(taken: takenSlots(excluding: id), placed: placedPoints(excluding: id))
+    }
+
+    private mutating func applyPlacements() {
+        for id in Array(peers.keys).sorted(by: { $0.string < $1.string }) {
+            let wanted = placements[id]
+            guard peers[id]?.placement != wanted else { continue }
+            peers[id]?.placement = wanted
+            if wanted == nil {
+                let slot = freeSlot(excluding: id)
+                peers[id]?.slot = slot
+            }
+        }
+    }
+
+    /// A computer announced (or announced again). Me is ignored. A known one keeps its slot; a changed name / system / model is an update, and so is
+    /// coming back after being grey (§17.5).
     @discardableResult
     public mutating func upsert(_ hello: SuperDropHello) -> SuperDropPeerChange {
         guard hello.id != me else { return .unchanged }
         if var known = peers[hello.id] {
-            guard known.hello != hello else { return .unchanged }
+            guard known.hello != hello || known.lastSeen != nil else { return .unchanged }
             known.hello = hello
+            known.lastSeen = nil
             peers[hello.id] = known
             return .updated(hello.id)
         }
         guard peers.count < Self.maxPeers else { return .unchanged }
-        let slot = SuperDropMapSlots.nextFree(taken: Set(peers.values.map(\.slot)))
-        peers[hello.id] = SuperDropPeer(hello: hello, slot: slot)
+        peers[hello.id] = SuperDropPeer(hello: hello, slot: freeSlot(), placement: placements[hello.id])
+        return .added(hello.id)
+    }
+
+    /// A trusted computer that is not announcing now (§17.5): it is on the map, grey, with the time it was last seen. A known one just becomes grey.
+    @discardableResult
+    public mutating func markOffline(_ hello: SuperDropHello, lastSeen: Date) -> SuperDropPeerChange {
+        guard hello.id != me else { return .unchanged }
+        if var known = peers[hello.id] {
+            guard known.lastSeen != lastSeen else { return .unchanged }
+            known.lastSeen = lastSeen
+            peers[hello.id] = known
+            return .updated(hello.id)
+        }
+        guard peers.count < Self.maxPeers else { return .unchanged }
+        peers[hello.id] = SuperDropPeer(hello: hello, slot: freeSlot(), placement: placements[hello.id], lastSeen: lastSeen)
         return .added(hello.id)
     }
 
@@ -113,6 +166,17 @@ public struct SuperDropPeerBook: Equatable, Sendable {
     @discardableResult
     public mutating func remove(_ id: SuperDropID) -> SuperDropPeerChange {
         peers.removeValue(forKey: id) == nil ? .unchanged : .removed(id)
+    }
+
+    /// Reset Arrangement (§17.3): nobody is hand-placed any more. Those who were take the lowest free slots, in the order of their old slots.
+    public mutating func resetPlacements() {
+        let placed = peers.values.filter { $0.placement != nil }.sorted { ($0.slot, $0.id.string) < ($1.slot, $1.id.string) }.map(\.id)
+        placements = [:]
+        for id in placed { peers[id]?.placement = nil }
+        for id in placed {
+            let slot = freeSlot(excluding: id)
+            peers[id]?.slot = slot
+        }
     }
 }
 

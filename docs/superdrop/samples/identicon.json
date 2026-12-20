@@ -109,5 +109,50 @@
       "hue_name": "pink",
       "note": "mixed bits"
     }
+  ],
+  "chosen_about": "Rule book section 17.6: a chosen colour (one of the hue names) replaces the hue of the ID; the pattern (rows) is always the ID's. hue_index = the index in the name list.",
+  "chosen": [
+    {
+      "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+      "chosen": "teal",
+      "drawn_hue_name": "teal",
+      "drawn_hue_index": 4,
+      "rows_equal_vector": true
+    },
+    {
+      "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+      "chosen": "pink",
+      "drawn_hue_name": "pink",
+      "drawn_hue_index": 7,
+      "rows_equal_vector": true
+    },
+    {
+      "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+      "chosen": "bogus",
+      "drawn_hue_name": null,
+      "drawn_hue_index": null,
+      "rows_equal_vector": true
+    },
+    {
+      "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+      "chosen": "teal",
+      "drawn_hue_name": "teal",
+      "drawn_hue_index": 4,
+      "rows_equal_vector": false
+    },
+    {
+      "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+      "chosen": "pink",
+      "drawn_hue_name": "pink",
+      "drawn_hue_index": 7,
+      "rows_equal_vector": false
+    },
+    {
+      "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+      "chosen": "bogus",
+      "drawn_hue_name": null,
+      "drawn_hue_index": null,
+      "rows_equal_vector": false
+    }
   ]
 }

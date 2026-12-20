@@ -356,6 +356,9 @@ final class SuperDropExchanges {
         if tls != nil { startResume() }
     }
 
+    /// NB10: this Mac's name changed (Settings ▸ Super Drop ▸ Name): every line made from now on says the new one.
+    func meChanged(_ me: SuperDropService.Me) { self.me = me }
+
     /// The parameters of the listener (rule book §8): TLS 1.3 with a certificate on both sides; the sender's ID is learned there.
     func listenerParameters() -> NWParameters {
         guard let tls else { return NWParameters.tcp }

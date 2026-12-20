@@ -124,13 +124,24 @@ public struct SuperDropIdenticon: Equatable, Sendable {
     /// 5 rows of 5 columns; `cells[row][column]`, row 0 on top.
     public let cells: [[Bool]]
     public let hueIndex: Int
+    /// NB10 (§17.6): the colour the computer chose for itself, or `nil`.
+    public let chosenHueIndex: Int?
 
     public var hueName: String { Self.hueNames[hueIndex] }
 
     /// Bits 0…14 are the first 15 bits of the ID, most significant bit first (byte 0 bit 7 is bit 0). Bit `row × 3 + column` is the
     /// cell in column 0, 1 or 2 of that row; column 3 copies column 1 and column 4 copies column 0. The hue is byte 2 mod 8. A pattern
     /// with no cell set gets its centre cell (row 2, column 2) set, so a picture is never empty.
-    public init(id: SuperDropID) {
+    /// The hue name for a chosen colour (ASCII case-insensitive, no spaces); `nil` when it is none of the eight.
+    public static func hueName(chosen text: String) -> String? {
+        let lower = asciiLowercased(text)
+        return hueNames.contains(lower) ? lower : nil
+    }
+
+    /// The colour drawn: the chosen one when there is one, else the ID's.
+    public var drawnHueIndex: Int { chosenHueIndex ?? hueIndex }
+
+    public init(id: SuperDropID, chosen: String? = nil) {
         func bit(_ index: Int) -> Bool { (id.bytes[index / 8] >> UInt8(7 - index % 8)) & 1 == 1 }
         var grid = (0..<5).map { row -> [Bool] in
             let left = (0..<3).map { bit(row * 3 + $0) }
@@ -139,6 +150,7 @@ public struct SuperDropIdenticon: Equatable, Sendable {
         if !grid.joined().contains(true) { grid[2][2] = true }
         cells = grid
         hueIndex = Int(id.bytes[2]) % 8
+        chosenHueIndex = chosen.flatMap { Self.hueName(chosen: $0) }.flatMap { Self.hueNames.firstIndex(of: $0) }
     }
 
     /// `"#.#.#"` per row — the form the rule book's samples use.

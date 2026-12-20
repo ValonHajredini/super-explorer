@@ -227,7 +227,7 @@ enum SuperDropSend {
     /// Choose files and folders for `peer` (the panel as a sheet on the window that has the map), then offer them as one transfer.
     @MainActor static func choose(for peer: SuperDropID) {
         let service = SuperDropService.shared
-        guard let found = service.peers.first(where: { $0.id == peer }) else { return }
+        guard let found = service.peers.first(where: { $0.id == peer }), !found.isOffline else { return }  // NB10: a grey computer cannot be sent to
         let environment = AppServices.shared.environment
         if environment.isE2E {
             // a test answers the panel from a file (`{"paths": […]}`, `{"path": …}` or `{"cancel": true}`); it is read once

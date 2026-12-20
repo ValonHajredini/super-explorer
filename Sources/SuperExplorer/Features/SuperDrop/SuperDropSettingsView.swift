@@ -9,8 +9,44 @@ struct SuperDropSettingsView: View {
     private let visibility = SuperDropVisibilityCenter.shared
     private let receive = SuperDropReceiveCenter.shared
 
+    private let profile = SuperDropProfileCenter.shared
+    /// What the Name field holds as it is typed (trimmed when the field is left).
+    @State private var nameDraft = ""
+    @FocusState private var nameFocused: Bool
+
     var body: some View {
         Form {
+            // NB10 (§17.6): this Mac's own name and colour, as the other computers see them
+            LabeledContent(String(localized: "Name")) {
+                TextField(String(localized: "Name"), text: $nameDraft, prompt: Text(verbatim: SuperDropMachine.computerName(environment: AppServices.shared.environment)))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: Self.contentWidth)
+                    .focused($nameFocused)
+                    .onChange(of: nameDraft) { _, new in
+                        let shown = profile.setName(new)
+                        if shown != new { nameDraft = shown }
+                    }
+                    .onChange(of: nameFocused) { _, focused in
+                        if !focused { nameDraft = SuperDropProfile.normalized(name: nameDraft) ?? "" }
+                    }
+                    .onSubmit { nameDraft = SuperDropProfile.normalized(name: nameDraft) ?? "" }
+                    .accessibilityLabel(String(localized: "Name"))
+                    .accessibilityIdentifier("settings.superdrop.name")
+            }
+            note(SuperDropProfile.isAtLimit(nameDraft) ? Text("That is as long as a name can be (63 bytes).") : Text("Leave it empty to use this computer’s name. Other computers see this name."))
+                .accessibilityIdentifier(SuperDropProfile.isAtLimit(nameDraft) ? "settings.superdrop.name-limit" : "settings.superdrop.name-note")
+            LabeledContent(String(localized: "Colour")) {
+                SettingsPopUp(
+                    lines: [.init(title: String(localized: "Automatic"), value: "automatic"), .separator]
+                        + SuperDropIdenticon.hueNames.map { .init(title: SuperDropColourText.title($0), value: $0) },
+                    selection: profile.profile.colour ?? "automatic", identifier: "settings.superdrop.colour", label: String(localized: "Colour")
+                ) { value in profile.setColour(value == "automatic" ? nil : value) }
+                .fixedSize()
+            }
+            note(Text("The colour of this Mac’s picture on other computers’ maps."))
+                .accessibilityIdentifier("settings.superdrop.colour-note")
+            Divider()
             // NB9 (§16.1): who can see this Mac, for the network it is on now
             LabeledContent(String(localized: "Who can see this Mac")) {
                 SettingsPopUp(
@@ -125,6 +161,7 @@ struct SuperDropSettingsView: View {
         .frame(width: 640, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
+            nameDraft = profile.profile.name ?? ""
             background.refresh()
             trust.reload()
             receive.refresh()
@@ -196,6 +233,24 @@ struct SuperDropSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
         } label: {
             EmptyView()
+        }
+    }
+}
+
+/// The eight hue names of rule book §4 in the person's language (the wire carries the English names only).
+enum SuperDropColourText {
+    static func title(_ name: String?) -> String {
+        switch name {
+        case nil: String(localized: "Automatic")
+        case "red": String(localized: "Red")
+        case "orange": String(localized: "Orange")
+        case "yellow": String(localized: "Yellow")
+        case "green": String(localized: "Green")
+        case "teal": String(localized: "Teal")
+        case "blue": String(localized: "Blue")
+        case "purple": String(localized: "Purple")
+        case "pink": String(localized: "Pink")
+        default: name ?? ""
         }
     }
 }

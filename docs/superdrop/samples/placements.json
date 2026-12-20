@@ -1,0 +1,298 @@
+{
+  "about": "Rule book section 17. A place is {angle, distance}: angle in turns clockwise from the top (0 <= angle < 1), distance in rings (1 = the first ring, 0.5 to 3). With this computer at (0,0), x right and y DOWN, a place is the point (sin(2*pi*angle)*rx, -cos(2*pi*angle)*ry) with rx = 160*shrink + 140*(distance-1) and ry = 140*shrink + 130*(distance-1). `points` gives the point of a place to 3 decimals (compare with 0.01). `settle` gives where a computer dropped at `drop` ends up when the other computers are at the places in `others` (to 4 decimals, compare exactly). `slots` gives the lowest automatic slot not taken and not within a node's block of a hand-placed point. `last_seen` gives the words for a computer last seen `seconds` ago in English. A drop that lies on nothing stays where it is; the nearest free grid spot is searched in steps of 10 points, ties by smaller y then smaller x.",
+  "points": [
+    {
+      "angle": 0,
+      "distance": 1,
+      "shrink": 1,
+      "point": [
+        0.0,
+        -140.0
+      ]
+    },
+    {
+      "angle": 0.25,
+      "distance": 1,
+      "shrink": 1,
+      "point": [
+        160.0,
+        -0.0
+      ]
+    },
+    {
+      "angle": 0.5,
+      "distance": 2,
+      "shrink": 1,
+      "point": [
+        0.0,
+        270.0
+      ]
+    },
+    {
+      "angle": 0.75,
+      "distance": 1.5,
+      "shrink": 1,
+      "point": [
+        -230.0,
+        0.0
+      ]
+    },
+    {
+      "angle": 0.1234,
+      "distance": 2.2,
+      "shrink": 0.9,
+      "point": [
+        218.388,
+        -201.399
+      ]
+    },
+    {
+      "angle": 0.9,
+      "distance": 3,
+      "shrink": 0.88,
+      "point": [
+        -247.34,
+        -310.015
+      ]
+    },
+    {
+      "angle": 0,
+      "distance": 1,
+      "shrink": 0.88,
+      "point": [
+        0.0,
+        -123.2
+      ]
+    }
+  ],
+  "settle": [
+    {
+      "name": "a free place stays as dropped",
+      "drop": {
+        "angle": 0.25,
+        "distance": 1.5
+      },
+      "shrink": 1.0,
+      "others": [],
+      "settled": {
+        "angle": 0.25,
+        "distance": 1.5
+      }
+    },
+    {
+      "name": "a place in the room's middle is moved off this computer",
+      "drop": {
+        "angle": 0.0,
+        "distance": 0.5
+      },
+      "shrink": 1.0,
+      "others": [],
+      "settled": {
+        "angle": 0.0,
+        "distance": 0.8846
+      }
+    },
+    {
+      "name": "a drop on another computer is nudged to the nearest free spot",
+      "drop": {
+        "angle": 0.25,
+        "distance": 1.0
+      },
+      "shrink": 1.0,
+      "others": [
+        {
+          "angle": 0.25,
+          "distance": 1.0
+        }
+      ],
+      "settled": {
+        "angle": 0.1521,
+        "distance": 1.2564
+      }
+    },
+    {
+      "name": "a drop a little beside another computer is nudged",
+      "drop": {
+        "angle": 0.27,
+        "distance": 1.0
+      },
+      "shrink": 1.0,
+      "others": [
+        {
+          "angle": 0.25,
+          "distance": 1.0
+        }
+      ],
+      "settled": {
+        "angle": 0.3467,
+        "distance": 1.2379
+      }
+    },
+    {
+      "name": "a drop beside two computers",
+      "drop": {
+        "angle": 0.5,
+        "distance": 1.0
+      },
+      "shrink": 1.0,
+      "others": [
+        {
+          "angle": 0.5,
+          "distance": 1.0
+        },
+        {
+          "angle": 0.45,
+          "distance": 1.0
+        }
+      ],
+      "settled": {
+        "angle": 0.5,
+        "distance": 1.7692
+      }
+    },
+    {
+      "name": "the same with a smaller first ring",
+      "drop": {
+        "angle": 0.25,
+        "distance": 1.0
+      },
+      "shrink": 0.88,
+      "others": [
+        {
+          "angle": 0.25,
+          "distance": 1.0
+        }
+      ],
+      "settled": {
+        "angle": 0.148,
+        "distance": 1.3384
+      }
+    },
+    {
+      "name": "a place far outside is clamped to the last ring",
+      "drop": {
+        "angle": 0.75,
+        "distance": 9.0
+      },
+      "shrink": 1.0,
+      "others": [],
+      "settled": {
+        "angle": 0.75,
+        "distance": 3.0
+      }
+    },
+    {
+      "name": "a place far from every other computer stays",
+      "drop": {
+        "angle": 0.75,
+        "distance": 2.0
+      },
+      "shrink": 1.0,
+      "others": [
+        {
+          "angle": 0.25,
+          "distance": 1.0
+        },
+        {
+          "angle": 0.5,
+          "distance": 1.0
+        }
+      ],
+      "settled": {
+        "angle": 0.75,
+        "distance": 2.0
+      }
+    }
+  ],
+  "slots": [
+    {
+      "name": "nothing placed: the lowest free slot as before",
+      "taken": [
+        0,
+        1
+      ],
+      "placed": [],
+      "next": 2
+    },
+    {
+      "name": "a hand-placed computer on slot 0's place skips slot 0",
+      "taken": [],
+      "placed": [
+        {
+          "angle": 0.25,
+          "distance": 1.0
+        }
+      ],
+      "next": 1
+    },
+    {
+      "name": "a hand-placed computer far away changes nothing",
+      "taken": [],
+      "placed": [
+        {
+          "angle": 0.5,
+          "distance": 3.0
+        }
+      ],
+      "next": 0
+    },
+    {
+      "name": "taken slots and a hand-placed one",
+      "taken": [
+        0,
+        1,
+        2
+      ],
+      "placed": [
+        {
+          "angle": 0.0,
+          "distance": 1.0
+        }
+      ],
+      "next": 4
+    }
+  ],
+  "clamp": [
+    {
+      "angle": 1.25,
+      "distance": 1.0,
+      "clamped": {
+        "angle": 0.25,
+        "distance": 1.0
+      }
+    },
+    {
+      "angle": -0.25,
+      "distance": 1.0,
+      "clamped": {
+        "angle": 0.75,
+        "distance": 1.0
+      }
+    },
+    {
+      "angle": 0.5,
+      "distance": 0.1,
+      "clamped": {
+        "angle": 0.5,
+        "distance": 0.5
+      }
+    },
+    {
+      "angle": 0.5,
+      "distance": 7.0,
+      "clamped": {
+        "angle": 0.5,
+        "distance": 3.0
+      }
+    },
+    {
+      "angle": 0.123456,
+      "distance": 1.987654,
+      "clamped": {
+        "angle": 0.1235,
+        "distance": 1.9877
+      }
+    }
+  ],
+  "last_seen_about": "The words come from the system's relative date formatter in the person's language; only the structure is fixed: 'Last seen ' + the relative text. It is not a wire rule."
+}

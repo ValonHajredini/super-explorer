@@ -21,12 +21,13 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/pairing.json` | §14: the commitment, the six digits and their display for each vector, which openings open a commitment, which pairing messages are valid, which name pairs collide. Made by `samples/make_pairing.py`, an implementation that shares no code with the Mac app |
 | `samples/resume.json` | §13: who may resume a transfer, which files start again after a pause, the progress after a `have`, and when no contact has lasted too long. The messages of §13 are in `samples/frames.json` |
 | `samples/roads.json` | §15.1: which kind of road is the better one, and what the map shows for a computer found on several. The hello with `lines`, `tok` and `join` are in `samples/frames.json` |
+| `samples/placements.json` | §17: a place (angle, distance) → the point it is drawn at; where a computer dropped on another or on me ends up (`settle`); which automatic slot is next with hand-placed computers around (`slots`); how out-of-range places are clamped. Made by `samples/make_placements.py`, an implementation that shares no code with the Mac app, which also adds the `c` cases (`colour_decode`, `colour_encode`) to `samples/txt.json` and the `chosen` cases to `samples/identicon.json` (§17.6) |
 | `samples/visibility.json` | §16: the three modes → the TXT a computer announces (or nothing), what a reader draws for a hello (by trust), whether a question is let in, when a question is accepted without asking, and the network fingerprint from captured inputs. Made by `samples/make_visibility.py`, an implementation that shares no code with the Mac app |
 
 **Status of this version (NB8):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
 to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. **Every name arrives
 safely on the other system** (§11: the receiving system's own name rules, the sender is told which names were changed) and **a file the receiving disk cannot
-hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Since NB9 **the person chooses who can see this computer (everyone, only computers they trust, nobody) per network, a new network starts hidden and asks once, received files go to a folder of the person's choice, and a trusted computer can be accepted without asking** (§16). §6 says what the hello is NOT.
+hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Since NB10 **the person can arrange the map by hand and it stays that way, a trusted computer that went away stays on the map greyed with "last seen", the person can choose the name and colour others see, and the map has a list form** (§17). Since NB9 **the person chooses who can see this computer (everyone, only computers they trust, nobody) per network, a new network starts hidden and asks once, received files go to a folder of the person's choice, and a trusted computer can be accepted without asking** (§16). §6 says what the hello is NOT.
 
 ---
 
@@ -46,8 +47,9 @@ hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac
 5. **Interfaces.** An app announces and browses on the networks the computer is on. It MUST NOT use peer-to-peer / AWDL interfaces
    (on the Mac: `includePeerToPeer = false`).
 6. **Leaving.** A computer that quits MUST withdraw its service (the system does it when the process ends; a clean quit sends the mDNS
-   goodbye). A reader removes a computer from its map **when the service is removed** — not when a timer runs out. (Greying a computer that
-   disappeared without a goodbye is a later story, NB10, and adds to this section.)
+   goodbye). A reader removes a computer from its map **when the service is removed** — not when a timer runs out. **One exception (NB10,
+   §17.3):** a computer the person **trusts** (§14) stays on the map, greyed, with the time it was last seen; every other computer leaves
+   as before.
 7. A reader MUST list every Super Drop service **other than its own**: a computer's own ID is never on its own map.
 
 ## 2. The hello (the TXT record)
@@ -64,9 +66,10 @@ The TXT record is DNS-SD's (RFC 6763 §6): a sequence of strings, each one lengt
 | `n` | no | The computer's name, UTF-8, **at most 63 bytes**, cut on a character (Unicode scalar) boundary, never in the middle of a character. |
 | `os` | no | `mac` or `win`, compared **ASCII case-insensitively** (`MAC` is `mac`). Anything else (including no key, or a value that is not UTF-8) is shown as a plain "Computer"; it is NOT a reason to reject the record. |
 | `md` | no | A model hint, printable ASCII (0x20…0x7E), at most 31 bytes: `MacBook`, `Mac`, `Laptop`, `Desktop`. Used only to pick a laptop or a desktop picture. A reader trims **spaces (0x20) only** from both ends first, then keeps it if it is not empty, at most 31 bytes and every byte is 0x20…0x7E (a tab, a byte above 0x7E: no model). A writer writes the same trimmed text, or no `md` at all. |
+| `c` | no | NB10 (§17.6). The colour the person chose for this computer: one of the eight hue names of §4 (`red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`), ASCII, compared case-insensitively. A reader ignores anything else and uses the colour of the ID. Never a hex value. Written only with the ordinary record (not with `vis=trusted`). |
 | `vis` | no | NB9 (§16.2). The exact text `trusted` (ASCII, case-insensitive) says: this computer shows itself to computers its person trusts only, and the record has **no `n`**. Anything else, or no key, is the ordinary record. |
 
-An app MUST write the keys in this order: `v`, `id`, `n`, `os`, `md` (md only when there is one), `vis` (only `vis=trusted`, and then without `n`: §16.2). A reader MUST NOT depend on the order.
+An app MUST write the keys in this order: `v`, `id`, `n`, `os`, `md` (md only when there is one), `c` (only when the person chose a colour, and not with `vis=trusted`), `vis` (only `vis=trusted`, and then without `n`: §16.2). A reader MUST NOT depend on the order.
 
 **Text is strict UTF-8** wherever a value is read as text (`id`, `n`, `os`, `md`): overlong forms, UTF-16 surrogates (`ED A0 80`…) and code points above U+10FFFF are **not** UTF-8, and a byte order mark (`EF BB BF`) is just the character U+FEFF — a reader MUST NOT strip it (so `id=<BOM>NGF6…` is `bad-id`, not an ID). Many platforms' "decode as UTF-8" calls swallow a BOM or repair bad bytes: use the strict one.
 
@@ -99,6 +102,7 @@ A reader turns TXT bytes into a hello, or into one of four **rejections**. It ap
    * `os`: `mac` → Mac, `win` → Windows, anything else or none → "Computer". The value is kept (ASCII lower-cased) in case a later
      story gives another system a name; two computers of an unknown system are drawn the same.
    * `md`: as the key table says; otherwise none.
+   * `c`: read as strict UTF-8, ASCII-lower-cased; one of the eight hue names → the chosen colour, anything else (an unknown word, a hex value, an empty value, spaces around it, not UTF-8) → none. The first `c` wins like any key.
    * **Unknown keys are ignored.**
 7. **One computer, several services.** A computer is on the map **once per ID**: when two services announce the same ID (a clone that
    kept the key, an attacker, mDNS leftovers), the computer is on the map while at least one of them is there, and any of their hellos
@@ -166,6 +170,7 @@ do not prove anything either (§6): they help a person see "that is the one I me
   Each app uses **its system's colour of that name** (no hex value is part of the protocol, so light and dark appearance and the user's
   accent settings stay the system's business).
 * `samples/identicon.json` lists the rows as strings of `#` and `.` and the hue name for each vector.
+* **A chosen colour (NB10, §17.6)** replaces the hue only; **the pattern is always the ID's.** A computer that announces `c` is drawn with that hue name's system colour, any other computer with the ID's hue. `identicon.json`'s `chosen` lists, for an ID and a chosen name, the hue drawn and that the rows do not change.
 
 ## 5. The map
 
@@ -184,6 +189,10 @@ do not prove anything either (§6): they help a person see "that is the one I me
   Rings after the first are turned half a step so places of two rings never lie on one line from the middle. Apps MAY draw differently;
   the place numbers are what the vectors in `samples/slots.json` fix, and `samples/slots.json`'s `angles` list the recommended angle of
   some slots.
+* **A hand-placed computer (NB10, §17.1)** leaves the automatic places: its slot is free again for the next computer. A computer that has no hand
+  placement takes the lowest free place **whose point is not within a node's size of a hand-placed computer** (§17.2), so a computer the person
+  moved onto slot 0's spot does not get a neighbour on top of it. When the person resets the arrangement every computer goes back to a free
+  automatic place. Hand placements are the person's, local, and never sent to anyone (§17.1).
 
 ## 6. What the hello is not (read this twice)
 
@@ -1194,4 +1203,70 @@ All of it stays on this computer, in files the app writes (the network list, the
 
 ---
 
-*Sections 17 on are added by later stories: keeping a computer on the map when it vanishes without saying goodbye (NB10).*
+## 17. Arranging the map, computers that are away, my own name and colour (NB10)
+
+Everything in §17.1–17.5 is **how this computer shows others to its person**. It is never sent, never read from the network and not part of the
+protocol between computers: two apps may arrange differently and still be right. The numbers are fixed here so that both apps run the same
+vectors (`samples/placements.json`) and so that NB13 can promise things about them.
+
+### 17.1 A place by hand
+
+A person may drag a computer to a place of their own. A **hand placement** is `{angle, distance}`:
+
+* `angle` in **turns clockwise from the top**, `0 ≤ angle < 1`; `distance` in **rings**, `1` = the first ring, clamped to `0.5 … 3`. Four decimals are kept.
+* **Why this model.** It is normalised: it does not depend on the window's size (a window that shrinks draws the same ring at a smaller radius, the
+  place stays the same place), nor on how many rings are drawn, nor on the screen's pixels. Pixels would move the computer when the window is resized;
+  a slot number would be the automatic place all over again.
+* With this computer at the origin (x to the right, y **down**), a place is the point
+  `(sin(2π·angle)·rx, −cos(2π·angle)·ry)` with `rx = 160·shrink + 140·(distance − 1)` and `ry = 140·shrink + 130·(distance − 1)` points.
+  `shrink` is 1 unless the window is too small for the rings (the Mac app uses 0.88 at the least); the vectors give both.
+* A hand placement is stored **by ID**, apart from any automatic place, so "a computer I placed by hand never moves by itself" can be promised
+  later: an app MUST keep the two apart (a placed computer has `placement`, an automatic one has `slot`, never both drawn from the same field).
+* **Kept**: in a settings file of its own (the Mac: `settings/superdrop-arrangement.json`), for at most **500** IDs; when it is full the ID **unseen the longest** goes first. A damaged file, an entry that cannot be read or a number that is not a number is simply no placement; it MUST NOT crash, and one bad entry MUST NOT take the good ones with it. Never sent anywhere, never part of any record.
+* **Reset Arrangement** (right-click on the empty map, after a question) removes every hand placement. Last-seen dates stay.
+
+### 17.2 Nodes never overlap
+
+A node is a block of **150 × 114 points** (the picture and its name and system line); this computer's block is **150 × 165** and centred 34.5 points below
+the middle. Two computers' blocks **collide** when they overlap by more than a tolerance of 20 points on both axes (so near neighbours may touch); a computer's block and this computer's own block collide on any overlap (its words are never drawn over).
+
+* **A drop** that collides with this computer or another computer is moved to the **nearest free place**: candidates are the drop's point plus `(dx, dy)` on a 10-point grid out to 700 points, nearest first, ties **smaller dy then smaller dx**; each candidate is turned back into `{angle, distance}` (the same ellipse as above, found by bisection) and rejected if its distance is outside `0.5 … 3` or it collides. Nothing is ever left under this computer or outside the ring area. A drop that collides with nothing stays where it was dropped (clamped).
+* **The keyboard** moves a computer by 40 points left, right, up or down, or one step closer / farther along the ray from the middle; the same rule settles where it ends up.
+* **Automatic places** (§5) skip a slot whose point collides with a hand-placed computer. The rule is applied each time a computer takes a place, with the hand placements as they are then; a computer already on the map keeps its place until the person resets.
+* The vectors `settle` and `slots` fix all of this.
+
+### 17.3 A trusted computer that is away
+
+When the service of a **trusted** computer (§14) is removed, or its hello no longer reaches this computer (it quit, slept, the cable was pulled), it **stays on the map in the place it had**, drawn **away**:
+
+* label in the secondary label colour, the picture without its colour (desaturated), and the line **"Last seen 2 hours ago"** (the system's relative date formatter, in the person's language, refreshed at least every minute while the map is on screen);
+* **Send Files… is disabled**, with a plain reason ("ANNA-MBP is not on this network. Last seen 2 hours ago." or the words of the app); a **paused transfer** (§13) with it still shows its row;
+* when its service is announced again it is **normal at once**, in the same place, and the date is forgotten;
+* a computer that is **not trusted** leaves the map when its service goes, as §1.6 says; a trusted computer that is **un-trusted while away** leaves the map;
+* a **blocked** computer (§14.7) is not kept on the map.
+
+The last-seen date and the system and model of the computer are stored with the placements (§17.1, same file, same bound) every time the computer is seen; the name of a trusted computer comes from the trust record (§14.10), never from a hello. **The date is never sent.** A date in the future (a clock that moved back) reads as "just now".
+
+### 17.4 Keyboard and screen readers
+
+The arrows already walk the computers (§5's order is the reading order). An app MUST also give: a way to **move** the selected computer by keyboard (the Mac app: ⌥⇧ + arrows, the menu lines of Super Drop name it), **Return** = Send Files…, a key for the context menu, **Esc** = deselect. Every computer is **one** element for a screen reader with a full label, for example "OFFICE-PC, Mac, trusted, over Cable" or "ANNA-MBP, last seen 2 hours ago", and the actions as the screen reader's own custom actions: Send Files…, Trust… / Stop Trusting, Block / Unblock, Move Left / Right / Closer / Farther. This computer's element says who can see it (§16).
+
+### 17.5 The list
+
+The map has a second form, a **list** of the same computers: picture, name (with the check or the lookalike warning of §14), system, short ID, the road (§15), "Last seen …" for the grey ones and a running or paused transfer. It can be sorted by name, has the same context menu, and **Return** = Send Files…. It is **the same model as the map**, never a second list of computers; a computer that appears or goes shows in both at once. The person's choice (map or list) is remembered on this computer.
+
+### 17.6 My own name and colour
+
+A person may choose the **name** others see and the **colour** of the picture:
+
+* The name is cleaned and cut by §2.2 **as it is typed**; the field says when the 63-byte limit is reached. An **empty** name means the computer name (§2.2), as before. Everything that shows this computer's name uses the chosen one: the hello, the line's hello (§9.2), the login helper (§8 of NB3b), notifications. With `vis=trusted` (§16) the name is still not sent.
+* The colour is one of the **eight hue names** of §4 or **Automatic** (the ID's hue). It is written as `c` (§2.1) after `md`, only when chosen, **never as a hex value**, and not with `vis=trusted`. **The pattern of the picture is always the ID's** (§4).
+* A reader ignores a `c` it does not know (§2.3) and uses the ID's hue. **A reader's stored name for a trusted computer (§14.10) still changes only from an authenticated line (§8.3)**, never from a hello: so a new name of a trusted computer shows at the next authenticated contact, while a stranger's new name shows at once. A new colour is only a hello key and shows at once for everyone who draws the hello.
+* A change takes effect within **a second**: the computer announces again and the next line's hello carries the new name.
+* Kept in a settings file of its own on this computer (the Mac: `settings/superdrop-me.json`); a damaged file is no choice.
+
+### 17.7 Samples
+
+`samples/placements.json` holds the point of a place, what `settle` makes of a drop next to other computers (with two window sizes), the clamping of places and which automatic slot comes next with hand-placed computers around. `samples/txt.json` (`colour_decode`, `colour_encode`) and `samples/identicon.json` (`chosen`) hold the colour key. The words of "Last seen" come from the system's formatter and are not a protocol matter.
+
+---
