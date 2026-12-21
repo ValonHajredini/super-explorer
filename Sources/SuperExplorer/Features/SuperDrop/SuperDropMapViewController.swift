@@ -518,7 +518,7 @@ struct SuperDropMapView: View {
                             .controlSize(.small)
                             .accessibilityIdentifier("superdrop.share-wifi:\(peer.id.string)")
                     }
-                } else if let seen = peer.lastSeen {
+                } else if let seen = peer.lastSeen, peer.reachedThrough == nil {
                     // a computer that is away cannot be sent to: the reason is in words, not only a dimmed button
                     Text(SuperDropArrange.offlineReason(peer.hello.name, lastSeen: seen, now: service.clock))
                         .font(.subheadline)

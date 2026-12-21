@@ -25,6 +25,10 @@ final class SuperDropPassOnCenter {
         var nearSent = 0
         var linksCut = 0
         var linksRefused = 0
+        var linksNotOpened = 0
+        var passedDirect = 0
+        var passedViaNearest = 0
+        var passedToNobody = 0
         var dropped: [String: Int] = [:]
     }
 
@@ -36,6 +40,7 @@ final class SuperDropPassOnCenter {
     nonisolated static let ticketBox = OSAllocatedUnfairLock(initialState: SuperDropPassOnTickets())
     @ObservationIgnored private var holders: [ObjectIdentifier: IncomingHolder] = [:]
     @ObservationIgnored private var activePasses = 0
+    @ObservationIgnored private var waitingPasses: [@MainActor () -> Void] = []
     @ObservationIgnored private var lastNear = Date.distantPast
     /// The far computers for the map (recomputed at every tick and when something arrived).
     private(set) var reachedNow: [SuperDropID: Reach] = [:]
@@ -220,14 +225,19 @@ final class SuperDropPassOnCenter {
         return candidates.prefix(limit).compactMap { SuperDropSignal.bytes(hex: $0.hex) }
     }
 
-    /// One short link: write one frame, close after a moment (§23.5).
-    private func send(_ frame: Data, toToken token: [UInt8], bluetooth: SuperDropBluetoothCenter, then done: @escaping @MainActor () -> Void = {}) {
-        guard activePasses < SuperDropPassOnLimits.concurrentPasses else { return }
+    /// One short link: write one frame, close after a moment (§23.5). At most `concurrentPasses` at a time: a periodic who-is-near is dropped when the places are taken
+    /// (the next one comes in 15 s); an envelope waits its turn (a few at most), because dropping it would lose a question or an answer.
+    private func send(_ frame: Data, toToken token: [UInt8], bluetooth: SuperDropBluetoothCenter, urgent: Bool = false, then done: @escaping @MainActor () -> Void = {}) {
+        guard activePasses < SuperDropPassOnLimits.concurrentPasses else {
+            if urgent, waitingPasses.count < 8 { waitingPasses.append { [weak self] in self?.send(frame, toToken: token, bluetooth: bluetooth, urgent: true, then: done) } }
+            return
+        }
         activePasses += 1
         bluetooth.openLink(toToken: token) { [weak self] link in
             guard let self else { return }
             guard let link else {
-                self.activePasses -= 1
+                self.counts.linksNotOpened += 1
+                self.passFinished()
                 return
             }
             link.send(frame)
@@ -235,10 +245,15 @@ final class SuperDropPassOnCenter {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 MainActor.assumeIsolated {
                     link.close()
-                    self.activePasses -= 1
+                    self.passFinished()
                 }
             }
         }
+    }
+
+    private func passFinished() {
+        activePasses -= 1
+        if !waitingPasses.isEmpty, activePasses < SuperDropPassOnLimits.concurrentPasses { waitingPasses.removeFirst()() }
     }
 
     // MARK: envelopes (§23.3, §23.7)
@@ -266,11 +281,15 @@ final class SuperDropPassOnCenter {
         let frame = SuperDropPassOnLink.encode(envelope: envelope.bytes)
         let wanted = SuperDropSignal.hex(envelope.header.recipient)
         if bluetooth.heardTokens.contains(wanted) {
-            send(frame, toToken: envelope.header.recipient, bluetooth: bluetooth)
+            counts.passedDirect += 1
+            send(frame, toToken: envelope.header.recipient, bluetooth: bluetooth, urgent: true)
             return
         }
-        for token in nearest(bluetooth, excluding: [], limit: SuperDropPassOnLimits.concurrentPasses) {
-            send(frame, toToken: token, bluetooth: bluetooth)
+        let others = nearest(bluetooth, excluding: [], limit: SuperDropPassOnLimits.concurrentPasses)
+        if others.isEmpty { counts.passedToNobody += 1 }
+        counts.passedViaNearest += others.count
+        for token in others {
+            send(frame, toToken: token, bluetooth: bluetooth, urgent: true)
         }
     }
 
@@ -337,7 +356,7 @@ final class SuperDropPassOnCenter {
             "helpOn": helpOn, "defaultChoice": isDefaultChoice, "passesForOthers": passesForOthers,
             "carrier": [
                 "heard": counts.envelopesHeard, "passed": counts.envelopesPassed, "opened": counts.envelopesOpened,
-                "nearHeard": counts.nearHeard, "nearSent": counts.nearSent, "linksCut": counts.linksCut, "linksRefused": counts.linksRefused,
+                "nearHeard": counts.nearHeard, "nearSent": counts.nearSent, "linksCut": counts.linksCut, "linksRefused": counts.linksRefused, "linksNotOpened": counts.linksNotOpened, "passedDirect": counts.passedDirect, "passedViaNearest": counts.passedViaNearest, "passedToNobody": counts.passedToNobody, "activePasses": activePasses,
                 "dropped": counts.dropped, "seen": relay.seen.count, "replay": replay.count,
             ] as [String: Any],
             "strangersFar": strangersFar,

@@ -291,6 +291,12 @@ final class SuperDropFeature: Feature {
                 Command(
                     id: "superdrop.test.reset-arrangement", order: 506, title: "Super Drop: reset the arrangement without asking",
                     run: { _ in SuperDropService.shared.resetArrangement() }))
+            // NB16: the "Help pass signals on" switch without clicking Settings: `{"on": true}` in `<SE_USER_DATA>/e2e-superdrop-passon.json`, read once
+            var help = Command(
+                id: "superdrop.test.passon-help", order: 507, title: "Super Drop: set Help pass signals on from the file",
+                run: { _ in SuperDropProbe.setPassOnHelp() })
+            help.runWithoutWindow = { SuperDropProbe.setPassOnHelp() }
+            app.commands.add(help)
         }
 
         app.testState.add(TestStateContribution(id: "superdrop") { SuperDropProbe.snapshot() })
@@ -337,6 +343,13 @@ enum SuperDropProbe {
         guard let data = try? Data(contentsOf: url), let job = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let seconds = (job["seconds"] as? NSNumber)?.doubleValue else { return }
         try? FileManager.default.removeItem(at: url)
         SuperDropBluetoothCenter.shared.moveClock(by: seconds)
+    }
+
+    @MainActor static func setPassOnHelp() {
+        let url = AppServices.shared.environment.userData.appendingPathComponent("e2e-superdrop-passon.json")
+        guard let data = try? Data(contentsOf: url), let job = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let on = job["on"] as? Bool else { return }
+        try? FileManager.default.removeItem(at: url)
+        SuperDropPassOnCenter.shared.setHelp(on)
     }
 
     @MainActor static func snapshot() -> [String: Any] {
