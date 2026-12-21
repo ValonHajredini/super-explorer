@@ -53,7 +53,7 @@ public enum SuperDropSignal {
         let now = epoch(of: unix)
         for id in held.keys.sorted() {
             guard let key = held[id] else { continue }
-            for e in [now &- 1, now, now &+ 1] where advertisement(key: key, epoch: e) == heard { return id }
+            for e in [now &- 1, now, now &+ 1] where equalInConstantTime(advertisement(key: key, epoch: e), heard) { return id }
         }
         return nil
     }
@@ -62,8 +62,17 @@ public enum SuperDropSignal {
     public static func resolve(told: [String: [String]], heard: [UInt8]) -> String? {
         guard isSignal(heard) else { return nil }
         let tokenHex = hex(heard.dropFirst(4))
-        for id in told.keys.sorted() where told[id]?.contains(tokenHex) == true { return id }
+        let wanted = Array(tokenHex.utf8)
+        for id in told.keys.sorted() where (told[id] ?? []).contains(where: { equalInConstantTime(Array($0.utf8), wanted) }) { return id }
         return nil
+    }
+
+    /// §20.3.4: a token is compared without stopping at the first byte that differs (the length is not secret).
+    static func equalInConstantTime(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+        guard a.count == b.count else { return false }
+        var difference: UInt8 = 0
+        for (x, y) in zip(a, b) { difference |= x ^ y }
+        return difference == 0
     }
 
     /// A random signal key S.
@@ -113,6 +122,7 @@ public final class SuperDropSignalStore: @unchecked Sendable {
         cache = value
         let folder = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        _ = chmod(folder.path, 0o700)   // a folder that already existed keeps the mode it had: S's folder is the owner's alone
         guard let data = try? JSONEncoder().encode(value) else { return }
         let temporary = folder.appendingPathComponent(".signal-\(UUID().uuidString).tmp")
         guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }

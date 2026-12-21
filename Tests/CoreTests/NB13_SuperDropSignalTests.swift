@@ -374,4 +374,28 @@ struct NB13_SuperDropSignalTests {
         #expect(store.held().isEmpty)
         #expect(SuperDropSignalKeys.parse("nope") == nil)
     }
+
+    @Test func tokensAreComparedWithoutStoppingAtTheFirstDifference() {
+        let a = SuperDropSignal.advertisement(key: Data(repeating: 7, count: 32), epoch: 5)
+        var last = a
+        last[last.count - 1] ^= 1
+        var first = a
+        first[0] ^= 1
+        #expect(SuperDropSignal.equalInConstantTime(a, a))
+        #expect(!SuperDropSignal.equalInConstantTime(a, last))
+        #expect(!SuperDropSignal.equalInConstantTime(a, first))
+        #expect(!SuperDropSignal.equalInConstantTime(a, Array(a.dropLast())))
+    }
+
+    @Test func theSignalFolderIsTheOwnersAloneEvenIfItAlreadyExisted() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("se-nb13-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let store = SuperDropSignalStore(url: dir.appendingPathComponent("signal.json"))
+        _ = store.own()
+        let folderMode = try FileManager.default.attributesOfItem(atPath: dir.path)[.posixPermissions] as? Int
+        let fileMode = try FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("signal.json").path)[.posixPermissions] as? Int
+        #expect(folderMode == 0o700)
+        #expect(fileMode == 0o600)
+    }
 }

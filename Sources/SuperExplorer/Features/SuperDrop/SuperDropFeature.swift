@@ -115,6 +115,8 @@ final class SuperDropFeature: Feature {
             Command(
                 id: "superdrop.bluetooth", order: 550, title: String(localized: "Use Bluetooth to Arrange the Super Drop Map"), menu: .file(47, order: 10),
                 symbol: "dot.radiowaves.left.and.right", checked: { _ in SuperDropBluetoothCenter.shared.enabled },
+                // NB11's rule: a person who never used Super Drop sees no new line anywhere outside the map (Settings ▸ Super Drop stays reachable)
+                menuHidden: { _ in !SuperDropService.shared.isInUse },
                 runWithoutWindow: { SuperDropBluetoothCenter.shared.setEnabled(!SuperDropBluetoothCenter.shared.enabled) },
                 run: { _ in SuperDropBluetoothCenter.shared.setEnabled(!SuperDropBluetoothCenter.shared.enabled) }))
         app.commands.add(
@@ -123,6 +125,7 @@ final class SuperDropFeature: Feature {
                 symbol: "scope",
                 when: { ctx in ctx.pane.isSuperDrop && SuperDropBluetoothCenter.shared.enabled },
                 checked: { _ in SuperDropBluetoothCenter.shared.arrangeByDistance },
+                menuHidden: { _ in !SuperDropService.shared.isInUse },
                 run: { _ in SuperDropBluetoothCenter.shared.setArrangeByDistance(!SuperDropBluetoothCenter.shared.arrangeByDistance) }))
         // NB12 (rule book §19): the checklist ("Why Can't I See a Computer?") and the typed address
         app.commands.add(
