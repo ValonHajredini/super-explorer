@@ -5,7 +5,7 @@
 	<!-- the hardened runtime: asking Finder (through osascript) to put an item back from the Trash is an Apple Event -->
 	<key>com.apple.security.automation.apple-events</key>
 	<true/>
-	<!-- the hardened runtime: CoreBluetooth (NB13) is refused without it, whatever the usage string says. Used only after the person turns Bluetooth on for Super Drop; the login helper is signed without it and never touches Bluetooth -->
+	<!-- CoreBluetooth (NB13): Apple documents this as the Bluetooth entitlement (an App Sandbox key); whether a hardened-runtime app outside the sandbox needs it was not measured (hand check on a Developer-ID build), and it does no harm. Used only after the person turns Bluetooth on for Super Drop; the login helper is signed without it and never touches Bluetooth -->
 	<key>com.apple.security.device.bluetooth</key>
 	<true/>
 </dict>
