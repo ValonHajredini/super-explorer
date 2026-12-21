@@ -134,6 +134,12 @@ if [ -d "$HELPER" ]; then
     && pass "the helper has no Location keys (NB14: only the app asks for Location, and only after Continue)" || fail "the helper's Info.plist carries a Location key"
   codesign -d --entitlements - "$HELPER" 2>&1 | grep -q "personal-information.location" \
     && fail "the helper is signed with the Location entitlement" || pass "the helper is signed without the Location entitlement"
+  [ -n "$(hplist NSBluetoothAlwaysUsageDescription)" ] \
+    && pass "the helper explains the Bluetooth question (NB15: it keeps Bluetooth watch while Super Explorer is closed)" || fail "the helper's NSBluetoothAlwaysUsageDescription is missing"
+  if [ -n "$(codesign -dv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')" ]; then  # an ad-hoc build is signed with no entitlements at all
+    codesign -d --entitlements - "$HELPER" 2>&1 | grep -q "device.bluetooth" \
+      && pass "the helper is signed with the Bluetooth entitlement" || fail "the helper is not signed with the Bluetooth entitlement"
+  fi
   [ "$(hplist LSUIElement)" = "true" ] && pass "the helper has no Dock icon (LSUIElement)" || fail "the helper's LSUIElement is not true"
   [ "$(hplist CFBundleShortVersionString)" = "$VERSION" ] && [ "$(hplist CFBundleVersion)" = "$BUILD" ] \
     && pass "the helper is the app's version ($VERSION, $BUILD)" || fail "the helper's version differs from the app's"
