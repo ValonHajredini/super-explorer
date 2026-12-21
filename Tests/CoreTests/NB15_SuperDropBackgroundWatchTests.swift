@@ -196,3 +196,32 @@ struct SuperDropBackgroundWatchTests {
         #expect(Set(entry.keys).isSubset(of: ["id", "name", "os", "model", "colour", "source", "seen", "road", "metres", "samples", "trusted"]))
     }
 }
+
+@Suite("NB15 · what the app draws from the helper's cache")
+struct NB15_CachePlanTests {
+    static let a = SuperDropID(bytes: [UInt8](repeating: 1, count: 20))!.string
+    static let b = SuperDropID(bytes: [UInt8](repeating: 2, count: 20))!.string
+    static let c = SuperDropID(bytes: [UInt8](repeating: 3, count: 20))!.string
+    static let me = SuperDropID(bytes: [UInt8](repeating: 4, count: 20))!.string
+
+    func entry(_ id: String, seen: Double, trusted: Bool = true) -> SuperDropHelperCacheEntry {
+        SuperDropHelperCacheEntry(id: id, name: "N", os: "mac", source: .network, seen: seen, trusted: trusted)
+    }
+
+    @Test("seen within a minute is drawn at once, an older trusted one grey, the confirmed one grey, the untrusted and the blocked none")
+    func rules() {
+        let now = 10_000.0
+        let cache = SuperDropHelperCache(written: now, entries: [entry(Self.a, seen: now - 10), entry(Self.b, seen: now - 300), entry(Self.c, seen: now - 5), entry(Self.me, seen: now)])
+        let plan = SuperDropCachePlan.make(cache: cache, me: Self.me, isTrusted: { $0 != Self.c }, isBlocked: { _ in false }, now: now, discoveryConfirmed: false)
+        #expect(plan.live.map(\.id) == [Self.a])
+        #expect(plan.grey.map(\.id) == [Self.b])
+        let confirmed = SuperDropCachePlan.make(cache: cache, me: Self.me, isTrusted: { $0 != Self.c }, isBlocked: { _ in false }, now: now, discoveryConfirmed: true)
+        #expect(confirmed.live.isEmpty)
+        #expect(Set(confirmed.grey.map(\.id)) == [Self.a, Self.b])
+        let blocked = SuperDropCachePlan.make(cache: cache, me: Self.me, isTrusted: { _ in true }, isBlocked: { $0 == Self.a }, now: now, discoveryConfirmed: false)
+        #expect(!blocked.live.contains { $0.id == Self.a })
+        // the minute passes while discovery is still silent: the entry goes grey, never stays "live"
+        let later = SuperDropCachePlan.make(cache: cache, me: Self.me, isTrusted: { _ in true }, isBlocked: { _ in false }, now: now + 120, discoveryConfirmed: false)
+        #expect(later.live.isEmpty)
+    }
+}
