@@ -1256,10 +1256,10 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
   trail (the places the first tab started at, each once), emptyLeadDragsWindow, registeredForDrops}`; e2e `TB2_TabsAfterSidebarTests`.
 - **The address bar starts where the first tab does (TB3, `Features/PathBar/AddressBarItemView`).** The bar's toolbar item is a wrapper: an empty gap, then the bar.
   The gap follows `TabStripView.leadingWidth` (`alignAddressBar`, asked for by the strip's layout and the wrapper's own); it is 0 where the toolbar's buttons already reach
-  further (sidebar hidden or very narrow) and never squeezes the bar under `PathBarView.minimumWidth`. Measured on macOS 27.2: an empty item in front cannot do it (the toolbar
+  further (sidebar hidden or very narrow, full screen) — there the TABS start where the bar does (`TabStripView.addressBarStart`; with the bar hidden, at `clearOfWindowButtons`) — and never squeezes the bar under `PathBarView.minimumWidth`. Measured on macOS 27.2: an empty item in front cannot do it (the toolbar
   gives every item at least 36 pt), and a negative alignment rect moves the crumbs but not the glass (the system's capsule covers the item's alignment rect). So the item is
   `isBordered = false` and the wrapper holds the capsule itself, an `NSGlassEffectView` (macOS 26+; macOS 15 draws none). `item.view` is the wrapper: find the bar with
-  `PathBarView.find(in:)`. Test state `features.pathbar.item` = `{gap, itemX, glassX, systemCapsule}`; e2e `TB3_AddressBarAfterSidebarTests` checks the glass's edge, not only the view's.
+  `PathBarView.find(in:)`. Test state `features.pathbar.item` = `{gap, earliestX, glassX, systemCapsule}`; e2e `TB3_AddressBarAfterSidebarTests` checks the glass's edge, not only the view's.
 - A tab's switching (⌃Tab, ⇧⌘], ⌃⇧Tab, ⇧⌘[) is `Tabs.select(offset:)`, not `selectNextTab:` — AppKit only honours that for a key window
   whose tabs have all been on screen (a restored window's other tabs have not). All four chords are in the commands' `extraKeys`, so
   the KeyRouter takes them before any view sees the key (the list's type-select, the key-view loop); the Window menu lists them in

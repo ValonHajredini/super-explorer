@@ -52,7 +52,7 @@ struct TB3_AddressBarAfterSidebarTests {
             _ = try await app.setFrame(frame)
             try await Self.waitAligned(app, "the window as it was")
 
-            // with the sidebar hidden the tabs start beside the window's buttons; the bar cannot: it stays right behind the toolbar's
+            // with the sidebar hidden the bar is right behind the toolbar's buttons, and the tabs start there too
             try await app.menu(["View", "Hide Sidebar"])
             try await app.waitUntil("the sidebar is hidden") { $0.focusedWindow?.sidebarCollapsed == true }
             let deadline = Date().addingTimeInterval(6)
@@ -60,6 +60,7 @@ struct TB3_AddressBarAfterSidebarTests {
             let up = try #require(try await app.element(identifier: "toolbar.go.enclosing"))
             let hidden = try await Self.bar(app).frame.minX
             #expect(hidden < start - 10 && hidden > up.frame.maxX, "bar at \(hidden), buttons end at \(up.frame.maxX)")
+            try await Self.waitAligned(app, "the sidebar hidden")
             try await SplitViewTests.showSidebar(app)
             try await Self.waitAligned(app, "the sidebar shown again")
 

@@ -4,7 +4,7 @@ import AppKit
 /// tab's (TB3) — the sidebar's right edge, TB2 — so the two rows of the title bar line up.
 ///
 /// The gap follows `TabStripView.leadingWidth` live (a divider drag, ⌃⌘S and its slide, a window resize). Where the toolbar's own
-/// buttons already reach further than that (the sidebar hidden, or very narrow) the gap is 0: the bar stays right behind them.
+/// buttons already reach further than that (the sidebar hidden, or very narrow) the gap is 0 and the tabs start where the bar does.
 ///
 /// The gap has to be inside the bar's own item: the toolbar gives every item at least 36 pt (measured), more than the 25 a sidebar of
 /// default width leaves, so an empty item in front cannot do it. And the capsule the system draws covers an item's whole view
@@ -13,6 +13,8 @@ import AppKit
 final class AddressBarItemView: NSView {
     let bar: PathBarView
     private var gap: NSLayoutConstraint?
+    /// The room the toolbar keeps on either side of a capsule of its own (measured), so the bar stands as far from its neighbours.
+    private static let capsuleMargin: CGFloat = if #available(macOS 26, *) { 4 } else { 0 }
 
     init(bar: PathBarView) {
         self.bar = bar
@@ -29,10 +31,10 @@ final class AddressBarItemView: NSView {
         surface.translatesAutoresizingMaskIntoConstraints = false
         bar.translatesAutoresizingMaskIntoConstraints = false
         addSubview(surface)
-        let gap = surface.leadingAnchor.constraint(equalTo: leadingAnchor)
+        let gap = surface.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.capsuleMargin)
         self.gap = gap
         var constraints = [
-            gap, surface.trailingAnchor.constraint(equalTo: trailingAnchor), surface.topAnchor.constraint(equalTo: topAnchor),
+            gap, surface.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.capsuleMargin), surface.topAnchor.constraint(equalTo: topAnchor),
             surface.bottomAnchor.constraint(equalTo: bottomAnchor),
         ]
         if surface !== bar {
@@ -45,6 +47,13 @@ final class AddressBarItemView: NSView {
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The furthest left the bar can start, in window coordinates.
+    var earliestStart: CGFloat { convert(NSPoint(x: Self.capsuleMargin, y: 0), to: nil).x }
+
+    static func find(in window: NSWindow) -> AddressBarItemView? {
+        window.toolbar?.items.lazy.compactMap { $0.view as? AddressBarItemView }.first
+    }
 
     /// The gap is the title bar's: a press there drags the window.
     override var mouseDownCanMoveWindow: Bool { true }
@@ -62,7 +71,7 @@ final class AddressBarItemView: NSView {
         guard let gap, window != nil, strip.window === window, !isHiddenOrHasHiddenAncestor, bounds.width > 0 else { return false }
         let target = strip.convert(NSPoint(x: strip.leadingWidth, y: 0), to: nil).x - convert(bounds, to: nil).minX
         // never so much that the bar gets less than its least width: the toolbar would push other items out for an empty gap
-        let wanted = max(0, min(target, bounds.width - PathBarView.minimumWidth)).rounded()
+        let wanted = max(Self.capsuleMargin, min(target, bounds.width - Self.capsuleMargin - PathBarView.minimumWidth)).rounded()
         guard abs(wanted - gap.constant) >= 1 else { return false }
         gap.constant = wanted
         return true
@@ -70,7 +79,7 @@ final class AddressBarItemView: NSView {
 
     /// What the test driver reports: the gap, and where the glass capsule the user sees begins (macOS 26+).
     var report: [String: Any] {
-        var report: [String: Any] = ["gap": gapWidth, "itemX": convert(bounds, to: nil).minX]
+        var report: [String: Any] = ["gap": gapWidth, "earliestX": earliestStart]
         if #available(macOS 26, *), let glass = subviews.first as? NSGlassEffectView {
             report["glassX"] = glass.convert(glass.bounds, to: nil).minX
         }

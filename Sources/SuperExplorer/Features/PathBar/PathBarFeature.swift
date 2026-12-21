@@ -53,7 +53,7 @@ final class PathBarFeature: Feature {
                     state["crumbs"] = bar.crumbTitles
                     state["url"] = bar.shownURL?.path ?? ""
                     state["editing"] = bar.isEditing
-                    state["item"] = bar.window?.toolbar?.items.lazy.compactMap { $0.view as? AddressBarItemView }.first?.report ?? [:]
+                    state["item"] = bar.window.flatMap(AddressBarItemView.find(in:))?.report ?? [:]
                     state["menuForLastCrumb"] = bar.menuTitles(forCrumb: max(0, bar.crumbTitles.count - 1))
                     state["menuForFirstCrumb"] = bar.menuTitles(forCrumb: 0)
                 }

@@ -250,6 +250,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         let visible = PathBarSettings.shared.isVisible
         if item.isHidden == visible {
             item.isHidden = !visible
+            context.controller?.tabStrip?.needsLayout = true  // the tabs line up with the bar only while there is one (TB3)
             if !visible { (item.view as? AddressBarItemView)?.bar.endEditing(focusList: true) }
         }
         item.toolbar?.items.first { $0.itemIdentifier == .flexibleSpace }?.isHidden = visible
@@ -372,7 +373,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
     /// The path bar of a window: it lives in the toolbar.
     static func find(in window: NSWindow) -> PathBarView? {
-        window.toolbar?.items.lazy.compactMap { ($0.view as? AddressBarItemView)?.bar }.first
+        AddressBarItemView.find(in: window)?.bar
     }
 }
 
