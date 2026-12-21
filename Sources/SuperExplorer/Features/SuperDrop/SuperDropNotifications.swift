@@ -182,6 +182,15 @@ final class SuperDropNotifications: SuperDropQuestionPresenter {
         switch response.action {
         case .accept, .decline:
             guard let id = response.transferID else { return }
+            // NB14: a Wi-Fi share's Join / Not Now is the second press of the code comparison, never an answer to a file question
+            if response.category == SuperDropNotificationCategory.wifi {
+                if let session = SuperDropShareCenter.shared.session(id: id) {
+                    session.press(response.action == .accept)
+                } else {
+                    notifier.remove(ids: [id])
+                }
+                return
+            }
             let answered = SuperDropExchanges.shared.answer(
                 transferID: id, peer: response.peer, response.action == .accept ? .accept : .decline, via: .notification)
             // a notification whose question is gone (answered in the app, timed out) has nothing left to say: off the screen

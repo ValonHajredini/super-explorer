@@ -52,6 +52,7 @@ enum SuperDropArrange {
         let trust = SuperDropTrust.shared
         var list: [(title: String, run: @MainActor () -> Void)] = []
         if !offline, SuperDropService.shared.incompatibility(of: id) == nil { list.append((String(localized: "Send Files…"), { SuperDropSend.choose(for: id) })) }
+        if SuperDropShareCenter.shared.canShare(to: id) { list.append((String(localized: "Share Wi-Fi…"), { SuperDropShareCenter.shared.beginShare(to: id) })) }
         if SuperDropService.shared.isTyped(id) { list.append((String(localized: "Forget Address"), { SuperDropService.shared.forgetTyped(id) })) }
         if trust.isBlocked(id) {
             list.append((String(localized: "Unblock"), { trust.unblock(id) }))
@@ -238,6 +239,9 @@ struct SuperDropNodeMenu: View {
     var body: some View {
         Button(String(localized: "Send Files…")) { SuperDropSend.choose(for: peer.id) }
             .disabled(peer.isOffline || service.incompatibility(of: peer.id) != nil)
+        if SuperDropShareCenter.shared.canShare(to: peer.id) {
+            Button(String(localized: "Share Wi-Fi…")) { SuperDropShareCenter.shared.beginShare(to: peer.id) }
+        }
         Divider()
         let trust = SuperDropTrust.shared
         if trust.isBlocked(peer.id) {

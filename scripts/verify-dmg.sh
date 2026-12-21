@@ -115,7 +115,7 @@ esac
 MISSING=""
 for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription \
   NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSFileProviderDomainUsageDescription \
-  NSLocalNetworkUsageDescription NSBluetoothAlwaysUsageDescription; do
+  NSLocalNetworkUsageDescription NSBluetoothAlwaysUsageDescription NSLocationWhenInUseUsageDescription NSLocationUsageDescription; do
   [ -n "$(plist "$key")" ] || MISSING="$MISSING $key"
 done
 [ -z "$MISSING" ] && pass "every folder privacy prompt explains itself (usage descriptions)" || fail "usage descriptions missing:$MISSING"
@@ -130,6 +130,10 @@ check "the login helper is in the app (Contents/Library/LoginItems/Super Drop.ap
 if [ -d "$HELPER" ]; then
   check "the login helper's signature is valid (codesign --verify --deep --strict)" codesign --verify --deep --strict "$HELPER"
   [ "$(hplist CFBundleIdentifier)" = "app.superexplorer.SuperExplorer.superdrop-helper" ] && pass "helper identifier: $(hplist CFBundleIdentifier)" || fail "the helper's CFBundleIdentifier is wrong"
+  [ -z "$(hplist NSLocationWhenInUseUsageDescription)" ] && [ -z "$(hplist NSLocationUsageDescription)" ] \
+    && pass "the helper has no Location keys (NB14: only the app asks for Location, and only after Continue)" || fail "the helper's Info.plist carries a Location key"
+  codesign -d --entitlements - "$HELPER" 2>&1 | grep -q "personal-information.location" \
+    && fail "the helper is signed with the Location entitlement" || pass "the helper is signed without the Location entitlement"
   [ "$(hplist LSUIElement)" = "true" ] && pass "the helper has no Dock icon (LSUIElement)" || fail "the helper's LSUIElement is not true"
   [ "$(hplist CFBundleShortVersionString)" = "$VERSION" ] && [ "$(hplist CFBundleVersion)" = "$BUILD" ] \
     && pass "the helper is the app's version ($VERSION, $BUILD)" || fail "the helper's version differs from the app's"

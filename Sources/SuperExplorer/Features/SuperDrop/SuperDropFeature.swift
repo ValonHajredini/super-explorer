@@ -44,6 +44,14 @@ final class SuperDropFeature: Feature {
                 when: { _ in SuperDropService.shared.selected.map { id in SuperDropService.shared.peers.first { $0.id == id }?.isOffline == false && SuperDropService.shared.incompatibility(of: id) == nil } ?? false },
                 run: { _ in if let id = SuperDropService.shared.selected { SuperDropSend.choose(for: id) } }))
 
+        // NB14 (rule book §21): share a Wi-Fi with the trusted computer picked on the map, shown "On another network". Nowhere else.
+        app.commands.add(
+            Command(
+                id: "superdrop.share-wifi", order: 481, title: String(localized: "Share Wi-Fi with Computer…"), menu: .file(46, order: 6), symbol: "wifi",
+                when: { _ in SuperDropService.shared.selected.map { SuperDropShareCenter.shared.canShare(to: $0) } ?? false },
+                menuHidden: { _ in !SuperDropService.shared.isInUse },  // NB11's rule: no new line for a person who never used Super Drop
+                run: { _ in if let id = SuperDropService.shared.selected { SuperDropShareCenter.shared.beginShare(to: id) } }))
+
         // NB7 (rule book §14): trust or block the computer picked on the map; the node's menu and Settings run the same code
         func picked(_ test: (SuperDropTrust, SuperDropID) -> Bool) -> Bool {
             guard let id = SuperDropService.shared.selected else { return false }
@@ -248,6 +256,8 @@ final class SuperDropFeature: Feature {
                 ("decline", "Decline in the newest Super Drop notification", .decline, question),
                 ("tap", "Click the newest Super Drop question notification", .tap, question),
                 ("show", "Press Show in the newest Super Drop arrival notification", .show, received),
+                ("wifi-join", "Join in the newest Super Drop Wi-Fi notification", .accept, SuperDropNotificationCategory.wifi),
+                ("wifi-not-now", "Not Now in the newest Super Drop Wi-Fi notification", .decline, SuperDropNotificationCategory.wifi),
             ]
             for (index, item) in presses.enumerated() {
                 var command = Command(
@@ -255,6 +265,10 @@ final class SuperDropFeature: Feature {
                 command.runWithoutWindow = { press(item.2, category: item.3) }
                 app.commands.add(command)
             }
+            // NB14: the sharer's nonce that opens the commitment is not the one it committed to, so the codes cannot agree (a "wrong code")
+            var corrupt = Command(id: "superdrop.test.share-corrupt-nonce", order: 495, title: "Super Drop: the next Wi-Fi share shows a wrong code", run: { _ in SuperDropShareCenter.shared.corruptNextNonce() })
+            corrupt.runWithoutWindow = { SuperDropShareCenter.shared.corruptNextNonce() }
+            app.commands.add(corrupt)
             for (id, active) in [("superdrop.test.app-inactive", false), ("superdrop.test.app-active", true)] {
                 var command = Command(
                     id: id, order: 480, title: active ? "Super Drop: the app is in front" : "Super Drop: the app is in the background",
@@ -362,6 +376,7 @@ enum SuperDropProbe {
         ]) { $1 }
         result["receiveFolder"] = SuperDropReceiveCenter.shared.testState
         result["bluetooth"] = SuperDropBluetoothCenter.shared.testState
+        result["shareWifi"] = SuperDropShareCenter.shared.testState
         result["mapRing"] = SuperDropMapProbe.ring
         result["endpoints"] = service.endpointTexts
         result["declaredRoads"] = service.declaredRoadTokens

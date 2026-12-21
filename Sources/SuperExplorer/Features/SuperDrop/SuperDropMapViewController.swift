@@ -197,6 +197,12 @@ struct SuperDropMapView: View {
                     .padding(.vertical, 16)
                     .transition(.opacity)
             }
+            // NB14 (§21.6): a Wi-Fi share, from either side, until the person has read how it ended
+            ForEach(SuperDropShareCenter.shared.cards) { session in
+                SuperDropShareCard(session: session, style: .map)
+                    .padding(.vertical, 16)
+                    .transition(.opacity)
+            }
             if let question = exchanges.asking.first {
                 SuperDropQuestionCard(question: question, style: .map)
                     .padding(.vertical, 16)
@@ -504,6 +510,12 @@ struct SuperDropMapView: View {
                         .frame(maxWidth: 190)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("superdrop.another-network:\(peer.id.string)")
+                    // NB14 (§21.1): only a computer this one trusts, seen on another network
+                    if SuperDropShareCenter.shared.canShare(to: peer.id) {
+                        Button(String(localized: "Share Wi-Fi…")) { SuperDropShareCenter.shared.beginShare(to: peer.id) }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("superdrop.share-wifi:\(peer.id.string)")
+                    }
                 } else if let seen = peer.lastSeen {
                     // a computer that is away cannot be sent to: the reason is in words, not only a dimmed button
                     Text(SuperDropArrange.offlineReason(peer.hello.name, lastSeen: seen, now: service.clock))
@@ -583,7 +595,7 @@ struct SuperDropMapView: View {
         let incompatibility = service.incompatibility(of: peer.id)
         let compatible = incompatibility == nil
         let updateButton = incompatibility?.thisNeedsUpdate == true ? Self.buttonHeight + 8 : 0
-        let reason = service.selected == peer.id && peer.anotherNetwork && outgoing?.isActive != true ? Self.statusHeight * 3 + 4
+        let reason = service.selected == peer.id && peer.anotherNetwork && outgoing?.isActive != true ? Self.statusHeight * 3 + 4 + (SuperDropShareCenter.shared.canShare(to: peer.id) ? Self.buttonHeight + 4 : 0)
             : service.selected == peer.id && peer.isOffline && outgoing?.isActive != true ? Self.statusHeight + 4
             : (service.selected == peer.id && !compatible && outgoing?.isActive != true ? Self.statusHeight * 3 + 4 + updateButton : 0)
         let button = hasButton ? Self.buttonHeight + reason : 0
