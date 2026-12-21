@@ -410,7 +410,8 @@ struct SuperDropReadyMapTests {
             let words = [note.label, note.value].joined(separator: " ")
             #expect(words.contains("Bluetooth") && words.contains("closed"), "Settings says what the switch does: \(words)")
             #expect(words.contains("macOS may ask once more, for Super Drop."), "\(words)")
-            try await office.app.screenshot("NB15-settings")
+            let settingsNumber = try #require(try await office.app.state().feature("settings")["windowNumber"].int)
+            try await office.app.screenshot("NB15-settings", overlay: settingsNumber)  // the Settings window itself, not the map behind it
             try await SuperDropVisibilityTests.closeSettings(office)
         } catch {
             await office.app.quit()
