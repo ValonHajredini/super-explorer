@@ -230,6 +230,33 @@ struct NB14_SuperDropShareChannelTests {
         }
     }
 
+    @Test func aComputerNobodyProvedGetsNoRoomAndNoAnswer() throws {
+        let key = P256.Signing.PrivateKey()
+        // writes before the handshake are capped: a stream of garbage is cut off, never kept
+        let joiner = SuperDropShareChannel(responding: key, isAllowed: { _ in true })
+        #expect(throws: SuperDropShareError.frameTooLarge) {
+            var announce: [UInt8] = [0, 0, 0x3e, 0x80, 1]  // a 16,000-byte handshake frame is announced, then it trickles in
+            announce += [UInt8](repeating: 0, count: 15)
+            _ = try joiner.receive(announce)
+            for _ in 0..<64 { _ = try joiner.receive([UInt8](repeating: 0, count: 20)) }
+        }
+        // and after it failed it answers nothing and keeps nothing
+        #expect(throws: SuperDropShareError.self) { _ = try joiner.receive([0, 0, 0, 1, 1]) }
+        // one over-long frame announced before the handshake is refused too
+        let other = SuperDropShareChannel(responding: key, isAllowed: { _ in true })
+        #expect(throws: SuperDropShareError.frameTooLarge) { _ = try other.receive([0, 0, 0x50, 0, 1]) }
+        // an untrusted computer with a valid handshake is answered with nothing at all
+        let sharerKey = P256.Signing.PrivateKey()
+        let joinerID = SuperDropID.make(publicKeyX963: key.publicKey.x963Representation)!
+        let strangerSharer = SuperDropShareChannel(initiating: sharerKey, expecting: joinerID)
+        let guarded = SuperDropShareChannel(responding: key, isAllowed: { _ in false })
+        var answered = false
+        for frame in try strangerSharer.start() {
+            do { let out = try guarded.receive(Array(frame)); answered = !out.frames.isEmpty } catch { answered = false }
+        }
+        #expect(!answered)
+    }
+
     @Test func aWholeChannelBetweenTwoComputers() throws {
         let sharerKey = P256.Signing.PrivateKey(), joinerKey = P256.Signing.PrivateKey()
         let sharerID = SuperDropID.make(publicKeyX963: sharerKey.publicKey.x963Representation)!

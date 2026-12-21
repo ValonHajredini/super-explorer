@@ -45,6 +45,8 @@ public enum SuperDropShareFrame {
     public static let typeSealed: UInt8 = 3
     /// The most a body may hold. A password message is under 200 bytes; everything is far below this.
     public static let maxBody = 16 * 1024
+    /// The most bytes a channel keeps before its handshake is done: one handshake frame (4 + 1 + 195 = 200 bytes) with a little room.
+    public static let preHandshakeLimit = 256
 
     public static func encode(type: UInt8, body: [UInt8]) -> Data {
         var out = Data(capacity: 5 + body.count)
@@ -350,6 +352,10 @@ public final class SuperDropShareChannel: @unchecked Sendable {  // confined to 
     /// Bytes from the radio. Throws when the channel must end (the channel is then closed for good).
     public func receive(_ bytes: [UInt8]) throws -> Output {
         if let failure { throw failure }
+        // Bounded before anything is parsed (§21.2): until the handshake is done at most one handshake frame is ever kept (a computer nobody has proved
+        // yet gets no more room than that), and afterwards never more than two whole frames.
+        let limit = sealer == nil ? SuperDropShareFrame.preHandshakeLimit : 2 * (SuperDropShareFrame.maxBody + 5)
+        guard reader.buffered + bytes.count <= limit else { throw fail(.frameTooLarge) }
         reader.append(bytes)
         var out = Output()
         do {
