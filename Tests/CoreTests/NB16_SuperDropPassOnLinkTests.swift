@@ -93,3 +93,43 @@ struct SuperDropPassOnLinkTests {
         #expect(SuperDropStandInAir.inRange([0, 0], [5, 0], range: 5), "exactly on the edge is heard")
     }
 }
+
+@Suite("NB16 · a silent link cannot hold the channel against a real one for ever")
+struct NB16_SuperDropLinkAdmissionTests {
+    @Test func noHolderTakesTheLink() {
+        #expect(SuperDropPassOnLink.Admission.decide(silentHolderAge: nil) == .take)
+    }
+
+    @Test func aFreshSilentHolderTurnsASecondLinkAway() {
+        #expect(SuperDropPassOnLink.Admission.decide(silentHolderAge: 0.2) == .refuse)
+        #expect(SuperDropPassOnLink.Admission.decide(silentHolderAge: 4.9) == .refuse)
+    }
+
+    @Test func aHolderSilentForHalfTheCutOffIsEvictedByTheNextArrival() {
+        #expect(SuperDropPassOnLink.Admission.decide(silentHolderAge: 5) == .evictSilentAndTake)
+        #expect(SuperDropPassOnLink.Admission.decide(silentHolderAge: 9.9) == .evictSilentAndTake)
+        // the test seam shortens the cut-off, and the grace with it
+        #expect(SuperDropPassOnLink.Admission.decide(silentHolderAge: 1.5, idleSeconds: 3) == .evictSilentAndTake)
+        #expect(SuperDropPassOnLink.Admission.decide(silentHolderAge: 1.4, idleSeconds: 3) == .refuse)
+    }
+
+    /// A passer-by that reconnects the moment it is cut, every 10 s, and a real computer that tries every second: the real one gets in within 5 s.
+    @Test func aPasserByThatReconnectsEveryTenSecondsDelaysARealLinkByAtMostFive() {
+        var passerByConnectedAt = 0.0
+        var realGotInAt: Double?
+        var t = 0.0
+        while t < 60, realGotInAt == nil {
+            t += 1
+            if t - passerByConnectedAt >= 10 { passerByConnectedAt = t }  // cut at 10 s, reconnected at once
+            let age = t - passerByConnectedAt
+            if age > 0 || t == passerByConnectedAt {
+                switch SuperDropPassOnLink.Admission.decide(silentHolderAge: age) {
+                case .take, .evictSilentAndTake: realGotInAt = t
+                case .refuse: break
+                }
+            }
+        }
+        #expect(realGotInAt != nil)
+        #expect((realGotInAt ?? 99) <= 6)
+    }
+}

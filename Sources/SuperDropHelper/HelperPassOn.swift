@@ -15,6 +15,7 @@ final class HelperPassOn {
         var nearSent = 0
         var linksCut = 0
         var linksRefused = 0
+        var silentEvicted = 0
     }
 
     private(set) var counts = Counts()
@@ -37,6 +38,7 @@ final class HelperPassOn {
         let link: any HelperLink
         var dispatcher = SuperDropPassOnLink.Dispatcher()
         var done = false
+        let since = Date()
         init(link: any HelperLink) { self.link = link }
     }
 
@@ -92,6 +94,23 @@ final class HelperPassOn {
 
     private func incoming(_ link: any HelperLink) {
         guard active else { link.close(); return }
+        // one link that has not shown its first frame is held at a time; a holder silent for half the cut-off is evicted by the next arrival (§23.6, the same Core rule as the app's)
+        let silent = holders.values.first { !$0.done }
+        switch SuperDropPassOnLink.Admission.decide(silentHolderAge: silent.map { Date().timeIntervalSince($0.since) }) {
+        case .take: break
+        case .refuse:
+            counts.linksRefused += 1
+            link.close()
+            return
+        case .evictSilentAndTake:
+            if let silent {
+                silent.done = true
+                holders[ObjectIdentifier(silent.link)] = nil
+                counts.linksCut += 1
+                counts.silentEvicted += 1
+                silent.link.close()
+            }
+        }
         let holder = Holder(link: link)
         let key = ObjectIdentifier(link)
         holders[key] = holder
@@ -212,7 +231,7 @@ final class HelperPassOn {
     func state() -> [String: Any] {
         [
             "active": active, "activations": activations, "envelopesHeard": counts.envelopesHeard, "envelopesPassed": counts.envelopesPassed,
-            "envelopesForThisMac": counts.envelopesForThisMac, "nearHeard": counts.nearHeard, "nearSent": counts.nearSent, "linksCut": counts.linksCut,
+            "envelopesForThisMac": counts.envelopesForThisMac, "nearHeard": counts.nearHeard, "nearSent": counts.nearSent, "linksCut": counts.linksCut, "silentEvicted": counts.silentEvicted,
             "linksRefused": counts.linksRefused, "tokensHeard": lastHeard.count, "dropped": relay.counts.dropped,
         ]
     }

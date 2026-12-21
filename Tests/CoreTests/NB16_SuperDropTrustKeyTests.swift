@@ -43,15 +43,19 @@ struct NB16_SuperDropTrustKeyTests {
         #expect(SuperDropTrustEntry.checked(nil, for: a.id) == nil)
     }
 
-    @Test func theKeyGoesWithTheEntryOnBlockAndIsGoneOnStopTrusting() {
+    @Test func theKeyGoesWithTheEntryOnBlockAndOnStopTrusting() {
         let a = Self.identity()
         var book = SuperDropTrustBook()
         book.trust(a.id, name: "Anna", now: Date(), key: a.key)
         book.block(a.id, name: "Anna", now: Date())
-        #expect(book.blocked.first?.key == a.key)
+        #expect(book.blocked.first?.key == nil)  // a blocked computer is never sealed to: no key is kept for it
         #expect(book.trusted.isEmpty)
+        let noted = book.noteKey(a.id, key: a.key)
+        #expect(!noted)  // nor does a line from a blocked computer give it one
+        #expect(book.blocked.first?.key == nil)
         book.trust(a.id, name: "Anna", now: Date())
-        #expect(book.trustedEntry(a.id)?.key == a.key)  // the blocked entry's key comes back with the trust
+        #expect(book.trustedEntry(a.id)?.key == nil)  // trusted again: it has the key of the line that makes the trust, nothing from before
+        book.noteKey(a.id, key: a.key)
         book.stopTrusting(a.id)
         #expect(book.trustedEntry(a.id) == nil)
     }

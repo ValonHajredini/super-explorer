@@ -46,3 +46,25 @@ public enum SuperDropPassOnText {
         relay.isEmpty ? "Reached through another computer" : "Reached through \(relay)"
     }
 }
+
+/// §23.5: what a computer does with a passed-on question it has opened. **The same admitter as a direct question** (§14.7, §14.8, §16.4) decides before any card, notification, badge or
+/// sound exists: a blocked computer, a stranger over the limit and anybody at all while this Mac is Nobody here are refused without a word. Pure, so a test can drive the real admitter.
+public enum SuperDropPassOnReceiving {
+    public enum Verdict: Equatable, Sendable {
+        /// The inner message is not a question, or its key is not the key the envelope was signed with.
+        case malformed
+        case refusedBlocked
+        case refusedLimited(waitSeconds: Int)
+        /// Show it (a card, as for a direct question).
+        case show(SuperDropPassOnQuestion)
+    }
+
+    public static func judge(_ opened: SuperDropPassOnMessage.Opened, admitter: SuperDropAdmitter) -> Verdict {
+        guard let question = SuperDropPassOnQuestion.parse(unsigned: opened.unsigned), question.identityKey == opened.senderKey else { return .malformed }
+        switch admitter.admit(opened.sender) {
+        case .blocked: return .refusedBlocked
+        case .limited(let wait): return .refusedLimited(waitSeconds: wait)
+        case .show: return .show(question)
+        }
+    }
+}

@@ -24,6 +24,7 @@ final class SuperDropPassOnCenter {
         var nearHeard = 0
         var nearSent = 0
         var linksCut = 0
+        var silentEvicted = 0
         var linksRefused = 0
         var linksNotOpened = 0
         var passedDirect = 0
@@ -125,16 +126,31 @@ final class SuperDropPassOnCenter {
         let link: any SuperDropRadioLink
         var dispatcher = SuperDropPassOnLink.Dispatcher()
         var done = false
+        let since = Date()
         init(link: any SuperDropRadioLink) { self.link = link }
     }
 
     /// The one place an incoming Bluetooth link goes first: the first frame's type decides (0x10 envelope, 0x11 who-is-near, NB14's types go to the share channel exactly as before).
     func incoming(link: any SuperDropRadioLink) {
-        // NB14 §21.3 stays as it was: while a computer nobody classified yet holds the channel (it has said nothing), a second one is turned away unanswered
-        guard !holders.values.contains(where: { !$0.done }) else {
+        // NB14 §21.3 stays as it was: while a computer nobody classified yet holds the channel (it has said nothing), a second one is turned away unanswered — unless the holder has
+        // been silent for half the cut-off, which no real computer is (§23.6): then it is evicted, so a passer-by that reconnects every 10 s cannot keep a real link out
+        let idle = AppServices.shared.environment.superDropShareHandshakeMilliseconds.map { Double($0) / 1000 } ?? SuperDropPassOnLink.idleSeconds  // NB14's own seam shortens it in tests
+        let silent = holders.values.first { !$0.done }
+        switch SuperDropPassOnLink.Admission.decide(silentHolderAge: silent.map { Date().timeIntervalSince($0.since) }, idleSeconds: idle) {
+        case .take: break
+        case .refuse:
             SuperDropShareCenter.shared.noteRefusedLink()
             link.close()
             return
+        case .evictSilentAndTake:
+            if let silent {
+                silent.done = true
+                holders[ObjectIdentifier(silent.link)] = nil
+                SuperDropShareCenter.shared.noteSilentLinkCut()
+                counts.linksCut += 1
+                counts.silentEvicted += 1
+                silent.link.close()
+            }
         }
         let holder = IncomingHolder(link: link)
         let key = ObjectIdentifier(link)
@@ -147,7 +163,6 @@ final class SuperDropPassOnCenter {
         }
         link.onClosed = { [weak self] in MainActor.assumeIsolated { self?.holders[key] = nil } }
         // a link that says nothing for 10 s is cut (NB14's handshake timer, the same number)
-        let idle = AppServices.shared.environment.superDropShareHandshakeMilliseconds.map { Double($0) / 1000 } ?? SuperDropPassOnLink.idleSeconds  // NB14's own seam shortens it in tests
         DispatchQueue.main.asyncAfter(deadline: .now() + idle) { [weak self, weak holder] in
             MainActor.assumeIsolated {
                 guard let self, let holder, !holder.done else { return }
@@ -364,7 +379,7 @@ final class SuperDropPassOnCenter {
             "helpOn": helpOn, "defaultChoice": isDefaultChoice, "passesForOthers": passesForOthers,
             "carrier": [
                 "heard": counts.envelopesHeard, "passed": counts.envelopesPassed, "opened": counts.envelopesOpened,
-                "nearHeard": counts.nearHeard, "nearSent": counts.nearSent, "linksCut": counts.linksCut, "linksRefused": counts.linksRefused, "linksNotOpened": counts.linksNotOpened, "passedDirect": counts.passedDirect, "passedViaNearest": counts.passedViaNearest, "passedToNobody": counts.passedToNobody, "activePasses": activePasses,
+                "nearHeard": counts.nearHeard, "nearSent": counts.nearSent, "linksCut": counts.linksCut, "silentEvicted": counts.silentEvicted, "linksRefused": counts.linksRefused, "linksNotOpened": counts.linksNotOpened, "passedDirect": counts.passedDirect, "passedViaNearest": counts.passedViaNearest, "passedToNobody": counts.passedToNobody, "activePasses": activePasses,
                 "dropped": counts.dropped, "seen": relay.seen.count, "replay": replay.count,
             ] as [String: Any],
             "strangersFar": strangersFar,

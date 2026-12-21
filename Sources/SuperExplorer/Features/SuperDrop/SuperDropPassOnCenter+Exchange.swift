@@ -135,27 +135,26 @@ extension SuperDropPassOnCenter {
     }
 
     private func question(_ opened: SuperDropPassOnMessage.Opened, now: Date) {
-        guard let q = SuperDropPassOnQuestion.parse(unsigned: opened.unsigned), q.identityKey == opened.senderKey else {
+        let trust = SuperDropTrust.shared
+        // the same admitter as a direct question (§14, §16), through the one Core rule: a blocked or limited computer (or any computer while this Mac is Nobody) is refused without a word
+        let q: SuperDropPassOnQuestion
+        switch SuperDropPassOnReceiving.judge(opened, admitter: trust.admitter) {
+        case .malformed:
             exchangeCounts.badEnvelopes += 1
             return
-        }
-        exchangeCounts.questionsGot += 1
-        let trust = SuperDropTrust.shared
-        // the same admitter as a direct question (§14, §16): a blocked or limited computer is refused without a word, as a direct one is answered `busy`
-        guard SuperDropVisibilityCenter.currentMode != .nobody else {
-            exchangeCounts.refusedLimited += 1
-            return
-        }
-        switch trust.admitter.admit(opened.sender) {
-        case .blocked:
+        case .refusedBlocked:
+            exchangeCounts.questionsGot += 1
             exchangeCounts.refusedBlocked += 1
             trust.refused(.blocked)
             return
-        case .limited(let wait):
+        case .refusedLimited(let wait):
+            exchangeCounts.questionsGot += 1
             exchangeCounts.refusedLimited += 1
             trust.refused(.limited(waitSeconds: wait))
             return
-        case .show: break
+        case .show(let question):
+            q = question
+            exchangeCounts.questionsGot += 1
         }
         trust.noteKey(opened.sender, key: opened.senderKey)  // a computer this Mac trusts proves its key on this authenticated message too (§14.12)
         let number = SuperDropSignal.hex(opened.number)

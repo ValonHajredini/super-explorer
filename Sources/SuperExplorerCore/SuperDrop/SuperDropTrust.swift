@@ -10,7 +10,7 @@ public struct SuperDropTrustEntry: Codable, Equatable, Sendable {
     /// the computer is no longer trusted. (Always false for a blocked entry.)
     public var acceptWithoutAsking: Bool
     /// NB16 (rule book §14.12, §23.9): the computer's public key (65 bytes, X9.63), kept **only if it hashes to `id`** — what a sealed, passed-on question is addressed
-    /// with. It was proved on an authenticated TLS line (§14.5) and goes with the entry (Stop Trusting and Block keep it; an entry without one cannot be asked through others).
+    /// with. It was proved on an authenticated TLS line (§14.5) and goes with the entry (Stop Trusting and Block remove it with the entry; an entry without one cannot be asked through others).
     public private(set) var key: [UInt8]?
 
     public init(id: SuperDropID, name: String, since: Date, acceptWithoutAsking: Bool = false, key: [UInt8]? = nil) {
@@ -106,22 +106,20 @@ public struct SuperDropTrustBook: Codable, Equatable, Sendable {
 
     /// Both pressed "They match" (§14.5). Keeps the date of an earlier trust; a blocked computer is unblocked by it.
     public mutating func trust(_ id: SuperDropID, name: String, now: Date, key: [UInt8]? = nil) {
-        // a key kept on the blocked entry goes with the computer when it is trusted again
-        let earlier = blocked.first { $0.id == id }?.key
         blocked.removeAll { $0.id == id }
         if let index = trusted.firstIndex(where: { $0.id == id }) {
             trusted[index].name = SuperDropTrustEntry.stored(name)
             if let key { trusted[index].setKey(key) }
         } else if trusted.count < Self.maxEntries {
-            trusted.append(SuperDropTrustEntry(id: id, name: name, since: now, key: key ?? earlier))
+            trusted.append(SuperDropTrustEntry(id: id, name: name, since: now, key: key))
         }
     }
 
-    /// NB16 (§23.9): a key proved on an authenticated line for a computer that is trusted (or blocked, which keeps it for a later trust). `true` when the book changed.
+    /// NB16 (§23.9): a key proved on an authenticated line for a computer that is trusted. `true` when the book changed. A blocked computer keeps none: nothing is
+    /// ever sealed to it, and a later trust takes the key of the line that makes it.
     @discardableResult
     public mutating func noteKey(_ id: SuperDropID, key: [UInt8]) -> Bool {
         if let index = trusted.firstIndex(where: { $0.id == id }), trusted[index].key != key { return trusted[index].setKey(key) }
-        if let index = blocked.firstIndex(where: { $0.id == id }), blocked[index].key != key { return blocked[index].setKey(key) }
         return false
     }
 
@@ -134,9 +132,8 @@ public struct SuperDropTrustBook: Codable, Equatable, Sendable {
     }
 
     public mutating func block(_ id: SuperDropID, name: String, now: Date) {
-        let key = trusted.first { $0.id == id }?.key
         trusted.removeAll { $0.id == id }
-        if !isBlocked(id), blocked.count < Self.maxEntries { blocked.append(SuperDropTrustEntry(id: id, name: name, since: now, key: key)) }
+        if !isBlocked(id), blocked.count < Self.maxEntries { blocked.append(SuperDropTrustEntry(id: id, name: name, since: now)) }
     }
 
     public mutating func unblock(_ id: SuperDropID) { blocked.removeAll { $0.id == id } }

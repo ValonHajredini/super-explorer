@@ -66,7 +66,7 @@ final class SuperDropTrust {
         guard SuperDropID.make(publicKeyX963: Data(key)) == id else { return }
         if lineKeys.count > 64 { lineKeys = [:] }
         lineKeys[id] = key
-        guard book.trustedEntry(id)?.key != key, book.isTrusted(id) || book.isBlocked(id) else { return }
+        guard book.trustedEntry(id)?.key != key, book.isTrusted(id) else { return }
         var changedBook = false
         store.update { changedBook = $0.noteKey(id, key: key) }
         if changedBook {

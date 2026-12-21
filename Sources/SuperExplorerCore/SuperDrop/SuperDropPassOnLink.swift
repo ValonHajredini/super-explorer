@@ -30,6 +30,21 @@ public enum SuperDropPassOnLink {
         return out
     }
 
+    /// What to do with a NEW incoming link while one that has not shown its first frame yet may hold the channel (§23.6). One such link is held at a time (NB14 §21.3: nothing else is
+    /// looked at while a computer nobody classified holds the channel), but a link that stays silent can never keep a real computer out for ever: a real one writes its first frame the moment
+    /// it is connected, so the silent holder is **evicted by the next arrival once it has been silent for half the cut-off** (5 s of the 10). A silent passer-by that reconnects every 10 s
+    /// therefore delays a real link by at most 5 s and a retry gets through; it never holds the channel against two arrivals in a row.
+    public enum Admission: Equatable, Sendable {
+        case take
+        case refuse
+        case evictSilentAndTake
+
+        public static func decide(silentHolderAge: Double?, idleSeconds: Double = SuperDropPassOnLink.idleSeconds) -> Admission {
+            guard let age = silentHolderAge else { return .take }
+            return age >= idleSeconds / 2 ? .evictSilentAndTake : .refuse
+        }
+    }
+
     public enum Verdict: Equatable, Sendable {
         /// Fewer than five bytes so far.
         case needMore
