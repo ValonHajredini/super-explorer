@@ -959,9 +959,31 @@ final class SuperDropExchanges {
         let model = SuperDropOutgoing(to: person, sources: files, sequence: sendCounter)
         outgoing.append(model)
         guard let endpoint else {
+            // NB15 (§22.5): a computer drawn from the helper's cache has no live endpoint yet. Nothing is sent to a cached computer: wait for the app's own
+            // discovery to find it, and say so when it does not.
+            if service.fromHelper.contains(peer.id) {
+                model.prepare = Task { [weak self, weak model, weak service] in
+                    let limit = Date().addingTimeInterval(SuperDropService.liveEndpointWaitSeconds)
+                    while Date() < limit {
+                        try? await Task.sleep(for: .milliseconds(200))
+                        guard !Task.isCancelled, let self, let model, let service, model.state == .preparing else { return }
+                        if let live = service.endpoint(of: peer.id) {
+                            self.begin(model, files: files, person: person, endpoint: live)
+                            return
+                        }
+                    }
+                    guard let model, model.state == .preparing else { return }
+                    model.set(.failed, reason: String(localized: "“\(person.name)” isn't answering right now."))
+                }
+                return
+            }
             model.set(.failed, reason: String(localized: "\(person.name) can’t be reached."))
             return
         }
+        begin(model, files: files, person: person, endpoint: endpoint)
+    }
+
+    private func begin(_ model: SuperDropOutgoing, files: [URL], person: SuperDropPerson, endpoint: NWEndpoint) {
         model.endpoint = endpoint
         let flag = model.cancelFlag
         model.prepare = Task { [weak self, weak model] in

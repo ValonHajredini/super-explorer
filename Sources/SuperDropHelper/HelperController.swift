@@ -24,6 +24,8 @@ final class HelperController {
     let receiver: HelperReceiver
     private(set) var notifier: any SuperDropNotifier
     private let menu: HelperMenu
+    /// NB15 (§22): the Bluetooth watch and the cache of what the helper saw while the app was closed.
+    let watch: HelperWatch
     private var timer: Timer?
     private var signalObservers: [NSObjectProtocol] = []
     private var server: E2ESocketServer?
@@ -75,6 +77,7 @@ final class HelperController {
         receiver = HelperReceiver(environment: environment, ops: ops)
         visibility = SuperDropVisibilityResolver(store: SuperDropVisibilityStore(settings: settings, readOnly: true), environment: environment)
         menu = HelperMenu()
+        watch = HelperWatch(environment: environment, settings: settings)
         ownVersion = Self.version(of: Bundle.main.bundleURL)
         if environment.isE2E {
             notifier = SuperDropFakeNotifier(authorization: environment.superDropNotifications ?? .allowed)
@@ -113,9 +116,13 @@ final class HelperController {
         for name in [SuperDropHandOverSignal.appChanged, SuperDropHandOverSignal.settingChanged, SuperDropHandOverSignal.trustChanged] {
             signalObservers.append(
                 center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.look() }
+                    MainActor.assumeIsolated {
+                        self?.watch.noteSignal()
+                        self?.look()
+                    }
                 })
         }
+        watch.observeSleep()
         startSeam()
         watchParent()
         askPermissionsOnce()
@@ -131,6 +138,7 @@ final class HelperController {
         shuttingDown = true
         timer?.invalidate()
         stopNetwork()
+        watch.finish(deleteCache: !SuperDropBackgroundSettings.read(settings).receiveWhenClosed)
         menu.remove()
         server?.stop()
         helperLock.unlock()
@@ -161,6 +169,7 @@ final class HelperController {
         case .active:
             goActive()
         }
+        watch.update(backgroundSwitch: switchOn, appRunning: appRunning, announcing: role == .active && network == .announcing, mode: mode)
         menu.refresh()
     }
 
@@ -250,7 +259,7 @@ final class HelperController {
         transport.start(
             hello: hello, announcing: wire != nil, parameters: { [weak self] in self?.receiver.listenerParameters() ?? NWParameters.tcp },
             onConnection: { [weak self] connection in self?.receiver.accept(connection: connection) },
-            onResults: { _ in },  // the helper does not look at the map
+            onResults: { [weak self] found in self?.watch.networkResults(found, ownID: self?.me?.id) },  // NB15: the cache takes what the browse finds
             onStatus: { [weak self] status in self?.problem = status.problem })
         network = .announcing
     }
@@ -259,6 +268,8 @@ final class HelperController {
     /// ID, so the next one to announce (the app) must not find ours still there. Lines that are already open go on.
     private func stopNetwork() {
         receiver.acceptsNew = false
+        // NB15 (§22.6): the radio goes first (advertising, scanning, the objects, the cache), THEN the network name is let go
+        watch.quiesce()
         transport?.stop()
         transport = nil
         announcingLock.unlock()
@@ -273,6 +284,8 @@ final class HelperController {
         receiver.cancelEverything()
         notifier.remove(ids: receiver.incoming.map { $0.transferID })
         stopNetwork()
+        // a switch that is off takes what the helper saw with it (§22.4)
+        watch.finish(deleteCache: !SuperDropBackgroundSettings.read(settings).receiveWhenClosed)
         menu.remove()
         helperLock.unlock()
         if relaunch {
@@ -546,6 +559,11 @@ final class HelperController {
             // what a click on a line of the status item's menu does (a menu cannot be clicked: tracking is modal)
             guard let identifier = p["identifier"] as? String else { throw SeamError("menu needs identifier") }
             return menu.press(identifier: identifier)
+        case "sleep":
+            // the Mac goes to sleep / wakes (a test cannot close a lid): nothing is sent or heard while it sleeps
+            guard let asleep = p["asleep"] as? Bool else { throw SeamError("sleep needs asleep (true|false)") }
+            watch.setAsleep(asleep)
+            return state()
         case "bundle.pretend-updated":
             pretendUpdated = true
             lastBundleCheck = .distantPast
@@ -605,6 +623,7 @@ final class HelperController {
             "permissionsAsked": permissionsAsked,
             "loginItem": ["status": loginItem.status.rawValue, "kind": loginItem.kind],
             "bundleIsCurrent": bundleIsCurrent,
+            "watch": watch.state(),
         ]
     }
 }

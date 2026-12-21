@@ -360,6 +360,8 @@ enum SuperDropProbe {
                 item["distance"] = SuperDropBluetoothCenter.shared.distanceWords(of: peer.id) ?? ""
                 // NB8 (§15.1): the road the map shows, and every road the computer was seen on, best first
                 item["road"] = service.shownRoad(of: peer.id)?.token ?? ""
+                item["fromHelper"] = service.fromHelper.contains(peer.id)  // NB15: drawn from the login helper's cache, no live endpoint yet
+                item["hasEndpoint"] = service.endpoint(of: peer.id) != nil
                 item["roadWord"] = service.shownRoad(of: peer.id)?.word ?? ""
                 item["roads"] = service.orderedRoads(of: peer.id).map(\.kind.token)
                 return item
@@ -371,6 +373,10 @@ enum SuperDropProbe {
         ]
         for (key, value) in SuperDropExchanges.shared.testState { result[key] = value }
         result["background"] = SuperDropBackground.shared.testState
+        result["ready"] = SuperDropReadyInBackground.shared.testState.merging([
+            "fromHelper": service.fromHelper.map(\.string).sorted(), "cacheDrawn": service.cacheDrawn, "cacheConfirmed": service.cacheConfirmed,
+            "discoveryHeld": service.discoveryHeldNow,
+        ]) { $1 }
         result["visibility"] = SuperDropVisibilityCenter.shared.testState.merging([
             "hiddenByMode": service.hiddenByMode, "republished": service.visibilityRepublished,
         ]) { $1 }

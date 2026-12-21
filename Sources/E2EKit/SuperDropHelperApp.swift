@@ -166,6 +166,10 @@ public actor SuperDropHelperApp {
         try await client.request("menu", ["identifier": identifier])
     }
 
+    /// NB15: the Mac goes to sleep (`true`) or wakes (`false`): a test cannot close a lid. Nothing is sent or heard while the helper believes the Mac sleeps.
+    @discardableResult
+    public func sleep(_ asleep: Bool) async throws -> JSONValue { try await client.request("sleep", ["asleep": asleep]) }
+
     /// Pretend the bundle on disk was replaced by another version (what an update does): the helper leaves at its next look.
     public func pretendUpdated() async throws { _ = try await client.request("bundle.pretend-updated") }
 

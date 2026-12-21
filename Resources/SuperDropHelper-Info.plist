@@ -35,6 +35,10 @@
     <false/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Super Drop keeps this Mac reachable for the files other computers send you with Super Drop, also while Super Explorer is closed.</string>
+    <!-- NB15: while Super Explorer is closed and Bluetooth is on for Super Drop, this helper listens for trusted computers near this Mac (2 s in every 30) and announces this one.
+         Only the helper's own bundle id is asked about by macOS, so the sentence names the helper. No Location key: Location is the app's alone (NB14). -->
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Super Drop uses Bluetooth to tell trusted computers next to you that this Mac is here and to see them, also while Super Explorer is closed. It sends no files over Bluetooth.</string>
     <key>NSDownloadsFolderUsageDescription</key>
     <string>Super Drop saves the files other computers send you in your Downloads folder.</string>
     <key>NSBonjourServices</key>

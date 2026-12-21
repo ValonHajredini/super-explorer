@@ -35,9 +35,11 @@ else
   fi
   echo "signing with: $IDENTITY"
   # hardened runtime + Apple's timestamp: what notarization (scripts/notarize.sh) asks for
-  # inside out (NB3b): the login helper (no entitlements: it asks Finder nothing) first, then the app that seals it. The two share the
+  # inside out (NB3b): the login helper (Bluetooth entitlement only: it asks Finder nothing) first, then the app that seals it. The two share the
   # Team ID, which is what lets the helper read the app's Keychain item and what X19's update check demands of nested code.
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$HELPER"
+  # NB15: the helper gets the Bluetooth entitlement (and nothing else: no Location, no Apple Events)
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" \
+    --entitlements "$(dirname "$0")/../Resources/SuperDropHelper.entitlements" "$HELPER"
   codesign --force --options runtime --timestamp --sign "$IDENTITY" \
     --entitlements "$(dirname "$0")/../Resources/SuperExplorer.entitlements" "$APP"
 fi

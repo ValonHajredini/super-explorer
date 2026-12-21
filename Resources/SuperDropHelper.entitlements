@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- NB15: the login helper keeps Bluetooth watch while Super Explorer is closed (CoreBluetooth). The same key the app has; Apple documents it as the Bluetooth entitlement and it does no harm outside the sandbox. The helper has NO Location key and NO Location entitlement (NB14), and no Apple Events: it asks Finder nothing. -->
+	<key>com.apple.security.device.bluetooth</key>
+	<true/>
+</dict>
+</plist>
