@@ -597,8 +597,21 @@ final class SuperDropService {
                 if book.markOffline(hello, lastSeen: now) != .unchanged { changes += 1 }
             }
         }
+        // NB16 (§23.2): a trusted computer a passed-on message names, that this Mac does not hear itself and that is not on the network, is on the map as "Reached through …"
+        var throughOthers: [SuperDropID: (relay: String, steps: Int)] = [:]
+        for (id, reach) in SuperDropPassOnCenter.shared.reachedNow where !drawn.contains(id) && !elsewhere.contains(id) && !trust.isBlocked(id) && id != book.me {
+            throughOthers[id] = (reach.relay, reach.steps)
+            if book.peers[id] == nil, let entry = trust.trustedEntry(id) {
+                let known = arrangement.entry(id)
+                let hello = SuperDropHello(
+                    id: id, name: entry.name.isEmpty ? SuperDropName.fallback(for: id) : entry.name,
+                    os: known?.os.map { SuperDropOS(token: $0) } ?? .other("other"), model: known?.model)
+                if book.markOffline(hello, lastSeen: reach.heardAt) != .unchanged { changes += 1 }
+            }
+        }
         for hello in hellos where book.upsert(hello) != .unchanged { changes += 1 }
         if book.setAnotherNetwork(elsewhere) { changes += 1 }
+        if book.setReachedThrough(throughOthers) { changes += 1 }
         if book.setLayoutPlaces(bluetooth.layoutPlacesNow) { changes += 1 }
         // what the arrangement book remembers about the computers announcing now (written at most once a minute per computer)
         for hello in hellos {
@@ -667,6 +680,29 @@ extension SuperDropService {
         let hosts = environment.isE2E && environment.superDropNetworkDir != nil ? ["127.0.0.1"] : SuperDropMyAddress.lanIPv4s()
         return SuperDropLocalAddresses.text(addresses: hosts, port: Int(port))
     }
+
+    /// NB16: the passed-on picture changed (a far computer appeared, moved on or was lost): the map is drawn again.
+    func passOnChanged() { applyRecords() }
+
+    /// NB16 (§23.8): can an ordinary line reach `id` at `endpoint` right now? A bare connection and hello, nothing sent (what a typed address does).
+    func probeRoad(to endpoint: NWEndpoint, expecting id: SuperDropID, completion: @escaping @MainActor (Bool) -> Void) {
+        guard started, let connectTLS else {
+            completion(false)
+            return
+        }
+        let session = SuperDropConnectSession(endpoint: endpoint, tls: connectTLS, expecting: id, timeoutSeconds: 2)
+        connectSessions.append(session)
+        session.onResult = { [weak self, weak session] result in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let self, let session { self.connectSessions.removeAll { $0 === session } }
+                    if case .found = result { completion(true) } else { completion(false) }
+                }
+            }
+        }
+        session.start()
+    }
+
 
     /// Reach the computer at an address the person typed (§19.4): an ordinary line, the certificate gives its ID, its hello says who it is; nothing is sent.
     /// It never skips what the other computer decides (it may refuse), and what this Mac decides (a blocked computer is not added).

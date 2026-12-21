@@ -35,6 +35,8 @@ final class SuperDropIncoming: TransferQuestionCard {
     /// NB7: the sender speaks pairing (its code will come unless this computer trusts it) and when the question arrived.
     let peerPairs: Bool
     let asked = Date()
+    /// NB16 (§23.6): the question came sealed through other computers: its message number (hex). There is no line yet, so no session.
+    fileprivate(set) var passedOn: String?
     /// The names this Mac changes (or changed) to be able to write the transfer (NB5); nil = none.
     private(set) var names: SuperDropNamesReport?
     /// This computer's name, for "N names were changed on …".
@@ -72,6 +74,20 @@ final class SuperDropIncoming: TransferQuestionCard {
         self.tooLargeLimit = tooLargeLimit
         self.computerName = computerName
         self.session = session
+        transferID = offer.id
+        questionState = SuperDropQuestionState(hasRoom: hasRoom)
+    }
+
+    /// NB16 (§23.6): a question that arrived sealed over Bluetooth. It is judged by the same admitter before this exists; Accept answers (sealed) instead of starting a line.
+    init(passedOn number: String, from: SuperDropPerson, offer: SuperDropOffer, hasRoom: Bool, computerName: String) {
+        passedOn = number
+        self.from = from
+        self.offer = offer
+        self.hasRoom = hasRoom
+        tooLargeLimit = nil
+        peerPairs = false
+        self.computerName = computerName
+        session = nil
         transferID = offer.id
         questionState = SuperDropQuestionState(hasRoom: hasRoom)
     }
@@ -222,6 +238,8 @@ final class SuperDropOutgoing: Identifiable {
     @ObservationIgnored fileprivate var peakLines = 1
     @ObservationIgnored fileprivate var chosenRoad: SuperDropRoadKind?
     @ObservationIgnored fileprivate var probing = false
+    /// NB16: this send asked through other computers (§23.6).
+    fileprivate(set) var passedOn = false
 
     init(to: SuperDropPerson, sources: [URL], sequence: Int) {
         self.to = to
@@ -516,8 +534,12 @@ final class SuperDropExchanges {
         if incoming.count > 24 { incoming.removeAll { !$0.isOpen && $0.state != .receiving && $0.state != .paused && $0.state != .noContact && incoming.count > 24 } }
         // NB9 (§16.7): "Accept without asking" — only for the ID the TLS handshake proved (`question.peer`), never for a name, and only while every other check says yes:
         // no room or a file the disk cannot hold is still the card's "can't accept". The notification says what is coming; the TR1 row is the usual one.
-        if SuperDropAutoAccept.applies(to: question.peer, trust: SuperDropTrust.shared.book), question.hasRoom, question.tooLargeLimit == nil {
-            autoAccepted += 1
+        // NB16 (§23.8): the person already said yes to this very question through a sealed answer; its one-time ticket opens it here without a second card
+        let ticketed =
+            question.hasRoom && question.tooLargeLimit == nil
+            && SuperDropPassOnCenter.shared.spendTicket(question.offer.ticket, sender: question.peer, items: UInt32(clamping: question.offer.top), bytes: UInt64(max(0, question.offer.size)))
+        if ticketed || (SuperDropAutoAccept.applies(to: question.peer, trust: SuperDropTrust.shared.book) && question.hasRoom && question.tooLargeLimit == nil) {
+            autoAccepted += ticketed ? 0 : 1
             if answer(model, .accept, via: .automatic) { SuperDropNotifications.shared.announceReceiving(model) }
             return
         }
@@ -658,6 +680,11 @@ final class SuperDropExchanges {
     func answer(_ model: SuperDropIncoming, _ answer: SuperDropAnswer, via route: SuperDropAnswerRoute) -> Bool {
         guard model.state == .asking, model.resolve({ $0.answer(answer, via: route) }) else { return false }
         answerLog.append(AnswerRecord(transferID: model.transferID, via: route.rawValue, outcome: answer.rawValue))
+        if let number = model.passedOn {
+            answerPassedOn(model, number: number, answer)
+            questionsChanged()
+            return true
+        }
         switch answer {
         case .accept: begin(model)
         case .decline: model.session?.decline()
@@ -979,10 +1006,119 @@ final class SuperDropExchanges {
                 }
                 return
             }
-            model.set(.failed, reason: String(localized: "\(person.name) can’t be reached."))
+            // NB16 (§23.8): the network found nothing: a sealed question through the computers in between, when this Mac may and has the key
+            if case .passOn(let token, _) = SuperDropPassOnCenter.shared.route(to: person.id) {
+                beginPassedOn(model, files: files, person: person, token: token)
+                return
+            }
+            let lack = SuperDropPassOnCenter.shared.lastRoute == "not reached through anyone" ? String(localized: "\(person.name) can’t be reached.") : SuperDropPassOnText.cannotReach(person.name)
+            model.set(.failed, reason: lack)
             return
         }
         begin(model, files: files, person: person, endpoint: endpoint)
+    }
+
+    // MARK: NB16 — asking a computer that is out of reach (§23.6)
+
+    private func beginPassedOn(_ model: SuperDropOutgoing, files: [URL], person: SuperDropPerson, token: [UInt8]) {
+        model.passedOn = true
+        let flag = model.cancelFlag
+        model.prepare = Task { [weak self, weak model] in
+            let environment = AppServices.shared.environment
+            let result = await Self.walk(files, flag: flag, hostile: environment.superDropHostileSender, standIn: environment.superDropReceiverRules == .windows)
+            guard let self, let model, model.state == .preparing else { return }
+            switch result {
+            case .failure(let failure):
+                if failure == .cancelled { model.set(.cancelled) } else { model.set(.failed, reason: Self.words(failure)) }
+            case .success(let manifest):
+                model.setOffer(manifest.offer(), manifest: manifest)
+                guard SuperDropPassOnCenter.shared.sendQuestion(for: model, offer: manifest.offer(), token: token) else {
+                    model.set(.failed, reason: SuperDropPassOnText.cannotReach(person.name))
+                    return
+                }
+                model.set(.waiting)
+            }
+        }
+    }
+
+    /// The far computer said yes and a road to it is known: the files go over the ordinary line, with the ticket in the offer so it asks nothing twice.
+    func passedOnAccepted(_ model: SuperDropOutgoing, endpoint: NWEndpoint, ticket: [UInt8]) {
+        guard model.isActive, model.state == .waiting, var offer = model.offer else { return }
+        offer.ticket = SuperDropSignal.hex(ticket)
+        model.offer = offer
+        model.endpoint = endpoint
+        start(model)
+    }
+
+    func passedOnDeclined(_ model: SuperDropOutgoing) {
+        guard model.isActive else { return }
+        model.set(.declined)
+    }
+
+    func passedOnNoRoad(_ model: SuperDropOutgoing, sentence: String) {
+        guard model.isActive else { return }
+        model.set(.failed, reason: sentence)
+        PlainAlert.present(
+            on: AppServices.shared.windows.focused?.window, title: sentence, detail: String(localized: "Super Drop sends files over a network. Join the same network and try again."),
+            buttons: [String(localized: "OK")], style: .informational) { _ in }
+    }
+
+    func passedOnNoAnswer(_ model: SuperDropOutgoing) {
+        guard model.isActive, model.state == .waiting || model.state == .preparing else { return }
+        model.set(.noAnswer)
+    }
+
+    // the far side
+
+    /// A sealed question that passed the admitter: the same card as a direct one (no line yet).
+    func passedOnQuestionArrived(_ ask: SuperDropPassOnCenter.AskedQuestion, number: String) {
+        let name = SuperDropName.clean(ask.senderName).isEmpty ? SuperDropName.fallback(for: ask.sender) : SuperDropName.clean(ask.senderName)
+        SuperDropTrust.shared.noteName(ask.sender, name: name)
+        let os = SuperDropService.shared.peers.first { $0.id == ask.sender }?.hello.os ?? SuperDropOS(token: "")
+        let top = Int(ask.files)
+        let text = ask.text.isEmpty ? Formatting.itemCount(top) : ask.text
+        let offer = SuperDropOffer(
+            id: number, count: top, folders: 0, size: Int64(clamping: ask.totalBytes), top: top, items: [SuperDropOfferItem(name: top == 1 ? text : Formatting.itemCount(top))])
+        let destination = Self.downloads()
+        let hasRoom = SuperDropReceiving.hasRoom(size: offer.size, available: AppServices.shared.environment.superDropFreeBytes ?? Self.freeBytes(in: destination))
+        let model = SuperDropIncoming(passedOn: number, from: SuperDropPerson(id: ask.sender, name: name, os: os), offer: offer, hasRoom: hasRoom, computerName: me?.name ?? "")
+        incoming.append(model)
+        if incoming.count > 24 { incoming.removeAll { !$0.isOpen && $0.state != .receiving && $0.state != .paused && $0.state != .noContact && incoming.count > 24 } }
+        questionsShown += 1
+        questionsChanged()
+        if !NSApp.isActive {
+            attentionRequests += 1
+            NSApp.requestUserAttention(.informationalRequest)
+        }
+    }
+
+    func passedOnExpired(number: String) {
+        guard let model = incoming.last(where: { $0.passedOn == number }), model.state == .asking else { return }
+        _ = model.resolve { $0.expire() }
+        model.setState(.timedOut)
+        questionsChanged()
+    }
+
+    private func answerPassedOn(_ model: SuperDropIncoming, number: String, _ answer: SuperDropAnswer) {
+        let center = SuperDropPassOnCenter.shared
+        switch answer {
+        case .decline:
+            center.declined(number: number)
+            model.setState(.declined)
+        case .accept:
+            model.setState(.receiving)
+            center.accepted(number: number) { [weak self, weak model] road, sentence in
+                guard let self, let model else { return }
+                // the transfer itself arrives as an ordinary line with the ticket, as its own entry; this one has done its work
+                self.incoming.removeAll { $0 === model }
+                if !road, let sentence {
+                    PlainAlert.present(
+                        on: AppServices.shared.windows.focused?.window, title: sentence, detail: String(localized: "Super Drop sends files over a network. Join the same network and try again."),
+                        buttons: [String(localized: "OK")], style: .informational) { _ in }
+                }
+                self.questionsChanged()
+            }
+        }
     }
 
     private func begin(_ model: SuperDropOutgoing, files: [URL], person: SuperDropPerson, endpoint: NWEndpoint) {

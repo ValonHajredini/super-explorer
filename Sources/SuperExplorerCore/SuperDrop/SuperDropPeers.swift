@@ -13,10 +13,14 @@ public struct SuperDropPeer: Equatable, Sendable, Identifiable {
     public var layoutPlace: SuperDropPlacement?
     /// NB13 (§20.9.3): heard by Bluetooth, trusted, and not on this network's map: drawn dotted, "On another network", nothing can be sent.
     public var anotherNetwork = false
+    /// NB16 (§23.9): a computer this one does not hear itself, passed on by another: the relay's name text (empty = "another computer") and the steps. `nil` = not that.
+    public var reachedThrough: String?
+    public var steps = 0
     /// The place the map draws it at, by what decides: the person's hand, else the layout, else `nil` (its slot).
     public var shownPlace: SuperDropPlacement? { placement ?? layoutPlace }
     public var id: SuperDropID { hello.id }
-    public var isOffline: Bool { lastSeen != nil }
+    /// Grey (§17.5): a trusted computer that is not announcing. NB16: one that another computer passes on is not grey while it is passed on (it keeps its `lastSeen` for when that ends).
+    public var isOffline: Bool { lastSeen != nil && reachedThrough == nil }
     public init(hello: SuperDropHello, slot: Int, placement: SuperDropPlacement? = nil, lastSeen: Date? = nil) {
         self.hello = hello
         self.slot = slot
@@ -172,6 +176,21 @@ public struct SuperDropPeerBook: Equatable, Sendable {
             let now = ids.contains(id) && peers[id]?.isOffline == true
             if peers[id]?.anotherNetwork != now {
                 peers[id]?.anotherNetwork = now
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /// NB16: which grey (trusted, not announcing) computers are reached through another, and how (their relay's name, steps). Returns true when something changed.
+    @discardableResult
+    public mutating func setReachedThrough(_ via: [SuperDropID: (relay: String, steps: Int)]) -> Bool {
+        var changed = false
+        for id in Array(peers.keys) {
+            let now = peers[id]?.lastSeen != nil ? via[id] : nil
+            if peers[id]?.reachedThrough != now?.relay || peers[id]?.steps != (now?.steps ?? 0) {
+                peers[id]?.reachedThrough = now?.relay
+                peers[id]?.steps = now?.steps ?? 0
                 changed = true
             }
         }

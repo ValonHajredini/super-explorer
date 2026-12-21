@@ -72,6 +72,9 @@ final class SuperDropBluetoothCenter {
     @ObservationIgnored private let signalStore: SuperDropSignalStore
     @ObservationIgnored private var ranges = SuperDropRangeBook()
     @ObservationIgnored private var lastHeard: [String: Double] = [:]
+    /// NB16 (§23.10): every signal heard, strangers too, by its 12-byte token (hex): the distances a "who is near" message carries. Never kept past a minute.
+    @ObservationIgnored private var tokenRanges = SuperDropRangeBook()
+    @ObservationIgnored private var tokenLast: [String: Double] = [:]
     @ObservationIgnored private var strangerTokens: Set<String> = []
     @ObservationIgnored private var resolved: [String: (id: String?, at: Double)] = [:]
     @ObservationIgnored private var told: [String: (epoch: UInt64, tokens: [String])] = [:]
@@ -204,7 +207,8 @@ final class SuperDropBluetoothCenter {
                 self?.radioState = state
                 self?.reconcile()
             }
-            (made as? any SuperDropLinkRadio)?.onIncomingLink = { link in SuperDropShareCenter.shared.incoming(link: link) }
+            // NB16 (§23.7): the first frame of a link says what it is: 0x10 / 0x11 are passed-on messages, anything else is NB14's share channel as before
+            (made as? any SuperDropLinkRadio)?.onIncomingLink = { link in SuperDropPassOnCenter.shared.incoming(link: link) }
             radio = made
             radioState = made.state
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
@@ -312,6 +316,7 @@ final class SuperDropBluetoothCenter {
         guard SuperDropSignal.isSignal(advertisement) else { return }
         let hex = SuperDropSignal.hex(advertisement)
         let t = now
+        noteToken(advertisement, rssi: rssi, at: t)
         var who: String?
         if let known = resolved[hex], known.id != nil || t - known.at < 5 {
             who = known.id
@@ -350,6 +355,66 @@ final class SuperDropBluetoothCenter {
 
     @ObservationIgnored private(set) var linksOpened = 0
 
+    // MARK: NB16 (§23): what the passing on needs from the radio
+
+    private func noteToken(_ advertisement: [UInt8], rssi: Int, at t: Double) {
+        let token = SuperDropSignal.hex(Array(advertisement.dropFirst(4).prefix(SuperDropPassOn.tokenBytes)))
+        guard !ownTokenSet.contains(token) else { return }
+        if tokenLast[token] == nil, tokenLast.count >= 64 { return }
+        tokenRanges.add(speaker: token, rssi: rssi)
+        tokenLast[token] = t
+    }
+
+    /// The tokens this computer advertises in the epochs around now (12 bytes, hex): a message addressed to one of them is for this Mac.
+    var ownTokenSet: Set<String> {
+        guard let key = signalStore.ownIfAny() else { return [] }
+        let e = epoch
+        return Set([e &- 1, e, e + 1].map { SuperDropSignal.advertisedTokenHex(key: key, epoch: $0) })
+    }
+
+    /// The token this computer advertises now (12 bytes), for the "reply" of a sealed question.
+    var ownTokenNow: [UInt8]? {
+        guard let key = signalStore.ownIfAny() else { return nil }
+        return Array(SuperDropSignal.token(key: key, epoch: epoch).prefix(SuperDropPassOn.tokenBytes))
+    }
+
+    /// Every token heard in the last minute (hex), and the ones with a distance (metres).
+    var heardTokens: Set<String> { Set(tokenLast.keys) }
+    var measuredTokens: [(token: [UInt8], metres: Double)] {
+        tokenRanges.heard.compactMap { token, filter in
+            guard let d = filter.known, let bytes = SuperDropSignal.bytes(hex: token) else { return nil }
+            return (bytes, d)
+        }.sorted { $0.metres < $1.metres }
+    }
+
+    /// The window tokens of a computer this Mac holds the signal key of, for each epoch around now: how a far computer's token is recognised (§23.2).
+    func windowTokens(of id: SuperDropID) -> Set<String> {
+        guard let key = signalStore.held()[id.string] else { return [] }
+        let e = epoch
+        return Set([e &- 1, e, e + 1].map { SuperDropSignal.advertisedTokenHex(key: key, epoch: $0) })
+    }
+
+    /// The name of a computer for a token: the ID of the held key it belongs to (the same resolver as a direct advertisement), or nil.
+    func resolve(token hex: String) -> String? {
+        guard let bytes = SuperDropSignal.bytes(hex: hex) else { return nil }
+        return resolve(SuperDropSignal.magic + bytes)
+    }
+
+    /// Open a link to whichever computer advertises `token` (12 bytes) right now; nil when none is in reach.
+    func openLink(toToken token: [UInt8], completion: @escaping @MainActor ((any SuperDropRadioLink)?) -> Void) {
+        guard let radio = radio as? any SuperDropLinkRadio, radio.state == .ready else {
+            completion(nil)
+            return
+        }
+        radio.connect(where: { advertisement in Array(advertisement.dropFirst(4).prefix(SuperDropPassOn.tokenBytes)) == token }, completion: completion)
+    }
+
+    /// NB16: the far computers changed: lay the map out again at the next tick.
+    func farChanged() { dirty = true }
+
+    /// Whether the radio can carry a link right now (the passing on needs one).
+    var canLink: Bool { (radio as? any SuperDropLinkRadio)?.state == .ready }
+
     private func resolve(_ advertisement: [UInt8]) -> String? {
         if let id = SuperDropSignal.resolve(held: signalStore.held(), unix: now, heard: advertisement) { return id }
         let e = epoch
@@ -369,10 +434,12 @@ final class SuperDropBluetoothCenter {
         // the ones not heard for a minute are no longer "here"
         let live = Set(lastHeard.filter { t - $0.value < Self.hereSeconds }.keys)
         for gone in lastHeard.keys where !live.contains(gone) { lastHeard[gone] = nil; ranges.forget(speaker: gone) }
+        for gone in tokenLast.keys where t - (tokenLast[gone] ?? 0) >= Self.hereSeconds { tokenLast[gone] = nil; tokenRanges.forget(speaker: gone) }
         let wasDirty = dirty
         if force || dirty || live.count != distances.count { refreshKnown(live: live) }
         if stored.arrangeByDistance, force || (wasDirty && t - lastLayout >= 2) { applyLayout() }
         pullIfDue(t)
+        SuperDropPassOnCenter.shared.tick(bluetooth: self)  // NB16: who-is-near every 15 s, the far book's expiry
     }
 
     /// Distances and the "here now" sets, for the map, the offer and the signal lines' snapshot.
@@ -425,15 +492,21 @@ final class SuperDropBluetoothCenter {
         for (key, d) in ranges.pairs(me: meText) { pairs[SuperDropPairKeyOf(key.a, key.b)] = d }
         for (id, d) in seededNow where pairs[SuperDropPairKeyOf(meText, id)] == nil { pairs[SuperDropPairKeyOf(meText, id)] = d }  // NB15: the helper's last distances
         let onMap = Set(service.peers.map(\.id.string))
+        // NB16 (§23.10): the distances passed on count too, each step half as much as the one before; a token nobody here knows is a node that is not drawn ("tok:…")
+        var scales: [SuperDropPairKeyOf<String>: Double] = [:]
+        for edge in SuperDropPassOnCenter.shared.layoutEdges(me: meText, bluetooth: self) {
+            let key = SuperDropPairKeyOf(edge.a, edge.b)
+            if pairs[key] == nil { pairs[key] = edge.metres; if edge.factor < 1 { scales[key] = edge.factor } }
+        }
         var ids = Set<String>()
         for key in pairs.keys {
-            for x in [key.a, key.b] where x != meText && onMap.contains(x) { ids.insert(x) }
+            for x in [key.a, key.b] where x != meText && (onMap.contains(x) || x.hasPrefix("tok:")) { ids.insert(x) }
         }
         var anchors: [String: Double] = [:]
         for text in stored.anchors {
             if let peer = service.peers.first(where: { $0.id.string == text }), let place = peer.placement { anchors[text] = place.angle }
         }
-        let wanted = SuperDropLayout.arrange(me: meText, ids: ids.sorted(), pairs: pairs, shown: shownMetres, anchors: anchors)
+        let wanted = SuperDropLayout.arrange(me: meText, ids: ids.sorted(), pairs: pairs, shown: shownMetres, anchors: anchors, edgeScales: scales)
         let next = SuperDropLayout.threshold(shown: shownMetres, new: wanted)
         for (id, point) in next where shownMetres[id] != point {
             layoutMoves += 1
