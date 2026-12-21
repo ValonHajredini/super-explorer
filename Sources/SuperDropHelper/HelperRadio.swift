@@ -181,7 +181,7 @@ final class HelperFolderRadio: HelperRadio {
     func stop() {
         timer?.invalidate()
         timer = nil
-        if let directory { try? FileManager.default.removeItem(at: directory.appendingPathComponent("adv-\(pid).json")) }
+        if let directory { SuperDropStandInAir.remove(directory: directory, pid: pid) }
         advertisement = nil
         listening = false
         onHeard = nil
@@ -189,49 +189,24 @@ final class HelperFolderRadio: HelperRadio {
 
     private func writeFile() {
         guard let directory else { return }
-        let url = directory.appendingPathComponent("adv-\(pid).json")
         guard let advertisement, state == .ready else {
-            try? FileManager.default.removeItem(at: url)
+            SuperDropStandInAir.remove(directory: directory, pid: pid)
             return
         }
-        let object: [String: Any] = ["adv": SuperDropSignal.hex(advertisement), "at": at ?? [], "t": Date().timeIntervalSince1970, "pid": Int(pid)]
-        if let data = try? JSONSerialization.data(withJSONObject: object) { try? data.write(to: url, options: .atomic) }
+        SuperDropStandInAir.write(advertisement: advertisement, at: at, directory: directory, pid: pid)
         lastWrite = Date()
     }
 
     private func poll() {
         guard state == .ready, let directory else { return }
         if advertisement != nil, Date().timeIntervalSince(lastWrite) > 1 { writeFile() }  // the heartbeat
-        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
         // no link: a request for this process is dropped, so the asking side sees nothing come up
-        for file in files where file.lastPathComponent.hasPrefix("connect-\(pid)-") { try? FileManager.default.removeItem(at: file) }
+        if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            for file in files where file.lastPathComponent.hasPrefix("connect-\(pid)-") { try? FileManager.default.removeItem(at: file) }
+        }
         guard listening, let mine = at, mine.count == 2 else { return }
         step &+= 1
-        let now = Date().timeIntervalSince1970
-        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where file.lastPathComponent.hasPrefix("adv-") {
-            guard file.lastPathComponent != "adv-\(pid).json", let data = try? Data(contentsOf: file),
-                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                let text = object["adv"] as? String, let bytes = SuperDropSignal.bytes(hex: text), SuperDropSignal.isSignal(bytes),
-                let there = object["at"] as? [Double], there.count == 2, let beat = object["t"] as? Double, now - beat < 4,
-                let speaker = object["pid"] as? Int
-            else { continue }
-            let d = max(0.1, hypot(mine[0] - there[0], mine[1] - there[1]))
-            let rssi = SuperDropRanging.p1m - 10 * SuperDropRanging.exponent * log10(d) + Self.noise(listener: Int(pid), speaker: speaker, step: step) * 2.5
-            onHeard?(bytes, Int(rssi.rounded()))
-        }
-    }
-
-    /// The same seeded, roughly normal noise as the app's stand-in.
-    private static func noise(listener: Int, speaker: Int, step: UInt64) -> Double {
-        func mix(_ value: UInt64) -> UInt64 {
-            var z = value &+ 0x9E3779B97F4A7C15
-            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-            return z ^ (z >> 31)
-        }
-        let key = mix(UInt64(truncatingIfNeeded: listener) &* 0x100000001B3 ^ mix(UInt64(truncatingIfNeeded: speaker)))
-        var sum = 0.0
-        for k in 0..<4 { sum += Double(mix(key &+ step &* 4 &+ UInt64(k)) >> 11) / Double(1 << 53) }
-        return (sum - 2) / (4.0 / 12.0).squareRoot()
+        // the format of the air is Core's, shared with the app's stand-in (`SuperDropStandInAir`)
+        for hit in SuperDropStandInAir.heard(directory: directory, listener: pid, at: mine, step: step) { onHeard?(hit.bytes, hit.rssi) }
     }
 }

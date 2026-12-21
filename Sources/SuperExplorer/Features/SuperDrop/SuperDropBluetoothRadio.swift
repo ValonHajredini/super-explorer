@@ -196,7 +196,7 @@ final class SuperDropFolderRadio: SuperDropRadio, SuperDropLinkRadio {
     func stop() {
         timer?.invalidate()
         timer = nil
-        if let directory { try? FileManager.default.removeItem(at: directory.appendingPathComponent("adv-\(pid).json")) }
+        if let directory { SuperDropStandInAir.remove(directory: directory, pid: pid) }
         onHeard = nil
         onState = nil
     }
@@ -205,13 +205,11 @@ final class SuperDropFolderRadio: SuperDropRadio, SuperDropLinkRadio {
 
     private func writeFile() {
         guard let directory else { return }
-        let url = directory.appendingPathComponent("adv-\(pid).json")
         guard let advertisement else {
-            try? FileManager.default.removeItem(at: url)
+            SuperDropStandInAir.remove(directory: directory, pid: pid)
             return
         }
-        let object: [String: Any] = ["adv": SuperDropSignal.hex(advertisement), "at": at ?? [], "t": Date().timeIntervalSince1970, "pid": Int(pid)]
-        if let data = try? JSONSerialization.data(withJSONObject: object) { try? data.write(to: url, options: .atomic) }
+        SuperDropStandInAir.write(advertisement: advertisement, at: at, directory: directory, pid: pid)
         lastWrite = Date()
     }
 
@@ -219,39 +217,10 @@ final class SuperDropFolderRadio: SuperDropRadio, SuperDropLinkRadio {
         guard state == .ready else { return }
         if advertisement != nil, Date().timeIntervalSince(lastWrite) > 1 { writeFile() }  // the heartbeat
         acceptLinks()
-        guard listening, let directory, let mine = at, mine.count == 2,
-            let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        else { return }
+        guard listening, let directory, let mine = at, mine.count == 2 else { return }
         step &+= 1
-        let now = Date().timeIntervalSince1970
-        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where file.lastPathComponent.hasPrefix("adv-") {
-            guard file.lastPathComponent != "adv-\(pid).json", let data = try? Data(contentsOf: file),
-                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                let text = object["adv"] as? String, let bytes = SuperDropSignal.bytes(hex: text), SuperDropSignal.isSignal(bytes),
-                let there = object["at"] as? [Double], there.count == 2, let beat = object["t"] as? Double, now - beat < 4,
-                let speaker = object["pid"] as? Int
-            else { continue }
-            let d = max(0.1, hypot(mine[0] - there[0], mine[1] - there[1]))
-            let rssi = SuperDropRanging.p1m - 10 * SuperDropRanging.exponent * log10(d) + Self.noise(listener: Int(pid), speaker: speaker, step: step) * 2.5
-            onHeard?(bytes, Int(rssi.rounded()))
-        }
-    }
-
-    /// A seeded, roughly normal number (the sum of four uniforms, scaled to a standard deviation of 1). Every uniform goes through SplitMix64's finalizer:
-    /// a plain multiplicative generator keyed on the step gave numbers that drift slowly from one step to the next, which is not what a radio does.
-    private static func noise(listener: Int, speaker: Int, step: UInt64) -> Double {
-        func mix(_ value: UInt64) -> UInt64 {
-            var z = value &+ 0x9E3779B97F4A7C15
-            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-            return z ^ (z >> 31)
-        }
-        let key = mix(UInt64(truncatingIfNeeded: listener) &* 0x100000001B3 ^ mix(UInt64(truncatingIfNeeded: speaker)))
-        var sum = 0.0
-        for k in 0..<4 {
-            sum += Double(mix(key &+ step &* 4 &+ UInt64(k)) >> 11) / Double(1 << 53)
-        }
-        return (sum - 2) / (4.0 / 12.0).squareRoot()
+        // NB15: the format of the air is Core's (`SuperDropStandInAir`), shared with the login helper's stand-in
+        for hit in SuperDropStandInAir.heard(directory: directory, listener: pid, at: mine, step: step) { onHeard?(hit.bytes, hit.rssi) }
     }
 }
 
@@ -261,19 +230,12 @@ extension SuperDropFolderRadio {
     /// A link is four files in the air: `link-<id>.i2r` and `.r2i` (append-only byte streams), `.up` (the answerer picked it up) and one `.closed-i` / `.closed-r` marker per side.
     /// A request is `connect-<pid of the answerer>-<id>.json`.
     func connect(where matches: @MainActor @escaping ([UInt8]) -> Bool, completion: @escaping @MainActor ((any SuperDropRadioLink)?) -> Void) {
-        guard state == .ready, let directory, let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+        guard state == .ready, let directory else {
             completion(nil)
             return
         }
-        let now = Date().timeIntervalSince1970
         var target: Int?
-        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where file.lastPathComponent.hasPrefix("adv-") {
-            guard let data = try? Data(contentsOf: file), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                let text = object["adv"] as? String, let bytes = SuperDropSignal.bytes(hex: text), SuperDropSignal.isSignal(bytes),
-                let beat = object["t"] as? Double, now - beat < 4, let speaker = object["pid"] as? Int, speaker != Int(pid), matches(bytes)
-            else { continue }
-            target = speaker
-        }
+        for air in SuperDropStandInAir.live(directory: directory) where air.speaker != Int(pid) && matches(air.bytes) { target = air.speaker }
         guard let target else {
             completion(nil)
             return
