@@ -40,4 +40,9 @@ public enum SuperDropPassOnText {
     public static func senderNoNetwork(this: String, other: String) -> String { "There’s no network between this \(this) and \(other), so nothing was sent." }
     public static func receiverNoNetwork(this: String, other: String) -> String { "There’s no network between this \(this) and \(other), so nothing was sent." }
     public static func cannotReach(_ name: String) -> String { "“\(name)” can’t be reached right now." }
+
+    /// The map's line under a far computer: the relay's name when it is trusted or visible, else "another computer" (`relay` empty). Never a name this Mac does not know.
+    public static func reachedThrough(_ relay: String) -> String {
+        relay.isEmpty ? "Reached through another computer" : "Reached through \(relay)"
+    }
 }

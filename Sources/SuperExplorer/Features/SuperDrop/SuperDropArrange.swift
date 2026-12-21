@@ -145,7 +145,9 @@ nonisolated struct SuperDropListRow: Identifiable, Equatable, Sendable {
         let exchanges = SuperDropExchanges.shared
         return service.peers.map { peer in
             var status = ""
-            if let seen = peer.lastSeen {
+            if let via = peer.reachedThrough {
+                status = SuperDropPassOnText.reachedThrough(via)
+            } else if let seen = peer.lastSeen {
                 status = SuperDropLastSeen.text(since: seen, now: service.clock)
             }
             if let outgoing = exchanges.outgoing(for: peer.id), outgoing.isActive || outgoing.state == .noContact || outgoing.state == .paused {

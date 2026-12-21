@@ -350,6 +350,8 @@ enum SuperDropProbe {
                 item["slot"] = peer.slot
                 // NB10: grey, when last seen, the colour it announces, where it was put, what a screen reader is offered, the node's label
                 item["offline"] = peer.isOffline
+                item["via"] = peer.reachedThrough.map { $0.isEmpty ? "another computer" : $0 } ?? ""  // NB16: who passes it on ("" = not passed on)
+                item["steps"] = peer.steps
                 item["lastSeen"] = peer.lastSeen.map { SuperDropLastSeen.text(since: $0, now: service.clock) } ?? ""
                 item["colour"] = peer.hello.colour ?? ""
                 item["actions"] = SuperDropArrange.actions(for: peer.id, offline: peer.isOffline).map(\.title)
@@ -381,6 +383,8 @@ enum SuperDropProbe {
             "hiddenByMode": service.hiddenByMode, "republished": service.visibilityRepublished,
         ]) { $1 }
         result["receiveFolder"] = SuperDropReceiveCenter.shared.testState
+        result["passOn"] = SuperDropPassOnCenter.shared.testState  // NB16: counts only for what this Mac passes on for others; the far computers it reaches and how
+
         result["bluetooth"] = SuperDropBluetoothCenter.shared.testState
         result["shareWifi"] = SuperDropShareCenter.shared.testState
         result["mapRing"] = SuperDropMapProbe.ring
