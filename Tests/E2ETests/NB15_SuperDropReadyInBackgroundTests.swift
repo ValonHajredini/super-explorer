@@ -103,8 +103,8 @@ struct SuperDropReadyInBackgroundTests {
             // the app closes: it leaves the window and stops its radio before it lets go of its lock
             await office.app.quit()
             let leaving = Date().addingTimeInterval(10)
-            while !room.advertisements().filter({ $0 != "" }).isEmpty, room.advertisements().count > 1, Date() < leaving { try await Task.sleep(for: .milliseconds(100)) }
-            #expect(room.advertisements().count <= 1, "Office's app left the air: \(room.advertisements())")
+            while room.advertisements().count > 2, Date() < leaving { try await Task.sleep(for: .milliseconds(100)) }
+            #expect(room.advertisements().count == 2, "only Anna and Zoe are in the air once Office's app left: \(room.advertisements())")
             let started = Date()
             let h = try await SuperDropReceiveWhenClosedTests.helper(of: office, room.net, env: Self.helperEnv(room))
             helper = h
@@ -461,7 +461,11 @@ struct SuperDropReadyMapTests {
             let made = try await SuperDropSendAnywhereTests.fileAndSelect(office, "Report.pdf")
             let listed = SuperDropSendAnywhereTests.send(try await office.app.state())["menu"].array
             #expect(listed.compactMap { $0["name"].string } == ["ANNA-MBP"], "Send with Super Drop lists the cached computer: \(listed)")
-            try await SuperDropSendAnywhereTests.rightClickMenu(office, made.path, ["Send with Super Drop"])  // opens (kept) menu; submenu read below
+            let before = try await office.app.state().feature("contextmenu")["popups"].int ?? 0
+            try await office.app.rightClick(identifier: "entry:\(made.path)")
+            try await office.app.waitUntil("a context menu was built") { ($0.feature("contextmenu")["popups"].int ?? 0) > before }
+            let line = try await office.app.menu(["Context Menu", "Send with Super Drop", "ANNA-MBP"], perform: false)
+            #expect(line.found && line.enabled, "the cached computer is a line of the right-click menu: \(line)")
             let outline = try await office.app.state().feature("contextmenu")["lastOutline"].strings
             #expect(outline.contains { $0.contains("Send with Super Drop") }, "\(outline)")
 
