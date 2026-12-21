@@ -340,7 +340,8 @@ struct SuperDropMapView: View {
                     node(
                         id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
                         subtitle: peerSubtitle(peer), diameter: nodeSize, isMe: false,
-                        road: service.shownRoad(of: peer.id), colour: peer.hello.colour, lastSeen: peer.lastSeen, anotherNetwork: peer.anotherNetwork
+                        road: service.shownRoad(of: peer.id), colour: peer.hello.colour, lastSeen: peer.reachedThrough == nil ? peer.lastSeen : nil, anotherNetwork: peer.anotherNetwork,
+                        through: peer.reachedThrough
                     )
                     .simultaneousGesture(dragGesture(for: peer, plan: plan))
                     .position(Self.blockCenter(disc: disc(peer), diameter: nodeSize))
@@ -517,7 +518,7 @@ struct SuperDropMapView: View {
                             .controlSize(.small)
                             .accessibilityIdentifier("superdrop.share-wifi:\(peer.id.string)")
                     }
-                } else if let seen = peer.lastSeen {
+                } else if let seen = peer.lastSeen, peer.reachedThrough == nil {
                     // a computer that is away cannot be sent to: the reason is in words, not only a dimmed button
                     Text(SuperDropArrange.offlineReason(peer.hello.name, lastSeen: seen, now: service.clock))
                         .font(.subheadline)
@@ -654,7 +655,7 @@ struct SuperDropMapView: View {
         return Text(subtitle + " · ") + Text(Image(systemName: symbol)) + Text(" " + word)
     }
 
-    private func node(id: SuperDropID, name: String, system: String, subtitle: String, diameter: CGFloat, isMe: Bool, road: SuperDropRoadKind? = nil, colour: String? = nil, lastSeen: Date? = nil, anotherNetwork: Bool = false) -> some View {
+    private func node(id: SuperDropID, name: String, system: String, subtitle: String, diameter: CGFloat, isMe: Bool, road: SuperDropRoadKind? = nil, colour: String? = nil, lastSeen: Date? = nil, anotherNetwork: Bool = false, through: String? = nil) -> some View {
         let selected = service.selected == id
         let offline = lastSeen != nil
         return Button {
@@ -688,7 +689,7 @@ struct SuperDropMapView: View {
                             .accessibilityIdentifier("superdrop.trusted:\(id.string)")
                     }
                 }
-                (anotherNetwork ? Text(String(localized: "On another network")) : lastSeen.map { Text(SuperDropLastSeen.text(since: $0, now: service.clock)) } ?? subtitleText(subtitle, road: road))
+                (anotherNetwork ? Text(String(localized: "On another network")) : through.map { Text(SuperDropPassOnText.reachedThrough($0)) } ?? lastSeen.map { Text(SuperDropLastSeen.text(since: $0, now: service.clock)) } ?? subtitleText(subtitle, road: road))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -700,7 +701,7 @@ struct SuperDropMapView: View {
         .buttonStyle(.plain)
         // the lines under this Mac's node are elements of their own, siblings of the node (`ownLines`), never children of it
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road, lastSeen: lastSeen, anotherNetwork: anotherNetwork))
+        .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road, lastSeen: lastSeen, anotherNetwork: anotherNetwork, through: through))
         .accessibilityActions {
             if !isMe { nodeActions(id: id, offline: offline) }
         }
@@ -755,7 +756,7 @@ struct SuperDropMapView: View {
     }
 
     /// "OFFICE-PC, Windows, ID IASV…OCI3, trusted" (VoiceOver); a blocked one says so, a lookalike carries its warning.
-    private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool, road: SuperDropRoadKind? = nil, lastSeen: Date? = nil, anotherNetwork: Bool = false) -> String {
+    private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool, road: SuperDropRoadKind? = nil, lastSeen: Date? = nil, anotherNetwork: Bool = false, through: String? = nil) -> String {
         // this Mac's node says who can see it (NB9, §17.4)
         if isMe { return String(localized: "\(name), this Mac, ID \(id.shortString), \(SuperDropVisibilityCenter.shared.stateText)") }
         var label = String(localized: "\(name), \(system), ID \(id.shortString)")
@@ -766,6 +767,7 @@ struct SuperDropMapView: View {
         if let compat = service.incompatibility(of: id) { label += ", " + compat.subtitle.lowercasedFirst }
         if service.addedByAddress.contains(id) { label += ", " + String(localized: "added by address") }
         if let warning = trust.lookalike(of: id, name: name) { label += ", " + SuperDropTrustText.lookalikeWarning(trustedName: warning) }
+        if let through { label += ", " + SuperDropPassOnText.reachedThrough(through).lowercasedFirst }
         if anotherNetwork {
             label += ", " + String(localized: "on another network, so files can’t be sent to it")
         } else if let lastSeen {

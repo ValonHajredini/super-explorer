@@ -89,6 +89,15 @@ public struct SuperDropSignalWindow: Equatable, Sendable {
         return SuperDropSignal.magic + own[i]
     }
 
+    /// NB16: this computer's own 12-byte tokens (hex) for the epoch before, this one and the next: what an envelope's recipient is compared with. The helper needs nothing else of itself.
+    public func ownTokens(unix: Double) -> Set<String> {
+        var out: Set<String> = []
+        for offset in -1...1 {
+            if let i = index(unix: unix, offset: offset), own.indices.contains(i) { out.insert(SuperDropSignal.hex(own[i])) }
+        }
+        return out
+    }
+
     /// The trusted computer whose token for the epoch before, this one or the next is `heard`, else `nil` (a stranger: the caller counts it and drops it).
     public func resolve(unix: Double, heard: [UInt8]) -> String? {
         guard SuperDropSignal.isSignal(heard), state(at: unix) == nil else { return nil }

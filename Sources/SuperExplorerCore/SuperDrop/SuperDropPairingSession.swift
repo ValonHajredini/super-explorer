@@ -41,9 +41,13 @@ public final class SuperDropPairingSession: @unchecked Sendable {  // confined t
         self.pairingSeconds = pairingSeconds
     }
 
+    /// NB16: the key the line showed (the computer the person picked), told before the pairing begins so a trust made from it keeps the key.
+    public var onPeerKey: (@Sendable (SuperDropID, [UInt8]) -> Void)?
+
     public func start() {
         queue.async { [self] in
             line.onReady = { [self] _ in
+                if let key = line.peerKey { onPeerKey?(peer, key) }
                 line.send(.control(SuperDropMessages.encode(.hello(versions: SuperDropVersions.supported, name: helloName, os: os), pair: true)))
             }
             line.onFrame = { [self] frame in received(frame) }

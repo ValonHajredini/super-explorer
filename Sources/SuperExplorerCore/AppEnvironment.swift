@@ -125,6 +125,11 @@ public struct AppEnvironment: Sendable, Equatable {
     /// NB15 (e2e only): `SE_SUPERDROP_DISCOVERY_DELAY_MS` — the app holds back the answers of its OWN discovery this long after start, so a test sees what the helper's cache alone draws.
     public var superDropDiscoveryDelayMilliseconds: Int?
     public var superDropBluetoothAt: [Double]?
+    /// NB16 (e2e only): `SE_SUPERDROP_BLUETOOTH_RANGE` — metres within which two stand-in radios hear each other and can open a link (`SuperDropStandInAir`); nil = everybody hears everybody.
+    public var superDropBluetoothRange: Double?
+    /// NB16 (e2e only): `SE_SUPERDROP_PASSON_ADDRESSES` — what a passed-on question carries as the sender's addresses: `none` (no address: only a computer already on the receiver's map can be reached) or
+    /// `loopback` (127.0.0.1, the address a test app can really be reached at); nil = this Mac's real LAN addresses.
+    public var superDropPassOnAddresses: String?
     public var superDropBluetoothState: String?
     /// NB12 (e2e only): `SE_SUPERDROP_PROTOCOLS` — the protocol versions this app says it speaks (`2`, `1,2`), so a test makes a computer that is too new or too old. nil = the real list.
     public var superDropProtocols: [Int]?
@@ -220,6 +225,8 @@ public struct AppEnvironment: Sendable, Equatable {
                 let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
                 return parts.count == 2 && parts.allSatisfy(\.isFinite) ? parts : nil
             } : nil
+        self.superDropPassOnAddresses = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_PASSON_ADDRESSES").flatMap { ["none", "loopback"].contains($0) ? $0 : nil } : nil
+        self.superDropBluetoothRange = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BLUETOOTH_RANGE").flatMap { Double($0) }.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } : nil
         self.superDropBluetoothState = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BLUETOOTH_STATE") : nil
         self.superDropBluetoothDuty = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BT_DUTY_MS") : nil
         self.superDropDiscoveryDelayMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_DISCOVERY_DELAY_MS").flatMap { Int($0) }.map { min(max(0, $0), 600_000) } : nil

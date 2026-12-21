@@ -9,6 +9,7 @@ struct SuperDropSettingsView: View {
     private let visibility = SuperDropVisibilityCenter.shared
     private let receive = SuperDropReceiveCenter.shared
     private let bluetooth = SuperDropBluetoothCenter.shared
+    private let passOn = SuperDropPassOnCenter.shared
 
     private let profile = SuperDropProfileCenter.shared
     /// What the Name field holds as it is typed (trimmed when the field is left).
@@ -125,6 +126,17 @@ struct SuperDropSettingsView: View {
                     ? Text("With Bluetooth on, the helper also keeps watch for trusted computers near this Mac while Super Explorer is closed, so the map is ready when you open it. It listens for 2 seconds in every 30. macOS may ask once more, for Super Drop.")
                     : Text("Turn on Bluetooth above and the helper also keeps watch for trusted computers near this Mac while Super Explorer is closed."))
                 .accessibilityIdentifier("settings.superdrop.ready-note")
+            // NB16 (§23.10): the Bluetooth watch also passes other computers' signals on, so a far computer can be seen and asked
+            Toggle(isOn: Binding(get: { passOn.helpOn }, set: { passOn.setHelp($0) })) {
+                Text("Help pass signals on")
+            }
+            .disabled(!background.isAvailable)
+            .accessibilityIdentifier("settings.superdrop.help-pass-on")
+            note(
+                background.isAvailable
+                    ? Text("Passes on the signals of other computers, with no names, so a computer that is out of reach of one Mac can be seen and asked through another. Nothing you receive or send goes through it, and you are never asked.")
+                    : Text("Needs “Receive when closed” above, which is not available here."))
+                .accessibilityIdentifier("settings.superdrop.help-pass-on-note")
 
             if background.isOn && background.status == .needsApproval {
                 note(Text("Allow Super Drop in System Settings ▸ General ▸ Login Items."))

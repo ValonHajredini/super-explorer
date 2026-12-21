@@ -9,19 +9,37 @@ public struct SuperDropTrustEntry: Codable, Equatable, Sendable {
     /// NB9 (rule book §16.7): questions from this trusted computer are accepted without a card. Off unless the person switched it on; lost with the entry when
     /// the computer is no longer trusted. (Always false for a blocked entry.)
     public var acceptWithoutAsking: Bool
+    /// NB16 (rule book §14.12, §23.9): the computer's public key (65 bytes, X9.63), kept **only if it hashes to `id`** — what a sealed, passed-on question is addressed
+    /// with. It was proved on an authenticated TLS line (§14.5) and goes with the entry (Stop Trusting and Block remove it with the entry; an entry without one cannot be asked through others).
+    public private(set) var key: [UInt8]?
 
-    public init(id: SuperDropID, name: String, since: Date, acceptWithoutAsking: Bool = false) {
+    public init(id: SuperDropID, name: String, since: Date, acceptWithoutAsking: Bool = false, key: [UInt8]? = nil) {
         self.id = id
         self.name = Self.stored(name)
         self.since = since
         self.acceptWithoutAsking = acceptWithoutAsking
+        self.key = Self.checked(key, for: id)
+    }
+
+    /// The key only when it is the one the ID is the hash of: a key that is not is never stored (the entry is then as it was before NB16).
+    public static func checked(_ key: [UInt8]?, for id: SuperDropID) -> [UInt8]? {
+        guard let key, key.count == 65, key[0] == 4, SuperDropID.make(publicKeyX963: Data(key)) == id else { return nil }
+        return key
+    }
+
+    /// Record a key proved on a line. `true` when the entry now holds it (was missing, or was another key — which cannot hash to the same ID).
+    @discardableResult
+    public mutating func setKey(_ candidate: [UInt8]) -> Bool {
+        guard let checked = Self.checked(candidate, for: id) else { return false }
+        key = checked
+        return true
     }
 
     /// A name as it is kept and shown in the lists: cleaned the way every name from the wire is (§5) and short.
     public static func stored(_ name: String) -> String { String(SuperDropName.clean(name).prefix(maxNameLength)) }
     public static let maxNameLength = 80
 
-    private enum CodingKeys: String, CodingKey { case id, name, since, acceptWithoutAsking }
+    private enum CodingKeys: String, CodingKey { case id, name, since, acceptWithoutAsking, key }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -31,6 +49,9 @@ public struct SuperDropTrustEntry: Codable, Equatable, Sendable {
         since = Date(timeIntervalSince1970: (try? c.decodeIfPresent(Double.self, forKey: .since)) ?? 0)
         // a file written before NB9 has no such key: off
         acceptWithoutAsking = ((try? c.decodeIfPresent(Bool.self, forKey: .acceptWithoutAsking)) ?? false) ?? false
+        // a file written before NB16 has no key; a key that does not hash to the ID is dropped, never trusted
+        let text = (try? c.decodeIfPresent(String.self, forKey: .key)) ?? nil
+        key = Self.checked(text.flatMap { SuperDropHex.decode($0) }, for: id)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -39,6 +60,7 @@ public struct SuperDropTrustEntry: Codable, Equatable, Sendable {
         try c.encode(name, forKey: .name)
         try c.encode(since.timeIntervalSince1970.rounded(), forKey: .since)
         if acceptWithoutAsking { try c.encode(true, forKey: .acceptWithoutAsking) }
+        if let key { try c.encode(SuperDropHex.encode(key), forKey: .key) }
     }
 }
 
@@ -83,13 +105,22 @@ public struct SuperDropTrustBook: Codable, Equatable, Sendable {
     public func trustedEntry(_ id: SuperDropID) -> SuperDropTrustEntry? { trusted.first { $0.id == id } }
 
     /// Both pressed "They match" (§14.5). Keeps the date of an earlier trust; a blocked computer is unblocked by it.
-    public mutating func trust(_ id: SuperDropID, name: String, now: Date) {
+    public mutating func trust(_ id: SuperDropID, name: String, now: Date, key: [UInt8]? = nil) {
         blocked.removeAll { $0.id == id }
         if let index = trusted.firstIndex(where: { $0.id == id }) {
             trusted[index].name = SuperDropTrustEntry.stored(name)
+            if let key { trusted[index].setKey(key) }
         } else if trusted.count < Self.maxEntries {
-            trusted.append(SuperDropTrustEntry(id: id, name: name, since: now))
+            trusted.append(SuperDropTrustEntry(id: id, name: name, since: now, key: key))
         }
+    }
+
+    /// NB16 (§23.9): a key proved on an authenticated line for a computer that is trusted. `true` when the book changed. A blocked computer keeps none: nothing is
+    /// ever sealed to it, and a later trust takes the key of the line that makes it.
+    @discardableResult
+    public mutating func noteKey(_ id: SuperDropID, key: [UInt8]) -> Bool {
+        if let index = trusted.firstIndex(where: { $0.id == id }), trusted[index].key != key { return trusted[index].setKey(key) }
+        return false
     }
 
     public mutating func stopTrusting(_ id: SuperDropID) { trusted.removeAll { $0.id == id } }

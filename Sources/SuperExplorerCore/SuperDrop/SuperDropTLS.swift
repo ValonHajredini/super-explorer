@@ -99,4 +99,14 @@ public final class SuperDropTLS: @unchecked Sendable {  // immutable after init;
         }
         return leaf.flatMap { SuperDropCertificate.id(ofDER: $0) }
     }
+
+    /// NB16 (§14.12): the key (X9.63) the other end's certificate showed; its hash is `peerID(of:)`. The handshake proved the other computer owns it.
+    public static func peerKey(of connection: NWConnection) -> [UInt8]? {
+        guard let metadata = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else { return nil }
+        var leaf: Data?
+        sec_protocol_metadata_access_peer_certificate_chain(metadata.securityProtocolMetadata) { certificate in
+            if leaf == nil { leaf = SecCertificateCopyData(sec_certificate_copy_ref(certificate).takeRetainedValue()) as Data }
+        }
+        return leaf.flatMap { SuperDropCertificate.publicKeyX963(ofDER: $0) }.map { [UInt8]($0) }
+    }
 }

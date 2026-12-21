@@ -66,9 +66,13 @@ final class HelperWatch {
     private(set) var asleep = false
     private var sleepObservers: [NSObjectProtocol] = []
     private var finished = false
+    /// NB16 (§23.11): passing signals on, while the app is closed. Read-only: the switch is the app's, the helper only reads it.
+    let passOn = HelperPassOn()
+    private let settings: SettingsStore
 
     init(environment: AppEnvironment, settings: SettingsStore) {
         self.environment = environment
+        self.settings = settings
         windowURL = SuperDropSignalWindow.url(userData: environment.userData)
         cacheURL = SuperDropHelperCache.url(userData: environment.userData)
         trustStore = SuperDropTrustStore(settings: settings, readOnly: true)
@@ -128,7 +132,17 @@ final class HelperWatch {
         } else if radio != nil {
             stopRadio()
         }
+        applyPassOn(usable: usable)
         flush(force: false)
+    }
+
+    /// §23.10 / §23.11: every condition, every look; a switch going off ends the passing on at once (the controller looks again on `settingChanged`).
+    private func applyPassOn(usable: Bool) {
+        let stored = settings.get(SuperDropPassOnSettings.namespace, as: SuperDropPassOnSettings.self, fallback: SuperDropPassOnSettings())
+        let wants =
+            radio != nil && inputs.announcing
+            && SuperDropPassOnSwitch.helperPasses(stored: stored, backgroundSwitch: inputs.backgroundSwitch, bluetoothSwitch: usable, asleep: asleep, mode: inputs.mode)
+        passOn.update(active: wants, radio: radio, window: window, mode: inputs.mode)
     }
 
     /// Why there is no Bluetooth, in the cache's word (`nil` when the person simply has the switch off).
@@ -202,6 +216,7 @@ final class HelperWatch {
     private func stopRadio() {
         dutyTimer?.invalidate()
         dutyTimer = nil
+        passOn.stop()
         guard let radio else { return }
         for step in SuperDropBackgroundWatch.goingQuiet {
             switch step {
@@ -253,6 +268,7 @@ final class HelperWatch {
 
     private func heard(_ advertisement: [UInt8], rssi: Int) {
         guard listening, let window else { return }
+        passOn.noteHeard(advertisement, rssi: rssi)
         let unix = now
         guard let text = window.resolve(unix: unix, heard: advertisement), let id = SuperDropID.parse(text) else { return stranger(advertisement) }
         let book = trustBook()
@@ -376,6 +392,7 @@ final class HelperWatch {
             ] as [String: Any],
             "noBluetooth": noBluetooth ?? "",
             "asleep": asleep,
+            "passOn": passOn.state(),
             "strangersHeard": strangersHeard, "strangerKinds": strangerHashes.count, "strangersOnNetwork": strangersOnNetwork,
             "heardTrusted": heardTrusted.keys.sorted(), "networkResults": networkResults,
             "cache": [

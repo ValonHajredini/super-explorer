@@ -33,10 +33,13 @@ public struct SuperDropOffer: Equatable, Sendable {
     public var largest: Int64
     /// A type identifier (a UTI such as `com.adobe.pdf`, or a file extension) for the card's picture; only for one file; may be empty.
     public var kind: String
+    /// NB16 (§23.8): the one-time ticket of a passed-on question the person already accepted (32 lowercase hex digits); empty = an ordinary question.
+    public var ticket: String
 
     public init(
-        id: String, count: Int, folders: Int, size: Int64, top: Int, items: [SuperDropOfferItem], links: Int = 0, largest: Int64 = 0, kind: String = ""
+        id: String, count: Int, folders: Int, size: Int64, top: Int, items: [SuperDropOfferItem], links: Int = 0, largest: Int64 = 0, kind: String = "", ticket: String = ""
     ) {
+        self.ticket = ticket
         self.id = id
         self.count = count
         self.folders = folders
@@ -604,8 +607,10 @@ public enum SuperDropMessages {
             guard let value = SuperDropJSON.integer(raw), (0...SuperDropOffer.maxSize).contains(value) else { return .failure(.invalid("largest")) }
             largest = value
         }
+        var ticket = ""
+        if let raw = object["tkt"] as? String, raw.count == 32, raw.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) { ticket = raw }  // anything else is no ticket
         return .success(
-            .offer(SuperDropOffer(id: id, count: Int(count), folders: Int(folders), size: size, top: Int(top), items: items, links: links, largest: largest, kind: kind)))
+            .offer(SuperDropOffer(id: id, count: Int(count), folders: Int(folders), size: size, top: Int(top), items: items, links: links, largest: largest, kind: kind, ticket: ticket)))
     }
 
     /// The `names` member of `saved`, read leniently: a report that is not well formed is no report (the transfer is saved either way, §9.8).
@@ -664,6 +669,7 @@ public enum SuperDropMessages {
             if offer.links > 0 { fields.append(("links", String(offer.links))) }
             if offer.largest > 0 { fields.append(("largest", String(offer.largest))) }
             if !offer.kind.isEmpty { fields.append(("kind", text(offer.kind))) }
+            if !offer.ticket.isEmpty { fields.append(("tkt", text(offer.ticket))) }
         case .list(let id, let part, let entries, let last):
             let rows = entries.map { entry in
                 let mac = entry.mac.map { ",\"m\":" + SuperDropMacCodec.json($0) } ?? ""

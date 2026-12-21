@@ -291,6 +291,12 @@ final class SuperDropFeature: Feature {
                 Command(
                     id: "superdrop.test.reset-arrangement", order: 506, title: "Super Drop: reset the arrangement without asking",
                     run: { _ in SuperDropService.shared.resetArrangement() }))
+            // NB16: the "Help pass signals on" switch without clicking Settings: `{"on": true}` in `<SE_USER_DATA>/e2e-superdrop-passon.json`, read once
+            var help = Command(
+                id: "superdrop.test.passon-help", order: 507, title: "Super Drop: set Help pass signals on from the file",
+                run: { _ in SuperDropProbe.setPassOnHelp() })
+            help.runWithoutWindow = { SuperDropProbe.setPassOnHelp() }
+            app.commands.add(help)
         }
 
         app.testState.add(TestStateContribution(id: "superdrop") { SuperDropProbe.snapshot() })
@@ -339,6 +345,13 @@ enum SuperDropProbe {
         SuperDropBluetoothCenter.shared.moveClock(by: seconds)
     }
 
+    @MainActor static func setPassOnHelp() {
+        let url = AppServices.shared.environment.userData.appendingPathComponent("e2e-superdrop-passon.json")
+        guard let data = try? Data(contentsOf: url), let job = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let on = job["on"] as? Bool else { return }
+        try? FileManager.default.removeItem(at: url)
+        SuperDropPassOnCenter.shared.setHelp(on)
+    }
+
     @MainActor static func snapshot() -> [String: Any] {
         let service = SuperDropService.shared
         func person(_ id: SuperDropID, _ name: String, _ os: SuperDropOS) -> [String: Any] {
@@ -350,6 +363,8 @@ enum SuperDropProbe {
                 item["slot"] = peer.slot
                 // NB10: grey, when last seen, the colour it announces, where it was put, what a screen reader is offered, the node's label
                 item["offline"] = peer.isOffline
+                item["via"] = peer.reachedThrough.map { $0.isEmpty ? "another computer" : $0 } ?? ""  // NB16: who passes it on ("" = not passed on)
+                item["steps"] = peer.steps
                 item["lastSeen"] = peer.lastSeen.map { SuperDropLastSeen.text(since: $0, now: service.clock) } ?? ""
                 item["colour"] = peer.hello.colour ?? ""
                 item["actions"] = SuperDropArrange.actions(for: peer.id, offline: peer.isOffline).map(\.title)
@@ -381,6 +396,8 @@ enum SuperDropProbe {
             "hiddenByMode": service.hiddenByMode, "republished": service.visibilityRepublished,
         ]) { $1 }
         result["receiveFolder"] = SuperDropReceiveCenter.shared.testState
+        result["passOn"] = SuperDropPassOnCenter.shared.testState  // NB16: counts only for what this Mac passes on for others; the far computers it reaches and how
+
         result["bluetooth"] = SuperDropBluetoothCenter.shared.testState
         result["shareWifi"] = SuperDropShareCenter.shared.testState
         result["mapRing"] = SuperDropMapProbe.ring
