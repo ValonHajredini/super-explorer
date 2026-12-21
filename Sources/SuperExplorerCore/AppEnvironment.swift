@@ -120,6 +120,10 @@ public struct AppEnvironment: Sendable, Equatable {
     public var superDropWifiDir: URL?
     /// NB14 (e2e only): `SE_SUPERDROP_SHARE_HANDSHAKE_MS` — how long a Wi-Fi share channel may take to finish its handshake before it is cut off (default 10 s).
     public var superDropShareHandshakeMilliseconds: Int?
+    /// NB15 (e2e only): `SE_SUPERDROP_BT_DUTY_MS` — the login helper's Bluetooth burst and period as "burst:period" in milliseconds (`SuperDropBackgroundWatch.DutyCycle(seam:)`); nil = the real 2 s in 30 s.
+    public var superDropBluetoothDuty: String?
+    /// NB15 (e2e only): `SE_SUPERDROP_DISCOVERY_DELAY_MS` — the app holds back the answers of its OWN discovery this long after start, so a test sees what the helper's cache alone draws.
+    public var superDropDiscoveryDelayMilliseconds: Int?
     public var superDropBluetoothAt: [Double]?
     public var superDropBluetoothState: String?
     /// NB12 (e2e only): `SE_SUPERDROP_PROTOCOLS` — the protocol versions this app says it speaks (`2`, `1,2`), so a test makes a computer that is too new or too old. nil = the real list.
@@ -217,6 +221,8 @@ public struct AppEnvironment: Sendable, Equatable {
                 return parts.count == 2 && parts.allSatisfy(\.isFinite) ? parts : nil
             } : nil
         self.superDropBluetoothState = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BLUETOOTH_STATE") : nil
+        self.superDropBluetoothDuty = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BT_DUTY_MS") : nil
+        self.superDropDiscoveryDelayMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_DISCOVERY_DELAY_MS").flatMap { Int($0) }.map { min(max(0, $0), 600_000) } : nil
         self.superDropProtocols = env["SE_E2E"] == "1"
             ? nonEmpty("SE_SUPERDROP_PROTOCOLS").map { $0.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.filter { $0 > 0 } }.flatMap { $0.isEmpty ? nil : $0 } : nil
         self.superDropAppVersion = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_APP_VERSION").flatMap { SuperDropAppVersion.valid($0) } : nil

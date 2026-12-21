@@ -2,8 +2,7 @@ import Foundation
 
 // NB15 (rule book §22.4): what the login helper saw while the app was closed. The helper writes this file (it is the only writer: two processes never write
 // one JSON file); the app reads it once at start, before its own discovery has answered, so the map has the computers near the Mac at once.
-// **It never holds a stranger**: a Bluetooth advertisement nobody trusted is counted and dropped; a computer on the network is kept only when its hello
-// showed it to everyone or when the person trusts it (the same rule that lets the app draw it).
+// **It never holds a stranger**: a Bluetooth advertisement nobody trusted is counted and dropped, and a computer on the network is kept only when the person trusts it.
 //
 // A cached computer is for DRAWING only. Nothing is ever sent to one: sending needs a live, TLS-checked line (§22.5).
 
@@ -67,10 +66,14 @@ public struct SuperDropHelperCache: Codable, Equatable, Sendable {
     public var version = SuperDropHelperCache.currentVersion
     public var written: Double
     public var entries: [SuperDropHelperCacheEntry]
+    /// Why the helper has no Bluetooth (`SuperDropSignalWindow.Unusable` raw value: the window was damaged, from another version or used up), else `nil`. The helper
+    /// never invents a token; this is how it says so.
+    public var noBluetooth: String?
 
-    public init(written: Double = 0, entries: [SuperDropHelperCacheEntry] = []) {
+    public init(written: Double = 0, entries: [SuperDropHelperCacheEntry] = [], noBluetooth: String? = nil) {
         self.written = written
         self.entries = entries
+        self.noBluetooth = noBluetooth
     }
 
     public static func url(userData: URL) -> URL { userData.appendingPathComponent("superdrop/\(fileName)") }
@@ -103,7 +106,7 @@ public struct SuperDropHelperCache: Codable, Equatable, Sendable {
         }
         var kept = newest.values.sorted { ($0.seen, $1.id) > ($1.seen, $0.id) }
         if kept.count > Self.maxEntries { kept = Array(kept.prefix(Self.maxEntries)) }
-        var result = SuperDropHelperCache(written: now, entries: kept)
+        var result = SuperDropHelperCache(written: now, entries: kept, noBluetooth: noBluetooth.map { String($0.filter { $0.isLetter }.prefix(24)) })
         // names are cut to 80 bytes of text and 64 entries are well under 64 KiB, but the byte limit is a promise, so keep it
         while result.entries.count > 0, ((try? Self.encode(result).count) ?? Int.max) > Self.maxBytes { result.entries.removeLast() }
         return result
@@ -159,12 +162,13 @@ public struct SuperDropHelperCache: Codable, Equatable, Sendable {
 
     // MARK: lenient decoding of one entry (a damaged entry does not cost the others)
 
-    private enum CodingKeys: String, CodingKey { case version, written, entries }
+    private enum CodingKeys: String, CodingKey { case version, written, entries, noBluetooth }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decode(Int.self, forKey: .version)
         written = (try? c.decodeIfPresent(Double.self, forKey: .written)) ?? 0
+        noBluetooth = try? c.decodeIfPresent(String.self, forKey: .noBluetooth)
         var list = try c.nestedUnkeyedContainer(forKey: .entries)
         var found: [SuperDropHelperCacheEntry] = []
         while !list.isAtEnd, found.count < Self.maxEntries * 4 {

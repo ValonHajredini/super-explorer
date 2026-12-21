@@ -100,6 +100,22 @@ struct SuperDropBackgroundWatchTests {
         #expect(file == 0o600 && dir == 0o700)
     }
 
+    @Test("The cache says why there is no Bluetooth: letters only, at most 24, and an older file without the field reads as nothing")
+    func noBluetoothReason() throws {
+        let ud = try folder()
+        defer { try? FileManager.default.removeItem(at: ud) }
+        let url = SuperDropHelperCache.url(userData: ud)
+        let now = 2_000_000_000.0
+        try SuperDropHelperCache.write(SuperDropHelperCache(entries: [], noBluetooth: "usedUp"), to: url, now: now)
+        #expect(SuperDropHelperCache.read(from: url, now: now).noBluetooth == "usedUp")
+        try SuperDropHelperCache.write(SuperDropHelperCache(entries: [], noBluetooth: "x1 y2/z3 \n" + String(repeating: "a", count: 40)), to: url, now: now)
+        let cleaned = try #require(SuperDropHelperCache.read(from: url, now: now).noBluetooth)
+        #expect(cleaned.count <= 24 && cleaned.allSatisfy { $0.isLetter })
+        let old = Data(#"{"version":1,"written":2000000000,"entries":[]}"#.utf8)
+        try old.write(to: url)
+        #expect(SuperDropHelperCache.read(from: url, now: now).noBluetooth == nil)
+    }
+
     @Test("At most 64 entries (the most recently seen), at most 64 KiB, one per ID")
     func limits() throws {
         let ud = try folder()
