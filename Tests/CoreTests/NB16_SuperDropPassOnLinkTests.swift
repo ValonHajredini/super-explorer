@@ -32,6 +32,18 @@ struct SuperDropPassOnLinkTests {
         }
     }
 
+    @Test("0x11 is a who-is-near message, with its own size window")
+    func whoIsNearFrame() {
+        let message = [UInt8](repeating: 3, count: SuperDropWhoIsNear.headerBytes + 2 * SuperDropWhoIsNear.entryBytes)
+        var d = SuperDropPassOnLink.Dispatcher()
+        #expect(d.append([UInt8](SuperDropPassOnLink.encode(whoIsNear: message))) == .whoIsNear(message))
+        var small = SuperDropPassOnLink.Dispatcher()
+        #expect(small.append([UInt8](SuperDropPassOnLink.encode(whoIsNear: [1, 2, 3]))) == .close("message size"))
+        var big = SuperDropPassOnLink.Dispatcher()
+        let tooBig = [UInt8](repeating: 0, count: SuperDropWhoIsNear.headerBytes + SuperDropWhoIsNear.maxEntries * SuperDropWhoIsNear.entryBytes + 1)
+        #expect(big.append([UInt8](SuperDropPassOnLink.encode(whoIsNear: tooBig))) == .close("message size"))
+    }
+
     @Test("an unknown first type, a bad size and bytes after the envelope close the link")
     func closes() {
         var unknown = SuperDropPassOnLink.Dispatcher()

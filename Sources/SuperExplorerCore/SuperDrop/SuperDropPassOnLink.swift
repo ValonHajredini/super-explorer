@@ -7,6 +7,8 @@ import Foundation
 public enum SuperDropPassOnLink {
     /// The first frame's type of a passed-on envelope (NB14 uses 1, 2 and 3).
     public static let frameType: UInt8 = 0x10
+    /// The first frame's type of a "who is near" message (§23.6): the same one-frame link, a message of its own.
+    public static let nearFrameType: UInt8 = 0x11
     /// A link that has said nothing for this long is cut (NB14's handshake timer, the same 10 s).
     public static let idleSeconds = 10.0
 
@@ -19,6 +21,15 @@ public enum SuperDropPassOnLink {
         return out
     }
 
+    public static func encode(whoIsNear message: [UInt8]) -> Data {
+        var out = Data(capacity: 5 + message.count)
+        let length = UInt32(1 + message.count)
+        out.append(contentsOf: [UInt8(length >> 24 & 0xff), UInt8(length >> 16 & 0xff), UInt8(length >> 8 & 0xff), UInt8(length & 0xff)])
+        out.append(nearFrameType)
+        out.append(contentsOf: message)
+        return out
+    }
+
     public enum Verdict: Equatable, Sendable {
         /// Fewer than five bytes so far.
         case needMore
@@ -26,6 +37,8 @@ public enum SuperDropPassOnLink {
         case shareChannel(replay: [UInt8])
         /// A whole envelope arrived (nothing after it is read; the link is done after one frame).
         case envelope([UInt8])
+        /// A whole who-is-near message arrived (same rules: one frame, nothing after it).
+        case whoIsNear([UInt8])
         /// Still reading the envelope's frame.
         case reading
         /// The first frame is unknown, too large or too small, or something follows the envelope: the link is closed. Nothing is passed on and nothing is stored.
@@ -59,6 +72,16 @@ public enum SuperDropPassOnLink {
                 decided = true
                 guard buffer.count == 4 + length else { return .close("bytes after the envelope") }
                 return .envelope(Array(buffer[5..<(4 + length)]))
+            case nearFrameType:
+                let body = length - 1
+                guard body >= SuperDropWhoIsNear.headerBytes, body <= SuperDropWhoIsNear.headerBytes + SuperDropWhoIsNear.maxEntries * SuperDropWhoIsNear.entryBytes else {
+                    decided = true
+                    return .close("message size")
+                }
+                if buffer.count < 4 + length { return .reading }
+                decided = true
+                guard buffer.count == 4 + length else { return .close("bytes after the message") }
+                return .whoIsNear(Array(buffer[5..<(4 + length)]))
             default:
                 decided = true
                 return .close("unknown first frame")
