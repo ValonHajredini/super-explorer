@@ -130,6 +130,12 @@ final class SuperDropPassOnCenter {
 
     /// The one place an incoming Bluetooth link goes first: the first frame's type decides (0x10 envelope, 0x11 who-is-near, NB14's types go to the share channel exactly as before).
     func incoming(link: any SuperDropRadioLink) {
+        // NB14 §21.3 stays as it was: while a computer nobody classified yet holds the channel (it has said nothing), a second one is turned away unanswered
+        guard !holders.values.contains(where: { !$0.done }) else {
+            SuperDropShareCenter.shared.noteRefusedLink()
+            link.close()
+            return
+        }
         let holder = IncomingHolder(link: link)
         let key = ObjectIdentifier(link)
         holders[key] = holder
@@ -141,10 +147,12 @@ final class SuperDropPassOnCenter {
         }
         link.onClosed = { [weak self] in MainActor.assumeIsolated { self?.holders[key] = nil } }
         // a link that says nothing for 10 s is cut (NB14's handshake timer, the same number)
-        DispatchQueue.main.asyncAfter(deadline: .now() + SuperDropPassOnLink.idleSeconds) { [weak self, weak holder] in
+        let idle = AppServices.shared.environment.superDropShareHandshakeMilliseconds.map { Double($0) / 1000 } ?? SuperDropPassOnLink.idleSeconds  // NB14's own seam shortens it in tests
+        DispatchQueue.main.asyncAfter(deadline: .now() + idle) { [weak self, weak holder] in
             MainActor.assumeIsolated {
                 guard let self, let holder, !holder.done else { return }
                 holder.done = true
+                SuperDropShareCenter.shared.noteSilentLinkCut()
                 self.counts.linksCut += 1
                 self.holders[key] = nil
                 holder.link.close()

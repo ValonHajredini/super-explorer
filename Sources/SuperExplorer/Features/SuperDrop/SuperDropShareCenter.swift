@@ -478,6 +478,9 @@ final class SuperDropShareCenter {
 
     private(set) var handshakeTimeouts = 0
     fileprivate func noteHandshakeTimeout() { handshakeTimeouts += 1 }
+    /// NB16: the link dispatcher (which sees a link first) turns a link away or cuts a silent one with NB14's own counters, so §21.3's behaviour is unchanged.
+    func noteRefusedLink() { refusedLinks += 1 }
+    func noteSilentLinkCut() { handshakeTimeouts += 1 }
 
     func corruptNextNonce() { corruptsNonce = true }
 
