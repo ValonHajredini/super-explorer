@@ -68,6 +68,8 @@
     <string>Super Explorer shows the files on network volumes when you open them.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Super Explorer looks for other computers on your network so you can send files to them with Super Drop.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Super Explorer uses Bluetooth, only if you turn it on for Super Drop, to measure roughly how far the other computers are, so it can put them on the map near where they really are. The signal has no name and no ID, and it changes every 15 minutes. Files never go over Bluetooth.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_sxnearby._tcp</string>

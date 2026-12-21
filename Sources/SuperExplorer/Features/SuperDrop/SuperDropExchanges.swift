@@ -463,6 +463,7 @@ final class SuperDropExchanges {
             case .limited(let wait): return .limited(waitSeconds: wait)
             }
         }
+        SuperDropBluetoothCenter.install(on: session, trust: trustStore)  // NB13 (§20.3–§20.4): the Bluetooth members of a hello, signal lines, `near`
         session.onPairStarted = { [weak self] alone, name, os in Self.onMain { self?.receiverPairingStarted(session, alone: alone, name: name, os: os) } }
         session.onPairCode = { [weak self] code in Self.onMain { self?.receiverPairingCode(session, code: code) } }
         session.onPairResult = { [weak self] result, _ in Self.onMain { self?.receiverPairingResult(session, result: result) } }
@@ -596,6 +597,12 @@ final class SuperDropExchanges {
             cancelLine: { [weak session] in session?.cancelPairing() })
         senderPairings[ObjectIdentifier(session)] = made
         return made
+    }
+
+    /// NB13 (§20.4): a signal line to `peer` — its hello carries the Bluetooth members, no offer ever follows. nil while Super Drop's line is not up.
+    func makeSignalSession(peer: SuperDropID, endpoint: NWEndpoint, signal: SuperDropHelloSignal, near: SuperDropMessage?) -> SuperDropSignalSession? {
+        guard let tls, let me, !lineCut else { return nil }
+        return SuperDropSignalSession(peer: peer, endpoint: endpoint, tls: tls, helloName: me.name, os: me.os.token, signal: signal, near: near)
     }
 
     /// Node menu ▸ Trust…: a line that only pairs (§14.6).
@@ -1039,6 +1046,7 @@ final class SuperDropExchanges {
             throttleMilliseconds: throttle, resuming: resuming, outgoing: outgoingFiles, peerName: model.to.name,
             interface: road?.interface, roadKind: road?.kind)
         session.roadThrottleMilliseconds = roadThrottle
+        SuperDropBluetoothCenter.install(on: session, trust: SuperDropTrust.shared.store)
         if let lines = environment.superDropLines { session.maxLines = lines }
         session.onLines = { count, kind in Self.onMain { [weak self] in self?.linesChanged(count, road: kind, model: model) } }
         model.chosenRoad = road?.kind

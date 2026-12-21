@@ -91,6 +91,7 @@ final class SuperDropTrust {
 
     private func changed() {
         refresh()
+        SuperDropBluetoothCenter.shared.trustChanged()  // NB13 (§20.3.6): the key held for a computer no longer trusted goes, a new own key goes to the rest
         SuperDropService.shared.trustChanged()
         DistributedNotificationCenter.default().postNotificationName(SuperDropHandOverSignal.trustChanged, object: nil, userInfo: nil, deliverImmediately: true)
         SuperDropExchanges.shared.questionsChanged()
@@ -143,6 +144,7 @@ final class SuperDropTrust {
         switch result {
         case .trusted:
             trust(model.peer.id, name: model.peer.name)
+            SuperDropBluetoothCenter.shared.pairingFinished(with: model.peer.id)  // NB13 (§20.3.5): hand the signal key over right after a pairing
             model.setOutcome(.trusted)
         case .rejected: model.setOutcome(.mismatch)
         case .timedOut: model.setOutcome(.timedOut)

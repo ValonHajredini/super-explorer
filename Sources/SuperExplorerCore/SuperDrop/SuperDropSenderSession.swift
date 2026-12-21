@@ -141,6 +141,9 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // the session
     // NB7: pairing (rule book §14)
     /// This computer's own ID; set it to speak the pairing section (the hello then says `pair:1`).
     public var me: SuperDropID?
+    /// NB13 (§20.3.5, §20.4.1): the Bluetooth members this computer's hello carries for the computer it is calling (`nil` = none), and what the other's hello told.
+    public var signalHello: (@Sendable (SuperDropID) -> SuperDropHelloSignal?)?
+    public var onPeerSignal: (@Sendable (SuperDropID, SuperDropHelloSignal) -> Void)?
     /// This computer already trusts the other one: it does not start a pairing by itself (only when asked with `pairwant`) and confirms the code on its own.
     public var trustsPeer = false
     /// The code is known (on the queue).
@@ -351,6 +354,8 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // the session
                 machine.peerResumes = speaksResume && SuperDropMessages.helloAdvertisesResume(json)
                 speaksPairing = me != nil && SuperDropMessages.helloAdvertisesPairing(json)
                 peerLines = machine.peerResumes && speaksLines && maxLines > 1 ? SuperDropMessages.helloLines(json) : 1
+                let told = SuperDropMessages.helloSignal(json)
+                if !told.isEmpty { onPeerSignal?(expectedPeer, told) }
             }
             if case .error(let code, _, _) = message, code == "busy" { machine.busyWait = SuperDropMessages.errorWait(json) }
             if handlePairing(message) { return }
@@ -417,13 +422,18 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // the session
         }
     }
 
+    private func helloSignal(for message: SuperDropMessage) -> SuperDropHelloSignal? {
+        guard case .hello = message else { return nil }
+        return signalHello?(expectedPeer)
+    }
+
     private var wantsLines: Int { speaksResume && speaksLines && maxLines > 1 ? maxLines : 0 }
 
     private func run(_ actions: [SuperDropAction]) {
         for action in actions {
             switch action {
             case .send(let message):
-                sendControl(SuperDropMessages.encode(message, resume: speaksResume, pair: me != nil, lines: wantsLines))
+                sendControl(SuperDropMessages.encode(message, resume: speaksResume, pair: me != nil, lines: wantsLines, signal: helloSignal(for: message)))
                 if case .resume = message {
                     helloTimer?.cancel()
                     helloTimer = after(helloSeconds) { [weak self] in self?.run(.helloTimeout) }  // `have` must come soon

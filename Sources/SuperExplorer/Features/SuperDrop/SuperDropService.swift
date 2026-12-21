@@ -219,6 +219,7 @@ final class SuperDropService {
                 problem = status.problem  // cleared when the part that had it is ready again
                 if localNetworkRefused != status.localNetworkRefused { localNetworkRefused = status.localNetworkRefused }
             })
+        SuperDropBluetoothCenter.shared.reconcile()  // NB13: only a person who turned Bluetooth on gets a radio (§20.1)
         // a goodbye for the others: the service leaves with the process (Bonjour does it itself; the shared folder needs the file removed)
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
@@ -287,6 +288,7 @@ final class SuperDropService {
         arrangement = arrangementStore.update { $0.setPlacement(settled, for: id, at: Date()) }
         placementsSaved += 1
         publish(book)
+        SuperDropBluetoothCenter.shared.handPlaced(id)
         return settled
     }
 
@@ -294,7 +296,7 @@ final class SuperDropService {
     func otherPoints(excluding id: SuperDropID?, in book: SuperDropPeerBook? = nil, geometry: SuperDropArrangement) -> [SuperDropPoint] {
         guard let book = book ?? self.book else { return [] }
         return book.peers.values.filter { $0.id != id }.map { peer in
-            peer.placement.map { geometry.point(of: $0) } ?? geometry.point(ofSlot: peer.slot)
+            peer.shownPlace.map { geometry.point(of: $0) } ?? geometry.point(ofSlot: peer.slot)
         }
     }
 
@@ -305,6 +307,7 @@ final class SuperDropService {
         self.book = book
         arrangement = arrangementStore.update { $0.resetPlacements() }
         arrangementResets += 1
+        SuperDropBluetoothCenter.shared.resetAnchors()
         publish(book)
     }
 
@@ -323,6 +326,7 @@ final class SuperDropService {
 
     /// NB9: the person chose another mode, or the network changed: announce the new hello (or none) within a moment (§16.1), and draw again what the others show.
     func visibilityChanged() {
+        SuperDropBluetoothCenter.shared.reconcile()  // NB13: Nobody sends no signal (§20.1)
         guard started, let me, let transport else { return }
         let mode = SuperDropVisibilityCenter.shared.mode
         transport.setAnnouncement(Self.hello(me, mode: mode))
@@ -338,6 +342,12 @@ final class SuperDropService {
     func trustChanged() {
         applyRecords()
         SuperDropExchanges.shared.refreshHiddenPauses()
+    }
+
+    /// NB13: Bluetooth knows something new (a layout, a computer heard on another network): put it on the map.
+    func bluetoothChanged() {
+        guard started else { return }
+        applyRecords()
     }
 
     func stop() {
@@ -460,7 +470,22 @@ final class SuperDropService {
                 if book.markOffline(hello, lastSeen: min(known.seen, now)) != .unchanged { changes += 1 }
             }
         }
+        // NB13 (§20.9): a trusted computer heard by Bluetooth that is not on this network's map is on the map as "On another network" (dotted, Send dimmed)
+        let bluetooth = SuperDropBluetoothCenter.shared
+        var elsewhere = Set<SuperDropID>()
+        for id in bluetooth.heardTrusted where !drawn.contains(id) && !trust.isBlocked(id) && id != book.me {
+            elsewhere.insert(id)
+            if book.peers[id] == nil, let entry = trust.trustedEntry(id) {
+                let known = arrangement.entry(id)
+                let hello = SuperDropHello(
+                    id: id, name: entry.name.isEmpty ? SuperDropName.fallback(for: id) : entry.name,
+                    os: known?.os.map { SuperDropOS(token: $0) } ?? .other("other"), model: known?.model)
+                if book.markOffline(hello, lastSeen: now) != .unchanged { changes += 1 }
+            }
+        }
         for hello in hellos where book.upsert(hello) != .unchanged { changes += 1 }
+        if book.setAnotherNetwork(elsewhere) { changes += 1 }
+        if book.setLayoutPlaces(bluetooth.layoutPlacesNow) { changes += 1 }
         // what the arrangement book remembers about the computers announcing now (written at most once a minute per computer)
         for hello in hellos {
             let stored = arrangement.entry(hello.id)
