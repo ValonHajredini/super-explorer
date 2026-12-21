@@ -275,7 +275,6 @@ public enum SuperDropShareText {
     public static func waitingForThem(computer: String) -> String { String(localized: "Waiting for \(computer) to confirm…") }
     public static func sharedLine(ssid: String, computer: String) -> String { String(localized: "Shared the Wi-Fi “\(ssid)” with \(computer).") }
     public static func joinedLine(ssid: String) -> String { String(localized: "Joined “\(ssid)”.") }
-    public static func historyLine(ssid: String, computer: String) -> String { String(localized: "Shared Wi-Fi “\(ssid)” with \(computer)") }
 
     public static func ssidProblem(_ problem: SuperDropShareRules.SSIDProblem) -> String {
         switch problem {
