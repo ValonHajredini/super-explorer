@@ -157,9 +157,9 @@ final class SuperDropBackground {
             var settings = AppServices.shared.settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings())
             settings.used = true
             settings.backgroundLineDismissed = true  // asked once, answered: the line never comes back
+            settings.readyOfferDismissed = true  // NB15: answered (saved with the rest: it must not come back after a relaunch)
             try? AppServices.shared.settings.set("superdrop", settings)
             lineDismissed = true
-            settings.readyOfferDismissed = true  // NB15: answered
             readyOfferDismissed = true
             SuperDropService.shared.start()
             SuperDropService.shared.trustHelper(helperURL)

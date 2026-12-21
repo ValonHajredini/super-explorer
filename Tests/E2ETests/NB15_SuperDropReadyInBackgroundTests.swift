@@ -402,6 +402,9 @@ struct SuperDropReadyMapTests {
             let record = SuperDropReceiveWhenClosedTests.fileRecord(office.userData)
             #expect((record["registers"] as? Int ?? 0) >= 1 && SuperDropReceiveWhenClosedTests.switchFileSaysOn(office.userData) == true)
             #expect(try await office.app.elements().first { $0.identifier == "superdrop.ready-offer" } == nil, "answered")
+            // answered for good: it is in the settings FILE, so a relaunch (with the switch off again) never asks again
+            let saved = try String(contentsOf: office.userData.appendingPathComponent("settings/superdrop.json"), encoding: .utf8)
+            #expect(saved.contains("\"readyOfferDismissed\":true") || saved.contains("\"readyOfferDismissed\" : true"), "Turn On saves the answer: \(saved)")
             let settings = try await SuperDropVisibilityTests.openSettings(office)
             let note = try await settings.waitForElement(identifier: "settings.superdrop.ready-note", timeout: 8)
             let words = [note.label, note.value].joined(separator: " ")
