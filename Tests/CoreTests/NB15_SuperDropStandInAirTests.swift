@@ -19,8 +19,10 @@ struct SuperDropStandInAirTests {
         #expect(heardByA.map(\.bytes) == [b])
         let heardByB = SuperDropStandInAir.heard(directory: dir, listener: 202, at: [2, 0], step: 1)
         #expect(heardByB.map(\.bytes) == [a])
-        // 2 m: about -59 - 23 * log10(2) = -66 dBm, within the 2.5 dB noise (5 sigma)
-        #expect(abs(Double(heardByA[0].rssi) + 66) < 13)
+        // 2 m: -59 - 23 * log10(2) = -65.9 dBm plus 2.5 dB of the seeded noise: the model's exact number, so a changed model or noise fails
+        let expected = (-59.0 - 10 * 2.3 * log10(2.0) + SuperDropStandInAir.noise(listener: 101, speaker: 202, step: 1) * 2.5).rounded()
+        #expect(heardByA[0].rssi == Int(expected))
+        #expect(SuperDropRanging.p1m == -59 && SuperDropRanging.exponent == 2.3, "the stand-in's model is the ranging's")
         #expect(SuperDropStandInAir.live(directory: dir).count == 2)
         SuperDropStandInAir.remove(directory: dir, pid: 202)
         #expect(SuperDropStandInAir.heard(directory: dir, listener: 101, at: [0, 0], step: 2).isEmpty)
