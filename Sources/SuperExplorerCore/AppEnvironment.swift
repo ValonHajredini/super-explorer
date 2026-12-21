@@ -55,6 +55,10 @@ public struct AppEnvironment: Sendable, Equatable {
     /// screenshot never shows the developer's own apps. `installed` (or unset) = the real detection. E2EKit sets `terminal`.
     public var launcherDefaultIDs: [String]?
 
+    /// `SE_NEW_TABS` (`desktop`, `current`, `home`, `windows`) — **only with `SE_E2E=1`**: where ⌘T and "+" open, whatever the settings
+    /// say (TB4). E2EKit sets `windows`, so a test's new tab stays in its fixture; empty = the settings decide. nil otherwise.
+    public var newTabs: AppPreferences.NewTabs?
+
     /// `SE_SCREENCAPTURE_PATH` — **only with `SE_E2E=1`**: the program the app runs where it would run `/usr/sbin/screencapture` (the driver's
     /// compositor screenshots, the Quick Look panel and menu captures), so a test can stand a helper in that never ends and prove the
     /// app does not wait for it for ever (FLK). nil otherwise — a real run cannot be pointed at another program by a stray variable.
@@ -242,6 +246,7 @@ public struct AppEnvironment: Sendable, Equatable {
         } else {
             self.launcherDefaultIDs = nil
         }
+        self.newTabs = env["SE_E2E"] == "1" ? nonEmpty("SE_NEW_TABS").flatMap { AppPreferences.NewTabs(rawValue: $0) } : nil
         self.suggestDelayMilliseconds = (env["SE_E2E"] == "1" ? nonEmpty("SE_SUGGEST_DELAY_MS").flatMap { Int($0) } : nil).map { max(0, $0) } ?? 0
         self.screencaptureExecutable =
             env["SE_E2E"] == "1" ? nonEmpty("SE_SCREENCAPTURE_PATH").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } : nil

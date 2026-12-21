@@ -18,17 +18,28 @@ struct GeneralSettingsView: View {
             LabeledContent {
                 SettingsPopUp(
                     lines: places, selection: preferences.effectiveNewWindows.rawValue, identifier: "settings.new-windows",
-                    label: String(localized: "New windows and tabs open"), pick: choose(place:)
+                    label: String(localized: "New windows open"), pick: choose(place:)
                 )
                 .fixedSize()
                 .help(preferences.chosenFolder?.path ?? "")
             } label: {
-                Text("New windows and tabs open:")
+                Text("New windows open:")
             }
 
             if preferences.effectiveNewWindows == .folder && store.folderMissing {
-                note("That folder is gone. New windows and tabs open in the current folder until you choose another.")
+                note("That folder is gone. New windows open in the current folder until you choose another.")
                     .accessibilityIdentifier("settings.folder-gone")
+            }
+
+            LabeledContent {
+                SettingsPopUp(
+                    lines: tabPlaces, selection: preferences.newTabs.rawValue, identifier: "settings.new-tabs",
+                    label: String(localized: "New tabs open"),
+                    pick: { place in if let choice = AppPreferences.NewTabs(rawValue: place) { store.update { $0.newTabs = choice } } }
+                )
+                .fixedSize()
+            } label: {
+                Text("New tabs open:")
             }
 
             LabeledContent {
@@ -76,6 +87,19 @@ struct GeneralSettingsView: View {
         }
         lines += [.separator, .init(title: String(localized: "Other…"), value: Self.other)]
         return lines
+    }
+
+    private var tabPlaces: [SettingsPopUp.Line] {
+        let home = AppServices.shared.environment.home
+        return [
+            .init(
+                title: String(localized: "Desktop"), value: AppPreferences.NewTabs.desktop.rawValue,
+                iconPath: home.appendingPathComponent("Desktop", isDirectory: true).path),
+            .init(title: String(localized: "Current folder"), value: AppPreferences.NewTabs.current.rawValue),
+            .init(title: String(localized: "Home folder"), value: AppPreferences.NewTabs.home.rawValue, iconPath: home.path),
+            .separator,
+            .init(title: String(localized: "Same as new windows"), value: AppPreferences.NewTabs.windows.rawValue),
+        ]
     }
 
     private var viewLines: [SettingsPopUp.Line] {

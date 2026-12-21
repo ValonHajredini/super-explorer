@@ -168,6 +168,7 @@ a slot before launching and waits for one, so several agents may run `make e2e` 
 | `SE_PASTEBOARD` | **only with `SE_E2E=1`**: the name of the pasteboard ⌘C / ⌘X / ⌘V use instead of the general one (default under e2e: one named after the run folder of the socket). The test process opens the same name (`NSPasteboard(name:)`) to play Finder: write file URLs for the app to paste, read what it copied |
 | `SE_VOLUMES_DIR` | **only with `SE_E2E=1`**: Locations lists this folder's contents as the mounted volumes (a symlink to `/` names the boot volume, every other folder is an ejectable drive) instead of the real ones, so a test never shows the developer's drives; making / removing a folder there is plugging a drive in / out (`Features/Volumes`). E2EKit points every launch at an **empty** fixture folder (= only this Mac, named "Macintosh HD"; no link to `/` is left in a temp folder), so no test or screenshot ever shows the developer's real drives; pass `env: ["SE_VOLUMES_DIR": …]` to add some |
 | `SE_LAUNCHER_DEFAULTS` | **only with `SE_E2E=1`**: the launcher bar's default apps are these candidate ids (comma-separated, `LauncherDefaults.candidates`) instead of every ranked app installed on this Mac. **E2EKit sets `terminal` for every launch**, so no screenshot shows the developer's own apps; a test about the real detection passes `env: ["SE_LAUNCHER_DEFAULTS": "installed"]` |
+| `SE_NEW_TABS` | **only with `SE_E2E=1`**: where ⌘T and "+" open (`desktop`, `current`, `home`, `windows`), whatever the settings say. **E2EKit sets `windows` for every launch**, so a new tab stays in the test's folder; a test about the real default (the Desktop) or the setting passes `env: ["SE_NEW_TABS": ""]` (TB4) |
 | `SE_SCREENCAPTURE_PATH` / `SE_SCREENCAPTURE_TIMEOUT_MS` | **only with `SE_E2E=1`**: the program the app runs where it would run `/usr/sbin/screencapture`, and how long (ms, default 15000) it waits for one capture before ending it by its pid (`WindowCapture`, FLK). A test stands in a program that records its pid and sleeps for ever to prove the app does not wait for it; `AppEnvironment.screencaptureExecutable` / `.screencaptureTimeoutSeconds` |
 | `SE_SPOTLIGHT_ROOT` | **only with `SE_E2E=1`**: "This Mac" searches this folder with the folder walk instead of asking Spotlight (a fixture under `/private/tmp` is not indexed and the real index would show the developer's files); its hits report their absolute place like Spotlight's do. Unset = the real `NSMetadataQuery` (S1). The Finder tags (T1) use it the same way: the sidebar's tags in use and "files tagged X" walk this folder (`TagWalk`) instead of asking Spotlight. |
 | `SE_SUGGEST_DELAY_MS` | **only with `SE_E2E=1`**: Go to Folder and the path bar's field hold every folder-suggestion answer back this long (a busy machine, a slow disk), so a test can prove Enter never takes a late, older answer (Q2.12) |
@@ -3014,15 +3015,18 @@ A loaded page that is one flat colour says why under the card (`preview-html.bla
   in the column style; its title stays "Settings" (Finder keeps its own name too). Minimise and zoom are dimmed. The window handles
   ⌘W itself (Close Window belongs to a browser window and is dimmed while none is open).
 - **A choice out of several is a pop-up, as in Finder's settings**: `SettingsPopUp`, the AppKit `NSPopUpButton` (a SwiftUI menu
-  `Picker` draws its own, which the driver cannot read or choose from). "New windows and tabs open" lists Current folder, Home folder,
+  `Picker` draws its own, which the driver cannot read or choose from). "New windows open" lists Current folder, Home folder,
   the chosen folder (with its icon), a separator and "Other…", which asks for a folder; Cancel leaves the choice as it was.
-- `AppPreferences` (Core, namespace `preferences`) = `{newWindows: current|home|folder, folder, defaultView, showHidden,
+- `AppPreferences` (Core, namespace `preferences`) = `{newWindows: current|home|folder, newTabs: desktop|current|home|windows, folder, defaultView, showHidden,
   hiddenSections}`; a field that cannot be read is its default, and the defaults are what the app did before. `PreferencesStore.shared`
   is the one `@Observable` copy. The Drop Stack's card is NOT in it: its checkbox drives `DropStackVisibility` (DS2).
 - **A window or tab that names no folder opens through `WindowManager.newTab(from:)` / `.newWindow(from:)`** (⌘T, the tab bar's "+",
   ⌘N, a Dock click with no window) — never `openInNewTab(ctx.path)`. A chosen folder is stat'ed off the main thread first (so
   that window opens a turn later); gone = the current folder, with the reason in R1's notice (`VanishedHostController.show`).
   Opening a folder by name ("Open in New Tab", a Dock drop) ignores the setting.
+- **A new tab opens on the Desktop, as the LAST tab, and shows (TB4)**: "New tabs open" (`settings.new-tabs`, `AppPreferences.newTabs`, default
+  `desktop`, also for a file from before the choice) is a setting of its own; `windows` = whatever "New windows open" says. `openTab(…, last: true)`
+  is only for ⌘T / "+"; a folder opened in a tab by name goes right after the tab it came from. No Desktop folder = the current folder + the notice.
 - **Default view** (`nil` = the view of the pane it is opened from) is applied in `WindowManager.model(at:like:)`, so to every new
   window and tab; open tabs keep theirs, and a folder's own remembered view (V1) still wins.
 - **Show hidden files** sets the flag of every open pane at once and of windows with no pane to copy; ⇧⌘. stays per pane.

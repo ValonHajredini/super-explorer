@@ -1,11 +1,30 @@
 import AppKit
 import SuperExplorerCore
 
-/// ⌘N, ⌘T, the tab bar's "+" and a Dock click with no window: a window or tab that names no folder opens where the settings say (K2).
+/// ⌘N, ⌘T, the tab bar's "+" and a Dock click with no window: a window or tab that names no folder opens where the settings say (K2;
+/// new tabs have a choice of their own, the Desktop until it is changed, TB4).
 /// Opening a folder by name ("Open in New Tab", ⌘-double-click, a folder dropped on the Dock) does not come through here.
 extension WindowManager {
+    /// The new tab is the LAST one of the window and shows (TB4): "+" stands after the last tab, so that is where the tab appears. A
+    /// folder opened in a tab by name still goes right after the tab it came from.
     static func newTab(from context: WindowContext) {
-        atNewWindowFolder(from: context) { openTab(at: $0, from: open(context.controller)) }
+        let environment = AppServices.shared.environment
+        let choice = environment.newTabs ?? PreferencesStore.shared.preferences.newTabs
+        let current = context.model.activePane.path
+        let show: (URL) -> BrowserWindowController = { openTab(at: $0, from: open(context.controller), last: true) }
+        guard let folder = AppPreferences.newTabFolder(choice, current: current, home: environment.home) else {
+            atNewWindowFolder(from: context, show)
+            return
+        }
+        guard choice == .desktop else {
+            _ = show(folder)
+            return
+        }
+        Task {
+            let exists = await SessionFolders.exists(folder)
+            let controller = show(exists ? folder : current)
+            if !exists { tellFolderIsGone(folder, in: controller) }
+        }
     }
 
     /// `context` = the window it is opened from; `nil` = none.
@@ -33,10 +52,12 @@ extension WindowManager {
         Task {
             let exists = await store.verifyFolder()
             let controller = show(preferences.newWindowFolder(current: current, home: environment.home, folderMissing: !exists))
-            if !exists {
-                let name = folder.lastPathComponent
-                VanishedHostController.show(String(localized: "“\(name)” is gone. Opened the current folder instead."), in: controller.context)
-            }
+            if !exists { tellFolderIsGone(folder, in: controller) }
         }
+    }
+
+    private static func tellFolderIsGone(_ folder: URL, in controller: BrowserWindowController) {
+        let name = folder.lastPathComponent
+        VanishedHostController.show(String(localized: "“\(name)” is gone. Opened the current folder instead."), in: controller.context)
     }
 }

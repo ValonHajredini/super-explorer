@@ -25,12 +25,14 @@ enum WindowManager {
         return BrowserModel(state: state)
     }
 
-    /// A native tab right after `source`'s (Finder's place for it), on `url`. Without a window to join it opens a window.
+    /// A native tab right after `source`'s (Finder's place for it), on `url` — or, with `last`, after every tab of that window (⌘T and
+    /// "+", TB4). Without a window to join it opens a window.
     @discardableResult
     static func openTab(
-        at url: URL, from source: BrowserWindowController?, select: [URL] = [], activate: Bool = true
+        at url: URL, from source: BrowserWindowController?, select: [URL] = [], activate: Bool = true, last: Bool = false
     ) -> BrowserWindowController {
-        openTab(model: model(at: url, like: source?.context.model.activePane, select: select), from: source, activate: activate)
+        let neighbour = last ? source.flatMap { AppServices.shared.windows.tabs(of: $0).last } ?? source : source
+        return openTab(model: model(at: url, like: source?.context.model.activePane, select: select), from: neighbour, activate: activate)
     }
 
     /// A native tab right after `source`'s showing `model`'s state (a new folder, or a saved terminal setup's tab, TM5).

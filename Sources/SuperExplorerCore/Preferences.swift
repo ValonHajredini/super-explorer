@@ -5,7 +5,7 @@ import Foundation
 public struct AppPreferences: Codable, Equatable, Sendable {
     public static let namespace = "preferences"
 
-    /// Where ⌘N and ⌘T open (Finder's "New Finder windows show").
+    /// Where ⌘N opens (Finder's "New Finder windows show").
     public enum NewWindows: String, Codable, Sendable, CaseIterable {
         /// The folder of the pane you are in — what the app does until the setting is changed.
         case current
@@ -14,7 +14,18 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case folder
     }
 
+    /// Where ⌘T and the tab strip's "+" open (TB4).
+    public enum NewTabs: String, Codable, Sendable, CaseIterable {
+        case desktop
+        /// The folder of the pane you are in.
+        case current
+        case home
+        /// Whatever `newWindows` says.
+        case windows
+    }
+
     public var newWindows: NewWindows = .current
+    public var newTabs: NewTabs = .desktop
     /// The folder of `.folder`, an absolute path. Kept while another choice is selected.
     public var folder: String?
     /// The view (a `views` contribution id) new windows and tabs start in; `nil` = the view of the pane they are opened from.
@@ -32,13 +43,14 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case newWindows, folder, defaultView, showHidden, hiddenSections, takesOverFinderFolders, opensPicturesInViewer
+        case newWindows, newTabs, folder, defaultView, showHidden, hiddenSections, takesOverFinderFolders, opensPicturesInViewer
     }
 
     /// A file that was edited by hand or comes from another version: every field that cannot be read is its default.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         newWindows = (try? c.decodeIfPresent(NewWindows.self, forKey: .newWindows)) ?? .current
+        newTabs = (try? c.decodeIfPresent(NewTabs.self, forKey: .newTabs)) ?? .desktop
         folder = (try? c.decodeIfPresent(String.self, forKey: .folder)).flatMap { $0.hasPrefix("/") ? $0 : nil }
         defaultView = (try? c.decodeIfPresent(String.self, forKey: .defaultView)) ?? nil
         showHidden = (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false
@@ -50,6 +62,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(newWindows, forKey: .newWindows)
+        try c.encode(newTabs, forKey: .newTabs)
         try c.encodeIfPresent(folder, forKey: .folder)
         try c.encodeIfPresent(defaultView, forKey: .defaultView)
         try c.encode(showHidden, forKey: .showHidden)
@@ -61,10 +74,20 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     /// The choice in effect: "a folder" without a folder is the current one.
     public var effectiveNewWindows: NewWindows { newWindows == .folder && folder == nil ? .current : newWindows }
 
-    /// The folder new windows and tabs open in when that is the choice; `nil` for the other choices.
+    /// The folder new windows open in when that is the choice; `nil` for the other choices.
     public var chosenFolder: URL? { effectiveNewWindows == .folder ? folder.map(PathUtil.url) : nil }
 
-    /// Where a new window or tab opens. `current` is the folder of the pane it is opened from (with no window: the start folder).
+    /// Where a new tab opens; `nil` = where new windows do (`newWindowFolder`).
+    public static func newTabFolder(_ choice: NewTabs, current: URL, home: URL) -> URL? {
+        switch choice {
+        case .desktop: home.appendingPathComponent("Desktop", isDirectory: true).fileNormalized
+        case .current: current
+        case .home: home
+        case .windows: nil
+        }
+    }
+
+    /// Where a new window opens. `current` is the folder of the pane it is opened from (with no window: the start folder).
     /// A chosen folder that is gone gives way to `current`.
     public func newWindowFolder(current: URL, home: URL, folderMissing: Bool) -> URL {
         switch effectiveNewWindows {

@@ -91,7 +91,7 @@ enum PreferencesFolderPicker {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.directoryURL = folder
-        panel.message = String(localized: "Choose the folder new windows and tabs open in.")
+        panel.message = String(localized: "Choose the folder new windows open in.")
         panel.prompt = String(localized: "Choose")
         if let window {
             panel.beginSheetModal(for: window) { completion($0 == .OK ? panel.url : nil) }
