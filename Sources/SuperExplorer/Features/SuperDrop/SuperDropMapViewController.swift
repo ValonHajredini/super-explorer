@@ -41,8 +41,26 @@ final class SuperDropMapViewController: NSViewController, FocusableContent {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        if !countedAsVisible {
+            countedAsVisible = true
+            SuperDropBluetoothCenter.shared.mapAppeared()
+        }
         if context.isActivePane, let host, view.window?.firstResponder == nil || view.window?.firstResponder === view.window {
             view.window?.makeFirstResponder(host)
+        }
+    }
+
+    private var countedAsVisible = false
+
+    isolated deinit {
+        if countedAsVisible { SuperDropBluetoothCenter.shared.mapDisappeared() }
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        if countedAsVisible {
+            countedAsVisible = false
+            SuperDropBluetoothCenter.shared.mapDisappeared()
         }
     }
 }
@@ -118,7 +136,7 @@ struct SuperDropMapView: View {
 
         /// Where a computer is drawn (its disc's centre): the place the person gave it (NB10, §17.1), else its automatic slot (§5).
         func point(of peer: SuperDropPeer) -> CGPoint {
-            guard let placement = peer.placement else { return point(slot: peer.slot) }
+            guard let placement = peer.shownPlace else { return point(slot: peer.slot) }
             let p = SuperDropArrangement(shrink: Double(shrink)).point(of: placement)
             return CGPoint(x: center.x + CGFloat(p.x), y: center.y + CGFloat(p.y))
         }
@@ -133,11 +151,11 @@ struct SuperDropMapView: View {
 
     /// A computer straight above or below this one on its ring: its block sticks out above / below the ring.
     private var hasVerticalNeighbour: Bool {
-        service.peers.contains { abs(cos((($0.placement?.angle) ?? SuperDropMapSlots.angle(of: $0.slot)) * 2 * .pi)) > 0.9 }
+        service.peers.contains { abs(cos((($0.shownPlace?.angle) ?? SuperDropMapSlots.angle(of: $0.slot)) * 2 * .pi)) > 0.9 }
     }
 
     private var ringCount: Int {
-        max(1, service.peers.map { $0.placement.map { max(1, Int($0.distance.rounded(.up))) } ?? SuperDropMapSlots.position(of: $0.slot).ring + 1 }.max() ?? 1)
+        max(1, service.peers.map { $0.shownPlace.map { max(1, Int($0.distance.rounded(.up))) } ?? SuperDropMapSlots.position(of: $0.slot).ring + 1 }.max() ?? 1)
     }
 
     /// The disc being dragged right now (its centre in the map's own points), or nil.
@@ -184,6 +202,7 @@ struct SuperDropMapView: View {
                     .padding(.vertical, 16)
                     .transition(.opacity)
             }
+            SuperDropBluetoothLines(bluetooth: SuperDropBluetoothCenter.shared)
             SuperDropNetworkLine(visibility: SuperDropVisibilityCenter.shared)
             SuperDropReceiveFolderLine(receive: SuperDropReceiveCenter.shared)
             SuperDropNotificationsLine(notifications: SuperDropNotifications.shared)
@@ -260,7 +279,7 @@ struct SuperDropMapView: View {
         let pad: CGFloat = 12
         var result = need
         for peer in service.peers {
-            let p = peer.placement.map { geometry.point(of: $0) } ?? geometry.point(ofSlot: peer.slot)
+            let p = peer.shownPlace.map { geometry.point(of: $0) } ?? geometry.point(ofSlot: peer.slot)
             let actions = actionsHeight(for: peer)
             let width = actions > 0 ? max(Self.blockWidth, Self.actionsWidth) : Self.blockWidth
             let bottom = CGFloat(p.y) + nodeSize / 2 + Self.labelHeight + 6 + (actions > 0 ? Self.actionsGap + actions : 0)
@@ -314,7 +333,7 @@ struct SuperDropMapView: View {
                     node(
                         id: peer.id, name: peer.hello.name, system: Self.systemName(peer.hello.os),
                         subtitle: peerSubtitle(peer), diameter: nodeSize, isMe: false,
-                        road: service.shownRoad(of: peer.id), colour: peer.hello.colour, lastSeen: peer.lastSeen
+                        road: service.shownRoad(of: peer.id), colour: peer.hello.colour, lastSeen: peer.lastSeen, anotherNetwork: peer.anotherNetwork
                     )
                     .simultaneousGesture(dragGesture(for: peer, plan: plan))
                     .position(Self.blockCenter(disc: disc(peer), diameter: nodeSize))
@@ -476,7 +495,16 @@ struct SuperDropMapView: View {
                             .accessibilityIdentifier("superdrop.check-updates:\(peer.id.string)")
                     }
                 }
-                if let seen = peer.lastSeen {
+                if peer.anotherNetwork {
+                    Text(String(localized: "\(peer.hello.name) is on another network. Files can’t be sent until both computers are on the same network."))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 190)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("superdrop.another-network:\(peer.id.string)")
+                } else if let seen = peer.lastSeen {
                     // a computer that is away cannot be sent to: the reason is in words, not only a dimmed button
                     Text(SuperDropArrange.offlineReason(peer.hello.name, lastSeen: seen, now: service.clock))
                         .font(.subheadline)
@@ -555,7 +583,8 @@ struct SuperDropMapView: View {
         let incompatibility = service.incompatibility(of: peer.id)
         let compatible = incompatibility == nil
         let updateButton = incompatibility?.thisNeedsUpdate == true ? Self.buttonHeight + 8 : 0
-        let reason = service.selected == peer.id && peer.isOffline && outgoing?.isActive != true ? Self.statusHeight + 4
+        let reason = service.selected == peer.id && peer.anotherNetwork && outgoing?.isActive != true ? Self.statusHeight * 3 + 4
+            : service.selected == peer.id && peer.isOffline && outgoing?.isActive != true ? Self.statusHeight + 4
             : (service.selected == peer.id && !compatible && outgoing?.isActive != true ? Self.statusHeight * 3 + 4 + updateButton : 0)
         let button = hasButton ? Self.buttonHeight + reason : 0
         let trust = trustParts(for: peer).height
@@ -612,7 +641,7 @@ struct SuperDropMapView: View {
         return Text(subtitle + " · ") + Text(Image(systemName: symbol)) + Text(" " + word)
     }
 
-    private func node(id: SuperDropID, name: String, system: String, subtitle: String, diameter: CGFloat, isMe: Bool, road: SuperDropRoadKind? = nil, colour: String? = nil, lastSeen: Date? = nil) -> some View {
+    private func node(id: SuperDropID, name: String, system: String, subtitle: String, diameter: CGFloat, isMe: Bool, road: SuperDropRoadKind? = nil, colour: String? = nil, lastSeen: Date? = nil, anotherNetwork: Bool = false) -> some View {
         let selected = service.selected == id
         let offline = lastSeen != nil
         return Button {
@@ -629,6 +658,12 @@ struct SuperDropMapView: View {
                     .frame(width: diameter * 0.52, height: diameter * 0.52)
                     .frame(width: diameter, height: diameter)
                     .modifier(DiscBackground(selected: selected, isMe: isMe))
+                    .overlay {
+                        // NB13 (§20.9): heard by Bluetooth, not on this network: a dotted outline
+                        if anotherNetwork {
+                            Circle().strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [3, 4])).padding(-3)
+                        }
+                    }
                 HStack(spacing: 4) {
                     Text(name)
                         .font(isMe ? .headline : .subheadline.weight(.medium))
@@ -640,7 +675,7 @@ struct SuperDropMapView: View {
                             .accessibilityIdentifier("superdrop.trusted:\(id.string)")
                     }
                 }
-                (lastSeen.map { Text(SuperDropLastSeen.text(since: $0, now: service.clock)) } ?? subtitleText(subtitle, road: road))
+                (anotherNetwork ? Text(String(localized: "On another network")) : lastSeen.map { Text(SuperDropLastSeen.text(since: $0, now: service.clock)) } ?? subtitleText(subtitle, road: road))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -652,7 +687,7 @@ struct SuperDropMapView: View {
         .buttonStyle(.plain)
         // the lines under this Mac's node are elements of their own, siblings of the node (`ownLines`), never children of it
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road, lastSeen: lastSeen))
+        .accessibilityLabel(nodeLabel(id: id, name: name, system: system, isMe: isMe, road: road, lastSeen: lastSeen, anotherNetwork: anotherNetwork))
         .accessibilityActions {
             if !isMe { nodeActions(id: id, offline: offline) }
         }
@@ -707,7 +742,7 @@ struct SuperDropMapView: View {
     }
 
     /// "OFFICE-PC, Windows, ID IASV…OCI3, trusted" (VoiceOver); a blocked one says so, a lookalike carries its warning.
-    private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool, road: SuperDropRoadKind? = nil, lastSeen: Date? = nil) -> String {
+    private func nodeLabel(id: SuperDropID, name: String, system: String, isMe: Bool, road: SuperDropRoadKind? = nil, lastSeen: Date? = nil, anotherNetwork: Bool = false) -> String {
         // this Mac's node says who can see it (NB9, §17.4)
         if isMe { return String(localized: "\(name), this Mac, ID \(id.shortString), \(SuperDropVisibilityCenter.shared.stateText)") }
         var label = String(localized: "\(name), \(system), ID \(id.shortString)")
@@ -718,10 +753,13 @@ struct SuperDropMapView: View {
         if let compat = service.incompatibility(of: id) { label += ", " + compat.subtitle.lowercasedFirst }
         if service.addedByAddress.contains(id) { label += ", " + String(localized: "added by address") }
         if let warning = trust.lookalike(of: id, name: name) { label += ", " + SuperDropTrustText.lookalikeWarning(trustedName: warning) }
-        if let lastSeen {
+        if anotherNetwork {
+            label += ", " + String(localized: "on another network, so files can’t be sent to it")
+        } else if let lastSeen {
             label += ", " + SuperDropLastSeen.text(since: lastSeen, now: service.clock).lowercasedFirst
             label += ", " + String(localized: "not on this network now, so files can’t be sent to it")
         }
+        if let words = SuperDropBluetoothCenter.shared.distanceWords(of: id) { label += ", " + words }
         return label
     }
 
@@ -977,6 +1015,64 @@ struct SuperDropNotificationsLine: View {
 /// NB3b: the second line under the map, asked once: "Receive files even when Super Explorer is closed." It waits until the notifications line
 /// is answered or dismissed (one line at a time), disappears for good once it is turned on or dismissed, and starts nothing until
 /// **Turn On** is pressed. The same switch is in Settings ▸ Super Drop.
+/// NB13 (§20.8–§20.9): the one-line offer to use Bluetooth, the line that says why it does not work, and the offer to arrange by distance.
+struct SuperDropBluetoothLines: View {
+    let bluetooth: SuperDropBluetoothCenter
+
+    var body: some View {
+        if bluetooth.bluetoothOfferShown {
+            line(
+                symbol: "dot.radiowaves.left.and.right", id: "superdrop.bluetooth-line",
+                text: String(localized: "Use Bluetooth to arrange the map by how far the computers really are. No name is sent."),
+                buttonTitle: String(localized: "Turn On"), buttonID: "superdrop.bluetooth-line.turn-on", action: { bluetooth.setEnabled(true) },
+                dismiss: { bluetooth.dismissOffer() })
+        }
+        if let problem = bluetooth.problemText {
+            line(
+                symbol: "exclamationmark.triangle", id: "superdrop.bluetooth-problem", text: problem,
+                buttonTitle: bluetooth.problemIsPermission ? String(localized: "Open Bluetooth Settings") : nil, buttonID: "superdrop.bluetooth-problem.open-settings",
+                action: { bluetooth.openPrivacySettings() }, dismiss: nil)
+        }
+        if bluetooth.arrangeOfferShown {
+            line(
+                symbol: "scope", id: "superdrop.arrange-offer", text: String(localized: "Bluetooth can put the computers on the map where they really are."),
+                buttonTitle: String(localized: "Arrange by Distance"), buttonID: "superdrop.arrange-by-distance", action: { bluetooth.setArrangeByDistance(true) },
+                dismiss: { bluetooth.dismissArrangeOffer() })
+        }
+    }
+
+    private func line(symbol: String, id: String, text: String, buttonTitle: String?, buttonID: String, action: @escaping () -> Void, dismiss: (() -> Void)?) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(id + ".text")
+            Spacer(minLength: 8)
+            if let buttonTitle {
+                Button(buttonTitle, action: action)
+                    .controlSize(.small)
+                    .accessibilityIdentifier(buttonID)
+            }
+            if let dismiss {
+                Button(action: dismiss) { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help(String(localized: "Hide this"))
+                    .accessibilityLabel(String(localized: "Hide this"))
+                    .accessibilityIdentifier(id + ".dismiss")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(id)
+    }
+}
+
 struct SuperDropBackgroundLine: View {
     let background: SuperDropBackground
     let notifications: SuperDropNotifications

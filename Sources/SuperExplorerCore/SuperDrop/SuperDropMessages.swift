@@ -202,6 +202,38 @@ public enum SuperDropMessage: Equatable, Sendable {
     case pairMatch(ok: Bool)
     /// The receiver asks the sender to start a pairing (§14.4).
     case pairWant
+    /// NB13 (rule book §20.4.3): what this computer measured by Bluetooth, said only to a computer that trusts it.
+    case near(epoch: UInt64, entries: [SuperDropNearEntry])
+}
+
+/// One line of a `near` message: "from here I measured the computer `id` at `metres`, from `samples` samples" (§20.4.3).
+public struct SuperDropNearEntry: Equatable, Sendable {
+    public var id: String
+    public var metres: Double
+    public var samples: Int
+    public init(id: String, metres: Double, samples: Int) {
+        self.id = id
+        self.metres = metres
+        self.samples = samples
+    }
+    public static let maxEntries = 64
+    public static let maxBytes = 8 * 1024
+}
+
+/// NB13 (§20.3.5, §20.4): the Bluetooth members of a hello. `signalLine`: the line exists only for them (`sig:1`); `key`: the sender's signal key S (`sk`);
+/// `epoch` / `tokens`: the 24-digit token parts of epoch `be` and `be`+1.
+public struct SuperDropHelloSignal: Equatable, Sendable {
+    public var signalLine = false
+    public var key: Data?
+    public var epoch: UInt64?
+    public var tokens: [String] = []
+    public init(signalLine: Bool = false, key: Data? = nil, epoch: UInt64? = nil, tokens: [String] = []) {
+        self.signalLine = signalLine
+        self.key = key
+        self.epoch = epoch
+        self.tokens = tokens
+    }
+    public var isEmpty: Bool { !signalLine && key == nil && epoch == nil }
 }
 
 /// Why a control frame is not a message the reader understands: the connection is closed with no answer (§9.1).
@@ -268,12 +300,48 @@ public enum SuperDropMessages {
         return SuperDropAppVersion.oldest(Int(clamping: value), newest: newest)
     }
 
+    /// NB13 (§20.3.5, §20.4): the Bluetooth members of a hello. A member that is not as the rule book says is ignored, never an error.
+    public static func helloSignal(_ json: Data) -> SuperDropHelloSignal {
+        guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello" else { return SuperDropHelloSignal() }
+        var out = SuperDropHelloSignal()
+        if let raw = object["sig"], let value = SuperDropJSON.integer(raw), value == 1 { out.signalLine = true }
+        if let text = object["sk"] as? String, !(object["sk"] is NSNumber), let key = SuperDropSignalKeys.parse(text) { out.key = key }
+        if let raw = object["be"], let value = SuperDropJSON.integer(raw), value >= 0,
+            let list = object["bt"] as? [Any], list.count == 2
+        {
+            let tokens = list.compactMap { $0 as? String }.filter { SuperDropHex.isLower($0, length: 24) }
+            if tokens.count == 2 {
+                out.epoch = UInt64(value)
+                out.tokens = tokens
+            }
+        }
+        return out
+    }
+
     /// Does this hello say `pair: 1` (§14.2)? Only then does the other computer take `pair`, `pairnonce`, `pairopen`, `pairmatch` and `pairwant`.
     public static func helloAdvertisesPairing(_ json: Data) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any], object["t"] as? String == "hello",
             let raw = object["pair"], let value = SuperDropJSON.integer(raw)
         else { return false }
         return value == 1
+    }
+
+    /// §20.4.3: a `near` is taken only if it is exactly as said — a bad id, a distance outside 0.1…40.0, a count outside 1…65535, a repeated id, more than 64 entries
+    /// or more than 8 KiB is malformed.
+    static func decodeNear(_ object: [String: Any], size: Int) -> Result<SuperDropMessage, SuperDropMessageError> {
+        guard size <= SuperDropNearEntry.maxBytes else { return .failure(.invalid("near")) }
+        guard let rawEpoch = object["e"], let epoch = SuperDropJSON.integer(rawEpoch), epoch >= 0 else { return .failure(.invalid("e")) }
+        guard let list = object["l"] as? [Any], list.count <= SuperDropNearEntry.maxEntries else { return .failure(.invalid("l")) }
+        var seen = Set<String>()
+        var entries: [SuperDropNearEntry] = []
+        for item in list {
+            guard let entry = item as? [String: Any], let id = entry["id"] as? String, id.utf8.count == 35, seen.insert(id).inserted,
+                let rawD = entry["d"] as? NSNumber, CFGetTypeID(rawD) != CFBooleanGetTypeID(), (0.1...40.0).contains(rawD.doubleValue),
+                let rawN = entry["n"], let n = SuperDropJSON.integer(rawN), (1...65_535).contains(n)
+            else { return .failure(.invalid("l")) }
+            entries.append(SuperDropNearEntry(id: id, metres: rawD.doubleValue, samples: Int(n)))
+        }
+        return .success(.near(epoch: UInt64(epoch), entries: entries))
     }
 
     public static func decode(_ json: Data) -> Result<SuperDropMessage, SuperDropMessageError> {
@@ -461,6 +529,8 @@ public enum SuperDropMessages {
             return .success(.pairMatch(ok: number.boolValue))
         case "pairwant":
             return .success(.pairWant)
+        case "near":
+            return decodeNear(object, size: json.count)
         case "cancel":
             switch transferID() {
             case .failure(let error): return .failure(error)
@@ -563,7 +633,7 @@ public enum SuperDropMessages {
     /// The JSON text of a message, keys in the order the rule book shows them (a reader must not depend on it; the sample file does).
     /// `resume`: add the `resume:1` hello member (§13.2) — a hello is the only message it changes.
     /// `lines`: with `resume`, add the `lines:N` hello member (NB8, §15.1); 0 adds none.
-    public static func encode(_ message: SuperDropMessage, resume: Bool = false, pair: Bool = false, lines: Int = 0) -> Data {
+    public static func encode(_ message: SuperDropMessage, resume: Bool = false, pair: Bool = false, lines: Int = 0, signal: SuperDropHelloSignal? = nil) -> Data {
         var fields: [(String, String)] = []
         func text(_ value: String) -> String { SuperDropJSON.quote(value) }
         switch message {
@@ -575,6 +645,14 @@ public enum SuperDropMessages {
             if resume { fields.append(("resume", "1")) }
             if pair { fields.append(("pair", "1")) }  // NB7 (§14.2): this computer speaks the pairing section
             if lines > 1 { fields.append(("lines", String(min(4, lines)))) }  // NB8 (§15.1): this computer takes up to N lines for one transfer
+            if let signal {  // NB13 (§20.3.5, §20.4)
+                if signal.signalLine { fields.append(("sig", "1")) }
+                if let key = signal.key, key.count == 32 { fields.append(("sk", text(SuperDropSignal.hex(key)))) }
+                if let epoch = signal.epoch, signal.tokens.count == 2 {
+                    fields.append(("be", String(epoch)))
+                    fields.append(("bt", "[" + signal.tokens.map(text).joined(separator: ",") + "]"))
+                }
+            }
         case .offer(let offer):
             let items = offer.items.map { item in
                 "{\"name\":\(text(item.name))" + (item.isFolder ? ",\"folder\":true}" : "}")
@@ -652,6 +730,9 @@ public enum SuperDropMessages {
         case .pairOpen(let nonce): fields = [("t", text("pairopen")), ("n", text(nonce))]
         case .pairMatch(let ok): fields = [("t", text("pairmatch")), ("ok", ok ? "true" : "false")]
         case .pairWant: fields = [("t", text("pairwant"))]
+        case .near(let epoch, let entries):
+            let rows = entries.map { "{\"id\":\(text($0.id)),\"d\":\(String(format: "%.1f", $0.metres)),\"n\":\($0.samples)}" }
+            fields = [("t", text("near")), ("e", String(epoch)), ("l", "[" + rows.joined(separator: ",") + "]")]
         }
         return Data(("{" + fields.map { "\(SuperDropJSON.quote($0.0)):\($0.1)" }.joined(separator: ",") + "}").utf8)
     }

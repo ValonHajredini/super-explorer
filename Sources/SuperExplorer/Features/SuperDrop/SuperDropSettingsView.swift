@@ -8,6 +8,7 @@ struct SuperDropSettingsView: View {
     private let trust = SuperDropTrust.shared
     private let visibility = SuperDropVisibilityCenter.shared
     private let receive = SuperDropReceiveCenter.shared
+    private let bluetooth = SuperDropBluetoothCenter.shared
 
     private let profile = SuperDropProfileCenter.shared
     /// What the Name field holds as it is typed (trimmed when the field is left).
@@ -88,6 +89,26 @@ struct SuperDropSettingsView: View {
                     .frame(width: Self.contentWidth, alignment: .leading)
                 } label: {
                     EmptyView()
+                }
+            }
+            Divider()
+            // NB13 (§20.1): Bluetooth, off until it is ticked here (or on the map): only then does macOS ask
+            Toggle(isOn: Binding(get: { bluetooth.enabled }, set: { bluetooth.setEnabled($0) })) {
+                Text("Use Bluetooth to arrange the map")
+            }
+            .accessibilityIdentifier("settings.superdrop.bluetooth")
+            note(Text("Super Drop measures roughly how far the other computers are and puts them on the map where they really are. The signal has no name and changes every 15 minutes. Files never go over Bluetooth."))
+                .accessibilityIdentifier("settings.superdrop.bluetooth-note")
+            if let problem = bluetooth.problemText {
+                note(Text(verbatim: problem))
+                    .accessibilityIdentifier("settings.superdrop.bluetooth-problem")
+                if bluetooth.problemIsPermission {
+                    LabeledContent {
+                        Button("Open Bluetooth Settings…") { bluetooth.openPrivacySettings() }
+                            .accessibilityIdentifier("settings.superdrop.bluetooth-open-settings")
+                    } label: {
+                        EmptyView()
+                    }
                 }
             }
             Divider()

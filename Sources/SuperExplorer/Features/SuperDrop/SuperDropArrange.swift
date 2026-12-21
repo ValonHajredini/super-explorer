@@ -31,7 +31,7 @@ enum SuperDropArrange {
         let shrink = SuperDropMapProbe.shrink
         let geometry = SuperDropArrangement(shrink: shrink)
         let others = service.otherPoints(excluding: id, geometry: geometry)
-        let here = peer.placement ?? geometry.placement(at: geometry.point(ofSlot: peer.slot))
+        let here = peer.shownPlace ?? geometry.placement(at: geometry.point(ofSlot: peer.slot))
         let wanted: SuperDropPlacement
         switch step {
         case .left: wanted = geometry.moved(here, dx: -1, dy: 0, others: others)

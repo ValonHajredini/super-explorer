@@ -110,6 +110,20 @@ final class SuperDropFeature: Feature {
                         SuperDropViewChoice.shared.set(list: list)
                     }))
         }
+        // NB13 (rule book §20): Bluetooth is off until the person turns it on; Arrange by Distance is the map's own choice (remembered)
+        app.commands.add(
+            Command(
+                id: "superdrop.bluetooth", order: 550, title: String(localized: "Use Bluetooth to Arrange the Super Drop Map"), menu: .file(47, order: 10),
+                symbol: "dot.radiowaves.left.and.right", checked: { _ in SuperDropBluetoothCenter.shared.enabled },
+                runWithoutWindow: { SuperDropBluetoothCenter.shared.setEnabled(!SuperDropBluetoothCenter.shared.enabled) },
+                run: { _ in SuperDropBluetoothCenter.shared.setEnabled(!SuperDropBluetoothCenter.shared.enabled) }))
+        app.commands.add(
+            Command(
+                id: "superdrop.arrange-by-distance", order: 551, title: String(localized: "Arrange Super Drop by Distance"), menu: .view(46, order: 4),
+                symbol: "scope",
+                when: { ctx in ctx.pane.isSuperDrop && SuperDropBluetoothCenter.shared.enabled },
+                checked: { _ in SuperDropBluetoothCenter.shared.arrangeByDistance },
+                run: { _ in SuperDropBluetoothCenter.shared.setArrangeByDistance(!SuperDropBluetoothCenter.shared.arrangeByDistance) }))
         // NB12 (rule book §19): the checklist ("Why Can't I See a Computer?") and the typed address
         app.commands.add(
             Command(
@@ -124,6 +138,13 @@ final class SuperDropFeature: Feature {
                 id: "superdrop.connect", order: 508, title: String(localized: "Connect to Computer by Address…"), menu: .file(49, order: 1),
                 symbol: "network",
                 run: { _ in SuperDropConnect.begin() }))
+        if AppServices.shared.environment.isE2E {
+            // NB13: let time pass for the signal's epochs (`{"seconds": 900}` in `<SE_USER_DATA>/e2e-superdrop-clock.json`, read once)
+            app.commands.add(
+                Command(
+                    id: "superdrop.test.bluetooth-clock", order: 552, title: "Super Drop: move the Bluetooth clock",
+                    runWithoutWindow: { SuperDropProbe.moveBluetoothClock() }, run: { _ in SuperDropProbe.moveBluetoothClock() }))
+        }
         if AppServices.shared.environment.isE2E {
             // a sheet's field is typed by the driver in the tests of the sheet; every other test gives the address in a file (`{"address": "…"}`), read once
             app.commands.add(
@@ -294,6 +315,13 @@ enum SuperDropProbe {
         SuperDropArrange.actions(for: id, offline: offline).first { $0.title == action }?.run()
     }
 
+    @MainActor static func moveBluetoothClock() {
+        let url = AppServices.shared.environment.userData.appendingPathComponent("e2e-superdrop-clock.json")
+        guard let data = try? Data(contentsOf: url), let job = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let seconds = (job["seconds"] as? NSNumber)?.doubleValue else { return }
+        try? FileManager.default.removeItem(at: url)
+        SuperDropBluetoothCenter.shared.moveClock(by: seconds)
+    }
+
     @MainActor static func snapshot() -> [String: Any] {
         let service = SuperDropService.shared
         func person(_ id: SuperDropID, _ name: String, _ os: SuperDropOS) -> [String: Any] {
@@ -309,6 +337,10 @@ enum SuperDropProbe {
                 item["colour"] = peer.hello.colour ?? ""
                 item["actions"] = SuperDropArrange.actions(for: peer.id, offline: peer.isOffline).map(\.title)
                 if let place = peer.placement { item["placement"] = ["angle": place.angle, "distance": place.distance] }
+                // NB13 (§20.9): on another network, where the layout puts it, how far Bluetooth says it is
+                item["anotherNetwork"] = peer.anotherNetwork
+                if let place = peer.layoutPlace { item["layoutPlace"] = ["angle": place.angle, "distance": place.distance] }
+                item["distance"] = SuperDropBluetoothCenter.shared.distanceWords(of: peer.id) ?? ""
                 // NB8 (§15.1): the road the map shows, and every road the computer was seen on, best first
                 item["road"] = service.shownRoad(of: peer.id)?.token ?? ""
                 item["roadWord"] = service.shownRoad(of: peer.id)?.word ?? ""
@@ -326,6 +358,7 @@ enum SuperDropProbe {
             "hiddenByMode": service.hiddenByMode, "republished": service.visibilityRepublished,
         ]) { $1 }
         result["receiveFolder"] = SuperDropReceiveCenter.shared.testState
+        result["bluetooth"] = SuperDropBluetoothCenter.shared.testState
         result["mapRing"] = SuperDropMapProbe.ring
         result["endpoints"] = service.endpointTexts
         result["declaredRoads"] = service.declaredRoadTokens

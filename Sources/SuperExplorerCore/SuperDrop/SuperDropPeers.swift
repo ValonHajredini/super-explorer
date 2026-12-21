@@ -9,6 +9,12 @@ public struct SuperDropPeer: Equatable, Sendable, Identifiable {
     public var placement: SuperDropPlacement?
     /// NB10 (§17.5): `nil` = it announces now. A date = a computer the person trusts that stopped announcing: it stays on the map, grey, "last seen" then.
     public var lastSeen: Date?
+    /// NB13 (§20.8): where the layout from Bluetooth distances puts it (nobody placed it by hand), or `nil` (it sits at its slot).
+    public var layoutPlace: SuperDropPlacement?
+    /// NB13 (§20.9.3): heard by Bluetooth, trusted, and not on this network's map: drawn dotted, "On another network", nothing can be sent.
+    public var anotherNetwork = false
+    /// The place the map draws it at, by what decides: the person's hand, else the layout, else `nil` (its slot).
+    public var shownPlace: SuperDropPlacement? { placement ?? layoutPlace }
     public var id: SuperDropID { hello.id }
     public var isOffline: Bool { lastSeen != nil }
     public init(hello: SuperDropHello, slot: Int, placement: SuperDropPlacement? = nil, lastSeen: Date? = nil) {
@@ -145,6 +151,31 @@ public struct SuperDropPeerBook: Equatable, Sendable {
         guard peers.count < Self.maxPeers else { return .unchanged }
         peers[hello.id] = SuperDropPeer(hello: hello, slot: freeSlot(), placement: placements[hello.id])
         return .added(hello.id)
+    }
+
+    /// NB13: the places the layout gives (by ID); a computer with none, or one the person placed by hand, keeps what it had. Returns whether anything changed.
+    @discardableResult
+    public mutating func setLayoutPlaces(_ places: [SuperDropID: SuperDropPlacement]) -> Bool {
+        var changed = false
+        for id in Array(peers.keys) where peers[id]?.layoutPlace != places[id] {
+            peers[id]?.layoutPlace = places[id]
+            changed = true
+        }
+        return changed
+    }
+
+    /// NB13: the computers heard by Bluetooth that are not on the network map are drawn "On another network".
+    @discardableResult
+    public mutating func setAnotherNetwork(_ ids: Set<SuperDropID>) -> Bool {
+        var changed = false
+        for id in Array(peers.keys) {
+            let now = ids.contains(id) && peers[id]?.isOffline == true
+            if peers[id]?.anotherNetwork != now {
+                peers[id]?.anotherNetwork = now
+                changed = true
+            }
+        }
+        return changed
     }
 
     /// A trusted computer that is not announcing now (§17.5): it is on the map, grey, with the time it was last seen. A known one just becomes grey.

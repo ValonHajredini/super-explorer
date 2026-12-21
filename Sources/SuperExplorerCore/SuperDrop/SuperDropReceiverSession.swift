@@ -135,6 +135,15 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
     // NB7: pairing (rule book §14)
     /// This computer's own ID; set it to speak the pairing section (the hello then says `pair:1`). The login helper leaves it nil: it never pairs.
     public var me: SuperDropID?
+    /// NB13 (§20.3.5, §20.4.1): the Bluetooth members this computer's hello carries for the computer that called (`nil` = none), and what the other's hello told.
+    public var signalHello: (@Sendable (SuperDropID) -> SuperDropHelloSignal?)?
+    public var onPeerSignal: (@Sendable (SuperDropID, SuperDropHelloSignal) -> Void)?
+    /// NB13 (§20.4): a signal line (hello `sig:1`) from this computer — may it? `.show` lets it (rate and count limits are the app's); anything else is answered `error busy`.
+    /// `nil` = this program takes no signal lines (the login helper): the line is answered `error unknown`.
+    public var onSignalLine: (@Sendable (SuperDropID) -> Verdict)?
+    /// NB13: a `near` came on a signal line; the answer is this computer's own `near` (or `nil`: it trusts nobody here, or has nothing to say).
+    public var onNear: (@Sendable (SuperDropID, UInt64, [SuperDropNearEntry]) -> SuperDropMessage?)?
+    private var signalLine = false
     /// A line that only wants to pair (`pair` with `alone`): may it? `.show` lets it, anything else is answered `error busy` and the line is closed. Never shown to the person.
     public var onPairingRequest: (@Sendable (SuperDropID, String) -> Verdict)?
     /// NB12 (rule book §19.4): asked as soon as the certificate says who is calling, **before this computer says its own hello** — so a computer that must not be seen by the caller
@@ -316,9 +325,13 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
                 run(step(.malformed))
             case .success(let message):
                 if case .ping = message { return }  // a ping proves the line lives, not that the transfer moves (§13.2)
+                if signalLine { return handleSignalLine(message) }
                 if handlePairing(message, json: json) { return }
                 armIfAccepted()
+                if case .hello = message, SuperDropMessages.helloSignal(json).signalLine { return beginSignalLine(json: json) }
                 if case .hello(let versions, let name, let os) = message {
+                    let told = SuperDropMessages.helloSignal(json)
+                    if let peer, !told.isEmpty { onPeerSignal?(peer, told) }
                     peerVersions = versions
                     peerAppVersion = SuperDropMessages.helloAppVersion(json)
                     peerName = SuperDropName.clean(name)
@@ -456,6 +469,35 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
 
     /// The line that carries the conversation: the first one that is still alive.
     private var controlLine: SuperDropLine { lanes.withLock { $0.min { $0.key < $1.key }?.value.line } ?? line }
+
+    /// NB13 (§20.4): the other computer's hello said `sig:1` — this line carries only tokens and `near`, no offer. It lives at most `signalSeconds`.
+    private func beginSignalLine(json: Data) {
+        helloTimer?.cancel()
+        guard let peer, let onSignalLine else {
+            line.send(.control(SuperDropMessages.encode(.error(code: "unknown", id: nil, index: nil))))
+            return finish(.failed(.protocolViolation))
+        }
+        guard onSignalLine(peer) == .show else {
+            line.send(.control(SuperDropMessages.encode(.error(code: "busy", id: nil, index: nil))))
+            return finish(.busy)
+        }
+        signalLine = true
+        onPeerSignal?(peer, SuperDropMessages.helloSignal(json))
+        _ = after(Self.signalSeconds) { [weak self] in self?.finish(.pairingOnly) }
+    }
+
+    private func handleSignalLine(_ message: SuperDropMessage) {
+        switch message {
+        case .near(let epoch, let entries):
+            if let peer, let reply = onNear?(peer, epoch, entries) { line.send(.control(SuperDropMessages.encode(reply))) }
+            finish(.pairingOnly)
+        case .ping: break
+        default: finish(.failed(.protocolViolation))  // a signal line carries nothing else
+        }
+    }
+
+    /// How long a signal line may live (§20.4).
+    public static let signalSeconds = 5.0
 
     /// The pairing messages (§14.3), taken before the machine sees them: it would end the line on a message it does not know. `true` when `message` was one.
     private func handlePairing(_ message: SuperDropMessage, json: Data) -> Bool {
@@ -617,7 +659,9 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
 
     /// A message of the conversation goes out on the first line that is alive (its own queue).
     private func sendControl(_ message: SuperDropMessage) {
-        let data = SuperDropMessages.encode(message, resume: book != nil, pair: me != nil, lines: book != nil ? maxLines : 0)
+        var hello: SuperDropHelloSignal?
+        if case .hello = message, let peer { hello = signalHello?(peer) }
+        let data = SuperDropMessages.encode(message, resume: book != nil, pair: me != nil, lines: book != nil ? maxLines : 0, signal: hello)
         let target = controlLine
         if target === line {
             line.send(.control(data))
