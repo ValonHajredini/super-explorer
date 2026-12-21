@@ -43,14 +43,22 @@ protocol SuperDropLinkRadio: SuperDropRadio {
 /// CoreBluetooth: one `CBPeripheralManager` advertising one 128-bit service UUID, one `CBCentralManager` scanning with no filter. Made only when the switch is on and
 /// never under `SE_E2E=1` (a test never touches the owner's Bluetooth). **Hand check:** how a real Mac carries and shows the UUID (overflow area, background) is measured on real Macs.
 @MainActor
-final class SuperDropCoreBluetoothRadio: NSObject, SuperDropRadio, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralManagerDelegate {
+final class SuperDropCoreBluetoothRadio: NSObject, SuperDropRadio, SuperDropLinkRadio, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralManagerDelegate {
+    var onIncomingLink: ((any SuperDropRadioLink) -> Void)?
     var onHeard: ((_ advertisement: [UInt8], _ rssi: Int) -> Void)?
     var onState: ((SuperDropRadioState) -> Void)?
     private(set) var state: SuperDropRadioState = .unknown
-    private var central: CBCentralManager?
+    var central: CBCentralManager?
     private var peripheral: CBPeripheralManager?
     private var wanted: [UInt8]?
     private var listening = false
+    // NB14 (§21.1): what a link needs. Nothing of it exists until a link is asked for or the service is added with the first advertisement.
+    var heardPeripheralsStore: [(bytes: [UInt8], peripheral: CBPeripheral, at: Date)] = []
+    var linkCharacteristicStore: CBMutableCharacteristic?
+    var serviceAddedForLinks = false
+    var outgoingStore: [UUID: (link: SuperDropGattCentralLink, completion: @MainActor ((any SuperDropRadioLink)?) -> Void)] = [:]
+    var incomingStore: [UUID: SuperDropGattPeripheralLink] = [:]
+    var activeCentralLinks: [UUID: SuperDropGattCentralLink] = [:]
 
     override init() {
         super.init()
@@ -58,6 +66,7 @@ final class SuperDropCoreBluetoothRadio: NSObject, SuperDropRadio, @preconcurren
         peripheral = CBPeripheralManager(delegate: self, queue: .main)
         SuperDropBluetoothCenter.shared.noteObjectMade()
         central = CBCentralManager(delegate: self, queue: .main)
+        SuperDropGattCentralLink.cancel = { [weak self] peripheral in self?.central?.cancelPeripheralConnection(peripheral) }
     }
 
     private static func map(_ state: CBManagerState) -> SuperDropRadioState {
@@ -88,6 +97,7 @@ final class SuperDropCoreBluetoothRadio: NSObject, SuperDropRadio, @preconcurren
 
     private func applyAdvertisement() {
         guard let peripheral, peripheral.state == .poweredOn else { return }
+        addLinkServiceIfNeeded(to: peripheral)
         if peripheral.isAdvertising { peripheral.stopAdvertising() }
         guard let wanted, wanted.count == SuperDropSignal.advertisementBytes else { return }
         peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [CBUUID(data: Data(wanted))]])
@@ -115,7 +125,12 @@ final class SuperDropCoreBluetoothRadio: NSObject, SuperDropRadio, @preconcurren
         for key in keys {
             for uuid in (advertisementData[key] as? [CBUUID]) ?? [] {
                 let bytes = [UInt8](uuid.data)
-                if SuperDropSignal.isSignal(bytes) { onHeard?(bytes, RSSI.intValue) }
+                if SuperDropSignal.isSignal(bytes) {
+                    heardPeripheralsStore.removeAll { $0.peripheral.identifier == peripheral.identifier || Date().timeIntervalSince($0.at) > 10 }
+                    heardPeripheralsStore.append((bytes, peripheral, Date()))
+                    if heardPeripheralsStore.count > 32 { heardPeripheralsStore.removeFirst() }
+                    onHeard?(bytes, RSSI.intValue)
+                }
             }
         }
     }
