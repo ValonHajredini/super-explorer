@@ -30,6 +30,8 @@ final class SuperDropBackground {
     private(set) var launches: [String] = []
     private(set) var waitedForHelper = 0.0
     private(set) var lineDismissed = false
+    /// NB15: the offer "Keep the map ready…" was answered or dismissed (never shown again).
+    private(set) var readyOfferDismissed = false
 
     @ObservationIgnored let environment = AppServices.shared.environment
     @ObservationIgnored private let locks: SuperDropLocks
@@ -77,7 +79,9 @@ final class SuperDropBackground {
         appLock.lock(waitingUpTo: 0.1)
         post(SuperDropHandOverSignal.appChanged)
         let settings = AppServices.shared.settings
-        lineDismissed = settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings()).backgroundLineDismissed
+        let stored = settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings())
+        lineDismissed = stored.backgroundLineDismissed
+        readyOfferDismissed = stored.readyOfferDismissed
         refresh()
         reconcile()
         SuperDropReadyInBackground.shared.sync("launch")  // NB15: the helper's window is fresh at every start (and gone while a switch is off)
@@ -155,6 +159,8 @@ final class SuperDropBackground {
             settings.backgroundLineDismissed = true  // asked once, answered: the line never comes back
             try? AppServices.shared.settings.set("superdrop", settings)
             lineDismissed = true
+            settings.readyOfferDismissed = true  // NB15: answered
+            readyOfferDismissed = true
             SuperDropService.shared.start()
             SuperDropService.shared.trustHelper(helperURL)
             try? AppServices.shared.settings.set(SuperDropBackgroundSettings.namespace, SuperDropBackgroundSettings(receiveWhenClosed: true))
@@ -183,7 +189,20 @@ final class SuperDropBackground {
 
     /// The line under the map: not before the notification line is gone (one line at a time), not once answered or while the switch is on.
     func lineShown(notificationsLine: SuperDropNotificationRules.Line) -> Bool {
-        notificationsLine == .none && !lineDismissed && !isOn && isAvailable
+        // NB15: with Bluetooth on the person is asked ONE question (the ready offer), not this one and that one
+        notificationsLine == .none && !lineDismissed && !isOn && isAvailable && !SuperDropBluetoothCenter.shared.isEnabled
+    }
+
+    /// NB15 (§22.1): Bluetooth is on, the background switch is off: ONE dismissible offer, never again once answered or dismissed. Turn On is NB3b's own path.
+    func readyOfferShown(notificationsLine: SuperDropNotificationRules.Line) -> Bool {
+        notificationsLine == .none && !readyOfferDismissed && !isOn && isAvailable && SuperDropBluetoothCenter.shared.isEnabled
+    }
+
+    func dismissReadyOffer() {
+        readyOfferDismissed = true
+        var settings = AppServices.shared.settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings())
+        settings.readyOfferDismissed = true
+        try? AppServices.shared.settings.set("superdrop", settings)
     }
 
     // MARK: starting the helper
@@ -265,7 +284,7 @@ final class SuperDropBackground {
             "registers": record?.registers ?? 0, "unregisters": record?.unregisters ?? 0, "loginSettingsOpened": record?.settingsOpened ?? 0,
             "helperRunning": helperIsRunning, "helperAnnouncing": helperIsAnnouncing,
             "holdsAppLock": holdsAppLock, "holdsAnnouncing": holdsAnnouncing, "waitedForHelper": waitedForHelper,
-            "ready": SuperDropReadyInBackground.shared.testState, "launches": launches, "lineDismissed": lineDismissed, "settingsPaneShown": settingsPaneShown,
+            "ready": SuperDropReadyInBackground.shared.testState, "launches": launches, "lineDismissed": lineDismissed, "readyOfferDismissed": readyOfferDismissed, "settingsPaneShown": settingsPaneShown,
         ]
     }
 }

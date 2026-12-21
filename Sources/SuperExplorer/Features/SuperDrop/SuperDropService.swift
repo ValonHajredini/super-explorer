@@ -628,11 +628,14 @@ struct SuperDropSettings: Codable, Equatable {
     var notificationsLineDismissed = false
     /// NB3b: the line "Receive files even when Super Explorer is closed" was turned on or dismissed.
     var backgroundLineDismissed = false
+    /// NB15: the offer "Keep the map ready while Super Explorer is closed?" (Bluetooth on, the background switch off) was answered or dismissed.
+    var readyOfferDismissed = false
 
-    init(used: Bool = false, notificationsLineDismissed: Bool = false, backgroundLineDismissed: Bool = false) {
+    init(used: Bool = false, notificationsLineDismissed: Bool = false, backgroundLineDismissed: Bool = false, readyOfferDismissed: Bool = false) {
         self.used = used
         self.notificationsLineDismissed = notificationsLineDismissed
         self.backgroundLineDismissed = backgroundLineDismissed
+        self.readyOfferDismissed = readyOfferDismissed
     }
 
     /// A file written before NB3 has no `notificationsLineDismissed`.
@@ -641,6 +644,7 @@ struct SuperDropSettings: Codable, Equatable {
         used = (try? c.decodeIfPresent(Bool.self, forKey: .used)) ?? false
         notificationsLineDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .notificationsLineDismissed)) ?? false
         backgroundLineDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .backgroundLineDismissed)) ?? false
+        readyOfferDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .readyOfferDismissed)) ?? false
     }
 }
 

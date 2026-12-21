@@ -212,6 +212,7 @@ struct SuperDropMapView: View {
             SuperDropNetworkLine(visibility: SuperDropVisibilityCenter.shared)
             SuperDropReceiveFolderLine(receive: SuperDropReceiveCenter.shared)
             SuperDropNotificationsLine(notifications: SuperDropNotifications.shared)
+            SuperDropReadyOffer(background: SuperDropBackground.shared, notifications: SuperDropNotifications.shared)
             SuperDropBackgroundLine(background: SuperDropBackground.shared, notifications: SuperDropNotifications.shared)
         }
         .animation(.default, value: exchanges.asking.first?.transferID)
@@ -1120,6 +1121,52 @@ struct SuperDropBackgroundLine: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(String(localized: "Receive when closed"))
             .accessibilityIdentifier("superdrop.background-line")
+        }
+    }
+}
+
+/// NB15 (§22.1): Bluetooth is on and Super Explorer does not run in the background: one question, asked once. Turn On is NB3b's own path (the login item,
+/// its approval line); macOS is told beforehand that it may ask a second time, for the helper.
+struct SuperDropReadyOffer: View {
+    let background: SuperDropBackground
+    let notifications: SuperDropNotifications
+
+    var body: some View {
+        if background.readyOfferShown(notificationsLine: notifications.line) {
+            HStack(spacing: 10) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Keep the map ready while Super Explorer is closed?")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("superdrop.ready-offer.title")
+                    Text("A small helper receives files and keeps Bluetooth watch. macOS may ask once more, for Super Drop.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("superdrop.ready-offer.text")
+                }
+                Spacer(minLength: 8)
+                Button(String(localized: "Turn On")) { background.set(true) }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("superdrop.ready-offer.turn-on")
+                Button {
+                    background.dismissReadyOffer()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help(String(localized: "Hide this"))
+                .accessibilityLabel(String(localized: "Hide this"))
+                .accessibilityIdentifier("superdrop.ready-offer.dismiss")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(String(localized: "Keep the map ready"))
+            .accessibilityIdentifier("superdrop.ready-offer")
         }
     }
 }

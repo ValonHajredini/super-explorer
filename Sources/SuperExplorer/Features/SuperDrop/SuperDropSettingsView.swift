@@ -119,6 +119,12 @@ struct SuperDropSettingsView: View {
             .accessibilityIdentifier("settings.superdrop.receive-when-closed")
             note(Text("Keeps a small icon in the menu bar."))
                 .accessibilityIdentifier("settings.superdrop.note")
+            // NB15 (§22.1): the same switch, with Bluetooth on, also keeps the map ready; this says what it does now
+            note(
+                bluetooth.isEnabled
+                    ? Text("With Bluetooth on, the helper also keeps watch for trusted computers near this Mac while Super Explorer is closed, so the map is ready when you open it. It listens for 2 seconds in every 30. macOS may ask once more, for Super Drop.")
+                    : Text("Turn on Bluetooth above and the helper also keeps watch for trusted computers near this Mac while Super Explorer is closed."))
+                .accessibilityIdentifier("settings.superdrop.ready-note")
 
             if background.isOn && background.status == .needsApproval {
                 note(Text("Allow Super Drop in System Settings ▸ General ▸ Login Items."))
