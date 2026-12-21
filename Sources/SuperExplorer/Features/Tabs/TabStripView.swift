@@ -94,6 +94,8 @@ final class TabStripView: NSView {
     /// A tab goes under "+" and the title bar items again (a tab being carried is above them).
     func sink(_ item: TabItemView) { addSubview(item, positioned: .below, relativeTo: addButton) }
 
+    private var alignmentIsDue = false
+
     override func layout() {
         super.layout()
         let count = CGFloat(items.count)
@@ -110,6 +112,23 @@ final class TabStripView: NSView {
         }
         addButton.frame = NSRect(x: x, y: Self.toolbarPadding + 1, width: Self.addWidth, height: Self.tabHeight - 2)
         needsDisplay = true
+        alignAddressBar()
+    }
+
+    /// TB3: the address bar in the row below starts where the first tab does. On the next turn: the toolbar lays its items out after
+    /// (or before) this strip, and a width set from inside its layout pass would be measured against places about to change. Asked
+    /// for by this strip's layout and by the bar's item; a change is looked at again until it fits, a few times at most.
+    func alignAddressBar(tries: Int = 4) {
+        guard !alignmentIsDue else { return }
+        alignmentIsDue = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            alignmentIsDue = false
+            if leadingTrail.last != leadingWidth { needsLayout = true }  // the bar itself moved: the tabs start with it
+            guard let window, let item = AddressBarItemView.find(in: window), item.align(to: self) else { return }
+            window.standardWindowButton(.closeButton)?.superview?.layoutSubtreeIfNeeded()
+            if tries > 0 { alignAddressBar(tries: tries - 1) }
+        }
     }
 
     /// Place the trailing items from the right edge; answers the room they take (0 when none shows), tabs shrink to leave it.
@@ -137,14 +156,23 @@ final class TabStripView: NSView {
     }
 
     /// Where the first tab starts (TB2): at the sidebar's right edge — where the content area begins — and never nearer the window's
-    /// edge than `clearOfWindowButtons`. With the sidebar hidden or collapsing (its edge is then left of the buttons), in full screen and
-    /// in a window too narrow to give the tabs their least width beside the sidebar, it is `clearOfWindowButtons`.
+    /// edge than `clearOfWindowButtons`. The address bar below starts at the same place (TB3): where it cannot come that far left — the
+    /// sidebar hidden or collapsing, full screen: the toolbar's buttons are before it — the tabs start where the bar does. Without the
+    /// bar (View ▸ Show Path Bar off), and in a window too narrow to give the tabs their least width, it is `clearOfWindowButtons`.
     var leadingWidth: CGFloat {
         let clear = clearOfWindowButtons
-        guard let edge = sidebarEdge, !(window?.styleMask.contains(.fullScreen) ?? false) else { return clear }
+        let sidebar = window?.styleMask.contains(.fullScreen) ?? false ? nil : sidebarEdge
+        guard let edge = [sidebar, addressBarStart].compactMap({ $0 }).max() else { return clear }
         // never more than leaves the tabs their least width, "+" and the drag room (the capsules give way before the tabs do)
         let capacity = bounds.width - Self.addWidth - Self.dragRoom - (Self.spacing + Self.minimumWidth) * CGFloat(items.count)
         return max(clear, min(edge, capacity))
+    }
+
+    /// The furthest left the address bar can start: right behind the toolbar's buttons. nil while there is no bar to line up with.
+    private var addressBarStart: CGFloat? {
+        guard let window, let item = AddressBarItemView.find(in: window), item.window === window, !item.isHiddenOrHasHiddenAncestor, item.bounds.width > 0
+        else { return nil }
+        return convert(NSPoint(x: item.earliestStart, y: 0), from: nil).x
     }
 
     /// After the traffic lights, which lie over the strip; at the edge when they are away (full screen).

@@ -68,9 +68,9 @@ struct TB2_TabsAfterSidebarTests {
             let wider = try await Self.firstTab(app).frame.minX
             #expect(wider > before + 40, "the tabs moved right with the divider: \(before) → \(wider)")
             let narrower = try await Self.divider(app)
-            try await app.drag(fromX: narrower.frame.midX, fromY: 400, toX: narrower.frame.midX - 100, toY: 400)
+            try await app.drag(fromX: narrower.frame.midX, fromY: 400, toX: narrower.frame.midX - 60, toY: 400)
             try await Self.waitFirstTab(app, at: { try await Self.divider(app).frame.midX }, "after narrowing the sidebar")
-            #expect(try await Self.firstTab(app).frame.minX < wider - 40)
+            #expect(try await Self.firstTab(app).frame.minX < wider - 30)
 
             // a resize of the window keeps the tabs at the sidebar's edge
             let frame = try #require(try await app.state().focusedWindow).frame
@@ -90,24 +90,24 @@ struct TB2_TabsAfterSidebarTests {
             let shown = try await Self.firstTab(app).frame.minX
             try await app.menu(["View", "Hide Sidebar"])
             try await app.waitUntil("the sidebar is hidden") { $0.focusedWindow?.sidebarCollapsed == true }
-            try await Self.waitFirstTab(app, at: { try await Self.strip(app)["clearOfWindowButtons"].double ?? -1 }, "sidebar hidden")
+            try await Self.waitFirstTab(app, at: { try await app.state().feature("pathbar")["item"]["earliestX"].double ?? -1 }, "sidebar hidden: at the address bar (TB3)")
             // it followed the sidebar's slide, step by step (the strip lays out at every frame of it), never jumping
             let trail = try await Self.strip(app)["trail"].array.compactMap(\.double)
             let slide = try #require(trail.lastIndex(of: shown))
             let steps = Array(trail[slide...])
-            #expect(steps.count >= 4 && steps == steps.sorted(by: >), "the tabs slid left with the sidebar: \(steps)")
+            #expect(steps.count >= 2 && steps == steps.sorted(by: >), "the tabs slid left with the sidebar: \(steps)")
             let hidden = try await Self.firstTab(app)
             let buttons = try await app.elements().filter { $0.frame.minY < 12 && $0.frame.maxX < 90 && $0.role == "AXButton" }
             let zoom = try #require(buttons.max { $0.frame.maxX < $1.frame.maxX })
             #expect(hidden.frame.minX >= zoom.frame.maxX + 8, "tab \(hidden.frame) is clear of the zoom button \(zoom.frame)")
-            #expect(hidden.frame.minX < shown - 40)
+            #expect(hidden.frame.minX < shown - 10)
             try await app.screenshot("TB2-sidebar-hidden")
 
             try await SplitViewTests.showSidebar(app)
             try await Self.waitFirstTab(app, at: { shown }, "sidebar shown again")
             let back = try await Self.strip(app)["trail"].array.compactMap(\.double)
             let rise = Array(back[try #require(back.lastIndex(of: hidden.frame.minX))...])
-            #expect(rise.count >= 4 && rise == rise.sorted(), "the tabs slid right with the sidebar: \(rise)")
+            #expect(rise.count >= 2 && rise == rise.sorted(), "the tabs slid right with the sidebar: \(rise)")
         }
     }
 
