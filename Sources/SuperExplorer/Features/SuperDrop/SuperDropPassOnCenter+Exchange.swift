@@ -157,7 +157,7 @@ extension SuperDropPassOnCenter {
             return
         case .show: break
         }
-        trust.noteKey(opened.sender, key: opened.senderKey)  // a computer this Mac trusts proves its key on this authenticated message too (§14.9)
+        trust.noteKey(opened.sender, key: opened.senderKey)  // a computer this Mac trusts proves its key on this authenticated message too (§14.12)
         let number = SuperDropSignal.hex(opened.number)
         let ask = AskedQuestion(
             number: opened.number, sender: opened.sender, senderName: q.name, senderKey: opened.senderKey, reply: q.reply, port: q.port, addresses: q.addresses,

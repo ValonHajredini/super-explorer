@@ -9,7 +9,7 @@ public struct SuperDropTrustEntry: Codable, Equatable, Sendable {
     /// NB9 (rule book §16.7): questions from this trusted computer are accepted without a card. Off unless the person switched it on; lost with the entry when
     /// the computer is no longer trusted. (Always false for a blocked entry.)
     public var acceptWithoutAsking: Bool
-    /// NB16 (rule book §14.8, §23.9): the computer's public key (65 bytes, X9.63), kept **only if it hashes to `id`** — what a sealed, passed-on question is addressed
+    /// NB16 (rule book §14.12, §23.9): the computer's public key (65 bytes, X9.63), kept **only if it hashes to `id`** — what a sealed, passed-on question is addressed
     /// with. It was proved on an authenticated TLS line (§14.5) and goes with the entry (Stop Trusting and Block keep it; an entry without one cannot be asked through others).
     public private(set) var key: [UInt8]?
 

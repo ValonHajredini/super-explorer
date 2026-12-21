@@ -57,7 +57,7 @@ final class SuperDropTrust {
         changed()
     }
 
-    /// NB16 (§14.9): the key an authenticated line showed for `id` (the handshake proved the other computer owns it and the ID is its hash). Kept in memory for the
+    /// NB16 (§14.12): the key an authenticated line showed for `id` (the handshake proved the other computer owns it and the ID is its hash). Kept in memory for the
     /// pairing that follows; a computer that is trusted already gets it written into its entry (the book refuses a key that does not hash to the ID).
     private var lineKeys: [SuperDropID: [UInt8]] = [:]
     private(set) var keysNoted = 0

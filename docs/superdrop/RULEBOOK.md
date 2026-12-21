@@ -26,11 +26,12 @@ vector is added in the same change as the rule it proves. The files are plain JS
 | `samples/signal.json` | §20: the Bluetooth token (epochs, ±1 matching), path loss, the running median and Kalman filter, weighted SMACOF, Procrustes, the anchors, the move threshold, and six synthetic rooms from RSSI series to a layout. Made by `samples/make_signal.py`, an implementation that shares no code with the Mac app |
 | `samples/share.json` | §21: the share channel (handshake, key schedule, sealed frames), the messages byte by byte, the password / SSID shape rules and the security classes. Made by `samples/make_share.py`, an implementation that shares no code with the Mac app |
 | `samples/visibility.json` | §16: the three modes → the TXT a computer announces (or nothing), what a reader draws for a hello (by trust), whether a question is let in, when a question is accepted without asking, and the network fingerprint from captured inputs. Made by `samples/make_visibility.py`, an implementation that shares no code with the Mac app |
+| `samples/passon.json` | §23: the envelope byte by byte with the key schedule, the signature, the same envelope after two passes, the "who is near" message and the relay's decisions. Made by `samples/make_passon.py`, an implementation that shares no code with the Mac app |
 
-**Status of this version (NB15):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
+**Status of this version (NB16, all sixteen stories):** a computer finds and shows the others (§1–§5), and **several files and whole folders can be sent in one transfer
 to the computer that was picked, if its person accepts** (§8–§10), with progress, Cancel, and a second transfer waiting in line. **Every name arrives
 safely on the other system** (§11: the receiving system's own name rules, the sender is told which names were changed) and **a file the receiving disk cannot
-hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Since NB10 **the person can arrange the map by hand and it stays that way, a trusted computer that went away stays on the map greyed with "last seen", the person can choose the name and colour others see, and the map has a list form** (§17). Since NB9 **the person chooses who can see this computer (everyone, only computers they trust, nobody) per network, a new network starts hidden and asks once, received files go to a folder of the person's choice, and a trusted computer can be accepted without asking** (§16). Since NB11 **a person can send from anywhere in the app: a right-click, a drop on a computer, the Drop Stack, a menu line, with the same words on both systems, and a history of the last 100 transfers** (§18). Since NB12 **a person who cannot see another computer gets a checklist that says why, in a fixed order, with the one button that fixes it; can connect to a computer by typing its address (the port is a fixed one); and is told when the other computer is too old (or this one is) and needs an update** (§19). Since NB13 **a person can turn on Bluetooth for Super Drop: computers send a signal with no name that changes every 15 minutes, only computers that trust each other (or see each other on the network) can tell whose it is, and the map arranges itself by how far away the computers are** (§20). Since NB14 **a person can give the password of their Wi-Fi to a trusted computer next to them that is on another network: both people compare six digits first, nothing but a name travels before both pressed, and the password goes over an encrypted channel on the same radio** (§21). Since NB15 **the login helper keeps a short Bluetooth watch while the app is closed, and the map shows what it saw the moment the app opens** (§22). §6 says what the hello is NOT.
+hold is declined before any byte** (§9.3, §10.3). Since NB5b links and the Mac-only data of a file go with it (§12) and since NB6 **a broken connection continues where it stopped** (§13). Since NB8 **the sender uses the best road (cable before Wi-Fi), says which one on the map, and moves a transfer onto a better one without stopping, with one to four lines at once** (§15). Since NB7 **a person can trust a computer after comparing a six-digit code on both screens, block one, and strangers are limited in how often they ask** (§14). Since NB10 **the person can arrange the map by hand and it stays that way, a trusted computer that went away stays on the map greyed with "last seen", the person can choose the name and colour others see, and the map has a list form** (§17). Since NB9 **the person chooses who can see this computer (everyone, only computers they trust, nobody) per network, a new network starts hidden and asks once, received files go to a folder of the person's choice, and a trusted computer can be accepted without asking** (§16). Since NB11 **a person can send from anywhere in the app: a right-click, a drop on a computer, the Drop Stack, a menu line, with the same words on both systems, and a history of the last 100 transfers** (§18). Since NB12 **a person who cannot see another computer gets a checklist that says why, in a fixed order, with the one button that fixes it; can connect to a computer by typing its address (the port is a fixed one); and is told when the other computer is too old (or this one is) and needs an update** (§19). Since NB13 **a person can turn on Bluetooth for Super Drop: computers send a signal with no name that changes every 15 minutes, only computers that trust each other (or see each other on the network) can tell whose it is, and the map arranges itself by how far away the computers are** (§20). Since NB14 **a person can give the password of their Wi-Fi to a trusted computer next to them that is on another network: both people compare six digits first, nothing but a name travels before both pressed, and the password goes over an encrypted channel on the same radio** (§21). Since NB15 **the login helper keeps a short Bluetooth watch while the app is closed, and the map shows what it saw the moment the app opens** (§22). Since NB16 **a computer that is out of reach but trusted is drawn "Reached through" the computers in between, can be asked a question sealed to it and answered, passed on over short Bluetooth connections by computers that never see what it says, and the file travels over a network as always** (§23). §6 says what the hello is NOT.
 
 ---
 
@@ -1077,6 +1078,14 @@ open a commitment; which pairing messages are valid; which name pairs collide.
 * `messages[]` — the JSON of `pair`, `pairnonce`, `pairopen`, `pairmatch`, `pairwant` and `decline` with `wait`, and whether a reader must take (`valid`) or refuse it.
 * `names[]` — two names, their collision keys, and whether they are `same` (the lookalike rule).
 
+### 14.12 The key of a trusted computer (NB16)
+
+A trusted entry may also hold **the computer's public key** (65 bytes, X9.63 `04 ‖ X ‖ Y`, written as lower-case hex in `key`). It is what a sealed, passed-on question is addressed to (§23.4), and nothing else uses it.
+
+* **Stored only if it hashes to the entry's ID** (§3). A key that does not hash to the ID is dropped when it is read and refused when it is offered; the entry is then as it was before NB16.
+* **Where it comes from: only from a line that proved it.** The TLS handshake (§8) proves the other computer owns the key its certificate shows, and `SuperDropPeerCheck` turns that key into the ID. When a person trusts a computer (§14.5) the key of that line is stored with the entry; a key is also added to an **already trusted** ID by any later authenticated line from that ID (a question, a pairing, a typed connection, an opened passed-on message of §23). A hello, an announcement or a Bluetooth token proves nothing and never stores a key.
+* **It goes with the entry.** Stop Trusting removes it with the entry. **Block copies it into the blocked entry** and the trusted entry is removed (a block is stronger than trust; Unblock leaves the computer a stranger again with no trust and no key). A computer with no stored key (trusted before NB16 and not seen on a line since) is drawn as before but **cannot be asked through other computers**: the person reads "“NAME” can’t be reached right now." (§23.9).
+
 ## 15. The fastest road, and more than one line (NB8)
 
 *Added by NB8. Nothing in §1–§14 changes meaning; §9.2, §9.3 and §13 gain the words this section needs. Everything here is used only when both hellos carry `lines` (§15.2); against a computer without it the transfer is NB6 as before: one line.*
@@ -1689,5 +1698,109 @@ Run the same duty cycle (§22.2.3), advertise only from a window the app wrote (
 
 ### 22.9 Samples
 
-No new sample file: the window and the cache are local files, not wire formats. The tokens inside the window are §20's (`samples/signal.json`).
+No new sample file in NB15: the window and the cache are local files, not wire formats. The tokens inside the window are §20's (`samples/signal.json`).
+
+## 23. Far computers: seen and asked through others (NB16)
+
+NB13 shows computers this one hears. NB16 adds computers it does **not** hear: a computer that keeps a Bluetooth watch (the app while it is open, the login helper while it is closed, §22) tells its neighbours what it hears, and a far computer the person **trusts** is drawn with the line "Reached through …", can be asked a question, and answers it. **Nothing but small messages travels over Bluetooth, files never do** (§23.8: the transfer runs on the ordinary line of §8, over a network).
+
+### 23.1 What the person sees
+
+1. A far computer appears on the map **only when it is a computer this Mac trusts**, resolved from a passed-on token by §20's resolver (same epochs). Its subtitle reads **"Reached through OFFICE-PC"** (the relay's name when that computer is trusted or visible on the map, else **"Reached through another computer"**). Strangers are counted (`strangersFar`) and never drawn.
+2. The place of a far computer comes from the distances passed on (§23.10); hand placements and anchors (§20.7) hold as before.
+3. **Send Files…** works as for any computer: the network is used when there is one (§23.8); otherwise the question goes sealed through the computers in between.
+4. **The computer in between is never disturbed**: no card, notification, badge, sound or window; it stores only counts and the duplicate-check set (§23.7).
+5. When the last path goes the far computer turns **grey with "last seen"** (§17) once its entries have expired (60 s), unless another computer passes it on: then the line reads "Reached through <other>".
+6. **Settings ▸ Super Drop ▸ "Help pass signals on"** (§23.11).
+
+### 23.2 The envelope
+
+An envelope is `header (37 bytes) ‖ sealed`. All integers are big-endian. A relay reads **only the header**.
+
+| bytes | field | meaning |
+|---|---|---|
+| 1 | `version` | 1 |
+| 1 | `type` | 1 question, 2 answer |
+| 16 | `number` | random, new for every message |
+| 1 | `hops` | transmissions that remain: 2 at the sender (so at most 3 transmissions, §23.3) |
+| 4 | `expiry` | seconds since 1970: the sent time + 30 |
+| 12 | `recipient` | the recipient's current token (§20.2.1, the 12 bytes after the magic) |
+| 2 | `sealedLength` | length of `sealed` |
+
+`sealed = epk (65, X9.63) ‖ ciphertext ‖ tag (16)`. The whole envelope is at most **2048 bytes**; `sealedLength` must be at least 81 and must fill the bytes exactly; a `hops` above 2, an unknown version or type, or a length that does not match is malformed and dropped, never partly read.
+
+### 23.3 Limits (the numbers chosen)
+
+* **≤ 3 steps** (transmissions, the sender's own included): `hops` starts at 2 and each pass lowers it by one; a relay that finds 0 does not pass it on. `hops` is **not** authenticated (relays change it); everything else in the header is.
+* **30 s of life** counted from the sent time; a relay drops an envelope whose expiry is past or more than 35 s (life + 5 s clock skew) ahead of its own clock.
+* **Duplicates:** a relay keeps the last **512** message numbers for **60 s** and drops a number it has seen, whether it was for it or not.
+* **Rates** (a sliding minute): at most **6** envelopes passed on per recipient token, **30** in all, and **12** of this computer's own sends.
+* **At most 3** short passing connections at a time (§23.6).
+* The receiver keeps the last **256** opened numbers for **120 s** (more than life + skew) and refuses a second opening of one (**replay**).
+* A one-time ticket (§23.8) lives **120 s**; at most **16** are kept.
+
+### 23.4 Sealing (key schedule)
+
+The sender seals to the recipient's identity key `R` (65 bytes, §14.12) with a **new ephemeral P-256 key** `e` for every message:
+
+1. `Z = ECDH(e, R)` (the x coordinate, 32 bytes).
+2. `salt = SHA-256("superdrop-passon-v1 salt" ‖ epk ‖ R)`.
+3. `okm = HKDF-SHA256(ikm = Z, salt, info = "superdrop-passon-v1 key", L = 44)`; `key = okm[0..<32]`, `nonce = okm[32..<44]`. The ephemeral key is new for every message, so the pair is used once.
+4. `AES-256-GCM(key, nonce, plaintext = inner, aad = version ‖ type ‖ number ‖ expiry ‖ recipient)` (the header without `hops` and the length). The result is `ciphertext ‖ tag`.
+
+`inner = message ‖ signature (64)`; the signature is raw ECDSA P-256 (r ‖ s) by the sender's identity key over `"superdrop-passon-v1 sig" ‖ type ‖ number ‖ ID of the recipient (20 bytes) ‖ message`. The receiver opens with its identity key, checks the signature against the key **inside** the message, checks that this key hashes to the sender ID it names, and that `expiry = sent + 30`, `sent` is not more than 5 s ahead of its clock and the envelope is not past its expiry. Every failure to open is the same answer (`decryptFailed`): the receiver never tells a tampered envelope from one meant for another computer. A relay **never** tries to open an envelope: only the computer whose own token is the `recipient` does (the token is resolved against its own epochs, §20.2).
+
+### 23.5 The question
+
+`message = identityKey (65) ‖ sent (4) ‖ reply (12) ‖ port (2) ‖ n (1) ‖ n × (kind (1, 4 or 6) ‖ address (4 or 16)) ‖ files (4) ‖ totalBytes (8) ‖ textLen (1) ‖ text ‖ nameLen (1) ‖ name`.
+`reply` is the token the sender advertises now (the answer is addressed to it); at most 4 addresses (the sender's own, as §12-style numbers: loopback never leaves a Mac), `text` ≤ 120 bytes (the summary line of §9.3), `name` ≤ 63 bytes (§2.2). Everything is cut and cleaned as for a direct offer (§5).
+
+### 23.6 The answer, and the links that carry it
+
+`message = identityKey (65) ‖ sent (4) ‖ question (16, the number it answers) ‖ verdict (1: 1 accept, 2 decline, 3 no road) ‖ ticket (16, all zero unless accept) ‖ port (2) ‖ n (1) ‖ addresses as in §23.5`. The sender accepts an answer only for a question it sent, from the computer it asked, before that question expired.
+
+**Passing happens over short Bluetooth links.** A link carries exactly **one frame**, NB14's frame (`length (4, = 1 + body) ‖ type (1) ‖ body`) with its own type: **0x10 an envelope, 0x11 a "who is near" message** (§23.10; NB14 uses 1, 2 and 3). Why NB14's link seam and not a second one: the radio, the pairing-free connection and the 256-byte pre-handshake cap already exist there; a computer that listens for NB14 listens for this, and a **dispatcher reads the first frame's type** before anything else: 0x10 or 0x11 is this protocol, any other first byte goes to NB14 exactly as before with every byte read so far handed on, an unknown or oversized first frame closes the link, a link that says nothing for **10 s** is cut, and nothing after the one frame is read. A relay opens a link only to a computer it hears directly, **one at a time per envelope and a few at a time in all (3)**, and **only when the next computer has no direct network line that the relay knows of** (when it does, the envelope is handed over directly to the address the relay knows; otherwise to the nearest neighbour that is not the one it came from, or to nobody when there is none).
+
+### 23.7 What a relay does
+
+For each envelope heard, in this order: bytes valid (§23.2) → time (§23.3) → duplicate → is the `recipient` one of my own current tokens (then open it, §23.4, and treat it by §23.9) → is "Help pass signals on" on and this network not Nobody (§16) → hops left → anyone to pass it to → rate. Every refusal is counted in a bucket of its own; **a relay stores only the numbers it has seen** and counts; no content, no token, no address. A relay never answers, never asks and never shows anything.
+
+**The login helper passes on too** (§22), by the same rules, with these differences: it passes only while "Help pass signals on" **and both of NB15's switches** are on, **stops at once** when any goes off and while the Mac sleeps; it holds no key and no S, resolves nothing but the tokens of its signal window, and **never opens an envelope that is not addressed to its own Mac**. **An envelope addressed to the Mac the helper runs on, while the app is closed, is not answered**: opening it needs the identity key, which the helper never holds. It is counted (`envelopesForThisMac`) and the sender reads the one-sentence "no answer" outcome of §23.8; the person sees the question the next time they open the app only if the sender sends again.
+
+### 23.8 Sending: network first, the sealed question, the ticket
+
+**The route** for Send Files… to a computer that is not found by the network (§1) or typed (§19): (1) it is on the map by the network or was typed → the ordinary line of §8, **nothing is passed on**; (2) it is a far computer this Mac trusts, **with a stored key** (§14.12), reached through someone, and "Help pass signals on" is on here → a sealed question (§23.2–§23.5); (3) otherwise → "“NAME” can’t be reached right now." and nothing is sent. A sender with no stored key for the computer says exactly that and writes "no key stored" as the reason in its test state.
+
+**The far computer** opens the envelope and runs **the same admitter as a direct question**: a block, §16's mode, §14.8's limits, answered as in §14 (a blocked sender is never told; a limited one is refused without a card). Then the ordinary question card and notification (NB3) are shown. A blocked computer's old token is dead anyway: blocking turns the receiver's own signal key over (§22), so it can no longer be resolved at all.
+
+**On Accept** the far computer tries to reach the sender over a network with the addresses from §23.5 and the port; if a road exists it makes a **one-time ticket** (16 random bytes bound to the sender ID and the digest `SHA-256("superdrop-ticket-1" ‖ items (4) ‖ totalBytes (8))`), answers `accept` with the ticket and its own addresses and port (sealed, back through the same relays), and the **sender connects over the ordinary TLS line (§8) and presents the ticket as the offer's `tkt` field** (32 lower-case hex characters). The receiver spends the ticket (once, same sender, same digest, within 120 s) and **does not ask the question again**; any other `tkt` is ignored and the ordinary card is shown. **If no road exists** it answers `noRoad` and both people read one sentence:
+
+* the sender: "There’s no network between this Mac and Studio iMac, so nothing was sent."
+* the far computer: "There’s no network between this Mac and ANNA-MBP, so nothing was sent."
+
+(The apostrophe is U+2019; "Mac" is "PC" on Windows. Nothing is sent over Bluetooth in place of a network.) A decline travels back sealed as `decline`; the sender's row reads Declined as for a direct question.
+
+**Urgent envelopes are queued:** when the passing links are all in use, a question or an answer waits (at most 8) and is passed when one is free; "who is near" messages (§23.10) are never queued and are dropped when no link is free.
+
+### 23.9 Who is a far computer
+
+A computer is far when a "who is near" message (§23.10) names a token (an entry's `a` or `b`) that this computer resolves, with §20's resolver, to the **ID of a trusted computer** and that this computer does not hear itself. Everything else is a stranger: counted, never drawn, never asked. A resolved far computer has a path as long as an entry about it is younger than 60 s; when none is, it turns grey (§17).
+
+### 23.10 "Who is near" and the layout
+
+A computer with a watch sends, every **15 s** and to the neighbours it hears (never queued), `version (1) = 1 ‖ type (1) = 3 ‖ from (12) ‖ count (1) ‖ count × (a (12) ‖ b (12) ‖ decimetres (2) ‖ age (1))`, at most **24** entries (15 + 24 × 27 = 663 bytes), in frames of type 0x11. Entries: its own measurements (`a` = its token, `b` = the token it heard, the NB13 distance in decimetres, `age` 0) and entries it learned that have `age + 1 ≤ 2`, each passed on with `age + 1`; a pair already named keeps its lowest age; entries about the sender are not repeated. **No name, no key, no ID and no signal key ever travels.** A computer keeps the newest message of each sender (at most 64 senders) and drops one after 60 s.
+
+**The layout** (§20.6): an entry's distance becomes an extra edge between the two points; its weight is the NB13 weight times **0.5^(steps − 1)** where `steps = age + 1`, so a distance heard directly counts fully, one through one computer half, through two a quarter. Points are the trusted computers this Mac hears or resolves; hand placements and anchors are honoured as in §20.7. A far computer with no edge to any computer on the map is not placed.
+
+### 23.11 "Help pass signals on"
+
+Settings ▸ Super Drop. **On by default only for a person who already turned on both of NB15's switches (the background helper and Bluetooth)**; the person's own choice wins from the first click and is kept (`help` in `superdrop-passon`). Off: this computer passes nothing for others and answers nothing it was not asked (it can still **send** its own questions through others, since that is a thing the person does). With no helper or no Bluetooth the row is dimmed with the reason. Turning it off stops passing at once, in the app and in the helper (the helper re-reads the same file with every look it takes, §22.2). **NB9 "Nobody" on the current network passes nothing and sends nothing.** Passing on creates **no trust**.
+
+### 23.12 What a Windows app must do
+
+Parse and relay by §23.2, §23.3 and §23.7 with the same numbers, seal and open by §23.4 (the vectors are in `samples/passon.json`), present the far computer by §23.9, send by §23.8 (network first, the ticket, the two sentences), and run the layout of §23.10. Nothing is relayed to a connection that is not a link of §23.6.
+
+### 23.13 Samples
+
+`samples/passon.json`, made by `samples/make_passon.py`, an implementation that shares no code with the Mac app (pure Python with only hashlib, hmac and json: P-256, HKDF, AES-GCM and ECDSA written out): the constants; five complete envelopes (the sender's key, the recipient's key, the ephemeral key, `Z`, salt, key and nonce, the inner message, the signature, the final bytes); the same envelope after two passes (only `hops` changes, nothing else); three "who is near" messages; and twelve relay cases (header bytes + clock + state → drop reason or pass or open). A reader must produce every byte and every decision.
 
