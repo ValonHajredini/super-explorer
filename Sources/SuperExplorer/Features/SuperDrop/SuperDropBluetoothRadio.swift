@@ -165,6 +165,8 @@ final class SuperDropFolderRadio: SuperDropRadio, SuperDropLinkRadio {
     private(set) var state: SuperDropRadioState
     private let directory: URL?
     private let at: [Double]?
+    /// NB16: who hears whom and who can open a link to whom (`SE_SUPERDROP_BLUETOOTH_RANGE`, metres; nil = everybody).
+    private let range: Double?
     private var advertisement: [UInt8]?
     private var listening = false
     private var timer: Timer?
@@ -174,6 +176,7 @@ final class SuperDropFolderRadio: SuperDropRadio, SuperDropLinkRadio {
     init(environment: AppEnvironment) {
         directory = environment.superDropBluetoothDir
         at = environment.superDropBluetoothAt
+        range = environment.superDropBluetoothRange
         state = SuperDropRadioState(rawValue: environment.superDropBluetoothState ?? "ready") ?? .ready
         // the stand-in counts the two objects the real radio would make (a central and a peripheral manager), so "no object until turned on" is provable
         SuperDropBluetoothCenter.shared.noteObjectMade()
@@ -220,7 +223,7 @@ final class SuperDropFolderRadio: SuperDropRadio, SuperDropLinkRadio {
         guard listening, let directory, let mine = at, mine.count == 2 else { return }
         step &+= 1
         // NB15: the format of the air is Core's (`SuperDropStandInAir`), shared with the login helper's stand-in
-        for hit in SuperDropStandInAir.heard(directory: directory, listener: pid, at: mine, step: step) { onHeard?(hit.bytes, hit.rssi) }
+        for hit in SuperDropStandInAir.heard(directory: directory, listener: pid, at: mine, step: step, range: range) { onHeard?(hit.bytes, hit.rssi) }
     }
 }
 
@@ -235,14 +238,14 @@ extension SuperDropFolderRadio {
             return
         }
         var target: Int?
-        for air in SuperDropStandInAir.live(directory: directory) where air.speaker != Int(pid) && matches(air.bytes) { target = air.speaker }
+        for air in SuperDropStandInAir.live(directory: directory) where air.speaker != Int(pid) && SuperDropStandInAir.inRange(at, air.at, range: range) && matches(air.bytes) { target = air.speaker }
         guard let target else {
             completion(nil)
             return
         }
         let id = UUID().uuidString.lowercased().prefix(12).description
         let link = SuperDropFolderLink(directory: directory, id: id, initiating: true)
-        let request: [String: Any] = ["from": Int(pid)]
+        let request: [String: Any] = ["from": Int(pid), "at": at ?? []]
         guard let data = try? JSONSerialization.data(withJSONObject: request),
             (try? data.write(to: directory.appendingPathComponent("connect-\(target)-\(id).json"), options: .atomic)) != nil
         else {
@@ -269,7 +272,10 @@ extension SuperDropFolderRadio {
         let prefix = "connect-\(pid)-"
         for file in files where file.lastPathComponent.hasPrefix(prefix) && file.pathExtension == "json" {
             let id = String(file.deletingPathExtension().lastPathComponent.dropFirst(prefix.count))
+            let requester = (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             try? FileManager.default.removeItem(at: file)
+            // NB16: a link only reaches a computer within the stand-in's range (a request from farther away is never heard)
+            guard SuperDropStandInAir.inRange(requester?["at"] as? [Double], at, range: range) else { continue }
             // like the real service (§21.1): a Mac that is not advertising (switch off, Nobody) answers no link
             guard advertisement != nil else { continue }
             guard !id.isEmpty, id.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { continue }

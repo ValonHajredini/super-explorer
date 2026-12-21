@@ -137,6 +137,8 @@ final class HelperFolderRadio: HelperRadio {
     private(set) var state: HelperRadioState
     private let directory: URL?
     private let at: [Double]?
+    /// NB16: who hears whom (`SE_SUPERDROP_BLUETOOTH_RANGE`), the same rule as the app's stand-in.
+    private let range: Double?
     private var advertisement: [UInt8]?
     private var listening = false
     private var timer: Timer?
@@ -149,6 +151,7 @@ final class HelperFolderRadio: HelperRadio {
     init(environment: AppEnvironment, counters: @escaping (HelperRadioCounters) -> Void) {
         directory = environment.superDropBluetoothDir
         at = environment.superDropBluetoothAt
+        range = environment.superDropBluetoothRange
         state = HelperRadioState(rawValue: environment.superDropBluetoothState ?? "ready") ?? .ready
         self.counters = counters
         tally.objectsCreated = 2  // what the real one makes: a central and a peripheral manager
@@ -207,6 +210,6 @@ final class HelperFolderRadio: HelperRadio {
         guard listening, let mine = at, mine.count == 2 else { return }
         step &+= 1
         // the format of the air is Core's, shared with the app's stand-in (`SuperDropStandInAir`)
-        for hit in SuperDropStandInAir.heard(directory: directory, listener: pid, at: mine, step: step) { onHeard?(hit.bytes, hit.rssi) }
+        for hit in SuperDropStandInAir.heard(directory: directory, listener: pid, at: mine, step: step, range: range) { onHeard?(hit.bytes, hit.rssi) }
     }
 }

@@ -36,15 +36,30 @@ public enum SuperDropStandInAir {
     }
 
     /// Everything the listener at `mine` hears right now: the advertisement bytes and the strength, files in name order, never its own, never one with a stale beat.
-    public static func heard(directory: URL, listener pid: Int32, at mine: [Double], step: UInt64, now: Date = Date()) -> [(bytes: [UInt8], rssi: Int)] {
+    /// NB16: `range` (metres) is who hears whom — a speaker farther from the listener than that is not heard at all, so a test sets a chain A — B — C in which A does not hear C.
+    /// `nil` = everybody hears everybody, as before.
+    public static func heard(
+        directory: URL, listener pid: Int32, at mine: [Double], step: UInt64, now: Date = Date(), range: Double? = nil
+    ) -> [(bytes: [UInt8], rssi: Int)] {
         guard mine.count == 2 else { return [] }
         var heard: [(bytes: [UInt8], rssi: Int)] = []
         for air in live(directory: directory, now: now) where air.speaker != Int(pid) {
             let d = max(0.1, hypot(mine[0] - air.at[0], mine[1] - air.at[1]))
+            if !isInRange(d, range) { continue }
             let rssi = SuperDropRanging.p1m - 10 * SuperDropRanging.exponent * log10(d) + noise(listener: Int(pid), speaker: air.speaker, step: step) * 2.5
             heard.append((air.bytes, Int(rssi.rounded())))
         }
         return heard
+    }
+
+    /// `true` when two places `distance` metres apart can hear each other under `range` (nil = always). The one rule for advertisements and for links.
+    public static func isInRange(_ distance: Double, _ range: Double?) -> Bool { range.map { distance <= $0 } ?? true }
+
+    /// `true` when the places `a` and `b` are in range of each other (a missing place is in range of nothing under a range, of everything without one).
+    public static func inRange(_ a: [Double]?, _ b: [Double]?, range: Double?) -> Bool {
+        guard let range else { return true }
+        guard let a, let b, a.count == 2, b.count == 2 else { return false }
+        return isInRange(hypot(a[0] - b[0], a[1] - b[1]), range)
     }
 
     /// A seeded, roughly normal number (the sum of four uniforms, scaled to a standard deviation of 1). Every uniform goes through SplitMix64's finalizer:
