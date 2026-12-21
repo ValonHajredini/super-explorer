@@ -51,7 +51,7 @@ final class SuperDropCoreWifi: NSObject, SuperDropWifiPlatform, @preconcurrency 
 
     var locationState: SuperDropLocationState {
         switch (manager ?? CLLocationManager()).authorizationStatus {
-        case .authorizedAlways: .allowed
+        case .authorizedAlways, .authorizedWhenInUse: .allowed
         case .notDetermined: .notDetermined
         default: .denied
         }

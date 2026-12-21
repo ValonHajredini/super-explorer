@@ -27,6 +27,8 @@ struct SuperDropShareWifiTests {
         var anna: Computer!
         var officeID = ""
         var annaID = ""
+        /// `SE_SUPERDROP_SHARE_HANDSHAKE_MS` for every app of this world (nil = the real 10 s).
+        var handshakeMs: Int?
 
         init() throws {
             room = try Room()
@@ -44,6 +46,7 @@ struct SuperDropShareWifiTests {
         func env(at place: (Double, Double)) -> [String: String] {
             var env = room.env(at: place)
             env["SE_SUPERDROP_WIFI_DIR"] = wifi.path
+            if let handshakeMs { env["SE_SUPERDROP_SHARE_HANDSHAKE_MS"] = "\(handshakeMs)" }
             return env
         }
 
@@ -63,8 +66,9 @@ struct SuperDropShareWifiTests {
     }
 
     /// Office (the sharer, on the home network) and Anna (the joiner, on another network), trusting each other, Bluetooth on, Anna drawn "On another network".
-    static func world(wifi: [String: Any]? = ["ssid": ssid, "security": 4], publish: Bool = true, appearance: Appearance = .light) async throws -> World {
+    static func world(wifi: [String: Any]? = ["ssid": ssid, "security": 4], publish: Bool = true, appearance: Appearance = .light, handshakeMs: Int? = nil) async throws -> World {
         let w = try World()
+        w.handshakeMs = handshakeMs
         do {
             w.office = try await w.room.net.launch("OFFICE-PC", appearance: appearance, env: w.env(at: (0, 0)))
             w.anna = try await w.room.net.launch("ANNA-MBP", appearance: appearance, env: w.env(at: (2, 0)))
@@ -473,9 +477,105 @@ struct SuperDropShareWifiTests {
             try await w.office.app.sheetScreenshot("NB14-share-sheet-dark")
             try await Self.pressShare(w)
             try await Self.compare(w)
-            try await w.office.app.screenshot("NB14-code-dark")
             try await w.anna.app.click(identifier: "superdrop.share.map.no")
             try await w.office.app.waitUntil(timeout: 20, "ends") { Self.session($0, role: "sharer")["outcome"].string?.hasPrefix("notSent") == true }
+        } catch {
+            await Self.finish(w)
+            throw error
+        }
+        await Self.finish(w)
+    }
+
+    // MARK: 8 · a computer nobody proved (condition: handshake deadline, one at a time, no room, nothing shown)
+
+    /// A fake central: it only writes the files the folder radio uses for a link. `id` is hex.
+    static func knock(_ w: World, id: String) async throws {
+        let pid = try await w.anna.app.state().pid
+        try Data("{}".utf8).write(to: w.room.air.appendingPathComponent("connect-\(pid)-\(id).json"))
+    }
+
+    struct FileWaitTimeout: Error, CustomStringConvertible { let name: String; var description: String { "timed out waiting for \(name)" } }
+
+    static func exists(_ w: World, _ name: String) -> Bool { FileManager.default.fileExists(atPath: w.room.air.appendingPathComponent(name).path) }
+
+    static func waitFile(_ w: World, _ name: String, timeout: Double = 10) async throws {
+        let end = Date().addingTimeInterval(timeout)
+        while !exists(w, name) {
+            if Date() > end { throw FileWaitTimeout(name: name) }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    @Test("A silent central is cut off at the handshake deadline, a second one waits outside, a flood is cut at 256 bytes, and Nobody means no answer at all; none of it shows a card or a notification")
+    func computerNobodyProved() async throws {
+        let w = try await Self.world(handshakeMs: 3000)
+        do {
+            func anna() async throws -> JSONValue { Self.share(try await w.anna.app.state()) }
+            // 1 · one silent central holds the only place; the second link is closed unanswered
+            try await Self.knock(w, id: "a1a1a1a1")
+            try await Self.waitFile(w, "link-a1a1a1a1.up")
+            try await Self.knock(w, id: "b2b2b2b2")
+            try await Self.waitFile(w, "link-b2b2b2b2.closed-r")
+            #expect(try await anna()["refusedLinks"].int == 1, "one share to receive at a time")
+            #expect(!Self.exists(w, "link-b2b2b2b2.up") || Self.exists(w, "link-b2b2b2b2.closed-r"))
+            // 2 · the first one says nothing: cut off at the deadline
+            try await w.anna.app.waitUntil(timeout: 15, "the silent central is cut off") { Self.share($0)["handshakeTimeouts"].int == 1 }
+            try await Self.waitFile(w, "link-a1a1a1a1.closed-r")
+            // 3 · a flood before any handshake: cut off at once, not at the deadline
+            try await Self.knock(w, id: "c3c3c3c3")
+            try await Self.waitFile(w, "link-c3c3c3c3.up")
+            let flood = w.room.air.appendingPathComponent("link-c3c3c3c3.i2r")
+            let handle = try FileHandle(forWritingTo: flood)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data([0, 0, 0x3e, 0x80, 1]) + Data(repeating: 0, count: 600))
+            try handle.close()
+            try await Self.waitFile(w, "link-c3c3c3c3.closed-r", timeout: 2.5)
+            // 4 · Nobody: no service, so a link is not even accepted
+            _ = try await w.anna.app.command("superdrop.visibility.nobody")
+            try await w.anna.app.waitUntil(timeout: 10, "Anna stops advertising") { SuperDropArrangeByDistanceTests.bt($0)["advertising"].bool == false }
+            try await Self.knock(w, id: "d4d4d4d4")
+            try await Task.sleep(for: .seconds(2))
+            #expect(!Self.exists(w, "link-d4d4d4d4.up"), "Nobody: no answer")
+            // ...and visible again: answered (the check above bites)
+            _ = try await w.anna.app.command("superdrop.visibility.everyone")
+            try await w.anna.app.waitUntil(timeout: 10, "Anna advertises") { SuperDropArrangeByDistanceTests.bt($0)["advertising"].bool == true }
+            try await Self.knock(w, id: "e5e5e5e5")
+            try await Self.waitFile(w, "link-e5e5e5e5.up")
+            // nothing was ever shown for any of them
+            let s = try await anna()
+            #expect(s["sessions"].array.isEmpty, "no card, no session: \(s["sessions"])")
+            #expect(s["sheetsShown"].int == 0)
+        } catch {
+            await Self.finish(w)
+            throw error
+        }
+        await Self.finish(w)
+    }
+
+    // MARK: 9 · the joiner's Location reason
+
+    @Test("The joiner reads one sentence about Location before macOS asks; Continue asks; a refusal that stops the scan is said in plain words with where to change it")
+    func joinerLocation() async throws {
+        let w = try await Self.world()
+        do {
+            try w.setWifi(w.anna, ["ssid": "Other-Net", "security": 4, "location": "notDetermined", "locationAnswer": "denied", "scanNeedsLocation": true])
+            try await Self.openSheet(w)
+            try await Self.fill(w, password: Self.password)
+            try await Self.pressShare(w)
+            try await Self.compare(w)
+            try await w.anna.app.click(identifier: "superdrop.share.map.yes")
+            try await w.anna.app.waitUntil(timeout: 10, "the reason is shown") { Self.session($0, role: "joiner")["locationPending"].bool == true }
+            let reason = try await Self.message(w.anna, "joiner")
+            #expect(reason.contains("To look for this Wi-Fi by its name, macOS asks for Location access."), "\(reason)")
+            #expect(Self.share(try await w.anna.app.state())["platform"]["locationAsks"].int == 0, "no question before Continue")
+            try await w.office.app.click(identifier: "superdrop.share.map.yes")
+            try await w.anna.app.click(identifier: "superdrop.share.map.location-continue")
+            try await w.anna.app.waitUntil(timeout: 20, "the join failed") { Self.session($0, role: "joiner")["outcome"].string == "joinFailed:notFound" }
+            let s = Self.share(try await w.anna.app.state())
+            #expect(s["platform"]["locationAsks"].int == 1)
+            let words = try await Self.message(w.anna, "joiner")
+            #expect(words.contains("Location Services"), "the refusal is said in plain words: \(words)")
+            for computer in w.everyone { #expect(try await Self.leaks(of: Self.password, in: computer).isEmpty) }
         } catch {
             await Self.finish(w)
             throw error
