@@ -8,16 +8,11 @@ import SuperExplorerCore
 // it passes on small "who is near" messages (tokens and distances, never a name) and sealed envelopes (never opened by the computer that carries them), and it draws
 // far computers on the map. Asking a far computer (the sealed question and its answer) is `SuperDropPassOnCenter+Exchange`.
 
-/// "Help pass signals on" (§23.10): settings namespace `superdrop-passon`. `nil` = the default: on only for someone who already agreed to the helper and Bluetooth (NB15's two switches).
-struct SuperDropPassOnSettings: Codable, Equatable {
-    var help: Bool?
-}
-
 @MainActor
 @Observable
 final class SuperDropPassOnCenter {
     static let shared = SuperDropPassOnCenter()
-    static let namespace = "superdrop-passon"
+    static let namespace = SuperDropPassOnSettings.namespace
 
     private(set) var stored: SuperDropPassOnSettings
     /// What the test state shows of the computers that carry for others: counts only (§23.7), never a name or a token.
