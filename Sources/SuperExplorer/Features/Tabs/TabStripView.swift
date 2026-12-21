@@ -94,6 +94,8 @@ final class TabStripView: NSView {
     /// A tab goes under "+" and the title bar items again (a tab being carried is above them).
     func sink(_ item: TabItemView) { addSubview(item, positioned: .below, relativeTo: addButton) }
 
+    private var alignmentIsDue = false
+
     override func layout() {
         super.layout()
         let count = CGFloat(items.count)
@@ -110,6 +112,23 @@ final class TabStripView: NSView {
         }
         addButton.frame = NSRect(x: x, y: Self.toolbarPadding + 1, width: Self.addWidth, height: Self.tabHeight - 2)
         needsDisplay = true
+        alignAddressBar()
+    }
+
+    /// TB3: the address bar in the row below starts where the first tab does. On the next turn: the toolbar lays its items out after
+    /// (or before) this strip, and a width set from inside its layout pass would be measured against places about to change. Asked
+    /// for by this strip's layout and by the bar's item; a change is looked at again until it fits, a few times at most.
+    func alignAddressBar(tries: Int = 4) {
+        guard !alignmentIsDue else { return }
+        alignmentIsDue = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            alignmentIsDue = false
+            guard let window, let item = window.toolbar?.items.lazy.compactMap({ $0.view as? AddressBarItemView }).first, item.align(to: self)
+            else { return }
+            window.standardWindowButton(.closeButton)?.superview?.layoutSubtreeIfNeeded()
+            if tries > 0 { alignAddressBar(tries: tries - 1) }
+        }
     }
 
     /// Place the trailing items from the right edge; answers the room they take (0 when none shows), tabs shrink to leave it.

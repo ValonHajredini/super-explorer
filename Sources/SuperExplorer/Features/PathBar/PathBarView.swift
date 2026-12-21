@@ -3,7 +3,7 @@ import SuperExplorerCore
 
 /// The address bar in the toolbar (the artboards' "Macintosh HD › Users › valon · ⌘L to type a path"): a stock `NSPathControl`
 /// in the standard style with the disk's symbol, the folder you are in set in bold, and a hint about ⌘L. It follows the active
-/// pane's folder; the system draws the capsule around it.
+/// pane's folder. Its toolbar item is an `AddressBarItemView`: the capsule around the bar, and the gap that starts it under the tabs.
 final class PathBarView: NSView, NSTextFieldDelegate {
     /// 36 pt, the height of Finder's toolbar buttons. It is also what makes every OTHER button of the toolbar that tall: in the
     /// `.expanded` style AppKit stretches the bordered items to the tallest item of the row (28 pt here gave 28-pt capsules, X21).
@@ -15,7 +15,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
     private var searchRoom: NSLayoutConstraint?
     private var resizeObserver: NSObjectProtocol?
     /// The room the bar keeps for itself; in a tighter window the search field folds to its button, then the split buttons go.
-    private static let minimumWidth: CGFloat = 140
+    static let minimumWidth: CGFloat = 140
     /// Below this width the "⌘L to type a path" hint makes way for the crumbs.
     private static let hintMinimumWidth: CGFloat = 380
     private let hint = NSTextField(labelWithString: String(localized: "⌘L to type a path"))
@@ -193,7 +193,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         let wasVisible = PathBarSettings.shared.isVisible
         PathBarSettings.shared.setVisible(true)
         guard let item = context.window?.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == itemID }),
-            let bar = item.view as? PathBarView
+            let bar = (item.view as? AddressBarItemView)?.bar
         else { return GoToFolder.present(in: command) }
         refresh(item, context: context)
         if wasVisible, bar.window != nil { return bar.beginEditing() }
@@ -238,7 +238,8 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier(itemID))
         item.label = String(localized: "Path Bar")
         item.paletteLabel = item.label
-        item.view = PathBarView(context: context)
+        item.view = AddressBarItemView(bar: PathBarView(context: context))
+        item.isBordered = false  // the item view has the bar's capsule: it leaves out the gap before it (TB3)
         item.minSize = NSSize(width: minimumWidth, height: height)
         item.maxSize = NSSize(width: 4000, height: height)
         return item
@@ -249,7 +250,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         let visible = PathBarSettings.shared.isVisible
         if item.isHidden == visible {
             item.isHidden = !visible
-            if !visible { (item.view as? PathBarView)?.endEditing(focusList: true) }
+            if !visible { (item.view as? AddressBarItemView)?.bar.endEditing(focusList: true) }
         }
         item.toolbar?.items.first { $0.itemIdentifier == .flexibleSpace }?.isHidden = visible
     }
@@ -371,7 +372,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
     /// The path bar of a window: it lives in the toolbar.
     static func find(in window: NSWindow) -> PathBarView? {
-        window.toolbar?.items.lazy.compactMap { $0.view as? PathBarView }.first
+        window.toolbar?.items.lazy.compactMap { ($0.view as? AddressBarItemView)?.bar }.first
     }
 }
 
