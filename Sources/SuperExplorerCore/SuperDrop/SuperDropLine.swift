@@ -31,6 +31,8 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
     private var readPaused = false
     private var waitingToRead = false
     private(set) public var peer: SuperDropID?
+    /// NB16: the key the other end's certificate showed (X9.63), for a trusted computer's entry.
+    private(set) public var peerKey: [UInt8]?
     /// NB6 keep-alive (§13.2): a `ping` goes out every `pingSeconds` and a line that has said nothing for `deadSeconds` is broken.
     private var keepAlive: DispatchSourceTimer?
     private var lastHeard = DispatchTime.now()
@@ -152,6 +154,7 @@ public final class SuperDropLine: @unchecked Sendable {  // confined to `queue`:
         switch state {
         case .ready:
             peer = SuperDropTLS.peerID(of: connection)
+            peerKey = SuperDropTLS.peerKey(of: connection)
             onReady?(peer)
             if !finished { receiveNext() }
         case .waiting(let error), .failed(let error):

@@ -136,6 +136,10 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // the session
     /// The file now going out (its path in the list) and how many files are finished.
     public var onFile: (@Sendable (String, Int) -> Void)?
     public var onEnd: (@Sendable (SuperDropOutcome) -> Void)?
+    /// NB16: the line is up and the other end showed this key (X9.63); the computer is the one the person picked, because the check passed.
+    public var onPeerKey: (@Sendable (SuperDropID, [UInt8]) -> Void)?
+    /// NB16: the key the TLS handshake proved for the computer this session talks to (X9.63).
+    public var peerKey: [UInt8]? { line.peerKey }
     /// The lines carrying the transfer changed (§15): how many are open, and the road of the best of them (`nil`: it cannot be told). On `queue`.
     public var onLines: (@Sendable (Int, SuperDropRoadKind?) -> Void)?
     // NB7: pairing (rule book §14)
@@ -270,6 +274,7 @@ public final class SuperDropSenderSession: @unchecked Sendable {  // the session
     public func start() {
         queue.async { [self] in
             line.onReady = { [self] _ in
+                if let key = line.peerKey { onPeerKey?(expectedPeer, key) }
                 run(machine.handle(.start))
             }
             line.onFrame = { [self] frame in received(frame) }

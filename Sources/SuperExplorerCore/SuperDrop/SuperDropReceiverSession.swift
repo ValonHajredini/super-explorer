@@ -189,6 +189,10 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
     public private(set) var names: SuperDropNamesReport?
     /// The ID the other end's certificate showed (read on the line's queue).
     public var peerID: SuperDropID? { peer }
+    /// NB16: the key the TLS handshake proved (X9.63), for a trusted computer's entry.
+    public var peerKey: [UInt8]? { line.peerKey }
+    /// NB16: told once the line is up with the key the other end showed.
+    public var onPeerKey: (@Sendable (SuperDropID, [UInt8]) -> Void)?
 
     public init(
         line: SuperDropLine, helloName: String, os: String, destination: URL, ops: FileOperations,
@@ -287,6 +291,7 @@ public final class SuperDropReceiverSession: @unchecked Sendable, SuperDropLaneH
             return
         }
         peer = certificatePeer
+        if let key = line.peerKey { onPeerKey?(certificatePeer, key) }
         if let verdict = admitCaller?(certificatePeer), verdict != .show {
             var wait: Int?
             if case .limited(let seconds) = verdict { wait = seconds }

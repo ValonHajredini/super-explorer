@@ -52,9 +52,32 @@ final class SuperDropTrust {
     // MARK: changing the lists (every one is a command and a menu line too)
 
     func trust(_ id: SuperDropID, name: String) {
-        store.update { $0.trust(id, name: name, now: Date()) }
+        let key = lineKeys[id]
+        store.update { $0.trust(id, name: name, now: Date(), key: key) }
         changed()
     }
+
+    /// NB16 (§14.9): the key an authenticated line showed for `id` (the handshake proved the other computer owns it and the ID is its hash). Kept in memory for the
+    /// pairing that follows; a computer that is trusted already gets it written into its entry (the book refuses a key that does not hash to the ID).
+    private var lineKeys: [SuperDropID: [UInt8]] = [:]
+    private(set) var keysNoted = 0
+
+    func noteKey(_ id: SuperDropID, key: [UInt8]) {
+        guard SuperDropID.make(publicKeyX963: Data(key)) == id else { return }
+        if lineKeys.count > 64 { lineKeys = [:] }
+        lineKeys[id] = key
+        guard book.trustedEntry(id)?.key != key, book.isTrusted(id) || book.isBlocked(id) else { return }
+        var changedBook = false
+        store.update { changedBook = $0.noteKey(id, key: key) }
+        if changedBook {
+            keysNoted += 1
+            refresh()
+            SuperDropService.shared.trustChanged()
+        }
+    }
+
+    /// The stored key of a trusted computer, or `nil` (it is drawn but cannot be asked through others, §23.9).
+    func key(of id: SuperDropID) -> [UInt8]? { book.trustedEntry(id)?.key }
 
     func stopTrusting(_ id: SuperDropID) {
         store.update { $0.stopTrusting(id) }

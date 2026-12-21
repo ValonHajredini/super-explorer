@@ -464,6 +464,7 @@ final class SuperDropExchanges {
             }
         }
         SuperDropBluetoothCenter.install(on: session, trust: trustStore)  // NB13 (§20.3–§20.4): the Bluetooth members of a hello, signal lines, `near`
+        session.onPeerKey = { id, key in Self.onMain { SuperDropTrust.shared.noteKey(id, key: key) } }
         session.onPairStarted = { [weak self] alone, name, os in Self.onMain { self?.receiverPairingStarted(session, alone: alone, name: name, os: os) } }
         session.onPairCode = { [weak self] code in Self.onMain { self?.receiverPairingCode(session, code: code) } }
         session.onPairResult = { [weak self] result, _ in Self.onMain { self?.receiverPairingResult(session, result: result) } }
@@ -624,6 +625,7 @@ final class SuperDropExchanges {
         let line = SuperDropPairingSession(me: me.id, peer: person.id, endpoint: endpoint, tls: tls, helloName: me.name, os: me.os.token, pairingSeconds: seconds)
         let model = trust.begin(peer: person, alone: true, incoming: false, press: { [weak line] ok in line?.press(ok) }, cancelLine: { [weak line] in line?.cancel() })
         pairingLines[id] = line
+        line.onPeerKey = { id, key in Self.onMain { trust.noteKey(id, key: key) } }
         line.onCode = { code in Self.onMain { trust.code(code, model: model) } }
         line.onResult = { result in Self.onMain { trust.finished(result, model: model) } }
         line.onEnd = { [weak self] outcome in
@@ -1132,6 +1134,7 @@ final class SuperDropExchanges {
         session.onBytes = { bytes in Self.onMain { [weak self] in self?.sent(bytes, model: model) } }
         session.onFile = { path, done in Self.onMain { [weak self] in self?.sentFile(path, done: done, model: model) } }
         session.onEnd = { outcome in Self.onMain { [weak self] in self?.ended(outcome, model: model, from: session) } }
+        session.onPeerKey = { id, key in Self.onMain { SuperDropTrust.shared.noteKey(id, key: key) } }
     }
 
     private func phase(_ phase: SuperDropSenderSession.Phase, model: SuperDropOutgoing) {
