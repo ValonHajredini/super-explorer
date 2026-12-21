@@ -116,6 +116,8 @@ public struct AppEnvironment: Sendable, Equatable {
     public var superDropNetworkID: String?
     /// NB13 (e2e only): the shared folder that stands in for the Bluetooth air; `…_AT` is this app's place in the room ("x,y" metres); `…_STATE` what the stand-in radio says (ready, off, unauthorized, unsupported).
     public var superDropBluetoothDir: URL?
+    /// NB14 (§21.9): e2e only — the folder that stands in for the Wi-Fi of the room (the networks, their passwords and the Super Drop network folder each one is).
+    public var superDropWifiDir: URL?
     public var superDropBluetoothAt: [Double]?
     public var superDropBluetoothState: String?
     /// NB12 (e2e only): `SE_SUPERDROP_PROTOCOLS` — the protocol versions this app says it speaks (`2`, `1,2`), so a test makes a computer that is too new or too old. nil = the real list.
@@ -205,6 +207,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.superDropHostileSender = env["SE_E2E"] == "1" && env["SE_SUPERDROP_HOSTILE_SENDER"] == "1"
         self.superDropNetworkID = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NETWORK_ID") : nil
         self.superDropBluetoothDir = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BLUETOOTH_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
+        self.superDropWifiDir = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_WIFI_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.superDropBluetoothAt = env["SE_E2E"] == "1"
             ? nonEmpty("SE_SUPERDROP_BLUETOOTH_AT").flatMap { text -> [Double]? in
                 let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }

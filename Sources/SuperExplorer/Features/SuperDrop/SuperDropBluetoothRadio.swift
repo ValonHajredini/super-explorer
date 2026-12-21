@@ -19,6 +19,25 @@ protocol SuperDropRadio: AnyObject {
     func stop()
 }
 
+/// NB14 (rule book §21.1): a two-way byte stream to one computer next to this one, carried by the same radio. **It carries bytes only**: the sealing, the code and the
+/// password are `SuperDropShareChannel`'s (Core), so a link that leaks or garbles gives away nothing and changes nothing.
+@MainActor
+protocol SuperDropRadioLink: AnyObject {
+    var onData: ((_ bytes: [UInt8]) -> Void)? { get set }
+    var onClosed: (() -> Void)? { get set }
+    func send(_ data: Data)
+    func close()
+}
+
+/// A radio that can also carry a link. The real one is GATT (write with response + notify on one characteristic of a fixed service, §21.1); the e2e one is the folder.
+@MainActor
+protocol SuperDropLinkRadio: SuperDropRadio {
+    /// Another computer opened a link to this one.
+    var onIncomingLink: ((any SuperDropRadioLink) -> Void)? { get set }
+    /// Open a link to the computer whose advertisement `matches` (the radio keeps what it heard last); `nil` when it cannot be reached.
+    func connect(where matches: @MainActor @escaping ([UInt8]) -> Bool, completion: @escaping @MainActor ((any SuperDropRadioLink)?) -> Void)
+}
+
 // MARK: the real one
 
 /// CoreBluetooth: one `CBPeripheralManager` advertising one 128-bit service UUID, one `CBCentralManager` scanning with no filter. Made only when the switch is on and
@@ -119,7 +138,8 @@ final class SuperDropCoreBluetoothRadio: NSObject, SuperDropRadio, @preconcurren
 /// in the room, a heartbeat) and "hears" every other app's file with a strength from the room (`SE_SUPERDROP_BLUETOOTH_AT`, metres): the path-loss model of §20.5 run forwards
 /// plus a seeded noise of 2.5 dB, so a test has a sample room. Without the folder it hears nothing.
 @MainActor
-final class SuperDropFolderRadio: SuperDropRadio {
+final class SuperDropFolderRadio: SuperDropRadio, SuperDropLinkRadio {
+    var onIncomingLink: ((any SuperDropRadioLink) -> Void)?
     var onHeard: ((_ advertisement: [UInt8], _ rssi: Int) -> Void)?
     var onState: ((SuperDropRadioState) -> Void)?
     private(set) var state: SuperDropRadioState
@@ -178,6 +198,7 @@ final class SuperDropFolderRadio: SuperDropRadio {
     private func poll() {
         guard state == .ready else { return }
         if advertisement != nil, Date().timeIntervalSince(lastWrite) > 1 { writeFile() }  // the heartbeat
+        acceptLinks()
         guard listening, let directory, let mine = at, mine.count == 2,
             let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         else { return }
@@ -211,5 +232,132 @@ final class SuperDropFolderRadio: SuperDropRadio {
             sum += Double(mix(key &+ step &* 4 &+ UInt64(k)) >> 11) / Double(1 << 53)
         }
         return (sum - 2) / (4.0 / 12.0).squareRoot()
+    }
+}
+
+// MARK: links in the stand-in (e2e only)
+
+extension SuperDropFolderRadio {
+    /// A link is four files in the air: `link-<id>.i2r` and `.r2i` (append-only byte streams), `.up` (the answerer picked it up) and one `.closed-i` / `.closed-r` marker per side.
+    /// A request is `connect-<pid of the answerer>-<id>.json`.
+    func connect(where matches: @MainActor @escaping ([UInt8]) -> Bool, completion: @escaping @MainActor ((any SuperDropRadioLink)?) -> Void) {
+        guard state == .ready, let directory, let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            completion(nil)
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        var target: Int?
+        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where file.lastPathComponent.hasPrefix("adv-") {
+            guard let data = try? Data(contentsOf: file), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                let text = object["adv"] as? String, let bytes = SuperDropSignal.bytes(hex: text), SuperDropSignal.isSignal(bytes),
+                let beat = object["t"] as? Double, now - beat < 4, let speaker = object["pid"] as? Int, speaker != Int(pid), matches(bytes)
+            else { continue }
+            target = speaker
+        }
+        guard let target else {
+            completion(nil)
+            return
+        }
+        let id = UUID().uuidString.lowercased().prefix(12).description
+        let link = SuperDropFolderLink(directory: directory, id: id, initiating: true)
+        let request: [String: Any] = ["from": Int(pid)]
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+            (try? data.write(to: directory.appendingPathComponent("connect-\(target)-\(id).json"), options: .atomic)) != nil
+        else {
+            link.close()
+            completion(nil)
+            return
+        }
+        let up = directory.appendingPathComponent("link-\(id).up")
+        Task { @MainActor in
+            for _ in 0..<50 {
+                if FileManager.default.fileExists(atPath: up.path) {
+                    completion(link)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            link.close()
+            completion(nil)
+        }
+    }
+
+    fileprivate func acceptLinks() {
+        guard let directory, let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        let prefix = "connect-\(pid)-"
+        for file in files where file.lastPathComponent.hasPrefix(prefix) && file.pathExtension == "json" {
+            let id = String(file.deletingPathExtension().lastPathComponent.dropFirst(prefix.count))
+            try? FileManager.default.removeItem(at: file)
+            guard !id.isEmpty, id.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { continue }
+            let link = SuperDropFolderLink(directory: directory, id: id, initiating: false)
+            FileManager.default.createFile(atPath: directory.appendingPathComponent("link-\(id).up").path, contents: Data())
+            onIncomingLink?(link)
+        }
+    }
+}
+
+/// One end of a stand-in link: appends to its own file, reads the other's by offset every 0.1 s.
+@MainActor
+final class SuperDropFolderLink: SuperDropRadioLink {
+    var onData: ((_ bytes: [UInt8]) -> Void)?
+    var onClosed: (() -> Void)?
+    private let directory: URL
+    private let id: String
+    private let sendURL: URL
+    private let receiveURL: URL
+    private let myMarker: URL
+    private let theirMarker: URL
+    private var offset: UInt64 = 0
+    private var timer: Timer?
+    private var closed = false
+
+    init(directory: URL, id: String, initiating: Bool) {
+        self.directory = directory
+        self.id = id
+        let i2r = directory.appendingPathComponent("link-\(id).i2r"), r2i = directory.appendingPathComponent("link-\(id).r2i")
+        sendURL = initiating ? i2r : r2i
+        receiveURL = initiating ? r2i : i2r
+        myMarker = directory.appendingPathComponent("link-\(id).closed-\(initiating ? "i" : "r")")
+        theirMarker = directory.appendingPathComponent("link-\(id).closed-\(initiating ? "r" : "i")")
+        for url in [i2r, r2i] where !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: Data()) }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
+    }
+
+    func send(_ data: Data) {
+        guard !closed, let handle = try? FileHandle(forWritingTo: sendURL) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: data)
+    }
+
+    private func poll() {
+        guard !closed else { return }
+        if let handle = try? FileHandle(forReadingFrom: receiveURL) {
+            defer { try? handle.close() }
+            try? handle.seek(toOffset: offset)
+            if let data = try? handle.readToEnd(), !data.isEmpty {
+                offset += UInt64(data.count)
+                onData?([UInt8](data))
+            }
+        }
+        if !closed, FileManager.default.fileExists(atPath: theirMarker.path) { finish(notifyOther: false) }
+    }
+
+    func close() { finish(notifyOther: true) }
+
+    private func finish(notifyOther: Bool) {
+        guard !closed else { return }
+        closed = true
+        timer?.invalidate()
+        timer = nil
+        if notifyOther { FileManager.default.createFile(atPath: myMarker.path, contents: Data()) }
+        else {
+            // both ends are done: nobody needs the files
+            for ext in ["i2r", "r2i", "up", "closed-i", "closed-r"] { try? FileManager.default.removeItem(at: directory.appendingPathComponent("link-\(id).\(ext)")) }
+        }
+        let callback = onClosed
+        onClosed = nil
+        onData = nil
+        callback?()
     }
 }

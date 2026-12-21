@@ -529,7 +529,10 @@ final class SuperDropExchanges {
     }
 
     func questionsChanged() {
-        TransferCenter.shared.questions = incoming.filter(\.isOpen) + SuperDropTrust.shared.requests
+        var cards: [any TransferQuestionCard] = incoming.filter(\.isOpen)
+        cards += SuperDropTrust.shared.requests as [any TransferQuestionCard]
+        cards += SuperDropShareCenter.shared.sessions.filter { $0.isActive && !$0.dismissed } as [any TransferQuestionCard]  // NB14: a Wi-Fi share waiting for a press
+        TransferCenter.shared.questions = cards
         let trust = SuperDropTrust.shared
         var waiting = false
         var open: [SuperDropQuestionInfo] = []

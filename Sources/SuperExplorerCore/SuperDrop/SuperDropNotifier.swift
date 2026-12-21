@@ -73,6 +73,8 @@ public enum SuperDropNotificationCategory {
     public static let failed = "superdrop.failed"
     /// NB9 (§16.7): "Receiving 3 items from “OFFICE-PC”" — Show / Cancel. Posted for a transfer that "Accept without asking" took in.
     public static let receiving = "superdrop.receiving"
+    /// NB14 (§21.7): "“Maya’s MacBook Pro” wants to share the Wi-Fi “Home”" — Join / Not Now. The code is in the body, never the password (it has not been sent).
+    public static let wifi = "superdrop.wifi"
 
     public static let accept = "accept"
     public static let decline = "decline"
@@ -91,6 +93,11 @@ public enum SuperDropNotificationCategory {
             [
                 SuperDropNotificationAction(id: show, title: String(localized: "Show")),
                 SuperDropNotificationAction(id: cancel, title: String(localized: "Cancel")),
+            ]
+        case wifi:
+            [
+                SuperDropNotificationAction(id: accept, title: String(localized: "Join")),
+                SuperDropNotificationAction(id: decline, title: String(localized: "Not Now")),
             ]
         default: []
         }
@@ -143,6 +150,14 @@ public struct SuperDropNotificationContent: Equatable, Sendable {
             id: "receiving.\(transferID)", category: SuperDropNotificationCategory.receiving, thread: peer,
             title: String(localized: "Receiving \(what) from “\(sender)”"), body: detail,
             userInfo: ["transferID": transferID, "peer": peer], sound: false)
+    }
+
+    /// NB14 (§21.7): the question on the computer that is asked to join. Words only: the name of the network and the code; no password exists on this side yet.
+    public static func wifiShare(id: String, sharer: String, peer: String, ssid: String, code: String) -> SuperDropNotificationContent {
+        SuperDropNotificationContent(
+            id: id, category: SuperDropNotificationCategory.wifi, thread: peer,
+            title: String(localized: "“\(sharer)” wants to share the Wi-Fi “\(ssid)”"),
+            body: String(localized: "Code \(code)"), userInfo: ["transferID": id, "peer": peer], sound: true)
     }
 
     public static func notSaved(name: String, sender: String, peer: String, reason: String, transferID: String) -> SuperDropNotificationContent {
@@ -288,6 +303,12 @@ public final class SuperDropSystemNotifier: SuperDropNotifier {
                     UNNotificationAction(identifier: SuperDropNotificationCategory.cancel, title: String(localized: "Cancel"), options: [.destructive]),
                 ], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: SuperDropNotificationCategory.failed, actions: [], intentIdentifiers: [], options: []),
+            UNNotificationCategory(
+                identifier: SuperDropNotificationCategory.wifi,
+                actions: [
+                    UNNotificationAction(identifier: SuperDropNotificationCategory.accept, title: String(localized: "Join"), options: []),
+                    UNNotificationAction(identifier: SuperDropNotificationCategory.decline, title: String(localized: "Not Now"), options: [.destructive]),
+                ], intentIdentifiers: [], options: []),
         ])
         removeOldQuestions()
     }

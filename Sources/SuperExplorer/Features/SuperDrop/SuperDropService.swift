@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Network
 import Observation
 import SuperExplorerCore
@@ -119,6 +120,8 @@ final class SuperDropService {
 
     @ObservationIgnored private var claiming = false
     @ObservationIgnored private var keyStore: (any SuperDropKeyStore)?
+    /// NB14 (§21.3): the identity key, for the one thing that signs with it besides the TLS line — the share channel's handshake. Never shown, never in a state.
+    @ObservationIgnored private(set) var identityKey: P256.Signing.PrivateKey?
 
     /// NB3b: the Keychain item of a build with a Team ID must list the helper among the programs that may read it without a question.
     /// A file store (every other build) has nothing to do.
@@ -149,6 +152,7 @@ final class SuperDropService {
             return
         }
         started = true
+        identityKey = identity.key
         startedAt = Date()
         localNetworkRefused = false
         SuperDropVersions.configure(
@@ -188,25 +192,45 @@ final class SuperDropService {
         let visibility = SuperDropVisibilityCenter.shared
         visibility.start()
         let mode = visibility.mode
-        let hello = Self.hello(me, mode: mode) ?? SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model, appVersion: SuperDropVersions.appVersion, oldestVersion: SuperDropVersions.oldest)
+        let hello = Self.helloOrBare(me, mode: mode)
 
-        let transport: any SuperDropTransport
-        if let folder = environment.superDropNetworkDir, environment.isE2E {
-            transport = SuperDropDirectoryTransport(folder: folder, roads: environment.superDropRoads, preferredPort: environment.superDropDefaultPort.map { UInt16($0) }) { folder, changed in
-                let token = AppServices.shared.directories.watcher.watch(folder, handler: changed)
-                return { token.cancel() }
-            }
-        } else if environment.isE2E, !environment.superDropRealBonjour {
-            transport = SuperDropSilentTransport()
-        } else {
-            transport = SuperDropBonjourTransport()
-        }
+        let transport = makeTransport(environment: environment)
         self.transport = transport
         transportName = transport.name
         let tls = try? SuperDropTLS(key: identity.key)
         connectTLS = tls
         SuperDropExchanges.shared.configure(tls: tls, me: me)
         startPathMonitor()
+        launch(transport, hello: hello, mode: mode)
+        SuperDropBluetoothCenter.shared.reconcile()  // NB13: only a person who turned Bluetooth on gets a radio (§20.1)
+        // a goodbye for the others: the service leaves with the process (Bonjour does it itself; the shared folder needs the file removed)
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
+    }
+
+    /// The hello to announce in `mode`; a computer that announces nothing still needs one to start the transport with.
+    private static func helloOrBare(_ me: Me, mode: SuperDropVisibility) -> SuperDropHello {
+        Self.hello(me, mode: mode) ?? SuperDropHello(id: me.id, name: me.name, os: me.os, model: me.model, appVersion: SuperDropVersions.appVersion, oldestVersion: SuperDropVersions.oldest)
+    }
+
+    /// The e2e stand-in Wi-Fi (NB14) moved this computer to another network: the shared folder its directory transport uses.
+    @ObservationIgnored private var networkDirOverride: URL?
+
+    private func makeTransport(environment: AppEnvironment) -> any SuperDropTransport {
+        if let folder = networkDirOverride ?? environment.superDropNetworkDir, environment.isE2E {
+            return SuperDropDirectoryTransport(folder: folder, roads: environment.superDropRoads, preferredPort: environment.superDropDefaultPort.map { UInt16($0) }) { folder, changed in
+                let token = AppServices.shared.directories.watcher.watch(folder, handler: changed)
+                return { token.cancel() }
+            }
+        } else if environment.isE2E, !environment.superDropRealBonjour {
+            return SuperDropSilentTransport()
+        } else {
+            return SuperDropBonjourTransport()
+        }
+    }
+
+    private func launch(_ transport: any SuperDropTransport, hello: SuperDropHello, mode: SuperDropVisibility) {
         transport.start(
             hello: hello, announcing: mode != .nobody,
             parameters: { SuperDropExchanges.shared.listenerParameters() },
@@ -219,11 +243,20 @@ final class SuperDropService {
                 problem = status.problem  // cleared when the part that had it is ready again
                 if localNetworkRefused != status.localNetworkRefused { localNetworkRefused = status.localNetworkRefused }
             })
-        SuperDropBluetoothCenter.shared.reconcile()  // NB13: only a person who turned Bluetooth on gets a radio (§20.1)
-        // a goodbye for the others: the service leaves with the process (Bonjour does it itself; the shared folder needs the file removed)
-        terminationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
+    }
+
+    /// **e2e only (NB14):** the stand-in Wi-Fi joined this computer to another network, which here is another shared folder: the directory transport is stopped and made
+    /// again on that folder (the radio, the trust and the map's other state stay), so the computers of the new network appear and the old ones go. Nothing else moves.
+    func e2eMoveNetwork(to folder: URL) {
+        let environment = AppServices.shared.environment
+        guard environment.isE2E, started, let me, transport is SuperDropDirectoryTransport else { return }
+        transport?.stop()
+        networkDirOverride = folder
+        let made = makeTransport(environment: environment)
+        transport = made
+        transportName = made.name
+        let mode = SuperDropVisibilityCenter.shared.mode
+        launch(made, hello: Self.helloOrBare(me, mode: mode), mode: mode)
     }
 
     /// What the map says about the way to a computer: "Cable", "Wi-Fi", or nil when it cannot be told (§15.1).

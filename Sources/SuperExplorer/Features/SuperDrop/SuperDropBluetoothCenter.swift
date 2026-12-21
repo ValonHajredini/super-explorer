@@ -201,6 +201,7 @@ final class SuperDropBluetoothCenter {
                 self?.radioState = state
                 self?.reconcile()
             }
+            (made as? any SuperDropLinkRadio)?.onIncomingLink = { link in SuperDropShareCenter.shared.incoming(link: link) }
             radio = made
             radioState = made.state
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
@@ -325,6 +326,23 @@ final class SuperDropBluetoothCenter {
             unresolvedAt = t
         }
     }
+
+    // MARK: NB14: a link to a computer heard by Bluetooth (§21.1)
+
+    /// This radio can carry a link (the real one: GATT; the e2e one: the folder).
+    var linkSupported: Bool { radio is any SuperDropLinkRadio }
+
+    /// Open a link to the computer `id`, which this radio heard (its advertisement resolves to `id`); `nil` when there is none or it cannot be reached.
+    func openLink(to id: SuperDropID, completion: @escaping @MainActor ((any SuperDropRadioLink)?) -> Void) {
+        guard let radio = radio as? any SuperDropLinkRadio, radio.state == .ready else {
+            completion(nil)
+            return
+        }
+        linksOpened += 1
+        radio.connect(where: { [weak self] advertisement in self?.resolve(advertisement) == id.string }, completion: completion)
+    }
+
+    @ObservationIgnored private(set) var linksOpened = 0
 
     private func resolve(_ advertisement: [UInt8]) -> String? {
         if let id = SuperDropSignal.resolve(held: signalStore.held(), unix: now, heard: advertisement) { return id }
@@ -678,7 +696,7 @@ final class SuperDropBluetoothCenter {
             "anchors": stored.anchors, "layoutPlaces": places, "layouts": layouts, "layoutMoves": layoutMoves, "moveLog": moveLog, "held": signalStore.held().keys.sorted(),
             "hasOwnKey": signalStore.ownIfAny() != nil, "told": told.keys.sorted(), "signalLinesOpened": signalLinesOpened, "signalLinesAnswered": signalLinesAnswered,
             "nearsReceived": nearsReceived, "nearsSent": nearsSent, "keysHandedOver": keysHandedOver, "keysStored": keysStored, "withdrawals": withdrawals,
-            "privacyOpened": privacyOpened ?? "", "problem": problemText ?? "", "peers": service.peers.count,
+            "linkSupported": linkSupported, "linksOpened": linksOpened, "privacyOpened": privacyOpened ?? "", "problem": problemText ?? "", "peers": service.peers.count,
         ]
     }
 

@@ -115,7 +115,7 @@ esac
 MISSING=""
 for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription \
   NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSFileProviderDomainUsageDescription \
-  NSLocalNetworkUsageDescription NSBluetoothAlwaysUsageDescription; do
+  NSLocalNetworkUsageDescription NSBluetoothAlwaysUsageDescription NSLocationWhenInUseUsageDescription NSLocationUsageDescription; do
   [ -n "$(plist "$key")" ] || MISSING="$MISSING $key"
 done
 [ -z "$MISSING" ] && pass "every folder privacy prompt explains itself (usage descriptions)" || fail "usage descriptions missing:$MISSING"

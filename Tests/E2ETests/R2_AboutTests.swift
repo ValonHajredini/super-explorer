@@ -87,6 +87,7 @@ struct R2_AboutTests {
             "NSDesktopFolderUsageDescription", "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription",
             "NSRemovableVolumesUsageDescription", "NSNetworkVolumesUsageDescription", "NSFileProviderDomainUsageDescription",
             "NSLocalNetworkUsageDescription", "NSBluetoothAlwaysUsageDescription",
+            "NSLocationWhenInUseUsageDescription", "NSLocationUsageDescription",
         ] {
             #expect((plist[key] as? String)?.hasPrefix("Super Explorer ") == true, "\(key) is a sentence that names the app")
         }
