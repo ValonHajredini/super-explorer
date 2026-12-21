@@ -80,6 +80,7 @@ final class SuperDropBackground {
         lineDismissed = settings.get("superdrop", as: SuperDropSettings.self, fallback: SuperDropSettings()).backgroundLineDismissed
         refresh()
         reconcile()
+        SuperDropReadyInBackground.shared.sync("launch")  // NB15: the helper's window is fresh at every start (and gone while a switch is off)
         // another process changed the switch (the helper's "Turn Off"), or asked for Settings
         let center = DistributedNotificationCenter.default()
         observers.append(
@@ -113,6 +114,7 @@ final class SuperDropBackground {
     private func settingChangedElsewhere() {
         refresh()
         reconcile()
+        SuperDropReadyInBackground.shared.sync("switch-elsewhere")
     }
 
     /// Make the registration match the switch.
@@ -165,6 +167,7 @@ final class SuperDropBackground {
             try? loginItem.unregister()
             refresh()
         }
+        SuperDropReadyInBackground.shared.sync("background-switch")  // NB15: written when both switches are on, deleted when either is off
         post(SuperDropHandOverSignal.settingChanged)
     }
 
@@ -221,6 +224,7 @@ final class SuperDropBackground {
     private func willTerminate() {
         // the helper takes over at once: the network name first (the transport stops, THEN its lock goes), then the app's lock, then the word.
         // Observers run in the order they were added, and this one is first: stop Super Drop here instead of leaving it to its own observer.
+        SuperDropReadyInBackground.shared.willTerminate()  // NB15: the window is made fresh and the radio stops BEFORE a lock goes
         SuperDropService.shared.stop()
         releaseAnnouncing()
         appLock.unlock()
@@ -261,7 +265,7 @@ final class SuperDropBackground {
             "registers": record?.registers ?? 0, "unregisters": record?.unregisters ?? 0, "loginSettingsOpened": record?.settingsOpened ?? 0,
             "helperRunning": helperIsRunning, "helperAnnouncing": helperIsAnnouncing,
             "holdsAppLock": holdsAppLock, "holdsAnnouncing": holdsAnnouncing, "waitedForHelper": waitedForHelper,
-            "launches": launches, "lineDismissed": lineDismissed, "settingsPaneShown": settingsPaneShown,
+            "ready": SuperDropReadyInBackground.shared.testState, "launches": launches, "lineDismissed": lineDismissed, "settingsPaneShown": settingsPaneShown,
         ]
     }
 }

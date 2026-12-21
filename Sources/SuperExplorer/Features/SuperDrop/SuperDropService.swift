@@ -176,6 +176,7 @@ final class SuperDropService {
         var peerBook = SuperDropPeerBook(me: me.id)
         peerBook.placements = arrangement.placements
         book = peerBook
+        loadHelperCache(me: me.id)
         clock = Date()
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tickMinute() } }
         RunLoop.main.add(timer, forMode: .common)
@@ -408,14 +409,76 @@ final class SuperDropService {
     private func rememberSeen() {
         guard let book else { return }
         let now = Date()
-        let live = book.peers.values.filter { !$0.isOffline }
+        let live = book.peers.values.filter { !$0.isOffline && !fromHelper.contains($0.id) }  // a computer only the helper's cache drew was not seen by this run
         guard !live.isEmpty else { return }
         arrangement = arrangementStore.update { for peer in live { $0.noteSeen(peer.id, at: now, os: peer.hello.os.token, model: peer.hello.model) } }
     }
 
     private func found(_ records: [SuperDropFound]) {
+        // NB15 test seam (`SE_SUPERDROP_DISCOVERY_DELAY_MS`, e2e only): the app's own discovery answers this long after the start, so a test can look at the
+        // map while only the helper's cache has spoken (§22.5)
+        let hold = discoveryHold
+        if let startedAt, hold > 0, Date().timeIntervalSince(startedAt) < hold {
+            heldRecords = records
+            if !releaseScheduled {
+                releaseScheduled = true
+                let wait = hold - Date().timeIntervalSince(startedAt)
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(max(0, wait)))
+                    guard let self, started else { return }
+                    releaseScheduled = false
+                    if let held = heldRecords { heldRecords = nil; lastRecords = held; applyRecords() }
+                }
+            }
+            return
+        }
         lastRecords = records
         applyRecords()
+    }
+
+    private var discoveryHold: TimeInterval { Double(AppServices.shared.environment.superDropDiscoveryDelayMilliseconds ?? 0) / 1000 }
+    @ObservationIgnored private var heldRecords: [SuperDropFound]?
+    /// Test state: the seam is holding the discovery's answers back right now.
+    var discoveryHeldNow: Bool { heldRecords != nil || (startedAt.map { discoveryHold > 0 && Date().timeIntervalSince($0) < discoveryHold } ?? false) }
+    @ObservationIgnored private var releaseScheduled = false
+
+    // MARK: NB15 (§22.5): the map is ready before it is opened
+
+    /// How long a send to a computer drawn from the helper's cache waits for the app's own discovery to find it.
+    static let liveEndpointWaitSeconds = 8.0
+    /// How long a cached computer stays drawn as "seen a moment ago" without the app's own discovery confirming it (after the discovery's own start).
+    static let cacheGraceSeconds = 10.0
+
+    /// The computers the login helper saw within a minute and that are still trusted, drawn at once, with NO endpoint: they are not sent to before the
+    /// network answers. Cleared one by one as the discovery confirms them, and all of them when the grace runs out.
+    private(set) var fromHelper: Set<SuperDropID> = []
+    @ObservationIgnored private var cachePlan = SuperDropCachePlan()
+    @ObservationIgnored private var cacheUntil = Date.distantPast
+    /// Test state: what the cache drew and what became of it.
+    @ObservationIgnored private(set) var cacheDrawn = 0
+    @ObservationIgnored private(set) var cacheConfirmed = 0
+    @ObservationIgnored private var cacheConfirmedIDs = Set<SuperDropID>()
+
+    private func loadHelperCache(me: SuperDropID) {
+        let cache = SuperDropReadyInBackground.shared.readCache()
+        let trust = SuperDropTrust.shared.book
+        cachePlan = SuperDropCachePlan.make(
+            cache: cache, me: me.string, isTrusted: { text in SuperDropID.parse(text).map { trust.isTrusted($0) } ?? false },
+            isBlocked: { text in SuperDropID.parse(text).map { trust.isBlocked($0) } ?? false },
+            now: Date().timeIntervalSince1970, discoveryConfirmed: false)
+        cacheUntil = Date().addingTimeInterval(discoveryHold + Self.cacheGraceSeconds)
+        guard !cachePlan.live.isEmpty else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds((self?.discoveryHold ?? 0) + Self.cacheGraceSeconds + 0.2))
+            guard let self, started else { return }
+            applyRecords()
+        }
+    }
+
+    private func cachedHello(_ entry: SuperDropHelperCacheEntry, id: SuperDropID, trust: SuperDropTrustBook) -> SuperDropHello {
+        let stored = trust.trustedEntry(id)?.name ?? ""
+        let name = !stored.isEmpty ? stored : (entry.name.isEmpty ? SuperDropName.fallback(for: id) : entry.name)
+        return SuperDropHello(id: id, name: name, os: SuperDropOS(token: entry.os), model: entry.model, colour: entry.colour)
     }
 
     @ObservationIgnored private var lastRecords: [SuperDropFound] = []
@@ -466,6 +529,23 @@ final class SuperDropService {
             viaAddress.insert(id)
         }
         addedByAddress = viaAddress
+        // NB15 (§22.5): what the helper saw within a minute is on the map until the discovery answers for it (it then draws it itself) or the grace runs out
+        var fromCache = Set<SuperDropID>()
+        var cacheSeen: [SuperDropID: Date] = [:]
+        let cacheOpen = Date() < cacheUntil
+        for entry in cachePlan.live + cachePlan.grey {
+            guard let id = SuperDropID.parse(entry.id), trust.isTrusted(id), !trust.isBlocked(id), id != book.me else { continue }
+            cacheSeen[id] = Date(timeIntervalSince1970: entry.seen)
+            if cachePlan.live.contains(where: { $0.id == entry.id }), cacheOpen, !drawn.contains(id) {
+                drawn.insert(id)
+                hellos.append(cachedHello(entry, id: id, trust: trust))
+                fromCache.insert(id)
+            } else if drawn.contains(id), cacheConfirmedIDs.insert(id).inserted {
+                cacheConfirmed += 1
+            }
+        }
+        if fromCache != fromHelper { fromHelper = fromCache }
+        cacheDrawn = max(cacheDrawn, fromCache.count)
         // what each computer on the map says about the versions it speaks (§19.5)
         var compat: [SuperDropID: SuperDropIncompatibility] = [:]
         for hello in hellos {
@@ -482,7 +562,7 @@ final class SuperDropService {
                 var hello = peer.hello
                 if let entry = trust.trustedEntry(id), !entry.name.isEmpty { hello.name = entry.name }
                 if peer.lastSeen == nil { arrangement = arrangementStore.update { $0.noteSeen(id, at: now, os: hello.os.token, model: hello.model) } }
-                let seenAt = peer.lastSeen ?? now
+                let seenAt = peer.lastSeen ?? cacheSeen[id].map { min($0, now) } ?? now
                 if book.markOffline(hello, lastSeen: seenAt) != .unchanged { changes += 1 }
             } else if book.remove(id) != .unchanged {
                 changes += 1

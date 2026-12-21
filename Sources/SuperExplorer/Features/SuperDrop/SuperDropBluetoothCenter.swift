@@ -164,6 +164,9 @@ final class SuperDropBluetoothCenter {
             save()
         }
         reconcile()
+        // NB15 (§22.1): the helper keeps watch when this AND the background switch are on; it learns of either within a second
+        SuperDropReadyInBackground.shared.sync("bluetooth-switch")
+        SuperDropReadyInBackground.shared.postSettingChanged()
     }
 
     func dismissOffer() {
@@ -362,6 +365,7 @@ final class SuperDropBluetoothCenter {
         let t = now
         lastTick = t
         if epoch != advertisedEpoch { reconcile() }
+        SuperDropReadyInBackground.shared.refreshIfOld()  // NB15: an app that runs for days keeps the helper's window fresh
         // the ones not heard for a minute are no longer "here"
         let live = Set(lastHeard.filter { t - $0.value < Self.hereSeconds }.keys)
         for gone in lastHeard.keys where !live.contains(gone) { lastHeard[gone] = nil; ranges.forget(speaker: gone) }
@@ -382,6 +386,9 @@ final class SuperDropBluetoothCenter {
             map[id] = d
             let everyone = service.peers.first { $0.id == id }?.hello.visibility == .everyone
             near[speaker] = NearInfo(metres: (d * 10).rounded() / 10, samples: filter.samples, everyone: everyone)
+        }
+        for (id, d) in seededNow {
+            if let parsed = SuperDropID.parse(id), map[parsed] == nil, SuperDropTrust.shared.isTrusted(parsed) { map[parsed] = d }
         }
         if map != distances { distances = map }
         let trusted = Set(live.compactMap { SuperDropID.parse($0) }.filter { SuperDropTrust.shared.isTrusted($0) })
@@ -416,6 +423,7 @@ final class SuperDropBluetoothCenter {
         let meText = me.id.string
         var pairs: [SuperDropPairKeyOf<String>: Double] = [:]
         for (key, d) in ranges.pairs(me: meText) { pairs[SuperDropPairKeyOf(key.a, key.b)] = d }
+        for (id, d) in seededNow where pairs[SuperDropPairKeyOf(meText, id)] == nil { pairs[SuperDropPairKeyOf(meText, id)] = d }  // NB15: the helper's last distances
         let onMap = Set(service.peers.map(\.id.string))
         var ids = Set<String>()
         for key in pairs.keys {
@@ -588,8 +596,10 @@ final class SuperDropBluetoothCenter {
         guard stored.enabled else { return }
         let trust = SuperDropTrust.shared.book
         if let key = signal.key, trust.isTrusted(peer), !trust.isBlocked(peer) {
+            let isNew = signalStore.held()[peer.string] != key
             signalStore.setHeld(id: peer.string, key: key)
             keysStored += 1
+            if isNew { SuperDropReadyInBackground.shared.sync("key-held") }  // NB15: the helper's window holds this computer's tokens from now on
             resolved = resolved.filter { $0.value.id != nil }
         }
         if let e = signal.epoch, signal.tokens.count == 2, !trust.isBlocked(peer) {
@@ -648,6 +658,8 @@ final class SuperDropBluetoothCenter {
     /// The trust book changed: the key held for a computer that is not trusted any more is deleted; when one stopped being trusted (or was blocked),
     /// this computer makes a new S and hands it to the ones it still trusts. Returns nothing; the lines go out at the next tick.
     func trustChanged() {
+        // NB15 (§22.2): a computer stopped being trusted or was blocked: its row is gone from the helper's window within a second (the new S comes with it)
+        defer { SuperDropReadyInBackground.shared.sync("trust") }
         let book = SuperDropTrust.shared.book
         let trustedNow = Set(book.trusted.map(\.id.string))
         let held = signalStore.held()
@@ -678,6 +690,43 @@ final class SuperDropBluetoothCenter {
 
     @ObservationIgnored private var knownTrusted: Set<String> = Set(SuperDropTrust.shared.book.trusted.map(\.id.string))
 
+    // MARK: NB15: what the login helper may use while the app is closed
+
+    /// The Bluetooth switch (Settings, the line under the map).
+    var isEnabled: Bool { stored.enabled }
+
+    /// The raw material of the helper's signal window: this computer's S and the keys held for trusted computers. Only while the switch is on.
+    /// **It goes to one place: `SuperDropSignalWindow.make`, which turns it into derived tokens. S and the keys never leave this file.**
+    func windowMaterial() -> (own: Data, held: [String: Data])? {
+        stored.enabled ? (signalStore.own(), signalStore.held()) : nil
+    }
+
+    /// Quitting: the radio stops BEFORE the locks are released, so the helper and the app never use it at the same time (§22.6).
+    func shutDownForHandOver() {
+        guard radio != nil else { return }
+        tearDown()
+        Self.shared_.withLock { $0.advertising = false; $0.tokens = [] }
+    }
+
+    /// NB15 (§22.5): where the helper last measured trusted computers. They stand in for the first seconds, until this app's own radio has heard them.
+    @ObservationIgnored private var seeded: [String: Double] = [:]
+    @ObservationIgnored private var seededUntil: Double = 0
+    @ObservationIgnored private(set) var seededCount = 0
+
+    func seed(distances: [String: Double]) {
+        guard stored.enabled, !distances.isEmpty else { return }
+        seeded = distances
+        seededCount = distances.count
+        seededUntil = now + Self.hereSeconds
+        dirty = true
+        lastLayout = 0
+    }
+
+    private var seededNow: [String: Double] {
+        guard now < seededUntil else { return [:] }
+        return seeded.filter { ranges.heard[$0.key]?.known == nil }
+    }
+
     // MARK: test state
 
     var testState: [String: Any] {
@@ -698,7 +747,7 @@ final class SuperDropBluetoothCenter {
             "offerShown": arrangeOfferShown, "bluetoothOfferShown": bluetoothOfferShown, "offerDismissed": stored.offerDismissed,
             "anchors": stored.anchors, "layoutPlaces": places, "layouts": layouts, "layoutMoves": layoutMoves, "moveLog": moveLog, "held": signalStore.held().keys.sorted(),
             "hasOwnKey": signalStore.ownIfAny() != nil, "told": told.keys.sorted(), "signalLinesOpened": signalLinesOpened, "signalLinesAnswered": signalLinesAnswered,
-            "nearsReceived": nearsReceived, "nearsSent": nearsSent, "keysHandedOver": keysHandedOver, "keysStored": keysStored, "withdrawals": withdrawals,
+            "seededFromHelper": seededCount, "nearsReceived": nearsReceived, "nearsSent": nearsSent, "keysHandedOver": keysHandedOver, "keysStored": keysStored, "withdrawals": withdrawals,
             "linkSupported": linkSupported, "linksOpened": linksOpened, "privacyOpened": privacyOpened ?? "", "problem": problemText ?? "", "peers": service.peers.count,
         ]
     }
