@@ -54,11 +54,11 @@ public enum SuperDropLayout {
     }
 
     /// §20.6: weighted SMACOF, point 0 (me) fixed at the origin, 100 iterations from the golden-angle start. `nil` when the pairs do not join every point to me.
-    public static func smacof(count n: Int, deltas: [SuperDropIndexPair: Double]) -> [SuperDropMetrePoint]? {
+    public static func smacof(count n: Int, deltas: [SuperDropIndexPair: Double], scales: [SuperDropIndexPair: Double] = [:]) -> [SuperDropMetrePoint]? {
         guard n >= 1 else { return nil }
         if n == 1 { return [SuperDropMetrePoint(x: 0, y: 0)] }
         var w: [SuperDropIndexPair: Double] = [:]
-        for (key, d) in deltas { w[key] = 1.0 / pow(max(d, weightFloor), 2) }
+        for (key, d) in deltas { w[key] = (scales[key] ?? 1.0) / pow(max(d, weightFloor), 2) }
         func weight(_ i: Int, _ j: Int) -> Double? { w[SuperDropIndexPair(i, j)] }
         func delta(_ i: Int, _ j: Int) -> Double? { deltas[SuperDropIndexPair(i, j)] }
         var pts = [SuperDropMetrePoint(x: 0, y: 0)]
@@ -205,19 +205,23 @@ public enum SuperDropLayout {
     /// (`shown`, metres, reflection allowed) or, with no earlier layout, the person's anchors (`anchors`: id → angle in turns, reflection only with two or more).
     /// `ids` are the other computers, `me` is the centre. Computers with no known path to me are left out of the answer.
     public static func arrange<ID: Hashable & Comparable>(me: ID, ids: [ID], pairs: [SuperDropPairKeyOf<ID>: Double], shown: [ID: SuperDropMetrePoint],
-                                                           anchors: [ID: Double]) -> [ID: SuperDropMetrePoint] {
+                                                           anchors: [ID: Double], edgeScales: [SuperDropPairKeyOf<ID>: Double] = [:]) -> [ID: SuperDropMetrePoint] {
         let all = [me] + ids.sorted().filter { $0 != me }
         var index: [ID: Int] = [:]
         for (i, id) in all.enumerated() { index[id] = i }
         var deltas: [SuperDropIndexPair: Double] = [:]
         for (key, d) in pairs { if let i = index[key.a], let j = index[key.b] { deltas[SuperDropIndexPair(i, j)] = d } }
+        // NB16 §23.10: a distance that came through other computers counts less (the weight is multiplied by the factor; absent = 1).
+        var scales: [SuperDropIndexPair: Double] = [:]
+        for (key, f) in edgeScales { if let i = index[key.a], let j = index[key.b] { scales[SuperDropIndexPair(i, j)] = f } }
         let reach = connected(count: all.count, pairs: Array(deltas.keys))
         guard reach.count >= 2 else { return [:] }
         var map: [Int: Int] = [:]
         for (new, old) in reach.enumerated() { map[old] = new }
         var sub: [SuperDropIndexPair: Double] = [:]
-        for (key, d) in deltas { if let a = map[key.i], let b = map[key.j] { sub[SuperDropIndexPair(a, b)] = d } }
-        guard let raw = smacof(count: reach.count, deltas: sub) else { return [:] }
+        var subScales: [SuperDropIndexPair: Double] = [:]
+        for (key, d) in deltas { if let a = map[key.i], let b = map[key.j] { sub[SuperDropIndexPair(a, b)] = d; if let f = scales[key] { subScales[SuperDropIndexPair(a, b)] = f } } }
+        guard let raw = smacof(count: reach.count, deltas: sub, scales: subScales) else { return [:] }
         var points: [ID: SuperDropMetrePoint] = [:]
         for (new, old) in reach.enumerated() where old != 0 { points[all[old]] = raw[new] }
         // turn to what is shown
