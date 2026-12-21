@@ -16,6 +16,21 @@ struct PreferencesTests {
         #expect(!p.showHidden && p.chosenFolder == nil && p.showsSection("tags"))
     }
 
+    @Test("a new tab opens the Desktop until another place is chosen; a file from before the choice, or a damaged one, means the Desktop")
+    func newTabs() throws {
+        func folder(_ choice: AppPreferences.NewTabs) -> URL? { AppPreferences.newTabFolder(choice, current: current, home: home) }
+        #expect(AppPreferences().newTabs == .desktop)
+        #expect(folder(.desktop)?.path == "/u/Desktop" && folder(.current) == current && folder(.home) == home && folder(.windows) == nil)
+        for text in [#"{"newWindows":"folder","folder":"/u/Target"}"#, #"{"newTabs":"moon"}"#] {
+            #expect(try JSONDecoder().decode(AppPreferences.self, from: Data(text.utf8)).newTabs == .desktop)
+        }
+        var p = AppPreferences()
+        p.newTabs = .home
+        #expect(try JSONDecoder().decode(AppPreferences.self, from: JSONEncoder().encode(p)) == p)
+        #expect(AppEnvironment(env: ["SE_NEW_TABS": "home"], realHome: home).newTabs == nil, "only under e2e")
+        #expect(AppEnvironment(env: ["SE_E2E": "1", "SE_NEW_TABS": "home"], realHome: home).newTabs == .home)
+    }
+
     @Test("new windows open home or in the chosen folder; a chosen folder that is gone gives way to the current one")
     func newWindows() {
         var p = AppPreferences()

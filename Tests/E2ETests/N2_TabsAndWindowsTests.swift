@@ -118,14 +118,14 @@ struct N2_TabsAndWindowsTests {
             #expect(window.tabTitles == [fx.name, "Alpha", "Alpha"])
             #expect(window.tabs[2].activePane?.showHidden == true, "a new tab looks like the one it was opened from")
 
-            // …and opens right after the one you are in, not at the end of the bar
+            // …and is the last one of the bar, whichever tab you are in (TB4)
             try await app.key("cmd+shift+]")  // wraps to tab 0
             try await app.waitUntil("tab 0 shows") { $0.focusedWindow?.activeTab?.index == 0 }
             try await app.key("cmd+t")
-            try await app.waitUntil("a fourth tab, right after tab 0") { $0.focusedWindow?.tabs.count == 4 && $0.focusedWindow?.activeTab?.index == 1 }
+            try await app.waitUntil("a fourth tab, at the end") { $0.focusedWindow?.tabs.count == 4 && $0.focusedWindow?.activeTab?.index == 3 }
             window = try #require(try await app.state().focusedWindow)
-            #expect(window.tabTitles == [fx.name, fx.name, "Alpha", "Alpha"], "the new tab is second: \(window.tabTitles)")
-            #expect(window.tabs[1].activePane?.path == fx.path && window.tabs[1].activePane?.showHidden == false)
+            #expect(window.tabTitles == [fx.name, "Alpha", "Alpha", fx.name], "the new tab is last: \(window.tabTitles)")
+            #expect(window.tabs[3].activePane?.path == fx.path && window.tabs[3].activePane?.showHidden == false)
         }
     }
 

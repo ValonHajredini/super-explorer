@@ -608,6 +608,13 @@ and the Help menu brings both back.
   window) work as before. In a narrow window the tabs shrink first; the capsules give way as before.
 - Lane: `Features/Tabs`. Follows the split view (`NSSplitView.didResizeSubviewsNotification` + the sidebar view's frame), no polling.
 
+### TB4 · A new tab opens on the Desktop, as the last tab
+- "+" and ⌘T open the Desktop in a tab after all the others, and that tab shows — whichever tab you were in (it used to go right after the
+  current tab, in the middle of the row, on the folder chosen for new windows).
+- Settings ▸ General ▸ **New tabs open**: Desktop (default), Current folder, Home folder, Same as new windows. "New windows open" stays its own choice.
+- "Open in New Tab" on a folder still opens beside the tab it came from.
+- Lane: `Features/Settings/NewWindows.swift`, Core `Preferences.swift`. Tests `TB4_NewTabTests`. Pictures `docs/screenshots/TB4-*.png`.
+
 ### TM7 · A saved setup that is already open: the chip just switches to it
 - Clicking a chip in the footer whose setup is **open in another tab** shows that tab at once — no question. If that tab is in another window,
   the window comes to the front with the setup's tab showing. Afterwards the setup's terminal has the keyboard.
