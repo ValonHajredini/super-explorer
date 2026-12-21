@@ -49,6 +49,7 @@ final class SuperDropFeature: Feature {
             Command(
                 id: "superdrop.share-wifi", order: 481, title: String(localized: "Share Wi-Fi with Computer…"), menu: .file(46, order: 6), symbol: "wifi",
                 when: { _ in SuperDropService.shared.selected.map { SuperDropShareCenter.shared.canShare(to: $0) } ?? false },
+                menuHidden: { _ in !SuperDropService.shared.isInUse },  // NB11's rule: no new line for a person who never used Super Drop
                 run: { _ in if let id = SuperDropService.shared.selected { SuperDropShareCenter.shared.beginShare(to: id) } }))
 
         // NB7 (rule book §14): trust or block the computer picked on the map; the node's menu and Settings run the same code

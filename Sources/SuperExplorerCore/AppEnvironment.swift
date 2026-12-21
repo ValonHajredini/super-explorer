@@ -118,6 +118,8 @@ public struct AppEnvironment: Sendable, Equatable {
     public var superDropBluetoothDir: URL?
     /// NB14 (§21.9): e2e only — the folder that stands in for the Wi-Fi of the room (the networks, their passwords and the Super Drop network folder each one is).
     public var superDropWifiDir: URL?
+    /// NB14 (e2e only): `SE_SUPERDROP_SHARE_HANDSHAKE_MS` — how long a Wi-Fi share channel may take to finish its handshake before it is cut off (default 10 s).
+    public var superDropShareHandshakeMilliseconds: Int?
     public var superDropBluetoothAt: [Double]?
     public var superDropBluetoothState: String?
     /// NB12 (e2e only): `SE_SUPERDROP_PROTOCOLS` — the protocol versions this app says it speaks (`2`, `1,2`), so a test makes a computer that is too new or too old. nil = the real list.
@@ -208,6 +210,7 @@ public struct AppEnvironment: Sendable, Equatable {
         self.superDropNetworkID = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NETWORK_ID") : nil
         self.superDropBluetoothDir = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BLUETOOTH_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.superDropWifiDir = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_WIFI_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
+        self.superDropShareHandshakeMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_SHARE_HANDSHAKE_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
         self.superDropBluetoothAt = env["SE_E2E"] == "1"
             ? nonEmpty("SE_SUPERDROP_BLUETOOTH_AT").flatMap { text -> [Double]? in
                 let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }

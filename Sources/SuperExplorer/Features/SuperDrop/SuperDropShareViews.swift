@@ -284,7 +284,14 @@ struct SuperDropShareCard: View {
             HStack {
                 Spacer()
                 if session.isActive {
-                    if session.needsPress {
+                    if session.locationPending {
+                        Button(String(localized: "Not Now")) { session.press(false) }
+                            .accessibilityIdentifier("\(prefix).no")
+                        Button(String(localized: "Continue")) { session.continueAfterLocationReason() }
+                            .keyboardShortcut(.defaultAction)
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("\(prefix).location-continue")
+                    } else if session.needsPress {
                         Button(session.role == .joiner ? String(localized: "Not Now") : String(localized: "Cancel")) { session.press(false) }
                             .accessibilityIdentifier("\(prefix).no")
                         Button(session.role == .joiner ? String(localized: "Join") : String(localized: "They match")) { session.press(true) }

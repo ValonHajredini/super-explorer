@@ -329,6 +329,9 @@ final class SuperDropBluetoothCenter {
 
     // MARK: NB14: a link to a computer heard by Bluetooth (§21.1)
 
+    /// §21.1: a share link is answered only while this Mac advertises: the switch is on AND NB9's visibility lets it be seen (not "Nobody").
+    var sharingAllowed: Bool { stored.enabled && radio != nil && advertisedHex != nil }
+
     /// This radio can carry a link (the real one: GATT; the e2e one: the folder).
     var linkSupported: Bool { radio is any SuperDropLinkRadio }
 

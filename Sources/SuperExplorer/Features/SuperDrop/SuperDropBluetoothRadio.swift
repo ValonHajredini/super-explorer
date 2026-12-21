@@ -97,9 +97,13 @@ final class SuperDropCoreBluetoothRadio: NSObject, SuperDropRadio, SuperDropLink
 
     private func applyAdvertisement() {
         guard let peripheral, peripheral.state == .poweredOn else { return }
-        addLinkServiceIfNeeded(to: peripheral)
         if peripheral.isAdvertising { peripheral.stopAdvertising() }
-        guard let wanted, wanted.count == SuperDropSignal.advertisementBytes else { return }
+        // NB14 (§21.1): the link service exists only while this Mac advertises (switch on AND visible), never when "Nobody" or the switch is off
+        guard let wanted, wanted.count == SuperDropSignal.advertisementBytes else {
+            removeLinkService(from: peripheral)
+            return
+        }
+        addLinkServiceIfNeeded(to: peripheral)
         peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [CBUUID(data: Data(wanted))]])
         SuperDropBluetoothCenter.shared.noteAdvertisementStarted()
     }
@@ -138,6 +142,7 @@ final class SuperDropCoreBluetoothRadio: NSObject, SuperDropRadio, SuperDropLink
     func stop() {
         if let central, central.isScanning { central.stopScan() }
         peripheral?.stopAdvertising()
+        if let peripheral { removeLinkService(from: peripheral) }
         central?.delegate = nil
         peripheral?.delegate = nil
         central = nil
@@ -303,6 +308,8 @@ extension SuperDropFolderRadio {
         for file in files where file.lastPathComponent.hasPrefix(prefix) && file.pathExtension == "json" {
             let id = String(file.deletingPathExtension().lastPathComponent.dropFirst(prefix.count))
             try? FileManager.default.removeItem(at: file)
+            // like the real service (§21.1): a Mac that is not advertising (switch off, Nobody) answers no link
+            guard advertisement != nil else { continue }
             guard !id.isEmpty, id.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { continue }
             let link = SuperDropFolderLink(directory: directory, id: id, initiating: false)
             FileManager.default.createFile(atPath: directory.appendingPathComponent("link-\(id).up").path, contents: Data())

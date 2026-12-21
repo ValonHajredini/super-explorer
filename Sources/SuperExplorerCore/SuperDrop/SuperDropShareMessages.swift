@@ -254,6 +254,10 @@ public enum SuperDropShareRules {
 public enum SuperDropShareText {
     public static let notSent = String(localized: "The password was not sent.")
     public static let locationSentence = String(localized: "To fill in your Wi-Fi name, macOS asks for Location access.")
+    /// The joiner's reason, shown before macOS's Location question (§21.8): this Mac looks for the network by its name.
+    public static let joinerLocationSentence = String(localized: "To look for this Wi-Fi by its name, macOS asks for Location access.")
+    /// After a join that failed while Location is off: said in plain words, with where to change it.
+    public static let joinerLocationRefused = String(localized: "Location access is off for Super Explorer, so macOS may not let it look for Wi-Fi networks. You can turn it on in System Settings ▸ Privacy & Security ▸ Location Services, then ask to share again.")
     public static let enterprise = String(localized: "This Wi-Fi uses a personal login, so it can’t be shared.")
     public static let unsupported = String(localized: "This Wi-Fi uses an old kind of security (WEP) that isn’t safe to share.")
     public static let openNote = String(localized: "This Wi-Fi has no password. Only its name is shared.")

@@ -183,6 +183,11 @@ final class SuperDropFolderWifi: SuperDropWifiPlatform {
     func join(ssid: String, security: SuperDropWifiSecurity, password: SuperDropWifiSecret) async -> SuperDropWifiJoinFailure? {
         joinRequests += 1
         try? await Task.sleep(for: .milliseconds(300))
+        // `scanNeedsLocation` in the state file stands for a macOS that does not let an app without Location look for a network by name (a hand check on the real one)
+        if read()["scanNeedsLocation"] as? Bool == true, locationState != .allowed {
+            failures.append("notFound")
+            return .notFound
+        }
         guard let target = network(named: ssid) else {
             failures.append("notFound")
             return .notFound

@@ -1,13 +1,17 @@
 import CoreBluetooth
 import Foundation
 
-/// NB14 (rule book §21.1): the real link. One fixed GATT service with ONE characteristic (write with response + notify): the initiator (a central) subscribes and writes,
-/// the answerer (the peripheral) receives the writes and notifies. **It carries bytes only**: every byte is sealed by `SuperDropShareChannel` before it gets here, and the
+/// NB14 (rule book §21.1): the real link. One fixed GATT service with TWO characteristics — one to write (initiator → answerer, with response) and one to be notified on
+/// (answerer → initiator): the initiator (a central) subscribes and writes, the answerer (the peripheral) receives the writes and notifies. Both are **unencrypted and need
+/// no system pairing** (no `...EncryptionRequired` property or permission): the encryption is the channel's own, so a passer-by may connect and learns nothing. **It carries bytes only**: every byte is sealed by `SuperDropShareChannel` before it gets here, and the
 /// frame reader reassembles by length, so it does not matter how many pieces the radio cuts a frame into. **Never run on the developer's Mac: a hand check on two spare Macs**
 /// (it needs the Bluetooth question, which no test and no development run may raise). Written against the SDK's headers only.
 enum SuperDropGatt {
     static let service = CBUUID(string: "5D7C0E42-9A1B-4E55-8B3C-7E5F1A2B0D14")
-    static let characteristic = CBUUID(string: "5D7C0E42-9A1B-4E55-8B3C-7E5F1A2B0D15")
+    /// Written by the initiator.
+    static let writeCharacteristic = CBUUID(string: "5D7C0E42-9A1B-4E55-8B3C-7E5F1A2B0D15")
+    /// Notified by the answerer.
+    static let notifyCharacteristic = CBUUID(string: "5D7C0E42-9A1B-4E55-8B3C-7E5F1A2B0D16")
     /// What a piece may be when the radio says nothing more (the lowest ATT payload: 23 - 3).
     static let floorPiece = 20
 }
@@ -18,7 +22,8 @@ final class SuperDropGattCentralLink: NSObject, SuperDropRadioLink, @preconcurre
     var onData: ((_ bytes: [UInt8]) -> Void)?
     var onClosed: (() -> Void)?
     private let peripheral: CBPeripheral
-    private var characteristic: CBCharacteristic?
+    private var writeCharacteristic: CBCharacteristic?
+    private var notifyCharacteristic: CBCharacteristic?
     private var queue: [Data] = []
     private var writing = false
     private var closed = false
@@ -46,13 +51,16 @@ final class SuperDropGattCentralLink: NSObject, SuperDropRadioLink, @preconcurre
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == SuperDropGatt.service }) else { return fail() }
-        peripheral.discoverCharacteristics([SuperDropGatt.characteristic], for: service)
+        peripheral.discoverCharacteristics([SuperDropGatt.writeCharacteristic, SuperDropGatt.notifyCharacteristic], for: service)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        guard error == nil, let found = service.characteristics?.first(where: { $0.uuid == SuperDropGatt.characteristic }) else { return fail() }
-        characteristic = found
-        peripheral.setNotifyValue(true, for: found)
+        guard error == nil,
+              let write = service.characteristics?.first(where: { $0.uuid == SuperDropGatt.writeCharacteristic }),
+              let notify = service.characteristics?.first(where: { $0.uuid == SuperDropGatt.notifyCharacteristic }) else { return fail() }
+        writeCharacteristic = write
+        notifyCharacteristic = notify
+        peripheral.setNotifyValue(true, for: notify)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
@@ -92,16 +100,16 @@ final class SuperDropGattCentralLink: NSObject, SuperDropRadioLink, @preconcurre
     }
 
     private func pump() {
-        guard !writing, !closed, let characteristic, !queue.isEmpty else { return }
+        guard !writing, !closed, let writeCharacteristic, !queue.isEmpty else { return }
         writing = true
-        peripheral.writeValue(queue.removeFirst(), for: characteristic, type: .withResponse)
+        peripheral.writeValue(queue.removeFirst(), for: writeCharacteristic, type: .withResponse)
     }
 
     func close() {
         guard !closed else { return }
         closed = true
         queue.removeAll()
-        if let characteristic, peripheral.state == .connected { peripheral.setNotifyValue(false, for: characteristic) }
+        if let notifyCharacteristic, peripheral.state == .connected { peripheral.setNotifyValue(false, for: notifyCharacteristic) }
         onClosed?()
         SuperDropGattCentralLink.cancel?(peripheral)
     }
@@ -127,7 +135,11 @@ final class SuperDropGattPeripheralLink: SuperDropRadioLink {
         self.characteristic = characteristic
     }
 
-    func received(_ value: Data) { onData?([UInt8](value)) }
+    /// A write after the link ended (a refused or cut-off central that stays connected) is dropped on the floor.
+    func received(_ value: Data) {
+        guard !closed else { return }
+        onData?([UInt8](value))
+    }
 
     func send(_ data: Data) {
         guard !closed else { return }
@@ -168,11 +180,24 @@ extension SuperDropCoreBluetoothRadio {
     func addLinkServiceIfNeeded(to manager: CBPeripheralManager) {
         guard !serviceAddedForLinks else { return }
         serviceAddedForLinks = true
-        let characteristic = CBMutableCharacteristic(type: SuperDropGatt.characteristic, properties: [.write, .notify], value: nil, permissions: [.writeable])
+        // no encryption property or permission on either: a connection needs no system pairing (the channel seals everything itself, §21.1)
+        let write = CBMutableCharacteristic(type: SuperDropGatt.writeCharacteristic, properties: [.write], value: nil, permissions: [.writeable])
+        let notify = CBMutableCharacteristic(type: SuperDropGatt.notifyCharacteristic, properties: [.notify], value: nil, permissions: [])
         let service = CBMutableService(type: SuperDropGatt.service, primary: true)
-        service.characteristics = [characteristic]
-        linkCharacteristicStore = characteristic
+        service.characteristics = [write, notify]
+        linkCharacteristicStore = notify
         manager.add(service)
+    }
+
+    /// The service goes with the advertisement: nothing can connect to a Mac that is not showing itself, and a link that was up ends.
+    func removeLinkService(from manager: CBPeripheralManager) {
+        guard serviceAddedForLinks else { return }
+        serviceAddedForLinks = false
+        manager.removeAllServices()
+        linkCharacteristicStore = nil
+        let links = incomingStore
+        incomingStore.removeAll()
+        for link in links.values { link.ended() }
     }
 
     func connect(where matches: @MainActor @escaping ([UInt8]) -> Bool, completion: @escaping @MainActor ((any SuperDropRadioLink)?) -> Void) {

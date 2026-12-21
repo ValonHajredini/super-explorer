@@ -32,7 +32,14 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
     @ObservationIgnored private var channel: SuperDropShareChannel?
     @ObservationIgnored private var link: (any SuperDropRadioLink)?
     @ObservationIgnored private var timer: Task<Void, Never>?
+    /// §21.3: a channel whose handshake is not done within `handshakeMilliseconds` is cut off (either side).
+    @ObservationIgnored private var handshakeTimer: Task<Void, Never>?
+    static let handshakeMilliseconds = 10_000
     @ObservationIgnored private var notified = false
+    /// The joiner pressed Join while Location was never answered: the card shows the reason and Continue (§21.8) before macOS asks.
+    private(set) var locationPending = false
+    /// The join failed while Location was off, so the words say where to turn it on.
+    private(set) var locationRefused = false
 
     private static let unknown = SuperDropID(bytes: [UInt8](repeating: 0, count: 20))!
 
@@ -61,6 +68,7 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
         self.channel = channel
         wire(link)
         armTimer()
+        armHandshakeTimer()
         do {
             for frame in try channel.start() { link.send(frame) }
         } catch { broken() }
@@ -73,6 +81,17 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
             isAllowed: { id in MainActor.assumeIsolated { SuperDropTrust.shared.isTrusted(id) && !SuperDropTrust.shared.isBlocked(id) } })
         wire(link)
         armTimer()
+        armHandshakeTimer()
+    }
+
+    private func armHandshakeTimer() {
+        let ms = AppServices.shared.environment.superDropShareHandshakeMilliseconds ?? Self.handshakeMilliseconds
+        handshakeTimer = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(ms))
+            guard !Task.isCancelled, let self, !established, outcome == nil else { return }
+            SuperDropShareCenter.shared.noteHandshakeTimeout()
+            broken()
+        }
     }
 
     private func wire(_ link: any SuperDropRadioLink) {
@@ -106,6 +125,7 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
 
     private func becameEstablished(_ who: SuperDropID) {
         established = true
+        handshakeTimer?.cancel()
         let service = SuperDropService.shared
         let name = service.peers.first { $0.id == who }?.hello.name ?? SuperDropName.fallback(for: who)
         let os = service.peers.first { $0.id == who }?.hello.os ?? .mac
@@ -163,6 +183,7 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
         Task { [weak self] in
             let result = await platform.join(ssid: payload.offer.ssid, security: payload.offer.security, password: payload.secret)
             payload.secret.wipe()
+            if result != nil, platform.locationState != .allowed { self?.locationRefused = true }
             self?.feed(.joinResult(result))
         }
     }
@@ -171,6 +192,7 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
         guard outcome == nil else { return }
         outcome = result
         timer?.cancel()
+        handshakeTimer?.cancel()
         SuperDropShareCenter.shared.finished(self)
         // the last frame (the joiner's "joined") is on its way: the link is closed a moment after it
         let link = self.link
@@ -184,6 +206,7 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
         if machine == nil {
             // a link that never got as far as a handshake: nothing to show
             timer?.cancel()
+            handshakeTimer?.cancel()
             link?.close()
             outcome = SuperDropShareOutcome(.notSent(.channelBroken))
             SuperDropShareCenter.shared.finished(self)
@@ -206,9 +229,28 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
 
     /// "They match" / "Join" (`true`) or "Cancel" / "Not Now" (`false`) — the second press of §21.6.
     func press(_ ok: Bool) {
-        guard needsPress, outcome == nil else { return }
+        guard (needsPress || locationPending), outcome == nil else { return }
+        if ok, role == .joiner, !locationPending, SuperDropShareCenter.shared.platform.locationState == .notDetermined {
+            // the reason first, the system's question only after "Continue" (never a surprise)
+            locationPending = true
+            SuperDropShareCenter.shared.changed()
+            return
+        }
+        locationPending = false
         myPress = ok
         feed(.press(ok))
+    }
+
+    /// "Continue" under the Location sentence: macOS asks now, and the join goes on whatever the answer (the words after a failure say what a refusal did).
+    func continueAfterLocationReason() {
+        guard locationPending, outcome == nil else { return }
+        Task { [weak self] in
+            _ = await SuperDropShareCenter.shared.platform.requestLocation()
+            guard let self, outcome == nil, locationPending else { return }
+            locationPending = false
+            myPress = true
+            feed(.press(true))
+        }
     }
 
     /// Stops a share at any point before the password was sent (and, after it, stops waiting).
@@ -253,7 +295,9 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
             case .notSent:
                 return note.isEmpty ? SuperDropShareText.notSent : SuperDropShareText.notSent + " " + note
             case .joinFailed(let failure):
-                return role == .sharer ? SuperDropShareText.sharerJoinFailure(failure, ssid: ssid, computer: name) : SuperDropShareText.joinFailure(failure, ssid: ssid)
+                if role == .sharer { return SuperDropShareText.sharerJoinFailure(failure, ssid: ssid, computer: name) }
+                let words = SuperDropShareText.joinFailure(failure, ssid: ssid)
+                return locationRefused && (failure == .notFound || failure == .failed) ? words + " " + SuperDropShareText.joinerLocationRefused : words
             case .sentUnconfirmed:
                 return String(localized: "The password was sent, but \(name) did not say whether it joined “\(ssid)”.")
             }
@@ -268,6 +312,7 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
             if passwordWritten { return String(localized: "Waiting for \(name) to join “\(ssid)”…") }
             return String(localized: "Waiting for \(name)…")
         case .joiner:
+            if locationPending { return SuperDropShareText.joinerLocationSentence }
             if secretArrived { return String(localized: "Joining “\(ssid)”…") }
             if myPress == true { return String(localized: "Waiting for \(name) to send the Wi-Fi…") }
             if code != nil { return String(localized: "Check that \(name) shows the same code.") }
@@ -301,7 +346,7 @@ final class SuperDropShareSession: TransferQuestionCard, Identifiable {
             "id": id, "role": role == .sharer ? "sharer" : "joiner", "peer": peer.name, "peerID": peer.id.string, "ssid": ssid,
             "security": offer.map { $0.security == .open ? "open" : "personal" } ?? "", "portal": offer?.portal ?? false,
             "code": code ?? "", "myPress": myPress.map { $0 ? "yes" : "no" } ?? "", "phase": String(describing: phase), "outcome": kind,
-            "passwordSent": passwordSent, "message": message, "needsPress": needsPress, "established": established, "dismissed": dismissed,
+            "locationPending": locationPending, "locationRefused": locationRefused, "passwordSent": passwordSent, "message": message, "needsPress": needsPress, "established": established, "dismissed": dismissed,
         ]
     }
 }
@@ -391,7 +436,10 @@ final class SuperDropShareCenter {
 
     /// A computer opened a link to this one (the radio's `onIncomingLink`). Nothing shows until the handshake proves it is a trusted computer.
     func incoming(link: any SuperDropRadioLink) {
-        guard let identity = SuperDropService.shared.identityKey, SuperDropService.shared.me != nil else {
+        // §21.3: one share to receive at a time, and nothing else is looked at while a computer nobody proved yet holds the channel
+        let busy = !joiners.isEmpty || sessions.contains { $0.role == .joiner && $0.isActive }
+        guard !busy, SuperDropBluetoothCenter.shared.sharingAllowed,
+              let identity = SuperDropService.shared.identityKey, SuperDropService.shared.me != nil else {
             refusedLinks += 1
             link.close()
             return
@@ -428,6 +476,9 @@ final class SuperDropShareCenter {
 
     // MARK: test seams (e2e only)
 
+    private(set) var handshakeTimeouts = 0
+    fileprivate func noteHandshakeTimeout() { handshakeTimeouts += 1 }
+
     func corruptNextNonce() { corruptsNonce = true }
 
     /// True once for the share that was marked, then the seam is spent.
@@ -438,7 +489,7 @@ final class SuperDropShareCenter {
 
     var testState: [String: Any] {
         var state: [String: Any] = [
-            "sessions": sessions.map(\.testState), "sheetsShown": sheetsShown, "refusedLinks": refusedLinks,
+            "sessions": sessions.map(\.testState), "sheetsShown": sheetsShown, "refusedLinks": refusedLinks, "handshakeTimeouts": handshakeTimeouts,
             "platform": SuperDropShareCenter.platformState(platform), "keychain": SuperDropShareCenter.keychainState(keychain),
             "corruptsNonce": corruptsNonce,
         ]
