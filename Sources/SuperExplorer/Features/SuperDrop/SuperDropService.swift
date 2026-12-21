@@ -468,6 +468,7 @@ final class SuperDropService {
             now: Date().timeIntervalSince1970, discoveryConfirmed: false)
         cacheUntil = Date().addingTimeInterval(discoveryHold + Self.cacheGraceSeconds)
         guard !cachePlan.live.isEmpty else { return }
+        applyRecords()  // drawn at once: with no record from the network yet nothing else would draw them before the settle task, a moment later
         Task { [weak self] in
             try? await Task.sleep(for: .seconds((self?.discoveryHold ?? 0) + Self.cacheGraceSeconds + 0.2))
             guard let self, started else { return }
