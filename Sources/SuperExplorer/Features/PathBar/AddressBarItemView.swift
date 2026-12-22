@@ -6,6 +6,9 @@ import AppKit
 /// The gap follows `TabStripView.leadingWidth` live (a divider drag, ⌃⌘S and its slide, a window resize). Where the toolbar's own
 /// buttons already reach further than that (the sidebar hidden, or very narrow) the gap is 0 and the tabs start where the bar does.
 ///
+/// Since TB5 the sidebar button in front of the bar takes that room (`SidebarToggleItemView`), so the gap here is only what is left
+/// when the button cannot: taken off the toolbar, or moved elsewhere by the user.
+///
 /// The gap has to be inside the bar's own item: the toolbar gives every item at least 36 pt (measured), more than the 25 a sidebar of
 /// default width leaves, so an empty item in front cannot do it. And the capsule the system draws covers an item's whole view
 /// (its alignment rect), gap included — so the item is unbordered and the bar sits in a capsule of the same system glass here
@@ -14,7 +17,7 @@ final class AddressBarItemView: NSView {
     let bar: PathBarView
     private var gap: NSLayoutConstraint?
     /// The room the toolbar keeps on either side of a capsule of its own (measured), so the bar stands as far from its neighbours.
-    private static let capsuleMargin: CGFloat = if #available(macOS 26, *) { 4 } else { 0 }
+    static let capsuleMargin: CGFloat = if #available(macOS 26, *) { 4 } else { 0 }
 
     init(bar: PathBarView) {
         self.bar = bar
@@ -48,8 +51,10 @@ final class AddressBarItemView: NSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// The furthest left the bar can start, in window coordinates.
-    var earliestStart: CGFloat { convert(NSPoint(x: Self.capsuleMargin, y: 0), to: nil).x }
+    /// The furthest left the bar can start, in window coordinates: without the gap here and the one before the sidebar button (TB5).
+    var earliestStart: CGFloat {
+        convert(NSPoint(x: Self.capsuleMargin, y: 0), to: nil).x - (window.flatMap(SidebarToggleItemView.find(in:))?.push ?? 0)
+    }
 
     static func find(in window: NSWindow) -> AddressBarItemView? {
         window.toolbar?.items.lazy.compactMap { $0.view as? AddressBarItemView }.first

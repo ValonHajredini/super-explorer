@@ -33,13 +33,25 @@ public enum ToolbarConfigMigration {
         replacing(identifiers, old: viewAndLayoutOld, with: viewAndLayoutNew)
     }
 
+    /// The system's sidebar item, and the app's own that replaced it (TB5: it stands right in front of the address bar).
+    public static let systemSidebarToggle = "NSToolbarToggleSidebarItem"
+    public static let sidebarToggle = "sidebar.toggle"
+
+    /// The TB5 rewrite: the same place in the list (navigational items are drawn before it wherever they are).
+    public static func sidebarButton(_ identifiers: [String]) -> [String]? {
+        replacing(identifiers, old: [systemSidebarToggle], with: sidebarToggle)
+    }
+
     /// AppKit's saved configuration (`NSToolbar Configuration <identifier>` in the defaults) with the item lists rewritten. `nil` = unchanged.
     /// `TB Item Identifiers` is the list the user sees; `TB Default Item Identifiers` is the delegate's default list AppKit saved beside it.
     public static func migrate(configuration: [String: Any]) -> [String: Any]? {
         var changed = false
         var result = configuration
         for key in ["TB Item Identifiers", "TB Default Item Identifiers"] {
-            guard let list = configuration[key] as? [String], let rewritten = viewAndLayout(list) else { continue }
+            guard let list = configuration[key] as? [String] else { continue }
+            let views = viewAndLayout(list) ?? list
+            let rewritten = sidebarButton(views) ?? views
+            guard rewritten != list else { continue }
             result[key] = rewritten
             changed = true
         }

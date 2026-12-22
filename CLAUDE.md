@@ -1237,7 +1237,9 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
   to the TALLEST item of the row, so `PathBarView.height` (36) is what sets the height of all the capsules (at 28 they were 28-pt
   capsules; a taller item gives taller buttons, not padding); (2) it puts them flush against the top of their row and leaves 8 pt
   under them, so their top padding comes out of the tab row: the strip's band stops 8 pt short of its row's bottom
-  (`TabStripView.toolbarPadding`), which leaves a 24-pt band for 22-pt tabs and the 18-pt Update capsule (3 pt clear, X19).
+  (`TabStripView.toolbarPadding`), which left a 24-pt band for 22-pt tabs and the 18-pt Update capsule (3 pt clear, X19).
+  **TB6 (the owner's call: taller tabs): the padding is 5 pt now, the band 27, the tabs 26** — the row's 32 pt are AppKit's and cannot grow, so more tab is less padding.
+  A press anywhere at a tab is the tab's (`TabStripView.clickArea`: the row's whole height, the padding under it too, and half the space to its neighbours).
   A window saved before X21 keeps its frame, so its files lose the 8 pt; new windows are 8 pt taller (`Metrics.windowSize`).
   **Control size (X22, `ToolbarItems.useFinderSize`).** In the `.expanded` style AppKit builds the toolbar's controls as `.large` (28 pt)
   and only stretches their glass capsules to the row (X21), so single buttons were upright ovals (31.5–34 pt wide) and a group's
@@ -1261,6 +1263,10 @@ tab-bar order), `tabs(of:)` / `selectedTab(of:)` navigate it, and `focused` is t
   gives every item at least 36 pt), and a negative alignment rect moves the crumbs but not the glass (the system's capsule covers the item's alignment rect). So the item is
   `isBordered = false` and the wrapper holds the capsule itself, an `NSGlassEffectView` (macOS 26+; macOS 15 draws none). `item.view` is the wrapper: find the bar with
   `PathBarView.find(in:)`. Test state `features.pathbar.item` = `{gap, earliestX, glassX, systemCapsule}`; e2e `TB3_AddressBarAfterSidebarTests` checks the glass's edge, not only the view's.
+- **The sidebar button stands right in front of the address bar (TB5, `Features/Sidebar/SidebarToggleItemView`)**: our own item `sidebar.toggle` (placement `.sidebar`), not the system's `.toggleSidebar`,
+  because the gap that pushes it to the sidebar's edge has to be inside the item (TB3's reason). It is unbordered and its button sits in an `NSGlassEffectView` circle (as the address bar does). `TabStripView.alignAddressBar`
+  aligns the button first, then the bar takes what is left; `AddressBarItemView.earliestStart` leaves the button's `push` out (else the tabs would never slide back). It is pushed only while the bar
+  is the next visible item. A saved toolbar is migrated (`ToolbarConfigMigration.sidebarButton`). e2e `TB5_SidebarButtonTests`; identifier `toolbar.sidebar.toggle` — whose accessibility frame is the whole ITEM, gap included: click at `features.sidebar.button`'s frame.
 - A tab's switching (⌃Tab, ⇧⌘], ⌃⇧Tab, ⇧⌘[) is `Tabs.select(offset:)`, not `selectNextTab:` — AppKit only honours that for a key window
   whose tabs have all been on screen (a restored window's other tabs have not). All four chords are in the commands' `extraKeys`, so
   the KeyRouter takes them before any view sees the key (the list's type-select, the key-view loop); the Window menu lists them in
