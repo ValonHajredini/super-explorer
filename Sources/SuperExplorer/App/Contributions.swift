@@ -133,7 +133,9 @@ struct ToolbarItemContribution: Contribution {
     enum Placement {
         /// Leading, before the title (back / forward).
         case navigation
-        /// Right after the navigation items, taking the width left over (the address bar).
+        /// Between the navigation items and the address bar, at the sidebar's edge (the sidebar button).
+        case sidebar
+        /// Taking the width left over (the address bar).
         case address
         /// After the title, flexible space then trailing items (view switch, search).
         case trailing

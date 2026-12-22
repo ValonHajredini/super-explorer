@@ -46,6 +46,14 @@ struct X25_ToolbarConfigMigrationTests {
         #expect(migrated["TB Is Shown"] as? Int == 1)
     }
 
+    @Test("TB5: the system's sidebar button becomes the app's own, where it was; one that was taken off stays off")
+    func theSidebarButton() {
+        let saved: [String: Any] = ["TB Item Identifiers": ["NSToolbarToggleSidebarItem", "nav", "path-bar", "view-switch"]]
+        #expect(ToolbarConfigMigration.migrate(configuration: saved)?["TB Item Identifiers"] as? [String] == ["sidebar.toggle", "nav", "path-bar", "view-layout"])
+        #expect(ToolbarConfigMigration.migrate(configuration: ["TB Item Identifiers": ["sidebar.toggle", "nav"]]) == nil)
+        #expect(ToolbarConfigMigration.sidebarButton(["nav", "path-bar"]) == nil)
+    }
+
     @Test func aConfigurationWithoutListsIsUnchanged() {
         // a toolbar nobody customised only saves its display mode and size
         #expect(ToolbarConfigMigration.migrate(configuration: ["TB Display Mode": 2, "TB Size Mode": 1]) == nil)

@@ -1,7 +1,7 @@
 import AppKit
 
 /// The window's `NSToolbar`, assembled from the `toolbarItems` contributions:
-/// `[sidebar toggle] [navigation items] [address bar] [flexible space] [trailing items]` (the address bar and the flexible space
+/// `[navigation items] [sidebar toggle] [address bar] [flexible space] [trailing items]` (the address bar and the flexible space
 /// take turns: with the path bar hidden the space holds the trailing items to the right). No tracking separators: the sidebar and
 /// the inspectors start below the toolbar (TB1).
 final class ToolbarController: NSObject, NSToolbarDelegate {
@@ -27,10 +27,11 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         let navigation = contributions.filter { $0.placement == .navigation }.map { NSToolbarItem.Identifier($0.id) }
+        let sidebar = contributions.filter { $0.placement == .sidebar }.map { NSToolbarItem.Identifier($0.id) }
         let address = contributions.filter { $0.placement == .address }.map { NSToolbarItem.Identifier($0.id) }
         let trailing = contributions.filter { $0.placement == .trailing }.map { NSToolbarItem.Identifier($0.id) }
         let inspector = contributions.filter { $0.placement == .inspector }.map { NSToolbarItem.Identifier($0.id) }
-        return [.toggleSidebar] + navigation + address + [.flexibleSpace] + trailing + inspector
+        return navigation + sidebar + address + [.flexibleSpace] + trailing + inspector
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {

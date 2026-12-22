@@ -10,11 +10,11 @@ import SuperExplorerCore
 final class TabStripView: NSView {
     /// The height of the title bar's own row in the `.expanded` toolbar style.
     static let height: CGFloat = 32
-    static let tabHeight: CGFloat = 22
+    static let tabHeight: CGFloat = 26
     /// The bottom of the row is left to the toolbar's colour: AppKit lays the toolbar's buttons flush against the top of their
-    /// own row (and stretches them with it), so this is the only place their top padding can come from. 8 pt, as much as AppKit
-    /// leaves under them and as Finder has around its toolbar's buttons (X21).
-    static let toolbarPadding: CGFloat = 8
+    /// own row (and stretches them with it), so this is the only place their top padding can come from. X21 took 8 pt, as much
+    /// as AppKit leaves under them; TB6 gives 3 of them to the tabs (the row's 32 pt are AppKit's and cannot grow).
+    static let toolbarPadding: CGFloat = 5
 
     /// Between the traffic lights (the window's edge, in full screen) and the first tab.
     private static let leadingInset: CGFloat = 12
@@ -94,6 +94,19 @@ final class TabStripView: NSView {
     /// A tab goes under "+" and the title bar items again (a tab being carried is above them).
     func sink(_ item: TabItemView) { addSubview(item, positioned: .below, relativeTo: addButton) }
 
+    /// TB6: a press anywhere at a tab is the tab's: the whole height of the row (the toolbar's padding under the tabs too, which the
+    /// showing tab runs into) and half of the space to its neighbours, not only the card that is drawn.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === self, let superview else { return hit }
+        let local = convert(point, from: superview)
+        return items.first { !$0.isHidden && clickArea(of: $0).contains(local) } ?? hit
+    }
+
+    func clickArea(of item: TabItemView) -> NSRect {
+        NSRect(x: item.frame.minX - Self.spacing / 2, y: 0, width: item.frame.width + Self.spacing, height: bounds.height)
+    }
+
     private var alignmentIsDue = false
 
     override func layout() {
@@ -125,8 +138,14 @@ final class TabStripView: NSView {
             guard let self else { return }
             alignmentIsDue = false
             if leadingTrail.last != leadingWidth { needsLayout = true }  // the bar itself moved: the tabs start with it
-            guard let window, let item = AddressBarItemView.find(in: window), item.align(to: self) else { return }
-            window.standardWindowButton(.closeButton)?.superview?.layoutSubtreeIfNeeded()
+            guard let window else { return }
+            let titleBar = window.standardWindowButton(.closeButton)?.superview
+            // the sidebar button first (TB5), then the bar takes up what is left
+            let buttonMoved = SidebarToggleItemView.find(in: window)?.align(to: self) ?? false
+            if buttonMoved { titleBar?.layoutSubtreeIfNeeded() }
+            let barMoved = AddressBarItemView.find(in: window)?.align(to: self) ?? false
+            guard buttonMoved || barMoved else { return }
+            titleBar?.layoutSubtreeIfNeeded()
             if tries > 0 { alignAddressBar(tries: tries - 1) }
         }
     }
@@ -447,9 +466,9 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
         let iconX = min(12, max(4, (bounds.width - 16) / 2))
         icon.frame = NSRect(x: iconX, y: (bounds.height - 16) / 2, width: 16, height: 16)
         spinner?.frame = icon.frame
-        closeButton.frame = NSRect(x: bounds.width - 22, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        closeButton.frame = NSRect(x: bounds.width - 24, y: (bounds.height - 20) / 2, width: 20, height: 20)
         let labelX = iconX + 16 + 8
-        let labelEnd = bounds.width - (closeButton.isHidden ? 10 : 24)
+        let labelEnd = bounds.width - (closeButton.isHidden ? 10 : 26)
         let textHeight = label.intrinsicContentSize.height
         label.frame = NSRect(x: labelX, y: ((bounds.height - textHeight) / 2).rounded(), width: max(0, labelEnd - labelX), height: textHeight)
         label.isHidden = labelEnd - labelX < 12
@@ -508,7 +527,7 @@ final class TabItemView: NSView, NSSpringLoadingDestination {
         defer { pressedAt = nil }
         guard let pressedAt, let tab else { return }
         guard isDragging else {
-            if bounds.contains(convert(event.locationInWindow, from: nil)) { WindowManager.show(tab) }
+            if let strip, strip.clickArea(of: self).contains(strip.convert(event.locationInWindow, from: nil)) { WindowManager.show(tab) }
             return
         }
         isDragging = false
