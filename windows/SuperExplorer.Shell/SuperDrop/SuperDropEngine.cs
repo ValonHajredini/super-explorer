@@ -45,7 +45,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
     {
         Options = options;
         var caps = options.Capabilities;
-        HelloCaps = new SuperDropHelloCapabilities { Resume = caps.Resume, Pair = caps.Pair, Lines = caps.Resume ? Math.Clamp(caps.Lines, 1, 4) : 1, AppVersion = options.AppVersion };
+        HelloCaps = new SuperDropHelloCapabilities { Resume = caps.Resume, Pair = caps.Pair, Lines = caps.Resume ? Math.Clamp(caps.Lines, 1, 4) : 1, AppVersion = options.AppVersion, Versions = options.Protocols };
         Ledger = new SuperDropStagingLedger(options.UserDataFolder);
         KeepAwake = options.KeepAwake ?? _awake;
     }
@@ -72,6 +72,14 @@ public sealed class SuperDropEngine : IAsyncDisposable
     public event Action<SuperDropIncoming>? QuestionAsked;
     /// <summary>A computer asked to be trusted with no file (§14.6), or a pairing came with a file.</summary>
     public event Action<SuperDropPairingInfo>? PairingAsked;
+    /// <summary>A computer this one cannot work with was met on a line (§19.6): the map marks it and dims Send Files….</summary>
+    public event Action<SuperDropPeerRef, SuperDropIncompatibility>? PeerIncompatible;
+    internal void RaiseIncompatible(SuperDropPeerRef peer, SuperDropMessage.Hello? hello)
+    {
+        if (hello is null) return;
+        var verdict = SuperDropCompatibility.Decide(HelloCaps.Versions, hello.Versions);
+        if (!verdict.Works) PeerIncompatible?.Invoke(peer, new SuperDropIncompatibility(verdict, hello.AppVersion));
+    }
     /// <summary>The engine learned a name or system of a computer on an authenticated line (the map updates its book).</summary>
     public event Action<SuperDropPeerRef>? PeerSeen;
 
@@ -338,7 +346,8 @@ public sealed class SuperDropEngine : IAsyncDisposable
     public void Remove(string transferId) { }
 
     /// <summary>Connect by a typed address (§19.4): the computer found, or the sentence.</summary>
-    public Task<SuperDropConnectResult> ConnectAsync(string typed, CancellationToken cancel = default) => throw new NotImplementedException();
+    public Task<SuperDropConnectResult> ConnectAsync(string typed, SuperDropId? expecting = null, CancellationToken cancel = default) =>
+        SuperDropConnector.RunAsync(this, typed, expecting, cancel);
 
     // ---- what the sessions tell the engine ----------------------------------------------------------------------------------
 

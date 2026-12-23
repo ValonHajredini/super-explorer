@@ -432,6 +432,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     {
         if (Ended) return;
         Ended = true;
+        if (outcome.Kind == SuperDropWireOutcomeKind.Failed && outcome.Failure == SuperDropFailureKind.Version) Engine.RaiseIncompatible(_peer, _peerHello);
         EndQuestionHold();
         foreach (var sink in _sinks.Values) sink.Dispose();
         _sinks.Clear();

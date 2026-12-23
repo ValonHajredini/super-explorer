@@ -47,7 +47,7 @@ public sealed class EngineRig : IAsyncDisposable
     public IReadOnlyList<EngineNode> Nodes => _nodes;
 
     public async Task<EngineNode> NodeAsync(string name, SuperDropEngineCapabilities? caps = null, SuperDropEngineTimings? timings = null, Func<string, SuperDropVolumeFacts>? volume = null,
-        Func<DateTimeOffset>? clock = null, bool start = true)
+        Func<DateTimeOffset>? clock = null, bool start = true, IReadOnlyList<int>? protocols = null, string? appVersion = null)
     {
         var identity = SuperDropIdentity.Generate();
         var user = new TempFolder();
@@ -70,6 +70,8 @@ public sealed class EngineRig : IAsyncDisposable
             Capabilities = caps ?? SuperDropEngineCapabilities.Default,
             Timings = timings ?? new SuperDropEngineTimings(),
             Volume = volume,
+            Protocols = protocols ?? [1],
+            AppVersion = appVersion,
             Clock = clock ?? (() => DateTimeOffset.UtcNow),
         });
         node = new EngineNode { Name = name, Identity = identity, User = user, Inbox = inbox, Engine = engine, Trust = trust, Admitter = admitter, Rig = this };

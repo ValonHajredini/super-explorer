@@ -110,4 +110,4 @@ public sealed class SuperDropOutgoing : SuperDropTransferBase
 }
 
 /// <summary>The result of connecting by an address (§19.4): the computer found, or the sentence.</summary>
-public sealed record SuperDropConnectResult(SuperDropPeerRef? Found, string? Sentence, SuperDropMessage.Hello? Hello = null, System.Net.IPEndPoint? Endpoint = null);
+public sealed record SuperDropConnectResult(SuperDropPeerRef? Found, string? Sentence, SuperDropMessage.Hello? Hello = null, System.Net.IPEndPoint? Endpoint = null, SuperDropIncompatibility? Incompatible = null);

@@ -385,6 +385,7 @@ internal sealed class SuperDropSendSession : SuperDropSession
     {
         if (Ended) return;
         Ended = true;
+        if (outcome.Kind == SuperDropWireOutcomeKind.Failed && outcome.Failure == SuperDropFailureKind.Version) Engine.RaiseIncompatible(_peer, _peerHello);
         _pumpStop?.Cancel();
         _outgoing.Outcome = outcome;
         _outgoing.State = outcome.Kind switch

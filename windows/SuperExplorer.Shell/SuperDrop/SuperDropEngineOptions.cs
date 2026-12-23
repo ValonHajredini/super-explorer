@@ -59,6 +59,8 @@ public sealed class SuperDropEngineOptions
     public bool LoopbackOnly { get; init; }
     public int? PreferredPort { get; init; }
     public string? AppVersion { get; init; }
+    /// <summary>The protocol numbers this computer speaks (§19.5). Today [1]; a test makes an older or newer computer.</summary>
+    public IReadOnlyList<int> Protocols { get; init; } = [1];
     /// <summary>Random numbers (transfer ids, nonces, line tokens). Tests can fix them.</summary>
     public ISuperDropRandom Random { get; init; } = SuperDropSystemRandom.Instance;
     /// <summary>Told when a power request is needed (true) or not (false). Default: SetThreadExecutionState (keeps Windows awake while a transfer runs).</summary>
