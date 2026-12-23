@@ -23,6 +23,7 @@ public sealed class SuperDropWinBluetoothRadio : ISuperDropLinkRadio, IDisposabl
     public Action<SuperDropRadioState>? OnState { get; set; }
     public Action<ISuperDropRadioLink>? OnIncomingLink { get; set; }
     public SuperDropRadioState State { get; private set; } = SuperDropRadioState.Unknown;
+    public bool AdvertisingFailed { get; private set; }
 
     private readonly SuperDropRadioCounters _counters;
     private readonly object _gate = new();
@@ -137,6 +138,9 @@ public sealed class SuperDropWinBluetoothRadio : ISuperDropLinkRadio, IDisposabl
             if (!current) return;
             provider.StartAdvertising(new GattServiceProviderAdvertisingParameters { IsDiscoverable = true, IsConnectable = false });
             _counters.NoteAdvertisementStarted();
+            await Task.Delay(700);
+            var failed = provider.AdvertisementStatus is not (GattServiceProviderAdvertisementStatus.Started or GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData);
+            if (failed != AdvertisingFailed) { AdvertisingFailed = failed; OnState?.Invoke(State); }
         }
         catch (Exception) { /* a radio that cannot advertise says so through State; the feature then only listens */ }
     }

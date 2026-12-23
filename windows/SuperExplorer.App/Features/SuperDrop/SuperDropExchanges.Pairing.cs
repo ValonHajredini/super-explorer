@@ -48,11 +48,19 @@ public sealed partial class SuperDropExchanges
     public async void StartTrust(SuperDropId id)
     {
         if (engine is null) return;
-        var (info, sentence) = await engine.StartTrustAsync(id);
-        if (info is not null) { OnPairing(info); return; }
-        // Nothing answered, or it said no: the reason stands under the computer.
-        if (sentence is null) return;
-        pairingNotes[id.Text] = sentence;
+        try
+        {
+            var (info, sentence) = await engine.StartTrustAsync(id);
+            if (info is not null) { OnPairing(info); return; }
+            // Nothing answered, or it said no: the reason stands under the computer.
+            if (sentence is null) return;
+            pairingNotes[id.Text] = sentence;
+        }
+        catch (Exception)
+        {
+            // the engine was closed under the call: nothing to show, and never a crash
+            return;
+        }
         SuperDropSeams.Refresh();
         Changed?.Invoke();
     }
@@ -72,5 +80,36 @@ public sealed partial class SuperDropExchanges
         LastRefusal = title;
         Told.Add(title);
         await window.TellAsync(title, detail);
+    }
+
+    // ---- connect by address (§19.4)
+
+    /// <summary>Computers every connection to failed (the checklist's guest-network sentence).</summary>
+    public List<string> Unreachable { get; } = [];
+
+    public List<object> ConnectLog { get; } = [];
+
+    /// <summary>Connects to a typed address. Null = the computer is on the map now; else the sentence to show.</summary>
+    public async Task<string?> ConnectAsync(string typed)
+    {
+        if (engine is null || service is null) return SuperDropConnectText.NothingAnswered(typed.Trim());
+        SuperDropConnectResult result;
+        try { result = await engine.ConnectAsync(typed); }
+        catch (Exception) { return SuperDropConnectText.NothingAnswered(typed.Trim()); }
+        string? sentence = result.Sentence;
+        if (result.Found is { } found && result.Endpoint is { } endpoint)
+        {
+            if (service.Peers.Any(p => p.Id == found.Id && !service.IsAddedByAddress(p.Id)) && result.Incompatible is null) sentence = SuperDropConnectText.NotNeeded(Plain(found.Name));
+            else
+            {
+                var hello = result.Hello;
+                service.AddByAddress(found.Id, found.Name, found.Os, endpoint, hello?.Versions.DefaultIfEmpty(1).Max() ?? 1, hello?.OldestVersion ?? 1, hello?.AppVersion);
+                sentence = null;
+            }
+        }
+        ConnectLog.Add(new { address = typed.Trim(), found = result.Found?.Id.Text, name = result.Found?.Name, sentence, incompatible = result.Incompatible is not null });
+        SuperDropSeams.Refresh();
+        Changed?.Invoke();
+        return sentence;
     }
 }

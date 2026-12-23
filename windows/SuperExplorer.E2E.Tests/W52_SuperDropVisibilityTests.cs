@@ -5,6 +5,7 @@ using static SuperExplorer.E2E.Tests.SuperDropFixtures;
 namespace SuperExplorer.E2E.Tests;
 
 /// <summary>w_52 · who can see this PC, per network, and where received files go.</summary>
+[Collection("SuperDropMap")] // real mouse and windows: the map's classes take turns
 public class W52_SuperDropVisibilityTests
 {
     [Fact]

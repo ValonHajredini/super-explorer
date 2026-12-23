@@ -65,7 +65,14 @@ public static class Program
             Console.Error.WriteLine(taken ? "another copy runs on this user data and took the folders" : "another copy holds this user data and did not answer within 15 s");
             return taken ? 0 : 1;
         }
-        instance.Listen(message => { if (QuitRequest.IsQuit(message)) OutsideRequests.Shared.RequestQuit(); else OutsideRequests.Shared.Receive(message); });
+        // a toast of Super Drop that started this launch (or reached the running app through a second one): its answer goes to the exchanges, never to the folders
+        Features.SuperDrop.SuperDropToastLaunch.Note(args);
+        instance.Listen(message =>
+        {
+            if (QuitRequest.IsQuit(message)) OutsideRequests.Shared.RequestQuit();
+            else if (Features.SuperDrop.SuperDropToastLaunch.Note(message.Arguments)) { }
+            else OutsideRequests.Shared.Receive(message);
+        });
         OutsideRequests.Shared.Receive(hand); // this launch's own folders wait for the saved windows like any other
         Features.SuperDrop.Helper.SuperDropAppHandOver.Begin(Environment); // app.lock, the Run value, the helper (w_56)
         XamlCheckProcessRequirements();
