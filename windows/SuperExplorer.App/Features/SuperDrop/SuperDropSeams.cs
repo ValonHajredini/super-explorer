@@ -92,5 +92,6 @@ public static class SuperDropSeams
     public static event Action? Refreshed;
     /// <summary>Counts every Refresh: a view that draws from the seams skips a redraw while this and its own facts are unchanged.</summary>
     public static int Version { get; private set; }
-    public static void Refresh() { Version++; Refreshed?.Invoke(); }
+    public static int RefreshCount { get; private set; }
+    public static void Refresh() { Version++; RefreshCount++; Refreshed?.Invoke(); }
 }
