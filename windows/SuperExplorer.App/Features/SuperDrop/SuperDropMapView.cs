@@ -578,7 +578,7 @@ internal sealed class SuperDropNodeView
         if (peer.Blocked) Line(SuperDropMapText.Blocked, "superdrop.blocked", "SystemFillColorCriticalBrush");
         if (peer.LookalikeOf is { } twin) Line(SuperDropTrustText.LookalikeWarning(twin), "superdrop.lookalike", "SystemFillColorCautionBrush");
         if (peer.AnotherNetwork) Line(SuperDropMapText.OnAnotherNetwork, "superdrop.another-network");
-        else if (peer.ReachedThrough is not null) Line(SuperDropMapText.OnAnotherNetwork, "superdrop.reached");
+        else if (peer.ReachedThrough is not null) Line(SuperDropPassOnText.ReachedThrough(peer.ReachedThrough == "another computer" ? "another computer" : peer.ReachedThrough), "superdrop.reached");
         else if (peer.LastSeenText is { } seen) Line(seen, "superdrop.last-seen");
         if (!peer.CanSend && peer.WhyNot is { } why && !peer.Blocked) Line(why, "superdrop.offline-reason");
         foreach (var contribution in SuperDropSeams.NodeBelow.Items)

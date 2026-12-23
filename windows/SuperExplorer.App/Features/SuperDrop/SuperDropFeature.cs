@@ -159,7 +159,7 @@ public sealed class SuperDropFeature : Feature
                 placement = p.Placement is { } place ? new { angle = place.Angle, distance = place.Distance } : null,
                 road = p.Road?.ToString().ToLowerInvariant(), roadWord = p.Road is { } road ? SuperDropRoads.Word(road) : null,
                 trusted = p.Trusted, blocked = p.Blocked, lookalike = p.LookalikeOf, offline = p.Offline, lastSeen = p.LastSeenText,
-                incompatible = p.Incompatible?.Subtitle, anotherNetwork = p.AnotherNetwork, subtitle = p.Subtitle, label = p.Label, canSend = p.CanSend,
+                incompatible = p.Incompatible?.Subtitle, anotherNetwork = p.AnotherNetwork, reachedThrough = p.ReachedThrough ?? "", subtitle = p.Subtitle, label = p.Label, canSend = p.CanSend,
                 whyNot = p.WhyNot, visibility = p.Hello.Visibility.ToString().ToLowerInvariant(), colour = p.Hello.Colour,
                 endpoints = service.EndpointsOf(p.Id).Count, at = map?.Describe(p.Id),
             }).ToList(),
