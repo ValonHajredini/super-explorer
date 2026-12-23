@@ -79,9 +79,11 @@ public class W35_PreviewSheetTests
             var rows = Preview(s).GetProperty("rows").EnumerateArray().Select(x => x.ToString()).ToList();
             Assert.Contains(rows, x => x.Contains("Semicolon"));
             Assert.Contains(rows, x => x.Contains("Windows-1252"));
+            // the row numbers are those of the rows that are mounted: wait for them, and read the state again
+            s = await app.WaitUntilStateAsync("cells are on screen", st => Sheet(st).GetProperty("mountedRows").GetInt32() >= 4);
+            r = Sheet(s);
             Assert.Equal([1, 2, 3, 4], r.GetProperty("visibleRowNumbers").EnumerateArray().Select(x => x.GetInt32()).ToList());
             Assert.NotNull(app.Element("preview.sheet.table"));
-            await app.WaitUntilStateAsync("cells are on screen", st => Sheet(st).GetProperty("mountedRows").GetInt32() >= 4);
             Assert.NotNull(app.Element("preview.sheet.cell:A1"));
             app.Screenshot("w_35-csv-grid");
 
