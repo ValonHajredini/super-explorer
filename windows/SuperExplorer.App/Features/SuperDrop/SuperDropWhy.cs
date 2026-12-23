@@ -151,13 +151,14 @@ public sealed class SuperDropWhy
     /// <summary>The link under the map: "Don't see a computer?" and "Connect by address…".</summary>
     public static FrameworkElement? Link(WindowContext window)
     {
-        if (links.TryGetValue(window, out var have)) return have.Element;
         var why = SuperDropWhy.For(window.Services);
+        if (why.Open) return null; // the checklist is open: its own card says it
+        if (links.TryGetValue(window, out var have)) return have.Element;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center };
-        var link = new HyperlinkButton { Content = "Don’t see a computer?" };
+        var link = new HyperlinkButton { Content = "Don’t see a computer?", FontSize = 12 };
         AutomationProperties.SetAutomationId(link, "superdrop.why");
         link.Click += (_, _) => why.Toggle();
-        var connect = new HyperlinkButton { Content = "Connect by address…" };
+        var connect = new HyperlinkButton { Content = "Connect by address…", FontSize = 12 };
         AutomationProperties.SetAutomationId(connect, "superdrop.connect-link");
         connect.Click += async (_, _) => await SuperDropConnectUi.AskAsync(window);
         row.Children.Add(link);
@@ -174,10 +175,14 @@ public sealed class SuperDropWhy
         var key = string.Join("|", why.checks.Select(c => $"{c.Id}:{c.Status}:{c.Sentence}"));
         if (panels.TryGetValue(window, out var have) && have.Key == key) return have.Element;
         var computer = "PC";
-        var card = new StackPanel { Spacing = 6, Padding = new Thickness(16, 12, 16, 12), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Center };
-        card.Background = SuperDropLook.Brush(window.Root!, "CardBackgroundFillColorDefaultBrush");
-        card.CornerRadius = new CornerRadius(8);
-        AutomationProperties.SetAutomationId(card, "superdrop.why.panel");
+        var card = new StackPanel { Spacing = 6 };
+        var frame = new Border
+        {
+            Child = card, Padding = new Thickness(18, 14, 18, 14), CornerRadius = new CornerRadius(8), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Center,
+            Background = SuperDropLook.Brush(window.Root!, "CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = SuperDropLook.Brush(window.Root!, "CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+        };
+        AutomationProperties.SetAutomationId(frame, "superdrop.why.panel");
         var title = new TextBlock { Text = "Don’t see a computer?", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
         card.Children.Add(title);
         if (why.checks.Count == 0) card.Children.Add(new TextBlock { Text = "Looking…" });
@@ -189,7 +194,7 @@ public sealed class SuperDropWhy
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var glyph = SuperDropLook.Glyph(window.Root!, check.Status switch { SuperDropCheckStatus.Ok => "\uE73E", SuperDropCheckStatus.Problem => "\uE7BA", _ => "\uE9CE" }, 14,
                 check.Status == SuperDropCheckStatus.Problem ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-            var text = new TextBlock { Text = $"{check.Id.Name(computer)}: {check.Sentence}", TextWrapping = TextWrapping.Wrap };
+            var text = new TextBlock { Text = check.Sentence, TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(text, "superdrop.why.line:" + check.Id.ToString().ToLowerInvariant());
             AutomationProperties.SetName(text, $"{check.Id.Name(computer)}: {check.Sentence}");
             Grid.SetColumn(text, 1);
@@ -210,8 +215,8 @@ public sealed class SuperDropWhy
         close.Click += (_, _) => why.Toggle(false);
         card.Children.Add(close);
         panels.Remove(window);
-        panels.Add(window, new Holder(key, card));
-        return card;
+        panels.Add(window, new Holder(key, frame));
+        return frame;
     }
 
     public object State => new

@@ -89,7 +89,7 @@ internal static class SuperDropSettingsSections
         panel.Children.Add(Heading("This PC"));
         var name = new TextBox
         {
-            Header = "Name", PlaceholderText = Environment.MachineName, Text = service.Profile.Name ?? "", MaxWidth = 360, HorizontalAlignment = HorizontalAlignment.Left,
+            Header = "Name", PlaceholderText = Environment.MachineName, Text = service.Profile.Name ?? "", Width = 240, HorizontalAlignment = HorizontalAlignment.Left,
         };
         AutomationProperties.SetAutomationId(name, "settings.superdrop.name");
         AutomationProperties.SetName(name, "Name of this PC for Super Drop");
@@ -120,7 +120,9 @@ internal static class SuperDropSettingsSections
         panel.Children.Add(note);
 
         panel.Children.Add(new TextBlock { Text = "Colour", Margin = new Thickness(0, 8, 0, 0) });
-        var colours = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        // the nine choices wrap onto as many rows as the page's width needs (a row of them ran off the edge)
+        var colours = new ItemsRepeater { Layout = new UniformGridLayout { MinItemWidth = 104, MinItemHeight = 32, MinColumnSpacing = 4, MinRowSpacing = 2 } };
+        var choices = new List<UIElement>();
         var group = "superdrop.colour";
         foreach (var hue in new string?[] { null }.Concat(Hues))
         {
@@ -130,9 +132,11 @@ internal static class SuperDropSettingsSections
             AutomationProperties.SetName(radio, label);
             var chosen = hue;
             radio.Click += (_, _) => service.SetProfile(name.Text, chosen);
-            colours.Children.Add(radio);
+            choices.Add(radio);
         }
-        panel.Children.Add(new ScrollViewer { Content = colours, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Auto, VerticalScrollMode = ScrollMode.Disabled });
+        colours.ItemsSource = choices;
+        AutomationProperties.SetAutomationId(colours, "settings.superdrop.colours");
+        panel.Children.Add(colours);
         return panel;
     }
 

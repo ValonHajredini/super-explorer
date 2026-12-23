@@ -118,6 +118,27 @@ public sealed class SuperDropEngine : IAsyncDisposable
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Moves the listener to <paramref name="port"/> when that port is free and no line is open on the old one (§19.3: a computer that shows itself should be on the default port
+    /// once it can). Returns true when it moved; false = not now (a line is open, the port is taken, not started): ask again at the next chance. Lines this PC opened itself
+    /// are not affected: only incoming ones are on the listener.
+    /// </summary>
+    public async Task<bool> MoveListenerAsync(int port)
+    {
+        var old = _listener;
+        if (old is null || _disposed || old.Port == port || IncomingLineCount > 0) return false;
+        SuperDropTlsListener next;
+        try { next = new SuperDropTlsListener(Options.Identity, new SuperDropTlsListenerOptions { LoopbackOnly = Options.LoopbackOnly, PreferredPort = port, MaxConcurrent = 12 }); }
+        catch (System.Net.Sockets.SocketException) { return false; }
+        if (next.Port != port || IncomingLineCount > 0) { await next.DisposeAsync(); return false; }
+        next.Start();
+        _listener = next;
+        await old.DisposeAsync(); // its accept loop ends with it
+        _acceptLoop = Task.Run(AcceptLoopAsync);
+        Log("the listener moved to the default port");
+        return true;
+    }
+
     private async Task AcceptLoopAsync()
     {
         try
