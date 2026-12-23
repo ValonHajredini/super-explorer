@@ -1,54 +1,72 @@
 using System.Net;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Text;
 using SuperExplorer.Core.SuperDrop;
-using Windows.Win32;
-using Windows.Win32.Foundation;
-using Windows.Win32.NetworkManagement.Dns;
 
 namespace SuperExplorer.Shell.SuperDrop;
 
 /// <summary>
-/// DNS-SD through the system's own DNS client (<c>windns.h</c>: DnsServiceRegister / Browse / Resolve), the service type <c>_sxnearby._tcp</c> in <c>local.</c> (§1).
-/// Announces the hello as TXT, browses for the others and reports each with its TXT bytes and its endpoints (IPv4 first, an IPv6 link-local address with its scope id, each with the road it runs on).
-/// The SRV host of the announcement is exactly this PC's own <c>&lt;hostname&gt;.local</c>. Nothing here opens a listener or a UDP socket of its own: the system's resolver does the multicast.
-/// Whether the system reports a goodbye is not assumed: besides a PTR record with a TTL of 0 the browse is started again every <see cref="RefreshInterval"/> and what does not come back is dropped.
-/// Adapters that are virtual switches or tunnels are never roads and never addresses.
+/// DNS-SD through the system's own DNS client (<c>windns.h</c>), service type <c>_sxnearby._tcp</c> in <c>local.</c> (§1).
+/// <para>
+/// <b>Announcing.</b> The hello goes out as TXT; the SRV host is exactly this PC's own <c>&lt;hostname&gt;.local</c>. Measured on this PC: a registration on "every interface" publishes an A record
+/// for each of the PC's addresses, the Hyper-V ones included, and a Mac that resolves by A record may then try an address nobody can reach. So the service is registered once per road
+/// adapter (Wi-Fi, a real cable), each with that adapter's own IPv4 address.
+/// </para>
+/// <para>
+/// <b>Browsing.</b> One browse answer already carries the PTR with the SRV, TXT, A and AAAA records of the instance (measured: every answer, 60 of 60), so a service is built from it at once:
+/// its addresses are judged by the network they are on (a virtual switch's address is no road; an address of Wi-Fi or a cable is) and no separate resolve is needed. Only an answer that
+/// lacks one of the records is resolved, explicitly on every road interface (never "any": the system answers "any" on a Hyper-V interface about nine times in ten), again and again with a
+/// short backoff (0.25, 0.5, 1, 2, 5 s, then every 5 s) for as long as the PTR is seen. A resolve that does not answer within 3 s is given up and the next one is made; one never blocks another.
+/// </para>
+/// Goodbyes are reported by the system (PTR with TTL 0); besides, the browse is started again every <see cref="RefreshInterval"/> and what does not come back is dropped.
 /// </summary>
-public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport, ISuperDropRefreshable
+public sealed class SuperDropDnsSdTransport : ISuperDropTransport
 {
     public const string ServiceType = "_sxnearby._tcp.local";
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan SettleAfterRefresh = TimeSpan.FromSeconds(8);
+    internal static readonly TimeSpan[] DefaultBackoff = [.. new[] { 0.25, 0.5, 1, 2, 5 }.Select(TimeSpan.FromSeconds)];
+    internal static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan AliveFor = TimeSpan.FromSeconds(90);
 
     private readonly object _gate = new();
+    private readonly ISuperDropDnsSdApi _api;
     private readonly string _hostName;
     private readonly TimeSpan _refresh;
-    private GCHandle _self;
-    private DNS_SERVICE_CANCEL* _browseCancel;
+    private readonly TimeSpan[] _backoff;
+    private readonly Func<IReadOnlyList<SuperDropAdapter>> _readAdapters;
+    private readonly TimeSpan _resolveTimeout;
     private bool _browsing, _disposed;
     private Timer? _timer;
-    private DNS_SERVICE_REGISTER_REQUEST* _registered;
-    private DNS_SERVICE_INSTANCE* _registeredInstance;
     private readonly Dictionary<string, Known> _known = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _hosts = new(StringComparer.Ordinal);
     private long _cycle;
-    private long _cycleStartedTicks;
     private SuperDropTransportStatus _status = new(false, false);
+    private IReadOnlyList<SuperDropAdapter> _adapters = [];
+    private long _adaptersAt;
 
     private sealed class Known
     {
         public long LastSeenCycle;
+        public long LastSeenTicks;
         public SuperDropFoundService? Reported;
-        public int Resolves;
+        public bool Looping;
+        public string Fqdn = "";
     }
 
     /// <param name="hostName">This computer's own name (no domain); default <c>Dns.GetHostName()</c>.</param>
     public SuperDropDnsSdTransport(string? hostName = null, TimeSpan? refresh = null)
+        : this(new SuperDropWindnsApi(), hostName, refresh, null, null, null) { }
+
+    internal SuperDropDnsSdTransport(ISuperDropDnsSdApi api, string? hostName, TimeSpan? refresh, TimeSpan[]? backoff, Func<IReadOnlyList<SuperDropAdapter>>? adapters, TimeSpan? resolveTimeout)
     {
+        _api = api;
         _hostName = (hostName ?? Dns.GetHostName()).Trim();
         _refresh = refresh ?? RefreshInterval;
-        _self = GCHandle.Alloc(this);
+        _backoff = backoff ?? DefaultBackoff;
+        _readAdapters = adapters ?? SuperDropAdapters.Read;
+        _resolveTimeout = resolveTimeout ?? ResolveTimeout;
+        _api.Browsed += OnBrowsed;
+        if (api is SuperDropWindnsApi real) real.Registered += status => { if (status != 0 && status != 9506) Problem($"The announcement was not accepted (code {status})."); };
     }
 
     public event Action<SuperDropFoundService>? Found;
@@ -57,14 +75,13 @@ public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport, ISuper
 
     public SuperDropTransportStatus Status { get { lock (_gate) return _status; } }
 
-    /// <summary>The host name this PC announces: exactly its own, in <c>.local</c> (the SRV target must resolve back to this PC's own addresses).</summary>
+    /// <summary>The host name this PC announces: exactly its own, in <c>.local</c>.</summary>
     public string AnnouncedHost => _hostName + ".local";
 
-    /// <summary>The SRV host and instance a resolve of this service reported last (evidence for the real check).</summary>
+    /// <summary>The SRV host the system reported for each service (evidence).</summary>
     public IReadOnlyDictionary<string, string> ResolvedHosts { get { lock (_gate) return new Dictionary<string, string>(_hosts); } }
-    private readonly Dictionary<string, string> _hosts = new(StringComparer.Ordinal);
 
-    /// <summary>Raw events for the evidence run: "ptr name ttl", "resolve name if ip…", never TXT contents.</summary>
+    /// <summary>What the transport saw and did, one line each (for a measurement run; never TXT contents).</summary>
     public event Action<string>? Trace;
 
     private void Set(Func<SuperDropTransportStatus, SuperDropTransportStatus> change)
@@ -72,6 +89,22 @@ public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport, ISuper
         SuperDropTransportStatus now;
         lock (_gate) { _status = now = change(_status); }
         StatusChanged?.Invoke(now);
+    }
+
+    private void Problem(string sentence)
+    {
+        SuperDropTransportStatus now;
+        lock (_gate) { _status = now = _status with { Problem = sentence, Announcing = false }; }
+        StatusChanged?.Invoke(now);
+    }
+
+    private IReadOnlyList<SuperDropAdapter> Adapters()
+    {
+        lock (_gate)
+        {
+            if (_adapters.Count == 0 || Environment.TickCount64 - _adaptersAt > 2000) { _adapters = _readAdapters(); _adaptersAt = Environment.TickCount64; }
+            return _adapters;
+        }
     }
 
     // ------------------------------------------------------------------ announcing
@@ -115,96 +148,64 @@ public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport, ISuper
         return [.. bytes];
     }
 
-    public Task AnnounceAsync(SuperDropId id, byte[] txt, int port, CancellationToken cancel = default) =>
-        Task.Run(() => Announce(id, txt, port), cancel);
+    /// <summary>TXT as the system's browse hands it: each string is already <c>key=value</c>.</summary>
+    internal static byte[] JoinTxtStrings(IReadOnlyList<string> strings)
+    {
+        var bytes = new List<byte>();
+        foreach (var text in strings)
+        {
+            var entry = Encoding.UTF8.GetBytes(text);
+            if (entry.Length is 0 or > 255) continue;
+            bytes.Add((byte)entry.Length);
+            bytes.AddRange(entry);
+        }
+        return [.. bytes];
+    }
+
+    public Task AnnounceAsync(SuperDropId id, byte[] txt, int port, CancellationToken cancel = default) => Task.Run(() => Announce(id, txt, port), cancel);
+
+    /// <summary>The registrations to make: one per road adapter with its own IPv4 address, or one on every interface when no road is known.</summary>
+    internal static IReadOnlyList<DnsRegistration> PlanRegistrations(string instanceFqdn, string host, int port, string[] keys, string[] values, IReadOnlyList<SuperDropAdapter> adapters)
+    {
+        var plan = new List<DnsRegistration>();
+        foreach (var adapter in adapters.Where(a => a.IsRoad))
+        {
+            var v4 = adapter.Ipv4.FirstOrDefault(a => !a.ToString().StartsWith("169.254.", StringComparison.Ordinal)) ?? adapter.Ipv4.FirstOrDefault();
+            if (v4 is not null) plan.Add(new DnsRegistration(instanceFqdn, host, port, keys, values, adapter.Index, v4));
+        }
+        if (plan.Count == 0) plan.Add(new DnsRegistration(instanceFqdn, host, port, keys, values, 0, null));
+        return plan;
+    }
 
     private void Announce(SuperDropId id, byte[] txt, int port)
     {
         lock (_gate)
         {
             if (_disposed) return;
-            WithdrawLocked();
+            _api.Deregister();
             var split = SplitTxt(txt);
             if (split is null) { Problem("This computer's announcement has bytes the system's DNS-SD cannot carry."); return; }
             var (keys, values) = split.Value;
-            var instanceName = id.InstanceName + "." + ServiceType;
-            DNS_SERVICE_INSTANCE* instance;
-            fixed (char* pName = instanceName) fixed (char* pHost = AnnouncedHost)
+            var fqdn = id.InstanceName + "." + ServiceType;
+            var plan = PlanRegistrations(fqdn, AnnouncedHost, port, keys, values, Adapters());
+            var status = _api.Register(plan);
+            Trace?.Invoke($"register {plan.Count}x " + string.Join(" ", plan.Select(p => $"if={p.InterfaceIndex}/{p.V4}")) + $" status={status}");
+            if (status != 0 && plan.Any(p => p.InterfaceIndex != 0))
             {
-                var keyPointers = new PCWSTR[keys.Length];
-                var valuePointers = new PCWSTR[keys.Length];
-                var handles = new List<GCHandle>();
-                try
-                {
-                    for (var i = 0; i < keys.Length; i++)
-                    {
-                        var k = GCHandle.Alloc(keys[i] + "\0", GCHandleType.Pinned);
-                        var v = GCHandle.Alloc(values[i] + "\0", GCHandleType.Pinned);
-                        handles.Add(k); handles.Add(v);
-                        keyPointers[i] = new PCWSTR((char*)k.AddrOfPinnedObject() + 0);
-                        valuePointers[i] = new PCWSTR((char*)v.AddrOfPinnedObject() + 0);
-                    }
-                    fixed (PCWSTR* kp = keyPointers) fixed (PCWSTR* vp = valuePointers)
-                        instance = PInvoke.DnsServiceConstructInstance(new PCWSTR(pName), new PCWSTR(pHost), null, null, (ushort)port, 0, 0, (uint)keys.Length, kp, vp);
-                }
-                finally { foreach (var h in handles) h.Free(); }
+                // the system would not take a per-road registration: one on every interface still announces us
+                status = _api.Register([new DnsRegistration(fqdn, AnnouncedHost, port, keys, values, 0, null)]);
+                Trace?.Invoke($"register fallback every interface status={status}");
             }
-            if (instance is null) { Problem("The system's DNS-SD could not build this computer's announcement."); return; }
-            var request = (DNS_SERVICE_REGISTER_REQUEST*)NativeMemory.AllocZeroed((nuint)sizeof(DNS_SERVICE_REGISTER_REQUEST));
-            request->Version = 1; // DNS_QUERY_REQUEST_VERSION1
-            request->InterfaceIndex = 0; // every interface (the roads are judged by readers; virtual adapters answer to nobody)
-            request->pServiceInstance = instance;
-            request->pRegisterCompletionCallback = &OnRegistered;
-            request->pQueryContext = (void*)GCHandle.ToIntPtr(_self);
-            var status = PInvoke.DnsServiceRegister(request, null);
-            const uint Pending = 9506; // DNS_REQUEST_PENDING
-            if (status != Pending && status != 0)
-            {
-                PInvoke.DnsServiceFreeInstance(instance);
-                NativeMemory.Free(request);
-                Problem($"The system's DNS-SD refused the announcement (code {status}).");
-                return;
-            }
-            _registered = request;
-            _registeredInstance = instance;
+            if (status != 0) { Problem($"The system's DNS-SD refused the announcement (code {status})."); return; }
         }
         Set(s => s with { Announcing = true, Problem = s.Problem is { } p && p.StartsWith("The system") ? null : s.Problem });
     }
 
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
-    private static void OnRegistered(uint status, void* context, DNS_SERVICE_INSTANCE* instance)
-    {
-        try
-        {
-            if (GCHandle.FromIntPtr((IntPtr)context).Target is not SuperDropDnsSdTransport me) return;
-            me.Trace?.Invoke($"registered status={status}");
-            if (status != 0 && status != 9506) me.Problem($"The announcement was not accepted (code {status}).");
-        }
-        catch (Exception) { } // never unwind into the system
-    }
-
-    private void Problem(string sentence)
-    {
-        SuperDropTransportStatus now;
-        lock (_gate) { _status = now = _status with { Problem = sentence, Announcing = false }; }
-        StatusChanged?.Invoke(now);
-    }
-
     public Task WithdrawAsync(CancellationToken cancel = default)
     {
-        lock (_gate) WithdrawLocked();
+        lock (_gate) _api.Deregister();
         Set(s => s with { Announcing = false });
         return Task.CompletedTask;
-    }
-
-    private void WithdrawLocked()
-    {
-        if (_registered is null) return;
-        PInvoke.DnsServiceDeRegister(_registered, null); // the system sends the goodbye (TTL 0)
-        PInvoke.DnsServiceFreeInstance(_registeredInstance);
-        NativeMemory.Free(_registered);
-        _registered = null;
-        _registeredInstance = null;
     }
 
     // ------------------------------------------------------------------ browsing
@@ -224,29 +225,9 @@ public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport, ISuper
     private void BrowseLocked()
     {
         _cycle++;
-        _cycleStartedTicks = Environment.TickCount64;
-        if (_browseCancel is not null) { PInvoke.DnsServiceBrowseCancel(_browseCancel); NativeMemory.Free(_browseCancel); _browseCancel = null; }
-        _browseCancel = (DNS_SERVICE_CANCEL*)NativeMemory.AllocZeroed((nuint)sizeof(DNS_SERVICE_CANCEL));
-        var name = Marshal.StringToHGlobalUni(ServiceType);
-        var request = (DNS_SERVICE_BROWSE_REQUEST*)NativeMemory.AllocZeroed((nuint)sizeof(DNS_SERVICE_BROWSE_REQUEST));
-        request->Version = 2; // DNS_QUERY_REQUEST_VERSION2: the callback gets DNS_QUERY_RESULT
-        request->InterfaceIndex = 0;
-        request->QueryName = new PCWSTR((char*)name);
-        request->Anonymous.pBrowseCallbackV2 = &OnBrowse;
-        request->pQueryContext = (void*)GCHandle.ToIntPtr(_self);
-        var status = PInvoke.DnsServiceBrowse(request, _browseCancel);
-        // the system keeps reading the request until the browse is cancelled: it is kept for the life of the browse (a few bytes per cycle)
-        _ = status;
-        if (status != 0 && status != 9506)
-        {
-            NativeMemory.Free(_browseCancel);
-            _browseCancel = null;
-            _ = Task.Run(() => Problem($"The system's DNS-SD could not look for other computers (code {status})."));
-        }
+        var status = _api.Browse(ServiceType);
+        if (status != 0) _ = Task.Run(() => Problem($"The system's DNS-SD could not look for other computers (code {status})."));
     }
-
-    /// <summary>The network changed or the PC woke: browse again now (what does not come back is dropped by the usual sweep).</summary>
-    public void RefreshDiscovery() => Cycle();
 
     private void Cycle()
     {
@@ -273,157 +254,118 @@ public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport, ISuper
         foreach (var name in gone) Gone?.Invoke(name);
     }
 
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
-    private static void OnBrowse(void* context, DNS_QUERY_RESULT* result)
-    {
-        try
-        {
-            if (GCHandle.FromIntPtr((IntPtr)context).Target is not SuperDropDnsSdTransport me || result is null) return;
-            var seen = new List<(string Name, uint Ttl)>();
-            for (var record = (DNS_RECORDW*)result->pQueryRecords; record is not null; record = record->pNext)
-            {
-                if (record->wType != 12 /* PTR */) continue;
-                var target = record->Data.PTR.pNameHost.ToString();
-                if (!string.IsNullOrEmpty(target)) seen.Add((target, record->dwTtl));
-            }
-            me.Heard(seen);
-        }
-        catch (Exception) { } // never unwind into the system
-    }
-
     private static string Label(string fqdn)
     {
-        var suffix = "." + ServiceType;
-        var at = fqdn.IndexOf(suffix, StringComparison.OrdinalIgnoreCase);
+        var at = fqdn.IndexOf("." + ServiceType, StringComparison.OrdinalIgnoreCase);
         return at > 0 ? fqdn[..at] : fqdn;
     }
 
-    private void Heard(List<(string Name, uint Ttl)> seen)
+    private void OnBrowsed(IReadOnlyList<DnsRecord> records)
     {
-        foreach (var (fqdn, ttl) in seen)
-        {
-            var label = Label(fqdn);
-            Trace?.Invoke($"ptr {label} ttl={ttl}");
-            if (ttl == 0)
-            {
-                bool had;
-                lock (_gate) { had = _known.Remove(label); _hosts.Remove(label); }
-                if (had) Gone?.Invoke(label);
-                continue;
-            }
-            bool resolve;
-            lock (_gate)
-            {
-                if (_disposed) return;
-                if (!_known.TryGetValue(label, out var known)) _known[label] = known = new Known();
-                known.LastSeenCycle = _cycle;
-                resolve = known.Reported is null || known.Resolves == 0;
-                if (resolve) known.Resolves++;
-            }
-            if (resolve) Resolve(fqdn, label);
-        }
-    }
-
-    private sealed class ResolveJob(SuperDropDnsSdTransport owner, string label, nint name, nint request, nint cancel)
-    {
-        public readonly SuperDropDnsSdTransport Owner = owner;
-        public readonly string Label = label;
-        public readonly nint Name = name, Request = request, Cancel = cancel;
-    }
-
-    private void Resolve(string fqdn, string label)
-    {
-        var name = Marshal.StringToHGlobalUni(fqdn);
-        var request = (DNS_SERVICE_RESOLVE_REQUEST*)NativeMemory.AllocZeroed((nuint)sizeof(DNS_SERVICE_RESOLVE_REQUEST));
-        var cancel = (DNS_SERVICE_CANCEL*)NativeMemory.AllocZeroed((nuint)sizeof(DNS_SERVICE_CANCEL));
-        var job = new ResolveJob(this, label, name, (nint)request, (nint)cancel);
-        var handle = GCHandle.Alloc(job);
-        request->Version = 1;
-        request->InterfaceIndex = 0;
-        request->QueryName = new PWSTR((char*)name);
-        request->pResolveCompletionCallback = &OnResolved;
-        request->pQueryContext = (void*)GCHandle.ToIntPtr(handle);
-        var status = PInvoke.DnsServiceResolve(request, cancel);
-        if (status != 0 && status != 9506)
-        {
-            handle.Free();
-            Marshal.FreeHGlobal(name);
-            NativeMemory.Free(request);
-            NativeMemory.Free(cancel);
-            lock (_gate) { if (_known.TryGetValue(label, out var k)) k.Resolves = 0; }
-        }
-    }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
-    private static void OnResolved(uint status, void* context, DNS_SERVICE_INSTANCE* instance)
-    {
-        var handle = GCHandle.FromIntPtr((IntPtr)context);
-        var job = (ResolveJob)handle.Target!;
         try
         {
-            job.Owner.Resolved(job.Label, status, instance);
+            var srv = new Dictionary<string, DnsRecord>(StringComparer.OrdinalIgnoreCase);
+            var txt = new Dictionary<string, DnsRecord>(StringComparer.OrdinalIgnoreCase);
+            var addresses = new Dictionary<string, List<IPAddress>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in records)
+            {
+                switch (r.Type)
+                {
+                    case DnsRecord.Srv: srv[r.Name] = r; break;
+                    case DnsRecord.Txt: txt[r.Name] = r; break;
+                    case DnsRecord.A or DnsRecord.Aaaa when r.Address is not null:
+                        if (!addresses.TryGetValue(r.Name, out var list)) addresses[r.Name] = list = [];
+                        if (r.Ttl > 0 && !list.Contains(r.Address)) list.Add(r.Address);
+                        break;
+                }
+            }
+            Trace?.Invoke($"browse ptr={records.Count(r => r.Type == DnsRecord.Ptr)} srv={srv.Count} txt={txt.Count} addr={addresses.Values.Sum(l => l.Count)}");
+            foreach (var ptr in records.Where(r => r.Type == DnsRecord.Ptr && !string.IsNullOrEmpty(r.Target)))
+            {
+                var fqdn = ptr.Target!;
+                var label = Label(fqdn);
+                if (ptr.Ttl == 0)
+                {
+                    bool had;
+                    lock (_gate) { had = _known.Remove(label); _hosts.Remove(label); }
+                    Trace?.Invoke($"goodbye {label[..Math.Min(8, label.Length)]}");
+                    if (had) Gone?.Invoke(label);
+                    continue;
+                }
+                bool needsResolve;
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    if (!_known.TryGetValue(label, out var known)) _known[label] = known = new Known();
+                    known.LastSeenCycle = _cycle;
+                    known.LastSeenTicks = Environment.TickCount64;
+                    known.Fqdn = fqdn;
+                    needsResolve = known.Reported is null && !known.Looping;
+                }
+                // everything the answer carries is used first
+                var built = false;
+                if (srv.TryGetValue(fqdn, out var s) && txt.TryGetValue(fqdn, out var t) && s.Target is { } host && addresses.TryGetValue(host, out var found))
+                {
+                    var endpoints = BuildEndpoints(found, s.Port, Adapters());
+                    if (endpoints.Count > 0)
+                    {
+                        Report(label, JoinTxtStrings(t.Strings ?? []), endpoints, host);
+                        built = true;
+                    }
+                }
+                if (!built && needsResolve) StartResolveLoop(label);
+            }
         }
-        catch (Exception) { }
-        finally
-        {
-            if (instance is not null) PInvoke.DnsServiceFreeInstance(instance);
-            Marshal.FreeHGlobal(job.Name);
-            NativeMemory.Free((void*)job.Request);
-            NativeMemory.Free((void*)job.Cancel);
-            handle.Free();
-        }
+        catch (Exception e) { Trace?.Invoke("browse error " + e.GetType().Name); } // never unwind into the system
     }
 
-    private void Resolved(string label, uint status, DNS_SERVICE_INSTANCE* instance)
+    // ------------------------------------------------------------------ what an answer comes to
+
+    /// <summary>
+    /// The endpoints for the addresses of a computer, judged by the networks of THIS PC: an IPv4 address on a virtual switch is no road and is dropped; one on Wi-Fi or a cable is that road; one on no network of
+    /// ours (a routed computer) is a road of the kind "other". Loopback, any, multicast are dropped. An IPv6 link-local address is useful only with its scope id, which the answer does not carry,
+    /// so it is offered once per road adapter (and dropped when it is an address of one of our own virtual adapters). IPv4 comes first.
+    /// </summary>
+    internal static IReadOnlyList<SuperDropEndpoint> BuildEndpoints(IEnumerable<IPAddress> addresses, int port, IReadOnlyList<SuperDropAdapter> adapters)
     {
-        if (status != 0 || instance is null)
+        var result = new List<SuperDropEndpoint>();
+        var roads = adapters.Where(a => a.IsRoad).ToList();
+        foreach (var address in addresses.Distinct())
         {
-            lock (_gate) { if (_known.TryGetValue(label, out var k)) k.Resolves = 0; } // asked again at the next sighting
-            Trace?.Invoke($"resolve {label} failed {status}");
-            return;
-        }
-        var keys = new List<string>();
-        var values = new List<string>();
-        for (uint i = 0; i < instance->dwPropertyCount; i++)
-        {
-            keys.Add(instance->keys[i].ToString() ?? "");
-            values.Add(instance->values is null ? "" : instance->values[i].ToString() ?? "");
-        }
-        var host = instance->pszHostName.ToString() ?? "";
-        var adapters = SuperDropAdapters.Read();
-        var index = (int)instance->dwInterfaceIndex;
-        var adapter = SuperDropAdapters.ByIndex(adapters, index);
-        var endpoints = new List<SuperDropEndpoint>();
-        var port = (int)instance->wPort;
-        // IPv4 first (§1.4: whichever the system offers first; we offer the one that needs no scope)
-        var road = adapter is null ? SuperDropRoadKind.Other : adapter.Kind;
-        var allowed = adapter is null ? index == 0 : adapter.IsRoad; // an interface that is not a road (Hyper-V switch, VPN) is no road to a computer
-        if (allowed)
-        {
-            if (instance->ip4Address is not null)
+            if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any)) continue;
+            if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
             {
-                var bytes = new byte[4];
-                Marshal.Copy((IntPtr)instance->ip4Address, bytes, 0, 4);
-                endpoints.Add(new SuperDropEndpoint(new IPAddress(bytes), port, road, adapter?.Id));
+                var first = address.GetAddressBytes()[0];
+                if (first >= 224 || first == 0) continue;
+                var owner = SuperDropAddressRoads.Owner(address, adapters);
+                if (owner is null) result.Add(new SuperDropEndpoint(address, port, SuperDropRoadKind.Other));
+                else if (owner.IsRoad) result.Add(new SuperDropEndpoint(address, port, owner.Kind, owner.Id));
             }
-            if (instance->ip6Address is not null)
+            else if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
             {
-                var bytes = new byte[16];
-                Marshal.Copy((IntPtr)instance->ip6Address, bytes, 0, 16);
-                var address = new IPAddress(bytes);
-                if (address.IsIPv6LinkLocal && index != 0) address = new IPAddress(bytes, index); // fe80:: is only reachable with its scope id
-                endpoints.Add(new SuperDropEndpoint(address, port, road, adapter?.Id));
+                if (address.IsIPv6Multicast) continue;
+                if (address.IsIPv6LinkLocal)
+                {
+                    var own = adapters.FirstOrDefault(a => a.Prefixes.Any(p => p.Address.Equals(new IPAddress(address.GetAddressBytes()))));
+                    if (own is not null)
+                    {
+                        if (own.IsRoad) result.Add(new SuperDropEndpoint(new IPAddress(address.GetAddressBytes(), own.Index), port, own.Kind, own.Id));
+                    }
+                    else foreach (var road in roads) result.Add(new SuperDropEndpoint(new IPAddress(address.GetAddressBytes(), road.Index), port, road.Kind, road.Id));
+                }
+                else result.Add(new SuperDropEndpoint(address, port, SuperDropRoadKind.Other));
             }
         }
-        Trace?.Invoke($"resolve {label} if={index} host={host} v4={instance->ip4Address is not null} v6={instance->ip6Address is not null} port={port} keys={keys.Count} road={(allowed ? road.ToString() : "none")}");
-        if (endpoints.Count == 0) { lock (_gate) { if (_known.TryGetValue(label, out var k)) k.Resolves = 0; } return; }
-        var txt = JoinTxt(keys, values);
+        return [.. result.OrderBy(e => e.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 0 : 1).ThenBy(e => e.Road)];
+    }
+
+    private void Report(string label, byte[] txt, IReadOnlyList<SuperDropEndpoint> endpoints, string host)
+    {
         SuperDropFoundService service;
         lock (_gate)
         {
             if (!_known.TryGetValue(label, out var known)) return;
             _hosts[label] = host;
-            // the system answers once per interface: what each one found is added to what is known, never replaces it
             var merged = new List<SuperDropEndpoint>(known.Reported?.Endpoints ?? []);
             foreach (var e in endpoints)
                 if (!merged.Any(m => m.Address.Equals(e.Address) && m.Port == e.Port)) merged.Add(e);
@@ -432,26 +374,83 @@ public sealed unsafe class SuperDropDnsSdTransport : ISuperDropTransport, ISuper
             if (known.Reported is { } before && before.Txt.SequenceEqual(txt) && before.Endpoints.Count == merged.Count) return;
             known.Reported = service;
         }
+        Trace?.Invoke($"report {label[..Math.Min(8, label.Length)]} {string.Join(",", service.Endpoints.Select(e => e.Address + "/" + e.Road))}");
         Found?.Invoke(service);
+    }
+
+    // ------------------------------------------------------------------ resolving, when an answer lacked something
+
+    private void StartResolveLoop(string label)
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_known.TryGetValue(label, out var known) || known.Looping || known.Reported is not null) return;
+            known.Looping = true;
+        }
+        _ = Task.Run(() => ResolveLoop(label));
+    }
+
+    private bool StillWanted(string label)
+    {
+        lock (_gate)
+            return !_disposed && _known.TryGetValue(label, out var k) && k.Reported is null && Environment.TickCount64 - k.LastSeenTicks < AliveFor.TotalMilliseconds;
+    }
+
+    private async Task ResolveLoop(string label)
+    {
+        try
+        {
+            for (var attempt = 0; StillWanted(label); attempt++)
+            {
+                string fqdn;
+                lock (_gate) fqdn = _known[label].Fqdn;
+                var adapters = Adapters();
+                var interfaces = adapters.Where(a => a.IsRoad).Select(a => a.Index).Distinct().ToList();
+                if (interfaces.Count == 0) interfaces.Add(0);
+                foreach (var index in interfaces)
+                {
+                    if (!StillWanted(label)) return;
+                    var answer = await ResolveOnce(fqdn, index).ConfigureAwait(false);
+                    Trace?.Invoke($"resolve asked if={index} answered if={answer?.InterfaceIndex.ToString() ?? "none"} status={answer?.Status.ToString() ?? "timeout"} v4={answer?.V4} v6={(answer?.V6 is null ? "" : "yes")}");
+                    if (answer is not { Status: 0 }) continue;
+                    var found = new List<IPAddress>();
+                    if (answer.V4 is not null) found.Add(answer.V4);
+                    if (answer.V6 is not null) found.Add(answer.V6);
+                    var endpoints = BuildEndpoints(found, answer.Port, adapters);
+                    if (endpoints.Count == 0) continue;
+                    Report(label, JoinTxt(answer.Keys, answer.Values), endpoints, answer.Host);
+                    return;
+                }
+                await Task.Delay(_backoff[Math.Min(attempt, _backoff.Length - 1)]).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            lock (_gate) { if (_known.TryGetValue(label, out var k)) k.Looping = false; }
+        }
+    }
+
+    private async Task<DnsResolveAnswer?> ResolveOnce(string fqdn, int index)
+    {
+        var done = new TaskCompletionSource<DnsResolveAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try { _api.Resolve(fqdn, index, a => done.TrySetResult(a)); }
+        catch (Exception) { return null; }
+        var winner = await Task.WhenAny(done.Task, Task.Delay(_resolveTimeout)).ConfigureAwait(false);
+        return winner == done.Task ? done.Task.Result : null; // a late answer finds nobody waiting and is dropped; the next resolve is independent
     }
 
     // ------------------------------------------------------------------ the end
 
     public ValueTask DisposeAsync()
     {
-        List<string> gone;
         lock (_gate)
         {
             if (_disposed) return ValueTask.CompletedTask;
             _disposed = true;
             _timer?.Dispose();
-            if (_browseCancel is not null) { PInvoke.DnsServiceBrowseCancel(_browseCancel); _browseCancel = null; } // the few bytes of the request stay: the system may still read them
-            WithdrawLocked();
-            gone = [.. _known.Keys];
+            _api.Dispose();
             _known.Clear();
         }
-        // the handle stays allocated: a late callback must still find a valid target (it reads _disposed through the owner) — a few bytes per transport
-        _ = gone;
         return ValueTask.CompletedTask;
     }
 }

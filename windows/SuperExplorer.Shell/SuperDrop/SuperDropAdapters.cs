@@ -12,6 +12,9 @@ public sealed record SuperDropAdapter(
     /// Is this a road (§15.1)? Up, not a virtual switch / VPN / tunnel / loopback, and either it has a gateway (a real network) or it is a real cable (two computers joined by a cable have no gateway).
     /// This PC has two Hyper-V adapters that look like Ethernet: they are neither roads, addresses nor networks.
     /// </summary>
+    /// <summary>The unicast addresses with their prefix lengths (IPv4 and IPv6): what tells which adapter an address belongs to.</summary>
+    public IReadOnlyList<(IPAddress Address, int PrefixLength)> Prefixes { get; init; } = [];
+
     public bool IsRoad => IsUp && !IsVirtual && (HasGateway || Kind == SuperDropRoadKind.Cable);
 }
 
@@ -56,8 +59,9 @@ public static class SuperDropAdapters
                     var addresses = properties.UnicastAddresses.Where(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).Select(a => a.Address).ToList();
                     var gateways = properties.GatewayAddresses.Select(g => g.Address).Where(a => !IPAddress.Any.Equals(a) && !IPAddress.IPv6Any.Equals(a)).ToList();
                     var virtualAdapter = LooksVirtual(nic.Name, nic.Description, nic.NetworkInterfaceType, nic.GetPhysicalAddress().GetAddressBytes());
+                    var prefixes = properties.UnicastAddresses.Select(a => (a.Address, a.PrefixLength)).ToList();
                     list.Add(new SuperDropAdapter(index, nic.Id, nic.Name, nic.Description, KindOf(nic.NetworkInterfaceType), virtualAdapter, gateways.Count > 0,
-                        nic.OperationalStatus == OperationalStatus.Up, addresses, gateways));
+                        nic.OperationalStatus == OperationalStatus.Up, addresses, gateways) { Prefixes = prefixes });
                 }
                 catch (Exception e) when (e is NetworkInformationException or InvalidOperationException or PlatformNotSupportedException) { }
             }
@@ -75,5 +79,29 @@ public static class SuperDropAdapters
         var roads = adapters.Where(a => a.IsRoad).ToList();
         var pairs = roads.SelectMany(a => a.Ipv4.Select(ip => (a.Id, ip.ToString())));
         return SuperDropLocalAddresses.Choose(pairs);
+    }
+}
+
+public static class SuperDropAddressRoads
+{
+    /// <summary>Is <paramref name="address"/> on the same network as <paramref name="owner"/> (an address of that adapter with its prefix length)?</summary>
+    public static bool SameNetwork(IPAddress address, IPAddress owner, int prefixLength)
+    {
+        if (address.AddressFamily != owner.AddressFamily) return false;
+        var a = address.GetAddressBytes();
+        var o = owner.GetAddressBytes();
+        var bits = Math.Clamp(prefixLength, 0, a.Length * 8);
+        for (var i = 0; i < bits; i++)
+            if (((a[i / 8] ^ o[i / 8]) & (0x80 >> (i % 8))) != 0) return false;
+        return true;
+    }
+
+    /// <summary>The adapter an IPv4 address lives on (by network), or null when it is on none of ours (a routed computer, say). Never an IPv6 link-local: they carry no network.</summary>
+    public static SuperDropAdapter? Owner(IPAddress address, IEnumerable<SuperDropAdapter> adapters)
+    {
+        if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return null;
+        // the most specific network wins
+        return adapters.SelectMany(a => a.Prefixes.Where(p => SameNetwork(address, p.Address, p.PrefixLength)).Select(p => (Adapter: a, p.PrefixLength)))
+            .OrderByDescending(x => x.PrefixLength).Select(x => x.Adapter).FirstOrDefault();
     }
 }
