@@ -239,10 +239,12 @@ public static class SuperDropNodeStatus
             var count = send.NamesChanged?.Count ?? 0;
             if (count > 0 && send.State == SuperDropOutgoingState.Sent) text = $"Sent · {count} {(count == 1 ? "name" : "names")} changed";
             var statusLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
-            statusLine.Children.Add(Line(context, text, "superdrop.status:" + id.Text));
+            var statusText = Line(context, text, "superdrop.status:" + id.Text);
+            statusLine.Children.Add(statusText);
             if (send.NamesChanged is { Count: > 0 } changed)
             {
-                var show = new HyperlinkButton { Content = "Show", Padding = new Thickness(4, 0, 4, 0), MinHeight = 0, FontSize = 12 };
+                statusText.MaxWidth = SuperDropArrangement.NodeWidth - 40;
+                var show = new HyperlinkButton { Content = "Show", Padding = new Thickness(2, 0, 2, 0), MinHeight = 0, FontSize = 11 };
                 AutomationProperties.SetAutomationId(show, "superdrop.names.show:" + id.Text);
                 show.Click += async (_, _) => await SuperDropNamesDialog.ShowAsync(context.Window, send, changed);
                 statusLine.Children.Add(show);
@@ -287,7 +289,9 @@ public static class SuperDropNodeStatus
     private static TextBlock Line(SuperDropNodeContext context, string text, string id)
     {
         var block = SuperDropLook.Text(context.Window.Root!, text, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
-        block.MaxWidth = 280;
+        block.MaxWidth = SuperDropArrangement.NodeWidth; // nothing under a node is wider than the node: it would be clipped
+        block.TextAlignment = TextAlignment.Center;
+        block.FontSize = 11;
         AutomationProperties.SetAutomationId(block, id);
         return block;
     }
@@ -339,7 +343,7 @@ internal static class SuperDropSendState
         {
             ["incoming"] = incoming,
             ["outgoing"] = outgoing,
-            ["engine"] = new { present = engine is not null, port = engine is null ? 0 : SafePort(engine), notifier = exchanges.Notifier.Name },
+            ["engine"] = new { present = engine is not null, port = engine is null ? 0 : SafePort(engine), notifier = exchanges.Notifier.Name, log = engine?.LogLines.TakeLast(25).ToList() },
             ["trust"] = trust,
             ["answers"] = exchanges.AnswerLog,
             ["counts"] = new { syncs = exchanges.Syncs, refreshes = SuperDropSeams.Version, cardLoads = SuperDropQuestionCard.Loads, cardRebuilds = SuperDropQuestionCard.Rebuilds },

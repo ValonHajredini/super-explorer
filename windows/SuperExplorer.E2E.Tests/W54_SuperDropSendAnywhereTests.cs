@@ -28,11 +28,19 @@ public class W54_SuperDropSendAnywhereTests
         var file = pair.SenderFiles.At("Plan.txt");
         await SelectInFiles(pair.Sender, file);
 
+        // the real menu, open, for the picture
+        await pair.Sender.WithInputAsync(async () =>
+        {
+            await pair.Sender.RightClickAsync("entry:" + file);
+            var open = await pair.Sender.WaitUntilStateAsync("the menu", s => Menu(s).GetProperty("open").GetBoolean());
+            await pair.Sender.ScreenshotMenuAsync(Menu(open).GetProperty("helper").GetInt32(), "w_54-menu");
+            await pair.Sender.SendAsync("contextmenu.close");
+            await pair.Sender.WaitUntilStateAsync("closed", s => !Menu(s).GetProperty("open").GetBoolean());
+        });
         await pair.Sender.SendAsync("contextmenu.build");
         var all = Flatten(Menu(await pair.Sender.StateAsync()).GetProperty("items")).ToList();
         Assert.Contains(all, i => i.GetProperty("id").GetString() == "superdrop.send");
         var line = all.First(i => i.GetProperty("title").GetString() == "Office-PC");
-        pair.Sender.Screenshot("w_54-menu");
         await pair.Sender.SendAsync("contextmenu.choose", new Dictionary<string, object?> { ["line"] = line.GetProperty("id").GetString() });
 
         await pair.Receiver.WaitUntilAsync("the question", e => e.WithId("superdrop.question.map.accept") != null, TimeSpan.FromSeconds(20));
@@ -50,6 +58,7 @@ public class W54_SuperDropSendAnywhereTests
         await SelectInFiles(pair.Sender, pair.SenderFiles.At("Choose.txt"));
         Assert.True(await pair.Sender.CommandAsync("superdrop.send-choose"));
         await pair.Sender.WaitForElementAsync("superdrop.choose.strip");
+        await Task.Delay(400);
         pair.Sender.Screenshot("w_54-choose");
         await pair.Sender.InvokeAsync("superdrop.peer:" + pair.ReceiverId);
         await pair.Receiver.WaitUntilAsync("the question", e => e.WithId("superdrop.question.map.accept") != null, TimeSpan.FromSeconds(20));
