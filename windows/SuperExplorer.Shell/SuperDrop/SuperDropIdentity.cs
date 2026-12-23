@@ -93,7 +93,7 @@ public sealed class SuperDropDpapiFileKeyStore : ISuperDropKeyStore
             var json = JsonSerializer.SerializeToUtf8Bytes(new { version = 1, key = Convert.ToBase64String(Protect(identity.PrivateKey)), hardware = identity.HardwareId });
             var temporary = Path.Combine(Path.GetDirectoryName(_file)!, ".identity-" + Guid.NewGuid().ToString("N") + ".tmp");
             File.WriteAllBytes(temporary, json);
-            File.Move(temporary, _file, overwrite: true);
+            SuperDropFileIo.Replace(temporary, _file);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
         {
