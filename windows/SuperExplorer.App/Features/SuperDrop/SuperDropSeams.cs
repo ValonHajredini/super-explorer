@@ -1,0 +1,70 @@
+using Microsoft.UI.Xaml;
+using SuperExplorer.App.Extensibility;
+using SuperExplorer.Core;
+using SuperExplorer.App.Model;
+using SuperExplorer.Core.SuperDrop;
+
+namespace SuperExplorer.App.Features.SuperDrop;
+
+/// <summary>What a place under a node is handed: the window the map is in and the computer.</summary>
+public sealed record SuperDropNodeContext(WindowContext Window, SuperDropPeerView Peer);
+
+/// <summary>
+/// Status text and buttons under a computer on the map (the send lane's "Sending…", "Cancel", "Send Files…"). Return null for nothing. Asked again
+/// whenever <see cref="SuperDropSeams.Refresh"/> is called or the map changes; the element must not be kept.
+/// </summary>
+public sealed record SuperDropNodeContribution(string Id, int Order, Func<SuperDropNodeContext, FrameworkElement?> Create) : IContribution;
+
+/// <summary>A card at the top of the map (a question that waits for an answer). Null = nothing now.</summary>
+public sealed record SuperDropCardContribution(string Id, int Order, Func<WindowContext, FrameworkElement?> Create) : IContribution;
+
+/// <summary>A line of a computer's right-click menu (Trust…, Send Files…). <c>When</c> null = always.</summary>
+public sealed record SuperDropMenuContribution(string Id, int Order, string Title, Func<WindowContext, SuperDropPeerView, Task> Run) : IContribution
+{
+    public Func<SuperDropPeerView, bool>? When { get; init; }
+}
+
+/// <summary>One line under the map, with the buttons it offers. <see cref="Order"/>: the lowest shows; the others wait their turn.</summary>
+public sealed record SuperDropNotice(string Id, int Order, string Text, string Glyph = "\uE946")
+{
+    public IReadOnlyList<SuperDropNoticeButton> Buttons { get; init; } = [];
+    /// <summary>Null = the line cannot be sent away (it goes when what it says is over).</summary>
+    public Action? Dismiss { get; init; }
+}
+
+public sealed record SuperDropNoticeButton(string Id, string Title, Action Run);
+
+/// <summary>
+/// The places the other lanes fill (§ hosting): contributions are added from a feature's <c>Register</c>; <see cref="Refresh"/> redraws every map.
+/// The notices are one at a time, in <c>Order</c>.
+/// </summary>
+public static class SuperDropSeams
+{
+    public static ContributionList<SuperDropNodeContribution> NodeBelow { get; } = new();
+    public static ContributionList<SuperDropCardContribution> TopCards { get; } = new();
+    public static ContributionList<SuperDropMenuContribution> NodeMenu { get; } = new();
+
+    /// <summary>"Send Files…" of a computer (the send lane sets it; null = the map offers no such button).</summary>
+    public static Func<WindowContext, SuperDropPeerView, Task>? SendFiles { get; set; }
+
+    private static readonly List<SuperDropNotice> Posted = [];
+
+    /// <summary>A notice posted by another lane (replaces one with the same id).</summary>
+    public static void Post(SuperDropNotice notice)
+    {
+        Posted.RemoveAll(n => n.Id == notice.Id);
+        Posted.Add(notice);
+        Refresh();
+    }
+
+    public static void Withdraw(string id)
+    {
+        if (Posted.RemoveAll(n => n.Id == id) > 0) Refresh();
+    }
+
+    public static IReadOnlyList<SuperDropNotice> PostedNotices => Posted.ToList();
+
+    /// <summary>The maps draw again (something under a node or on top of the map changed).</summary>
+    public static event Action? Refreshed;
+    public static void Refresh() => Refreshed?.Invoke();
+}
