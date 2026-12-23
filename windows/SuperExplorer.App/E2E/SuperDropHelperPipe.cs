@@ -84,7 +84,7 @@ internal static class SuperDropHelperPipe
 
     private static object Press(JsonElement request, SuperDropTrayIcon tray)
     {
-        tray.Press(request.GetProperty("id").GetString()!);
+        tray.Press(request.GetProperty("line").GetString()!);
         return "done";
     }
 }

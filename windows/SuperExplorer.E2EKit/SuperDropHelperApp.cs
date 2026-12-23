@@ -90,7 +90,7 @@ public sealed class SuperDropHelperApp : IAsyncDisposable
     /// <summary>The tray menu's lines (id, text, enabled, kind).</summary>
     public Task<JsonElement> MenuAsync() => driver.SendAsync("menu");
     /// <summary>Chooses a line of the tray menu without opening it (a popup menu is modal): <c>accept:&lt;id&gt;</c>, <c>decline:&lt;id&gt;</c>, <c>open-app</c>, <c>open-settings</c>, <c>turn-off</c>.</summary>
-    public Task<JsonElement> PressAsync(string id) => driver.SendAsync("press", new Dictionary<string, object?> { ["id"] = id });
+    public Task<JsonElement> PressAsync(string id) => driver.SendAsync("press", new Dictionary<string, object?> { ["line"] = id });
     public Task<JsonElement> PretendUpdatedAsync() => driver.SendAsync("pretend-updated");
 
     /// <summary>Polls the helper's state until <paramref name="condition"/> holds.</summary>
