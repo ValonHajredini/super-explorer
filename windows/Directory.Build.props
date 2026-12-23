@@ -28,6 +28,7 @@
     <SEWindowsMinVersion>10.0.17763.0</SEWindowsMinVersion>
     <SEWindowsAppSDKVersion>1.8.260921001</SEWindowsAppSDKVersion>
     <SECsWin32Version>0.3.371</SECsWin32Version>
+    <SEBouncyCastleVersion>2.7.0</SEBouncyCastleVersion>
     <SEXunitVersion>2.9.3</SEXunitVersion>
     <SEXunitRunnerVersion>3.1.5</SEXunitRunnerVersion>
     <SETestSdkVersion>17.14.1</SETestSdkVersion>

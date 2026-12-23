@@ -506,6 +506,7 @@ Tests run the shells without profile scripts (`SE_TERMINAL_PROFILE` names a fixt
 | Microsoft.WindowsAppSDK | WinUI 3 — the owner's choice of UI |
 | xterm.js 6.0.0, addon-fit 0.11.0, addon-unicode11 0.9.0 (MIT; vendored files, not a package) | the terminal's VT parser and renderer (w_41), see "A terminal inside the window" |
 | Microsoft.Windows.CsWin32 | generates the Win32 / shell signatures we call, instead of hand-written P/Invoke (build-time only) |
+| BouncyCastle.Cryptography 2.7.0 (MIT) | Super Drop's TLS 1.3 line (w_45): Windows 10's own TLS (`SslStream`) has no TLS 1.3, and the protocol allows nothing older |
 | Markdig | reads Markdown (CommonMark plus pipe tables, task lists, strikethrough, bare links) into the block model of the text preview (w_32), in pure Core: it only parses — no HTML is produced, nothing is fetched or run |
 | xunit, xunit.runner.visualstudio, Microsoft.NET.Test.Sdk | the test framework (test projects only) |
 

@@ -11,6 +11,7 @@
     <CsWin32PlatformTarget>x64</CsWin32PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="$(SEBouncyCastleVersion)" />
     <PackageReference Include="Microsoft.Windows.CsWin32" Version="$(SECsWin32Version)" PrivateAssets="all" />
     <ProjectReference Include="..\SuperExplorer.Core\SuperExplorer.Core.csproj" />
     <InternalsVisibleTo Include="SuperExplorer.Shell.Tests" />

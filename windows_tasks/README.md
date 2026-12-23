@@ -82,3 +82,27 @@ Status line when a task is finished.
 | [w_39](w_39_gallery-view.md) | Gallery view | M | V3 | ☑ |
 | [w_40](w_40_tags.md) | Colour tags | L | T1 | ☑ (dots in the details, icon, column and gallery views — see below) |
 | [w_41](w_41_terminal.md) | A terminal inside the window | L | TM1, TM2 | ☑ |
+
+## Phase 6 · Super Drop
+
+The shared plan, decisions and safety rules: [superdrop_brief.md](superdrop_brief.md).
+
+| Task | What the user gets | Size | Mac story | Done |
+|---|---|---|---|---|
+| [w_44](w_44_superdrop-map.md) | See the other computers on a map | M | NB1 | ☐ |
+| [w_45](w_45_superdrop-send.md) | Send a file; the other person accepts or declines | M | NB2 | ☐ |
+| [w_46](w_46_superdrop-notifications.md) | Answer from a Windows notification | M | NB3 | ☐ |
+| [w_47](w_47_superdrop-many-files.md) | Send many files and whole folders | M | NB4 | ☐ |
+| [w_48](w_48_superdrop-names.md) | Names and Mac data arrive safely | M | NB5, NB5b | ☐ |
+| [w_49](w_49_superdrop-resume.md) | A broken connection continues | M | NB6 | ☐ |
+| [w_50](w_50_superdrop-trust.md) | Trust a computer, or block it | M | NB7 | ☐ |
+| [w_51](w_51_superdrop-roads.md) | The fastest road | M | NB8 | ☐ |
+| [w_52](w_52_superdrop-visibility.md) | Who can see this PC, and where files go | M | NB9 | ☐ |
+| [w_53](w_53_superdrop-arrange.md) | Arrange the map | M | NB10 | ☐ |
+| [w_54](w_54_superdrop-send-anywhere.md) | Send from anywhere, and the history | M | NB11 | ☐ |
+| [w_55](w_55_superdrop-why.md) | Why can't I see the other computer? | M | NB12 | ☐ |
+| [w_56](w_56_superdrop-tray-helper.md) | Receive while Super Explorer is closed | M | NB3b | ☐ |
+| [w_57](w_57_superdrop-bluetooth.md) | Arrange by distance | M | NB13 | ☐ |
+| [w_58](w_58_superdrop-share-wifi.md) | Share my Wi-Fi | M | NB14 | ☐ |
+| [w_59](w_59_superdrop-ready.md) | The map is ready before I open it | M | NB15 | ☐ |
+| [w_60](w_60_superdrop-pass-on.md) | Computers that are out of reach | M | NB16 | ☐ |
