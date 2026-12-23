@@ -161,9 +161,10 @@ public class W59_SuperDropReadyTests
         {
             var seen = await helper.WaitUntilAsync("Bob is resolved and cached", s =>
                 s.GetProperty("watch").GetProperty("cacheEntries").EnumerateArray().Any(e => e.GetProperty("id").GetString() == bobId), TimeSpan.FromSeconds(20));
+            seen = await helper.WaitUntilAsync("a second burst and a stranger heard", s => s.GetProperty("watch").GetProperty("bursts").GetInt32() >= 2 && s.GetProperty("watch").GetProperty("strangers").GetInt32() >= 1, TimeSpan.FromSeconds(10));
             var watch = seen.GetProperty("watch");
             Assert.True(watch.GetProperty("bursts").GetInt32() >= 2, "the helper listens in bursts");
-            Assert.True(watch.GetProperty("strangers").GetInt32() >= 1, "a stranger is counted, never kept");
+            Assert.True(watch.GetProperty("strangers").GetInt32() >= 1, "a stranger is counted, never kept: " + watch);
             Assert.DoesNotContain(watch.GetProperty("cacheEntries").EnumerateArray(), e => e.GetProperty("id").GetString() != bobId);
             Assert.NotEqual(JsonValueKind.Null, watch.GetProperty("advertised").ValueKind);
             await WaitFor("the cache is written", () => File.Exists(Cache(dataA)));
