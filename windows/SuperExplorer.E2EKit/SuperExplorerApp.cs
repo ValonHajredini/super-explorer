@@ -49,11 +49,20 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
     public static async Task<SuperExplorerApp> LaunchAsync(
         string startPath, string? home = null, string? userData = null, string appearance = "light",
         IReadOnlyDictionary<string, string>? env = null, TimeSpan? timeout = null, IReadOnlyList<string>? args = null)
+        => await LaunchAsync(startPath, home, userData, appearance, env, timeout, args, heldSlot: null);
+
+    /// <summary>The launch itself; <paramref name="heldSlot"/> is a slot the caller took (a group of apps takes all of its slots first), which this launch gives back.</summary>
+    private static async Task<SuperExplorerApp> LaunchAsync(
+        string startPath, string? home, string? userData, string appearance,
+        IReadOnlyDictionary<string, string>? env, TimeSpan? timeout, IReadOnlyList<string>? args, SlotLock? heldSlot)
     {
         var exe = AppLocator.AppPath();
         if (!AppLocator.HasTestSeams(exe))
+        {
+            heldSlot?.Dispose();
             throw new E2EException($"{exe} is a release build: it ignores SE_E2E and would open your real folders. Build with build.ps1 e2e.");
-        var slot = await SlotLock.AcquireAsync();
+        }
+        var slot = heldSlot ?? await SlotLock.AcquireAsync();
         var own = new List<Fixture>();
         SuperExplorerApp app;
         try
@@ -99,6 +108,38 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
             throw;
         }
         return app;
+    }
+
+    /// <summary>
+    /// Several apps for one test, started together: all their slots are taken at once or none (see <see cref="SlotLock.AcquireManyAsync"/>),
+    /// so two such tests running side by side never hold parts of each other's slots. Each app has its own home, user data and pipe
+    /// unless <see cref="AppLaunch"/> names them; the developer's <c>SE_*</c> variables are not handed on. If one fails to start, the
+    /// others are ended and every slot is given back.
+    /// </summary>
+    public static async Task<AppGroup> LaunchManyAsync(IReadOnlyList<AppLaunch> launches, TimeSpan? timeout = null)
+    {
+        if (launches.Count == 0) throw new ArgumentException("No app to launch.", nameof(launches));
+        var slots = await SlotLock.AcquireManyAsync(launches.Count);
+        var tasks = launches.Select((launch, i) => LaunchAsync(
+            launch.StartPath, launch.Home, launch.UserData, launch.Appearance, launch.Env, timeout, launch.Args, slots[i])).ToList();
+        try
+        {
+            await Task.WhenAll(tasks);
+        }
+        catch
+        {
+            foreach (var task in tasks.Where(t => t.IsCompletedSuccessfully)) await task.Result.QuitAsync();
+            foreach (var task in tasks.Where(t => !t.IsCompleted)) { try { await task; } catch { } } // each gives its own slot back
+            throw;
+        }
+        return new AppGroup(tasks.Select(t => t.Result).ToList());
+    }
+
+    /// <summary>Launches several apps together (<see cref="LaunchManyAsync"/>), runs <paramref name="body"/>, and always quits them all.</summary>
+    public static async Task WithAppsAsync(IReadOnlyList<AppLaunch> launches, Func<AppGroup, Task> body)
+    {
+        await using var group = await LaunchManyAsync(launches);
+        await body(group);
     }
 
     /// <summary>
