@@ -245,6 +245,7 @@ public sealed class SuperDropTlsLine : IAsyncDisposable, IDisposable
     /// </summary>
     public async ValueTask<SuperDropRawFrame> ReadFrameAsync(CancellationToken cancellation = default)
     {
+        if (_pushedBack is { } again) { _pushedBack = null; return again; }
         var header = new byte[5];
         await ReadExactlyAsync(header.AsMemory(0, 4), cancellation).ConfigureAwait(false);
         var length = BinaryPrimitives.ReadUInt32BigEndian(header);
@@ -259,6 +260,11 @@ public sealed class SuperDropTlsLine : IAsyncDisposable, IDisposable
         await ReadExactlyAsync(payload, cancellation).ConfigureAwait(false);
         return new SuperDropRawFrame(type, payload);
     }
+
+    private SuperDropRawFrame? _pushedBack;
+
+    /// <summary>Gives a frame that was read to look at it back, so the next <see cref="ReadFrameAsync"/> returns it first (the line's first frame decides who answers it).</summary>
+    public void PushBack(SuperDropRawFrame frame) => _pushedBack = frame;
 
     // ---- closing --------------------------------------------------------------------------------------------------------
 

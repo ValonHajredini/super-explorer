@@ -43,6 +43,8 @@ public static class Program
         const bool testSeams = false;
 #endif
         Environment = AppEnvironment.FromProcess(testSeams);
+        // the tray helper of Super Drop (w_56): the same executable, no window and no WinUI, decided before anything of the app starts
+        if (args.Contains(SuperExplorer.Core.SuperDrop.SuperDropHelperRun.Argument)) return Features.SuperDrop.Helper.SuperDropHelperHost.Run(Environment);
         // "Retry as administrator": an elevated copy of its own (its own user data and instance), showing one folder
         if (ElevatedLaunch.TryParse(args) is { } elevatedFolder)
         {
@@ -61,6 +63,7 @@ public static class Program
             return SingleInstance.Send(key, hand, TimeSpan.FromSeconds(15)) ? 0 : 1;
         instance.Listen(message => { if (QuitRequest.IsQuit(message)) OutsideRequests.Shared.RequestQuit(); else OutsideRequests.Shared.Receive(message); });
         OutsideRequests.Shared.Receive(hand); // this launch's own folders wait for the saved windows like any other
+        Features.SuperDrop.Helper.SuperDropAppHandOver.Begin(Environment); // app.lock, the Run value, the helper (w_56)
         XamlCheckProcessRequirements();
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(parameters =>
@@ -69,6 +72,7 @@ public static class Program
                 new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
             _ = new App();
         });
+        Features.SuperDrop.Helper.SuperDropAppHandOver.End(); // the locks go, and the helper takes over when the switch is on
         return 0;
     }
 }

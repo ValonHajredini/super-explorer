@@ -33,23 +33,32 @@ public sealed class SuperDropQuestionCard : ContentControl
         HorizontalAlignment = HorizontalAlignment.Stretch;
         Loaded += (_, _) =>
         {
-            onChanged = _ => queue.TryEnqueue(Rebuild);
-            incoming.Changed += onChanged;
+            Loads++;
+            if (onChanged is null)
+            {
+                onChanged = _ => queue.TryEnqueue(Rebuild);
+                incoming.Changed += onChanged;
+            }
             Rebuild();
         };
         Unloaded += (_, _) =>
         {
             if (onChanged is not null) incoming.Changed -= onChanged;
+            onChanged = null;
             if (subscribedPairing is not null && onPairing is not null) subscribedPairing.Changed -= onPairing;
             subscribedPairing = null;
         };
     }
+
+    public static int Loads { get; private set; }
+    public static int Rebuilds { get; private set; }
 
     private string Part => style == SuperDropCardStyle.Map ? "map" : "popover";
     private string Id(string name) => $"superdrop.question.{Part}.{name}";
 
     private void Rebuild()
     {
+        Rebuilds++;
         if (incoming.Pairing is { } pairing && !ReferenceEquals(pairing, subscribedPairing))
         {
             if (subscribedPairing is not null && onPairing is not null) subscribedPairing.Changed -= onPairing;

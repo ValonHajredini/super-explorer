@@ -26,6 +26,19 @@ public sealed class SuperDropSendFeature : Feature
             return null;
         }));
 
+        SuperDropSendAnywhere.Register(app);
+        SuperDropSeams.HistoryPage = window => new SuperDropHistoryPage(window);
+        app.Commands.Add(new Command("superdrop.show-history", 603, "Show Super Drop history", c => { SuperDropService.For(c.Window.Services).SetPage(SuperDropPage.History); return Task.CompletedTask; })
+        {
+            When = c => c.Pane.IsSuperDrop, Checked = c => SuperDropService.For(c.Window.Services).Settings.Page == SuperDropPage.History,
+            Menu = new MenuPlacement("View", 14), MenuHidden = c => !c.Pane.IsSuperDrop,
+        });
+        SuperDropSeams.NodeClicked = (window, peer) => SuperDropExchanges.For(window.Services).NodeClicked(window, peer);
+        SuperDropSeams.DecorateNode = (window, button, current) => SuperDropSendAnywhere.MakeDropTarget(window, button, current);
+        app.Commands.Add(new Command("superdrop.choose-cancel", 634, "Cancel choosing a computer", c => { SuperDropExchanges.For(c.Window.Services).EndChoose(); return Task.CompletedTask; })
+        {
+            Keys = KeyChord.Parse("escape"), When = c => SuperDropExchanges.For(c.Window.Services).Choosing is not null, MenuHidden = _ => true,
+        });
         SuperDropSeams.SendFiles = (window, peer) => SuperDropSending.SendAsync(window, peer, folders: false);
         SuperDropSeams.TopCards.Add(new SuperDropCardContribution("superdrop.questions", 10, window => SuperDropSending.Cards(window)));
         SuperDropSeams.NodeBelow.Add(new SuperDropNodeContribution("superdrop.status", 10, context => SuperDropNodeStatus.Create(context)));
@@ -157,12 +170,22 @@ public static class SuperDropSending
         var exchanges = SuperDropExchanges.For(window.Services);
         var questions = exchanges.OpenQuestions;
         var requests = exchanges.OpenPairingRequests;
-        if (questions.Count + requests.Count == 0) return null;
+        var strip = exchanges.ChooseStrip(window);
+        if (questions.Count + requests.Count == 0 && strip is null) return null;
+        // The same cards stay while the same questions wait: a card the map made anew at every render changed the map's size, which made it render again
+        var key = string.Join("|", questions.Select(q => q.TransferId).Concat(requests.Select(r => "p" + r.Peer.Id.Text))) + (strip is null ? "" : "|choose");
+        if (cached.TryGetValue(window, out var have) && have.Key == key) return have.Stack;
         var stack = new StackPanel { Spacing = 8 };
+        if (strip is not null) stack.Children.Add(strip);
         foreach (var question in questions) stack.Children.Add(new SuperDropQuestionCard(exchanges, question, SuperDropCardStyle.Map));
         foreach (var request in requests) stack.Children.Add(new SuperDropPairingCard(exchanges, request, SuperDropCardStyle.Map));
+        cached.Remove(window);
+        cached.Add(window, new CardsHolder(key, stack));
         return stack;
     }
+
+    private sealed record CardsHolder(string Key, StackPanel Stack);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<WindowContext, CardsHolder> cached = [];
 }
 
 /// <summary>What stands under a computer's picture on the map: the status of a send, its Cancel, a pairing's code and presses.</summary>
@@ -199,7 +222,7 @@ public static class SuperDropNodeStatus
         }
 
         // the pairing with this computer (§14.3): the code, the two buttons, the result
-        if (exchanges.PairingWith(id) is { Code: { } code } pairing)
+        if (exchanges.PairingWith(id) is { Code: { } code, Incoming: false } pairing)
         {
             panel.Children.Add(Line(context, "Code " + code, "superdrop.pair-code:" + id.Text));
             if (pairing.NeedsPress)
@@ -293,9 +316,17 @@ internal static class SuperDropSendState
             ["engine"] = new { present = engine is not null, port = engine is null ? 0 : SafePort(engine), notifier = exchanges.Notifier.Name },
             ["trust"] = trust,
             ["answers"] = exchanges.AnswerLog,
+            ["counts"] = new { syncs = exchanges.Syncs, refreshes = SuperDropSeams.RefreshCount, cardLoads = SuperDropQuestionCard.Loads, cardRebuilds = SuperDropQuestionCard.Rebuilds },
             ["told"] = exchanges.Told,
             ["refusal"] = exchanges.LastRefusal,
             ["ways"] = exchanges.Ways,
+            ["history"] = (exchanges.History?.Merged() ?? []).Select(e => new
+            {
+                id = e.Id, when = e.Date.ToUnixTimeSeconds(), direction = e.Direction.ToString().ToLowerInvariant(), outcome = e.Outcome.ToString().ToLowerInvariant(),
+                peer = e.PeerName, peerId = e.PeerId, names = e.Names, size = e.Size, reason = e.Reason, paths = e.Paths, text = SuperDropHistoryText.Summary(e),
+            }).ToList(),
+            ["historyShown"] = exchanges.ShownFromHistory,
+            ["choose"] = new { active = exchanges.Choosing is not null, files = exchanges.Choosing, drop = exchanges.DropTarget?.Text },
             ["questions"] = exchanges.OpenQuestions.Select(q => q.TransferId).ToList(),
         };
     }
