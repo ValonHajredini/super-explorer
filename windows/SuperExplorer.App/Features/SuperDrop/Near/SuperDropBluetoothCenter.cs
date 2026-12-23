@@ -606,7 +606,7 @@ public sealed class SuperDropBluetoothCenter : ISuperDropSignalHost
         var peerId = peer.Id;
         _ = Task.Run(async () =>
         {
-            var outcome = await SuperDropSignalLines.PullAsync(identity, endpoint, peerId, name, "windows", signal, near,
+            var outcome = await SuperDropSignalLines.PullAsync(identity, endpoint, peerId, name, "win", signal, near,
                 s => queue.TryEnqueue(() => PeerSignal(peerId, s)), n => queue.TryEnqueue(() => NearArrived(peerId, n.Entries)), CancellationToken.None).ConfigureAwait(false);
             queue.TryEnqueue(() => { inFlight.Remove(id); if (outcome == SuperDropSignalOutcome.Done) signalLinesAnswered++; });
         });

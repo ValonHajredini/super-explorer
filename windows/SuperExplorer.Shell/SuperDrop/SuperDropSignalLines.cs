@@ -34,14 +34,9 @@ public static class SuperDropSignalLines
         SuperDropRawFrame frame;
         try
         {
-            using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             // a signal line speaks first at once; a line that is silent is an ordinary one that waits to hear this computer's hello (connect by address sends nothing: §19.4)
-            wait.CancelAfter(TimeSpan.FromMilliseconds(Math.Min(helloWait.TotalMilliseconds, 600)));
-            frame = await line.ReadFrameAsync(wait.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
-        {
-            return false;
+            if (await line.TryReadFrameAsync(TimeSpan.FromMilliseconds(Math.Min(helloWait.TotalMilliseconds, 600)), cancel).ConfigureAwait(false) is not { } first) return false;
+            frame = first;
         }
         catch (Exception e) when (e is OperationCanceledException or SuperDropFrameException || SuperDropWire.IsLineError(e) || e is EndOfStreamException)
         {

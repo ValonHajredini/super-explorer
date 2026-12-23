@@ -246,6 +246,12 @@ public sealed class SuperDropTlsLine : IAsyncDisposable, IDisposable
     public async ValueTask<SuperDropRawFrame> ReadFrameAsync(CancellationToken cancellation = default)
     {
         if (_pushedBack is { } again) { _pushedBack = null; return again; }
+        if (_begunFrame is { } begun)
+        {
+            var whole = await begun.WaitAsync(cancellation).ConfigureAwait(false); // given up by this caller: the next one still gets the frame
+            _begunFrame = null;
+            return whole;
+        }
         var header = new byte[5];
         await ReadExactlyAsync(header.AsMemory(0, 4), cancellation).ConfigureAwait(false);
         var length = BinaryPrimitives.ReadUInt32BigEndian(header);
@@ -262,6 +268,22 @@ public sealed class SuperDropTlsLine : IAsyncDisposable, IDisposable
     }
 
     private SuperDropRawFrame? _pushedBack;
+    private Task<SuperDropRawFrame>? _begunFrame;
+
+    /// <summary>
+    /// Waits up to <paramref name="wait"/> for the next frame; null = none came whole in that time. The read is NOT cancelled then: it goes on, and the next <see cref="ReadFrameAsync"/>
+    /// gets its frame. (Cancelling it could throw away the first bytes of a frame that was just arriving, and everything after them would be read out of step.)
+    /// </summary>
+    public async ValueTask<SuperDropRawFrame?> TryReadFrameAsync(TimeSpan wait, CancellationToken cancellation = default)
+    {
+        var read = _begunFrame ?? ReadFrameAsync(CancellationToken.None).AsTask();
+        _begunFrame = null;
+        if (await Task.WhenAny(read, Task.Delay(wait, cancellation)).ConfigureAwait(false) == read) return await read.ConfigureAwait(false);
+        _begunFrame = read;
+        _ = read.ContinueWith(static t => t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default); // a line that ends unread is no unobserved error
+        cancellation.ThrowIfCancellationRequested();
+        return null;
+    }
 
     /// <summary>Gives a frame that was read to look at it back, so the next <see cref="ReadFrameAsync"/> returns it first (the line's first frame decides who answers it).</summary>
     public void PushBack(SuperDropRawFrame frame) => _pushedBack = frame;

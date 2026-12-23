@@ -177,6 +177,27 @@ public class SuperDropTlsTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task AFrameThatArrivesInTwoHalvesAroundTheLookIsNotLost()
+    {
+        using var server = SuperDropIdentity.Generate();
+        using var client = SuperDropIdentity.Generate();
+        await using var listener = Listen(server);
+        await using var a = await SuperDropTlsConnector.ConnectAsync(client, At(listener), server.Id);
+        await using var b = await Next(listener);
+        byte[] first = [0, 0, 0, 6, 1, (byte)'h', (byte)'e', (byte)'l', (byte)'l', (byte)'o'];
+        foreach (var cut in new[] { 0, 2, 4, 7 })
+        {
+            if (cut > 0) await a.WriteAsync(first.AsMemory(0, cut));
+            Assert.Null(await b.TryReadFrameAsync(TimeSpan.FromMilliseconds(150)));
+            Assert.Null(await b.TryReadFrameAsync(TimeSpan.FromMilliseconds(20))); // looking twice changes nothing
+            await a.WriteAsync(first.AsMemory(cut));
+            await a.WriteFrameAsync(1, "next"u8.ToArray());
+            Assert.Equal("hello", System.Text.Encoding.ASCII.GetString((await b.ReadFrameAsync()).Payload));
+            Assert.Equal("next", System.Text.Encoding.ASCII.GetString((await b.TryReadFrameAsync(TimeSpan.FromSeconds(10)))!.Value.Payload));
+        }
+    }
+
+    [Fact]
     public async Task ManyWritersNeverInterleaveAFrame()
     {
         using var server = SuperDropIdentity.Generate();
