@@ -86,3 +86,100 @@ internal static class NearState
         return Math.Sqrt(x * x + y * y);
     }
 }
+
+/// <summary>Anna and Bob trust each other, swap keys on one network, and then Bob goes to another one: Anna sees him dotted, "On another network" (§21.2).</summary>
+internal sealed class ShareRoom : IAsyncDisposable
+{
+    public const string Password = "swordfish42";
+    public NearRoom Room { get; } = new();
+    public SuperExplorerApp A = null!, B = null!;
+    public NearRoom.Member Anna = null!, Bob = null!;
+    public Fixture Other = null!;
+
+    public static async Task<ShareRoom> StartAsync(string anna = "Anna-PC", string bob = "Bob-PC", int security = 4, string? bobWifi = null, string appearance = "light",
+        IReadOnlyDictionary<string, string>? annaEnv = null, IReadOnlyDictionary<string, string>? bobEnv = null, string? ssid = "Cafe")
+    {
+        var s = new ShareRoom();
+        var room = s.Room;
+        s.Anna = await room.MakeAsync(anna, 0, 0);
+        s.Bob = await room.MakeAsync(bob, 2, 0);
+        NearRoom.Prepare([s.Anna, s.Bob]);
+        s.Other = room.Another();
+        // this PC's own Wi-Fi, and the networks in the air
+        Directory.CreateDirectory(Path.Combine(room.Wifi.Path, "networks"));
+        if (ssid is not null)
+        {
+            File.WriteAllText(Path.Combine(room.Wifi.Path, "networks", ssid + ".json"),
+                $"{{\"ssid\":\"{ssid}\",\"security\":{security},\"password\":\"{Password}\",\"netDir\":{System.Text.Json.JsonSerializer.Serialize(room.Network.Path)},\"networkID\":\"cafe\"}}");
+            Directory.CreateDirectory(Path.Combine(s.Anna.UserData, "superdrop"));
+            File.WriteAllText(Path.Combine(s.Anna.UserData, "superdrop", "e2e-wifi.json"), $"{{\"ssid\":\"{ssid}\",\"security\":{security},\"location\":\"allowed\"}}");
+        }
+        if (bobWifi is not null)
+        {
+            Directory.CreateDirectory(Path.Combine(s.Bob.UserData, "superdrop"));
+            File.WriteAllText(Path.Combine(s.Bob.UserData, "superdrop", "e2e-wifi.json"), bobWifi);
+        }
+        s.A = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Anna.UserData, appearance: appearance, env: room.Launch(s.Anna, appearance, annaEnv).Env);
+        var b1 = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Bob.UserData, env: room.Launch(s.Bob).Env);
+        await s.A.OpenMap();
+        await b1.OpenMap();
+        await s.A.SeesExactly(bob);
+        await s.A.WaitBtAsync("Bob's key is held", bt => bt.GetProperty("held").EnumerateArray().Any(x => x.GetString() == s.Bob.Id));
+        await b1.WaitBtAsync("Anna's key is held", bt => bt.GetProperty("held").EnumerateArray().Any(x => x.GetString() == s.Anna.Id));
+        await b1.QuitAsync();
+        s.B = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Bob.UserData, env: room.Launch(s.Bob, "light", bobEnv, s.Other).Env);
+        await s.B.OpenMap();
+        await s.A.WaitUntilStateAsync("Bob is dotted", st => st.Feature("superdrop").Peer(bob) is { } p && p.GetProperty("anotherNetwork").GetBoolean());
+        await s.A.TallAsync();   // the dotted node and its button lie low on the map: a taller window keeps them in the picture and under the pointer
+        await s.B.TallAsync();
+        return s;
+    }
+
+    public async Task ShareAsync(string ssid = "Cafe", string? password = Password, bool portal = false, bool remember = false)
+    {
+        await A.ClickAsync("superdrop.peer:" + Bob.Id);
+        await A.ClickAsync("superdrop.share-wifi:" + Bob.Id);
+        await A.WaitForElementAsync("superdrop.share.sheet.ssid");
+        if (password is not null)
+        {
+            await A.ClickAsync("superdrop.share.sheet.password");
+            await A.TypeAsync(password);
+        }
+        if (portal) await A.ClickAsync("superdrop.share.sheet.portal");
+        if (remember) await A.ClickAsync("superdrop.share.sheet.remember");
+        await A.ClickAsync("superdrop.share.sheet.share");
+    }
+
+    public static JsonElement Last(JsonElement drop) => drop.Share().GetProperty("sessions").EnumerateArray().Last();
+
+    public async Task BothSeeTheCodeAsync()
+    {
+        await A.WaitUntilStateAsync("Anna sees a code", st => st.Feature("superdrop").Share().GetProperty("sessions").EnumerateArray().Any(x => x.GetProperty("code").GetString() != ""));
+        await B.WaitUntilStateAsync("Bob sees a code", st => st.Feature("superdrop").Share().GetProperty("sessions").EnumerateArray().Any(x => x.GetProperty("code").GetString() != ""));
+    }
+
+    /// <summary>Everything this test wrote where it could leak: the logs, every file under both user data folders, the state of both apps (§21.9).</summary>
+    public async Task<List<string>> LeaksOfAsync(string secret)
+    {
+        var found = new List<string>();
+        foreach (var app in new[] { A, B })
+        {
+            if (app.LogTail(100000).Contains(secret)) found.Add("log of " + app.UserData);
+            if (System.Text.Json.JsonSerializer.Serialize((await app.StateAsync()).Features).Contains(secret)) found.Add("state of " + app.UserData);
+        }
+        foreach (var folder in new[] { Anna.UserData, Bob.UserData })
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            {
+                try { using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); using var r = new StreamReader(fs); if (r.ReadToEnd().Contains(secret)) found.Add(file); }
+                catch (IOException) { }
+            }
+        return found;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await A.DisposeAsync(); } catch { }
+        try { await B.DisposeAsync(); } catch { }
+        Room.Dispose();
+    }
+}
