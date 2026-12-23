@@ -4,6 +4,7 @@ using Xunit.Abstractions;
 
 namespace SuperExplorer.Shell.Tests;
 
+[Collection("SuperDropEngine")]
 public class SuperDropEngineTests(ITestOutputHelper output)
 {
     private static async Task AcceptAsync(EngineNode node, int skip = 0)
