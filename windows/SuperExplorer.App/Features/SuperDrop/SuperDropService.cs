@@ -56,8 +56,21 @@ public sealed partial class SuperDropService
     private DateTimeOffset startedAt;
     private byte[]? lastTxt;
     private SuperDropVisibility? unknownChoice;
-    private SuperDropVisibilityState visibilityState = new(SuperDropVisibility.Nobody, false);
-    private IReadOnlyList<SuperDropPeerView> views = [];
+    // until the first read of the networks is in the state is "pending": hidden, no question yet
+    private SuperDropVisibilityState visibilityStateValue = new(SuperDropVisibility.Nobody, false, IsPending: true);
+    private readonly object visibilityStateLock = new();
+    /// <summary>A struct of several fields, read by the engine's threads: always read and written whole, under a lock.</summary>
+    private SuperDropVisibilityState visibilityState
+    {
+        get { lock (visibilityStateLock) return visibilityStateValue; }
+        set { lock (visibilityStateLock) visibilityStateValue = value; }
+    }
+    private IReadOnlyList<SuperDropWindowsLink>? lastLinks;
+    private IReadOnlyList<string> lastAddresses = [];
+    private bool readRunning, readAgain, readAgainAnnounce, retryListen;
+    private List<Action> readThens = [], readQueuedThens = [];
+    private readonly object visibilityLock = new();
+    private volatile IReadOnlyList<SuperDropPeerView> views = [];
 
     private SuperDropService(AppServices services)
     {
@@ -125,15 +138,62 @@ public sealed partial class SuperDropService
     public event Action ViewsChanged;
 
     /// <summary>The live ways to reach a computer: where its services answer, best road first. Empty = not on the network now (§15.1).</summary>
-    public IReadOnlyList<SuperDropEndpoint> EndpointsOf(SuperDropId id) => endpoints.TryGetValue(id, out var found) ? found.OrderBy(e => e.Road).ToList() : [];
+    /// <summary>Where a computer can be reached (read by the engine's threads): a copy, from a table that is replaced whole under one lock, never changed in place.</summary>
+    public IReadOnlyList<SuperDropEndpoint> EndpointsOf(SuperDropId id)
+    {
+        Dictionary<SuperDropId, List<SuperDropEndpoint>> table;
+        lock (endpointsLock) table = endpoints;
+        return table.TryGetValue(id, out var found) ? found.OrderBy(e => e.Road).ToList() : [];
+    }
+    private readonly object endpointsLock = new();
     private readonly Dictionary<string, IReadOnlyList<SuperDropEndpoint>> serviceEndpoints = new(StringComparer.Ordinal);
-    private readonly Dictionary<SuperDropId, List<SuperDropEndpoint>> endpoints = [];
+    private Dictionary<SuperDropId, List<SuperDropEndpoint>> endpoints = [];
     private readonly Dictionary<string, SuperDropId> serviceOwner = new(StringComparer.Ordinal);
 
     /// <summary>Where received files go right now (§16.6): the chosen folder, else Downloads (the folder under <c>SE_HOME</c> under e2e).</summary>
-    public SuperDropReceiveResolution ReceiveResolution => ReceiveStore.Resolve(DownloadsFolder, ProblemOfFolder);
+    public SuperDropReceiveResolution ReceiveResolution
+    {
+        get
+        {
+            // the check touches the disk (a test file is written): the UI thread gets the last answer, and a fresh one is asked for off it
+            lock (receiveLock)
+            {
+                if (receiveCache is { } cached && DateTime.UtcNow - receiveCachedAt < TimeSpan.FromSeconds(5)) return cached;
+                if (!receiveReading)
+                {
+                    receiveReading = true;
+                    _ = Task.Run(() =>
+                    {
+                        SuperDropReceiveResolution? old;
+                        lock (receiveLock) old = receiveCache;
+                        var fresh = ReceiveResolutionFresh;
+                        lock (receiveLock) receiveReading = false;
+                        if (!Equals(old, fresh)) queue.TryEnqueue(Raise);
+                    });
+                }
+                return receiveCache ?? ReceiveStore.Resolve(DownloadsFolder, _ => null); // before the first check: the choice as made, no disk touched
+            }
+        }
+    }
 
-    public string DownloadsFolder => services.Environment.HomeIsOverridden
+    private readonly object receiveLock = new();
+    private SuperDropReceiveResolution? receiveCache;
+    private DateTime receiveCachedAt;
+    private bool receiveReading;
+
+    /// <summary>The check itself, on the disk: for a thread that is not the UI thread (a transfer about to write).</summary>
+    public SuperDropReceiveResolution ReceiveResolutionFresh
+    {
+        get
+        {
+            var fresh = ReceiveStore.Resolve(DownloadsFolder, ProblemOfFolder);
+            lock (receiveLock) { receiveCache = fresh; receiveCachedAt = DateTime.UtcNow; }
+            return fresh;
+        }
+    }
+
+    private string? downloads;
+    public string DownloadsFolder => downloads ??= services.Environment.HomeIsOverridden
         ? Path.Combine(services.Environment.Home, "Downloads")
         : Windows.Storage.UserDataPaths.GetDefault().Downloads;
 
@@ -171,7 +231,8 @@ public sealed partial class SuperDropService
         if (started) return;
         started = true;
         startedAt = Clock();
-        networks = e2e ? new SuperDropFakeNetworkSource(services.Environment.UserData, E2E("SE_SUPERDROP_NETWORK_ID")) : new SuperDropWindowsNetworks();
+        networks = e2e ? new SuperDropFakeNetworkSource(services.Environment.UserData, E2E("SE_SUPERDROP_NETWORK_ID"), int.TryParse(E2E("SE_SUPERDROP_NETWORK_DELAY_MS"), out var delay) ? delay : 0) : new SuperDropWindowsNetworks();
+        if (e2e) Features.DetailsList.StallMonitor.Start(queue, services.Log); // the driver's count of how long the UI thread did not answer
         lastTickAt = DateTime.UtcNow;
         OpenIdentity();
         if (Identity is null) { Raise(); return; }
@@ -181,10 +242,6 @@ public sealed partial class SuperDropService
         transport.Found += found => queue.TryEnqueue(() => OnFound(found));
         transport.Gone += name => queue.TryEnqueue(() => OnGone(name));
         transport.StatusChanged += _ => queue.TryEnqueue(Raise);
-        RefreshNetworks(announce: false); // before the listener: "Nobody" may listen on any port, everyone else on 45871 first (§19.3)
-        host = HostFactory?.Invoke(this);
-        if (host is null && SuperDropComposition.PlaceholderListenerAllowed(e2e)) host = new SuperDropPlaceholderListener(loopbackOnly: true);
-        if (host is null) { Problem = "Super Drop can’t listen for other computers in this build."; Raise(); }
         transport.StartBrowsing();
         LoadHelperCache(); // what the login helper saw while the app was closed: drawn at once, before discovery has spoken (w_59)
         watcher = new SuperDropNetworkWatcher(() => queue.TryEnqueue(() => NetworkMoved(SuperDropNetworkChange.Network)), TimeSpan.FromMilliseconds(e2e ? 200 : 1000));
@@ -192,7 +249,16 @@ public sealed partial class SuperDropService
         tick.Interval = TimeSpan.FromSeconds(e2e ? 1 : 5);
         tick.Tick += (_, _) => OnTick();
         tick.Start();
-        if (host is null) return;
+        // the listener waits for the first read of the networks (off the UI thread): "Nobody" may listen on any port, everyone else on 45871 first (§19.3)
+        RefreshNetworks(announce: false, then: FinishStart);
+    }
+
+    private void FinishStart()
+    {
+        if (host is not null || !started) return;
+        host = HostFactory?.Invoke(this);
+        if (host is null && SuperDropComposition.PlaceholderListenerAllowed(e2e)) host = new SuperDropPlaceholderListener(loopbackOnly: true);
+        if (host is null) { Problem = "Super Drop can’t listen for other computers in this build."; Raise(); return; }
         if (!host.WillAskFirewall) _ = ListenAsync();
         else _ = ReadFirewallThenListenAsync();
     }
@@ -256,10 +322,23 @@ public sealed partial class SuperDropService
         Start();
     }
 
+    /// <summary>The listener could not start (a socket error): the map says so and the next network change tries again.</summary>
+    public bool RetryingListen => retryListen;
+
     private async Task ListenAsync()
     {
         if (host is null || listening) return;
-        await host.StartAsync();
+        try { await host.StartAsync(); }
+        catch (Exception e) when (e is System.Net.Sockets.SocketException or IOException or InvalidOperationException or System.Security.Authentication.AuthenticationException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            // a socket error is a sentence on the map, and the next network change tries again (the listener may simply not have had a network yet)
+            retryListen = true;
+            Problem = "This PC can’t receive right now: " + e.Message + " Super Drop tries again when the network changes.";
+            Raise();
+            return;
+        }
+        retryListen = false;
+        if (Problem is { } old && old.StartsWith("This PC can’t receive right now", StringComparison.Ordinal)) Problem = null;
         listening = true;
         if (!settings.Listened) SaveSettings(settings with { Listened = true });
         BuildMe();
@@ -297,7 +376,7 @@ public sealed partial class SuperDropService
         MyHello = SuperDropHello.Create(Identity.Id, MyName, SuperDropOS.Windows, null, wire, Profile.Colour, version);
     }
 
-    public IReadOnlyList<string> MyAddresses => e2e ? (Port > 0 ? ["127.0.0.1"] : []) : SuperDropAdapters.LanAddresses(SuperDropAdapters.Read());
+    public IReadOnlyList<string> MyAddresses => e2e ? (Port > 0 ? ["127.0.0.1"] : []) : lastAddresses; // read with the networks, off the UI thread
 
     /// <summary>"192.168.1.20" (or with the port when it is not the default) for the line under this PC's name; null when it has no address.</summary>
     public string? MyAddressText => SuperDropLocalAddresses.Text(MyAddresses.ToList(), Port);
@@ -366,9 +445,8 @@ public sealed partial class SuperDropService
         if (!started) return;
         NetworkMoves++;
         if (reason == SuperDropNetworkChange.Wake) Wakes++;
-        RefreshNetworks(announce: false);
+        RefreshNetworks(announce: false, then: () => { if (listening) _ = AnnounceAsync(force: true); else if (retryListen) _ = ListenAsync(); }); // announced with what the new read says
         (transport as ISuperDropRefreshable)?.RefreshDiscovery();
-        if (listening) _ = AnnounceAsync(force: true);
         NetworkChanged?.Invoke(reason);
         Raise();
     }
@@ -376,38 +454,101 @@ public sealed partial class SuperDropService
     /// <summary>Test seam: the PC woke from sleep.</summary>
     public void PretendWake() => NetworkMoved(SuperDropNetworkChange.Wake);
 
-    /// <summary>Reads the connections again (a test says so after it changed them) and takes the answer to "who can see this PC here".</summary>
-    public void RefreshNetworks(bool announce = true)
+    /// <summary>
+    /// Reads the connections again and takes the answer to "who can see this PC here". The read (adapters, the Network List Manager, the gateway's hardware address,
+    /// the visibility file) runs off the UI thread, one at a time; a request that comes while one runs is answered by one more read after it. Everything else
+    /// uses the last answer. <paramref name="then"/> runs on the UI thread once a read that began after this call has been applied.
+    /// </summary>
+    public void RefreshNetworks(bool announce = true, Action? then = null)
     {
         if (networks is null) return;
+        if (readRunning)
+        {
+            readAgain = true;
+            readAgainAnnounce |= announce;
+            if (then is not null) readQueuedThens.Add(then);
+            return;
+        }
+        readRunning = true;
         NetworkReads++;
-        var links = networks.Read();
+        if (then is not null) readThens.Add(then);
+        var source = networks;
+        var store = VisibilityStore;
+        var clock = Clock;
+        var wantsAddresses = !e2e;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var links = source.Read();
+                var now = clock();
+                SuperDropNetworkBook book;
+                lock (visibilityLock) book = store.Update(b => { foreach (var l in links) b.Touch(l.Link.Fingerprint, now); });
+                var addresses = wantsAddresses ? SuperDropAdapters.LanAddresses(SuperDropAdapters.Read()) : (IReadOnlyList<string>)[];
+                return (Links: links, Book: book, Addresses: addresses);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { return default((IReadOnlyList<SuperDropWindowsLink> Links, SuperDropNetworkBook Book, IReadOnlyList<string> Addresses)); }
+        }).ContinueWith(task => queue.TryEnqueue(() => NetworksRead(task.IsCompletedSuccessfully ? task.Result : default, announce)), TaskScheduler.Default);
+    }
+
+    private void NetworksRead((IReadOnlyList<SuperDropWindowsLink> Links, SuperDropNetworkBook Book, IReadOnlyList<string> Addresses) result, bool announce)
+    {
+        readRunning = false;
+        var thens = readThens;
+        readThens = readQueuedThens;
+        readQueuedThens = [];
+        if (started && result.Links is not null)
+        {
+            lastAddresses = result.Addresses;
+            if (ApplyLinks(result.Links, result.Book) && announce) _ = AnnounceAsync();
+        }
+        foreach (var then in thens) then();
+        if (readAgain)
+        {
+            readAgain = false;
+            var again = readAgainAnnounce;
+            readAgainAnnounce = false;
+            var next = readThens;
+            readThens = [];
+            RefreshNetworks(again);
+            readThens.AddRange(next);
+        }
+    }
+
+    /// <summary>The state from the connections and the person's choices (pure). True when it changed.</summary>
+    private bool ApplyLinks(IReadOnlyList<SuperDropWindowsLink> links, SuperDropNetworkBook book)
+    {
+        lastLinks = links;
         var now = Clock();
         pending.Note(links.Any(l => l.Link.IsPending), now);
-        var book = VisibilityStore.Update(b => { foreach (var l in links) b.Touch(l.Link.Fingerprint, now); });
         var next = book.StateForWindows(links, unknownChoice, pending.Expired(now));
         var changed = next != visibilityState;
         visibilityState = next;
         if (changed)
         {
             Reconcile();
-            if (announce) _ = AnnounceAsync();
             Raise();
         }
+        return changed;
     }
+
+    /// <summary>The last read of the connections (empty until the first is in).</summary>
+    internal IReadOnlyList<SuperDropWindowsLink> Links => lastLinks ?? [];
 
     /// <summary>The person's choice for the network(s) this PC is on (§16.5): remembered by fingerprint, for the session when the network cannot be told.</summary>
     public void SetVisibility(SuperDropVisibility mode)
     {
-        if (networks is null) return;
-        var links = networks.Read();
+        if (lastLinks is not { } links) return; // nothing is known of the networks before the first read
         var now = Clock();
         var anyKnown = false;
-        VisibilityStore.Update(b =>
-        {
-            foreach (var link in links.Where(l => l.Link.Fingerprint is not null)) { b.Set(mode, link.Link.Fingerprint, now); anyKnown = true; }
-        });
+        SuperDropNetworkBook book;
+        lock (visibilityLock)
+            book = VisibilityStore.Update(b =>
+            {
+                foreach (var link in links.Where(l => l.Link.Fingerprint is not null)) { b.Set(mode, link.Link.Fingerprint, now); anyKnown = true; }
+            });
         if (!anyKnown || links.Any(l => l.Link.Fingerprint is null && !l.Link.IsPending)) unknownChoice = mode;
+        ApplyLinks(links, book); // at once, from the last read
         RefreshNetworks(announce: false);
         Reconcile();
         _ = AnnounceAsync();
@@ -430,9 +571,12 @@ public sealed partial class SuperDropService
     public void SetReceiveFolder(string? path)
     {
         ReceiveStore.Save(new SuperDropReceiveChoice(string.IsNullOrEmpty(path) ? null : path));
-        var resolution = ReceiveResolution;
-        ReceiveStore.Save(SuperDropReceiveFolder.Noting(ReceiveStore.Choice(), resolution));
-        Raise();
+        _ = Task.Run(() =>
+        {
+            var resolution = ReceiveResolutionFresh;
+            ReceiveStore.Save(SuperDropReceiveFolder.Noting(ReceiveStore.Choice(), resolution));
+            queue.TryEnqueue(Raise);
+        });
     }
 
     // ---- trust and block (the pairing itself is the trust lane's; these are what the lists in Settings and the menu do)
@@ -562,13 +706,14 @@ public sealed partial class SuperDropService
 
     private void RebuildEndpoints()
     {
-        endpoints.Clear();
+        var next = new Dictionary<SuperDropId, List<SuperDropEndpoint>>();
         foreach (var (service, list) in serviceEndpoints)
         {
             if (!serviceOwner.TryGetValue(service, out var id)) continue;
-            if (!endpoints.TryGetValue(id, out var mine)) endpoints[id] = mine = [];
+            if (!next.TryGetValue(id, out var mine)) next[id] = mine = [];
             mine.AddRange(list);
         }
+        lock (endpointsLock) endpoints = next; // the old table is never touched again: a thread that holds it reads a whole, older answer
     }
 
     private void NoteSeen(SuperDropHello hello, DateTimeOffset now, bool force = false)
