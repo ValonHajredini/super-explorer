@@ -41,6 +41,8 @@ public sealed class SuperDropSendFeature : Feature
         });
         SuperDropSeams.SendFiles = (window, peer) => SuperDropSending.SendAsync(window, peer, folders: false);
         SuperDropSeams.TopCards.Add(new SuperDropCardContribution("superdrop.questions", 10, window => SuperDropSending.Cards(window)));
+        SuperDropSeams.TopCards.Add(new SuperDropCardContribution("superdrop.why", 800, window => SuperDropWhy.Panel(window)));
+        SuperDropSeams.TopCards.Add(new SuperDropCardContribution("superdrop.why-link", 900, window => SuperDropWhy.Link(window)));
         SuperDropSeams.NodeBelow.Add(new SuperDropNodeContribution("superdrop.status", 10, context => SuperDropNodeStatus.Create(context)));
         SuperDropSeams.NodeMenu.Add(new SuperDropMenuContribution("superdrop.send-folder", 10, "Send folder…", (window, peer) => SuperDropSending.SendAsync(window, peer, folders: true))
         { When = peer => peer.CanSend });
@@ -52,6 +54,23 @@ public sealed class SuperDropSendFeature : Feature
         { When = peer => !peer.Trusted && !peer.Blocked });
         SuperDropSeams.StateExtras.Add(new SuperDropStateContribution("superdrop.send", 10, window => SuperDropSendState.Describe(window)));
 
+        app.Commands.Add(new Command("superdrop.diagnose", 636, "Don’t see a computer?", c =>
+        {
+            SuperDropWhy.For(c.Window.Services).Toggle(true);
+            return Task.CompletedTask;
+        })
+        { When = c => c.Pane.IsSuperDrop, Menu = new MenuPlacement("File", 47), MenuHidden = c => !c.Pane.IsSuperDrop });
+        app.Commands.Add(new Command("superdrop.connect", 637, "Connect to a computer by address…", c => SuperDropConnectUi.AskAsync(c.Window))
+        { When = c => c.Pane.IsSuperDrop, Menu = new MenuPlacement("File", 47), MenuHidden = c => !c.Pane.IsSuperDrop });
+        app.TestCommands.Add(new TestCommandContribution("superdrop.test.connect-to", 24, async (window, _) =>
+        {
+            var file = Path.Combine(window.Services.Environment.UserData, "e2e-superdrop-connect.json");
+            if (!File.Exists(file)) return "no job";
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+            File.Delete(file);
+            var address = doc.RootElement.GetProperty("address").GetString() ?? "";
+            return await SuperDropExchanges.For(window.Services).ConnectAsync(address) ?? "ok";
+        }));
         app.Commands.Add(new Command("superdrop.send-folder", 620, "Send folder…", c => SendCommand(c, folders: true))
         {
             When = c => c.Pane.IsSuperDrop && Chosen(c) is { CanSend: true }, Menu = new MenuPlacement("File", 46), MenuHidden = c => !c.Pane.IsSuperDrop,
@@ -320,6 +339,8 @@ internal static class SuperDropSendState
             ["told"] = exchanges.Told,
             ["refusal"] = exchanges.LastRefusal,
             ["ways"] = exchanges.Ways,
+            ["why"] = SuperDropWhy.For(window.Services).State,
+            ["connect"] = new { log = exchanges.ConnectLog, unreachable = exchanges.Unreachable },
             ["history"] = (exchanges.History?.Merged() ?? []).Select(e => new
             {
                 id = e.Id, when = e.Date.ToUnixTimeSeconds(), direction = e.Direction.ToString().ToLowerInvariant(), outcome = e.Outcome.ToString().ToLowerInvariant(),

@@ -474,6 +474,32 @@ public sealed partial class SuperDropService
 
     private void SaveArrangement() => files.Write("superdrop-arrangement", arrangement.ToJson());
 
+    // ---- found by a typed address (§19.4): the send lane connects, the map shows the computer like any other, marked "Added by address"
+
+    private readonly HashSet<SuperDropId> typed = [];
+
+    /// <summary>A computer reached by its address joins the map until the app stops (or it is announced for real).</summary>
+    public void AddByAddress(SuperDropId id, string name, string os, IPEndPoint endpoint, int version = SuperDropHello.ProtocolVersion, int oldest = 1, string? appVersion = null)
+    {
+        if (book is null || Identity is null || id == Identity.Id) return;
+        var hello = SuperDropHello.Create(id, name, new SuperDropOS(os), null, appVersion: appVersion, oldestVersion: oldest, version: version);
+        var key = "typed:" + id.Text;
+        var road = new SuperDropEndpoint(endpoint.Address, endpoint.Port, SuperDropRoadKind.Other);
+        var (owner, previous) = serviceBook.Found(key, id, [new SuperDropRoad(road.Road)]);
+        serviceEndpoints[key] = [road];
+        serviceOwner[key] = owner;
+        typed.Add(id);
+        announced[id] = hello;
+        lastKnown[id] = hello;
+        if (previous is { } old) ForgetService(old);
+        RebuildEndpoints();
+        NoteSeen(hello, Clock());
+        Reconcile();
+        Raise();
+    }
+
+    public bool IsAddedByAddress(SuperDropId id) => typed.Contains(id) && !serviceEndpoints.Keys.Any(k => !k.StartsWith("typed:") && serviceOwner.TryGetValue(k, out var o) && o == id);
+
     // ---- finding
 
     private void OnFound(SuperDropFoundService found)
@@ -596,7 +622,7 @@ public sealed partial class SuperDropService
             else if (peer.IsOffline) whyNot = $"“{hello.Name}” is not on this network now.";
             else if (peer.AnotherNetwork) whyNot = $"“{hello.Name}” is on another network. Files can’t be sent until both computers are on the same network.";
             else if (incompatible is not null) whyNot = incompatible.Reason(hello.Name);
-            var added = false;
+            var added = IsAddedByAddress(peer.Id);
             var subtitle = SuperDropMapText.Subtitle(hello, road, incompatible, added);
             var label = SuperDropMapText.NodeLabel(hello.Name, hello, road, trusted, blocked, lookalike, lastSeenText, peer.AnotherNetwork, incompatible, added, peer.ReachedThrough);
             result.Add(new SuperDropPeerView(peer.Id, hello.Name, hello, peer.Slot, peer.Placement, road, trusted, blocked, lookalike, incompatible, peer.LastSeen,
