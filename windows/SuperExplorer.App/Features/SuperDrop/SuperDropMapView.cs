@@ -41,6 +41,7 @@ public sealed class SuperDropMapView : IPaneView
     private double shrink = 1;
     private (double Cx, double Cy) centre;
     private string signature = "";
+    private ISuperDropPage? history;
 
     public SuperDropMapView(PaneContext pane)
     {
@@ -59,9 +60,16 @@ public sealed class SuperDropMapView : IPaneView
         AutomationProperties.SetAutomationId(listItem, "superdrop.page.list");
         switcher.Items.Add(mapItem);
         switcher.Items.Add(listItem);
+        history = SuperDropSeams.HistoryPage?.Invoke(window);
+        if (history is not null)
+        {
+            var historyItem = new SelectorBarItem { Text = "History", Tag = SuperDropPage.History };
+            AutomationProperties.SetAutomationId(historyItem, "superdrop.page.history");
+            switcher.Items.Add(historyItem);
+        }
         AutomationProperties.SetAutomationId(switcher, "superdrop.view-switch");
         AutomationProperties.SetName(switcher, "Show computers as");
-        switcher.SelectedItem = service.Settings.Page == SuperDropPage.List ? listItem : mapItem;
+        switcher.SelectedItem = switcher.Items.FirstOrDefault(i => (SuperDropPage)i.Tag == service.Settings.Page) ?? mapItem;
         switcher.SelectionChanged += (_, _) =>
         {
             if (switcher.SelectedItem?.Tag is SuperDropPage page) service.SetPage(page);
@@ -78,6 +86,11 @@ public sealed class SuperDropMapView : IPaneView
         root.Children.Add(scroll);
         Grid.SetRow(list.Element, 2);
         root.Children.Add(list.Element);
+        if (history is not null)
+        {
+            Grid.SetRow(history.Element, 2);
+            root.Children.Add(history.Element);
+        }
         Grid.SetRow(noticeHost, 3);
         root.Children.Add(noticeHost);
 
@@ -160,11 +173,13 @@ public sealed class SuperDropMapView : IPaneView
     private void Render()
     {
         var page = service.Settings.Page;
-        switcher.SelectedItem = switcher.Items.First(i => (SuperDropPage)i.Tag == page);
+        switcher.SelectedItem = switcher.Items.FirstOrDefault(i => (SuperDropPage)i.Tag == page) ?? switcher.Items.First();
         scroll.Visibility = page == SuperDropPage.Map ? Visibility.Visible : Visibility.Collapsed;
         list.Element.Visibility = page == SuperDropPage.List ? Visibility.Visible : Visibility.Collapsed;
+        if (history is not null) history.Element.Visibility = page == SuperDropPage.History ? Visibility.Visible : Visibility.Collapsed;
         RenderCards();
         RenderNotice();
+        if (page == SuperDropPage.History) history?.Render();
         if (page == SuperDropPage.List) list.Render();
         else if (loaded) RenderMap();
     }
@@ -448,7 +463,13 @@ internal sealed class SuperDropNodeView
         Button.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(OnMoved), true);
         Button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnReleased), true);
         Button.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => { pressed = false; }), true);
-        Button.Click += (_, _) => { if (!dragging) map.Select(id); };
+        Button.Click += (_, _) =>
+        {
+            if (dragging) return;
+            if (service.Peer(id) is { } here && SuperDropSeams.NodeClicked?.Invoke(window, here) == true) return;
+            map.Select(id);
+        };
+        SuperDropSeams.DecorateNode?.Invoke(window, Button, () => service.Peer(id));
         Button.GotFocus += (_, _) => { if (service.Selected != id) map.Select(id); };
         Button.KeyDown += OnKeyDown;
     }
@@ -524,6 +545,7 @@ internal sealed class SuperDropNodeView
                 break;
             case VirtualKey.Enter:
                 args.Handled = true;
+                if (service.Peer(id) is { } chosen && SuperDropSeams.NodeClicked?.Invoke(window, chosen) == true) break;
                 _ = SuperDropActions.SendAsync(window, service, id);
                 break;
             case VirtualKey.Escape:

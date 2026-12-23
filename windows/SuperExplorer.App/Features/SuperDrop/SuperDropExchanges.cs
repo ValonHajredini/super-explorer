@@ -62,6 +62,7 @@ public sealed partial class SuperDropExchanges
     /// <summary>Every change of what the cards, nodes and lists show (a transfer, a question, a pairing).</summary>
     public event Action? Changed;
     public int Answers { get; private set; }
+    public IReadOnlyList<string> ShownFromHistory { get; set; } = [];
     public List<object> AnswerLog { get; } = [];
     public string? LastRefusal { get; private set; }
     public List<string> Told { get; } = [];
@@ -137,7 +138,7 @@ public sealed partial class SuperDropExchanges
     }
 
     /// <summary>What this app says it can do (brief, "capabilities are earned"): only what the session layer completely does.</summary>
-    private static SuperDropEngineCapabilities Capabilities() => new() { Resume = true, Pair = true, Lines = 1 };
+    private static SuperDropEngineCapabilities Capabilities() => SuperDropEngineCapabilities.None;
 
     private Func<string, SuperDropVolumeFacts>? VolumeStandIn()
     {
@@ -196,8 +197,11 @@ public sealed partial class SuperDropExchanges
         return row;
     }
 
+    public int Syncs { get; private set; }
+
     public void Sync(SuperDropTransferBase transfer)
     {
+        Syncs++;
         var row = RowOf(transfer);
         if (transfer is SuperDropIncoming incoming) SyncIncoming(incoming, row);
         else if (transfer is SuperDropOutgoing outgoing) SyncOutgoing(outgoing, row);

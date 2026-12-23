@@ -69,7 +69,7 @@ public static class SuperDropMapText
 }
 
 /// <summary>Map or list: the choice is remembered (settings name <c>superdrop-view</c>).</summary>
-public enum SuperDropPage { Map, List }
+public enum SuperDropPage { Map, List, History }
 
 /// <summary>The small settings of the feature itself (<c>superdrop</c>): has it ever been opened, which form was last shown, was the real listener started.</summary>
 public sealed record SuperDropSettings(bool Used = false, SuperDropPage Page = SuperDropPage.Map, bool Listened = false)
@@ -78,7 +78,7 @@ public sealed record SuperDropSettings(bool Used = false, SuperDropPage Page = S
 
     public string ToJson() => JsonSerializer.Serialize(new Dictionary<string, object>
     {
-        ["used"] = Used, ["page"] = Page == SuperDropPage.List ? "list" : "map", ["listened"] = Listened,
+        ["used"] = Used, ["page"] = Page == SuperDropPage.List ? "list" : Page == SuperDropPage.History ? "history" : "map", ["listened"] = Listened,
     });
 
     /// <summary>A damaged file is a person who never opened it: the safe reading (nothing starts by itself).</summary>
@@ -91,7 +91,9 @@ public sealed record SuperDropSettings(bool Used = false, SuperDropPage Page = S
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return new();
             bool Flag(string key) => root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.True;
-            var page = root.TryGetProperty("page", out var p) && p.ValueKind == JsonValueKind.String && p.GetString() == "list" ? SuperDropPage.List : SuperDropPage.Map;
+            var page = root.TryGetProperty("page", out var p) && p.ValueKind == JsonValueKind.String
+                ? p.GetString() switch { "list" => SuperDropPage.List, "history" => SuperDropPage.History, _ => SuperDropPage.Map }
+                : SuperDropPage.Map;
             return new(Flag("used"), page, Flag("listened"));
         }
         catch (JsonException) { return new(); }
