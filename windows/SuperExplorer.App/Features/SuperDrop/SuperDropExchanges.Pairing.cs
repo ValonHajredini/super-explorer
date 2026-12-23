@@ -45,12 +45,16 @@ public sealed partial class SuperDropExchanges
     public List<object> PairingLog { get; } = [];
 
     /// <summary>"Trust…" with no file (§14.6).</summary>
-    public SuperDropPairingInfo? StartTrust(SuperDropId id)
+    public async void StartTrust(SuperDropId id)
     {
-        if (engine is null) return null;
-        var info = engine.StartTrust(id);
-        OnPairing(info);
-        return info;
+        if (engine is null) return;
+        var (info, sentence) = await engine.StartTrustAsync(id);
+        if (info is not null) { OnPairing(info); return; }
+        // Nothing answered, or it said no: the reason stands under the computer.
+        if (sentence is null) return;
+        pairingNotes[id.Text] = sentence;
+        SuperDropSeams.Refresh();
+        Changed?.Invoke();
     }
 
     public void Forget(SuperDropId id) => engine?.Forget(id);
