@@ -33,6 +33,7 @@ public class W54_SuperDropSendAnywhereTests
         {
             await pair.Sender.RightClickAsync("entry:" + file);
             var open = await pair.Sender.WaitUntilStateAsync("the menu", s => Menu(s).GetProperty("open").GetBoolean());
+            await Task.Delay(500);
             await pair.Sender.ScreenshotMenuAsync(Menu(open).GetProperty("helper").GetInt32(), "w_54-menu");
             await pair.Sender.SendAsync("contextmenu.close");
             await pair.Sender.WaitUntilStateAsync("closed", s => !Menu(s).GetProperty("open").GetBoolean());

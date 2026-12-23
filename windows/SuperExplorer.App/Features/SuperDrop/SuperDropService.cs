@@ -644,6 +644,9 @@ public sealed partial class SuperDropService
 
     private readonly HashSet<SuperDropId> typed = [];
 
+    /// <summary>A computer with a paused or no-contact transfer stays on the map, grey, until the transfer is over (set by the send lane).</summary>
+    public Func<SuperDropId, bool>? KeepOnMap { get; set; }
+
     /// <summary>A computer reached by its address joins the map until the app stops (or it is announced for real).</summary>
     public void AddByAddress(SuperDropId id, string name, string os, IPEndPoint endpoint, int version = SuperDropHello.ProtocolVersion, int oldest = 1, string? appVersion = null)
     {
@@ -750,6 +753,11 @@ public sealed partial class SuperDropService
         foreach (var id in book.Ordered.Select(p => p.Id).ToList())
         {
             if (announced.ContainsKey(id)) continue;
+            if (KeepOnMap?.Invoke(id) == true && lastKnown.TryGetValue(id, out var waiting) && !trust.IsTrusted(id))
+            {
+                book.MarkOffline(waiting, arrangement.Entry(id)?.Seen ?? now);
+                continue;
+            }
             if (trust.TrustedEntry(id) is { } entry && lastKnown.TryGetValue(id, out var last) && settled)
                 book.MarkOffline(last with { Name = entry.Name.Length == 0 ? last.Name : entry.Name }, arrangement.Entry(id)?.Seen ?? now);
             else if (trust.IsTrusted(id) && book.Peer(id) is { LastSeen: not null }) { }

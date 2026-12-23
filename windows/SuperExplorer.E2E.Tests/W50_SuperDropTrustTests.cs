@@ -24,6 +24,7 @@ public class W50_SuperDropTrustTests
         var mine = await CodeOn(pair.Sender, "superdrop.pair-code", pair.ReceiverId);
         Assert.Equal(Digits(mine), Digits(els.WithId("superdrop.pair-request.map.code")!.Name));
         pair.Receiver.Screenshot("w_50-code");
+        pair.Sender.Screenshot("w_50-code-asking");
 
         await pair.Sender.InvokeAsync("superdrop.pair-match:" + pair.ReceiverId);
         await pair.Receiver.WaitUntilAsync("They match", e => e.WithId("superdrop.pair-request.map.match") != null);

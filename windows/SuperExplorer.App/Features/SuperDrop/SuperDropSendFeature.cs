@@ -266,6 +266,16 @@ public static class SuperDropNodeStatus
             }
         }
 
+        // a transfer from this computer that waits for it (the computer is grey, the words are the same as the row's)
+        if (engine.Incoming.LastOrDefault(i => i.Peer.Id == id && i.State is SuperDropIncomingState.Paused or SuperDropIncomingState.NoContact) is { } waiting)
+        {
+            panel.Children.Add(Line(context, waiting.State == SuperDropIncomingState.NoContact ? $"No contact with {peer} for 24 hours" : $"Paused — waiting for {peer}", "superdrop.status:" + id.Text));
+            var cancelIncoming = new Button { Content = "Cancel", Padding = new Thickness(10, 2, 10, 2) };
+            AutomationProperties.SetAutomationId(cancelIncoming, "superdrop.cancel:" + id.Text);
+            cancelIncoming.Click += (_, _) => exchanges.CancelTransfer(waiting.TransferId);
+            panel.Children.Add(cancelIncoming);
+        }
+
         // the pairing with this computer (§14.3): the code, the two buttons, the result
         if (exchanges.PairingWith(id) is { Code: { } code, Incoming: false })
             panel.Children.Add(Line(context, $"Code {code}: check it above", "superdrop.pair-code:" + id.Text)); // the buttons are in the card at the top of the map

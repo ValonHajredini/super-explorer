@@ -92,6 +92,7 @@ public sealed partial class SuperDropExchanges
     private ISuperDropListenerHost? MakeHost(SuperDropService owner)
     {
         service = owner;
+        owner.KeepOnMap = id => engine?.Outgoing.Any(o => o.Peer.Id == id && IsPaused(o)) == true || engine?.Incoming.Any(i => i.Peer.Id == id && IsPaused(i)) == true;
         history = new SuperDropHistoryStore(new SuperDropSettingsFiles(services.Environment.UserData), isApp: true);
         engine = new SuperDropEngine(Options(owner));
         InstallNotifier();
@@ -201,7 +202,7 @@ public sealed partial class SuperDropExchanges
         public readonly string Key = "sd-" + Guid.NewGuid().ToString("N");
         public ExternalTransfer? External;
         public TransferRate Rate = new();
-        public bool Journaled, Settled, Notified;
+        public bool Journaled, Settled, Notified, Removed;
         public CancellationTokenSource? Dismiss;
         public bool QuestionShown;
         public bool Ended;
@@ -280,6 +281,7 @@ public sealed partial class SuperDropExchanges
         // a question that was declined, or that nobody answered, is no transfer: it has no row (the history keeps it)
         if (t is SuperDropIncoming { State: SuperDropIncomingState.Declined or SuperDropIncomingState.TimedOut } && row.External is null) return;
         row.Rate.Add(t.Bytes, (DateTimeOffset.UtcNow - t.Started).TotalSeconds);
+        if (row.Removed) return;
         var state = Describe(t, row, over);
         if (row.External is null || row.External.IsDismissed)
         {
@@ -346,7 +348,7 @@ public sealed partial class SuperDropExchanges
             waiting = true;
             line = IsNoContact(t) ? $"No contact with {peer} for 24 hours" : $"Paused — waiting for {peer}";
             actions.Add(new ExternalAction("Try again", () => engine?.TryAgain(t.TransferId)));
-            if (IsNoContact(t)) actions.Add(new ExternalAction("Remove", () => { engine?.Remove(t.TransferId); row.External?.Dismiss(); }));
+            if (IsNoContact(t)) actions.Add(new ExternalAction("Remove", () => { row.Removed = true; engine?.Remove(t.TransferId); row.External?.Dismiss(); }));
         }
         else if (t is SuperDropOutgoing { State: SuperDropOutgoingState.Preparing }) line = "Preparing…";
         else if (t is SuperDropOutgoing { State: SuperDropOutgoingState.Waiting } w)
