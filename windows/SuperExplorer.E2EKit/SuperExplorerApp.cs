@@ -88,7 +88,11 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
             start.Environment["SE_LAUNCHER_DEFAULTS"] = "terminal"; // never the developer's own apps in a launcher bar or a screenshot
             foreach (var (key, value) in env ?? new Dictionary<string, string>()) start.Environment[key] = value;
 
+            start.RedirectStandardError = true; // what a crash says (a stack overflow, a fail-fast) lands in <user data>\stderr.log
             var process = Process.Start(start) ?? throw new E2EException("The app did not start.");
+            var stderrFile = System.IO.Path.Combine(userData, "stderr.log");
+            process.ErrorDataReceived += (_, line) => { if (line.Data != null) try { File.AppendAllText(stderrFile, line.Data + "\n"); } catch (IOException) { } };
+            process.BeginErrorReadLine();
             app = new SuperExplorerApp(process, home, userData, pipe) { slot = slot };
             app.ownFixtures.AddRange(own);
         }
