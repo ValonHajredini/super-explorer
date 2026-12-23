@@ -222,7 +222,7 @@ public static class SuperDropNodeStatus
         }
 
         // the pairing with this computer (§14.3): the code, the two buttons, the result
-        if (exchanges.PairingWith(id) is { Code: { } code } pairing)
+        if (exchanges.PairingWith(id) is { Code: { } code, Incoming: false } pairing)
         {
             panel.Children.Add(Line(context, "Code " + code, "superdrop.pair-code:" + id.Text));
             if (pairing.NeedsPress)
