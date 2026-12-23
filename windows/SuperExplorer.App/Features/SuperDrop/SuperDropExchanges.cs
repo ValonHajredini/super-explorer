@@ -438,7 +438,19 @@ public sealed partial class SuperDropExchanges
     /// <summary>A second notification only for a person who has not seen it happen (§ NB3).</summary>
     private bool Quiet() => SuperDropNotificationRules.NotifyOutcome(appIsActive: AppActive(), hasWindow: windows.Any(w => !w.IsClosed));
 
-    internal Func<bool> ActiveProbe { get; set; } = () => true;
+    /// <summary>Is one of this app's windows the one in front? Under a test the app always says yes (a test moves it by <c>superdrop.test.app-inactive</c>); a real run asks Windows.</summary>
+    internal Func<bool> ActiveProbe { get; set; } = () => IsE2EProcess || ForegroundIsThisApp();
+
+    private static bool IsE2EProcess => Environment.GetEnvironmentVariable("SE_E2E") == "1";
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
+
+    private static bool ForegroundIsThisApp()
+    {
+        var front = GetForegroundWindow();
+        return front != 0 && GetWindowThreadProcessId(front, out var pid) != 0 && pid == (uint)Environment.ProcessId;
+    }
     private bool AppActive() => ActiveProbe();
 
     // ---- history (§18.4)

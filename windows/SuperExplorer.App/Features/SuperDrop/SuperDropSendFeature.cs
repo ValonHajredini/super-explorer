@@ -73,6 +73,13 @@ public sealed class SuperDropSendFeature : Feature
                 exchanges.ToastActivated(new Dictionary<string, string> { ["action"] = action, ["transferID"] = item.Id, ["path"] = item.Path ?? "" });
                 return Task.FromResult<object?>("pressed");
             }));
+        // the app believes it is in the background (a second notification is for a person who did not see it happen) or in front again
+        foreach (var (name, active) in new[] { ("app-inactive", false), ("app-active", true) })
+            app.TestCommands.Add(new TestCommandContribution("superdrop.test." + name, 26, (window, _) =>
+            {
+                SuperDropExchanges.For(window.Services).ActiveProbe = () => active;
+                return Task.FromResult<object?>("done");
+            }));
         app.TestCommands.Add(new TestCommandContribution("superdrop.test.connect-to", 24, async (window, _) =>
         {
             var file = Path.Combine(window.Services.Environment.UserData, "e2e-superdrop-connect.json");

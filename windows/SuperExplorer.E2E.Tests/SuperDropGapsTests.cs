@@ -204,6 +204,7 @@ public class SuperDropGapsTests
     public async Task W46_ShowOnAnArrivalOpensTheFolderWithTheFileSelected()
     {
         await using var pair = await W45_SuperDropSendTests.Pair.StartAsync();
+        await pair.Receiver.SendAsync("superdrop.test.app-inactive"); // nobody sees it arrive: the second notification is for that person
         pair.SenderFiles.Write("Arrived.txt", "here");
         await pair.SendAsync(pair.SenderFiles.At("Arrived.txt"));
         await pair.Receiver.WaitForElementAsync("superdrop.question.map.accept", TimeSpan.FromSeconds(20));
