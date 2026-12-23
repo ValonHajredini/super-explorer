@@ -207,6 +207,14 @@ public sealed class SuperDropTlsLine : IAsyncDisposable, IDisposable
         return WriteFrameCoreAsync(type, ReadOnlyMemory<byte>.Empty, payload, cancellation);
     }
 
+    /// <summary>Already-framed bytes (one or several whole frames, as <c>SuperDropFrame.Encode</c> makes them) written as one piece: no other frame can come in between (§15.7: a small file goes out in one write).</summary>
+    public async ValueTask WriteFramesAsync(ReadOnlyMemory<byte> frames, CancellationToken cancellation = default)
+    {
+        await _frameWrite.WaitAsync(cancellation).ConfigureAwait(false);
+        try { await WriteAsync(frames, cancellation).ConfigureAwait(false); }
+        finally { _frameWrite.Release(); }
+    }
+
     /// <summary>A data frame (type 2): the 8-byte big-endian offset in the file, then the bytes (at most 8 MiB of them).</summary>
     public ValueTask WriteDataFrameAsync(long offset, ReadOnlyMemory<byte> bytes, CancellationToken cancellation = default)
     {

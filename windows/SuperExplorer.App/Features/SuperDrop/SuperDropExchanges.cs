@@ -1,0 +1,526 @@
+using System.Runtime.CompilerServices;
+using Microsoft.UI.Dispatching;
+using SuperExplorer.App.Features.Transfers;
+using SuperExplorer.App.Model;
+using SuperExplorer.App.Services;
+using SuperExplorer.Core;
+using SuperExplorer.Core.SuperDrop;
+using SuperExplorer.Shell.SuperDrop;
+
+namespace SuperExplorer.App.Features.SuperDrop;
+
+/// <summary>What shows a question outside the app's window (a toast), and takes it away when it is answered elsewhere. A no-op until w_46 fills it.</summary>
+public interface ISuperDropNotifier
+{
+    /// <summary>A question waits for an answer.</summary>
+    void Question(SuperDropIncoming incoming, string? code);
+    /// <summary>It was answered (or withdrawn) somewhere else: the toast goes.</summary>
+    void Remove(string transferId);
+    /// <summary>Files arrived while nobody looked, or could not be saved.</summary>
+    void Outcome(SuperDropIncoming incoming, string title, string detail, string? showPath);
+    string Name { get; }
+}
+
+/// <summary>
+/// The app's use of the engine (w_45 and after): makes it, turns every transfer it holds into a row of the transfers list and, while a question
+/// waits, into a card; journals what arrived, remembers what happened (the history) and pauses everything when the app ends.
+/// Everything here runs on the UI thread; the engine's events are marshalled onto it.
+/// </summary>
+public sealed partial class SuperDropExchanges
+{
+    private static readonly ConditionalWeakTable<AppServices, SuperDropExchanges> All = [];
+
+    public static SuperDropExchanges For(AppServices services) => All.GetValue(services, s => new SuperDropExchanges(s));
+
+    /// <summary>Set by <see cref="SuperDropSendFeature"/> at registration: the service asks for its listener here.</summary>
+    internal static void Install() => SuperDropService.HostFactory = service => For(service.AppServices).MakeHost(service);
+
+    private readonly AppServices services;
+    private readonly DispatcherQueue queue;
+    private readonly TransferCenter center;
+    private readonly List<WindowContext> windows = [];
+    private readonly Dictionary<string, Row> rows = [];
+    private readonly HashSet<object> watching = [];
+    private readonly HashSet<string> recorded = [];
+    private SuperDropService? service;
+    private SuperDropEngine? engine;
+    private SuperDropHistoryStore? history;
+    private bool pauseHookAdded;
+
+    private SuperDropExchanges(AppServices services)
+    {
+        this.services = services;
+        queue = DispatcherQueue.GetForCurrentThread() ?? throw new InvalidOperationException("Super Drop's exchanges start on the UI thread.");
+        center = TransferCenter.For(services);
+        Notifier = new SuperDropNoNotifier();
+    }
+
+    public AppServices Services => services;
+    public SuperDropEngine? Engine => engine;
+    public ISuperDropNotifier Notifier { get; set; }
+    public bool IsE2E => services.Environment.IsE2E;
+    /// <summary>Every change of what the cards, nodes and lists show (a transfer, a question, a pairing).</summary>
+    public event Action? Changed;
+    public int Answers { get; private set; }
+    public List<object> AnswerLog { get; } = [];
+    public string? LastRefusal { get; private set; }
+    public List<string> Told { get; } = [];
+
+    private string? Env(string name) => IsE2E ? Environment.GetEnvironmentVariable(name) : null;
+
+    // ---- the windows (to select what arrived, to show a sentence)
+
+    public void Watch(WindowContext window)
+    {
+        if (windows.Contains(window)) return;
+        windows.Add(window);
+        window.WhenClosed(() => windows.Remove(window));
+    }
+
+    public IReadOnlyList<WindowContext> Windows => windows;
+    public WindowContext? Front => windows.FirstOrDefault(w => !w.IsClosed && w.Host is not null) ?? windows.FirstOrDefault();
+
+    // ---- making the engine
+
+    private ISuperDropListenerHost? MakeHost(SuperDropService owner)
+    {
+        service = owner;
+        history = new SuperDropHistoryStore(new SuperDropSettingsFiles(services.Environment.UserData), isApp: true);
+        try { engine = new SuperDropEngine(Options(owner)); }
+        catch (NotImplementedException) { engine = null; return null; } // until the sessions lane's engine is merged
+        engine.ListChanged += () => queue.TryEnqueue(SyncAll);
+        engine.QuestionAsked += incoming => queue.TryEnqueue(() => { Watching(incoming); Sync(incoming); });
+        engine.PairingAsked += info => queue.TryEnqueue(() => OnPairing(info));
+        owner.TrustWithdrawn += id => engine?.Forget(id);
+        engine.PeerSeen += seen => queue.TryEnqueue(() => OnPeerSeen(seen));
+        if (!pauseHookAdded)
+        {
+            pauseHookAdded = true;
+            // the last window closing, or quitting: what was accepted is paused on both sides (§13.3), never cancelled
+            center.AddPauseHook(() =>
+            {
+                try { engine?.PauseAllAsync().Wait(TimeSpan.FromSeconds(4)); }
+                catch (Exception e) when (e is AggregateException or ObjectDisposedException or InvalidOperationException) { }
+            });
+        }
+        return new EngineHost(engine, loopbackOnly: IsE2E);
+    }
+
+    private SuperDropEngineOptions Options(SuperDropService owner)
+    {
+        TimeSpan? Millis(string name) => int.TryParse(Env(name), out var ms) && ms > 0 ? TimeSpan.FromMilliseconds(ms) : null;
+        var defaults = new SuperDropEngineTimings();
+        var timings = new SuperDropEngineTimings
+        {
+            Answer = Millis("SE_SUPERDROP_ANSWER_TIMEOUT_MS") ?? defaults.Answer,
+            Pairing = Millis("SE_SUPERDROP_PAIRING_MS") ?? defaults.Pairing,
+            ContactLimit = Millis("SE_SUPERDROP_CONTACT_LIMIT_MS") ?? defaults.ContactLimit,
+        };
+        return new SuperDropEngineOptions
+        {
+            Identity = owner.Identity!,
+            Name = () => owner.MyName,
+            Endpoints = id => owner.EndpointsOf(id),
+            KnownPeer = id => owner.Peer(id) is { } p ? new SuperDropPeerRef(p.Id, p.Name, p.Hello.OS.Token) : null,
+            Admitter = owner.Admitter,
+            Trust = owner.Trust,
+            ReceiveFolder = () => owner.ReceiveResolution.Folder,
+            UserDataFolder = services.Environment.UserData,
+            Clock = () => owner.Clock(),
+            Capabilities = Capabilities(),
+            Timings = timings,
+            LoopbackOnly = IsE2E,
+            PreferredPort = int.TryParse(Env("SE_SUPERDROP_DEFAULT_PORT"), out var port) ? port : null,
+            AppVersion = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropExchanges).Assembly).Version,
+            Volume = IsE2E ? VolumeStandIn() : null,
+        };
+    }
+
+    /// <summary>What this app says it can do (brief, "capabilities are earned"): only what the session layer completely does.</summary>
+    private static SuperDropEngineCapabilities Capabilities() => new() { Resume = true, Pair = true, Lines = 1 };
+
+    private Func<string, SuperDropVolumeFacts>? VolumeStandIn()
+    {
+        long? free = long.TryParse(Env("SE_SUPERDROP_FREE_BYTES"), out var f) ? f : null;
+        long? max = long.TryParse(Env("SE_SUPERDROP_MAX_FILE_BYTES"), out var m) ? m : null;
+        return free is null && max is null ? null : path => { var real = SuperDropVolume.Read(path); return real with { FreeBytes = free ?? real.FreeBytes, MaxFileSize = max ?? real.MaxFileSize }; };
+    }
+
+    /// <summary>The service's listener is the engine.</summary>
+    private sealed class EngineHost(SuperDropEngine engine, bool loopbackOnly) : ISuperDropListenerHost
+    {
+        public int Port => engine.Port;
+        public bool WillAskFirewall => !loopbackOnly;
+        public Task StartAsync() => engine.StartAsync();
+        public Task StopAsync() => engine.PauseAllAsync();
+    }
+
+    // ---- following the engine
+
+    private void Watching(SuperDropTransferBase transfer)
+    {
+        if (watching.Add(transfer)) transfer.Changed += _ => queue.TryEnqueue(() => Sync(transfer));
+    }
+
+    private void SyncAll()
+    {
+        if (engine is null) return;
+        foreach (var incoming in engine.Incoming.ToList()) { Watching(incoming); Sync(incoming); }
+        foreach (var outgoing in engine.Outgoing.ToList()) { Watching(outgoing); Sync(outgoing); }
+        foreach (var info in engine.Pairings.ToList()) if (info.Alone) OnPairing(info);
+        SuperDropSeams.Refresh();
+        Changed?.Invoke();
+    }
+
+    /// <summary>A computer the engine learned something about on an authenticated line (a rename, a key): the trust store keeps the name and key.</summary>
+    private void OnPeerSeen(SuperDropPeerRef seen)
+    {
+        service?.ChangeTrust(book => { if (book.IsTrusted(seen.Id)) book.NoteName(seen.Id, seen.Name); });
+    }
+
+    // ---- one transfer
+
+    private sealed class Row
+    {
+        public ExternalTransfer? External;
+        public TransferRate Rate = new();
+        public bool Journaled, Settled, Notified;
+        public CancellationTokenSource? Dismiss;
+        public bool QuestionShown;
+        public bool Ended;
+    }
+
+    private Row RowOf(SuperDropTransferBase transfer)
+    {
+        if (!rows.TryGetValue(transfer.TransferId, out var row)) rows[transfer.TransferId] = row = new Row();
+        return row;
+    }
+
+    public void Sync(SuperDropTransferBase transfer)
+    {
+        var row = RowOf(transfer);
+        if (transfer is SuperDropIncoming incoming) SyncIncoming(incoming, row);
+        else if (transfer is SuperDropOutgoing outgoing) SyncOutgoing(outgoing, row);
+        SuperDropSeams.Refresh();
+        Changed?.Invoke();
+    }
+
+    private void SyncIncoming(SuperDropIncoming t, Row row)
+    {
+        var key = t.TransferId;
+        if (t.State == SuperDropIncomingState.Asking && t.Question.IsOpen)
+        {
+            if (!row.QuestionShown)
+            {
+                row.QuestionShown = true;
+                center.SetQuestion(key, () => new SuperDropQuestionCard(this, t, SuperDropCardStyle.Popover));
+                Notifier.Question(t, t.Pairing?.Code);
+            }
+            else center.SetQuestion(key, () => new SuperDropQuestionCard(this, t, SuperDropCardStyle.Popover));
+            return;
+        }
+        if (row.QuestionShown)
+        {
+            row.QuestionShown = false;
+            center.RemoveQuestion(key);
+            Notifier.Remove(key);
+        }
+        var accepted = t.AcceptedWithoutAsking || t.Question.Answered == SuperDropAnswer.Accept || t.State is SuperDropIncomingState.Receiving or SuperDropIncomingState.Saved
+            or SuperDropIncomingState.Paused or SuperDropIncomingState.NoContact;
+        if (accepted) Show(t, row);
+        if (t.State == SuperDropIncomingState.Saved && !row.Journaled)
+        {
+            row.Journaled = true;
+            Arrived(t);
+        }
+        if (IsOver(t) && !row.Ended) { row.Ended = true; Record(t); OutcomeNotice(t); }
+    }
+
+    private void SyncOutgoing(SuperDropOutgoing t, Row row)
+    {
+        Show(t, row);
+        if (IsOver(t) && !row.Ended) { row.Ended = true; Record(t); }
+    }
+
+    private static bool IsOver(SuperDropIncoming t) => t.State is SuperDropIncomingState.Saved or SuperDropIncomingState.Declined or SuperDropIncomingState.TimedOut
+        or SuperDropIncomingState.Cancelled or SuperDropIncomingState.Failed;
+
+    private static bool IsOver(SuperDropOutgoing t) => t.State is SuperDropOutgoingState.Sent or SuperDropOutgoingState.Declined or SuperDropOutgoingState.NoAnswer
+        or SuperDropOutgoingState.Cancelled or SuperDropOutgoingState.Failed;
+
+    private static bool IsPaused(SuperDropTransferBase t) => t is SuperDropIncoming { State: SuperDropIncomingState.Paused or SuperDropIncomingState.NoContact }
+        or SuperDropOutgoing { State: SuperDropOutgoingState.Paused or SuperDropOutgoingState.NoContact };
+
+    private static bool IsNoContact(SuperDropTransferBase t) => t is SuperDropIncoming { State: SuperDropIncomingState.NoContact } or SuperDropOutgoing { State: SuperDropOutgoingState.NoContact };
+
+    private void Show(SuperDropTransferBase t, Row row)
+    {
+        var over = t is SuperDropIncoming i ? IsOver(i) : IsOver((SuperDropOutgoing)t);
+        // a question that was declined, or that nobody answered, is no transfer: it has no row (the history keeps it)
+        if (t is SuperDropIncoming { State: SuperDropIncomingState.Declined or SuperDropIncomingState.TimedOut } && row.External is null) return;
+        row.Rate.Add(t.Bytes, (DateTimeOffset.UtcNow - t.Started).TotalSeconds);
+        var state = Describe(t, row, over);
+        if (row.External is null || row.External.IsDismissed)
+        {
+            row.External = center.BeginExternal(t.TransferId, state, () => engine?.Cancel(t.TransferId), Math.Max(1, t.TotalBytes));
+            if (over) row.External.Stay(state);
+            return;
+        }
+        if (over || IsPaused(t))
+        {
+            if (over) row.External.Stay(state); else row.External.Update(state);
+        }
+        else row.External.Update(state);
+        if (over) ScheduleDismiss(t, row);
+    }
+
+    private void ScheduleDismiss(SuperDropTransferBase t, Row row)
+    {
+        // "Sent" / "Saved" with nothing more to say leaves by itself; every other ending stays until the person removes it
+        var plain = t is SuperDropIncoming { State: SuperDropIncomingState.Saved } or SuperDropOutgoing { State: SuperDropOutgoingState.Sent } && t.NamesChanged is null or { Count: 0 };
+        if (!plain || row.Dismiss is not null) return;
+        row.Dismiss = new CancellationTokenSource();
+        var token = row.Dismiss.Token;
+        var wait = IsE2E ? TimeSpan.FromSeconds(int.TryParse(Env("SE_SUPERDROP_ROW_SECONDS"), out var s) ? s : 8) : TimeSpan.FromSeconds(8);
+        _ = Task.Delay(wait, token).ContinueWith(_ => queue.TryEnqueue(() => row.External?.Dismiss()), token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+    }
+
+    internal static string LabelOf(SuperDropTransferBase t) => t switch
+    {
+        SuperDropIncoming { Offer: { } offer } => SuperDropOfferText.Label(offer),
+        SuperDropOutgoing { Offer: { } offer } => SuperDropOfferText.Label(offer),
+        SuperDropOutgoing o when o.Sources.Count == 1 => Path.GetFileName(o.Sources[0].TrimEnd('\\', '/')),
+        SuperDropOutgoing o => Formatting.ItemCount(o.Sources.Count),
+        _ => "files",
+    };
+
+    internal static string Plain(string text) => SuperDropNotificationText.OneLine(text);
+
+    private ExternalState Describe(SuperDropTransferBase t, Row row, bool over)
+    {
+        var incoming = t is SuperDropIncoming;
+        var peer = Plain(t.Peer.Name);
+        var title = incoming ? $"Receiving “{LabelOf(t)}” from {peer}" : $"Sending “{LabelOf(t)}” to {peer}";
+        var actions = new List<ExternalAction>();
+        string line;
+        double? fraction = null;
+        var waiting = false;
+        if (over)
+        {
+            line = EndSentence(t, peer);
+            if (t.NamesChanged is { Count: > 0 } names)
+            {
+                var changed = NamesSentence(names.Count, incoming, peer);
+                line = line is "Sent" or "Saved" ? changed : line + " — " + changed;
+                actions.Add(new ExternalAction("Show", () => _ = ShowNamesAsync(t, names)));
+            }
+            if (t is SuperDropIncoming { State: SuperDropIncomingState.Saved } saved && saved.SavedPaths.Count > 0)
+                actions.Add(new ExternalAction("Show in Explorer", () => ShowInExplorer(saved.SavedPaths)));
+            actions.Add(new ExternalAction("Remove", () => { row.External?.Dismiss(); row.Dismiss?.Cancel(); }));
+            title = title.Replace("Receiving", "Received", StringComparison.Ordinal).Replace("Sending", "Sent", StringComparison.Ordinal);
+            if (t.State() is "declined" or "noanswer" or "cancelled" or "failed") title = incoming ? $"“{LabelOf(t)}” from {peer}" : $"“{LabelOf(t)}” to {peer}";
+        }
+        else if (IsPaused(t))
+        {
+            waiting = true;
+            line = IsNoContact(t) ? $"No contact with {peer} for 24 hours" : $"Paused — waiting for {peer}";
+            actions.Add(new ExternalAction("Try again", () => engine?.TryAgain(t.TransferId)));
+            if (IsNoContact(t)) actions.Add(new ExternalAction("Remove", () => engine?.Remove(t.TransferId)));
+        }
+        else if (t is SuperDropOutgoing { State: SuperDropOutgoingState.Preparing }) line = "Preparing…";
+        else if (t is SuperDropOutgoing { State: SuperDropOutgoingState.Waiting } w)
+        {
+            waiting = w.QueuePosition > 0;
+            line = w.QueuePosition > 0 ? "Waiting for the transfer before it…" : $"Waiting for {peer} to answer…";
+        }
+        else
+        {
+            var speed = row.Rate.BytesPerSecond > 0 && t.Bytes > 0 ? row.Rate.BytesPerSecond : (double?)null;
+            string? left = null;
+            if (speed is { } s && t.TotalBytes > t.Bytes && (DateTimeOffset.UtcNow - t.Started) > TransferText.TimeLeftAfter) left = TransferText.TimeLeft((t.TotalBytes - t.Bytes) / s);
+            line = TransferText.ProgressLine(t.Bytes, t.TotalBytes > 0 ? t.TotalBytes : null, speed, left);
+            if (speed is { } rate && t.Road is { } road && SuperDropRoads.Word(road) is not null)
+            {
+                var plain = TransferText.Speed(rate);
+                line = line.Replace(plain, SuperDropRoads.Line(plain, road), StringComparison.Ordinal);
+            }
+            fraction = t.TotalBytes > 0 ? Math.Clamp((double)t.Bytes / t.TotalBytes, 0, 1) : null;
+        }
+        var current = t.CurrentFile is { Length: > 0 } file ? Plain(file) : "";
+        if (SuperDropOfferText.Links(t.Links) is { } links) current = current.Length == 0 ? links : current + " · " + links;
+        return new ExternalState(title) { Line = line, Current = current, Fraction = fraction, Waiting = waiting, Actions = actions };
+    }
+
+    private static string EndSentence(SuperDropTransferBase t, string peer)
+    {
+        if (t.Sentence is { Length: > 0 } said) return said;
+        var incoming = t is SuperDropIncoming;
+        if (t.Outcome is { } outcome)
+            return incoming ? SuperDropWireOutcomeText.ForReceiver(outcome, peer) : SuperDropWireOutcomeText.ForSender(outcome, peer, t.TotalBytes);
+        return t switch
+        {
+            SuperDropIncoming { State: SuperDropIncomingState.Saved } => "Saved",
+            SuperDropOutgoing { State: SuperDropOutgoingState.Sent } => "Sent",
+            SuperDropIncoming { State: SuperDropIncomingState.Declined } or SuperDropOutgoing { State: SuperDropOutgoingState.Declined } => "Declined",
+            SuperDropIncoming { State: SuperDropIncomingState.TimedOut } or SuperDropOutgoing { State: SuperDropOutgoingState.NoAnswer } => "No answer",
+            SuperDropIncoming { State: SuperDropIncomingState.Cancelled } or SuperDropOutgoing { State: SuperDropOutgoingState.Cancelled } => "Cancelled",
+            _ => "Failed",
+        };
+    }
+
+    internal static string NamesSentence(int count, bool incoming, string peer) => incoming
+        ? (count == 1 ? "1 name was changed to fit this PC" : $"{count} names were changed to fit this PC")
+        : (count == 1 ? $"1 name was changed on {peer}" : $"{count} names were changed on {peer}");
+
+    // ---- what arrived
+
+    private void Arrived(SuperDropIncoming t)
+    {
+        if (t.SavedPaths.Count == 0) return;
+        services.Journal.Record(JournalOp.Receive, t.SavedPaths.Select(p => new JournalItem(null, PathUtil.Normalize(p))).ToList());
+        _ = SelectArrivalsAsync(t.SavedPaths);
+    }
+
+    /// <summary>What arrived is selected in every pane that shows its folder.</summary>
+    private async Task SelectArrivalsAsync(IReadOnlyList<string> paths)
+    {
+        foreach (var window in windows.ToList())
+        {
+            if (window.IsClosed) continue;
+            foreach (var pane in window.Model.State.Tabs.SelectMany(t => t.Panes).Where(p => p.ListsFolder).ToList())
+            {
+                var here = paths.Where(p => PathUtil.Same(PathUtil.Parent(p), pane.Path)).Select(PathUtil.Normalize).ToList();
+                if (here.Count == 0) continue;
+                await window.Model.ReloadAsync(pane.Id);
+                window.Model.SetSelection(pane.Id, here);
+            }
+        }
+    }
+
+    private void OutcomeNotice(SuperDropIncoming t)
+    {
+        var peer = Plain(t.Peer.Name);
+        var folder = Path.GetFileName(t.DestinationFolder.TrimEnd('\\', '/'));
+        switch (t.State)
+        {
+            case SuperDropIncomingState.Saved when t.SavedPaths.Count > 0 && Quiet():
+                Notifier.Outcome(t, $"{Path.GetFileName(t.SavedPaths[0])} arrived from “{peer}”", folder.Length > 0 ? "Saved in " + folder : "Saved", t.SavedPaths[0]);
+                break;
+            case SuperDropIncomingState.Failed when Quiet():
+                Notifier.Outcome(t, $"{LabelOf(t)} from “{peer}” could not be saved", EndSentence(t, peer), null);
+                break;
+            case SuperDropIncomingState.Cancelled when Quiet() && t.Question.Answered == SuperDropAnswer.Accept:
+                Notifier.Outcome(t, $"“{peer}” cancelled sending {LabelOf(t)}", "Nothing was saved.", null);
+                break;
+        }
+    }
+
+    /// <summary>A second notification only for a person who has not seen it happen (§ NB3).</summary>
+    private bool Quiet() => SuperDropNotificationRules.NotifyOutcome(appIsActive: AppActive(), hasWindow: windows.Any(w => !w.IsClosed));
+
+    internal Func<bool> ActiveProbe { get; set; } = () => true;
+    private bool AppActive() => ActiveProbe();
+
+    // ---- history (§18.4)
+
+    private void Record(SuperDropTransferBase t)
+    {
+        if (history is null || !recorded.Add(t.TransferId)) return;
+        var incoming = t is SuperDropIncoming;
+        var peer = Plain(t.Peer.Name);
+        var outcome = t switch
+        {
+            SuperDropIncoming { State: SuperDropIncomingState.Saved } => SuperDropOutcome.Received,
+            SuperDropOutgoing { State: SuperDropOutgoingState.Sent } => SuperDropOutcome.Sent,
+            SuperDropIncoming { State: SuperDropIncomingState.Declined } or SuperDropOutgoing { State: SuperDropOutgoingState.Declined } => SuperDropOutcome.Declined,
+            SuperDropIncoming { State: SuperDropIncomingState.TimedOut } or SuperDropOutgoing { State: SuperDropOutgoingState.NoAnswer } => SuperDropOutcome.NoAnswer,
+            SuperDropIncoming { State: SuperDropIncomingState.Cancelled } or SuperDropOutgoing { State: SuperDropOutgoingState.Cancelled } => SuperDropOutcome.Cancelled,
+            _ => SuperDropOutcome.Failed,
+        };
+        var names = t switch
+        {
+            SuperDropIncoming { Offer: { } offer } => SuperDropOfferText.TopNames(offer).Select(n => n.Name).ToList(),
+            SuperDropOutgoing o => o.Sources.Select(p => Path.GetFileName(p.TrimEnd('\\', '/'))).ToList(),
+            _ => [],
+        };
+        IEnumerable<string> paths = t switch { SuperDropIncoming i => i.SavedPaths, SuperDropOutgoing o => o.Sources, _ => [] };
+        history.Record(new SuperDropHistoryEntry(t.TransferId, DateTimeOffset.UtcNow, incoming ? SuperDropDirection.Received : SuperDropDirection.Sent, outcome,
+            t.Peer.Id.Text, peer, names, t.TotalBytes > 0 ? t.TotalBytes : t.Offer?.Size ?? 0,
+            outcome == SuperDropOutcome.Failed ? EndSentence(t, peer) : null, paths));
+        HistoryChanged?.Invoke();
+    }
+
+    public event Action? HistoryChanged;
+    public SuperDropHistoryStore? History => history ??= new SuperDropHistoryStore(new SuperDropSettingsFiles(services.Environment.UserData), isApp: true);
+
+    // ---- answering
+
+    /// <summary>The one way a question is answered (the card, the toast, a test): the first answer counts.</summary>
+    public bool Answer(SuperDropIncoming incoming, SuperDropAnswer answer, SuperDropAnswerRoute route)
+    {
+        var counted = engine?.Answer(incoming.TransferId, answer, route) ?? false;
+        Answers++;
+        AnswerLog.Add(new { transferId = incoming.TransferId, via = route.ToString().ToLowerInvariant(), outcome = answer.ToString().ToLowerInvariant(), counted });
+        Sync(incoming);
+        return counted;
+    }
+
+    public bool Answer(string transferId, SuperDropAnswer answer, SuperDropAnswerRoute route) =>
+        engine?.Incoming.FirstOrDefault(i => i.TransferId == transferId) is { } incoming && Answer(incoming, answer, route);
+
+    public IReadOnlyList<SuperDropIncoming> OpenQuestions =>
+        engine?.Incoming.Where(i => i.State == SuperDropIncomingState.Asking && i.Question.IsOpen).ToList() ?? [];
+
+    public IReadOnlyList<SuperDropPairingInfo> OpenPairingRequests =>
+        engine?.Pairings.Where(p => p.Alone && p.Incoming && p.Result is null).ToList() ?? [];
+
+    // ---- sending
+
+    public SuperDropOutgoing? Send(SuperDropId to, IReadOnlyList<string> paths)
+    {
+        if (engine is null || paths.Count == 0) return null;
+        var outgoing = engine.Send(to, paths);
+        Watching(outgoing);
+        Sync(outgoing);
+        return outgoing;
+    }
+
+    public void CancelTransfer(string transferId) => engine?.Cancel(transferId);
+
+    // ---- showing things
+
+    public void ShowInExplorer(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0 || Front is not { } window) return;
+        var folder = PathUtil.Parent(paths[0]);
+        var pane = window.Model.ActivePane;
+        if (window.Host is { } host && !PathUtil.Same(pane.Path, folder)) host.OpenTab(folder, window);
+        _ = SelectArrivalsAsync(paths);
+    }
+
+    private async Task ShowNamesAsync(SuperDropTransferBase t, SuperDropNamesReport names)
+    {
+        if (Front is not { } window) return;
+        await SuperDropNamesDialog.ShowAsync(window, t, names);
+    }
+}
+
+/// <summary>Nothing shows a question outside the window until the notifications feature (w_46) replaces it.</summary>
+internal sealed class SuperDropNoNotifier : ISuperDropNotifier
+{
+    public string Name => "none";
+    public void Question(SuperDropIncoming incoming, string? code) { }
+    public void Remove(string transferId) { }
+    public void Outcome(SuperDropIncoming incoming, string title, string detail, string? showPath) { }
+}
+
+internal static class SuperDropStateWords
+{
+    /// <summary>The state in one lower-case word, for the row's wording and the test state.</summary>
+    public static string State(this SuperDropTransferBase t) => t switch
+    {
+        SuperDropIncoming i => i.State.ToString().ToLowerInvariant(),
+        SuperDropOutgoing o => o.State.ToString().ToLowerInvariant(),
+        _ => "",
+    };
+}
