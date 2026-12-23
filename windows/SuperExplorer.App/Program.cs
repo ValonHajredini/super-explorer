@@ -16,10 +16,27 @@ public static class Program
     /// <summary>The environment, read once (a release build clears the SE_* variables as it reads them).</summary>
     internal static AppEnvironment? Environment { get; private set; }
 
+    /// <summary>
+    /// <c>SE_REAL_MDNS=1 SuperExplorer.exe --superdrop-real-check &lt;user data&gt; [seconds]</c>: the real Super Drop composition for a throwaway identity, looked at for a few seconds
+    /// and reported as one JSON line (a test's tool; it connects to nothing and listens only on loopback). Does nothing without the variable.
+    /// </summary>
+    private static int RealCheck(string[] args)
+    {
+        if (System.Environment.GetEnvironmentVariable("SE_REAL_MDNS") != "1") return 2;
+        var at = Array.IndexOf(args, SuperExplorer.Shell.SuperDrop.SuperDropRealCheck.Argument);
+        var userData = args.ElementAtOrDefault(at + 1) ?? throw new ArgumentException("a throwaway user data folder");
+        var seconds = int.TryParse(args.ElementAtOrDefault(at + 2), out var n) ? n : 8;
+        var json = SuperExplorer.Shell.SuperDrop.SuperDropRealCheck.RunAsync(userData, seconds).GetAwaiter().GetResult().ToJson();
+        File.WriteAllText(Path.Combine(userData, "real-check.json"), json); // a GUI program's output is not always reachable: the answer is a file too
+        Console.Out.WriteLine(json);
+        return 0;
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
         if (args.Contains(MenuHost.Argument)) return MenuHost.Run(args);
+        if (args.Contains(SuperExplorer.Shell.SuperDrop.SuperDropRealCheck.Argument)) return RealCheck(args);
 #if SE_TEST_SEAMS
         const bool testSeams = true;
 #else

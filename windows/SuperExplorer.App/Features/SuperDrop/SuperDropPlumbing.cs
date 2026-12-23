@@ -78,19 +78,6 @@ public sealed class SuperDropPlaceholderListener(bool loopbackOnly) : ISuperDrop
     }
 }
 
-/// <summary>Finds nobody and announces nothing: an e2e app with no network folder, and a build that has no real transport yet.</summary>
-public sealed class SuperDropQuietTransport(string? problem = null) : ISuperDropTransport
-{
-    public event Action<SuperDropFoundService>? Found { add { } remove { } }
-    public event Action<string>? Gone { add { } remove { } }
-    public event Action<SuperDropTransportStatus>? StatusChanged { add { } remove { } }
-    public SuperDropTransportStatus Status => new(false, false, problem);
-    public void StartBrowsing() { }
-    public Task AnnounceAsync(SuperDropId id, byte[] txt, int port, CancellationToken cancel = default) => Task.CompletedTask;
-    public Task WithdrawAsync(CancellationToken cancel = default) => Task.CompletedTask;
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-}
-
 /// <summary>What the connections of this PC are, for §16.5: each with its fingerprint and Windows' category.</summary>
 public interface ISuperDropNetworks
 {
@@ -116,97 +103,13 @@ public sealed class SuperDropFakeNetworkSource(string userData, string? fromEnvi
     public string Describe() => Text() ?? SuperDropFakeNetworks.Default;
 }
 
-/// <summary>
-/// The connections of this PC, read the way Windows keeps them: every adapter that is up, is Ethernet or Wi-Fi and has a gateway (never the
-/// Hyper-V / WSL virtual switches), the gateway's hardware address from the ARP table, and the network's category (Public / Private / Domain) from
-/// the profile Windows saved for that gateway. A category that cannot be read counts as Public (§16.5). Nothing is written, nothing is asked.
-/// </summary>
+/// <summary>The real source of networks: the platform lane's probes (virtual adapters ignored, category from the Network List Manager). Kept as a thin type so nothing that names it breaks.</summary>
 public sealed class SuperDropWindowsNetworks : ISuperDropNetworks
 {
-    [System.Runtime.InteropServices.DllImport("iphlpapi.dll", ExactSpelling = true)]
-    private static extern int SendARP(uint destination, uint source, byte[] mac, ref int length);
-
     public string Describe() => "windows";
 
-    public IReadOnlyList<SuperDropWindowsLink> Read()
-    {
-        var links = new List<SuperDropWindowsLink>();
-        try
-        {
-            var categories = Categories();
-            foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (adapter.OperationalStatus != OperationalStatus.Up) continue;
-                if (adapter.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet)) continue;
-                var text = adapter.Name + " " + adapter.Description;
-                if (text.Contains("vEthernet", StringComparison.OrdinalIgnoreCase) || text.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase)
-                    || text.Contains("WSL", StringComparison.OrdinalIgnoreCase) || text.Contains("VirtualBox", StringComparison.OrdinalIgnoreCase)
-                    || text.Contains("VMware", StringComparison.OrdinalIgnoreCase)) continue;
-                var properties = adapter.GetIPProperties();
-                var gateway = properties.GatewayAddresses.FirstOrDefault(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any))?.Address;
-                var wired = adapter.NetworkInterfaceType != NetworkInterfaceType.Wireless80211;
-                var addresses = properties.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork).Select(a => a.Address.ToString()).ToList();
-                var mac = gateway is null ? null : GatewayMac(gateway);
-                var link = SuperDropNetworkFingerprint.Link(new SuperDropNetworkInputs(gateway?.ToString(), mac, wired, addresses));
-                bool? isPublic = mac is not null && categories.TryGetValue(mac, out var category) ? category == 0 : null;
-                links.Add(new SuperDropWindowsLink(link, isPublic));
-            }
-        }
-        catch (Exception e) when (e is NetworkInformationException or UnauthorizedAccessException or System.Security.SecurityException) { }
-        return links;
-    }
+    public IReadOnlyList<SuperDropWindowsLink> Read() => SuperDropProbes.ReadLinks();
 
-    private static string? GatewayMac(IPAddress gateway)
-    {
-        try
-        {
-            var mac = new byte[6];
-            var length = mac.Length;
-            var destination = BitConverter.ToUInt32(gateway.GetAddressBytes(), 0);
-            return SendARP(destination, 0, mac, ref length) == 0 && length == 6 ? string.Join(':', mac.Select(b => b.ToString("x2"))) : null;
-        }
-        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return null; }
-    }
-
-    /// <summary>Gateway hardware address → category (0 Public, 1 Private, 2 Domain) from <c>NetworkList\Signatures</c> and <c>Profiles</c>.</summary>
-    private static Dictionary<string, int> Categories()
-    {
-        var result = new Dictionary<string, int>();
-        try
-        {
-            using var root = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
-            using var list = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList");
-            if (list is null) return result;
-            foreach (var kind in new[] { "Unmanaged", "Managed" })
-            {
-                using var signatures = list.OpenSubKey(@"Signatures\" + kind);
-                if (signatures is null) continue;
-                foreach (var name in signatures.GetSubKeyNames())
-                {
-                    using var signature = signatures.OpenSubKey(name);
-                    if (signature?.GetValue("DefaultGatewayMac") is not byte[] { Length: 6 } mac || signature.GetValue("ProfileGuid") is not string guid) continue;
-                    using var profile = list.OpenSubKey(@"Profiles\" + guid);
-                    if (profile?.GetValue("Category") is int category) result[string.Join(':', mac.Select(b => b.ToString("x2")))] = category;
-                }
-            }
-        }
-        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException) { }
-        return result;
-    }
-
-    /// <summary>The IPv4 addresses another computer can use to reach this one (Ethernet and Wi-Fi, never loopback or tunnels; §19.4).</summary>
-    public static IReadOnlyList<string> LocalAddresses()
-    {
-        try
-        {
-            var adapters = NetworkInterface.GetAllNetworkInterfaces()
-                .Where(a => a.OperationalStatus == OperationalStatus.Up
-                    && a.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet)
-                .Where(a => !(a.Name + a.Description).Contains("vEthernet", StringComparison.OrdinalIgnoreCase) && !(a.Name + a.Description).Contains("WSL", StringComparison.OrdinalIgnoreCase))
-                .SelectMany(a => a.GetIPProperties().UnicastAddresses
-                    .Where(u => u.Address.AddressFamily == AddressFamily.InterNetwork).Select(u => (a.Name, u.Address.ToString())));
-            return SuperDropLocalAddresses.Choose(adapters);
-        }
-        catch (NetworkInformationException) { return []; }
-    }
+    /// <summary>The IPv4 addresses another computer can use to reach this one (never loopback, tunnels or virtual switches).</summary>
+    public static IReadOnlyList<string> LocalAddresses() => SuperDropAdapters.LanAddresses(SuperDropAdapters.Read());
 }
