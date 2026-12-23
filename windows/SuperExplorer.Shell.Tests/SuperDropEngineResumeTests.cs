@@ -333,4 +333,69 @@ public class SuperDropEngineResumeTests(ITestOutputHelper output)
         Assert.Equal("No answer", sent.Sentence);
         Assert.Empty(EngineRig.Left(b.Inbox.Path));
     }
+
+    [Fact]
+    public async Task MoreBytesOnDiskThanTheRecordSaysAreCutOffAndTheHashStillComesOutRight()
+    {
+        await using var rig = new EngineRig();
+        var (a, b, proxy) = await PairOfNodesAsync(rig);
+        var fx = rig.Folder();
+        var file = RandomFile(fx, "big.bin", 32L << 20);
+        var (sent, q) = await StartAndAcceptAsync(a, b, file);
+        await EngineRig.WaitAsync(() => q.Bytes > 26L << 20, "part arrived", 60);
+        await CutAndPauseAsync(proxy, sent, q);
+        // a crash may leave more in the partial file than the record says (§13.5 rule 3): junk is appended after the record
+        var holder = Directory.EnumerateDirectories(b.Inbox.Path, ".se-*").Single();
+        using (var f = new FileStream(Directory.GetFiles(holder, "big.bin").Single(), FileMode.Append)) f.Write(new byte[8 << 20].Select(_ => (byte)0xEE).ToArray());
+        await GoOnAsync(a, b, proxy, sent, q);
+        Assert.Equal(SuperDropOutgoingState.Sent, sent.State);
+        Assert.Equal(Sha(file), Sha(Path.Combine(b.Inbox.Path, "big.bin")));
+    }
+
+    [Fact]
+    public async Task ADamagedRecordMeansTheTransferCannotGoOnAndTheSenderIsToldItIsGone()
+    {
+        await using var rig = new EngineRig();
+        var (a, b, proxy) = await PairOfNodesAsync(rig);
+        var fx = rig.Folder();
+        var file = RandomFile(fx, "big.bin", 32L << 20);
+        var (sent, q) = await StartAndAcceptAsync(a, b, file);
+        await EngineRig.WaitAsync(() => q.Bytes > 8L << 20, "part arrived", 60);
+        await a.Engine.PauseAllAsync();
+        await b.Engine.PauseAllAsync();
+        var holder = Directory.EnumerateDirectories(b.Inbox.Path, ".se-*").Single();
+        File.WriteAllText(Path.Combine(holder, ".resume.json"), "{ not json");
+        await b.RestartAsync();
+        await a.RestartAsync();
+        Assert.Empty(Directory.EnumerateDirectories(b.Inbox.Path, ".se-*"));
+        var sent2 = a.Engine.Outgoing.Single(o => !o.IsFinished || o.TransferId == sent.TransferId);
+        await EngineRig.WaitAsync(() => sent2.IsFinished, "the sender is told", 30);
+        Assert.Equal("B no longer has this transfer", sent2.Sentence);
+        Assert.Empty(Directory.GetFiles(Path.Combine(a.User.Path, "superdrop", "outgoing"), "*.json"));
+    }
+
+    [Fact]
+    public async Task TriggersNeverMakeAnAttemptMoreOftenThanEveryFiveSeconds()
+    {
+        await using var rig = new EngineRig();
+        var a = await rig.NodeAsync("A", caps: Caps); // the real schedule: 5, 10, 20, 40, then 60 s
+        var b = await rig.NodeAsync("B", caps: Caps);
+        var proxy = rig.Proxy(a, b, 8 << 20);
+        var fx = rig.Folder();
+        var file = RandomFile(fx, "big.bin", 32L << 20);
+        var (sent, q) = await StartAndAcceptAsync(a, b, file);
+        await EngineRig.WaitAsync(() => q.Bytes > 6L << 20, "part arrived", 60);
+        await CutAndPauseAsync(proxy, sent, q); // the proxy stays down: every attempt fails
+        a.Engine.PeerAppeared(b.Id);
+        await EngineRig.WaitAsync(() => sent.Attempts >= 1, "the first trigger acts at once", 5);
+        var attempts = sent.Attempts;
+        for (var i = 0; i < 10; i++) { a.Engine.PeerAppeared(b.Id); a.Engine.NetworkChanged(); a.Engine.Woke(); await Task.Delay(150); }
+        Assert.InRange(sent.Attempts - attempts, 0, 0);
+        await EngineRig.WaitAsync(() => sent.Attempts > attempts, "after the five seconds the next one comes", 10);
+        Assert.InRange(sent.Attempts - attempts, 1, 1);
+        proxy.Restore();
+        a.Engine.PeerAppeared(b.Id);
+        await EngineRig.WaitAsync(() => sent.IsFinished && q.IsFinished, "it goes on", 90);
+        Assert.Equal(Sha(file), Sha(Path.Combine(b.Inbox.Path, "big.bin")));
+    }
 }
