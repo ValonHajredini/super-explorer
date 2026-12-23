@@ -132,7 +132,7 @@ public sealed partial class SuperDropExchanges
             KnownPeer = id => owner.Peer(id) is { } p ? new SuperDropPeerRef(p.Id, p.Name, p.Hello.OS.Token) : null,
             Admitter = owner.Admitter,
             Trust = owner.Trust,
-            ReceiveFolder = () => owner.ReceiveResolution.Folder,
+            ReceiveFolder = () => owner.ReceiveResolutionFresh.Folder,
             UserDataFolder = services.Environment.UserData,
             Clock = () => owner.Clock(),
             Capabilities = Capabilities(),

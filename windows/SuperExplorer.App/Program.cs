@@ -16,6 +16,7 @@ public static class Program
     /// <summary>The environment, read once (a release build clears the SE_* variables as it reads them).</summary>
     internal static AppEnvironment? Environment { get; private set; }
 
+#if SE_TEST_SEAMS // a release build has no such mode
     /// <summary>
     /// <c>SE_REAL_MDNS=1 SuperExplorer.exe --superdrop-real-check &lt;user data&gt; [seconds]</c>: the real Super Drop composition for a throwaway identity, looked at for a few seconds
     /// and reported as one JSON line (a test's tool; it connects to nothing and listens only on loopback). Does nothing without the variable.
@@ -31,6 +32,7 @@ public static class Program
         Console.Out.WriteLine(json);
         return 0;
     }
+#endif
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern int MessageBoxW(nint hwnd, string text, string caption, uint type);
@@ -39,7 +41,9 @@ public static class Program
     private static int Main(string[] args)
     {
         if (args.Contains(MenuHost.Argument)) return MenuHost.Run(args);
+#if SE_TEST_SEAMS
         if (args.Contains(SuperExplorer.Shell.SuperDrop.SuperDropRealCheck.Argument)) return RealCheck(args);
+#endif
 #if SE_TEST_SEAMS
         const bool testSeams = true;
 #else

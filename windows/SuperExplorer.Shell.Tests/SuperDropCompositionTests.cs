@@ -76,4 +76,21 @@ public class SuperDropCompositionTests
     }
 
     private static string AppFolder([CallerFilePath] string here = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "SuperExplorer.App"));
+
+    [Fact]
+    public void AReleaseBuildHasNoRealCheckMode()
+    {
+        // the mode lives only between "#if SE_TEST_SEAMS" and "#endif": every line that mentions it is inside such a block
+        var lines = File.ReadAllLines(Path.Combine(AppFolder(), "Program.cs"));
+        var depth = 0;
+        var mentions = 0;
+        foreach (var line in lines)
+        {
+            var text = line.Trim();
+            if (text.StartsWith("#if SE_TEST_SEAMS", StringComparison.Ordinal)) depth++;
+            else if (text.StartsWith("#endif", StringComparison.Ordinal)) depth = Math.Max(0, depth - 1);
+            else if (text.Contains("RealCheck", StringComparison.Ordinal) || text.Contains("real-check", StringComparison.Ordinal)) { mentions++; Assert.True(depth > 0, "outside the test seams: " + text); }
+        }
+        Assert.True(mentions >= 2);
+    }
 }

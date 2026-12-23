@@ -148,4 +148,28 @@ public class W52_SuperDropVisibilityTests
             Assert.Contains(":" + wanted, moved.Feature("superdrop").GetProperty("me").GetProperty("address").GetString()); // the address line says the new port
         });
     }
+
+    [Fact]
+    public async Task ASlowLookAtTheNetworksNeverStopsTheWindow()
+    {
+        using var network = Network();
+        using var files = Fixture.Make();
+        // every read of the connections takes 3 s (what a slow gateway look-up does): the window keeps answering, and this PC waits as "hidden, no question" until the first read is in
+        await SuperExplorerApp.WithAppsAsync([Computer(network, files, "Slow-PC", more: new Dictionary<string, string> { ["SE_SUPERDROP_NETWORK_DELAY_MS"] = "3000" })], async group =>
+        {
+            var app = group[0];
+            await app.OpenMap();
+            var early = (await app.Drop());
+            var seen = app.LogLines().Count; // opening the map (building its views) is not what is looked at: the reads that follow are
+            Assert.False(early.GetProperty("listening").GetBoolean()); // the first read is not in: nothing listens, nothing is announced
+            Assert.False(early.GetProperty("advertising").GetBoolean());
+            Assert.True(early.GetProperty("visibility").GetProperty("pending").GetBoolean()); // hidden, and no question yet
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, early.GetProperty("visibility").GetProperty("question").ValueKind);
+            await app.WaitUntilStateAsync("listening after the first read", s => s.Feature("superdrop").GetProperty("listening").GetBoolean());
+            await Task.Delay(8000); // two more reads (one every three ticks) go by
+            var stalls = app.LogLines().Skip(seen).Where(l => l.StartsWith("stall ", StringComparison.Ordinal)).Select(l => int.Parse(l[6..], System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
+            Assert.True(stalls < 100, $"the UI thread stood still for {stalls} ms.{app.LogTail(30)}");
+            Assert.True((await app.Drop()).GetProperty("visibility").GetProperty("reads").GetInt32() >= 2);
+        });
+    }
 }

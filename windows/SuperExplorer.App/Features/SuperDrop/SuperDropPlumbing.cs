@@ -97,7 +97,7 @@ public interface ISuperDropNetworks
 /// <b>Only with <c>SE_E2E=1</c></b>: the networks are what <c>SE_SUPERDROP_NETWORK_ID</c> says (<see cref="SuperDropFakeNetworks"/>), or what the file
 /// <c>&lt;user data&gt;\superdrop\e2e-network-id</c> says once it exists (an empty file is a connection that cannot be told).
 /// </summary>
-public sealed class SuperDropFakeNetworkSource(string userData, string? fromEnvironment) : ISuperDropNetworks
+public sealed class SuperDropFakeNetworkSource(string userData, string? fromEnvironment, int delayMilliseconds = 0) : ISuperDropNetworks
 {
     private string? Text()
     {
@@ -106,7 +106,12 @@ public sealed class SuperDropFakeNetworkSource(string userData, string? fromEnvi
         return fromEnvironment;
     }
 
-    public IReadOnlyList<SuperDropWindowsLink> Read() => SuperDropFakeNetworks.Parse(Text());
+    /// <summary>A read that takes a while (<c>SE_SUPERDROP_NETWORK_DELAY_MS</c>, e2e only): what a slow gateway look-up does, so a test can see the UI keeps answering.</summary>
+    public IReadOnlyList<SuperDropWindowsLink> Read()
+    {
+        if (delayMilliseconds > 0) Thread.Sleep(delayMilliseconds);
+        return SuperDropFakeNetworks.Parse(Text());
+    }
     public string Describe() => Text() ?? SuperDropFakeNetworks.Default;
 }
 
