@@ -92,6 +92,10 @@ internal sealed class SuperDropSendSession : SuperDropSession
         SuperDropTlsLine? line = null;
         var id = outgoing.Peer.Id;
         var failure = SuperDropWireOutcome.Fail(SuperDropFailureKind.ConnectionLost);
+        if (engine.Options.WaitForEndpoint is { } wait && engine.Options.Endpoints(id).Count == 0)
+        {
+            try { await wait(id, handle.Token).ConfigureAwait(false); } catch (OperationCanceledException) when (handle.Cancelled) { return SuperDropWireOutcome.CancelledByUser; }
+        }
         foreach (var endpoint in engine.Options.Endpoints(id))
         {
             if (handle.Cancelled) return SuperDropWireOutcome.CancelledByUser;

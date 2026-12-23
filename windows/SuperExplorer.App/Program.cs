@@ -60,8 +60,19 @@ public static class Program
         // the installer's way of asking the running app to end (it has no other way to a window that may be busy): see QuitRequest
         if (args.Contains(QuitRequest.Argument)) return QuitRequest.Run(key);
         if (SingleInstance.TryBecomePrimary(key) is not { } instance)
-            return SingleInstance.Send(key, hand, TimeSpan.FromSeconds(15)) ? 0 : 1;
-        instance.Listen(message => { if (QuitRequest.IsQuit(message)) OutsideRequests.Shared.RequestQuit(); else OutsideRequests.Shared.Receive(message); });
+        {
+            var taken = SingleInstance.Send(key, hand, TimeSpan.FromSeconds(15));
+            Console.Error.WriteLine(taken ? "another copy runs on this user data and took the folders" : "another copy holds this user data and did not answer within 15 s");
+            return taken ? 0 : 1;
+        }
+        // a toast of Super Drop that started this launch (or reached the running app through a second one): its answer goes to the exchanges, never to the folders
+        Features.SuperDrop.SuperDropToastLaunch.Note(args);
+        instance.Listen(message =>
+        {
+            if (QuitRequest.IsQuit(message)) OutsideRequests.Shared.RequestQuit();
+            else if (Features.SuperDrop.SuperDropToastLaunch.Note(message.Arguments)) { }
+            else OutsideRequests.Shared.Receive(message);
+        });
         OutsideRequests.Shared.Receive(hand); // this launch's own folders wait for the saved windows like any other
         Features.SuperDrop.Helper.SuperDropAppHandOver.Begin(Environment); // app.lock, the Run value, the helper (w_56)
         XamlCheckProcessRequirements();

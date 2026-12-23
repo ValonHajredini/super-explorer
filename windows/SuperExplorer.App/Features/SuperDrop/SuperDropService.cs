@@ -186,6 +186,7 @@ public sealed partial class SuperDropService
         if (host is null && SuperDropComposition.PlaceholderListenerAllowed(e2e)) host = new SuperDropPlaceholderListener(loopbackOnly: true);
         if (host is null) { Problem = "Super Drop can’t listen for other computers in this build."; Raise(); }
         transport.StartBrowsing();
+        LoadHelperCache(); // what the login helper saw while the app was closed: drawn at once, before discovery has spoken (w_59)
         watcher = new SuperDropNetworkWatcher(() => queue.TryEnqueue(() => NetworkMoved(SuperDropNetworkChange.Network)), TimeSpan.FromMilliseconds(e2e ? 200 : 1000));
         tick = queue.CreateTimer();
         tick.Interval = TimeSpan.FromSeconds(e2e ? 1 : 5);
@@ -491,6 +492,32 @@ public sealed partial class SuperDropService
 
     private void SaveArrangement() => files.Write("superdrop-arrangement", arrangement.ToJson());
 
+    // ---- found by a typed address (§19.4): the send lane connects, the map shows the computer like any other, marked "Added by address"
+
+    private readonly HashSet<SuperDropId> typed = [];
+
+    /// <summary>A computer reached by its address joins the map until the app stops (or it is announced for real).</summary>
+    public void AddByAddress(SuperDropId id, string name, string os, IPEndPoint endpoint, int version = SuperDropHello.ProtocolVersion, int oldest = 1, string? appVersion = null)
+    {
+        if (book is null || Identity is null || id == Identity.Id) return;
+        var hello = SuperDropHello.Create(id, name, new SuperDropOS(os), null, appVersion: appVersion, oldestVersion: oldest, version: version);
+        var key = "typed:" + id.Text;
+        var road = new SuperDropEndpoint(endpoint.Address, endpoint.Port, SuperDropRoadKind.Other);
+        var (owner, previous) = serviceBook.Found(key, id, [new SuperDropRoad(road.Road)]);
+        serviceEndpoints[key] = [road];
+        serviceOwner[key] = owner;
+        typed.Add(id);
+        announced[id] = hello;
+        lastKnown[id] = hello;
+        if (previous is { } old) ForgetService(old);
+        RebuildEndpoints();
+        NoteSeen(hello, Clock());
+        Reconcile();
+        Raise();
+    }
+
+    public bool IsAddedByAddress(SuperDropId id) => typed.Contains(id) && !serviceEndpoints.Keys.Any(k => !k.StartsWith("typed:") && serviceOwner.TryGetValue(k, out var o) && o == id);
+
     // ---- finding
 
     private void OnFound(SuperDropFoundService found)
@@ -499,6 +526,7 @@ public sealed partial class SuperDropService
         var reading = SuperDropHello.Decode(found.Txt);
         if (reading.Hello is not { } hello) return; // not a Super Drop computer (§2.3)
         if (hello.Id == Identity.Id) return;
+        lock (cachedGate) cachedLive.Remove(hello.Id); // the network has spoken for this computer: it is live now
         var (id, previous) = serviceBook.Found(found.ServiceName, hello.Id, found.Endpoints.Select(e => new SuperDropRoad(e.Road)));
         serviceEndpoints[found.ServiceName] = found.Endpoints;
         serviceOwner[found.ServiceName] = id;
@@ -558,6 +586,7 @@ public sealed partial class SuperDropService
         var trust = Trust.Book();
         var now = Clock();
         HiddenByMode = 0;
+        ApplyHelperCache(trust);
         foreach (var (id, hello) in announced.ToList())
         {
             var shown = SuperDropReader.Shown(hello, trust);
@@ -614,7 +643,7 @@ public sealed partial class SuperDropService
             else if (peer.IsOffline) whyNot = $"“{hello.Name}” is not on this network now.";
             else if (peer.AnotherNetwork) whyNot = $"“{hello.Name}” is on another network. Files can’t be sent until both computers are on the same network.";
             else if (incompatible is not null) whyNot = incompatible.Reason(hello.Name);
-            var added = false;
+            var added = IsAddedByAddress(peer.Id);
             var subtitle = SuperDropMapText.Subtitle(hello, road, incompatible, added);
             var label = SuperDropMapText.NodeLabel(hello.Name, hello, road, trusted, blocked, lookalike, lastSeenText, peer.AnotherNetwork, incompatible, added, peer.ReachedThrough);
             var words = DistanceWords?.Invoke(peer.Id);
@@ -624,6 +653,67 @@ public sealed partial class SuperDropService
         }
         views = result;
         if (Selected is { } selected && result.All(p => p.Id != selected)) Selected = null;
+    }
+
+    // ---- the helper's cache (w_59 · NB15, §22.5)
+
+    private SuperDropHelperCache? helperCache;
+    private readonly HashSet<SuperDropId> cachedLive = [];
+    private readonly object cachedGate = new();
+    /// <summary>How many computers were drawn from the cache before the network said so, and how many of those the network then confirmed (test state).</summary>
+    public int CachedDrawn { get; private set; }
+    public int CachedConfirmed { get; private set; }
+
+    private static double UnixNow() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+
+    private void LoadHelperCache()
+    {
+        try { helperCache = Helper.SuperDropReadyInBackground.ReadCache(services.Environment.UserData, UnixNow()); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { helperCache = null; }
+        if (helperCache is { Entries.Count: > 0 }) Reconcile();
+    }
+
+    private void ApplyHelperCache(SuperDropTrustBook trust)
+    {
+        if (helperCache is null || Identity is null || book is null) return;
+        var plan = SuperDropCachePlan.Make(helperCache, Identity.Id.Text, id => SuperDropId.TryParse(id, out var x) && trust.IsTrusted(x), id => SuperDropId.TryParse(id, out var x) && trust.IsBlocked(x), UnixNow(), discoveryConfirmed: settled);
+        var live = new HashSet<SuperDropId>();
+        foreach (var entry in plan.Live)
+        {
+            if (!SuperDropId.TryParse(entry.Id, out var id)) continue;
+            live.Add(id);
+            if (announced.ContainsKey(id)) continue;
+            var hello = SuperDropHello.Create(id, entry.Name, new SuperDropOS(entry.Os), entry.Model, colour: entry.Colour);
+            announced[id] = hello;
+            lastKnown[id] = hello;
+            lock (cachedGate) if (cachedLive.Add(id)) CachedDrawn++;
+        }
+        List<SuperDropId> dropped;
+        lock (cachedGate) dropped = cachedLive.Where(id => !live.Contains(id)).ToList();
+        foreach (var id in dropped)
+        {
+            lock (cachedGate) cachedLive.Remove(id);
+            if (!serviceOwner.ContainsValue(id)) announced.Remove(id); // never heard from the network: it is only a cached drawing, and the cache no longer says it is here
+        }
+        foreach (var entry in plan.Grey)
+        {
+            if (!SuperDropId.TryParse(entry.Id, out var id) || announced.ContainsKey(id) || book.Contains(id)) continue;
+            var hello = SuperDropHello.Create(id, entry.Name, new SuperDropOS(entry.Os), entry.Model, colour: entry.Colour);
+            lastKnown[id] = hello;
+            book.MarkOffline(hello, DateTimeOffset.FromUnixTimeMilliseconds((long)(entry.Seen * 1000)));
+        }
+    }
+
+    /// <summary>Whether this computer is drawn only because the helper saw it (no announcement of its own has arrived yet).</summary>
+    public bool IsCachedOnly(SuperDropId id) { lock (cachedGate) return cachedLive.Contains(id); }
+
+    /// <summary>A send to a cached computer waits up to 8 s for discovery to find a live endpoint; it never sends to what the cache remembers (§22.5).</summary>
+    internal async Task WaitForLiveEndpointAsync(SuperDropId id, CancellationToken cancel)
+    {
+        if (!IsCachedOnly(id)) return;
+        var until = DateTime.UtcNow.AddSeconds(8);
+        while (EndpointsOf(id).Count == 0 && DateTime.UtcNow < until && !cancel.IsCancellationRequested)
+            await Task.Delay(200, cancel).ConfigureAwait(false);
     }
 
     // ---- time
