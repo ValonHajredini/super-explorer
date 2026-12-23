@@ -46,9 +46,14 @@ internal static class SuperDropTrusted
 {
     public static async Task<string> MakeIdentity(Fixture network, Fixture files, string name, string userData)
     {
-        await using var app = await SuperExplorerApp.LaunchAsync(files.Path, userData: userData, env: SuperDropFixtures.Computer(network, files, name).Env);
-        await app.OpenMap();
-        return (await app.Drop()).MyId();
+        string id;
+        await using (var app = await SuperExplorerApp.LaunchAsync(files.Path, userData: userData, env: SuperDropFixtures.Computer(network, files, name).Env))
+        {
+            await app.OpenMap();
+            id = (await app.Drop()).MyId();
+        }
+        await Task.Delay(1500); // the copy's single-instance claim is let go a moment after it quit: the next launch with this user data must not meet it
+        return id;
     }
 
     public static void Trust(string userData, params (string Id, string Name)[] trusted)

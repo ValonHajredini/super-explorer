@@ -139,7 +139,7 @@ public sealed class SuperDropServiceBook
 /// <summary>The size the map needs and how much the rings shrink to fit the room (the Mac's <c>Plan</c>, §5). A pane with less room scrolls.</summary>
 public static class SuperDropMapPlan
 {
-    public const double LeastShrink = 0.88, SideMargin = 100, TopMargin = 70, BottomMargin = 150;
+    public const double LeastShrink = 0.88, SideMargin = 100, TopMargin = 56, BottomMargin = 140;
 
     /// <summary>How many rings the computers use: a slot's ring, or the distance of a hand placement rounded up; one at least.</summary>
     public static int Rings(IEnumerable<(int Slot, SuperDropPlacement? Placement)> peers)

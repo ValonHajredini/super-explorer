@@ -19,6 +19,13 @@ public sealed class SuperDropSettingsFiles(string userData) : ISuperDropJsonFile
 /// What the app listens with. The sessions and send lanes fill this in (the TLS listener of <c>Shell/SuperDrop</c>); the service only asks for the
 /// port to announce and starts / stops it. <see cref="WillAskFirewall"/>: starting it for the first time makes Windows ask (§ the brief, item 5).
 /// </summary>
+/// <summary>A listener that can change its port while it runs (the engine's): true = moved, false = not now.</summary>
+public interface ISuperDropPortMovable
+{
+    int Port { get; }
+    Task<bool> MoveToAsync(int port);
+}
+
 public interface ISuperDropListenerHost
 {
     /// <summary>The port the announcement carries; 0 while not listening.</summary>

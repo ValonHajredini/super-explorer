@@ -49,9 +49,10 @@ public class SuperDropCompositionTests
         Assert.Contains("SuperDropComposition.PlaceholderListenerAllowed(", source);
         foreach (var standIn in new[] { "SuperDropSilentTransport", "SuperDropQuietTransport", "RealTransport", "RealListener", "new SuperDropDirectoryTransport", "new SuperDropPlaceholderListener(loopbackOnly: false" })
             Assert.DoesNotContain(standIn, source);
-        // the engine's port: 45871 first outside tests
+        // the engine's port: 45871 first outside tests, asked of the service
+        Assert.Contains("SuperDropComposition.PreferredPort(", source);
         var exchanges = File.ReadAllText(Path.Combine(AppFolder(), "Features", "SuperDrop", "SuperDropExchanges.cs"));
-        Assert.Contains("SuperDropComposition.PreferredPort(", exchanges);
+        Assert.Contains("owner.WantedPort", exchanges);
     }
 
     [Theory]
