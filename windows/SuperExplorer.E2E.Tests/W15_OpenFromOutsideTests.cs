@@ -196,7 +196,8 @@ public class W15_OpenFromOutsideTests(ITestOutputHelper output)
         using var data = Fixture.Make(prefix: "se-userdata");
         using var home = Fixture.MakeHome();
         var first = await SuperExplorerApp.LaunchAsync(fixture.At("Photos"), home.Path, data.Path);
-        var closing = first.QuitAsync(); // the old copy is closing, and the next one is started at once with a folder
+        await first.SendAsync("quit"); // the quit is asked for and acknowledged (the copy begins to close), and the next one is started at once with a folder
+        var closing = first.QuitAsync();
         SuperExplorerApp second;
         try { second = await SuperExplorerApp.LaunchAsync(fixture.At("Photos"), home.Path, data.Path, args: [fixture.At("Projects")]); }
         finally { await closing; }
