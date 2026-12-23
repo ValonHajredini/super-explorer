@@ -23,7 +23,7 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
 {
     public const string ServiceType = "_sxnearby._tcp.local";
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan SettleAfterRefresh = TimeSpan.FromSeconds(8);
+    private readonly TimeSpan _settle;
     internal static readonly TimeSpan[] DefaultBackoff = [.. new[] { 0.25, 0.5, 1, 2, 5 }.Select(TimeSpan.FromSeconds)];
     internal static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan AliveFor = TimeSpan.FromSeconds(90);
@@ -44,6 +44,19 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
     private IReadOnlyList<SuperDropAdapter> _adapters = [];
     private long _adaptersAt;
 
+    private sealed class PortInfo
+    {
+        public uint Ttl;
+        public long At, FirstSeen;
+        public long LastSeenCycle;
+    }
+
+    private sealed class EndInfo(SuperDropEndpoint endpoint, long cycle)
+    {
+        public SuperDropEndpoint Endpoint = endpoint;
+        public long LastSeenCycle = cycle;
+    }
+
     private sealed class Known
     {
         public long LastSeenCycle;
@@ -51,14 +64,25 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
         public SuperDropFoundService? Reported;
         public bool Looping;
         public string Fqdn = "";
+        public byte[]? Txt;
+        public uint TxtTtl;
+        public long TxtAt;
+        public readonly Dictionary<int, PortInfo> Ports = [];
+        public readonly Dictionary<(string, int), EndInfo> Ends = [];
+        public string? Host;     // what the last answer named as the SRV host (for the host query when no address came)
+        public int HostPort;
     }
+
+    /// <summary>The remaining life of a record seen with <paramref name="ttl"/> at <paramref name="at"/>: a cached copy ages, a fresh announcement starts at its full TTL.</summary>
+    private static double Remaining(uint ttl, long at, long now) => ttl - (now - at) / 1000.0;
 
     /// <param name="hostName">This computer's own name (no domain); default <c>Dns.GetHostName()</c>.</param>
     public SuperDropDnsSdTransport(string? hostName = null, TimeSpan? refresh = null)
         : this(new SuperDropWindnsApi(), hostName, refresh, null, null, null) { }
 
-    internal SuperDropDnsSdTransport(ISuperDropDnsSdApi api, string? hostName, TimeSpan? refresh, TimeSpan[]? backoff, Func<IReadOnlyList<SuperDropAdapter>>? adapters, TimeSpan? resolveTimeout)
+    internal SuperDropDnsSdTransport(ISuperDropDnsSdApi api, string? hostName, TimeSpan? refresh, TimeSpan[]? backoff, Func<IReadOnlyList<SuperDropAdapter>>? adapters, TimeSpan? resolveTimeout, TimeSpan? settle = null)
     {
+        _settle = settle ?? TimeSpan.FromSeconds(8);
         _api = api;
         _hostName = (hostName ?? Dns.GetHostName()).Trim();
         _refresh = refresh ?? RefreshInterval;
@@ -66,7 +90,11 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
         _readAdapters = adapters ?? SuperDropAdapters.Read;
         _resolveTimeout = resolveTimeout ?? ResolveTimeout;
         _api.Browsed += OnBrowsed;
-        if (api is SuperDropWindnsApi real) real.Registered += status => { if (status != 0 && status != 9506) Problem($"The announcement was not accepted (code {status})."); };
+        _api.Registered += status =>
+        {
+            Trace?.Invoke($"registered status={status}");
+            if (status != 0 && status != 9506) Problem($"The announcement was not accepted (code {status}).");
+        };
     }
 
     public event Action<SuperDropFoundService>? Found;
@@ -239,19 +267,29 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
             cycle = _cycle;
         }
         // after the new browse had time to hear every answer, what it did not hear again is gone (goodbyes are not trusted to arrive)
-        _ = Task.Delay(SettleAfterRefresh).ContinueWith(_ => Sweep(cycle), TaskScheduler.Default);
+        _ = Task.Delay(_settle).ContinueWith(_ => Sweep(cycle), TaskScheduler.Default);
     }
 
     private void Sweep(long cycle)
     {
         var gone = new List<string>();
+        var changed = new List<SuperDropFoundService>();
         lock (_gate)
         {
             if (_disposed || cycle != _cycle) return;
             foreach (var (name, known) in _known.ToList())
-                if (known.LastSeenCycle < cycle) { _known.Remove(name); _hosts.Remove(name); gone.Add(name); }
+            {
+                if (known.LastSeenCycle < cycle) { _known.Remove(name); _hosts.Remove(name); gone.Add(name); continue; }
+                // a service that is still there but whose old port or address no browse of this cycle heard is stale (its goodbye may have been lost): it is dropped and the rest reported again
+                var before = known.Ends.Count + known.Ports.Count;
+                foreach (var key in known.Ends.Where(e => e.Value.LastSeenCycle < cycle).Select(e => e.Key).ToList()) known.Ends.Remove(key);
+                foreach (var key in known.Ports.Where(e => e.Value.LastSeenCycle < cycle).Select(e => e.Key).ToList()) known.Ports.Remove(key);
+                if (known.Ends.Count + known.Ports.Count != before && Compose(name, known) is { } service) changed.Add(service);
+                else if (known.Ends.Count == 0) known.Reported = null;
+            }
         }
         foreach (var name in gone) Gone?.Invoke(name);
+        foreach (var service in changed) Found?.Invoke(service);
     }
 
     private static string Label(string fqdn)
@@ -264,22 +302,22 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
     {
         try
         {
-            var srv = new Dictionary<string, DnsRecord>(StringComparer.OrdinalIgnoreCase);
-            var txt = new Dictionary<string, DnsRecord>(StringComparer.OrdinalIgnoreCase);
+            var srv = new Dictionary<string, List<DnsRecord>>(StringComparer.OrdinalIgnoreCase);
+            var txt = new Dictionary<string, List<DnsRecord>>(StringComparer.OrdinalIgnoreCase);
             var addresses = new Dictionary<string, List<IPAddress>>(StringComparer.OrdinalIgnoreCase);
             foreach (var r in records)
             {
                 switch (r.Type)
                 {
-                    case DnsRecord.Srv: srv[r.Name] = r; break;
-                    case DnsRecord.Txt: txt[r.Name] = r; break;
-                    case DnsRecord.A or DnsRecord.Aaaa when r.Address is not null:
+                    case DnsRecord.Srv when r.Ttl > 0: Add(srv, r.Name, r); break;
+                    case DnsRecord.Txt when r.Ttl > 0: Add(txt, r.Name, r); break;
+                    case DnsRecord.A or DnsRecord.Aaaa when r.Address is not null && r.Ttl > 0:
                         if (!addresses.TryGetValue(r.Name, out var list)) addresses[r.Name] = list = [];
-                        if (r.Ttl > 0 && !list.Contains(r.Address)) list.Add(r.Address);
+                        if (!list.Contains(r.Address)) list.Add(r.Address);
                         break;
                 }
             }
-            Trace?.Invoke($"browse ptr={records.Count(r => r.Type == DnsRecord.Ptr)} srv={srv.Count} txt={txt.Count} addr={addresses.Values.Sum(l => l.Count)}");
+            Trace?.Invoke($"browse ptr={records.Count(r => r.Type == DnsRecord.Ptr)} srv={srv.Values.Sum(l => l.Count)} txt={txt.Values.Sum(l => l.Count)} addr={addresses.Values.Sum(l => l.Count)}");
             foreach (var ptr in records.Where(r => r.Type == DnsRecord.Ptr && !string.IsNullOrEmpty(r.Target)))
             {
                 var fqdn = ptr.Target!;
@@ -292,7 +330,6 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
                     if (had) Gone?.Invoke(label);
                     continue;
                 }
-                bool needsResolve;
                 lock (_gate)
                 {
                     if (_disposed) return;
@@ -300,23 +337,112 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
                     known.LastSeenCycle = _cycle;
                     known.LastSeenTicks = Environment.TickCount64;
                     known.Fqdn = fqdn;
-                    needsResolve = known.Reported is null && !known.Looping;
                 }
-                // everything the answer carries is used first
-                var built = false;
-                if (srv.TryGetValue(fqdn, out var s) && txt.TryGetValue(fqdn, out var t) && s.Target is { } host && addresses.TryGetValue(host, out var found))
+                // everything the answer carries is used first. A newer SRV or TXT replaces an older one; two different ones in one answer (a cached copy next to a fresh one) are ranked by their TTL.
+                byte[]? bytes = null;
+                uint txtTtl = 0;
+                if (txt.TryGetValue(fqdn, out var texts))
                 {
-                    var endpoints = BuildEndpoints(found, s.Port, Adapters());
-                    if (endpoints.Count > 0)
-                    {
-                        Report(label, JoinTxtStrings(t.Strings ?? []), endpoints, host);
-                        built = true;
-                    }
+                    var best = texts.OrderByDescending(t => t.Ttl).First();
+                    bytes = JoinTxtStrings(best.Strings ?? []);
+                    txtTtl = best.Ttl;
                 }
-                if (!built && needsResolve) StartResolveLoop(label);
+                var sources = new List<Source>();
+                if (srv.TryGetValue(fqdn, out var srvs))
+                    foreach (var s in srvs.Where(s => s.Target is not null))
+                    {
+                        var found = addresses.TryGetValue(s.Target!, out var list) ? list : [];
+                        sources.Add(new Source(s.Port, s.Ttl, s.Target!, BuildEndpoints(found, s.Port, Adapters())));
+                    }
+                var bestSource = sources.OrderByDescending(x => x.Ttl).FirstOrDefault();
+                lock (_gate) { if (_known.TryGetValue(label, out var k) && bestSource is not null) { k.Host = bestSource.Host; k.HostPort = bestSource.Port; } }
+                var service = Absorb(label, bytes, txtTtl, sources);
+                if (service is not null) Found?.Invoke(service);
+                bool needsMore;
+                lock (_gate) needsMore = _known.TryGetValue(label, out var k2) && (k2.Reported is null) && !k2.Looping;
+                if (needsMore) StartResolveLoop(label);
             }
         }
         catch (Exception e) { Trace?.Invoke("browse error " + e.GetType().Name); } // never unwind into the system
+    }
+
+    private static void Add(Dictionary<string, List<DnsRecord>> map, string name, DnsRecord record)
+    {
+        if (!map.TryGetValue(name, out var list)) map[name] = list = [];
+        list.Add(record);
+    }
+
+    /// <summary>What one answer says of one service: an SRV (port, host) with its TTL and the endpoints its host's addresses came to.</summary>
+    private sealed record Source(int Port, uint Ttl, string Host, IReadOnlyList<SuperDropEndpoint> Endpoints);
+
+    /// <summary>
+    /// Takes an answer into what is held for the service. A TXT that differs from the held one replaces it only when it is fresher (its TTL is more than what the held copy has left: a cached
+    /// copy only ages); an SRV port is ranked the same way, and a service that shows two ports offers the newest first and keeps the older as second until a whole browse cycle has not heard it.
+    /// Returns the service to report when what is offered changed, else null.
+    /// </summary>
+    private SuperDropFoundService? Absorb(string label, byte[]? txt, uint txtTtl, IReadOnlyList<Source> sources)
+    {
+        lock (_gate)
+        {
+            if (!_known.TryGetValue(label, out var known)) return null;
+            var now = Environment.TickCount64;
+            if (txt is not null)
+            {
+                if (known.Txt is null) { known.Txt = txt; known.TxtTtl = txtTtl; known.TxtAt = now; }
+                else if (known.Txt.SequenceEqual(txt)) { if (txtTtl >= Remaining(known.TxtTtl, known.TxtAt, now)) { known.TxtTtl = txtTtl; known.TxtAt = now; } }
+                else if (txtTtl >= Remaining(known.TxtTtl, known.TxtAt, now) || Remaining(known.TxtTtl, known.TxtAt, now) <= 0) { known.Txt = txt; known.TxtTtl = txtTtl; known.TxtAt = now; }
+                // else: an older cached copy of a record that changed: it does not win
+            }
+            // an answer that names other SRV ports than the ones held and is at least as fresh REPLACES them (the Mac recreated its listener); the old port and its addresses go
+            if (sources.Count > 0)
+            {
+                var newest = sources.Max(x => (double)x.Ttl);
+                var named = sources.Select(x => x.Port).ToHashSet();
+                foreach (var heldPort in known.Ports.Where(p => !named.Contains(p.Key) && newest >= Remaining(p.Value.Ttl, p.Value.At, now)).Select(p => p.Key).ToList())
+                {
+                    known.Ports.Remove(heldPort);
+                    foreach (var key in known.Ends.Where(e => e.Key.Item2 == heldPort).Select(e => e.Key).ToList()) known.Ends.Remove(key);
+                }
+            }
+            foreach (var source in sources)
+            {
+                if (!known.Ports.TryGetValue(source.Port, out var port)) known.Ports[source.Port] = port = new PortInfo { Ttl = source.Ttl, At = now, FirstSeen = now };
+                else if (source.Ttl >= Remaining(port.Ttl, port.At, now)) { port.Ttl = source.Ttl; port.At = now; }
+                port.LastSeenCycle = _cycle;
+                _hosts[label] = source.Host;
+                foreach (var e in source.Endpoints)
+                {
+                    // a computer has one IPv4 (and one link-local IPv6) per interface: a new one on the same road replaces the old
+                    if (e.InterfaceId is not null && (e.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork || e.Address.IsIPv6LinkLocal))
+                        foreach (var key in known.Ends.Where(x => x.Value.Endpoint.InterfaceId == e.InterfaceId && x.Value.Endpoint.Port == e.Port && x.Value.Endpoint.Address.AddressFamily == e.Address.AddressFamily
+                                                                   && (!x.Value.Endpoint.Address.Equals(e.Address))).Select(x => x.Key).ToList())
+                            known.Ends.Remove(key);
+                    known.Ends[(e.Address.ToString(), e.Port)] = new EndInfo(e, _cycle);
+                }
+            }
+            return Compose(label, known);
+        }
+    }
+
+    /// <summary>The service as held now, or null when it is not complete or is what was reported last. Caller holds the gate.</summary>
+    private SuperDropFoundService? Compose(string label, Known known)
+    {
+        if (known.Txt is null || known.Ends.Count == 0) return null;
+        var now = Environment.TickCount64;
+        int Rank(int port) => known.Ports.TryGetValue(port, out var p) ? 0 : 1;
+        var ordered = known.Ends.Values.Select(e => e.Endpoint)
+            .OrderBy(e => Rank(e.Port))
+            .ThenByDescending(e => known.Ports.TryGetValue(e.Port, out var p) ? Remaining(p.Ttl, p.At, now) : -1)
+            .ThenByDescending(e => known.Ports.TryGetValue(e.Port, out var p) ? p.FirstSeen : 0)
+            .ThenBy(e => e.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 0 : 1)
+            .ThenBy(e => e.Road)
+            .ToList();
+        var service = new SuperDropFoundService(label, known.Txt, ordered);
+        if (known.Reported is { } before && before.Txt.SequenceEqual(service.Txt)
+            && before.Endpoints.Select(e => (e.Address, e.Port, e.Road)).SequenceEqual(service.Endpoints.Select(e => (e.Address, e.Port, e.Road)))) return null;
+        known.Reported = service;
+        Trace?.Invoke($"report {label[..Math.Min(8, label.Length)]} {string.Join(",", service.Endpoints.Select(e => e.Address + ":" + e.Port + "/" + e.Road))}");
+        return service;
     }
 
     // ------------------------------------------------------------------ what an answer comes to
@@ -359,25 +485,6 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
         return [.. result.OrderBy(e => e.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 0 : 1).ThenBy(e => e.Road)];
     }
 
-    private void Report(string label, byte[] txt, IReadOnlyList<SuperDropEndpoint> endpoints, string host)
-    {
-        SuperDropFoundService service;
-        lock (_gate)
-        {
-            if (!_known.TryGetValue(label, out var known)) return;
-            _hosts[label] = host;
-            var merged = new List<SuperDropEndpoint>(known.Reported?.Endpoints ?? []);
-            foreach (var e in endpoints)
-                if (!merged.Any(m => m.Address.Equals(e.Address) && m.Port == e.Port)) merged.Add(e);
-            merged = [.. merged.OrderBy(e => e.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 0 : 1).ThenBy(e => e.Road)];
-            service = new SuperDropFoundService(label, txt, merged);
-            if (known.Reported is { } before && before.Txt.SequenceEqual(txt) && before.Endpoints.Count == merged.Count) return;
-            known.Reported = service;
-        }
-        Trace?.Invoke($"report {label[..Math.Min(8, label.Length)]} {string.Join(",", service.Endpoints.Select(e => e.Address + "/" + e.Road))}");
-        Found?.Invoke(service);
-    }
-
     // ------------------------------------------------------------------ resolving, when an answer lacked something
 
     private void StartResolveLoop(string label)
@@ -418,8 +525,28 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
                     if (answer.V6 is not null) found.Add(answer.V6);
                     var endpoints = BuildEndpoints(found, answer.Port, adapters);
                     if (endpoints.Count == 0) continue;
-                    Report(label, JoinTxt(answer.Keys, answer.Values), endpoints, answer.Host);
+                    lock (_gate) { if (_known.TryGetValue(label, out var k)) _hosts[label] = answer.Host; }
+                    var reported = Absorb(label, JoinTxt(answer.Keys, answer.Values), 60, [new Source(answer.Port, 60, answer.Host, endpoints)]);
+                    if (reported is not null) Found?.Invoke(reported);
                     return;
+                }
+                // the SRV and TXT came but no address: ask for the host's own A and AAAA records on each road interface
+                string? host; int hostPort;
+                lock (_gate) { var k = _known[label]; host = k.Host; hostPort = k.HostPort; }
+                if (host is not null)
+                {
+                    foreach (var index in interfaces)
+                    {
+                        if (!StillWanted(label)) return;
+                        var addresses = await QueryHostOnce(host, index).ConfigureAwait(false);
+                        Trace?.Invoke($"host query {host} if={index} found={addresses?.Count.ToString() ?? "timeout"}");
+                        if (addresses is not { Count: > 0 }) continue;
+                        var endpoints = BuildEndpoints(addresses, hostPort, adapters);
+                        if (endpoints.Count == 0) continue;
+                        var reported = Absorb(label, null, 0, [new Source(hostPort, 60, host, endpoints)]);
+                        if (reported is not null) Found?.Invoke(reported);
+                        return;
+                    }
                 }
                 await Task.Delay(_backoff[Math.Min(attempt, _backoff.Length - 1)]).ConfigureAwait(false);
             }
@@ -437,6 +564,15 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
         catch (Exception) { return null; }
         var winner = await Task.WhenAny(done.Task, Task.Delay(_resolveTimeout)).ConfigureAwait(false);
         return winner == done.Task ? done.Task.Result : null; // a late answer finds nobody waiting and is dropped; the next resolve is independent
+    }
+
+    private async Task<IReadOnlyList<IPAddress>?> QueryHostOnce(string host, int index)
+    {
+        var done = new TaskCompletionSource<IReadOnlyList<IPAddress>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try { _api.ResolveHost(host, index, a => done.TrySetResult(a)); }
+        catch (Exception) { return null; }
+        var winner = await Task.WhenAny(done.Task, Task.Delay(_resolveTimeout)).ConfigureAwait(false);
+        return winner == done.Task ? done.Task.Result : null;
     }
 
     // ------------------------------------------------------------------ the end

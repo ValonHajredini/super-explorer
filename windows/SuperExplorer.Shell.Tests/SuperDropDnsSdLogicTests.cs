@@ -26,7 +26,18 @@ public class SuperDropDnsSdLogicTests
         public uint RegisterStatus;
         public int Deregisters;
         public void Say(params DnsRecord[] records) => Browsed?.Invoke(records);
-        public uint Browse(string serviceType) => 0;
+        public event Action<uint>? Registered;
+        public void RaiseRegistered(uint status) => Registered?.Invoke(status);
+        public Func<string, int, IReadOnlyList<IPAddress>?>? HostAnswer;
+        public readonly List<(string Host, int Interface)> HostQueries = [];
+        public void ResolveHost(string host, int interfaceIndex, Action<IReadOnlyList<IPAddress>> done)
+        {
+            lock (HostQueries) HostQueries.Add((host, interfaceIndex));
+            var a = HostAnswer?.Invoke(host, interfaceIndex);
+            if (a is not null) _ = Task.Run(() => done(a));
+        }
+        public int Browses;
+        public uint Browse(string serviceType) { Interlocked.Increment(ref Browses); return 0; }
         public void CancelBrowse() { }
         public void Resolve(string instanceFqdn, int interfaceIndex, Action<DnsResolveAnswer> done)
         {
@@ -49,16 +60,18 @@ public class SuperDropDnsSdLogicTests
 
     private static byte[] Txt(string name = "Anna") => SuperDropHello.Create(SuperDropIdentity.Generate().Id, name, SuperDropOS.Mac).ToTxt();
 
-    private static DnsRecord[] Full(string label, string host, int port, byte[] txt, params string[] addresses)
+    private static DnsRecord[] Full(string label, string host, int port, byte[] txt, params string[] addresses) => Chain(label, host, port, txt, 60, true, addresses);
+
+    private static DnsRecord[] Chain(string label, string host, int port, byte[] txt, uint ttl, bool withPtr, params string[] addresses)
     {
         var strings = txt.Length == 0 ? [] : SplitStrings(txt);
         var list = new List<DnsRecord>
         {
-            new(DnsRecord.Ptr, Type, 60) { Target = Fqdn(label) },
-            new(DnsRecord.Srv, Fqdn(label), 60) { Target = host, Port = port },
-            new(DnsRecord.Txt, Fqdn(label), 60) { Strings = strings },
+            new(DnsRecord.Srv, Fqdn(label), ttl) { Target = host, Port = port },
+            new(DnsRecord.Txt, Fqdn(label), ttl) { Strings = strings },
         };
-        foreach (var a in addresses) list.Add(new DnsRecord(a.Contains(':') ? DnsRecord.Aaaa : DnsRecord.A, host, 60) { Address = IPAddress.Parse(a) });
+        if (withPtr) list.Insert(0, new DnsRecord(DnsRecord.Ptr, Type, 60) { Target = Fqdn(label) });
+        foreach (var a in addresses) list.Add(new DnsRecord(a.Contains(':') ? DnsRecord.Aaaa : DnsRecord.A, host, ttl) { Address = IPAddress.Parse(a) });
         return [.. list];
     }
 
@@ -213,5 +226,129 @@ public class SuperDropDnsSdLogicTests
         Assert.Equal(0, api.Registrations[1][0].InterfaceIndex);
         Assert.True(t.Status.Announcing);
         Assert.Equal("PC-ONE.local", api.Registrations[0][0].Host);
+    }
+
+    private static async Task Until(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < until && !condition()) await Task.Delay(10);
+        Assert.True(condition());
+    }
+
+    [Fact]
+    public async Task AComputerThatChangesItsPortAndNameIsReportedAgainWithNothingOfTheOld()
+    {
+        var api = new FakeApi();
+        await using var t = Make(api, Wifi);
+        var seen = new Collector(t);
+        var a = Txt("Anna");
+        var b = Txt("Anna Neu");
+        api.Say(Full("SD-MAC7", "h.local", 45871, a, "192.168.178.20"));
+        await seen.First("SD-MAC7");
+        api.Say(Full("SD-MAC7", "h.local", 45900, b, "192.168.178.20")); // no goodbye in between: the listener was recreated
+        await Until(() => { lock (seen.Found) return seen.Found.Count == 2; });
+        var now = seen.Found[1];
+        Assert.Equal(b, now.Txt);
+        var endpoint = Assert.Single(now.Endpoints.Where(e => e.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork));
+        Assert.Equal(45900, endpoint.Port);
+        Assert.DoesNotContain(now.Endpoints, e => e.Port == 45871); // replaced, never merged
+    }
+
+    [Fact]
+    public async Task TwoPortsInOneAnswerOfferTheNewestFirstAndKeepTheOtherAsSecond()
+    {
+        var api = new FakeApi();
+        await using var t = Make(api, Wifi);
+        var seen = new Collector(t);
+        var txt = Txt();
+        // a cached copy (ttl 25) next to the fresh announcement (ttl 60)
+        var records = Chain("SD-MAC8", "h.local", 45871, txt, 25, true, "192.168.178.20").Concat(Chain("SD-MAC8", "h.local", 45900, txt, 60, false, "192.168.178.20")).ToArray();
+        api.Say(records);
+        var found = await seen.First("SD-MAC8");
+        var v4 = found.Endpoints.Where(e => e.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).ToList();
+        Assert.Equal([45900, 45871], v4.Select(e => e.Port).ToArray());
+    }
+
+    [Fact]
+    public async Task AnOlderCachedCopyOfAChangedRecordDoesNotWinOverTheNewerOne()
+    {
+        var api = new FakeApi();
+        await using var t = Make(api, Wifi);
+        var seen = new Collector(t);
+        var oldTxt = Txt("Old");
+        var newTxt = Txt("New");
+        api.Say(Full("SD-MAC9", "h.local", 45900, newTxt, "192.168.178.20"));
+        await seen.First("SD-MAC9");
+        // the cache hands back the record the computer had before it changed: aged, so with less life left than the fresh one
+        api.Say(Chain("SD-MAC9", "h.local", 45871, oldTxt, 20, true, "192.168.178.20"));
+        await Task.Delay(100);
+        var last = seen.Found[^1];
+        Assert.Equal(newTxt, last.Txt);
+        Assert.Equal(45900, last.Endpoints[0].Port); // the old port may be second, never first
+    }
+
+    [Fact]
+    public async Task ANewAddressOnTheSameRoadReplacesTheOldOne()
+    {
+        var api = new FakeApi();
+        await using var t = Make(api, Wifi);
+        var seen = new Collector(t);
+        var txt = Txt();
+        api.Say(Full("SD-MAC10", "h.local", 45871, txt, "192.168.178.20"));
+        await seen.First("SD-MAC10");
+        api.Say(Full("SD-MAC10", "h.local", 45871, txt, "192.168.178.31")); // DHCP gave it another
+        await Until(() => { lock (seen.Found) return seen.Found.Count == 2; });
+        Assert.Equal(["192.168.178.31"], seen.Found[1].Endpoints.Select(e => e.Address.ToString()).ToArray());
+    }
+
+    [Fact]
+    public async Task WhatNoBrowseOfACycleHeardIsDroppedWithoutAGoodbyeAndTheRestIsReportedAgain()
+    {
+        var api = new FakeApi();
+        var adapters = new[] { Wifi, Cable };
+        await using var t = new SuperDropDnsSdTransport(api, "PC-ONE", TimeSpan.FromMilliseconds(150), [TimeSpan.FromMilliseconds(30)], () => adapters, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(60));
+        var seen = new Collector(t);
+        t.StartBrowsing();
+        var txt = Txt();
+        api.Say(Full("SD-MAC11", "h.local", 45871, txt, "192.168.178.20", "10.0.0.7")); // heard over Wi-Fi and the cable
+        await seen.First("SD-MAC11");
+        Assert.Equal(2, seen.Found[0].Endpoints.Count(e => e.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork));
+        await Until(() => api.Browses >= 2);                     // the next cycle starts
+        api.Say(Full("SD-MAC11", "h.local", 45871, txt, "192.168.178.20")); // the cable is gone: only Wi-Fi is heard now
+        await Until(() => { lock (seen.Found) return seen.Found.Count >= 2; });
+        Assert.Equal(["192.168.178.20"], seen.Found[^1].Endpoints.Where(e => e.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).Select(e => e.Address.ToString()).ToArray());
+    }
+
+    [Fact]
+    public async Task SrvAndTxtWithoutAnAddressAreFollowedByAHostQueryOnEveryRoadInterface()
+    {
+        var api = new FakeApi();
+        api.HostAnswer = (host, index) => index == 9 ? [IPAddress.Parse("192.168.178.44")] : index == 3 ? [] : null;
+        await using var t = Make(api, Wifi, HyperV, Cable);
+        var seen = new Collector(t);
+        var txt = Txt();
+        api.Say(Chain("SD-MAC12", "Annas-Mac.local", 45871, txt, 60, true)); // a Mac whose answer carried no A record
+        var found = await seen.First("SD-MAC12");
+        Assert.Equal("192.168.178.44", found.Endpoints[0].Address.ToString());
+        Assert.Equal(45871, found.Endpoints[0].Port);
+        Assert.Equal(txt, found.Txt);
+        lock (api.HostQueries)
+        {
+            Assert.All(api.HostQueries, q => Assert.Equal("Annas-Mac.local", q.Host));
+            Assert.All(api.HostQueries, q => Assert.Contains(q.Interface, new[] { 9, 3 })); // road interfaces only
+        }
+    }
+
+    [Fact]
+    public async Task ARegistrationTheSystemAnswersWithAConflictIsSaidInWords()
+    {
+        var api = new FakeApi();
+        await using var t = Make(api, Wifi);
+        var statuses = new List<SuperDropTransportStatus>();
+        t.StatusChanged += s => { lock (statuses) statuses.Add(s); };
+        await t.AnnounceAsync(SuperDropIdentity.Generate().Id, Txt(), 45871);
+        api.RaiseRegistered(9711);
+        Assert.False(t.Status.Announcing);
+        Assert.Contains("9711", t.Status.Problem);
     }
 }
