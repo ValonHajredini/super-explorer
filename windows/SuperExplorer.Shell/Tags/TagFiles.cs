@@ -59,6 +59,15 @@ public sealed class TagFiles : ITagFiles
     {
         if (!Exists(path)) return TagWriteStatus.Missing;
         if (!KeepsTags(path)) return TagWriteStatus.UnsupportedDrive;
+        // NTFS dates the whole file when one of its streams is written or removed: put the file's own date back once the handle is closed
+        var modified = ModifiedOf(path);
+        var status = WriteStream(path, tags);
+        if (modified is { } date) RestoreModified(path, date);
+        return status;
+    }
+
+    private static TagWriteStatus WriteStream(string path, IReadOnlyList<FileTag> tags)
+    {
         if (tags.Count == 0)
         {
             if (DeleteFileW(Stream(path)) || Marshal.GetLastWin32Error() == ErrorFileNotFound) return TagWriteStatus.Done;
@@ -73,6 +82,23 @@ public sealed class TagFiles : ITagFiles
             return TagWriteStatus.Done;
         }
         catch (IOException) { return Denied(path); }
+    }
+
+    private static DateTime? ModifiedOf(string path)
+    {
+        try { return File.GetLastWriteTimeUtc(Prepared(path)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static void RestoreModified(string path, DateTime date)
+    {
+        var target = Prepared(path);
+        try
+        {
+            if (File.GetLastWriteTimeUtc(target) == date) return;
+            if (Directory.Exists(target)) Directory.SetLastWriteTimeUtc(target, date); else File.SetLastWriteTimeUtc(target, date);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // the tags are written; only the date could not be kept
     }
 
     public TagVolume VolumeOf(string path)

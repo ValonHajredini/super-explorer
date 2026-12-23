@@ -23,6 +23,8 @@ public class TagFilesTests
         Assert.Equal("hello", File.ReadAllText(path)); // the content is the file's own
         Assert.Equal(5, new FileInfo(path).Length);
         Assert.Equal(modified, File.GetLastWriteTimeUtc(path)); // and so is its modified date
+        Assert.Equal(TagWriteStatus.Done, files.Write(path, [])); // taking the tags off keeps it too
+        Assert.Equal(modified, File.GetLastWriteTimeUtc(path));
     }
 
     [Fact]
@@ -30,8 +32,10 @@ public class TagFilesTests
     {
         using var temp = new TempFolder();
         var folder = temp.Folder("Alpha");
+        var modified = Directory.GetLastWriteTimeUtc(folder);
         var files = new TagFiles();
         Assert.Equal(TagWriteStatus.Done, files.Write(folder, [Urgent]));
+        Assert.Equal(modified, Directory.GetLastWriteTimeUtc(folder));
         Assert.Equal([Urgent], files.Read(folder).Tags);
         Assert.Equal(TagWriteStatus.Done, files.Write(folder, [])); // the stream is removed
         Assert.Empty(files.Read(folder).Tags);
