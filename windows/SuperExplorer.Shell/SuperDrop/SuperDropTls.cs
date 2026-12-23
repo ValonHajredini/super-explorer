@@ -160,7 +160,7 @@ public sealed class SuperDropTlsLine : IAsyncDisposable, IDisposable
                     Abort();
                     throw new SuperDropTlsException(SuperDropTlsFailure.Protocol, "The other side broke the secure line.", e);
                 }
-                await FlushAsync(cancellation).ConfigureAwait(false); // what the engine answered (an alert, a key update)
+                await FlushAsync(cancellation, mayWait: false).ConfigureAwait(false); // what the engine answered (an alert, a key update)
             }
         }
         finally { _read.Release(); }
@@ -299,33 +299,42 @@ public sealed class SuperDropTlsLine : IAsyncDisposable, IDisposable
         catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException or OperationCanceledException or SuperDropTlsException) { }
     }
 
-    /// <summary>Sends what the engine has produced, in order. Ciphertext is taken from the engine while holding the send lock, so two flushes can never swap two pieces.</summary>
-    internal async ValueTask FlushAsync(CancellationToken cancellation)
+    /// <summary>
+    /// Sends what the engine has produced, in order. Ciphertext is taken from the engine while holding the send lock, so two flushes can never swap two pieces.
+    /// The reader passes <paramref name="mayWait"/> = false: it must never wait behind a writer that is blocked on a full socket (both computers writing 8 MiB at once
+    /// would then wait for each other for ever); whoever holds the lock looks again after it lets go, so nothing the reader produced is left behind.
+    /// </summary>
+    internal async ValueTask FlushAsync(CancellationToken cancellation, bool mayWait = true)
     {
-        await _send.WaitAsync(cancellation).ConfigureAwait(false);
-        try
+        while (true)
         {
-            while (true)
+            if (mayWait) await _send.WaitAsync(cancellation).ConfigureAwait(false);
+            else if (!_send.Wait(0)) return;
+            try
             {
-                int n;
-                lock (_gate)
+                while (true)
                 {
-                    var available = _protocol.GetAvailableOutputBytes();
-                    if (available == 0) return;
-                    if (available > _outgoing.Length) _outgoing = new byte[Math.Min(available, 1 << 20)];
-                    n = _protocol.ReadOutput(_outgoing, 0, _outgoing.Length);
-                }
-                if (n == 0) return;
-                try { await _network.WriteAsync(_outgoing.AsMemory(0, n), cancellation).ConfigureAwait(false); }
-                catch (OperationCanceledException) { Abort(); throw; } // a half-sent record cannot be taken back
-                catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException)
-                {
-                    Abort();
-                    throw new SuperDropTlsException(SuperDropTlsFailure.Network, "The line broke.", e);
+                    int n;
+                    lock (_gate)
+                    {
+                        var available = _protocol.GetAvailableOutputBytes();
+                        if (available == 0) break;
+                        if (available > _outgoing.Length) _outgoing = new byte[Math.Min(available, 1 << 20)];
+                        n = _protocol.ReadOutput(_outgoing, 0, _outgoing.Length);
+                    }
+                    if (n == 0) break;
+                    try { await _network.WriteAsync(_outgoing.AsMemory(0, n), cancellation).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { Abort(); throw; } // a half-sent record cannot be taken back
+                    catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException)
+                    {
+                        Abort();
+                        throw new SuperDropTlsException(SuperDropTlsFailure.Network, "The line broke.", e);
+                    }
                 }
             }
+            finally { _send.Release(); }
+            lock (_gate) { if (Volatile.Read(ref _disposed) != 0 || _protocol.GetAvailableOutputBytes() == 0) return; }
         }
-        finally { _send.Release(); }
     }
 }
 

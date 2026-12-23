@@ -80,6 +80,36 @@ public class SuperDropIdentityTests
     }
 
     [Fact]
+    public void TheMacsOwnReaderWalkFindsTheKeyInOurCertificateAndItsFieldsAreAsRequired()
+    {
+        using var me = SuperDropIdentity.Generate();
+        // the walk of SuperDropCertificate.swift: Certificate { TBS { [0] version?, serial, sigAlg, issuer, validity, subject, SPKI } }
+        var certificate = new System.Formats.Asn1.AsnReader(me.CertificateDer, System.Formats.Asn1.AsnEncodingRules.DER).ReadSequence();
+        var tbs = certificate.ReadSequence();
+        if (tbs.PeekTag().TagClass == System.Formats.Asn1.TagClass.ContextSpecific) tbs.ReadEncodedValue();
+        var serial = tbs.ReadIntegerBytes().ToArray();
+        Assert.InRange(serial.Length, 1, 20);
+        Assert.True(serial[0] < 0x80, "positive");
+        tbs.ReadEncodedValue(); // signature
+        tbs.ReadEncodedValue(); // issuer
+        var validity = tbs.ReadSequence();
+        validity.ReadEncodedValue();
+        Assert.Equal(0x18, validity.PeekEncodedValue().Span[0]); // notAfter 9999 as GeneralizedTime
+        tbs.ReadEncodedValue(); // subject
+        var spki = tbs.ReadSequence();
+        var algorithm = spki.ReadSequence();
+        Assert.Equal("1.2.840.10045.2.1", algorithm.ReadObjectIdentifier());
+        Assert.Equal("1.2.840.10045.3.1.7", algorithm.ReadObjectIdentifier()); // a named curve, not explicit parameters
+        Assert.False(algorithm.HasData);
+        var bits = spki.ReadBitString(out var unused);
+        Assert.Equal(0, unused);
+        Assert.Equal(65, bits.Length);
+        Assert.Equal(4, bits[0]); // uncompressed
+        Assert.Equal(me.PublicKey, bits);
+        Assert.False(spki.HasData);
+    }
+
+    [Fact]
     public void OneKeySignsAndAgreesAndTheSecretIsTheRawX()
     {
         using var a = SuperDropIdentity.Generate();
@@ -107,47 +137,63 @@ public class SuperDropIdentityTests
     }
 
     [Fact]
-    public void CloneRuleDecidesAndAnUnreadableStoreIsNeverOverwritten()
+    public void EveryVectorOfCloneJsonDecidesAsTheCoreRuleAndOpenFollowsIt()
     {
-        // the people lane owns the rule; here a stand-in that follows samples/clone.json
-        SuperDropCloneVerdict Rule(bool hasKey, string? stored, string? current)
+        using var document = SuperDropPlatformSamples.Load("clone.json");
+        foreach (var c in SuperDropPlatformSamples.Section(document, "cases"))
         {
-            if (!hasKey) return SuperDropCloneVerdict.MakeNew;
-            if (string.IsNullOrEmpty(stored) || string.IsNullOrEmpty(current)) return SuperDropCloneVerdict.Keep;
-            return string.Equals(stored, current, StringComparison.OrdinalIgnoreCase) ? SuperDropCloneVerdict.Keep : SuperDropCloneVerdict.Cloned;
+            var hasKey = c.GetProperty("has_key").GetBoolean();
+            string? Str(string n) => c.GetProperty(n).ValueKind == System.Text.Json.JsonValueKind.Null ? null : c.GetProperty(n).GetString();
+            var store = new SuperDropMemoryKeyStore();
+            using var original = hasKey ? SuperDropIdentity.Generate() : null;
+            if (hasKey) store.Stored = new SuperDropStoredIdentity(original!.PrivateScalarForTests(), Str("stored"));
+            var opened = SuperDropIdentity.Open(store, new SuperDropFixedHardwareIdentity(Str("current")));
+            var expected = c.GetProperty("verdict").GetString();
+            using var identity = opened.Identity!;
+            switch (expected)
+            {
+                case "make-new": Assert.True(opened.Created); break;
+                case "keep": Assert.False(opened.Created); Assert.Equal(original!.Id, identity.Id); break;
+                case "cloned": Assert.True(opened.Created); Assert.NotEqual(original!.Id, identity.Id); break;
+                default: Assert.Fail("unknown verdict " + expected); break;
+            }
         }
-
-        var store = new SuperDropMemoryKeyStore();
-        var machine = new SuperDropFixedHardwareIdentity("AAAA-1111");
-        using var first = SuperDropIdentity.Open(store, machine, Rule, out var created);
-        Assert.True(created);
-        Assert.Equal("AAAA-1111", store.Stored!.HardwareId);
-        using var again = SuperDropIdentity.Open(store, machine, Rule, out created);
-        Assert.False(created);
-        Assert.Equal(first.Id, again.Id);
-        machine.Value = null; // cannot be read now: keep
-        using var kept = SuperDropIdentity.Open(store, machine, Rule, out created);
-        Assert.False(created);
-        Assert.Equal(first.Id, kept.Id);
-        machine.Value = "BBBB-2222"; // another computer: a clone, a NEW key
-        using var fresh = SuperDropIdentity.Open(store, machine, Rule, out created);
-        Assert.True(created);
-        Assert.NotEqual(first.Id, fresh.Id);
-        Assert.Equal("BBBB-2222", store.Stored!.HardwareId);
-
-        // a store that cannot be read: nothing is made, nothing is written
-        var unreadable = new SuperDropMemoryKeyStore { Unreadable = true };
-        Assert.Throws<SuperDropKeyStoreException>(() => SuperDropIdentity.Open(unreadable, machine, Rule, out _));
-        Assert.Equal(0, unreadable.Saves);
     }
 
     [Fact]
-    public void TheDpapiFileKeepsTheKeyAndANeverOverwritesADamagedOne()
+    public void AnUnreadableStoreIsOffOnTheSameHardwareAndAClonedKeyOnOtherHardware()
+    {
+        var store = new SuperDropMemoryKeyStore { Stored = new SuperDropStoredIdentity([1], "HW-1"), Unreadable = true };
+        var same = SuperDropIdentity.Open(store, new SuperDropFixedHardwareIdentity("hw-1")); // compared without regard to case
+        Assert.Null(same.Identity);
+        Assert.Equal(SuperDropCloneRule.Verdict.Off, same.Verdict);
+        Assert.False(string.IsNullOrEmpty(same.Problem));
+        Assert.Equal(0, store.Saves);
+        Assert.Equal(0, store.SetAsides);
+        var unknown = SuperDropIdentity.Open(store, new SuperDropFixedHardwareIdentity(null));
+        Assert.Null(unknown.Identity);
+        Assert.Equal(0, store.Saves);
+
+        var moved = SuperDropIdentity.Open(store, new SuperDropFixedHardwareIdentity("HW-2")); // another computer: a clone
+        Assert.NotNull(moved.Identity);
+        Assert.True(moved.Created);
+        Assert.Equal(1, store.SetAsides);
+        Assert.Equal("HW-2", store.Stored!.HardwareId);
+        moved.Identity!.Dispose();
+
+        // the person's "Make a new identity"
+        var unreadable = new SuperDropMemoryKeyStore { Stored = new SuperDropStoredIdentity([1], "HW-1"), Unreadable = true };
+        using var made = SuperDropIdentity.MakeNew(unreadable, new SuperDropFixedHardwareIdentity("HW-1"));
+        Assert.Equal(1, unreadable.SetAsides);
+        Assert.Equal(1, unreadable.Saves);
+    }
+
+    [Fact]
+    public void TheDpapiFileKeepsTheKeyAndNeverOverwritesADamagedOne()
     {
         using var folder = new TempFolder();
         var store = new SuperDropDpapiFileKeyStore(folder.Path);
-        Assert.Null(store.Load());
-        using var made = SuperDropIdentity.Generate();
+        Assert.False(store.Inspect().Exists);
         var scalar = new byte[32];
         RandomNumberGenerator.Fill(scalar);
         scalar[0] &= 0x7F;
@@ -155,18 +201,32 @@ public class SuperDropIdentityTests
         var raw = File.ReadAllText(store.FilePath);
         Assert.DoesNotContain(Convert.ToBase64String(scalar), raw); // protected, not stored in the clear
         Assert.DoesNotContain(Convert.ToHexString(scalar), raw, StringComparison.OrdinalIgnoreCase);
-        var loaded = new SuperDropDpapiFileKeyStore(folder.Path).Load()!;
-        Assert.Equal(scalar, loaded.PrivateKey);
-        Assert.Equal("HW", loaded.HardwareId);
+        Assert.Contains("\"HW\"", raw); // the hardware stands in the clear beside it
+        var loaded = new SuperDropDpapiFileKeyStore(folder.Path).Inspect();
+        Assert.Equal(scalar, loaded.Identity!.PrivateKey);
+        Assert.Equal("HW", loaded.Hardware);
 
-        // damaged: throws, and Open never replaces it
+        // a blob that cannot be opened (someone else's) keeps its hardware readable and is never replaced by Open on the same hardware
+        File.WriteAllText(store.FilePath, System.Text.Json.JsonSerializer.Serialize(new { version = 1, key = Convert.ToBase64String(new byte[] { 1, 2, 3 }), hardware = "HW" }));
+        var state = store.Inspect();
+        Assert.True(state.Exists);
+        Assert.False(state.Readable);
+        Assert.Equal("HW", state.Hardware);
+        var before = File.ReadAllText(store.FilePath);
+        var off = SuperDropIdentity.Open(store, new SuperDropFixedHardwareIdentity("HW"));
+        Assert.Null(off.Identity);
+        Assert.Equal(before, File.ReadAllText(store.FilePath));
+        // on other hardware it is a clone: the old file is kept aside and a new key stored
+        var cloned = SuperDropIdentity.Open(store, new SuperDropFixedHardwareIdentity("OTHER"));
+        Assert.NotNull(cloned.Identity);
+        cloned.Identity!.Dispose();
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(store.FilePath)!, "identity.unreadable-*.json"));
+        Assert.Equal("OTHER", store.Inspect().Hardware);
+
+        // damaged json: exists, unreadable, no hardware to compare = off
         File.WriteAllText(store.FilePath, "{ not json");
-        Assert.Throws<SuperDropKeyStoreException>(() => store.Load());
-        Assert.Throws<SuperDropKeyStoreException>(() => SuperDropIdentity.Open(store, new SuperDropFixedHardwareIdentity("X"), (_, _, _) => SuperDropCloneVerdict.MakeNew, out _));
+        Assert.Null(SuperDropIdentity.Open(store, new SuperDropFixedHardwareIdentity("OTHER")).Identity);
         Assert.Equal("{ not json", File.ReadAllText(store.FilePath));
-        // a scalar that is not a P-256 key: also unreadable
-        File.WriteAllText(store.FilePath, System.Text.Json.JsonSerializer.Serialize(new { version = 1, key = Convert.ToBase64String(new byte[] { 1, 2, 3 }), hardware = "x" }));
-        Assert.Throws<SuperDropKeyStoreException>(() => store.Load());
     }
 
     [Fact]
@@ -178,4 +238,10 @@ public class SuperDropIdentityTests
         Assert.Contains('|', a);
         Assert.Equal(a, reader.Read());
     }
+}
+
+internal static class SuperDropIdentityTestExtensions
+{
+    /// <summary>The scalar of a test identity, through the only door that exists for it.</summary>
+    public static byte[] PrivateScalarForTests(this SuperDropIdentity identity) => identity.ExportScalarForTests();
 }

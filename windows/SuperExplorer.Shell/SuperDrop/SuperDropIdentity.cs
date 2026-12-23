@@ -13,7 +13,14 @@ namespace SuperExplorer.Shell.SuperDrop;
 /// <summary>What is kept of this computer's identity (rule book §3.1, §3.3): the private scalar (32 bytes, big-endian) and the hardware identity it was made on.</summary>
 public sealed record SuperDropStoredIdentity(byte[] PrivateKey, string? HardwareId);
 
-/// <summary>Something is stored that cannot be read: the caller must NOT make a new key over it (§3.3).</summary>
+/// <summary>What a store holds, without throwing: nothing, a key, or something that cannot be opened (with the hardware identity that stands beside it in the clear, when it can be read).</summary>
+public sealed record SuperDropKeyStoreState(bool Exists, SuperDropStoredIdentity? Identity, string? Hardware, string? Problem)
+{
+    public bool Readable => Exists && Identity is not null;
+    public static readonly SuperDropKeyStoreState Empty = new(false, null, null, null);
+}
+
+/// <summary>Writing failed (disk, rights). Nothing was replaced.</summary>
 public sealed class SuperDropKeyStoreException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>Where the identity key lives. Never overwrites something it cannot read.</summary>
@@ -21,26 +28,32 @@ public interface ISuperDropKeyStore
 {
     /// <summary>"dpapi-file" | "memory": what the test state says.</summary>
     string Name { get; }
-    /// <summary>null = nothing stored yet. Throws <see cref="SuperDropKeyStoreException"/> when something IS there that cannot be read.</summary>
-    SuperDropStoredIdentity? Load();
+    SuperDropKeyStoreState Inspect();
     void Save(SuperDropStoredIdentity identity);
+    /// <summary>Moves an unreadable store aside (kept, never deleted) so a new identity can be made after a clone.</summary>
+    void SetAsideUnreadable();
 }
 
-/// <summary>For tests: the key lives in memory. <see cref="Unreadable"/> makes <see cref="Load"/> fail the way a damaged store does.</summary>
+/// <summary>For tests: the key lives in memory. <see cref="Unreadable"/> makes it look like a store that cannot be opened.</summary>
 public sealed class SuperDropMemoryKeyStore : ISuperDropKeyStore
 {
     public string Name => "memory";
     public SuperDropStoredIdentity? Stored { get; set; }
     public bool Unreadable { get; set; }
     public int Saves { get; private set; }
-    public SuperDropStoredIdentity? Load() => Unreadable ? throw new SuperDropKeyStoreException("The key store is unreadable.") : Stored;
-    public void Save(SuperDropStoredIdentity identity) { Stored = identity; Saves++; }
+    public int SetAsides { get; private set; }
+    public SuperDropKeyStoreState Inspect() =>
+        Stored is null ? SuperDropKeyStoreState.Empty
+        : Unreadable ? new(true, null, Stored.HardwareId, "The key store is unreadable.")
+        : new(true, Stored, Stored.HardwareId, null);
+    public void Save(SuperDropStoredIdentity identity) { Stored = identity; Unreadable = false; Saves++; }
+    public void SetAsideUnreadable() { SetAsides++; Stored = null; Unreadable = false; }
 }
 
 /// <summary>
 /// <c>&lt;user data&gt;\superdrop\identity.json</c>: <c>{"version":1,"key":"&lt;base64 of the DPAPI-protected scalar&gt;","hardware":"…"}</c>. The scalar is protected for the
-/// current user with an entropy of our own; the hardware identity is not secret. A file that is there and cannot be read (damaged, someone else's
-/// DPAPI, a scalar that is not a P-256 key) is never replaced.
+/// current user with an entropy of our own; the hardware identity stands in the clear beside it, so a blob that cannot be opened (a restored backup, another
+/// user's) can still be told from a clone (§3.3). A file that cannot be read is never replaced; it is moved aside only by <see cref="SetAsideUnreadable"/>.
 /// </summary>
 public sealed class SuperDropDpapiFileKeyStore : ISuperDropKeyStore
 {
@@ -52,23 +65,23 @@ public sealed class SuperDropDpapiFileKeyStore : ISuperDropKeyStore
     public string Name => "dpapi-file";
     public string FilePath => _file;
 
-    public SuperDropStoredIdentity? Load()
+    public SuperDropKeyStoreState Inspect()
     {
-        if (!File.Exists(_file)) return null;
+        if (!File.Exists(_file)) return SuperDropKeyStoreState.Empty;
+        string? hardware = null;
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllBytes(_file));
             var root = document.RootElement;
-            if (root.GetProperty("version").GetInt32() != 1) throw new SuperDropKeyStoreException("The identity file is from another version.");
+            hardware = root.TryGetProperty("hardware", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString() : null;
+            if (root.GetProperty("version").GetInt32() != 1) return new(true, null, hardware, "The identity file is from another version.");
             var scalar = Unprotect(Convert.FromBase64String(root.GetProperty("key").GetString()!));
-            string? hardware = root.TryGetProperty("hardware", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString() : null;
-            if (!SuperDropIdentity.IsValidScalar(scalar)) throw new SuperDropKeyStoreException("The stored key is not a valid P-256 key.");
-            return new SuperDropStoredIdentity(scalar, hardware);
+            if (!SuperDropIdentity.IsValidScalar(scalar)) return new(true, null, hardware, "The stored key is not a valid P-256 key.");
+            return new(true, new SuperDropStoredIdentity(scalar, hardware), hardware, null);
         }
-        catch (SuperDropKeyStoreException) { throw; }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or IOException or UnauthorizedAccessException or CryptographicException)
         {
-            throw new SuperDropKeyStoreException("The identity file cannot be read.", e);
+            return new(true, null, hardware, "The identity file cannot be read.");
         }
     }
 
@@ -85,6 +98,18 @@ public sealed class SuperDropDpapiFileKeyStore : ISuperDropKeyStore
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
         {
             throw new SuperDropKeyStoreException("The identity file could not be written.", e);
+        }
+    }
+
+    public void SetAsideUnreadable()
+    {
+        try
+        {
+            if (File.Exists(_file)) File.Move(_file, Path.Combine(Path.GetDirectoryName(_file)!, "identity.unreadable-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + ".json"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new SuperDropKeyStoreException("The unreadable identity file could not be moved aside.", e);
         }
     }
 
@@ -157,8 +182,8 @@ public sealed class SuperDropWindowsHardwareIdentity : ISuperDropHardwareIdentit
     }
 }
 
-/// <summary>What the clone rule (§3.3, <c>samples/clone.json</c>) says to do with a stored key. The people lane owns the rule; the platform takes it as a function.</summary>
-public enum SuperDropCloneVerdict { MakeNew, Keep, Cloned }
+/// <summary>The outcome of opening the identity at a start. <see cref="Identity"/> is null only when Super Drop must stay off (<see cref="Problem"/> says why).</summary>
+public sealed record SuperDropIdentityOpened(SuperDropIdentity? Identity, bool Created, SuperDropCloneRule.Verdict Verdict, string? Problem);
 
 /// <summary>
 /// This computer's identity for the session: the one P-256 key, which signs (ECDSA, TLS and §21/§23) and agrees on secrets (ECDH, raw x, §23) — two
@@ -216,20 +241,38 @@ public sealed class SuperDropIdentity : IDisposable
     }
 
     /// <summary>
-    /// Opens (or makes) the identity at a start: no key = make one; a key and the same hardware = keep it; another hardware = a clone, make a NEW key
-    /// and store it; a hardware that cannot be read = keep. A store that cannot be read throws <see cref="SuperDropKeyStoreException"/> and nothing is
-    /// written (§3.3): the caller says "Super Drop is off" and tries again at the next start. <paramref name="cloneRule"/> is the people lane's function.
+    /// Opens (or makes) the identity at a start by the clone rule of Core (<see cref="SuperDropCloneRule.DecideIdentity"/>, §3.3): no key = make one; the same hardware = keep;
+    /// another hardware = a clone, a NEW key (an unreadable old file is kept aside); a hardware that cannot be read = keep. A store that cannot be opened on the same
+    /// hardware (or with no hardware to compare) leaves Super Drop OFF with a reason and nothing is written; <see cref="MakeNew"/> is the person's "Make a new identity".
     /// </summary>
-    public static SuperDropIdentity Open(ISuperDropKeyStore store, ISuperDropHardwareIdentity hardware, Func<bool, string?, string?, SuperDropCloneVerdict> cloneRule, out bool created)
+    public static SuperDropIdentityOpened Open(ISuperDropKeyStore store, ISuperDropHardwareIdentity hardware)
     {
-        var stored = store.Load();
+        var state = store.Inspect();
         var current = hardware.Read();
-        var verdict = cloneRule(stored is not null, stored?.HardwareId, current);
-        created = false;
-        if (stored is not null && verdict == SuperDropCloneVerdict.Keep) return FromScalar(stored.PrivateKey);
+        var verdict = SuperDropCloneRule.DecideIdentity(state.Exists, state.Readable, state.Hardware, current);
+        switch (verdict)
+        {
+            case SuperDropCloneRule.Verdict.Keep:
+                return new(FromScalar(state.Identity!.PrivateKey), false, verdict, null);
+            case SuperDropCloneRule.Verdict.Off:
+                return new(null, false, verdict, state.Problem ?? "The identity cannot be opened.");
+            default:
+                if (state.Exists && !state.Readable) store.SetAsideUnreadable(); // a clone: the old file is kept, not overwritten
+                return new(CreateAndStore(store, current), true, verdict, null);
+        }
+    }
+
+    /// <summary>The person asked for a new identity: the old file (if any) is moved aside, a new key is made and stored.</summary>
+    public static SuperDropIdentity MakeNew(ISuperDropKeyStore store, ISuperDropHardwareIdentity hardware)
+    {
+        if (store.Inspect().Exists) store.SetAsideUnreadable();
+        return CreateAndStore(store, hardware.Read());
+    }
+
+    private static SuperDropIdentity CreateAndStore(ISuperDropKeyStore store, string? current)
+    {
         var fresh = Generate();
         store.Save(new SuperDropStoredIdentity(fresh._d, string.IsNullOrEmpty(current) ? null : current));
-        created = true;
         return fresh;
     }
 
@@ -251,6 +294,8 @@ public sealed class SuperDropIdentity : IDisposable
         bytes.CopyTo(padded, 32 - bytes.Length);
         return padded;
     }
+
+    internal byte[] ExportScalarForTests() => (byte[])_d.Clone();
 
     internal ECPrivateKeyParameters BouncyCastlePrivateKey() => new(new BigInteger(1, _d), Domain);
 
