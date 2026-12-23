@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace SuperExplorer.Core.SuperDrop;
 
-public enum SuperDropOutcomeKind
+public enum SuperDropWireOutcomeKind
 {
     /// <summary>Sender: the other computer has it and says so. Receiver: it is saved.</summary>
     Done,
@@ -10,11 +10,11 @@ public enum SuperDropOutcomeKind
     Declined,
     /// <summary>The receiving computer has no room.</summary>
     NoSpace,
-    /// <summary>A file of the transfer is bigger than the receiving volume can hold (<see cref="SuperDropOutcome.Max"/>: how big a file may be there, if it said).</summary>
+    /// <summary>A file of the transfer is bigger than the receiving volume can hold (<see cref="SuperDropWireOutcome.Max"/>: how big a file may be there, if it said).</summary>
     TooLarge,
     /// <summary>The receiving computer had too many questions or connections open.</summary>
     Busy,
-    /// <summary>NB7 (§14.7), sender: the receiving computer is not taking more questions from this one right now: try again in <see cref="SuperDropOutcome.WaitSeconds"/>.</summary>
+    /// <summary>NB7 (§14.7), sender: the receiving computer is not taking more questions from this one right now: try again in <see cref="SuperDropWireOutcome.WaitSeconds"/>.</summary>
     Limited,
     /// <summary>A line that only paired (§14.6): its pairing ended, whatever the result; nothing was offered.</summary>
     PairingOnly,
@@ -41,7 +41,7 @@ public enum SuperDropFailureKind
     Checksum,
     /// <summary>The other side broke the rules of the rule book (a message out of turn, bytes before accept...).</summary>
     ProtocolViolation,
-    /// <summary>The other side said it failed (<c>error</c> with a code: <see cref="SuperDropOutcome.PeerCode"/>).</summary>
+    /// <summary>The other side said it failed (<c>error</c> with a code: <see cref="SuperDropWireOutcome.PeerCode"/>).</summary>
     PeerError,
     ConnectionLost,
     TimedOut,
@@ -52,7 +52,7 @@ public enum SuperDropFailureKind
 }
 
 /// <summary>How a transfer ended, for either side. The words, the test state and the log all come from this.</summary>
-public sealed record SuperDropOutcome(SuperDropOutcomeKind Kind)
+public sealed record SuperDropWireOutcome(SuperDropWireOutcomeKind Kind)
 {
     public long? Max { get; init; }
     public int WaitSeconds { get; init; }
@@ -60,27 +60,27 @@ public sealed record SuperDropOutcome(SuperDropOutcomeKind Kind)
     /// <summary>The <c>code</c> of the other side's <c>error</c>.</summary>
     public string? PeerCode { get; init; }
 
-    public static readonly SuperDropOutcome Done = new(SuperDropOutcomeKind.Done);
-    public static readonly SuperDropOutcome Declined = new(SuperDropOutcomeKind.Declined);
-    public static readonly SuperDropOutcome NoSpace = new(SuperDropOutcomeKind.NoSpace);
-    public static readonly SuperDropOutcome Busy = new(SuperDropOutcomeKind.Busy);
-    public static readonly SuperDropOutcome PairingOnly = new(SuperDropOutcomeKind.PairingOnly);
-    public static readonly SuperDropOutcome NoAnswer = new(SuperDropOutcomeKind.NoAnswer);
-    public static readonly SuperDropOutcome SenderGaveUp = new(SuperDropOutcomeKind.SenderGaveUp);
-    public static readonly SuperDropOutcome CancelledByUser = new(SuperDropOutcomeKind.CancelledByUser);
-    public static readonly SuperDropOutcome CancelledByPeer = new(SuperDropOutcomeKind.CancelledByPeer);
-    public static readonly SuperDropOutcome Paused = new(SuperDropOutcomeKind.Paused);
-    public static readonly SuperDropOutcome PeerForgot = new(SuperDropOutcomeKind.PeerForgot);
-    public static readonly SuperDropOutcome NotOurs = new(SuperDropOutcomeKind.NotOurs);
-    public static SuperDropOutcome TooLarge(long? max) => new(SuperDropOutcomeKind.TooLarge) { Max = max };
-    public static SuperDropOutcome Limited(int waitSeconds) => new(SuperDropOutcomeKind.Limited) { WaitSeconds = waitSeconds };
-    public static SuperDropOutcome Fail(SuperDropFailureKind failure, string? peerCode = null) => new(SuperDropOutcomeKind.Failed) { Failure = failure, PeerCode = peerCode };
+    public static readonly SuperDropWireOutcome Done = new(SuperDropWireOutcomeKind.Done);
+    public static readonly SuperDropWireOutcome Declined = new(SuperDropWireOutcomeKind.Declined);
+    public static readonly SuperDropWireOutcome NoSpace = new(SuperDropWireOutcomeKind.NoSpace);
+    public static readonly SuperDropWireOutcome Busy = new(SuperDropWireOutcomeKind.Busy);
+    public static readonly SuperDropWireOutcome PairingOnly = new(SuperDropWireOutcomeKind.PairingOnly);
+    public static readonly SuperDropWireOutcome NoAnswer = new(SuperDropWireOutcomeKind.NoAnswer);
+    public static readonly SuperDropWireOutcome SenderGaveUp = new(SuperDropWireOutcomeKind.SenderGaveUp);
+    public static readonly SuperDropWireOutcome CancelledByUser = new(SuperDropWireOutcomeKind.CancelledByUser);
+    public static readonly SuperDropWireOutcome CancelledByPeer = new(SuperDropWireOutcomeKind.CancelledByPeer);
+    public static readonly SuperDropWireOutcome Paused = new(SuperDropWireOutcomeKind.Paused);
+    public static readonly SuperDropWireOutcome PeerForgot = new(SuperDropWireOutcomeKind.PeerForgot);
+    public static readonly SuperDropWireOutcome NotOurs = new(SuperDropWireOutcomeKind.NotOurs);
+    public static SuperDropWireOutcome TooLarge(long? max) => new(SuperDropWireOutcomeKind.TooLarge) { Max = max };
+    public static SuperDropWireOutcome Limited(int waitSeconds) => new(SuperDropWireOutcomeKind.Limited) { WaitSeconds = waitSeconds };
+    public static SuperDropWireOutcome Fail(SuperDropFailureKind failure, string? peerCode = null) => new(SuperDropWireOutcomeKind.Failed) { Failure = failure, PeerCode = peerCode };
 
-    public static readonly SuperDropOutcome FailedProtocol = Fail(SuperDropFailureKind.ProtocolViolation);
+    public static readonly SuperDropWireOutcome FailedProtocol = Fail(SuperDropFailureKind.ProtocolViolation);
 }
 
 /// <summary>What each side tells its person (§9.4), with "PC" where the Mac's words say "Mac". The names are the other computer's text and the caller has cleaned them.</summary>
-public static class SuperDropOutcomeText
+public static class SuperDropWireOutcomeText
 {
     /// <summary>1 KiB = 1024: a size limit read as people read a disk ("4 GB"): one decimal only when it is not whole.</summary>
     public static string BinarySize(long bytes)
@@ -95,37 +95,37 @@ public static class SuperDropOutcomeText
     }
 
     /// <summary>The sentence the sender's row shows. <paramref name="computer"/>: the receiving computer's name; <paramref name="size"/>: the transfer's size; <paramref name="file"/>: the file the failure is about.</summary>
-    public static string ForSender(SuperDropOutcome outcome, string computer, long size = 0, string file = "") => outcome.Kind switch
+    public static string ForSender(SuperDropWireOutcome outcome, string computer, long size = 0, string file = "") => outcome.Kind switch
     {
-        SuperDropOutcomeKind.Done => "Sent",
-        SuperDropOutcomeKind.Declined => "Declined",
-        SuperDropOutcomeKind.NoAnswer => "No answer",
-        SuperDropOutcomeKind.NoSpace => $"Not enough space on {computer} for {Formatting.FormatSize(size)}",
-        SuperDropOutcomeKind.TooLarge => outcome.Max is { } max ? $"{computer} can’t store files over {BinarySize(max)}" : $"{computer} can’t store a file this big",
-        SuperDropOutcomeKind.Busy => $"{computer} is busy. Try again in a moment.",
-        SuperDropOutcomeKind.Limited => Limited(computer, outcome.WaitSeconds),
-        SuperDropOutcomeKind.CancelledByUser => "Cancelled",
-        SuperDropOutcomeKind.CancelledByPeer or SuperDropOutcomeKind.SenderGaveUp or SuperDropOutcomeKind.PeerForgot => $"Cancelled by {computer}",
-        SuperDropOutcomeKind.Failed => Failure(outcome, computer, file),
+        SuperDropWireOutcomeKind.Done => "Sent",
+        SuperDropWireOutcomeKind.Declined => "Declined",
+        SuperDropWireOutcomeKind.NoAnswer => "No answer",
+        SuperDropWireOutcomeKind.NoSpace => $"Not enough space on {computer} for {Formatting.FormatSize(size)}",
+        SuperDropWireOutcomeKind.TooLarge => outcome.Max is { } max ? $"{computer} can’t store files over {BinarySize(max)}" : $"{computer} can’t store a file this big",
+        SuperDropWireOutcomeKind.Busy => $"{computer} is busy. Try again in a moment.",
+        SuperDropWireOutcomeKind.Limited => Limited(computer, outcome.WaitSeconds),
+        SuperDropWireOutcomeKind.CancelledByUser => "Cancelled",
+        SuperDropWireOutcomeKind.CancelledByPeer or SuperDropWireOutcomeKind.SenderGaveUp or SuperDropWireOutcomeKind.PeerForgot => $"Cancelled by {computer}",
+        SuperDropWireOutcomeKind.Failed => Failure(outcome, computer, file),
         _ => "",
     };
 
     /// <summary>The sentence the receiver's row shows. <paramref name="sender"/>: the sending computer's name.</summary>
-    public static string ForReceiver(SuperDropOutcome outcome, string sender, string file = "") => outcome.Kind switch
+    public static string ForReceiver(SuperDropWireOutcome outcome, string sender, string file = "") => outcome.Kind switch
     {
-        SuperDropOutcomeKind.Done => "Saved",
-        SuperDropOutcomeKind.Declined => "Declined",
-        SuperDropOutcomeKind.NoAnswer => "No answer",
-        SuperDropOutcomeKind.NoSpace => "There isn’t enough space on this PC.",
-        SuperDropOutcomeKind.TooLarge => "A file is bigger than this PC’s disk can hold.",
-        SuperDropOutcomeKind.CancelledByUser => "Cancelled",
-        SuperDropOutcomeKind.Busy or SuperDropOutcomeKind.Limited or SuperDropOutcomeKind.PairingOnly or SuperDropOutcomeKind.SenderGaveUp
-            or SuperDropOutcomeKind.CancelledByPeer or SuperDropOutcomeKind.PeerForgot => $"Cancelled by {sender}",
-        SuperDropOutcomeKind.Failed => Failure(outcome, sender, file),
+        SuperDropWireOutcomeKind.Done => "Saved",
+        SuperDropWireOutcomeKind.Declined => "Declined",
+        SuperDropWireOutcomeKind.NoAnswer => "No answer",
+        SuperDropWireOutcomeKind.NoSpace => "There isn’t enough space on this PC.",
+        SuperDropWireOutcomeKind.TooLarge => "A file is bigger than this PC’s disk can hold.",
+        SuperDropWireOutcomeKind.CancelledByUser => "Cancelled",
+        SuperDropWireOutcomeKind.Busy or SuperDropWireOutcomeKind.Limited or SuperDropWireOutcomeKind.PairingOnly or SuperDropWireOutcomeKind.SenderGaveUp
+            or SuperDropWireOutcomeKind.CancelledByPeer or SuperDropWireOutcomeKind.PeerForgot => $"Cancelled by {sender}",
+        SuperDropWireOutcomeKind.Failed => Failure(outcome, sender, file),
         _ => "",
     };
 
-    public static string Failure(SuperDropOutcome outcome, string computer, string file = "") => outcome.Failure switch
+    public static string Failure(SuperDropWireOutcome outcome, string computer, string file = "") => outcome.Failure switch
     {
         SuperDropFailureKind.WrongComputer => "This is not the computer you picked.",
         SuperDropFailureKind.ConnectionLost or SuperDropFailureKind.TimedOut => $"{computer} can’t be reached.",

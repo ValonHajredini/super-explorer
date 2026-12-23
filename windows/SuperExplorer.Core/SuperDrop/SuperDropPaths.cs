@@ -174,6 +174,9 @@ public sealed class SuperDropList
     /// <summary>The list indexes of the file entries, in order (what <c>file</c> messages name).</summary>
     public IReadOnlyList<int> FileIndexes => Enumerable.Range(0, _rows.Count).Where(i => _rows[i].Source.Kind == SuperDropEntryKind.File).ToList();
 
+    /// <summary>The entry at <paramref name="index"/> as the sender wrote it (its size as the list holds it now).</summary>
+    public SuperDropEntry Source(int index) => _rows[index].Source;
+
     /// <summary>The size of the file at <paramref name="index"/> as the list holds it now.</summary>
     public long SizeOf(int index) => _rows[index].Source.Size;
 
