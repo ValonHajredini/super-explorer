@@ -122,7 +122,10 @@ public sealed class SuperDropBluetoothCenter : ISuperDropSignalHost
         service.ArrangementReset += ResetAnchors;
         service.DistanceWords = DistanceWords;
         SuperDropSeams.MapShown += OnMapShown;
+        SuperDropSeams.Refreshed += () => { if (!posting) Posted(); };   // a card opening or closing changes whether an offer may be shown
     }
+
+    private bool posting;
 
     internal static SuperDropId? ParseId(string? text) => SuperDropId.TryParse(text, out var id) ? id : null;
 
@@ -449,8 +452,21 @@ public sealed class SuperDropBluetoothCenter : ISuperDropSignalHost
 
     // ---- the layout (§20.6-§20.8)
 
-    public bool ArrangeOfferShown => stored.Enabled && !stored.ArrangeByDistance && !stored.ArrangeOfferDismissed && seen >= 3;
-    public bool BluetoothOfferShown => !stored.Enabled && !stored.OfferDismissed && service.IsInUse;
+    /// <summary>A question or a pairing card is open, or something is being sent: the map's words must not be covered by an offer (the map shows one line at a time).</summary>
+    public bool Busy
+    {
+        get
+        {
+            var exchanges = SuperDropExchanges.For(services);
+            if (exchanges.OpenQuestions.Count > 0 || exchanges.OpenPairingRequests.Count > 0) return true;
+            if (exchanges.Engine?.Pairings.Any(p => p.Result is null) == true) return true;
+            return exchanges.Engine?.Outgoing.Any(o => o.State is SuperDropOutgoingState.Preparing or SuperDropOutgoingState.Waiting or SuperDropOutgoingState.Sending
+                or SuperDropOutgoingState.Paused or SuperDropOutgoingState.NoContact) == true;
+        }
+    }
+
+    public bool ArrangeOfferShown => !Busy && stored.Enabled && !stored.ArrangeByDistance && !stored.ArrangeOfferDismissed && seen >= 3;
+    public bool BluetoothOfferShown => !Busy && !stored.Enabled && !stored.OfferDismissed && service.IsInUse;
 
     /// <summary>Extra distances other lanes know (§23.10: passed-on ones, each step half as much): (a, b, metres, factor).</summary>
     public Func<string, IReadOnlyList<(string A, string B, double Metres, double Factor)>>? ExtraEdges { get; set; }
@@ -751,6 +767,13 @@ public sealed class SuperDropBluetoothCenter : ISuperDropSignalHost
     // ---- the notices of the map
 
     private void Posted()
+    {
+        if (posting) return;
+        posting = true;
+        try { PostedNow(); } finally { posting = false; }
+    }
+
+    private void PostedNow()
     {
         void Set(string id, int order, string text, string glyph, bool on, IReadOnlyList<SuperDropNoticeButton> buttons, Action? dismiss)
         {
