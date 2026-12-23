@@ -193,7 +193,7 @@ internal sealed partial class SuperDropHelperController
                 {
                     listening = plan.Listen;
                     r.SetListening(plan.Listen);
-                    if (plan.Listen) { bursts++; counters.NoteScanStarted(); }
+                    if (plan.Listen) { bursts++; }
                 }
             }
             catch (Exception e) when (e is InvalidOperationException or IOException or ObjectDisposedException) { }
@@ -209,7 +209,7 @@ internal sealed partial class SuperDropHelperController
             if (w is null || !SuperDropSignal.IsSignal(bytes)) return;
             if (w.Resolve(now, bytes) is not { } id)
             {
-                lock (gate) { if (strangers.Count < 4096) strangers.Add(System.IO.Hashing.XxHash64.HashToUInt64(bytes)); } // a stranger is counted by a hash, never kept
+                lock (gate) { if (strangers.Count < 4096) strangers.Add(BitConverter.ToUInt64(System.Security.Cryptography.SHA256.HashData(bytes), 0)); } // a stranger is counted by a hash, never kept
                 return;
             }
             var book = c.trust.Book();

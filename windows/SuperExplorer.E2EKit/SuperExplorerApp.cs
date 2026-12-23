@@ -190,7 +190,7 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < timeout)
         {
-            if (process.HasExited) { await Task.Delay(200); throw new E2EException($"The app ended while starting (exit code {process.ExitCode}, 0x{process.ExitCode:X8}).{LogTail()}"); }
+            if (process.HasExited) { try { process.WaitForExit(2000); } catch (InvalidOperationException) { } await Task.Delay(200); throw new E2EException($"The app ended while starting (exit code {process.ExitCode}, 0x{process.ExitCode:X8}).{LogTail()}"); }
             process.Refresh();
             driver ??= await DriverClient.TryConnectAsync(PipeName);
             if (driver != null && process.MainWindowHandle != 0

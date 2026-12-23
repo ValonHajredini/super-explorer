@@ -121,6 +121,7 @@ public sealed partial class SuperDropExchanges
             Identity = owner.Identity!,
             Name = () => owner.MyName,
             Endpoints = id => owner.EndpointsOf(id),
+            WaitForEndpoint = (id, cancel) => owner.WaitForLiveEndpointAsync(id, cancel),
             KnownPeer = id => owner.Peer(id) is { } p ? new SuperDropPeerRef(p.Id, p.Name, p.Hello.OS.Token) : null,
             Admitter = owner.Admitter,
             Trust = owner.Trust,
