@@ -103,6 +103,13 @@ bytes and `.busy` makes the eject fail. Quick access is only ever read; the list
 **A release build ignores every `SE_*` variable** and has no test driver compiled in (MSBuild property `SETestSeams`, false for
 Release; `build.ps1 e2e` sets it, so `e2e -Configuration Release` works).
 
+## Seams for Super Drop (w_44)
+
+- **Panes.** `PaneViewModes.SuperDrop` ("superdrop") is the map. `PaneState.IsTerminal` is the question about shells, `ListsFolder` the one about folders (false for a terminal and for the map), `IsSuperDrop` the map, `Title` what a tab says. `PaneViewModes.IsFolderView(mode)` is true for the modes a folder can be shown in: "New tabs start in", the remembered view of a folder and a new tab copy only those. A folder question asked of the map goes to the file pane beside it (`BrowserModel.FilePane`, like a terminal's); with none, the map becomes the list of its folder again. The session keeps the mode. The preview pane stays away while the map is active; dropping files on its tab does nothing.
+- **Transfers.** `TransferCenter.BeginExternal(key, ExternalState, cancel?, weight)` gives an `ExternalTransfer` (`Update`, `Stay` = over or on hold, stays until `Dismiss`): shown at once, outside `TransferLanes`, buttons from `ExternalState.Actions`, Cancel tells its owner. `SetQuestion(key, make)` / `RemoveQuestion(key)` put a question at the top of the list (the button shows a question glyph when nothing else runs). `AddPauseHook` is called where the last window closing cancels file transfers (external rows are not cancelled). Wording: `TransferText.Speed`, `ProgressLine(done, total, speed, timeLeft)`, `Overall`. Test state `features.transfers.external|questions|ringFraction|log`; test command `transfers.e2e-external`.
+- **Journal.** `JournalOp.Receive`: the top-level items of one transfer, one creating step ("Undo Receive of “x”" / "of N items").
+- **E2EKit.** `SuperExplorerApp.LaunchManyAsync / WithAppsAsync(AppLaunch[])` takes all slots at once or none (`SlotLock.AcquireManyAsync`: never waits holding a part); each app has its own home, user data and `Env`.
+
 ## Testing the app
 
 E2E tests (`SuperExplorer.E2E.Tests`) use E2EKit only: `Fixture.Make`, `SuperExplorerApp.WithAppAsync`, `WaitUntilAsync` (UI tree) /
