@@ -133,7 +133,7 @@ public sealed class SuperDropFeature : Feature
         var map = SuperDropMapView.For(window);
         var resolution = service.IsInUse ? service.ReceiveResolution : null;
         var trust = service.IsInUse ? service.Trust.Book() : null;
-        return new
+        var state = new
         {
             used = service.IsInUse, started = service.Started, listening = service.Listening, advertising = service.Announcing, browsing = service.Browsing,
             transport = service.TransportName, port = service.Port, problem = service.Problem ?? service.TransportProblem, keyStore = service.KeyStoreName,
@@ -174,7 +174,13 @@ public sealed class SuperDropFeature : Feature
                 blocked = trust.Blocked.Select(e => new { id = e.Id.Text, name = e.Name }).ToList(),
             },
         };
+        var merged = new Dictionary<string, object?>();
+        foreach (var property in JsonSerializer.SerializeToElement(state).EnumerateObject()) merged[property.Name] = property.Value;
+        foreach (var extra in SuperDropSeams.StateExtras.Items)
+            foreach (var (name, value) in extra.Provide(window)) merged[name] = value;
+        return merged;
     }
+
 
     // ---- what a test cannot do without the real network, the real clock or the real mouse
 

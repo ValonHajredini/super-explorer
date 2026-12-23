@@ -37,6 +37,8 @@ public sealed partial class SuperDropService
     public static Func<ISuperDropTransport>? RealTransport { get; set; }
     /// <summary>The real listener, once the sessions lane's exists (null = the placeholder that takes a connection and closes it).</summary>
     public static Func<ISuperDropListenerHost>? RealListener { get; set; }
+    /// <summary>The send lane's listener: the engine of <see cref="SuperDropExchanges"/> (asked once the identity is open, so it can read it).</summary>
+    public static Func<SuperDropService, ISuperDropListenerHost?>? HostFactory { get; set; }
 
     private readonly AppServices services;
     private readonly DispatcherQueue queue;
@@ -182,7 +184,7 @@ public sealed partial class SuperDropService
         transport.Found += found => queue.TryEnqueue(() => OnFound(found));
         transport.Gone += name => queue.TryEnqueue(() => OnGone(name));
         transport.StatusChanged += _ => queue.TryEnqueue(Raise);
-        host = (e2e ? null : RealListener?.Invoke()) ?? new SuperDropPlaceholderListener(loopbackOnly: e2e);
+        host = HostFactory?.Invoke(this) ?? (e2e ? null : RealListener?.Invoke()) ?? new SuperDropPlaceholderListener(loopbackOnly: e2e);
         RefreshNetworks(announce: false);
         transport.StartBrowsing();
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnNetworkChanged;
@@ -211,12 +213,10 @@ public sealed partial class SuperDropService
         var existed = File.Exists(store.FilePath);
         try
         {
-            Identity = SuperDropIdentity.Open(store, hardware, (has, stored, current) => SuperDropCloneRule.Decide(has, stored, current) switch
-            {
-                SuperDropCloneRule.Verdict.Keep => SuperDropCloneVerdict.Keep,
-                SuperDropCloneRule.Verdict.MakeNew => SuperDropCloneVerdict.MakeNew,
-                _ => SuperDropCloneVerdict.Cloned,
-            }, out var created);
+            var opened = SuperDropIdentity.Open(store, hardware);
+            Identity = opened.Identity;
+            var created = opened.Created;
+            if (Identity is null) { Problem = opened.Problem; IdentityNeedsRepair = true; return; }
             IdentityCreated = created;
             Problem = null;
             IdentityNeedsRepair = false;
@@ -399,8 +399,10 @@ public sealed partial class SuperDropService
 
     // ---- trust and block (the pairing itself is the trust lane's; these are what the lists in Settings and the menu do)
 
-    public void StopTrusting(SuperDropId id) => ChangeTrust(b => b.StopTrusting(id));
-    public void Block(SuperDropId id) => ChangeTrust(b => b.Block(id, Peer(id)?.Name ?? SuperDropName.Fallback(id), Clock()));
+    public void StopTrusting(SuperDropId id) { ChangeTrust(b => b.StopTrusting(id)); TrustWithdrawn?.Invoke(id); }
+    public void Block(SuperDropId id) { ChangeTrust(b => b.Block(id, Peer(id)?.Name ?? SuperDropName.Fallback(id), Clock())); TrustWithdrawn?.Invoke(id); }
+    /// <summary>Stop trusting or block: whatever was held for the computer (its key, a pairing) is let go (the send lane).</summary>
+    public event Action<SuperDropId>? TrustWithdrawn;
     public void Unblock(SuperDropId id) => ChangeTrust(b => b.Unblock(id));
     public void SetAcceptWithoutAsking(SuperDropId id, bool on) => ChangeTrust(b => b.SetAcceptWithoutAsking(id, on));
 

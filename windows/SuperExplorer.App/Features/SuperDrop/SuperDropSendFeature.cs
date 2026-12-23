@@ -1,0 +1,307 @@
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using SuperExplorer.App.Extensibility;
+using SuperExplorer.App.Model;
+using SuperExplorer.Core;
+using SuperExplorer.Core.SuperDrop;
+using SuperExplorer.Shell.SuperDrop;
+
+namespace SuperExplorer.App.Features.SuperDrop;
+
+/// <summary>
+/// The send lane of Super Drop (w_45 and after): sending, the question card, transfers in the list, trust, connecting by address and sending from
+/// anywhere. It fills the places the map lane left (<see cref="SuperDropSeams"/>); the engine behind it is <see cref="SuperDropExchanges"/>.
+/// </summary>
+public sealed class SuperDropSendFeature : Feature
+{
+    public override void Register(AppRegistry app)
+    {
+        SuperDropExchanges.Install();
+        // every window is watched, so what arrives can be selected where its folder is shown
+        app.Overlays.Add(new OverlayContribution("superdrop.send.host", 92, window =>
+        {
+            SuperDropExchanges.For(window.Services).Watch(window);
+            return null;
+        }));
+
+        SuperDropSeams.SendFiles = (window, peer) => SuperDropSending.SendAsync(window, peer, folders: false);
+        SuperDropSeams.TopCards.Add(new SuperDropCardContribution("superdrop.questions", 10, window => SuperDropSending.Cards(window)));
+        SuperDropSeams.NodeBelow.Add(new SuperDropNodeContribution("superdrop.status", 10, context => SuperDropNodeStatus.Create(context)));
+        SuperDropSeams.NodeMenu.Add(new SuperDropMenuContribution("superdrop.send-folder", 10, "Send folder…", (window, peer) => SuperDropSending.SendAsync(window, peer, folders: true))
+        { When = peer => peer.CanSend });
+        SuperDropSeams.NodeMenu.Add(new SuperDropMenuContribution("superdrop.trust", 20, "Trust…", (window, peer) =>
+        {
+            SuperDropExchanges.For(window.Services).StartTrust(peer.Id);
+            return Task.CompletedTask;
+        })
+        { When = peer => !peer.Trusted && !peer.Blocked });
+        SuperDropSeams.StateExtras.Add(new SuperDropStateContribution("superdrop.send", 10, window => SuperDropSendState.Describe(window)));
+
+        app.Commands.Add(new Command("superdrop.send-folder", 620, "Send folder…", c => SendCommand(c, folders: true))
+        {
+            When = c => c.Pane.IsSuperDrop && Chosen(c) is { CanSend: true }, Menu = new MenuPlacement("File", 46), MenuHidden = c => !c.Pane.IsSuperDrop,
+        });
+        app.Commands.Add(new Command("superdrop.trust", 633, "Trust computer with Super Drop…", c =>
+        {
+            if (Chosen(c) is { } peer) SuperDropExchanges.For(c.Window.Services).StartTrust(peer.Id);
+            return Task.CompletedTask;
+        })
+        {
+            When = c => c.Pane.IsSuperDrop && Chosen(c) is { Trusted: false, Blocked: false },
+            Menu = new MenuPlacement("File", 46), MenuHidden = c => !c.Pane.IsSuperDrop,
+        });
+
+        RegisterTestCommands(app);
+    }
+
+    private static SuperDropPeerView? Chosen(CommandContext c)
+    {
+        var service = SuperDropService.For(c.Window.Services);
+        return service.Selected is { } id ? service.Peer(id) : null;
+    }
+
+    private static Task SendCommand(CommandContext c, bool folders) =>
+        Chosen(c) is { } peer ? SuperDropSending.SendAsync(c.Window, peer, folders) : Task.CompletedTask;
+
+    // ---- what a test cannot do with the real mouse, a notification or the real pickers
+
+    private static void RegisterTestCommands(AppRegistry app)
+    {
+        // the newest question: Accept / Decline as a card, a toast or a test would
+        app.TestCommands.Add(new TestCommandContribution("superdrop.test.accept", 20, (window, _) => Task.FromResult<object?>(Answer(window, SuperDropAnswer.Accept))));
+        app.TestCommands.Add(new TestCommandContribution("superdrop.test.decline", 21, (window, _) => Task.FromResult<object?>(Answer(window, SuperDropAnswer.Decline))));
+        app.TestCommands.Add(new TestCommandContribution("superdrop.test.pair-match", 22, (window, _) => Task.FromResult<object?>(Press(window, true))));
+        app.TestCommands.Add(new TestCommandContribution("superdrop.test.pair-no-match", 23, (window, _) => Task.FromResult<object?>(Press(window, false))));
+    }
+
+    private static object Answer(WindowContext window, SuperDropAnswer answer)
+    {
+        var exchanges = SuperDropExchanges.For(window.Services);
+        var newest = exchanges.OpenQuestions.LastOrDefault();
+        return new { answered = newest is not null && exchanges.Answer(newest, answer, SuperDropAnswerRoute.Test) };
+    }
+
+    private static object Press(WindowContext window, bool ok)
+    {
+        var exchanges = SuperDropExchanges.For(window.Services);
+        var open = exchanges.Engine?.Pairings.LastOrDefault(p => p.NeedsPress);
+        if (open is null) return new { pressed = false };
+        exchanges.Engine!.PairingPress(open.Id, ok);
+        return new { pressed = true };
+    }
+}
+
+/// <summary>Sending: picking what to send, handing it to the engine, and the cards on top of the map.</summary>
+public static class SuperDropSending
+{
+    /// <summary>"Send Files…" / "Send folder…" of one computer. The refusal of a computer that cannot be reached is said, never silent.</summary>
+    public static async Task SendAsync(WindowContext window, SuperDropPeerView peer, bool folders)
+    {
+        var exchanges = SuperDropExchanges.For(window.Services);
+        if (!peer.CanSend) { await exchanges.ExplainRefusalAsync(window, peer); return; }
+        var picked = await PickAsync(window, folders);
+        if (picked.Count == 0) return;
+        exchanges.Send(peer.Id, picked);
+    }
+
+    /// <summary>Sends already-chosen paths (a drop, a menu line): sendable files and folders only (§18.1).</summary>
+    public static void SendPaths(WindowContext window, SuperDropPeerView peer, IReadOnlyList<string> paths, string via)
+    {
+        var exchanges = SuperDropExchanges.For(window.Services);
+        var items = SuperDropSendable.Items(paths, Exists);
+        exchanges.Ways.Add(via);
+        if (!peer.CanSend || items.Count == 0) { _ = exchanges.ExplainRefusalAsync(window, peer, items.Count == 0); return; }
+        exchanges.Send(peer.Id, items);
+    }
+
+    public static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+
+    /// <summary>The system's picker; under e2e the file <c>e2e-superdrop-pick.json</c> (<c>{"paths": […]}</c>, <c>{"path": …}</c>, <c>{"cancel": true}</c>), read once.</summary>
+    public static async Task<IReadOnlyList<string>> PickAsync(WindowContext window, bool folders)
+    {
+        if (window.Services.Environment.IsE2E)
+        {
+            var file = Path.Combine(window.Services.Environment.UserData, "e2e-superdrop-pick.json");
+            try
+            {
+                if (!File.Exists(file)) return [];
+                using var document = JsonDocument.Parse(await File.ReadAllTextAsync(file));
+                File.Delete(file);
+                var root = document.RootElement;
+                if (root.TryGetProperty("cancel", out var cancel) && cancel.ValueKind == JsonValueKind.True) return [];
+                if (root.TryGetProperty("paths", out var list) && list.ValueKind == JsonValueKind.Array)
+                    return list.EnumerateArray().Select(p => p.GetString()).OfType<string>().ToList();
+                return root.TryGetProperty("path", out var one) && one.GetString() is { } single ? [single] : [];
+            }
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return []; }
+        }
+        var handle = window.Host?.Handle ?? 0;
+        if (folders)
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Desktop };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, handle);
+            return await picker.PickSingleFolderAsync() is { } folder ? [folder.Path] : [];
+        }
+        var files = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Desktop };
+        files.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(files, handle);
+        return (await files.PickMultipleFilesAsync()).Select(f => f.Path).ToList();
+    }
+
+    /// <summary>The questions at the top of the map, and the requests to trust this PC.</summary>
+    public static FrameworkElement? Cards(WindowContext window)
+    {
+        var exchanges = SuperDropExchanges.For(window.Services);
+        var questions = exchanges.OpenQuestions;
+        var requests = exchanges.OpenPairingRequests;
+        if (questions.Count + requests.Count == 0) return null;
+        var stack = new StackPanel { Spacing = 8 };
+        foreach (var question in questions) stack.Children.Add(new SuperDropQuestionCard(exchanges, question, SuperDropCardStyle.Map));
+        foreach (var request in requests) stack.Children.Add(new SuperDropPairingCard(exchanges, request, SuperDropCardStyle.Map));
+        return stack;
+    }
+}
+
+/// <summary>What stands under a computer's picture on the map: the status of a send, its Cancel, a pairing's code and presses.</summary>
+public static class SuperDropNodeStatus
+{
+    public static FrameworkElement? Create(SuperDropNodeContext context)
+    {
+        var exchanges = SuperDropExchanges.For(context.Window.Services);
+        var engine = exchanges.Engine;
+        if (engine is null) return null;
+        var panel = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+        var id = context.Peer.Id;
+        var peer = SuperDropExchanges.Plain(context.Peer.Name);
+
+        // the newest send to this computer (a finished one leaves when the next starts)
+        if (engine.Outgoing.LastOrDefault(o => o.Peer.Id == id) is { } send)
+        {
+            var text = SendStatus(send, peer);
+            panel.Children.Add(Line(context, text, "superdrop.status:" + id.Text));
+            if (send.State is SuperDropOutgoingState.Preparing or SuperDropOutgoingState.Waiting or SuperDropOutgoingState.Sending or SuperDropOutgoingState.Paused or SuperDropOutgoingState.NoContact)
+            {
+                var cancel = new Button { Content = "Cancel", Padding = new Thickness(10, 2, 10, 2) };
+                AutomationProperties.SetAutomationId(cancel, "superdrop.cancel:" + id.Text);
+                cancel.Click += (_, _) => exchanges.CancelTransfer(send.TransferId);
+                panel.Children.Add(cancel);
+            }
+            if (send.NamesChanged is { Count: > 0 } names)
+            {
+                var show = new HyperlinkButton { Content = "Show", Padding = new Thickness(4, 0, 4, 0) };
+                AutomationProperties.SetAutomationId(show, "superdrop.names.show:" + id.Text);
+                show.Click += async (_, _) => await SuperDropNamesDialog.ShowAsync(context.Window, send, names);
+                panel.Children.Add(show);
+            }
+        }
+
+        // the pairing with this computer (§14.3): the code, the two buttons, the result
+        if (exchanges.PairingWith(id) is { Code: { } code } pairing)
+        {
+            panel.Children.Add(Line(context, "Code " + code, "superdrop.pair-code:" + id.Text));
+            if (pairing.NeedsPress)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+                row.Children.Add(PairButton(exchanges, pairing, "They don’t match", false, "superdrop.pair-no-match:" + id.Text));
+                row.Children.Add(PairButton(exchanges, pairing, "They match", true, "superdrop.pair-match:" + id.Text));
+                panel.Children.Add(row);
+            }
+            else if (pairing.MyPress == true) panel.Children.Add(Line(context, SuperDropTrustText.WaitingForThem(peer), "superdrop.pair-waiting:" + id.Text));
+        }
+        else if (exchanges.PairingNote(id) is { } note) panel.Children.Add(Line(context, note, "superdrop.pair-note:" + id.Text));
+        return panel.Children.Count == 0 ? null : panel;
+    }
+
+    private static string SendStatus(SuperDropOutgoing send, string peer) => send.State switch
+    {
+        SuperDropOutgoingState.Preparing => "Preparing…",
+        SuperDropOutgoingState.Waiting => send.QueuePosition > 0 ? "Waiting for the transfer before it…" : $"Waiting for {peer} to answer…",
+        SuperDropOutgoingState.Sending => send.TotalBytes > 0 ? $"Sending… {Math.Clamp(100 * send.Bytes / send.TotalBytes, 0, 100)}%" : "Sending…",
+        SuperDropOutgoingState.Paused => $"Paused — waiting for {peer}",
+        SuperDropOutgoingState.NoContact => $"No contact with {peer} for 24 hours",
+        _ => send.Sentence is { Length: > 0 } said ? said
+            : send.Outcome is { } outcome ? SuperDropWireOutcomeText.ForSender(outcome, peer, send.TotalBytes)
+            : send.State == SuperDropOutgoingState.Sent ? "Sent" : send.State.ToString(),
+    };
+
+    private static Button PairButton(SuperDropExchanges exchanges, SuperDropPairingInfo pairing, string text, bool ok, string id)
+    {
+        var button = new Button { Content = text, Padding = new Thickness(8, 2, 8, 2) };
+        AutomationProperties.SetAutomationId(button, id);
+        button.Click += (_, _) => exchanges.Engine?.PairingPress(pairing.Id, ok);
+        return button;
+    }
+
+    private static TextBlock Line(SuperDropNodeContext context, string text, string id)
+    {
+        var block = SuperDropLook.Text(context.Window.Root!, text, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        block.MaxWidth = 280;
+        AutomationProperties.SetAutomationId(block, id);
+        return block;
+    }
+}
+
+/// <summary>The send lane's members of <c>features.superdrop</c>: what the transfers, questions, pairings and the history are, as words and numbers.</summary>
+internal static class SuperDropSendState
+{
+    public static IReadOnlyDictionary<string, object?> Describe(WindowContext window)
+    {
+        var exchanges = SuperDropExchanges.For(window.Services);
+        var engine = exchanges.Engine;
+        var service = SuperDropService.For(window.Services);
+        object Names(SuperDropTransferBase t) => new { count = t.NamesChanged?.Count ?? 0, list = (t.NamesChanged?.Changes ?? []).Select(c => new { from = c.From, to = c.To }).ToList() };
+        object Peer(SuperDropPeerRef p) => new { id = p.Id.Text, name = p.Name, os = p.Os };
+        var incoming = (engine?.Incoming ?? []).Select(t => new
+        {
+            transferId = t.TransferId, from = Peer(t.Peer), name = SuperDropExchanges.LabelOf(t), size = t.Offer?.Size ?? t.TotalBytes, state = t.State.ToString().ToLowerInvariant(),
+            bytes = t.Bytes, hasRoom = t.HasRoom, tooLargeLimit = t.TooLargeLimit, savedPath = t.SavedPaths.FirstOrDefault(), savedPaths = t.SavedPaths,
+            items = t.Offer?.ItemCount, files = t.Offer?.Count, folders = t.Offer?.Folders, top = t.Offer?.Top,
+            topNames = t.Offer is { } o ? SuperDropOfferText.TopNames(o).Select(n => n.Name).ToList() : [], links = t.Links, current = t.CurrentFile, filesDone = t.FilesDone,
+            names = Names(t), trusted = t.PeerTrusted, sentence = t.Sentence, outcome = t.Outcome?.Kind.ToString().ToLowerInvariant(),
+            question = new { phase = t.Question.Phase.ToString().ToLowerInvariant(), via = t.Question.Route?.ToString().ToLowerInvariant(), answered = t.Question.Answered?.ToString().ToLowerInvariant() },
+            code = t.Pairing?.Code, acceptedWithoutAsking = t.AcceptedWithoutAsking, destination = t.DestinationFolder, macDataNote = t.MacDataNote,
+            paused = t.State is SuperDropIncomingState.Paused or SuperDropIncomingState.NoContact, attempts = t.Attempts, contact = t.LastContact?.ToUnixTimeSeconds(),
+            road = t.Road?.ToString().ToLowerInvariant(), lines = t.Lines,
+        }).ToList();
+        var outgoing = (engine?.Outgoing ?? []).Select(t => new
+        {
+            transferId = t.TransferId, to = Peer(t.Peer), name = SuperDropExchanges.LabelOf(t), size = t.Offer?.Size ?? t.TotalBytes, state = t.State.ToString().ToLowerInvariant(),
+            bytes = t.Bytes, reason = t.Sentence, queued = t.QueuePosition, names = Names(t), links = t.Links, current = t.CurrentFile, filesDone = t.FilesDone,
+            items = t.Offer?.ItemCount, files = t.Files, outcome = t.Outcome?.Kind.ToString().ToLowerInvariant(), tooLargeLimit = t.TooLargeLimit, waitSeconds = t.WaitSeconds,
+            road = t.Road?.ToString().ToLowerInvariant(), lines = t.Lines, peakLines = t.PeakLines, sources = t.Sources, attempts = t.Attempts, trusted = t.PeerTrusted,
+            paused = t.State is SuperDropOutgoingState.Paused or SuperDropOutgoingState.NoContact,
+        }).ToList();
+        var book = service.IsInUse ? service.Trust.Book() : null;
+        var trust = new
+        {
+            trusted = book?.Trusted.Select(e => new { id = e.Id.Text, shortId = e.Id.Short, name = e.Name, acceptWithoutAsking = e.AcceptWithoutAsking }).ToList(),
+            blocked = book?.Blocked.Select(e => new { id = e.Id.Text, shortId = e.Id.Short, name = e.Name }).ToList(),
+            pairings = (engine?.Pairings ?? []).Select(p => new
+            {
+                id = p.Id, peer = p.Peer.Id.Text, alone = p.Alone, incoming = p.Incoming, code = p.Code, myPress = p.MyPress, peerPress = p.PeerPress,
+                outcome = p.Result?.Kind.ToString().ToLowerInvariant(), needsPress = p.NeedsPress,
+            }).ToList(),
+            log = exchanges.PairingLog,
+        };
+        return new Dictionary<string, object?>
+        {
+            ["incoming"] = incoming,
+            ["outgoing"] = outgoing,
+            ["engine"] = new { present = engine is not null, port = engine is null ? 0 : SafePort(engine), notifier = exchanges.Notifier.Name },
+            ["trust"] = trust,
+            ["answers"] = exchanges.AnswerLog,
+            ["told"] = exchanges.Told,
+            ["refusal"] = exchanges.LastRefusal,
+            ["ways"] = exchanges.Ways,
+            ["questions"] = exchanges.OpenQuestions.Select(q => q.TransferId).ToList(),
+        };
+    }
+
+    private static int SafePort(SuperDropEngine engine)
+    {
+        try { return engine.Port; } catch (NotImplementedException) { return 0; }
+    }
+}
