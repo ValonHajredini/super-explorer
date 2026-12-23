@@ -10,6 +10,8 @@ namespace SuperExplorer.Shell.SuperDrop;
 public sealed class SuperDropEngine : IAsyncDisposable
 {
     public const int MaxIncomingLines = 4;
+    /// <summary>Lines that are being served now.</summary>
+    public int IncomingLineCount => Volatile.Read(ref _incomingLines);
 
     private readonly object _gate = new();
     private readonly List<SuperDropIncoming> _incoming = [];
@@ -43,7 +45,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
     {
         Options = options;
         var caps = options.Capabilities;
-        HelloCaps = new SuperDropHelloCapabilities { Resume = caps.Resume, Pair = caps.Pair, Lines = caps.Resume ? Math.Clamp(caps.Lines, 1, 4) : 1, AppVersion = options.AppVersion };
+        HelloCaps = new SuperDropHelloCapabilities { Resume = caps.Resume, Pair = caps.Pair, Lines = caps.Resume ? Math.Clamp(caps.Lines, 1, 4) : 1, AppVersion = options.AppVersion, Versions = options.Protocols };
         Ledger = new SuperDropStagingLedger(options.UserDataFolder);
         KeepAwake = options.KeepAwake ?? _awake;
     }
@@ -70,6 +72,14 @@ public sealed class SuperDropEngine : IAsyncDisposable
     public event Action<SuperDropIncoming>? QuestionAsked;
     /// <summary>A computer asked to be trusted with no file (§14.6), or a pairing came with a file.</summary>
     public event Action<SuperDropPairingInfo>? PairingAsked;
+    /// <summary>A computer this one cannot work with was met on a line (§19.6): the map marks it and dims Send Files….</summary>
+    public event Action<SuperDropPeerRef, SuperDropIncompatibility>? PeerIncompatible;
+    internal void RaiseIncompatible(SuperDropPeerRef peer, SuperDropMessage.Hello? hello)
+    {
+        if (hello is null) return;
+        var verdict = SuperDropCompatibility.Decide(HelloCaps.Versions, hello.Versions);
+        if (!verdict.Works) PeerIncompatible?.Invoke(peer, new SuperDropIncompatibility(verdict, hello.AppVersion));
+    }
     /// <summary>The engine learned a name or system of a computer on an authenticated line (the map updates its book).</summary>
     public event Action<SuperDropPeerRef>? PeerSeen;
 
@@ -127,7 +137,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
         List<SuperDropSession> sessions;
         lock (_gate) sessions = [.. _sessions];
         foreach (var job in _jobs.Values.ToList()) { job.Prepare.Cancel(); job.Handle.Cancel(); }
-        foreach (var session in sessions) { if (session is SuperDropReceiveSession r) r.PostCancel(); }
+        foreach (var session in sessions) { if (session is SuperDropReceiveSession r) r.PostCancel(); else if (session is SuperDropSendSession sd) sd.PostCancel(); else session.PostCancelPairing(); }
         foreach (var session in sessions) { try { await session.Finished.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch (TimeoutException) { } }
         if (_listener is not null) await _listener.DisposeAsync().ConfigureAwait(false);
         if (_acceptLoop is not null) { try { await _acceptLoop.ConfigureAwait(false); } catch (Exception) { } }
@@ -293,6 +303,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
         }
         receiver?.PostCancel();
         if (pairing.Session is SuperDropReceiveSession pr) pr.PostCancel();
+        else pairing.Session?.PostCancelPairing();
     }
 
     /// <summary>The person's answer to a question. True only for the answer that counted (first wins).</summary>
@@ -319,7 +330,8 @@ public sealed class SuperDropEngine : IAsyncDisposable
     }
 
     /// <summary>Trust… with no file (§14.6): opens a line that only pairs.</summary>
-    public SuperDropPairingInfo StartTrust(SuperDropId id) => throw new NotImplementedException();
+    public Task<(SuperDropPairingInfo? Info, string? Sentence)> StartTrustAsync(SuperDropId id, CancellationToken cancel = default) =>
+        SuperDropTrustSession.StartAsync(this, id, cancel);
 
     /// <summary>Block: whatever is open with the computer (questions, pairings) ends at once.</summary>
     public void Forget(SuperDropId id)
@@ -334,7 +346,8 @@ public sealed class SuperDropEngine : IAsyncDisposable
     public void Remove(string transferId) { }
 
     /// <summary>Connect by a typed address (§19.4): the computer found, or the sentence.</summary>
-    public Task<SuperDropConnectResult> ConnectAsync(string typed, CancellationToken cancel = default) => throw new NotImplementedException();
+    public Task<SuperDropConnectResult> ConnectAsync(string typed, SuperDropId? expecting = null, CancellationToken cancel = default) =>
+        SuperDropConnector.RunAsync(this, typed, expecting, cancel);
 
     // ---- what the sessions tell the engine ----------------------------------------------------------------------------------
 
@@ -349,12 +362,16 @@ public sealed class SuperDropEngine : IAsyncDisposable
     {
         lock (_gate)
         {
+            // the id on the wire is the sender's word: two lines may use the same one, and a card must never be answered for another's question
+            var wire = incoming.TransferId;
+            for (var n = 2; _receivers.ContainsKey(incoming.TransferId); n++) incoming.TransferId = wire + "-" + n;
             _incoming.Add(incoming);
             _receivers[incoming.TransferId] = session;
             while (_incoming.Count > 200 && _incoming.FirstOrDefault(i => i.IsFinished) is { } old) { _incoming.Remove(old); _receivers.Remove(old.TransferId); }
         }
     }
 
+    internal void AddSession(SuperDropSession session) { lock (_gate) _sessions.Add(session); }
     internal void SessionOver(SuperDropSession session) { lock (_gate) _sessions.Remove(session); }
 
     internal bool TryBeginQuestion(SuperDropId id) { lock (_gate) return _asking.Add(id); }
