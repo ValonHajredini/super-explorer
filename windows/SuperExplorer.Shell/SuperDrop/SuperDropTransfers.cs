@@ -33,11 +33,13 @@ public sealed class SuperDropPairingInfo
 /// <summary>What both kinds of transfer object share. Properties are read from any thread; <see cref="Changed"/> may come on any thread (one event per change).</summary>
 public abstract class SuperDropTransferBase
 {
-    public required string TransferId { get; init; }
-    public required SuperDropPeerRef Peer { get; init; }
+    public string TransferId { get; internal set; } = "";
+    public SuperDropPeerRef Peer { get; internal set; } = null!;
     public DateTimeOffset Started { get; init; } = DateTimeOffset.UtcNow;
     /// <summary>The computer is trusted (by its proven ID) at the time the transfer began.</summary>
     public bool PeerTrusted { get; internal set; }
+    /// <summary>The name of a computer you trust that this one is not, but calls itself the same (§14.9); null = not a lookalike.</summary>
+    public string? LookalikeOf { get; internal set; }
     /// <summary>The offer: counts, size, top-level names (§9.3).</summary>
     public SuperDropMessage.Offer? Offer { get; internal set; }
     /// <summary>Bytes of the stream so far (every line) and in all.</summary>
