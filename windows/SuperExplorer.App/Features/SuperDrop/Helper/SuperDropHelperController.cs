@@ -225,7 +225,7 @@ internal sealed partial class SuperDropHelperController
     private ISuperDropTransport MakeTransport()
     {
         if (e2e)
-            return Environment.GetEnvironmentVariable("SE_SUPERDROP_NETWORK_DIR") is { Length: > 0 } folder ? new SuperDropDirectoryTransport(folder, TimeSpan.FromMilliseconds(250)) : new SuperDropQuietTransport();
+            return Environment.GetEnvironmentVariable("SE_SUPERDROP_NETWORK_DIR") is { Length: > 0 } folder ? new SuperDropDirectoryTransport(folder, TimeSpan.FromMilliseconds(250)) : new SuperDropSilentTransport();
         return RealTransport?.Invoke() ?? new SuperDropDnsSdTransport();
     }
 
