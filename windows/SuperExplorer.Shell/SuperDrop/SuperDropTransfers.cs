@@ -31,7 +31,7 @@ public sealed class SuperDropPairingInfo
     /// <summary>How it ended, in the words of §14 (empty while it goes on).</summary>
     public string Sentence { get; internal set; } = "";
     public event Action<SuperDropPairingInfo>? Changed;
-    internal void Raise() => Changed?.Invoke(this);
+    internal void Raise() { try { Changed?.Invoke(this); } catch (Exception) { /* a handler of the app must never stop a transfer */ } }
 }
 
 /// <summary>What both kinds of transfer object share. Properties are read from any thread; <see cref="Changed"/> may come on any thread (one event per change).</summary>
@@ -75,7 +75,7 @@ public abstract class SuperDropTransferBase
     public bool CanResume { get; internal set; }
     public bool IsFinished { get; internal set; }
     public event Action<SuperDropTransferBase>? Changed;
-    internal void Raise() => Changed?.Invoke(this);
+    internal void Raise() { try { Changed?.Invoke(this); } catch (Exception) { /* a handler of the app must never stop a transfer */ } }
 }
 
 /// <summary>A question or transfer coming in. The card, the notification and the row are all made from this.</summary>

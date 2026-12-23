@@ -98,6 +98,7 @@ public sealed partial class SuperDropExchanges
         engine.QuestionAsked += incoming => queue.TryEnqueue(() => { Watching(incoming); Sync(incoming); });
         engine.PairingAsked += info => queue.TryEnqueue(() => OnPairing(info));
         owner.TrustWithdrawn += id => engine?.Forget(id);
+        owner.NetworkChanged += _ => engine?.NetworkChanged(); // a wake or a new network: lines that were retrying hurry (§13)
         engine.PeerSeen += seen => queue.TryEnqueue(() => OnPeerSeen(seen));
         if (!pauseHookAdded)
         {
@@ -137,7 +138,7 @@ public sealed partial class SuperDropExchanges
             Capabilities = Capabilities(),
             Timings = timings,
             LoopbackOnly = IsE2E,
-            PreferredPort = int.TryParse(Env("SE_SUPERDROP_DEFAULT_PORT"), out var port) ? port : IsE2E ? null : SuperDropComposition.PreferredPort(owner.Visibility), // §19.3: 45871 first, any port for "Nobody"
+            PreferredPort = owner.WantedPort, // §19.3: the default port first for a computer that shows itself, any port for "Nobody"
             AppVersion = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropExchanges).Assembly).Version,
             Volume = IsE2E ? VolumeStandIn() : null,
             SignalHost = SuperDropBluetoothCenter.For(services),   // NB13: signal lines (§20.4) are taken before any question exists
@@ -155,12 +156,13 @@ public sealed partial class SuperDropExchanges
     }
 
     /// <summary>The service's listener is the engine.</summary>
-    private sealed class EngineHost(SuperDropEngine engine, bool loopbackOnly) : ISuperDropListenerHost
+    private sealed class EngineHost(SuperDropEngine engine, bool loopbackOnly) : ISuperDropListenerHost, ISuperDropPortMovable
     {
         public int Port => engine.Port;
         public bool WillAskFirewall => !loopbackOnly;
         public Task StartAsync() => engine.StartAsync();
         public Task StopAsync() => engine.PauseAllAsync();
+        public Task<bool> MoveToAsync(int port) => engine.MoveListenerAsync(port);
     }
 
     // ---- following the engine
@@ -481,6 +483,10 @@ public sealed partial class SuperDropExchanges
 
     public IReadOnlyList<SuperDropIncoming> OpenQuestions =>
         engine?.Incoming.Where(i => i.State == SuperDropIncomingState.Asking && i.Question.IsOpen).ToList() ?? [];
+
+    /// <summary>The pairings this PC began (a "Trust…", or the code of a file it sent) that still wait for the two presses.</summary>
+    public IReadOnlyList<SuperDropPairingInfo> OutgoingPairings =>
+        engine?.Pairings.Where(p => !p.Incoming && p.Result is null && p.Code is not null).ToList() ?? [];
 
     public IReadOnlyList<SuperDropPairingInfo> OpenPairingRequests =>
         engine?.Pairings.Where(p => p.Alone && p.Incoming && p.Result is null).ToList() ?? [];

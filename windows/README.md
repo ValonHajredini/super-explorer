@@ -103,13 +103,6 @@ bytes and `.busy` makes the eject fail. Quick access is only ever read; the list
 **A release build ignores every `SE_*` variable** and has no test driver compiled in (MSBuild property `SETestSeams`, false for
 Release; `build.ps1 e2e` sets it, so `e2e -Configuration Release` works).
 
-## Seams for Super Drop (w_44)
-
-- **Panes.** `PaneViewModes.SuperDrop` ("superdrop") is the map. `PaneState.IsTerminal` is the question about shells, `ListsFolder` the one about folders (false for a terminal and for the map), `IsSuperDrop` the map, `Title` what a tab says. `PaneViewModes.IsFolderView(mode)` is true for the modes a folder can be shown in: "New tabs start in", the remembered view of a folder and a new tab copy only those. A folder question asked of the map goes to the file pane beside it (`BrowserModel.FilePane`, like a terminal's); with none, the map becomes the list of its folder again. The session keeps the mode. The preview pane stays away while the map is active; dropping files on its tab does nothing.
-- **Transfers.** `TransferCenter.BeginExternal(key, ExternalState, cancel?, weight)` gives an `ExternalTransfer` (`Update`, `Stay` = over or on hold, stays until `Dismiss`): shown at once, outside `TransferLanes`, buttons from `ExternalState.Actions`, Cancel tells its owner. `SetQuestion(key, make)` / `RemoveQuestion(key)` put a question at the top of the list (the button shows a question glyph when nothing else runs). `AddPauseHook` is called where the last window closing cancels file transfers (external rows are not cancelled). Wording: `TransferText.Speed`, `ProgressLine(done, total, speed, timeLeft)`, `Overall`. Test state `features.transfers.external|questions|ringFraction|log`; test command `transfers.e2e-external`.
-- **Journal.** `JournalOp.Receive`: the top-level items of one transfer, one creating step ("Undo Receive of “x”" / "of N items").
-- **E2EKit.** `SuperExplorerApp.LaunchManyAsync / WithAppsAsync(AppLaunch[])` takes all slots at once or none (`SlotLock.AcquireManyAsync`: never waits holding a part); each app has its own home, user data and `Env`.
-
 ## Testing the app
 
 E2E tests (`SuperExplorer.E2E.Tests`) use E2EKit only: `Fixture.Make`, `SuperExplorerApp.WithAppAsync`, `WaitUntilAsync` (UI tree) /
@@ -855,6 +848,90 @@ the app's, and **Explorer does not show them**.
   volume check answers for FAT is only covered by the file-system-name rule `TagSupport.ForFileSystem`); ReFS; a network share; the tag dots
   with Windows high-contrast themes; how Explorer's own copy to another NTFS volume treats a stream on a very old Windows 10 build.
 
-## Super Drop tray helper (w_56)
+## Super Drop (w_44 to w_60)
 
-`SuperExplorer.exe --superdrop-helper` receives files while the app is closed: no window, no WinUI, a tray icon with a menu (questions with Accept / Decline, Open Super Explorer, Super Drop settings, Turn off). It exists only when the person turns on Settings ▸ Super Drop ▸ "Receive files when Super Explorer is closed" (off by default), which writes the helper's own value (`Super Explorer Super Drop`) in the current user's Run key. Hand-over is three exclusive lock files in `<user data>\superdrop\` (`app.lock`, `announcing.lock`, `helper.lock`; Windows drops them with the process) plus a named event; the app has priority and the helper stops its transport before it releases `announcing.lock`. Under `SE_E2E` the Run key is the file `e2e-helper-run.json` and the helper has its own pipe (`SE_E2E_SOCKET`; an app passes `SE_SUPERDROP_HELPER_PIPE` on to the helper it starts). The uninstaller's `--remove-folder-handler` removes the value and asks the helper to leave. Not done here: w_59 (the helper's radio watch, signal window and cache).
+Send files to the other computers on the network, Mac or Windows, with the same wire as the Mac app. The contract is `docs/superdrop/RULEBOOK.md`
+and the vectors in `docs/superdrop/samples/*.json`; the plan, decisions and safety rules are `windows_tasks/superdrop_brief.md`. What each task
+has and has not is in `windows_tasks/README.md`; what only a person can check is `windows_tasks/superdrop_hand_checks.md`.
+
+### What the user has
+
+- **Go ▸ Super Drop (Ctrl+Shift+R)**, or the sidebar row: a tab with this PC in the middle and the computers found around it (picture, name, system, short ID), as a map or a list, plus a History page. Nothing runs, listens or announces until it was opened once.
+- **Send files… / Send folder…** on a computer (its menu, the right-click menu, the File menu, a drop on its sidebar row, node or map, the Drop Stack's Send menu, the palette). The other side gets a card (or a toast with Accept / Decline) and answers; a file or a whole tree is one transfer with progress, speed, time left and Cancel on both sides. It arrives in the receive folder, checked, marked as downloaded (`Zone.Identifier`, `ZoneId=3`), never over another file, undoable with Ctrl+Z.
+- A broken line pauses the transfer and it continues by itself; quitting is a pause too; after 24 hours without contact: Try again or Remove.
+- **Trust** (the same six digits on both screens, both press "They match"), block, "Accept without asking" per trusted computer. **Who can see this PC** (Everyone here / Only computers I trust / Nobody) per network; a Public network starts as Nobody. A folder of your choice for received files. Name and colour of this PC.
+- Drag computers on the map or move them with the keyboard; a trusted computer that left stays grey with "Last seen". "Don't see a computer?" shows the checklist (running, firewall, network, VPN, visibility, found, versions), **Connect to a computer by address…** adds one by typing it.
+- Optional: receive while Super Explorer is closed (tray helper), Bluetooth to arrange the map by distance, share this PC's Wi-Fi with a trusted computer next to it (see the hand checks for what is unverified).
+
+### Architecture
+
+| Layer | Folder | Holds |
+|---|---|---|
+| Core (pure) | `SuperExplorer.Core/SuperDrop` | the rules, no sockets and no UI: ids, hello / TXT, identicon, frames and messages, send / receive machines (events in, actions out), names, paths and list, Mac data, pairing, resume records, trust and admission, visibility, versions, typed addresses, arrangement, history, checklist, signal / ranging / layout, share crypto, pass-on, the stand-in air for tests |
+| Shell (no UI framework) | `SuperExplorer.Shell/SuperDrop` | `SuperDropEngine` (one per process: listener, sessions, per-computer queue, resume, connect), `SuperDropIdentity` (key), TLS (`SuperDropTls*`), transports (`SuperDropDnsSdTransport`, `SuperDropDirectoryTransport` for tests), `SuperDropWalker` / `SuperDropTreeWriter` / `SuperDropFinisher` (disk), probes (`SuperDropProbes`, `SuperDropAdapters`), `Radio/` (Bluetooth, Wi-Fi, stand-ins), `Helper/` (tray, hand-over files) |
+| App | `SuperExplorer.App/Features/SuperDrop` | `SuperDropService` (peers, trust, arrangement), `SuperDropExchanges` (the engine's options and the question / transfer UI), the map, list and history views, notifications, settings, send-anywhere, the checklist; `Near/` (Bluetooth, Wi-Fi share, pass-on); `Helper/` (the helper's role) |
+
+- **The engine** (`SuperDropEngine`, `SuperDropEngineOptions`) is the one thing the app and the tray helper both make. It is given identity, name, endpoints by ID, admission, trust, receive folder, clock and capabilities, and offers `Send`, `Cancel`, `Answer`, pairing presses, `StartTrustAsync`, `ConnectAsync`, `PauseAllAsync`, `TryAgain` / `Remove`. `SuperDropIncoming` / `SuperDropOutgoing` are observable with one `Changed` event; the first answer to a question wins. A capability goes into the hello only when it is complete (`pair:1`, `resume:1`; `lines` is not said). A callback of the options that throws falls back to a safe value and an event handler that throws is caught and logged, so a transfer always ends in a sentence.
+- **Sessions** run one loop each (posted closures), a reader task and a ticker; the file data path is read-ahead on the sender and write-behind on the receiver (`SuperDropFinisher`: files up to 256 KiB are kept in memory and hashed, written and dated by workers).
+- **Receiving records** (§13): the working folder `.se-…` holds `.list.json` and `.resume.json`; the sender keeps `<user data>\superdrop\outgoing\<id>.json`; finished ids are in `finished.txt`. A record never names a file finished before its data is on disk and its hash is checked: the half-written file is flushed, `SuperDropTreeWriter.MakeFinishedDurable()` flushes the files finished since the last record (in parallel, at most about once a second), then the record is written; a cut line waits for the workers before the last record; `saved` is sent only after every worker finished without error.
+- **The helper** is a role of the app's own exe (see "The tray helper" below); it makes its own engine, with `AnswerUnknownResumeAsLater` on (a resume for a transfer it does not hold gets `later`, not `unknown`, §13.8).
+
+### Seams for the rest of the app
+
+- **Panes.** `PaneViewModes.SuperDrop` ("superdrop") is the map. `PaneState.IsTerminal` is the question about shells, `ListsFolder` the one about folders (false for a terminal and for the map), `IsSuperDrop` the map, `Title` what a tab says. `PaneViewModes.IsFolderView(mode)` is true for the modes a folder can be shown in: "New tabs start in", the remembered view of a folder and a new tab copy only those. A folder question asked of the map goes to the file pane beside it (`BrowserModel.FilePane`, like a terminal's); with none, the map becomes the list of its folder again. The session keeps the mode. The preview pane stays away while the map is active; dropping files on its tab does nothing.
+- **Transfers.** `TransferCenter.BeginExternal(key, ExternalState, cancel?, weight)` gives an `ExternalTransfer` (`Update`, `Stay` = over or on hold, stays until `Dismiss`): shown at once, outside `TransferLanes`, buttons from `ExternalState.Actions`, Cancel tells its owner. `SetQuestion(key, make)` / `RemoveQuestion(key)` put a question at the top of the list (the button shows a question glyph when nothing else runs). `AddPauseHook` is called where the last window closing cancels file transfers (external rows are not cancelled). Wording: `TransferText.Speed`, `ProgressLine(done, total, speed, timeLeft)`, `Overall`. Test state `features.transfers.external|questions|ringFraction|log`; test command `transfers.e2e-external`.
+- **Journal.** `JournalOp.Receive`: the top-level items of one transfer, one creating step ("Undo Receive of “x”" / "of N items").
+- **E2EKit.** `SuperExplorerApp.LaunchManyAsync / WithAppsAsync(AppLaunch[])` takes all slots at once or none (`SlotLock.AcquireManyAsync`: never waits holding a part); each app has its own home, user data and `Env`.
+
+### The tray helper (w_56, w_59)
+
+`SuperExplorer.exe --superdrop-helper` receives files while the app is closed: no window, no WinUI, a tray icon with a menu (questions with Accept / Decline, Open Super Explorer, Super Drop settings, Turn off). It exists only when the person turns on Settings ▸ Super Drop ▸ "Receive files when Super Explorer is closed" (off by default), which writes the helper's own value (`Super Explorer Super Drop`) in the current user's Run key. Hand-over is three exclusive lock files in `<user data>\superdrop\` (`app.lock`, `announcing.lock`, `helper.lock`; Windows drops them with the process) plus a named event; the app has priority and the helper stops its transport before it releases `announcing.lock`. Under `SE_E2E` the Run key is the file `e2e-helper-run.json` and the helper has its own pipe (`SE_E2E_SOCKET`; an app passes `SE_SUPERDROP_HELPER_PIPE` on to the helper it starts). The uninstaller's `--remove-folder-handler` removes the value and asks the helper to leave. The helper's radio watch, signal window and cache (w_59) are in `Features/SuperDrop/Helper` (`SuperDropHelperController.Watch.cs`, `SuperDropReadyInBackground.cs`) and `Core/SuperDrop/SuperDropBackground.cs`.
+
+### Variables and seams for tests
+
+Every `SE_SUPERDROP_*` variable is honoured only with `SE_E2E=1`; a release build ignores them all. Under e2e nothing real is touched: no DNS-SD, no listener outside loopback, no radio, no Wi-Fi change, no toast, no Run key, no Downloads folder of the user.
+
+| Variable | Does |
+|---|---|
+| `SE_SUPERDROP_NETWORK_DIR` | a shared folder is the network (`SuperDropDirectoryTransport`: a file per computer, a real TLS listener on loopback); without it an e2e app uses the silent transport |
+| `SE_SUPERDROP_NAME`, `SE_SUPERDROP_HARDWARE_ID` | the computer's name; the hardware identity (two apps with one identity file and different ids are a clone) |
+| `SE_SUPERDROP_NETWORK_ID` | the network this PC is on (`a,b` several, `pending`, `offline`); a file in the user data changes it at run time |
+| `SE_SUPERDROP_NOTIFICATIONS` | the stand-in notifier's permission: allowed, denied, notdetermined |
+| `SE_SUPERDROP_ANSWER_TIMEOUT_MS`, `_PAIRING_MS`, `_CONTACT_LIMIT_MS`, `_ROW_SECONDS` | shorten the 120 s question, the 2 minute pairing, the 24 h "no contact", the 8 s wait for a cached computer's address |
+| `SE_SUPERDROP_FREE_BYTES`, `_MAX_FILE_BYTES` | the free space and the biggest file the receive volume takes |
+| `SE_SUPERDROP_DEFAULT_PORT` | the port tried first instead of 45871 |
+| `SE_SUPERDROP_BLUETOOTH_DIR`, `_AT`, `_STATE`, `_RANGE` | the stand-in radio: a shared folder is the air, this PC's place `x,y` in metres, the adapter's state (`poweredOff`, `unauthorized`, `unsupported`, `listenOnly`), how far it reaches |
+| `SE_SUPERDROP_WIFI_DIR`, `_SHARE_HANDSHAKE_MS` | the stand-in Wi-Fi (`networks\<ssid>.json`); how long a share channel may take to finish its handshake |
+| `SE_SUPERDROP_BT_DUTY_MS` | the helper's Bluetooth duty `burst:period` in ms (default 2 s in every 30 s) |
+| `SE_SUPERDROP_HELPER_PIPE` | the helper's own pipe under a test (the app passes it on to the helper it starts) |
+| `SE_REAL_MDNS=1` | opt-in only: `SuperExplorer.exe --superdrop-real-check <user data> [seconds]` runs the real DNS-SD composition for a throwaway identity |
+
+Test state is `features.superdrop` (map, peers, incoming / outgoing, trust, visibility, bluetooth, shareWifi, ready, helper).
+
+### How to test
+
+- **Unit** (`.\build.ps1 test`): `SuperExplorer.Core.Tests/SuperDrop*Tests.cs` (every sample file is read from the repository and must run all its vectors), `SuperExplorer.Shell.Tests/SuperDrop*` (TLS, identity, DNS-SD logic, tree writer, walker, probes, directory transport, composition).
+- **Engine**: `dotnet test SuperExplorer.Shell.Tests --filter "FullyQualifiedName~SuperDropEngine&FullyQualifiedName!~Bench"`. Two or three real engines in one process over real TLS on loopback, real files in throwaway folders, a raw hostile peer (`RawPeer`), a `LineProxy` that cuts and restores a line, a restart over the same folders, and a simulated kill (`CrashAndRestartAsync`). Includes 24 random cuts of one big file plus 80 small ones with the records read right after each cut.
+- **Several apps**: `.\build.ps1 e2e -Filter "FullyQualifiedName~W45"` (and W44, W46, W47, W50, W52 to W59): real copies of the app, each with its own home, user data and `SE_SUPERDROP_*`, taking all their slots or none (`SuperExplorerApp.WithAppsAsync`).
+- **The opt-in real check**: `SE_REAL_MDNS=1`, `W44_RealMdnsCheckTests` (two real processes find each other over the system's DNS-SD).
+- **The bench**: `SE_BENCH=1` with `SE_BENCH_ONLY=floor|big|small|mid` and `-c Release`, `--filter FullyQualifiedName~SuperDropEngineBench`: the disk floor (the same file operations with no network), one 1 GiB file, 10,000 files of 2 KiB and of 100 KiB.
+
+### Decisions that differ from the Mac, and why
+
+- **TLS 1.3 is BouncyCastle** (managed, MIT): Windows 10's `SslStream` cannot do TLS 1.3 (measured on 19045). TLS 1.3 only, ALPN `superdrop/1`, both certificates checked; no 1.2 fallback.
+- **DNS-SD through windns.h, one registration per road adapter**, each with its own IPv4: a registration on every interface publishes an A record for each address including Hyper-V's, and a Mac may try one nobody can reach. Browsing uses the PTR with its SRV / TXT / A records, and resolves explicitly per road interface (never "any").
+- **No lines and no roads yet (w_51):** one line per transfer; `lines` is not said in the hello, so a Mac sends over one line. The best road is used (cable before Wi-Fi) and the map says which.
+- **Networks come from Windows** (Network List Manager); roads and addresses only from adapters with a gateway (a real cable without one counts), never the Hyper-V / WSL switches. The person's choice is kept by the §16.5 fingerprint; the Public / Private category only gives the default of a network not in the list.
+- **The identity** is `<user data>\superdrop\identity.json`, the private scalar protected with DPAPI (current user), the hardware identity beside it in clear; the Mac's Keychain is not used.
+- **The tray helper is a role of the same exe** (`--superdrop-helper`), started from the current user's Run key, not a second program.
+- **`win` in the hello**: the Mac app reads and sends `mac` or `win` (`SuperDropOS`); the line's hello says `win`, and `windows` is also read (`SuperDropPeerOs.Canonical`). The rule book says so now.
+- **Receiving**: names by §11's Windows column; what Windows cannot apply of a Mac file (permissions, tags, resource data) is kept in the stream `superdrop.mac` (dates, hidden and read-only are applied); a link arrives as an empty file with that stream; never written through a reparse point.
+
+### Gotchas found building it
+
+- **Hyper-V and WSL adapters** look like Ethernet and carry addresses nobody else can reach; they are neither roads, addresses nor networks (`SuperDropAdapters`: name, description, type, MAC prefix 00-15-5D). A resolve on "any" interface answers on a Hyper-V one about nine times in ten.
+- **Single instance race:** a launch that finds the old copy still closing waits for the place (up to 15 s) instead of opening a second app; the helper's state has one owner (one lock) because two threads read it.
+- **Theme brushes:** a brush looked up in code answers the app's theme, not the pinned theme of the window (a dark window with light text), so the map writes Windows' own light and dark values out (`SuperDropLook`).
+- **Durable before record:** a resume record that names a file as finished must come after the file's data and dates are on disk; a per-file fsync cost 3 ms a file (33 s for 10,000 small files), so files are remembered and flushed together just before a record, and a locked (read-only) file is flushed with its flag lifted for that moment.
+- **Resolve per interface** (see DNS-SD above), and **a Windows firewall question is raised by the first listen**: it is expected when Super Drop is first opened (not seen on a clean machine here); a declined question leaves a block rule for the exe, which the checklist reads (`SuperDropProbes`).
+- **The bench**: the engine's cost per small file is about two to three times the same operations on the plain disk; see `windows_tasks/README.md` for the numbers measured.

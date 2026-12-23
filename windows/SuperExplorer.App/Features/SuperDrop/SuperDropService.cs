@@ -333,6 +333,21 @@ public sealed partial class SuperDropService
     // ---- networks and visibility
 
     private SuperDropNetworkWatcher? watcher;
+
+    /// <summary>The port a computer that shows itself listens on first (§19.3): 45871, or what a test says; null = any port ("Nobody").</summary>
+    public int? WantedPort => e2e
+        ? (int.TryParse(E2E("SE_SUPERDROP_DEFAULT_PORT"), out var testPort) && visibilityState.Mode != SuperDropVisibility.Nobody ? testPort : null)
+        : SuperDropComposition.PreferredPort(visibilityState.Mode);
+
+    private async Task MovePortIfDueAsync()
+    {
+        if (host is not ISuperDropPortMovable movable || !listening || WantedPort is not { } wanted || movable.Port == wanted) return;
+        try
+        {
+            if (await movable.MoveToAsync(wanted)) await AnnounceAsync(force: true); // the announcement carries the port it listens on now
+        }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException or System.Net.Sockets.SocketException) { }
+    }
     private DateTime lastTickAt;
 
     /// <summary>Why the network was looked at again.</summary>
@@ -625,6 +640,7 @@ public sealed partial class SuperDropService
             var lastSeenText = peer.LastSeen is { } seen && peer.ReachedThrough is null && !peer.AnotherNetwork ? SuperDropLastSeen.Text(seen, now) : null;
             string? whyNot = null;
             if (blocked) whyNot = SuperDropSendText.IsBlocked(hello.Name);
+            else if (peer.ReachedThrough is not null) whyNot = SuperDropPassOnText.CannotReach(hello.Name);   // seen through another computer: a file goes over the network only
             else if (peer.IsOffline) whyNot = $"“{hello.Name}” is not on this network now.";
             else if (peer.AnotherNetwork) whyNot = $"“{hello.Name}” is on another network. Files can’t be sent until both computers are on the same network.";
             else if (incompatible is not null) whyNot = incompatible.Reason(hello.Name);
@@ -708,6 +724,7 @@ public sealed partial class SuperDropService
     private void OnTick()
     {
         ticks++;
+        _ = MovePortIfDueAsync(); // "at the next chance": a line that was open on the old port has ended by now, or the port was taken
         // a tick that comes much later than it should is a PC that slept: the network under it is not the one it knew
         var now = DateTime.UtcNow;
         var late = now - lastTickAt > TimeSpan.FromSeconds(e2e ? 15 : 20);

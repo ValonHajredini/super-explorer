@@ -36,6 +36,13 @@ internal interface ISuperDropDnsSdApi : IDisposable
     void CancelBrowse();
     /// <summary>Asks for one instance on one interface (0 = any). The callback is always called once: with a status of 0 and the data, or with the failure; never twice, never never (a timeout is the caller's).</summary>
     void Resolve(string instanceFqdn, int interfaceIndex, Action<DnsResolveAnswer> done);
+    /// <summary>
+    /// Asks the system's DNS client for the A and AAAA records of a <c>.local</c> host over multicast on one interface (0 = any). The callback is called once with every address found (maybe none).
+    /// Used when an instance's SRV and TXT arrived but no address did.
+    /// </summary>
+    void ResolveHost(string host, int interfaceIndex, Action<IReadOnlyList<IPAddress>> done);
+    /// <summary>The system's completion status of a registration (0 = it is announced; anything else, a name conflict for one, is a refusal).</summary>
+    event Action<uint>? Registered;
     /// <summary>Registers (replacing what this API registered before); a non-zero return is the system's error code.</summary>
     uint Register(IReadOnlyList<DnsRegistration> registrations);
     void Deregister();
@@ -153,38 +160,89 @@ internal sealed unsafe class SuperDropWindnsApi : ISuperDropDnsSdApi
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static void OnResolved(uint status, void* context, DNS_SERVICE_INSTANCE* instance)
     {
-        var handle = GCHandle.FromIntPtr((IntPtr)context);
-        var job = (ResolveJob)handle.Target!;
-        DnsResolveAnswer answer;
+        // a late callback (after the transport was closed) must be harmless: nothing here may throw, and what was allocated for the request is always given back
+        ResolveJob? job = null;
+        GCHandle handle = default;
         try
         {
-            if (status != 0 || instance is null) answer = new DnsResolveAnswer(status == 0 ? 1u : status, job.Asked, "", 0, [], [], null, null);
-            else
+            handle = GCHandle.FromIntPtr((IntPtr)context);
+            job = handle.Target as ResolveJob;
+            if (job is null) return;
+            DnsResolveAnswer answer;
+            try
             {
-                var keys = new List<string>();
-                var values = new List<string>();
-                for (uint i = 0; i < instance->dwPropertyCount; i++)
+                if (status != 0 || instance is null) answer = new DnsResolveAnswer(status == 0 ? 1u : status, job.Asked, "", 0, [], [], null, null);
+                else
                 {
-                    keys.Add(instance->keys[i].ToString() ?? "");
-                    values.Add(instance->values is null ? "" : instance->values[i].ToString() ?? "");
+                    var keys = new List<string>();
+                    var values = new List<string>();
+                    for (uint i = 0; i < instance->dwPropertyCount; i++)
+                    {
+                        keys.Add(instance->keys[i].ToString() ?? "");
+                        values.Add(instance->values is null ? "" : instance->values[i].ToString() ?? "");
+                    }
+                    IPAddress? v4 = null, v6 = null;
+                    if (instance->ip4Address is not null) { var b = new byte[4]; Marshal.Copy((IntPtr)instance->ip4Address, b, 0, 4); v4 = new IPAddress(b); }
+                    if (instance->ip6Address is not null) { var b = new byte[16]; Marshal.Copy((IntPtr)instance->ip6Address, b, 0, 16); v6 = new IPAddress(b); }
+                    answer = new DnsResolveAnswer(0, (int)instance->dwInterfaceIndex, instance->pszHostName.ToString() ?? "", instance->wPort, keys, values, v4, v6);
                 }
-                IPAddress? v4 = null, v6 = null;
-                if (instance->ip4Address is not null) { var b = new byte[4]; Marshal.Copy((IntPtr)instance->ip4Address, b, 0, 4); v4 = new IPAddress(b); }
-                if (instance->ip6Address is not null) { var b = new byte[16]; Marshal.Copy((IntPtr)instance->ip6Address, b, 0, 16); v6 = new IPAddress(b); }
-                answer = new DnsResolveAnswer(0, (int)instance->dwInterfaceIndex, instance->pszHostName.ToString() ?? "", instance->wPort, keys, values, v4, v6);
             }
+            catch (Exception) { answer = new DnsResolveAnswer(1, job.Asked, "", 0, [], [], null, null); }
+            try { job.Done(answer); } catch (Exception) { }
         }
-        catch (Exception) { answer = new DnsResolveAnswer(1, job.Asked, "", 0, [], [], null, null); }
-        try { job.Done(answer); } catch (Exception) { }
+        catch (Exception) { }
         finally
         {
-            if (instance is not null) PInvoke.DnsServiceFreeInstance(instance);
-            Marshal.FreeHGlobal(job.Name);
-            NativeMemory.Free((void*)job.Request);
-            NativeMemory.Free((void*)job.Cancel);
-            handle.Free();
+            try
+            {
+                if (instance is not null) PInvoke.DnsServiceFreeInstance(instance);
+                if (job is not null)
+                {
+                    Marshal.FreeHGlobal(job.Name);
+                    NativeMemory.Free((void*)job.Request);
+                    NativeMemory.Free((void*)job.Cancel);
+                }
+                if (handle.IsAllocated) handle.Free();
+            }
+            catch (Exception) { }
         }
     }
+
+    public void ResolveHost(string host, int interfaceIndex, Action<IReadOnlyList<IPAddress>> done) =>
+        _ = Task.Run(() =>
+        {
+            var found = new List<IPAddress>();
+            try
+            {
+                foreach (var type in new ushort[] { DnsRecord.A, DnsRecord.Aaaa })
+                {
+                    var name = Marshal.StringToHGlobalUni(host);
+                    try
+                    {
+                        var request = new DNS_QUERY_REQUEST { Version = 1, QueryName = new PCWSTR((char*)name), QueryType = type, QueryOptions = 0x400 /* DNS_QUERY_MULTICAST_ONLY */, InterfaceIndex = (uint)interfaceIndex };
+                        var result = new DNS_QUERY_RESULT { Version = 1 };
+                        var status = PInvoke.DnsQueryEx(&request, &result, null); // no callback: answers when done
+                        if (status == 0 && result.pQueryRecords is not null)
+                        {
+                            for (var r = (DNS_RECORDW*)result.pQueryRecords; r is not null; r = r->pNext)
+                            {
+                                if (r->wType == DnsRecord.A) found.Add(new IPAddress(BitConverter.GetBytes(r->Data.A.IpAddress)));
+                                else if (r->wType == DnsRecord.Aaaa)
+                                {
+                                    var b = new byte[16];
+                                    for (var i = 0; i < 16; i++) b[i] = r->Data.AAAA.Ip6Address.IP6Byte[i];
+                                    found.Add(new IPAddress(b));
+                                }
+                            }
+                            PInvoke.DnsFree(result.pQueryRecords, DNS_FREE_TYPE.DnsFreeRecordList);
+                        }
+                    }
+                    finally { Marshal.FreeHGlobal(name); }
+                }
+            }
+            catch (Exception) { }
+            try { done(found); } catch (Exception) { }
+        });
 
     public uint Register(IReadOnlyList<DnsRegistration> registrations)
     {

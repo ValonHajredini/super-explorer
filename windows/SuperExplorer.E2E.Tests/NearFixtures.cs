@@ -193,3 +193,46 @@ internal sealed class ShareRoom : IAsyncDisposable
         Room.Dispose();
     }
 }
+
+/// <summary>Anna, Bob and Carl in a row, 5 m apart, a radio that reaches 6 m: Anna hears Bob, Bob hears Carl, Anna does not hear Carl, and Carl is on another network.</summary>
+internal sealed class FarRoom : IAsyncDisposable
+{
+    public NearRoom Room { get; } = new();
+    public SuperExplorerApp A = null!, B = null!, C = null!;
+    public NearRoom.Member Anna = null!, Bob = null!, Carl = null!;
+
+    public static async Task<FarRoom> StartAsync(bool annaTrustsCarl = true, string appearance = "light")
+    {
+        var s = new FarRoom();
+        var room = s.Room;
+        s.Anna = await room.MakeAsync("Anna-PC", 0, 0);
+        s.Bob = await room.MakeAsync("Bob-PC", 5, 0);
+        s.Carl = await room.MakeAsync("Carl-PC", 10, 0);
+        NearRoom.Prepare([s.Anna, s.Bob, s.Carl], trustAll: false);
+        SuperDropTrusted.Trust(s.Anna.UserData, annaTrustsCarl ? [(s.Bob.Id, "Bob-PC"), (s.Carl.Id, "Carl-PC")] : [(s.Bob.Id, "Bob-PC")]);
+        SuperDropTrusted.Trust(s.Bob.UserData, (s.Anna.Id, "Anna-PC"), (s.Carl.Id, "Carl-PC"));
+        SuperDropTrusted.Trust(s.Carl.UserData, annaTrustsCarl ? [(s.Anna.Id, "Anna-PC"), (s.Bob.Id, "Bob-PC")] : [(s.Bob.Id, "Bob-PC")]);
+        var range = new Dictionary<string, string> { ["SE_SUPERDROP_BLUETOOTH_RANGE"] = "6" };
+        s.A = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Anna.UserData, appearance: appearance, env: room.Launch(s.Anna, appearance, range).Env);
+        s.B = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Bob.UserData, env: room.Launch(s.Bob, "light", range).Env);
+        var c1 = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Carl.UserData, env: room.Launch(s.Carl, "light", range).Env);
+        foreach (var app in new[] { s.A, s.B, c1 }) await app.OpenMap();
+        // keys are handed over on the network, inside the authenticated line
+        await s.B.WaitBtAsync("Bob holds Carl's key", bt => bt.GetProperty("held").EnumerateArray().Any(x => x.GetString() == s.Carl.Id));
+        if (annaTrustsCarl) await s.A.WaitBtAsync("Anna holds Carl's key", bt => bt.GetProperty("held").EnumerateArray().Any(x => x.GetString() == s.Carl.Id));
+        await s.A.WaitBtAsync("Anna holds Bob's key", bt => bt.GetProperty("held").EnumerateArray().Any(x => x.GetString() == s.Bob.Id));
+        await c1.QuitAsync();
+        s.C = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: s.Carl.UserData, env: room.Launch(s.Carl, "light", range, room.Another()).Env);
+        await s.C.OpenMap();
+        await s.A.WaitUntilStateAsync("Carl left Anna's network", st => st.Feature("superdrop").Peer("Carl-PC") is not { } p || p.GetProperty("offline").GetBoolean());   // a trusted computer that stops announcing stays, grey
+        return s;
+    }
+
+    public Task HelpAsync(SuperExplorerApp app, bool on) => app.SendAsync("superdrop.e2e-passon-help", new Dictionary<string, object?> { ["on"] = on });
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var app in new[] { A, B, C }) { try { await app.DisposeAsync(); } catch { } }
+        Room.Dispose();
+    }
+}

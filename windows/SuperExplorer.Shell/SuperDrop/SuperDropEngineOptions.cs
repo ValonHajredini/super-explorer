@@ -39,21 +39,28 @@ public sealed class SuperDropEngineOptions
 {
     public required SuperDropIdentity Identity { get; init; }
     /// <summary>The name this computer says in its hello (read at each line, so a rename takes effect).</summary>
-    public required Func<string> Name { get; init; }
-    public string Os { get; init; } = "windows";
+    public required Func<string> Name { get => () => Safe(_name, "Windows PC"); init => _name = value; }
+    private Func<string> _name = () => "";
+    private static T Safe<T>(Func<T> f, T fallback) { try { return f() ?? fallback; } catch (Exception) { return fallback; } }
+    public string Os { get; init; } = "win";
     /// <summary>The roads to a found computer, from discovery or a typed address (best first). Empty = not reachable.</summary>
-    public required Func<SuperDropId, IReadOnlyList<SuperDropEndpoint>> Endpoints { get; init; }
+    public required Func<SuperDropId, IReadOnlyList<SuperDropEndpoint>> Endpoints { get => id => Safe(() => _endpoints(id), (IReadOnlyList<SuperDropEndpoint>)[]); init => _endpoints = value; }
+    private Func<SuperDropId, IReadOnlyList<SuperDropEndpoint>> _endpoints = _ => [];
     /// <summary>A computer that is only drawn from the helper's cache has no live endpoint yet: a send waits here (at most 8 s, w_59) for discovery to find one. Null = never waits.</summary>
-    public Func<SuperDropId, CancellationToken, Task>? WaitForEndpoint { get; init; }
+    public Func<SuperDropId, CancellationToken, Task>? WaitForEndpoint { get => _wait is null ? null : async (id, ct) => { try { await _wait(id, ct).ConfigureAwait(false); } catch (Exception e) when (e is not OperationCanceledException) { } }; init => _wait = value; }
+    private Func<SuperDropId, CancellationToken, Task>? _wait;
     /// <summary>What the map knows of a computer (name, system); null = not on the map.</summary>
-    public Func<SuperDropId, SuperDropPeerRef?>? KnownPeer { get; init; }
+    public Func<SuperDropId, SuperDropPeerRef?>? KnownPeer { get => _known is null ? null : id => { try { return _known(id); } catch (Exception) { return null; } }; init => _known = value; }
+    private Func<SuperDropId, SuperDropPeerRef?>? _known;
     public required SuperDropAdmitter Admitter { get; init; }
     public required SuperDropTrustStore Trust { get; init; }
     /// <summary>Where received items land: asked at each question (§16.6 resolves it).</summary>
-    public required Func<string> ReceiveFolder { get; init; }
+    public required Func<string> ReceiveFolder { get => () => { try { return _receive(); } catch (Exception) { return Path.Combine(UserDataFolder, "superdrop", "received"); } }; init => _receive = value; }
+    private Func<string> _receive = () => "";
     /// <summary>The user data folder: the engine keeps its records, ledger and finished list under <c>superdrop</c> in it.</summary>
     public required string UserDataFolder { get; init; }
-    public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
+    public Func<DateTimeOffset> Clock { get => () => Safe(_clock, DateTimeOffset.UtcNow); init => _clock = value; }
+    private Func<DateTimeOffset> _clock = () => DateTimeOffset.UtcNow;
     public SuperDropEngineCapabilities Capabilities { get; init; } = SuperDropEngineCapabilities.Default;
     public SuperDropEngineTimings Timings { get; init; } = new();
     public SuperDropNameRules ReceiveRules { get; init; } = SuperDropNameRules.Windows;
@@ -68,7 +75,10 @@ public sealed class SuperDropEngineOptions
     /// <summary>Told when a power request is needed (true) or not (false). Default: SetThreadExecutionState (keeps Windows awake while a transfer runs).</summary>
     public ISuperDropKeepAwake? KeepAwake { get; init; }
     /// <summary>Space and the biggest file of the volume receiving: default reads the disk. A test can stand in.</summary>
-    public Func<string, SuperDropVolumeFacts>? Volume { get; init; }
+    public Func<string, SuperDropVolumeFacts>? Volume { get => _volume is null ? null : path => { try { return _volume(path); } catch (Exception) { return SuperDropVolume.Read(path); } }; init => _volume = value; }
+    private Func<string, SuperDropVolumeFacts>? _volume;
+    /// <summary>The helper's engine (§13.8): a resume for a transfer this engine does not hold is answered <c>later</c> (the app may hold it), not <c>unknown</c>. Default off.</summary>
+    public bool AnswerUnknownResumeAsLater { get; init; }
     /// <summary>NB13 (§20.4): takes the lines whose hello says <c>sig:1</c> (a signal line: tokens, keys, <c>near</c>), before any question exists. Null = none are taken.</summary>
     public ISuperDropSignalHost? SignalHost { get; init; }
 }

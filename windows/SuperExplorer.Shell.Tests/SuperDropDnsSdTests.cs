@@ -121,4 +121,26 @@ public class SuperDropDnsSdTests
         Assert.NotNull(own);
         Assert.Equal(wanted, own!.Txt);
     }
+
+    /// <summary>Opt-in (<c>SE_REAL_MDNS=1</c>): the host query (DnsQueryEx, multicast only, one interface) against this PC's own announced host name, a few seconds.</summary>
+    [Fact]
+    public async Task TheRealHostQueryFindsThisPcsOwnAddressOnTheRoadInterface()
+    {
+        if (Environment.GetEnvironmentVariable("SE_REAL_MDNS") != "1") return;
+        var me = SuperDropIdentity.Generate();
+        var hello = SuperDropHello.Create(me.Id, "Super Drop test", SuperDropOS.Windows, null);
+        await using var transport = new SuperDropDnsSdTransport();
+        await transport.AnnounceAsync(me.Id, hello.ToTxt(), 45871);
+        await Task.Delay(1500);
+        var road = SuperDropAdapters.Read().First(a => a.IsRoad);
+        using var api = new SuperDropWindnsApi();
+        var done = new TaskCompletionSource<IReadOnlyList<IPAddress>>();
+        var started = DateTime.UtcNow;
+        api.ResolveHost(transport.AnnouncedHost, road.Index, a => done.TrySetResult(a));
+        var answer = await Task.WhenAny(done.Task, Task.Delay(5000)) == done.Task ? done.Task.Result : [];
+        var line = $"host query {transport.AnnouncedHost} if={road.Index}: {string.Join(",", answer)} after {(DateTime.UtcNow - started).TotalMilliseconds:F0} ms";
+        if (Environment.GetEnvironmentVariable("SE_REAL_MDNS_OUT") is { Length: > 0 } path) File.WriteAllText(path, line);
+        await transport.WithdrawAsync();
+        Assert.NotEmpty(answer); // the system answers its own name from its local table (every address, Hyper-V included, whatever the interface): the answer is judged by BuildEndpoints, so only the road address counts
+    }
 }

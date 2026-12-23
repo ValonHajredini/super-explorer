@@ -55,7 +55,7 @@ public sealed class SuperDropHistoryPage : ISuperDropPage
         foreach (var entry in list) rows.Children.Add(Row(entry));
     }
 
-    private static readonly GridLength[] Columns = [new(190), new(200), new(1, GridUnitType.Star), new(150), new(150)];
+    private static readonly GridLength[] Columns = [new(150), new(150), new(1, GridUnitType.Star), new(90), new(130)];
 
     private Grid Row(SuperDropHistoryEntry? entry)
     {

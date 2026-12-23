@@ -25,6 +25,7 @@ public sealed class SuperDropMapView : IPaneView
     private readonly SuperDropService service;
     private readonly Grid root = new() { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly SelectorBar switcher = new() { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly StackPanel footer = new() { Spacing = 4, Margin = new Thickness(12, 0, 12, 6) };
     private readonly StackPanel cards = new() { Spacing = 6, Margin = new Thickness(12, 8, 12, 0) };
     private readonly ScrollViewer scroll = new()
     {
@@ -52,6 +53,7 @@ public sealed class SuperDropMapView : IPaneView
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var mapItem = new SelectorBarItem { Text = "Map", Tag = SuperDropPage.Map };
         var listItem = new SelectorBarItem { Text = "List", Tag = SuperDropPage.List };
@@ -92,6 +94,8 @@ public sealed class SuperDropMapView : IPaneView
         }
         Grid.SetRow(noticeHost, 3);
         root.Children.Add(noticeHost);
+        Grid.SetRow(footer, 4);
+        root.Children.Add(footer);
 
         canvas.RightTapped += (_, args) =>
         {
@@ -193,13 +197,18 @@ public sealed class SuperDropMapView : IPaneView
             AutomationProperties.SetAutomationId(element!, "superdrop.card:" + id);
             cards.Children.Add(element!);
         }
+        footer.Children.Clear();
+        foreach (var made2 in SuperDropSeams.Footer.Items.Select(c => c.Create(window)).Where(e => e is not null)) footer.Children.Add(made2!);
     }
 
     private string? noticeDrawn;
+    private double autoOffset;
 
     private void RenderNotice()
     {
-        var notices = service.OwnNotices().Concat(SuperDropSeams.PostedNotices).OrderBy(n => n.Order).ToList();
+        // offers (order 20 and up) wait while a card, the checklist or the history is in the way
+        var inTheWay = cards.Children.Count > 0 || service.Settings.Page == SuperDropPage.History;
+        var notices = service.OwnNotices().Concat(SuperDropSeams.PostedNotices).Where(n => !inTheWay || n.Order < 20).OrderBy(n => n.Order).ToList();
         NoticeShown = notices.FirstOrDefault()?.Id;
         NoticesWaiting = notices.Skip(1).Select(n => n.Id).ToList();
         if (notices.FirstOrDefault() is not { } notice) { noticeHost.Child = null; noticeHost.Visibility = Visibility.Collapsed; noticeDrawn = null; return; }
@@ -269,6 +278,7 @@ public sealed class SuperDropMapView : IPaneView
         var height = Math.Max(roomH - 4, need.Height);
         canvas.Width = width;
         canvas.Height = height;
+        var overflows = need.Height > roomH;
         centre = (width / 2, SuperDropMapPlan.TopMargin + (height - SuperDropMapPlan.TopMargin - SuperDropMapPlan.BottomMargin) / 2);
 
         // the rings and the empty card are redrawn; the nodes stay the same elements (the one with the keyboard keeps it)
@@ -299,6 +309,19 @@ public sealed class SuperDropMapView : IPaneView
             canvas.Children.Remove(nodes[gone].Element);
             nodes.Remove(gone);
         }
+
+        // not room enough for the whole map under the cards and the notice: the rings are as small as the words allow, and the view starts where this PC's block is whole
+        // (scrolling is the last resort; the middle, and every name beside it, is never what is hidden)
+        if (overflows)
+        {
+            var offset = Math.Max(0, centre.Cy + 140 - roomH);
+            if (scroll.VerticalOffset < 1 || Math.Abs(scroll.VerticalOffset - autoOffset) < 1)
+            {
+                autoOffset = offset;
+                scroll.DispatcherQueue.TryEnqueue(() => scroll.ChangeView(null, offset, null, true));
+            }
+        }
+        else autoOffset = 0;
 
         // the rings stop short of the discs and their words (they run behind nothing)
         var blocks = new List<Windows.Foundation.Rect>
@@ -555,7 +578,7 @@ internal sealed class SuperDropNodeView
         if (peer.Blocked) Line(SuperDropMapText.Blocked, "superdrop.blocked", "SystemFillColorCriticalBrush");
         if (peer.LookalikeOf is { } twin) Line(SuperDropTrustText.LookalikeWarning(twin), "superdrop.lookalike", "SystemFillColorCautionBrush");
         if (peer.AnotherNetwork) Line(SuperDropMapText.OnAnotherNetwork, "superdrop.another-network");
-        else if (peer.ReachedThrough is not null) Line(SuperDropMapText.OnAnotherNetwork, "superdrop.reached");
+        else if (peer.ReachedThrough is not null) Line(SuperDropPassOnText.ReachedThrough(peer.ReachedThrough == "another computer" ? "another computer" : peer.ReachedThrough), "superdrop.reached");
         else if (peer.LastSeenText is { } seen) Line(seen, "superdrop.last-seen");
         if (!peer.CanSend && peer.WhyNot is { } why && !peer.Blocked) Line(why, "superdrop.offline-reason");
         foreach (var contribution in SuperDropSeams.NodeBelow.Items)

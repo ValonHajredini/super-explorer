@@ -19,6 +19,7 @@ internal sealed class TransferButton
     private readonly StackPanel list = new() { Spacing = 14 };
     private readonly Dictionary<string, (int Version, FrameworkElement Element)> questionElements = [];
     private readonly FontIcon questionIcon = new() { Glyph = "\uE897", FontSize = 16 };
+    private readonly FontIcon doneIcon = new() { Glyph = "\uE73E", FontSize = 16 }; // everything is over: a tick, never an empty box
     private readonly Dictionary<int, Row> rows = [];
     private readonly Flyout flyout;
     private bool open;
@@ -75,7 +76,7 @@ internal sealed class TransferButton
         ShowQuestions(questions);
         var working = center.IsWorking;
         // only a question to answer: the button looks like one
-        Element.Content = working ? ring : shown.Count + externals.Count == 0 ? questionIcon : ring;
+        Element.Content = working ? ring : shown.Count + externals.Count == 0 ? questionIcon : doneIcon;
         var count = shown.Count + externals.Count;
         var name = count == 1 ? (shown.Count == 1 ? shown[0].Title : externals[0].State.Title)
             : count == 0 ? (questions.Count == 1 ? "A question is waiting" : $"{questions.Count} questions are waiting") : $"{count} transfers";
