@@ -70,7 +70,7 @@ public sealed class SuperDropSendFeature : Feature
                 var delivered = (exchanges.Notifier as SuperDropNotifierBase)?.Delivered ?? [];
                 var item = delivered.LastOrDefault(d => name == "show" ? d.Path is not null : d.Category is SuperDropNotificationCategory.Question or SuperDropNotificationCategory.Receiving);
                 if (item is null) return Task.FromResult<object?>("none");
-                exchanges.ToastActivated(new Dictionary<string, string> { ["action"] = action, ["transferID"] = item.Id, ["path"] = item.Path ?? "" });
+                exchanges.ToastActivated(new Dictionary<string, string> { ["action"] = action, ["transferID"] = item.Id, ["path"] = item.Path ?? "", ["run"] = exchanges.RunToken });
                 return Task.FromResult<object?>("pressed");
             }));
         // the app believes it is in the background (a second notification is for a person who did not see it happen) or in front again
@@ -305,7 +305,9 @@ public static class SuperDropNodeStatus
 
     private static TextBlock Line(SuperDropNodeContext context, string text, string id)
     {
-        var block = SuperDropLook.Text(context.Window.Root!, text, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        var shortText = text.StartsWith("Paused — waiting for ") ? "Paused: waiting for it" : text.StartsWith("No contact with ") ? "No contact for 24 hours" : text;
+        var block = SuperDropLook.Text(context.Window.Root!, shortText, "CaptionTextBlockStyle", "TextFillColorSecondaryBrush");
+        if (shortText != text) { AutomationProperties.SetName(block, text); ToolTipService.SetToolTip(block, text); } // the full sentence stays for the tooltip and the screen reader
         block.MaxWidth = SuperDropArrangement.NodeWidth; // nothing under a node is wider than the node: it would be clipped
         block.TextAlignment = TextAlignment.Center;
         block.FontSize = 11;

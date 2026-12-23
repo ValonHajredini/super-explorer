@@ -62,6 +62,9 @@ public static class Program
         if (Features.DefaultFileManager.FolderHandlerEntry.Handle(args, Environment, out var handed) is { } done) return done;
         args = handed;
         // one app per user data folder: a later launch hands its folders to the running one and ends
+        // a second copy started by a toast reads what the toast carried (documented way) and hands that over instead of the marker
+        if (args.Any(a => a.StartsWith(Features.SuperDrop.SuperDropToastLaunch.Marker, StringComparison.Ordinal)))
+            args = Features.SuperDrop.SuperDropToastLaunch.ReadActivatedArguments() is { } toastArguments ? [SuperExplorer.Core.SuperDrop.SuperDropToastArguments.Encode(toastArguments)] : args;
         var hand = new HandOver(args, System.Environment.CurrentDirectory);
         var key = InstanceKey.For(Environment.UserData);
         // the installer's way of asking the running app to end (it has no other way to a window that may be busy): see QuitRequest

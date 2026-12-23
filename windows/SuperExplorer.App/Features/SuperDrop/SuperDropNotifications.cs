@@ -129,6 +129,9 @@ public sealed class SuperDropToastNotifier : SuperDropNotifierBase
 
     public override void Allow() => Register();
 
+    /// <summary>The cold start of a toast registers first (the documented order), then reads the activation.</summary>
+    public void RegisterNow() => Register();
+
     private void Register()
     {
         if (registered) return;
@@ -151,9 +154,9 @@ public sealed class SuperDropToastNotifier : SuperDropNotifierBase
         {
             var builder = new AppNotificationBuilder().AddText(content.Title).AddText(content.Body);
             foreach (var (key, value) in content.UserInfo) builder.AddArgument(key, value);
-            builder.AddArgument("id", content.Id).AddArgument("action", SuperDropNotificationCategory.Show);
+            builder.AddArgument("run", Exchanges.RunToken).AddArgument("id", content.Id).AddArgument("action", SuperDropNotificationCategory.Show);
             foreach (var action in SuperDropNotificationCategory.Actions(content.Category))
-                builder.AddButton(new AppNotificationButton(action.Title).AddArgument("action", action.Id).AddArgument("id", content.Id)
+                builder.AddButton(new AppNotificationButton(action.Title).AddArgument("action", action.Id).AddArgument("id", content.Id).AddArgument("run", Exchanges.RunToken)
                     .AddArgument("transferID", content.UserInfo.GetValueOrDefault("transferID", "")).AddArgument("path", content.UserInfo.GetValueOrDefault("path", "")));
             var notification = builder.BuildNotification();
             notification.Tag = Tag(content.Id);
@@ -235,41 +238,39 @@ public sealed partial class SuperDropExchanges
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:notifications") { UseShellExecute = true }); } catch (Exception) { }
     }
 
-    /// <summary>A button of a toast (or the toast itself) was pressed: the same answer the card gives, even with no window open.</summary>
+    /// <summary>A toast with nothing we trust in it (or pressed on its body): the map comes forward, nothing is answered.</summary>
+    private void OpenMapFromToast() { if (Front is { } window) _ = SuperDropActions.OpenAsync(window); }
+
+    /// <summary>This run's random value: only a toast that carries it may answer a question or cancel a transfer (a toast outlives its run).</summary>
+    public string RunToken { get; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
+    /// <summary>A button of a toast (or the toast itself) was pressed: the same answer the card gives, even with no window open. The rules are Core's <see cref="SuperDropToastArguments"/>.</summary>
     public void ToastActivated(IReadOnlyDictionary<string, string> arguments)
     {
         queue.TryEnqueue(() =>
         {
-            var action = arguments.GetValueOrDefault("action", "");
-            var id = arguments.GetValueOrDefault("transferID", "");
-            ToastLog.Add(new { action, id });
-            switch (action)
+            var decision = SuperDropToastArguments.Decide(arguments, RunToken, path => History?.Merged().Any(e => e.Paths.Contains(path, StringComparer.OrdinalIgnoreCase)) == true);
+            ToastLog.Add(new { action = arguments.GetValueOrDefault("action", ""), id = decision.TransferId, kind = decision.Kind.ToString() });
+            switch (decision.Kind)
             {
-                case SuperDropNotificationCategory.Accept or SuperDropNotificationCategory.Decline when id.Length > 0:
-                    Answer(id, action == SuperDropNotificationCategory.Accept ? SuperDropAnswer.Accept : SuperDropAnswer.Decline, SuperDropAnswerRoute.Notification);
-                    break;
-                case SuperDropNotificationCategory.Cancel when id.Length > 0:
-                    engine?.Cancel(id);
-                    break;
-                default:
-                    if (arguments.GetValueOrDefault("path", "") is { Length: > 0 } path) ShowInExplorer([path]);
-                    break;
+                case SuperDropToastKind.Answer: Answer(decision.TransferId, decision.Answer, SuperDropAnswerRoute.Notification); break;
+                case SuperDropToastKind.Cancel: engine?.Cancel(decision.TransferId); break;
+                case SuperDropToastKind.Show: ShowInExplorer([decision.Path]); break;
+                case SuperDropToastKind.OpenMap: OpenMapFromToast(); break;
             }
         });
     }
 
-    /// <summary>A cold start from a toast (or a second launch the system made for one): the arguments after the marker, as the toast carried them.</summary>
+    /// <summary>
+    /// A cold start from a toast, or a second copy's hand-over. What the Windows App SDK documents: the launch carries <c>----AppNotificationActivated:</c>;
+    /// the app registers, then <c>AppInstance.GetCurrent().GetActivatedEventArgs()</c> has Kind AppNotification and the data is
+    /// <c>AppNotificationActivatedEventArgs.Arguments</c> (an IDictionary). A second copy does that itself and hands the dictionary over as one
+    /// <c>----SuperDropToast:</c> argument. UNPROVEN: never run against a real toast; when no arguments can be read nothing is guessed, the map just opens.
+    /// </summary>
     public void ToastActivatedByLaunch(IReadOnlyList<string> launchArguments)
     {
-        const string marker = "----AppNotificationActivated:";
-        var text = launchArguments.Select(a => a.StartsWith(marker, StringComparison.Ordinal) ? a[marker.Length..] : null).FirstOrDefault(a => a is not null) ?? "";
-        var arguments = new Dictionary<string, string>();
-        foreach (var part in text.Trim('"').Split(['&', ';'], StringSplitOptions.RemoveEmptyEntries))
-        {
-            var at = part.IndexOf('=');
-            if (at > 0) arguments[Uri.UnescapeDataString(part[..at])] = Uri.UnescapeDataString(part[(at + 1)..]);
-        }
-        ToastActivated(arguments);
+        var arguments = SuperDropToastArguments.Decode(launchArguments) ?? SuperDropToastLaunch.ReadActivatedArguments(() => (Notifier as SuperDropToastNotifier)?.RegisterNow());
+        ToastActivated(arguments ?? new Dictionary<string, string>());
     }
 
     public object NotificationState => new
@@ -291,10 +292,26 @@ public static class SuperDropToastLaunch
     public const string Marker = "----AppNotificationActivated:";
     private static readonly List<IReadOnlyList<string>> Waiting = [];
 
+    /// <summary>
+    /// The documented read of what a toast started this copy with. UNPROVEN: needs a real toast. Null when this copy was not started by one or the
+    /// platform says nothing; <paramref name="register"/> runs first (registration must precede the read).
+    /// </summary>
+    public static IReadOnlyDictionary<string, string>? ReadActivatedArguments(Action? register = null)
+    {
+        try
+        {
+            register?.Invoke();
+            var activated = Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().GetActivatedEventArgs();
+            if (activated.Kind != Microsoft.Windows.AppLifecycle.ExtendedActivationKind.AppNotification) return null;
+            return ((Microsoft.Windows.AppNotifications.AppNotificationActivatedEventArgs)activated.Data).Arguments.ToDictionary(p => p.Key, p => p.Value);
+        }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>True when these arguments were a toast's (they are kept for the exchanges, and are not folders to open).</summary>
     public static bool Note(IReadOnlyList<string> arguments)
     {
-        if (!arguments.Any(a => a.StartsWith(Marker, StringComparison.Ordinal))) return false;
+        if (!arguments.Any(a => a.StartsWith(Marker, StringComparison.Ordinal) || a.StartsWith(SuperDropToastArguments.HandOverMarker, StringComparison.Ordinal))) return false;
         lock (Waiting) Waiting.Add(arguments.ToList());
         Arrived?.Invoke();
         return true;
