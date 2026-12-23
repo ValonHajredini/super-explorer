@@ -219,14 +219,14 @@ public static class SuperDropPassOnText
 /// <summary>The decision the admitter (§14.7, §14.8, §16.4) gives for a sender, before any card, notification, badge or sound exists. The people lane's admitter implements it.</summary>
 public interface ISuperDropPassOnAdmitter
 {
-    SuperDropAdmission Admit(SuperDropId sender);
+    SuperDropPassOnAdmission Admit(SuperDropId sender);
 }
 
-public abstract record SuperDropAdmission
+public abstract record SuperDropPassOnAdmission
 {
-    public sealed record Blocked : SuperDropAdmission;
-    public sealed record Limited(int WaitSeconds) : SuperDropAdmission;
-    public sealed record Show : SuperDropAdmission;
+    public sealed record Blocked : SuperDropPassOnAdmission;
+    public sealed record Limited(int WaitSeconds) : SuperDropPassOnAdmission;
+    public sealed record Show : SuperDropPassOnAdmission;
 }
 
 /// <summary>§23.8: what a computer does with a passed-on question it has opened. The same admitter as a direct question decides before anything is shown.</summary>
@@ -247,8 +247,8 @@ public static class SuperDropPassOnReceiving
         if (SuperDropPassOnQuestion.Parse(opened.Unsigned) is not { } question || !question.IdentityKey.AsSpan().SequenceEqual(opened.SenderKey)) return new Verdict.Malformed();
         return admitter.Admit(opened.Sender) switch
         {
-            SuperDropAdmission.Blocked => new Verdict.RefusedBlocked(),
-            SuperDropAdmission.Limited l => new Verdict.RefusedLimited(l.WaitSeconds),
+            SuperDropPassOnAdmission.Blocked => new Verdict.RefusedBlocked(),
+            SuperDropPassOnAdmission.Limited l => new Verdict.RefusedLimited(l.WaitSeconds),
             _ => new Verdict.Show(question),
         };
     }

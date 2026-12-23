@@ -22,18 +22,6 @@ public enum SuperDropCancelReason { Person, Disk, Busy }
 /// <summary>A file the receiver will not take at its new size (<c>go</c>, §13.6).</summary>
 public sealed record SuperDropSkip(int Index, SuperDropDeclineReason Reason, long? Max = null);
 
-/// <summary>One line of a <c>near</c> message (§20.4.3).</summary>
-public sealed record SuperDropNearEntry(string Id, double Metres, int Samples)
-{
-    public const int MaxEntries = 64, MaxBytes = 8 * 1024;
-}
-
-/// <summary>The Bluetooth members of a hello (§20.3.5, §20.4): read only by a computer with Bluetooth arranging on, ignored by everybody else.</summary>
-public sealed record SuperDropHelloSignal(bool SignalLine = false, byte[]? Key = null, ulong? Epoch = null, IReadOnlyList<string>? Tokens = null)
-{
-    public bool IsEmpty => !SignalLine && Key is null && Epoch is null;
-}
-
 /// <summary>Why a control frame is not a message the reader understands: the line is closed and nothing is answered (§9.1).</summary>
 public enum SuperDropMessageErrorKind { NotJson, Missing, Invalid, UnknownType }
 

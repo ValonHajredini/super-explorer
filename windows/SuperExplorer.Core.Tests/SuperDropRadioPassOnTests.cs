@@ -296,10 +296,10 @@ public class SuperDropRadioPassOnTests
         Assert.Equal(SuperDropPassOnLimits.TicketCapacity, tickets.Count);
     }
 
-    private sealed class FakeAdmitter(SuperDropAdmission answer) : ISuperDropPassOnAdmitter
+    private sealed class FakeAdmitter(SuperDropPassOnAdmission answer) : ISuperDropPassOnAdmitter
     {
         public int Asked;
-        public SuperDropAdmission Admit(SuperDropId sender) { Asked++; return answer; }
+        public SuperDropPassOnAdmission Admit(SuperDropId sender) { Asked++; return answer; }
     }
 
     [Fact]
@@ -307,14 +307,14 @@ public class SuperDropRadioPassOnTests
     {
         var e = SuperDropSamples.Section(File, "envelopes")[0];
         var opened = SuperDropPassOnMessage.Open(Parse(H(e, "envelope")), Identity(e, "recipient"), At(e.GetProperty("sent").GetInt64() + 1)).Value!;
-        var blocked = new FakeAdmitter(new SuperDropAdmission.Blocked());
+        var blocked = new FakeAdmitter(new SuperDropPassOnAdmission.Blocked());
         Assert.IsType<SuperDropPassOnReceiving.Verdict.RefusedBlocked>(SuperDropPassOnReceiving.Judge(opened, blocked));
-        Assert.IsType<SuperDropPassOnReceiving.Verdict.RefusedLimited>(SuperDropPassOnReceiving.Judge(opened, new FakeAdmitter(new SuperDropAdmission.Limited(9))));
-        Assert.IsType<SuperDropPassOnReceiving.Verdict.Show>(SuperDropPassOnReceiving.Judge(opened, new FakeAdmitter(new SuperDropAdmission.Show())));
+        Assert.IsType<SuperDropPassOnReceiving.Verdict.RefusedLimited>(SuperDropPassOnReceiving.Judge(opened, new FakeAdmitter(new SuperDropPassOnAdmission.Limited(9))));
+        Assert.IsType<SuperDropPassOnReceiving.Verdict.Show>(SuperDropPassOnReceiving.Judge(opened, new FakeAdmitter(new SuperDropPassOnAdmission.Show())));
         // an answer is no question
         var answer = SuperDropSamples.Section(File, "envelopes").First(x => x.GetProperty("type").GetInt32() == 2);
         var openedAnswer = SuperDropPassOnMessage.Open(Parse(H(answer, "envelope")), Identity(answer, "recipient"), At(answer.GetProperty("sent").GetInt64() + 1)).Value!;
-        var admitter = new FakeAdmitter(new SuperDropAdmission.Show());
+        var admitter = new FakeAdmitter(new SuperDropPassOnAdmission.Show());
         Assert.IsType<SuperDropPassOnReceiving.Verdict.Malformed>(SuperDropPassOnReceiving.Judge(openedAnswer, admitter));
         Assert.Equal(0, admitter.Asked);
     }
