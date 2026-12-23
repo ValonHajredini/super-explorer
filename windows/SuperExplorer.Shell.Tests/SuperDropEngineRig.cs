@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using SuperExplorer.Core.SuperDrop;
 using SuperExplorer.Shell.SuperDrop;
 
@@ -11,7 +12,10 @@ public sealed class EngineNode : IAsyncDisposable
     public required SuperDropIdentity Identity { get; init; }
     public required TempFolder User { get; init; }
     public required TempFolder Inbox { get; init; }
-    public required SuperDropEngine Engine { get; init; }
+    public SuperDropEngine Engine { get; set; } = null!;
+    public required SuperDropEngineOptions Options { get; init; }
+    /// <summary>Where this computer finds another one, when it is not the engine's own port (a proxy that can cut the line).</summary>
+    public Dictionary<SuperDropId, int> Routes { get; } = [];
     public required SuperDropTrustStore Trust { get; init; }
     public required SuperDropAdmitter Admitter { get; init; }
     public required EngineRig Rig { get; init; }
@@ -19,6 +23,27 @@ public sealed class EngineNode : IAsyncDisposable
     public int Port => Engine.Port;
     public List<SuperDropIncoming> Questions { get; } = [];
     public SuperDropVisibility Mode { get; set; } = SuperDropVisibility.Everyone;
+
+    /// <summary>The process is killed (nothing is written or removed any more) and started again over the same folders and key.</summary>
+    public async Task CrashAndRestartAsync()
+    {
+        await Engine.CrashForTestAsync();
+        Engine = new SuperDropEngine(Options);
+        Engine.QuestionAsked += q => { lock (Questions) Questions.Add(q); };
+        await Engine.StartAsync();
+        Rig.Point(Id, Engine.Port);
+    }
+
+    /// <summary>The app is quit (a pause) and started again over the same folders and key: a new process in everything but the name.</summary>
+    public async Task RestartAsync()
+    {
+        await Engine.PauseAllAsync();
+        await Engine.DisposeAsync();
+        Engine = new SuperDropEngine(Options);
+        Engine.QuestionAsked += q => { lock (Questions) Questions.Add(q); };
+        await Engine.StartAsync();
+        Rig.Point(Id, Engine.Port);
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -56,11 +81,12 @@ public sealed class EngineRig : IAsyncDisposable
         var trust = new SuperDropTrustStore(files);
         EngineNode? node = null;
         var admitter = new SuperDropAdmitter(trust, clock ?? (() => DateTimeOffset.UtcNow), () => node?.Mode ?? SuperDropVisibility.Everyone);
-        var engine = new SuperDropEngine(new SuperDropEngineOptions
+        var options = new SuperDropEngineOptions
         {
             Identity = identity,
             Name = () => name,
-            Endpoints = id => _ports.TryGetValue(id, out var port) ? [new SuperDropEndpoint(IPAddress.Loopback, port, SuperDropRoadKind.Other)] : [],
+            Endpoints = id => node!.Routes.TryGetValue(id, out var routed) ? [new SuperDropEndpoint(IPAddress.Loopback, routed, SuperDropRoadKind.Other)]
+                : _ports.TryGetValue(id, out var port) ? [new SuperDropEndpoint(IPAddress.Loopback, port, SuperDropRoadKind.Other)] : [],
             KnownPeer = id => _nodes.FirstOrDefault(n => n.Id == id) is { } n ? new SuperDropPeerRef(n.Id, n.Name, "windows") : null,
             Admitter = admitter,
             Trust = trust,
@@ -73,8 +99,9 @@ public sealed class EngineRig : IAsyncDisposable
             Protocols = protocols ?? [1],
             AppVersion = appVersion,
             Clock = clock ?? (() => DateTimeOffset.UtcNow),
-        });
-        node = new EngineNode { Name = name, Identity = identity, User = user, Inbox = inbox, Engine = engine, Trust = trust, Admitter = admitter, Rig = this };
+        };
+        var engine = new SuperDropEngine(options);
+        node = new EngineNode { Name = name, Identity = identity, User = user, Inbox = inbox, Engine = engine, Options = options, Trust = trust, Admitter = admitter, Rig = this };
         engine.QuestionAsked += q => { lock (node.Questions) node.Questions.Add(q); };
         if (start)
         {
@@ -90,6 +117,17 @@ public sealed class EngineRig : IAsyncDisposable
     private readonly List<IDisposable> _disposables = [];
 
     public void Point(SuperDropId id, int port) => _ports[id] = port;
+    public int PortOf(SuperDropId id) => _ports[id];
+
+    /// <summary>A relay on loopback between <paramref name="from"/> and <paramref name="to"/>: the line goes through it, and a test can cut it, stall it or slow it down.</summary>
+    public LineProxy Proxy(EngineNode from, EngineNode to, long bytesPerSecond = 0)
+    {
+        var proxy = new LineProxy(() => _ports[to.Id], bytesPerSecond);
+        from.Routes[to.Id] = proxy.Port;
+        _proxies.Add(proxy);
+        return proxy;
+    }
+    private readonly List<LineProxy> _proxies = [];
 
     public static async Task WaitAsync(Func<bool> condition, string what, int seconds = 20)
     {
@@ -104,6 +142,7 @@ public sealed class EngineRig : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        foreach (var proxy in _proxies) await proxy.DisposeAsync();
         foreach (var node in _nodes) await node.DisposeAsync();
         foreach (var d in _disposables) d.Dispose();
     }
@@ -171,7 +210,7 @@ public sealed class RawPeer : IAsyncDisposable
             var message = await ReadAsync(seconds) ?? throw new TimeoutException($"Expected {typeof(T).Name}, got the end of the line");
             if (message is T wanted) return wanted;
             if (message is SuperDropMessage.Ping) continue;
-            throw new Xunit.Sdk.XunitException($"Expected {typeof(T).Name}, got {message.GetType().Name}");
+            throw new Xunit.Sdk.XunitException($"Expected {typeof(T).Name}, got {message}");
         }
     }
 
@@ -211,6 +250,104 @@ public sealed class RawPeer : IAsyncDisposable
     {
         Line.Abort();
         if (_ownsIdentity) Identity.Dispose();
+        await Task.CompletedTask;
+    }
+}
+
+
+/// <summary>A TCP relay in the middle of a line. The bytes are the TLS bytes untouched: the two computers still prove who they are to each other.</summary>
+public sealed class LineProxy : IAsyncDisposable
+{
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly Func<int> _target;
+    private readonly long _bytesPerSecond;
+    private readonly List<TcpClient> _live = [];
+    private readonly CancellationTokenSource _stop = new();
+    private long _up, _down;
+
+    public LineProxy(Func<int> target, long bytesPerSecond)
+    {
+        _target = target;
+        _bytesPerSecond = bytesPerSecond;
+        _listener.Start();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _ = Task.Run(AcceptAsync);
+    }
+
+    public int Port { get; }
+    /// <summary>True: new connections are refused at once and the live ones were cut.</summary>
+    public bool Down { get; private set; }
+    /// <summary>True: bytes are held back, the connections stay open (a line that has gone silent).</summary>
+    public volatile bool Stalled;
+    /// <summary>Bytes that went from the one that connected to the other one, and back.</summary>
+    public long Up => Interlocked.Read(ref _up);
+    public long DownBytes => Interlocked.Read(ref _down);
+    public int Connections { get; private set; }
+
+    public void Cut()
+    {
+        Down = true;
+        lock (_live) { foreach (var c in _live) { try { c.Client.LingerState = new LingerOption(true, 0); c.Close(); } catch (Exception) { } } _live.Clear(); }
+    }
+
+    public void Restore() => Down = false;
+
+    private async Task AcceptAsync()
+    {
+        try
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                if (Down) { try { client.Client.LingerState = new LingerOption(true, 0); client.Close(); } catch (Exception) { } continue; }
+                _ = Task.Run(() => RelayAsync(client));
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private async Task RelayAsync(TcpClient client)
+    {
+        var server = new TcpClient();
+        try
+        {
+            await server.ConnectAsync(IPAddress.Loopback, _target(), _stop.Token);
+            lock (_live) { _live.Add(client); _live.Add(server); }
+            Connections++;
+            await Task.WhenAny(Pump(client, server, true), Pump(server, client, false));
+        }
+        catch (Exception) { }
+        finally { try { client.Close(); } catch (Exception) { } try { server.Close(); } catch (Exception) { } }
+    }
+
+    private async Task Pump(TcpClient from, TcpClient to, bool up)
+    {
+        var buffer = new byte[64 * 1024];
+        var started = Environment.TickCount64;
+        long sent = 0;
+        var source = from.GetStream();
+        var target = to.GetStream();
+        while (!_stop.IsCancellationRequested)
+        {
+            var read = await source.ReadAsync(buffer, _stop.Token);
+            if (read == 0) return;
+            while (Stalled && !_stop.IsCancellationRequested) await Task.Delay(20);
+            if (_bytesPerSecond > 0 && up)
+            {
+                sent += read;
+                var due = sent * 1000 / _bytesPerSecond - (Environment.TickCount64 - started);
+                if (due > 0) await Task.Delay((int)due);
+            }
+            await target.WriteAsync(buffer.AsMemory(0, read), _stop.Token);
+            Interlocked.Add(ref up ? ref _up : ref _down, read);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        _listener.Stop();
+        Cut();
         await Task.CompletedTask;
     }
 }
