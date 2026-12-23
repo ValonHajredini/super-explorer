@@ -33,6 +33,9 @@ internal abstract class SuperDropSession
 
     // ---- the loop ------------------------------------------------------------------------------------------------------
 
+    /// <summary>For a simulated crash: the line is cut and the loop ends at once.</summary>
+    internal void AbortLine() { LineBroken = true; Over = true; Line.Abort(); Stop.Cancel(); _events.Writer.TryComplete(); }
+
     public void Post(Func<ValueTask> work) => _events.Writer.TryWrite(work);
 
     protected async Task LoopAsync()

@@ -105,14 +105,14 @@ public sealed class SuperDropShareMachine
         Role = Roles.Sharer;
         Offer = offer;
         _secret = secret;
-        _pairing = pairing ?? new SharePairingMachine(true, me, peer, nonce);
+        _pairing = pairing ?? new SuperDropSharePairingAdapter(true, me, peer, nonce);
     }
 
     /// <summary>The joiner: it learns the offer from the sharer (it is the pairing's responder).</summary>
     public SuperDropShareMachine(SuperDropId me, SuperDropId peer, byte[]? nonce = null, ISuperDropSharePairing? pairing = null)
     {
         Role = Roles.Joiner;
-        _pairing = pairing ?? new SharePairingMachine(false, me, peer, nonce);
+        _pairing = pairing ?? new SuperDropSharePairingAdapter(false, me, peer, nonce);
     }
 
     public bool IsFinished => Phase == Phases.Finished;

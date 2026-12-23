@@ -5,14 +5,14 @@ namespace SuperExplorer.Shell.SuperDrop;
 /// <summary>What this process says it can do in its hello (§9.2). A member is true only when its section works completely (brief, "Capabilities are earned").</summary>
 public sealed record SuperDropEngineCapabilities
 {
-    public bool Resume { get; init; }
+    public bool Resume { get; init; } = true;
     public bool Pair { get; init; } = true;
     /// <summary>1 … 4 (more than 1 needs <see cref="Resume"/>).</summary>
     public int Lines { get; init; } = 1;
     /// <summary>What this process really does today.</summary>
     public static readonly SuperDropEngineCapabilities Default = new();
     /// <summary>Says nothing of pairing, resume or lines: a bare NB2-style computer (tests of the plain conversation).</summary>
-    public static readonly SuperDropEngineCapabilities None = new() { Pair = false };
+    public static readonly SuperDropEngineCapabilities None = new() { Pair = false, Resume = false };
 }
 
 /// <summary>Waits, in one place so tests can make them short. The defaults are the rule book's.</summary>
@@ -43,6 +43,8 @@ public sealed class SuperDropEngineOptions
     public string Os { get; init; } = "windows";
     /// <summary>The roads to a found computer, from discovery or a typed address (best first). Empty = not reachable.</summary>
     public required Func<SuperDropId, IReadOnlyList<SuperDropEndpoint>> Endpoints { get; init; }
+    /// <summary>A computer that is only drawn from the helper's cache has no live endpoint yet: a send waits here (at most 8 s, w_59) for discovery to find one. Null = never waits.</summary>
+    public Func<SuperDropId, CancellationToken, Task>? WaitForEndpoint { get; init; }
     /// <summary>What the map knows of a computer (name, system); null = not on the map.</summary>
     public Func<SuperDropId, SuperDropPeerRef?>? KnownPeer { get; init; }
     public required SuperDropAdmitter Admitter { get; init; }

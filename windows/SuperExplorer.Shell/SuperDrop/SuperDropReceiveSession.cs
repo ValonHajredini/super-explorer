@@ -1,3 +1,4 @@
+using SuperExplorer.Core;
 using SuperExplorer.Core.SuperDrop;
 
 namespace SuperExplorer.Shell.SuperDrop;
@@ -23,9 +24,12 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     private IDisposable? _awake;
     private long _lastRaiseTicks;
     private SuperDropReceiveHold? _hold;
+    private readonly Dictionary<int, int> _sinkIndex = [];
+    private long _lastRecordTicks = Environment.TickCount64, _bytesSinceRecord;
+    private bool _recordDirty;
     private SuperDropFileFinisher? _finisher;
-    /// <summary>Files whose last byte has arrived and whose answer (checked, or a disk failure) the machine has not been told yet, in the order they ended.</summary>
-    private readonly Queue<(int Lane, Task<SuperDropFinishResult> Result)> _finishing = new();
+    /// <summary>Files whose last byte has arrived and whose answer (checked, or a disk failure) the machine has not been told yet, in the order they ended; the list index is what the record may call finished once the answer is good.</summary>
+    private readonly Queue<(int Lane, int Index, Task<SuperDropFinishResult> Result)> _finishing = new();
 
     public SuperDropReceiveSession(SuperDropEngine engine, SuperDropTlsLine line) : base(engine, line) { }
 
@@ -104,6 +108,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         if (message is SuperDropMessage.ListPart && _machine.Phase == SuperDropReceivePhase.Asking && item.Json is not null) _rawParts.Add(item.Json);
         if (await HandlePairMessageAsync(message).ConfigureAwait(false)) return;
         await RunAsync(_machine.Handle(SuperDropReceiveEvent.Received(message), lane), lane).ConfigureAwait(false);
+        if (message is SuperDropMessage.Change change && _hold is { } held) NoteChange(held, change);
         if (message is SuperDropMessage.ListPart { Last: true } && _incoming is not null) { _incoming.NamesChanged = _machine.NamesReport; _incoming.Raise(); Engine.NotifyListChanged(); }
     }
 
@@ -189,12 +194,210 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         await FinishAsync(outcome).ConfigureAwait(false);
     }
 
-    /// <summary>A <c>resume</c> or a <c>join</c> as the first message after the hello (§13.4, §15.3). Not built yet: answered as a transfer nobody holds.</summary>
+    /// <summary>A <c>resume</c> as the first message after the hello (§13.4); a <c>join</c> (§15.3) is not built and is answered as a transfer nobody holds.</summary>
     private async ValueTask OnContinuationAsync(SuperDropMessage message, int lane)
     {
-        await TrySendAsync(new SuperDropMessage.Error("unknown")).ConfigureAwait(false);
+        if (message is not SuperDropMessage.Resume resume || !_machine.ResumeAgreed) { await RefuseContinuationAsync("unknown").ConfigureAwait(false); return; }
+        var (kind, held) = Engine.Book.Answer(resume.Id, Line.PeerId);
+        switch (kind)
+        {
+            case SuperDropResumeAnswerKind.Saved:
+                await TrySendAsync(new SuperDropMessage.Saved(resume.Id)).ConfigureAwait(false);
+                await FinishAsync(SuperDropWireOutcome.NotOurs).ConfigureAwait(false);
+                return;
+            case SuperDropResumeAnswerKind.Later: await RefuseContinuationAsync("later").ConfigureAwait(false); return;
+            case SuperDropResumeAnswerKind.Proceed when held is not null: break;
+            default: await RefuseContinuationAsync("unknown").ConfigureAwait(false); return;
+        }
+        // several new lines for one transfer: the newest valid resume wins and the older line is closed (§13.7 rule 3)
+        if (held.Owner is { } older && older != this)
+        {
+            older.PostBreak();
+            try { await held.PausedSignal.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
+            catch (TimeoutException) { await RefuseContinuationAsync("later").ConfigureAwait(false); return; }
+        }
+        if (held.Owner is not null) { await RefuseContinuationAsync("later").ConfigureAwait(false); return; }
+        var restored = await TryRestoreAsync(held).ConfigureAwait(false);
+        if (!restored) await RefuseContinuationAsync("unknown").ConfigureAwait(false);
+    }
+
+    private async ValueTask RefuseContinuationAsync(string code)
+    {
+        await TrySendAsync(new SuperDropMessage.Error(code)).ConfigureAwait(false);
         await FinishAsync(SuperDropWireOutcome.NotOurs).ConfigureAwait(false);
     }
+
+    private async ValueTask<bool> TryRestoreAsync(SuperDropReceiveHold held)
+    {
+        SuperDropReconciled recon;
+        try
+        {
+            recon = await Task.Run(() =>
+            {
+                _writer = held.Writer ?? SuperDropTreeWriter.Reopen(held.Destination, held.Holder, Engine.Ledger);
+                var holder = held.Holder;
+                return SuperDropResumeRules.Reconcile(held.List, held.Progress, planned => SizeOnDisk(holder, planned));
+            }).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException) { return false; }
+        held.Writer = _writer;
+        held.Done.Clear();
+        for (var i = 0; i < recon.Next && i < held.List.Count; i++)
+            if (held.List.Planned(i).Entry.Kind == SuperDropEntryKind.File && !held.Progress.Skipped.Contains(i)) held.Done.Add(i);
+        held.Owner = this;
+        held.ResetPausedSignal();
+        _hold = held;
+        _incoming = held.Incoming;
+        _peer = held.Peer;
+        _destination = held.Destination;
+        _incoming.Peer = _peer;
+        EndQuestionHold();
+        held.Contact = Options.Clock();
+        _lastRecordTicks = Environment.TickCount64;
+        _incoming.State = SuperDropIncomingState.Receiving;
+        _incoming.Sentence = null;
+        _incoming.LastContact = held.Contact;
+        _incoming.CanResume = true;
+        _incoming.Bytes = recon.Bytes;
+        _incoming.FilesDone = recon.FilesDone;
+        _incoming.DataStarted = Options.Clock();
+        _incoming.LastActivity = _incoming.DataStarted;
+        _incoming.Raise();
+        _finisher ??= new SuperDropFileFinisher(Math.Clamp(Environment.ProcessorCount, 2, 8));
+        _awake = Engine.HoldAwake();
+        Engine.NotifyListChanged();
+        var actions = _machine.Restore(held.Offer, held.List, recon.Next, recon.At, recon.FilesDone, recon.Bytes, held.Progress.Skipped.ToHashSet(), recon.Expected, _peerHello);
+        held.Progress.Next = recon.Next;
+        held.Progress.At = recon.At;
+        await RunAsync(actions, 0).ConfigureAwait(false);
+        return true;
+    }
+
+    internal static long? SizeOnDisk(string holder, SuperDropPlannedEntry planned)
+    {
+        try
+        {
+            var info = new FileInfo(PathUtil.Extended(HolderPath(holder, planned)));
+            return info.Exists ? info.Length : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string HolderPath(string holder, SuperDropPlannedEntry planned)
+    {
+        var path = holder;
+        foreach (var part in planned.WrittenPath.Split('/')) path = PathUtil.Combine(path, part);
+        return path;
+    }
+
+    private void DeletePartial(SuperDropPlannedEntry planned)
+    {
+        try
+        {
+            var path = PathUtil.Extended(HolderPath(_writer!.Holder, planned));
+            if (File.Exists(path) && !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    // ---- the record (§13.5) ------------------------------------------------------------------------------------------------
+
+    private void MakeHold(SuperDropMessage.Offer offer, SuperDropList list)
+    {
+        var peer = CurrentPeer;
+        var now = Options.Clock();
+        var saved = new SuperDropSavedList
+        {
+            Id = offer.Id, Peer = peer.Id.Text, PeerName = peer.Name, PeerOs = peer.Os, Destination = _destination,
+            Offer = _rawOffer ?? "", Parts = [.. _rawParts], Created = now.ToUnixTimeMilliseconds() / 1000.0,
+        };
+        var progress = new SuperDropProgress { Id = offer.Id, Next = FirstFile(list, new HashSet<int>(), []), At = 0, Contact = now.ToUnixTimeMilliseconds() / 1000.0 };
+        try
+        {
+            SuperDropHolderRecords.WriteList(_writer!.Holder, saved);
+            SuperDropHolderRecords.WriteProgress(_writer.Holder, progress);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Engine.Log("record: " + e.Message); return; }
+        _hold = new SuperDropReceiveHold
+        {
+            Incoming = _incoming!, Peer = peer, Offer = offer, List = list, Destination = _destination, Holder = _writer.Holder, Writer = _writer,
+            Saved = saved, Progress = progress, Contact = now, Owner = this,
+        };
+        _incoming!.CanResume = true;
+        Engine.AddHold(_hold);
+    }
+
+    private static int FirstFile(SuperDropList list, ISet<int> done, ICollection<int> skipped)
+    {
+        for (var i = 0; i < list.Count; i++)
+            if (list.Planned(i).Entry.Kind == SuperDropEntryKind.File && !done.Contains(i) && !skipped.Contains(i)) return i;
+        return list.Count;
+    }
+
+    /// <summary>The line is gone: wait for every worker to end the files it had (§13.5), and count the good ones, in order, as finished. The machine is not told: it has ended.</summary>
+    private async ValueTask CollectFinishedAsync()
+    {
+        var stillGood = true;
+        while (_finishing.TryDequeue(out var head))
+        {
+            SuperDropFinishResult result;
+            try { result = await head.Result.ConfigureAwait(false); } catch (Exception) { result = SuperDropFinishResult.DiskFailed; }
+            if (result == SuperDropFinishResult.Good && stillGood && _hold is { } hold && head.Index >= 0) hold.Done.Add(head.Index);
+            else stillGood = false;
+        }
+    }
+
+    private void FlushSinks()
+    {
+        foreach (var sink in _sinks.Values) { try { sink.Flush(); } catch (Exception e) when (e is IOException or ObjectDisposedException) { } }
+    }
+
+    private void WriteRecordIfDue(int minimumMilliseconds)
+    {
+        if (Environment.TickCount64 - _lastRecordTicks >= minimumMilliseconds) WriteRecord();
+    }
+
+    /// <summary>Replaces <c>.resume.json</c> with where the disk stands (after the partial file was flushed).</summary>
+    private void WriteRecord()
+    {
+        if (_hold is not { } hold || Engine.Crashed) return;
+        // what the record says is on the disk before it says it: the half-written file is flushed, every file finished since the last record is made durable (one parallel step)
+        FlushSinks();
+        try { _writer?.MakeFinishedDurable(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Engine.Log("durable: " + e.Message); return; }
+        var next = FirstFile(hold.List, hold.Done, hold.Progress.Skipped);
+        long at = 0;
+        foreach (var (lane, sink) in _sinks)
+            if (!sink.IsBuffered && _sinkIndex.TryGetValue(lane, out var index) && index == next) at = Math.Min(sink.Written, hold.List.Planned(index).Entry.Size);
+        hold.Progress.Next = next;
+        hold.Progress.At = at;
+        hold.Progress.Contact = Options.Clock().ToUnixTimeMilliseconds() / 1000.0;
+        hold.Progress.State = "paused";
+        hold.Contact = Options.Clock();
+        try { SuperDropHolderRecords.WriteProgress(hold.Holder, hold.Progress); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Engine.Log("record: " + e.Message); }
+        _lastRecordTicks = Environment.TickCount64;
+        _bytesSinceRecord = 0;
+        _recordDirty = false;
+    }
+
+    private void NoteChange(SuperDropReceiveHold hold, SuperDropMessage.Change change)
+    {
+        var skipped = _machine.Skipped;
+        foreach (var index in skipped) if (!hold.Progress.Skipped.Contains(index)) hold.Progress.Skipped.Add(index);
+        foreach (var c in change.Files)
+            if (!skipped.Contains(c.Index)) { hold.Progress.Sizes.RemoveAll(p => p[0] == c.Index); hold.Progress.Sizes.Add([c.Index, c.Size]); }
+        _recordDirty = true;
+        WriteRecord();
+    }
+
+    /// <summary>The line is to be dropped now: another line took the transfer over, or the app is quitting (§13.3, §13.7).</summary>
+    public void PostBreak() => Post(async () =>
+    {
+        if (Over || Ended) return;
+        LineBroken = true;
+        await RunAsync(_machine.Handle(SuperDropReceiveEvent.ConnectionClosed), 0).ConfigureAwait(false);
+        if (!Ended) await FinishAsync(SuperDropWireOutcome.Fail(SuperDropFailureKind.ConnectionLost)).ConfigureAwait(false);
+    });
 
     private async ValueTask OnDataAsync(int lane, WireItem item)
     {
@@ -212,6 +415,13 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
             incoming.Bytes = _machine.BytesReceived;
             incoming.LastActivity = Options.Clock();
             MaybeRaise(incoming);
+        }
+        // §13.5: what the record says is on the disk: at the latest every 5 s while data arrives and every 32 MiB
+        if (_hold is not null)
+        {
+            _recordDirty = true;
+            _bytesSinceRecord += item.Bytes.Length;
+            if (_bytesSinceRecord >= SuperDropResume.RecordBytes || Environment.TickCount64 - _lastRecordTicks >= SuperDropResume.RecordSeconds * 1000) WriteRecord();
         }
     }
 
@@ -259,6 +469,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
             await RunAsync(_machine.Handle(SuperDropReceiveEvent.AnswerTimeout), 0).ConfigureAwait(false);
             return;
         }
+        if (_hold is not null && _recordDirty) WriteRecordIfDue(1000);
         var limit = _machine.ResumeAgreed ? Options.Timings.Dead : Options.Timings.Idle;
         if (_machine.Phase != SuperDropReceivePhase.AwaitHello && Line.SilentFor > limit)
             await RunAsync(_machine.Handle(SuperDropReceiveEvent.IdleTimeout), 0).ConfigureAwait(false);
@@ -369,6 +580,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
             await RunAsync(_machine.Handle(SuperDropReceiveEvent.DiskFailed), 0).ConfigureAwait(false);
             return;
         }
+        if (_machine.ResumeAgreed) MakeHold(offer, list);
         if (_incoming is { } incoming)
         {
             incoming.State = SuperDropIncomingState.Receiving;
@@ -388,7 +600,10 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         try
         {
             var planned = _machine.List!.Planned(open.Index);
+            // a file that starts again from byte 0 (§13.6) must not meet what it left behind
+            if (open.At == 0 && _hold is not null) DeletePartial(planned);
             _sinks[lane] = _writer!.OpenFile(planned, open.At, buffered: open.At == 0);
+            _sinkIndex[lane] = open.Index;
             if (_incoming is { } incoming) { incoming.CurrentFile = planned.WrittenPath; }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException)
@@ -410,7 +625,8 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException) { now = SuperDropFinishResult.DiskFailed; }
             result = Task.FromResult(now);
         }
-        _finishing.Enqueue((lane, result));
+        var finishedIndex = _sinkIndex.Remove(lane, out var idx) ? idx : -1;
+        _finishing.Enqueue((lane, finishedIndex, result));
         if (!result.IsCompleted) _ = result.ContinueWith(_ => Post(DrainFinishedAsync), TaskScheduler.Default);
         await DrainFinishedAsync().ConfigureAwait(false);
     }
@@ -422,11 +638,12 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         {
             _finishing.Dequeue();
             if (Ended || Over) continue;
-            var (lane, task) = head;
+            var (lane, index, task) = head;
             var outcome = task.IsFaulted ? SuperDropFinishResult.DiskFailed : task.Result;
             if (outcome == SuperDropFinishResult.Skipped) continue;
             if (outcome == SuperDropFinishResult.DiskFailed) { await RunAsync(_machine.Handle(SuperDropReceiveEvent.DiskFailed, lane), lane).ConfigureAwait(false); continue; }
             if (_incoming is { } incoming) { incoming.FilesDone = _machine.FilesDone + 1; incoming.Bytes = _machine.BytesReceived; }
+            if (outcome == SuperDropFinishResult.Good && _hold is { } held && index >= 0) { held.Done.Add(index); _recordDirty = true; WriteRecordIfDue(1000); }
             await RunAsync(_machine.Handle(SuperDropReceiveEvent.FileChecked(outcome == SuperDropFinishResult.Good), lane), lane).ConfigureAwait(false);
             if (_incoming is { } done) { done.FilesDone = _machine.FilesDone; MaybeRaise(done); }
         }
@@ -437,7 +654,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         bool ok;
         try
         {
-            var landed = await Task.Run(() => { _writer!.FinishFolders(); return _writer.Land(list.Entries); }).ConfigureAwait(false);
+            var landed = await Task.Run(() => { _writer!.MakeFinishedDurable(); _writer.FinishFolders(); return _writer.Land(list.Entries); }).ConfigureAwait(false);
             ok = true;
             if (_incoming is { } incoming)
                 incoming.SavedPaths = list.Entries.Where(p => !p.WrittenPath.Contains('/')).Select(p => landed[p.WrittenPath]).ToList();
@@ -451,22 +668,36 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     private async ValueTask FinishAsync(SuperDropWireOutcome outcome)
     {
         if (Ended) return;
+        if (Engine.Crashed) { Ended = true; Over = true; return; }
         Ended = true;
         if (outcome.Kind == SuperDropWireOutcomeKind.Failed && outcome.Failure == SuperDropFailureKind.Version) Engine.RaiseIncompatible(_peer, _peerHello);
         EndQuestionHold();
+        if (outcome.Kind == SuperDropWireOutcomeKind.Paused && _hold is not null)
+        {
+            // §13.5: the record is the last thing written, after the workers have ended every file they had and each of them is safe on disk
+            await CollectFinishedAsync().ConfigureAwait(false);
+            WriteRecord();
+        }
         foreach (var sink in _sinks.Values) sink.Dispose();
         _sinks.Clear();
         if (_finisher is { } workers) { _finisher = null; await Task.Run(workers.Stop).ConfigureAwait(false); } // no worker may still write into the folder that is about to go
-        if (outcome.Kind != SuperDropWireOutcomeKind.Paused)
+        if (outcome.Kind != SuperDropWireOutcomeKind.Paused || _hold is null)
         {
             // what was written is taken away BEFORE anybody is told it is over: a person who sees "Cancelled" finds nothing left
             if (outcome.Kind != SuperDropWireOutcomeKind.Done && _writer is { } writer) await Task.Run(writer.Abort).ConfigureAwait(false);
+            if (_hold is { } over) Engine.EndHold(over, outcome.Kind == SuperDropWireOutcomeKind.Done);
         }
-        else _writer?.Dispose();
+        else
+        {
+            _hold.Owner = null;
+            _hold.PausedSignal.TrySetResult();
+            if (_peer is not null) _hold.Peer = _peer;
+        }
         var peer = _peer;
         if (_incoming is { } incoming)
         {
             incoming.Outcome = outcome;
+            if (outcome.Kind == SuperDropWireOutcomeKind.Paused) { incoming.LastContact = Options.Clock(); incoming.Attempts = 0; }
             incoming.State = outcome.Kind switch
             {
                 SuperDropWireOutcomeKind.Done => SuperDropIncomingState.Saved,
@@ -476,7 +707,8 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
                 SuperDropWireOutcomeKind.Paused => SuperDropIncomingState.Paused,
                 _ => SuperDropIncomingState.Failed,
             };
-            incoming.Sentence = SuperDropWireOutcomeText.ForReceiver(outcome, peer?.Name ?? "", incoming.CurrentFile ?? "");
+            incoming.Sentence = outcome.Kind == SuperDropWireOutcomeKind.Paused ? SuperDropResumeText.Paused(peer?.Name ?? "")
+                : SuperDropWireOutcomeText.ForReceiver(outcome, peer?.Name ?? "", incoming.CurrentFile ?? "");
             if (outcome.Kind == SuperDropWireOutcomeKind.Done && _writer is { MacDataDropped: true } w) incoming.MacDataNote = w.MacDataSentence;
             incoming.IsFinished = outcome.Kind != SuperDropWireOutcomeKind.Paused;
             incoming.Question.Withdraw();
@@ -495,6 +727,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
 
     private void Cleanup()
     {
+        if (Engine.Crashed) { foreach (var sink in _sinks.Values) { try { sink.Dispose(); } catch (Exception) { } } _sinks.Clear(); _finisher?.Stop(); return; }
         foreach (var sink in _sinks.Values) sink.Dispose();
         _sinks.Clear();
         _finisher?.Stop();
@@ -512,5 +745,30 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     }
 }
 
-/// <summary>What the receiver keeps of a transfer that was accepted and then lost its line (§13): not built yet.</summary>
-internal sealed class SuperDropReceiveHold { }
+/// <summary>What the receiver keeps of a transfer that was accepted and then lost its line (§13): the card, the agreed list, the working folder and the record. One owner (a line) at a time.</summary>
+internal sealed class SuperDropReceiveHold
+{
+    public required SuperDropIncoming Incoming { get; init; }
+    public required SuperDropPeerRef Peer { get; set; }
+    public required SuperDropMessage.Offer Offer { get; init; }
+    public required SuperDropList List { get; init; }
+    public required string Destination { get; init; }
+    public required string Holder { get; init; }
+    public SuperDropTreeWriter? Writer { get; set; }
+    public required SuperDropSavedList Saved { get; init; }
+    public required SuperDropProgress Progress { get; init; }
+    public DateTimeOffset Contact { get; set; }
+    public SuperDropReceiveSession? Owner { get; set; }
+    public HashSet<int> Done { get; } = [];
+    public TaskCompletionSource PausedSignal { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public void ResetPausedSignal() => PausedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+/// <summary>The words of §13.9.</summary>
+internal static class SuperDropResumeText
+{
+    public static string Paused(string name) => $"Paused — waiting for {name}";
+    public static string NoContact(string name) => $"No contact with {name} for 24 hours";
+    public static string Forgot(string name) => $"{name} no longer has this transfer";
+    public const string Removed = "Removed";
+}

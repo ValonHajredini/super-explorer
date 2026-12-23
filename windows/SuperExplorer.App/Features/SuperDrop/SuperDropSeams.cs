@@ -92,6 +92,7 @@ public static class SuperDropSeams
 
     /// <summary>The maps draw again (something under a node or on top of the map changed).</summary>
     public static event Action? Refreshed;
-    public static int RefreshCount { get; private set; }
-    public static void Refresh() { RefreshCount++; Refreshed?.Invoke(); }
+    /// <summary>Counts every Refresh: a view that draws from the seams skips a redraw while this and its own facts are unchanged.</summary>
+    public static int Version { get; private set; }
+    public static void Refresh() { Version++; Refreshed?.Invoke(); }
 }

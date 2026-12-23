@@ -6,6 +6,7 @@ using SuperExplorer.Shell.SuperDrop;
 namespace SuperExplorer.Shell.Tests;
 
 /// <summary>§19.4–§19.6 through the engine: a typed address, every sentence, and two computers that cannot talk.</summary>
+[Collection("SuperDropEngine")]
 public class SuperDropEngineConnectTests
 {
     [Fact]

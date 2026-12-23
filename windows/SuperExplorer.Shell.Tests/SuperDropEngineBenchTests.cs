@@ -7,6 +7,7 @@ using Xunit.Abstractions;
 namespace SuperExplorer.Shell.Tests;
 
 /// <summary>Times (rule book §15.7): many small files against one big one, over real TLS and real files. Set SE_BENCH=1; the numbers are printed.</summary>
+[Collection("SuperDropEngine")]
 public class SuperDropEngineBenchTests(ITestOutputHelper output)
 {
     private static bool On => Environment.GetEnvironmentVariable("SE_BENCH") == "1";

@@ -4,6 +4,7 @@ using SuperExplorer.Shell.SuperDrop;
 namespace SuperExplorer.Shell.Tests;
 
 /// <summary>§14 through the engine: six digits on both sides, trust only when both pressed, with the key of the line.</summary>
+[Collection("SuperDropEngine")]
 public class SuperDropEnginePairingTests
 {
     private static async Task<SuperDropPairingInfo> PairingOf(EngineNode node, bool incoming, int seconds = 20)

@@ -342,7 +342,7 @@ internal static class SuperDropSendState
             ["engine"] = new { present = engine is not null, port = engine is null ? 0 : SafePort(engine), notifier = exchanges.Notifier.Name },
             ["trust"] = trust,
             ["answers"] = exchanges.AnswerLog,
-            ["counts"] = new { syncs = exchanges.Syncs, refreshes = SuperDropSeams.RefreshCount, cardLoads = SuperDropQuestionCard.Loads, cardRebuilds = SuperDropQuestionCard.Rebuilds },
+            ["counts"] = new { syncs = exchanges.Syncs, refreshes = SuperDropSeams.Version, cardLoads = SuperDropQuestionCard.Loads, cardRebuilds = SuperDropQuestionCard.Rebuilds },
             ["told"] = exchanges.Told,
             ["refusal"] = exchanges.LastRefusal,
             ["ways"] = exchanges.Ways,

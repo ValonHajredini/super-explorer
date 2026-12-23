@@ -35,17 +35,38 @@ internal static class SuperDropAppHandOver
     /// <summary>Right after this process became the one app of its user data folder: takes <c>app.lock</c>, tells the helper, brings the Run value up to date.</summary>
     public static void Begin(AppEnvironment environment)
     {
-        env = environment;
-        files = new SuperDropJsonFiles(environment.UserData);
-        locks = new SuperDropLocks(environment.UserData);
-        run = SuperDropHelperHost.RunValueFor(environment);
-        app = locks.App();
-        app.Lock(2); // the app has priority: the helper only looks at this lock for an instant
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => End();
-        SuperDropHandOverSignal.Post(environment.UserData);
-        Reconcile();
-        var switchOn = Switch.ReceiveWhenClosed;
-        if (SuperDropHelperRun.StartAtLaunch(switchOn, run.Read() is not null, SuperDropHelperProcess.IsRunning(environment.UserData))) StartHelper();
+        // A start must never fail because of Super Drop: whatever goes wrong here leaves the app running (the map says why when it is opened).
+        try
+        {
+            env = environment;
+            files = new SuperDropJsonFiles(environment.UserData);
+            locks = new SuperDropLocks(environment.UserData);
+            run = SuperDropHelperHost.RunValueFor(environment);
+            app = locks.App();
+            app.Lock(2); // the app has priority: the helper only looks at this lock for an instant
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => End();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
+        {
+            LastProblem = "Super Drop could not prepare its hand-over: " + e.GetType().Name;
+            return;
+        }
+        // everything else of the start-up is off the thread that is about to build the windows: files, a signal, a process start can each take a second on a busy PC
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                SuperDropHandOverSignal.Post(environment.UserData);
+                Reconcile();
+                SuperDropReadyInBackground.Begin(environment);
+                var switchOn = Switch.ReceiveWhenClosed;
+                if (SuperDropHelperRun.StartAtLaunch(switchOn, run!.Read() is not null, SuperDropHelperProcess.IsRunning(environment.UserData))) StartHelper();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException or System.ComponentModel.Win32Exception)
+            {
+                LastProblem = "Super Drop could not finish its start: " + e.GetType().Name;
+            }
+        });
     }
 
     public static SuperDropBackgroundSettings Switch => files is null ? new() : SuperDropBackgroundSettings.Read(files);
@@ -76,6 +97,7 @@ internal static class SuperDropAppHandOver
         files.Write(SuperDropBackgroundSettings.Name, (current with { ReceiveWhenClosed = on }).ToJson());
         if (!on) LastProblem = run.Write(null);
         SuperDropHandOverSignal.Post(env.UserData);
+        SuperDropReadyInBackground.Refresh(on ? "switch on" : "switch off");
         if (on && !SuperDropHelperProcess.IsRunning(env.UserData)) StartHelper();
         return null;
     }
@@ -117,6 +139,7 @@ internal static class SuperDropAppHandOver
     {
         if (ended || env is null || files is null) return;
         ended = true;
+        SuperDropReadyInBackground.End();
         try { BeforeRelease?.Invoke().Wait(TimeSpan.FromSeconds(2)); } catch (Exception e) when (e is AggregateException or ObjectDisposedException or InvalidOperationException) { }
         announcing?.Unlock();
         app?.Unlock();

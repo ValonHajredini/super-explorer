@@ -107,6 +107,8 @@ public sealed class SuperDropOutgoing : SuperDropTransferBase
     /// <summary>The biggest the receiving volume can hold, when it said so (§10.3).</summary>
     public long? TooLargeLimit { get; internal set; }
     public int? WaitSeconds { get; internal set; }
+    /// <summary>After a resume: a file the receiver would not take, in words (§13.6).</summary>
+    public string? SkippedNote { get; internal set; }
 }
 
 /// <summary>The result of connecting by an address (§19.4): the computer found, or the sentence.</summary>

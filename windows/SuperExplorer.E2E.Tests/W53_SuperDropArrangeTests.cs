@@ -5,6 +5,7 @@ using static SuperExplorer.E2E.Tests.SuperDropFixtures;
 namespace SuperExplorer.E2E.Tests;
 
 /// <summary>w_53 · arrange the map like your own room: drag, keys, grey computers, name and colour, the list.</summary>
+[Collection("SuperDropMap")] // real mouse and windows: the map's classes take turns
 public class W53_SuperDropArrangeTests
 {
     private static (double X, double Y)? Place(JsonElement drop, string name)
