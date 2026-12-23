@@ -195,12 +195,17 @@ public sealed class SuperDropMapView : IPaneView
         }
     }
 
+    private string? noticeDrawn;
+
     private void RenderNotice()
     {
         var notices = service.OwnNotices().Concat(SuperDropSeams.PostedNotices).OrderBy(n => n.Order).ToList();
         NoticeShown = notices.FirstOrDefault()?.Id;
         NoticesWaiting = notices.Skip(1).Select(n => n.Id).ToList();
-        if (notices.FirstOrDefault() is not { } notice) { noticeHost.Child = null; noticeHost.Visibility = Visibility.Collapsed; return; }
+        if (notices.FirstOrDefault() is not { } notice) { noticeHost.Child = null; noticeHost.Visibility = Visibility.Collapsed; noticeDrawn = null; return; }
+        var noticeFacts = $"{notice.Id}|{notice.Text}|{string.Join(',', notice.Buttons.Select(b => b.Id + b.Title))}|{root.ActualTheme}";
+        if (noticeFacts == noticeDrawn && noticeHost.Child is not null) return;
+        noticeDrawn = noticeFacts;
         noticeHost.Visibility = Visibility.Visible;
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -417,14 +422,21 @@ internal sealed class SuperDropMeView
         this.service = service;
         AutomationProperties.SetAutomationId(stack, "superdrop.me");
         stack.IsTabStop = false;
+        stack.RightTapped += (_, args) => { args.Handled = true; SuperDropMenus.ForMe(window, service).ShowAt(stack, args.GetPosition(stack)); };
     }
 
     public FrameworkElement Element => stack;
 
+    private string? drawn;
+
     public void Update(FrameworkElement scope)
     {
+        if (service.MyId is not { } id) { stack.Children.Clear(); return; }
+        // drawn again only when something it shows changed: a press that straddles a redraw would never become a click
+        var facts = $"{id.Text}|{service.MyName}|{service.Profile.Colour}|{SuperDropMapText.VisibilityText(service.VisibilityState)}|{service.MyAddressText}|{scope.ActualTheme}|{SuperDropSeams.Version}";
+        if (facts == drawn) return;
+        drawn = facts;
         stack.Children.Clear();
-        if (service.MyId is not { } id) return;
         var icon = new SuperDropIdenticon(id, service.Profile.Colour);
         var disc = SuperDropLook.Disc(scope, SuperDropLook.Identicon(scope, icon, 11), 96, selected: false);
         stack.Children.Add(disc);
@@ -450,7 +462,6 @@ internal sealed class SuperDropMeView
             stack.Children.Add(text);
         }
         AutomationProperties.SetName(stack, SuperDropMapText.MeLabel(service.MyName, id, stateText));
-        stack.ContextFlyout = SuperDropMenus.ForMe(window, service);
     }
 }
 
@@ -464,6 +475,8 @@ internal sealed class SuperDropNodeView
     private bool pressed, dragging;
     private Windows.Foundation.Point start, offset;
     private SuperDropId id = null!;
+    private SuperDropPeerView? current;
+    private string? drawn;
 
     public Button Button { get; } = new()
     {
@@ -488,6 +501,14 @@ internal sealed class SuperDropNodeView
         SuperDropSeams.DecorateNode?.Invoke(window, Button, () => service.Peer(id));
         Button.GotFocus += (_, _) => { if (Button.FocusState == FocusState.Keyboard && service.Selected != id) map.Select(id); };
         Button.KeyDown += OnKeyDown;
+        // a Button does not open its ContextFlyout for a right-click by itself in every case: asked for here, shown where the pointer is
+        Button.RightTapped += (_, args) =>
+        {
+            if (current is null) return;
+            args.Handled = true;
+            map.Select(id);
+            SuperDropMenus.ForPeer(window, service, current).ShowAt(Button, args.GetPosition(Button));
+        };
     }
 
     public FrameworkElement Element => Button;
@@ -505,6 +526,10 @@ internal sealed class SuperDropNodeView
     public void Update(SuperDropPeerView peer, FrameworkElement scope, bool selected)
     {
         id = peer.Id;
+        current = peer;
+        var facts = $"{peer.Name}|{peer.Subtitle}|{peer.Label}|{peer.Trusted}|{peer.Blocked}|{peer.Offline}|{peer.AnotherNetwork}|{peer.LookalikeOf}|{peer.LastSeenText}|{peer.CanSend}|{peer.WhyNot}|{peer.ReachedThrough}|{peer.Hello.Colour}|{selected}|{scope.ActualTheme}|{SuperDropSeams.Version}";
+        if (facts == drawn) return;
+        drawn = facts;
         Button.Tag = peer.Id;
         var grey = peer.Offline || peer.AnotherNetwork || peer.Blocked;
         var stack = new StackPanel { Width = SuperDropArrangement.NodeWidth, Spacing = 2 };
@@ -543,7 +568,7 @@ internal sealed class SuperDropNodeView
         AutomationProperties.SetAutomationId(Button, "superdrop.peer:" + peer.Id.Text);
         AutomationProperties.SetName(Button, peer.Label);
         ToolTipService.SetToolTip(Button, "ID " + peer.Id.Text);
-        Button.ContextFlyout = SuperDropMenus.ForPeer(window, service, peer);
+        current = peer;
         Button.Opacity = peer.Blocked ? 0.7 : 1;
     }
 
