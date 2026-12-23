@@ -198,13 +198,13 @@ public class SuperDropEngineHostileTests(ITestOutputHelper output)
                 await peer.ExpectAsync<SuperDropMessage.Hello>();
             }
             await using var fifth = await RawPeer.ConnectAsync(b);
-            await fifth.SendHello();
-            var got = await fifth.ReadAsync(5);
+            try { await fifth.SendHello(); } catch (SuperDropTlsException) { }
+            SuperDropMessage? got = null;
+            try { got = await fifth.ReadAsync(5); } catch (SuperDropTlsException) { }
             Assert.Null(got); // closed: not even a hello of its own
             // one of the four goes: a new one is let in again
             held[0].Line.Abort();
-            await EngineRig.WaitAsync(() => b.Engine.Incoming.Count == 0, "no questions");
-            await Task.Delay(300);
+            await EngineRig.WaitAsync(() => b.Engine.IncomingLineCount < SuperDropEngine.MaxIncomingLines, "the engine noticed the line is gone");
             await using var again = await RawPeer.ConnectAsync(b);
             await again.SendHello();
             await again.ExpectAsync<SuperDropMessage.Hello>();
