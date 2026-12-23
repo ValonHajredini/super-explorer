@@ -424,24 +424,27 @@ public sealed class SuperDropFileSink : IDisposable
         try
         {
             using var file = new FileStream(extended, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read, BufferSize = 1 });
+            // Mac data and the Mark of the Web are other streams of the file. They are written FIRST, while the file is still empty (a scanner that looks at the file when a stream appears then has nothing to read:
+            // with 100 KiB files the stream cost 11 ms each when written after the data, 0.6 ms before), and the dates are set LAST on this same handle (writing a stream changes the date), so no second open is needed.
+            var entry = _planned.Entry;
+            var mac = entry.Mac;
+            var link = entry.Kind == SuperDropEntryKind.Link ? entry.LinkTarget : null;
+            if (link is not null || SuperDropMacRules.NeedsStream(mac, null))
+            {
+                var big = mac is { Big.Count: > 0 } ? SplitBig(mac) : null;
+                _writer.WriteMacStream(_path, _planned, mac ?? new SuperDropMacData(), link, big);
+            }
+            SuperDropTreeWriter.WriteZone(_path);
             file.Write(_data, 0, own);
+            SetDates(file.SafeFileHandle, mac);
+            FinishFlags(mac);
+            _writer.NoteFinished(_path);
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new SuperDropWriteException(e is IOException && File.Exists(extended) ? "A file of that name is already there." : "A file could not be made: " + e.Message, _path);
         }
-        var entry = _planned.Entry;
-        var mac = entry.Mac;
-        var link = entry.Kind == SuperDropEntryKind.Link ? entry.LinkTarget : null;
-        if (link is not null || SuperDropMacRules.NeedsStream(mac, null))
-        {
-            var big = mac is { Big.Count: > 0 } ? SplitBig(mac) : null;
-            _writer.WriteMacStream(_path, _planned, mac ?? new SuperDropMacData(), link, big);
-        }
-        SuperDropTreeWriter.WriteZone(_path);
-        Finish(mac);
-        _writer.NoteFinished(_path);
-        return true;
     }
 
     private void RequirePlain() => _writer.RequirePlainParentsOf(_planned);
@@ -469,9 +472,24 @@ public sealed class SuperDropFileSink : IDisposable
             {
                 // one open for both dates (three opens cost 1.5 ms a file on this kind of disk)
                 using var handle = File.OpenHandle(extended, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-                if (mac.Modified is { } modified) File.SetLastWriteTimeUtc(handle, DateTime.UnixEpoch.AddMilliseconds(Math.Clamp(modified, -62135596800000L + 86400000L, 253402300799000L - 86400000L)));
-                if (mac.Created is { } created) File.SetCreationTimeUtc(handle, DateTime.UnixEpoch.AddMilliseconds(Math.Clamp(created, -62135596800000L + 86400000L, 253402300799000L - 86400000L)));
+                SetDates(handle, mac);
             }
+            FinishFlags(mac);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) { }
+    }
+
+    private static void SetDates(Microsoft.Win32.SafeHandles.SafeFileHandle handle, SuperDropMacData? mac)
+    {
+        if (mac?.Modified is { } modified) File.SetLastWriteTimeUtc(handle, DateTime.UnixEpoch.AddMilliseconds(Math.Clamp(modified, -62135596800000L + 86400000L, 253402300799000L - 86400000L)));
+        if (mac?.Created is { } created) File.SetCreationTimeUtc(handle, DateTime.UnixEpoch.AddMilliseconds(Math.Clamp(created, -62135596800000L + 86400000L, 253402300799000L - 86400000L)));
+    }
+
+    private void FinishFlags(SuperDropMacData? mac)
+    {
+        var extended = PathUtil.Extended(_path);
+        try
+        {
             var flags = mac?.Flags ?? 0;
             if ((flags & (SuperDropMacData.Hidden | SuperDropMacData.Locked)) != 0)
             {
