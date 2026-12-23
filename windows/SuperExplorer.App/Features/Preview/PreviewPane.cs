@@ -193,7 +193,7 @@ internal sealed class PreviewPane
     private (bool Hides, bool Overridden) ViewFacts()
     {
         var active = window.Model.ActivePane;
-        var hides = window.Registry.Views[active.ViewMode]?.HidesPreviewPane == true;
+        var hides = active.IsSuperDrop || window.Registry.Views[active.ViewMode]?.HidesPreviewPane == true; // the map has no selection to describe
         var context = new PaneContext(window, active.Id);
         return (hides, window.Registry.PaneOverrides.Items.Any(o => o.Matches(context)));
     }

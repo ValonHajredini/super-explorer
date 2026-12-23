@@ -47,7 +47,7 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
     internal BrowserState Fresh(string path)
     {
         var preferences = services.Preferences.Current;
-        var view = preferences.DefaultView is { } id && registry.Views[id] != null ? id : "list";
+        var view = preferences.DefaultView is { } id && PaneViewModes.IsFolderView(id) && registry.Views[id] != null ? id : "list";
         return new BrowserState(path, view, showHidden: preferences.ShowHidden);
     }
 
@@ -93,7 +93,7 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
         var pane = from.Model.ActivePane;
         var preferences = from.Services.Preferences.Current;
         // a default view is the view new tabs start in; none = the one of the tab they come from
-        var view = preferences.DefaultView is { } id && from.Registry.Views[id] != null ? id
+        var view = preferences.DefaultView is { } id && PaneViewModes.IsFolderView(id) && from.Registry.Views[id] != null ? id
             : pane.ListsFolder ? pane.ViewMode : PaneViewModes.List;
         var state = new BrowserState(path, view, pane.ShowHidden);
         state.SetSort(state.ActivePane.Id, pane.Sort);

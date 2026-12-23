@@ -31,7 +31,7 @@ public sealed class TerminalFeature : Feature
             Keys = KeyChord.Parse("ctrl+`"),
             KeysWorkInText = true,
             Menu = new MenuPlacement("View", 13),
-            Checked = c => !c.Pane.ListsFolder,
+            Checked = c => c.Pane.IsTerminal,
         });
         app.Commands.Add(new Command("terminal.new-pane", 701, "Open terminal in new pane", c => Open(c.Window, c.Path, c.PaneId, newPane: true))
         {
@@ -65,7 +65,7 @@ public sealed class TerminalFeature : Feature
             app.Commands.Add(new Command(id, order++, title, c => View(c) is { } view ? action(view) : Task.CompletedTask)
             {
                 Menu = new MenuPlacement("Edit", 9, "Terminal"),
-                When = c => !c.Pane.ListsFolder,
+                When = c => c.Pane.IsTerminal,
                 Keys = KeyChord.Parse(keys),
             });
         }
@@ -111,7 +111,7 @@ public sealed class TerminalFeature : Feature
     private static Task Toggle(CommandContext c)
     {
         var window = c.Window;
-        if (!c.Pane.ListsFolder)
+        if (c.Pane.IsTerminal)
         {
             Focus(window, window.Model.FilePane(c.PaneId));
             return Task.CompletedTask;
@@ -177,7 +177,7 @@ public sealed class TerminalFeature : Feature
             follow = service.Settings.Follow,
             sessions = service.Sessions.Count,
             asking = TerminalCloseGuard.IsAsking,
-            terminals = panes.Select((p, i) => (Pane: p, Number: i + 1)).Where(p => !p.Pane.ListsFolder).Select(p =>
+            terminals = panes.Select((p, i) => (Pane: p, Number: i + 1)).Where(p => p.Pane.IsTerminal).Select(p =>
             {
                 var s = service.Find(p.Pane.Id);
                 return new
