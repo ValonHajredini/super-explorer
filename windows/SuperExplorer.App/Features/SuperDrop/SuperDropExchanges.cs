@@ -62,6 +62,7 @@ public sealed partial class SuperDropExchanges
     /// <summary>Every change of what the cards, nodes and lists show (a transfer, a question, a pairing).</summary>
     public event Action? Changed;
     public int Answers { get; private set; }
+    public IReadOnlyList<string> ShownFromHistory { get; set; } = [];
     public List<object> AnswerLog { get; } = [];
     public string? LastRefusal { get; private set; }
     public List<string> Told { get; } = [];
@@ -130,7 +131,7 @@ public sealed partial class SuperDropExchanges
             Capabilities = Capabilities(),
             Timings = timings,
             LoopbackOnly = IsE2E,
-            PreferredPort = int.TryParse(Env("SE_SUPERDROP_DEFAULT_PORT"), out var port) ? port : null,
+            PreferredPort = int.TryParse(Env("SE_SUPERDROP_DEFAULT_PORT"), out var port) ? port : IsE2E ? null : SuperDropComposition.PreferredPort(owner.Visibility), // §19.3: 45871 first, any port for "Nobody"
             AppVersion = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropExchanges).Assembly).Version,
             Volume = IsE2E ? VolumeStandIn() : null,
             SignalHost = SuperDropBluetoothCenter.For(services),   // NB13: signal lines (§20.4) are taken before any question exists
@@ -138,7 +139,7 @@ public sealed partial class SuperDropExchanges
     }
 
     /// <summary>What this app says it can do (brief, "capabilities are earned"): only what the session layer completely does.</summary>
-    private static SuperDropEngineCapabilities Capabilities() => new() { Resume = true, Pair = true, Lines = 1 };
+    private static SuperDropEngineCapabilities Capabilities() => SuperDropEngineCapabilities.Default; // pairing is earned; resume and lines when the sessions lane finishes them
 
     private Func<string, SuperDropVolumeFacts>? VolumeStandIn()
     {
@@ -197,8 +198,11 @@ public sealed partial class SuperDropExchanges
         return row;
     }
 
+    public int Syncs { get; private set; }
+
     public void Sync(SuperDropTransferBase transfer)
     {
+        Syncs++;
         var row = RowOf(transfer);
         if (transfer is SuperDropIncoming incoming) SyncIncoming(incoming, row);
         else if (transfer is SuperDropOutgoing outgoing) SyncOutgoing(outgoing, row);

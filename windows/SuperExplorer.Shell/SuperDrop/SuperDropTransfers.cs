@@ -26,6 +26,10 @@ public sealed class SuperDropPairingInfo
     public SuperDropPairingResult? Result { get; internal set; }
     /// <summary>True while this person has a button to press.</summary>
     public bool NeedsPress => Code is not null && Result is null && MyPress is null;
+    /// <summary>The name of a computer this one trusts that has the same name as the peer but another ID (§14.11): the card says "Not the NAME you trust".</summary>
+    public string? LookalikeOf { get; internal set; }
+    /// <summary>How it ended, in the words of §14 (empty while it goes on).</summary>
+    public string Sentence { get; internal set; } = "";
     public event Action<SuperDropPairingInfo>? Changed;
     internal void Raise() => Changed?.Invoke(this);
 }
@@ -106,4 +110,4 @@ public sealed class SuperDropOutgoing : SuperDropTransferBase
 }
 
 /// <summary>The result of connecting by an address (§19.4): the computer found, or the sentence.</summary>
-public sealed record SuperDropConnectResult(SuperDropPeerRef? Found, string? Sentence, SuperDropMessage.Hello? Hello = null, System.Net.IPEndPoint? Endpoint = null);
+public sealed record SuperDropConnectResult(SuperDropPeerRef? Found, string? Sentence, SuperDropMessage.Hello? Hello = null, System.Net.IPEndPoint? Endpoint = null, SuperDropIncompatibility? Incompatible = null);

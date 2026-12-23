@@ -105,9 +105,17 @@ public sealed partial class NavigationBar : UserControl
         Back.IsEnabled = pane.CanGoBack;
         Forward.IsEnabled = pane.CanGoForward;
         Up.IsEnabled = pane.CanGoUp;
-        if (shown != null && PathUtil.Comparer.Equals(shown, pane.Path)) return;
-        shown = pane.Path;
+        var key = pane.IsSuperDrop ? "\0superdrop:" + pane.Path : pane.Path; // the map is no folder: it shows its own name and symbol
+        if (shown != null && PathUtil.Comparer.Equals(shown, key)) return;
+        shown = key;
         EndEditing(focusPane: false);
+        MapIcon.Visibility = pane.IsSuperDrop ? Visibility.Visible : Visibility.Collapsed;
+        FolderIcon.Visibility = pane.IsSuperDrop ? Visibility.Collapsed : Visibility.Visible;
+        if (pane.IsSuperDrop)
+        {
+            Crumbs.ItemsSource = new List<Crumb> { new(pane.Path, "Super Drop") };
+            return;
+        }
         var crumbs = Crumb.Of(pane.Path).ToList();
         Crumbs.ItemsSource = crumbs;
         _ = NameRootAsync(crumbs);

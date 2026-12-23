@@ -33,10 +33,6 @@ public sealed partial class SuperDropService
 
     public static SuperDropService For(AppServices services) => Services.GetValue(services, s => new SuperDropService(s));
 
-    /// <summary>The real transport, once the platform lane's exists (null = a build that cannot look for computers yet). Set by that lane's feature.</summary>
-    public static Func<ISuperDropTransport>? RealTransport { get; set; }
-    /// <summary>The real listener, once the sessions lane's exists (null = the placeholder that takes a connection and closes it).</summary>
-    public static Func<ISuperDropListenerHost>? RealListener { get; set; }
     /// <summary>The send lane's listener: the engine of <see cref="SuperDropExchanges"/> (asked once the identity is open, so it can read it).</summary>
     public static Func<SuperDropService, ISuperDropListenerHost?>? HostFactory { get; set; }
 
@@ -120,7 +116,7 @@ public sealed partial class SuperDropService
     /// <summary>The first computer a person selected on the map (the commands act on it).</summary>
     public SuperDropId? Selected { get; set; }
     /// <summary>True until the person pressed Continue on the sentence about Windows' firewall question (first real listen only).</summary>
-    public bool WaitingForFirewallSentence => started && !listening && host is { WillAskFirewall: true } && !settings.Listened && Identity is not null;
+    public bool WaitingForFirewallSentence => started && !listening && host is { WillAskFirewall: true } && !settings.Listened && Identity is not null && firewall is { SentenceNeeded: true };
     public bool Listening => listening;
     public string NetworksText => networks?.Describe() ?? "";
 
@@ -176,6 +172,7 @@ public sealed partial class SuperDropService
         started = true;
         startedAt = Clock();
         networks = e2e ? new SuperDropFakeNetworkSource(services.Environment.UserData, E2E("SE_SUPERDROP_NETWORK_ID")) : new SuperDropWindowsNetworks();
+        lastTickAt = DateTime.UtcNow;
         OpenIdentity();
         if (Identity is null) { Raise(); return; }
         arrangement = SuperDropArrangementBook.FromJson(files.Read("superdrop-arrangement"));
@@ -184,25 +181,42 @@ public sealed partial class SuperDropService
         transport.Found += found => queue.TryEnqueue(() => OnFound(found));
         transport.Gone += name => queue.TryEnqueue(() => OnGone(name));
         transport.StatusChanged += _ => queue.TryEnqueue(Raise);
-        host = HostFactory?.Invoke(this) ?? (e2e ? null : RealListener?.Invoke()) ?? new SuperDropPlaceholderListener(loopbackOnly: e2e);
-        RefreshNetworks(announce: false);
+        RefreshNetworks(announce: false); // before the listener: "Nobody" may listen on any port, everyone else on 45871 first (§19.3)
+        host = HostFactory?.Invoke(this);
+        if (host is null && SuperDropComposition.PlaceholderListenerAllowed(e2e)) host = new SuperDropPlaceholderListener(loopbackOnly: true);
+        if (host is null) { Problem = "Super Drop can’t listen for other computers in this build."; Raise(); }
         transport.StartBrowsing();
-        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        watcher = new SuperDropNetworkWatcher(() => queue.TryEnqueue(() => NetworkMoved(SuperDropNetworkChange.Network)), TimeSpan.FromMilliseconds(e2e ? 200 : 1000));
         tick = queue.CreateTimer();
         tick.Interval = TimeSpan.FromSeconds(e2e ? 1 : 5);
         tick.Tick += (_, _) => OnTick();
         tick.Start();
-        if (!WaitingForFirewallSentence) _ = ListenAsync();
-        else Raise();
+        if (host is null) return;
+        if (!host.WillAskFirewall) _ = ListenAsync();
+        else _ = ReadFirewallThenListenAsync();
+    }
+
+    // ---- the firewall (§19.2): read once, off the UI thread; it changes nothing
+
+    private SuperDropWindowsFirewall? firewall;
+
+    /// <summary>What Windows Firewall says about this program (null until read, and always null under e2e, where the listener is loopback and Windows asks nothing).</summary>
+    public SuperDropWindowsFirewall? Firewall => firewall;
+
+    private async Task ReadFirewallThenListenAsync()
+    {
+        var facts = await Task.Run(() => SuperDropProbes.ReadFirewall(Environment.ProcessPath));
+        firewall = SuperDropWindowsFirewall.From(facts);
+        if (WaitingForFirewallSentence) Raise();
+        else await ListenAsync();
     }
 
     private string? E2E(string name) => e2e ? Environment.GetEnvironmentVariable(name) : null;
 
     private ISuperDropTransport MakeTransport()
     {
-        if (e2e)
-            return E2E("SE_SUPERDROP_NETWORK_DIR") is { Length: > 0 } folder ? new SuperExplorer.Shell.SuperDrop.SuperDropDirectoryTransport(folder, TimeSpan.FromMilliseconds(250)) : new SuperDropQuietTransport();
-        return RealTransport?.Invoke() ?? new SuperDropQuietTransport("Super Drop can’t look for computers in this build yet.");
+        if (e2e) return SuperDropComposition.Transport(true, E2E("SE_SUPERDROP_NETWORK_DIR"));
+        return SuperDropComposition.Transport(false, null);
     }
 
     private SuperDropDpapiFileKeyStore? keyStore;
@@ -248,6 +262,7 @@ public sealed partial class SuperDropService
         listening = true;
         if (!settings.Listened) SaveSettings(settings with { Listened = true });
         BuildMe();
+        await Helper.SuperDropAppHandOver.WaitForQuietAsync(); // w_56: the login helper may still hold the network name
         await AnnounceAsync(force: true);
         Raise();
     }
@@ -281,7 +296,7 @@ public sealed partial class SuperDropService
         MyHello = SuperDropHello.Create(Identity.Id, MyName, SuperDropOS.Windows, null, wire, Profile.Colour, version);
     }
 
-    public IReadOnlyList<string> MyAddresses => e2e ? (Port > 0 ? ["127.0.0.1"] : []) : SuperDropWindowsNetworks.LocalAddresses();
+    public IReadOnlyList<string> MyAddresses => e2e ? (Port > 0 ? ["127.0.0.1"] : []) : SuperDropAdapters.LanAddresses(SuperDropAdapters.Read());
 
     /// <summary>"192.168.1.20" (or with the port when it is not the default) for the line under this PC's name; null when it has no address.</summary>
     public string? MyAddressText => SuperDropLocalAddresses.Text(MyAddresses.ToList(), Port);
@@ -316,7 +331,34 @@ public sealed partial class SuperDropService
 
     // ---- networks and visibility
 
-    private void OnNetworkChanged(object? sender, EventArgs args) => queue.TryEnqueue(() => RefreshNetworks(announce: true));
+    private SuperDropNetworkWatcher? watcher;
+    private DateTime lastTickAt;
+
+    /// <summary>Why the network was looked at again.</summary>
+    public enum SuperDropNetworkChange { Network, Wake }
+
+    /// <summary>
+    /// The one hook for "the network changed, or the PC woke": the networks are read again, discovery looks again, this PC is announced again, and then this event
+    /// is raised for whoever keeps lines open (the engine pauses or retries them). Raised on the UI thread.
+    /// </summary>
+    public event Action<SuperDropNetworkChange>? NetworkChanged;
+    public int NetworkMoves { get; private set; }
+    public int Wakes { get; private set; }
+
+    internal void NetworkMoved(SuperDropNetworkChange reason)
+    {
+        if (!started) return;
+        NetworkMoves++;
+        if (reason == SuperDropNetworkChange.Wake) Wakes++;
+        RefreshNetworks(announce: false);
+        (transport as ISuperDropRefreshable)?.RefreshDiscovery();
+        if (listening) _ = AnnounceAsync(force: true);
+        NetworkChanged?.Invoke(reason);
+        Raise();
+    }
+
+    /// <summary>Test seam: the PC woke from sleep.</summary>
+    public void PretendWake() => NetworkMoved(SuperDropNetworkChange.Wake);
 
     /// <summary>Reads the connections again (a test says so after it changed them) and takes the answer to "who can see this PC here".</summary>
     public void RefreshNetworks(bool announce = true)
@@ -576,6 +618,11 @@ public sealed partial class SuperDropService
     private void OnTick()
     {
         ticks++;
+        // a tick that comes much later than it should is a PC that slept: the network under it is not the one it knew
+        var now = DateTime.UtcNow;
+        var late = now - lastTickAt > TimeSpan.FromSeconds(e2e ? 15 : 20);
+        lastTickAt = now;
+        if (late) NetworkMoved(SuperDropNetworkChange.Wake);
         if (!settled && Clock() - startedAt >= TimeSpan.FromSeconds(e2e ? 2 : 4))
         {
             settled = true;
@@ -606,7 +653,7 @@ public sealed partial class SuperDropService
     public async Task StopAsync()
     {
         tick?.Stop();
-        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        watcher?.Dispose();
         if (transport is not null) await transport.DisposeAsync();
         if (host is not null) await host.StopAsync();
         Identity?.Dispose();

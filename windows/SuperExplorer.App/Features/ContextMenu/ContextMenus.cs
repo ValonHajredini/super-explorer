@@ -161,7 +161,7 @@ internal static class ContextMenus
     {
         if (c.Submenu != null)
         {
-            var children = c.Submenu(context).Select(id => CommandLine(window, context, id, id, null, keepDisabled: true))
+            var children = c.Submenu(context).Select(id => CommandLine(window, context, id, id, null, keepDisabled: true, submenu: true))
                 .OfType<MenuLine>().ToList();
             return children.Count == 0 ? null : new MenuLine(c.Id, c.Title ?? c.Id) { Children = children };
         }
@@ -172,12 +172,14 @@ internal static class ContextMenus
     }
 
     private static MenuLine? CommandLine(WindowContext window, CommandContext context, string id, string commandId, string? title,
-        bool keepDisabled)
+        bool keepDisabled, bool submenu = false)
     {
         if (window.Registry.Commands[commandId] is not { } command) return null;
+        // a line of a submenu can change its words and be left out, as in the menu bar (Super Drop's list of computers)
+        if (submenu && command.MenuHidden?.Invoke(context) == true) return null;
         var enabled = command.IsEnabled(context);
         if (!enabled && !keepDisabled) return null;
-        return new MenuLine(id, title ?? command.Title, enabled, command.Checked?.Invoke(context) ?? false);
+        return new MenuLine(id, title ?? (submenu ? command.MenuTitle?.Invoke(context) : null) ?? command.Title, enabled, command.Checked?.Invoke(context) ?? false);
     }
 
     // MARK: showing

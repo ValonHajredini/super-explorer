@@ -73,7 +73,8 @@ Root: HKCU; Subkey: "Software\Classes\Directory\shell\SuperExplorer\command"; Va
 Filename: "{app}\SuperExplorer.exe"; Description: "Start Super Explorer"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; takes back what Settings ▸ "Open folders in Super Explorer" wrote (folders, drives, Win+E): only values that are ours
+; takes back what Settings ▸ "Open folders in Super Explorer" wrote (folders, drives, Win+E): only values that are ours.
+; It also removes the Super Drop helper's own Run value, writes its switch off and asks a running helper to leave (w_56).
 Filename: "{app}\SuperExplorer.exe"; Parameters: "--remove-folder-handler"; Flags: runhidden waituntilterminated; RunOnceId: "SuperExplorerRemoveFolderHandler"
 
 [Code]

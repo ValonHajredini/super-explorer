@@ -60,6 +60,7 @@ internal static class FolderHandlerEntry
     /// <summary>Removes what the switch wrote — only what is ours — and ends. Exit 0 when nothing of ours is left.</summary>
     private static int Remove(AppEnvironment environment)
     {
+        SuperDrop.Helper.SuperDropAppHandOver.RemoveForUninstall(environment); // w_56: the helper's Run value goes, the switch is off, the helper is asked to leave
         try
         {
             var registry = FolderHandlerSetting.CreateRegistry(environment);

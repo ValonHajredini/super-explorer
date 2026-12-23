@@ -40,6 +40,7 @@ public sealed class SuperDropMapView : IPaneView
     private bool scheduled, disposed, loaded;
     private double shrink = 1;
     private (double Cx, double Cy) centre;
+    private ISuperDropPage? history;
 
     public SuperDropMapView(PaneContext pane)
     {
@@ -58,9 +59,16 @@ public sealed class SuperDropMapView : IPaneView
         AutomationProperties.SetAutomationId(listItem, "superdrop.page.list");
         switcher.Items.Add(mapItem);
         switcher.Items.Add(listItem);
+        history = SuperDropSeams.HistoryPage?.Invoke(window);
+        if (history is not null)
+        {
+            var historyItem = new SelectorBarItem { Text = "History", Tag = SuperDropPage.History };
+            AutomationProperties.SetAutomationId(historyItem, "superdrop.page.history");
+            switcher.Items.Add(historyItem);
+        }
         AutomationProperties.SetAutomationId(switcher, "superdrop.view-switch");
         AutomationProperties.SetName(switcher, "Show computers as");
-        switcher.SelectedItem = service.Settings.Page == SuperDropPage.List ? listItem : mapItem;
+        switcher.SelectedItem = switcher.Items.FirstOrDefault(i => (SuperDropPage)i.Tag == service.Settings.Page) ?? mapItem;
         switcher.SelectionChanged += (_, _) =>
         {
             if (switcher.SelectedItem?.Tag is SuperDropPage page) service.SetPage(page);
@@ -77,6 +85,11 @@ public sealed class SuperDropMapView : IPaneView
         root.Children.Add(scroll);
         Grid.SetRow(list.Element, 2);
         root.Children.Add(list.Element);
+        if (history is not null)
+        {
+            Grid.SetRow(history.Element, 2);
+            root.Children.Add(history.Element);
+        }
         Grid.SetRow(noticeHost, 3);
         root.Children.Add(noticeHost);
 
@@ -109,6 +122,7 @@ public sealed class SuperDropMapView : IPaneView
     /// <summary>What the map shows now: the page, the notice on top and the ones waiting, the size of the drawing.</summary>
     public object Describe() => new
     {
+        theme = root.ActualTheme.ToString(), primaryText = (SuperDropLook.Brush(root, "TextFillColorPrimaryBrush") as Microsoft.UI.Xaml.Media.SolidColorBrush)?.Color.ToString(),
         page = service.Settings.Page.ToString().ToLowerInvariant(), notice = NoticeShown, noticesWaiting = NoticesWaiting,
         nodes = nodes.Count, canvas = new { width = Fin(canvas.Width), height = Fin(canvas.Height) }, cards = cards.Children.Count,
         list = new { column = list.SortColumn.ToString().ToLowerInvariant(), ascending = list.Ascending, rows = list.Rows().Select(r => r.Name).ToList() },
@@ -130,8 +144,7 @@ public sealed class SuperDropMapView : IPaneView
     {
         if (service.Settings.Page == SuperDropPage.List) { list.Focus(); return; }
         if (service.Selected is { } id && nodes.TryGetValue(id, out var node)) node.Button.Focus(FocusState.Programmatic);
-        else if (nodes.Values.FirstOrDefault() is { } first) first.Button.Focus(FocusState.Programmatic);
-        else root.Focus(FocusState.Programmatic);
+        else scroll.Focus(FocusState.Programmatic); // nobody is chosen until the person chooses
     }
 
     private void Dispose()
@@ -160,11 +173,13 @@ public sealed class SuperDropMapView : IPaneView
     private void Render()
     {
         var page = service.Settings.Page;
-        switcher.SelectedItem = switcher.Items.First(i => (SuperDropPage)i.Tag == page);
+        switcher.SelectedItem = switcher.Items.FirstOrDefault(i => (SuperDropPage)i.Tag == page) ?? switcher.Items.First();
         scroll.Visibility = page == SuperDropPage.Map ? Visibility.Visible : Visibility.Collapsed;
         list.Element.Visibility = page == SuperDropPage.List ? Visibility.Visible : Visibility.Collapsed;
+        if (history is not null) history.Element.Visibility = page == SuperDropPage.History ? Visibility.Visible : Visibility.Collapsed;
         RenderCards();
         RenderNotice();
+        if (page == SuperDropPage.History) history?.Render();
         if (page == SuperDropPage.List) list.Render();
         else if (loaded) RenderMap();
     }
@@ -254,21 +269,6 @@ public sealed class SuperDropMapView : IPaneView
         // the rings and the empty card are redrawn; the nodes stay the same elements (the one with the keyboard keeps it)
         foreach (var old in decor) canvas.Children.Remove(old);
         decor.Clear();
-        for (var ring = 1; ring <= rings; ring++)
-        {
-            var radii = geometry.Radii(ring);
-            var ellipse = new Ellipse
-            {
-                Width = 2 * radii.X, Height = 2 * radii.Y, IsHitTestVisible = false,
-                Stroke = SuperDropLook.Brush(root, SuperDropLook.IsHighContrast ? "TextFillColorPrimaryBrush" : "ControlStrokeColorDefaultBrush"), StrokeThickness = 1,
-            };
-            Canvas.SetLeft(ellipse, centre.Cx - radii.X);
-            Canvas.SetTop(ellipse, centre.Cy - radii.Y);
-            Canvas.SetZIndex(ellipse, -1);
-            canvas.Children.Add(ellipse);
-            decor.Add(ellipse);
-        }
-
         me ??= new SuperDropMeView(window, service);
         me.Update(root);
         Canvas.SetLeft(me.Element, centre.Cx - SuperDropArrangement.MeWidth / 2);
@@ -293,6 +293,38 @@ public sealed class SuperDropMapView : IPaneView
         {
             canvas.Children.Remove(nodes[gone].Element);
             nodes.Remove(gone);
+        }
+
+        // the rings stop short of the discs and their words (they run behind nothing)
+        var blocks = new List<Windows.Foundation.Rect>
+        {
+            new(centre.Cx - SuperDropArrangement.MeWidth / 2 - 10, centre.Cy - 58, SuperDropArrangement.MeWidth + 20, 190),
+        };
+        foreach (var node in nodes.Values) blocks.Add(new(node.Left - 10, node.Top - 8, SuperDropArrangement.NodeWidth + 20, 132));
+        for (var ring = 1; ring <= rings; ring++)
+        {
+            var radii = geometry.Radii(ring);
+            var piece = new List<Windows.Foundation.Point>();
+            void Flush()
+            {
+                if (piece.Count > 1)
+                {
+                    var line = new Polyline { Stroke = SuperDropLook.Brush(root, SuperDropLook.IsHighContrast ? "TextFillColorPrimaryBrush" : "ControlStrokeColorDefaultBrush"), StrokeThickness = 1, IsHitTestVisible = false };
+                    foreach (var point in piece) line.Points.Add(point);
+                    Canvas.SetZIndex(line, -1);
+                    canvas.Children.Add(line);
+                    decor.Add(line);
+                }
+                piece = [];
+            }
+            for (var degree = 0; degree <= 360; degree += 2)
+            {
+                var angle = degree * Math.PI / 180;
+                var point = new Windows.Foundation.Point(centre.Cx + radii.X * Math.Sin(angle), centre.Cy - radii.Y * Math.Cos(angle));
+                if (blocks.Any(r => r.Contains(point))) Flush();
+                else piece.Add(point);
+            }
+            Flush();
         }
 
         if (views.Count == 0)
@@ -447,8 +479,14 @@ internal sealed class SuperDropNodeView
         Button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPressed), true);
         Button.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(OnMoved), true);
         Button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnReleased), true);
-        Button.Click += (_, _) => { if (!dragging) map.Select(id); };
-        Button.GotFocus += (_, args) => { if (args.OriginalSource is Button { FocusState: not FocusState.Programmatic } && service.Selected != id) map.Select(id); };
+        Button.Click += (_, _) =>
+        {
+            if (dragging) return;
+            if (service.Peer(id) is { } here && SuperDropSeams.NodeClicked?.Invoke(window, here) == true) return;
+            map.Select(id);
+        };
+        SuperDropSeams.DecorateNode?.Invoke(window, Button, () => service.Peer(id));
+        Button.GotFocus += (_, _) => { if (Button.FocusState == FocusState.Keyboard && service.Selected != id) map.Select(id); };
         Button.KeyDown += OnKeyDown;
     }
 
@@ -523,6 +561,7 @@ internal sealed class SuperDropNodeView
                 break;
             case VirtualKey.Enter:
                 args.Handled = true;
+                if (service.Peer(id) is { } chosen && SuperDropSeams.NodeClicked?.Invoke(window, chosen) == true) break;
                 _ = SuperDropActions.SendAsync(window, service, id);
                 break;
             case VirtualKey.Escape:
