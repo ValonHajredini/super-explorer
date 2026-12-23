@@ -25,6 +25,7 @@ public sealed class SuperDropMapView : IPaneView
     private readonly SuperDropService service;
     private readonly Grid root = new() { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly SelectorBar switcher = new() { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly StackPanel footer = new() { Spacing = 4, Margin = new Thickness(12, 0, 12, 6) };
     private readonly StackPanel cards = new() { Spacing = 6, Margin = new Thickness(12, 8, 12, 0) };
     private readonly ScrollViewer scroll = new()
     {
@@ -52,6 +53,7 @@ public sealed class SuperDropMapView : IPaneView
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var mapItem = new SelectorBarItem { Text = "Map", Tag = SuperDropPage.Map };
         var listItem = new SelectorBarItem { Text = "List", Tag = SuperDropPage.List };
@@ -92,6 +94,8 @@ public sealed class SuperDropMapView : IPaneView
         }
         Grid.SetRow(noticeHost, 3);
         root.Children.Add(noticeHost);
+        Grid.SetRow(footer, 4);
+        root.Children.Add(footer);
 
         canvas.RightTapped += (_, args) =>
         {
@@ -193,11 +197,15 @@ public sealed class SuperDropMapView : IPaneView
             AutomationProperties.SetAutomationId(element!, "superdrop.card:" + id);
             cards.Children.Add(element!);
         }
+        footer.Children.Clear();
+        foreach (var made2 in SuperDropSeams.Footer.Items.Select(c => c.Create(window)).Where(e => e is not null)) footer.Children.Add(made2!);
     }
 
     private void RenderNotice()
     {
-        var notices = service.OwnNotices().Concat(SuperDropSeams.PostedNotices).OrderBy(n => n.Order).ToList();
+        // offers (order 20 and up) wait while a card, the checklist or the history is in the way
+        var inTheWay = cards.Children.Count > 0 || service.Settings.Page == SuperDropPage.History;
+        var notices = service.OwnNotices().Concat(SuperDropSeams.PostedNotices).Where(n => !inTheWay || n.Order < 20).OrderBy(n => n.Order).ToList();
         NoticeShown = notices.FirstOrDefault()?.Id;
         NoticesWaiting = notices.Skip(1).Select(n => n.Id).ToList();
         if (notices.FirstOrDefault() is not { } notice) { noticeHost.Child = null; noticeHost.Visibility = Visibility.Collapsed; return; }

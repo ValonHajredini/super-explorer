@@ -165,7 +165,7 @@ public sealed class SuperDropQuestionCard : ContentControl
         foreach (var (name, folder) in shown)
         {
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            line.Children.Add(SuperDropLook.Glyph(this, folder ? "\uE8B7" : "\uE8A5", 14, "TextFillColorSecondaryBrush"));
+            line.Children.Add(SuperDropLook.Glyph(this, folder ? "\uE8B7" : "\uE7C3", 14, "TextFillColorSecondaryBrush"));
             line.Children.Add(Text(name, "BodyTextBlockStyle", "TextFillColorPrimaryBrush"));
             panel.Children.Add(line);
         }
@@ -265,6 +265,61 @@ public sealed class SuperDropPairingCard : ContentControl
             column.Children.Add(wait);
         }
         Content = style == SuperDropCardStyle.Popover ? column : new Border
+        {
+            Child = column, Padding = new Thickness(18, 14, 18, 14), CornerRadius = new CornerRadius(8), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Center,
+            Background = SuperDropLook.Brush(this, "CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = SuperDropLook.Brush(this, "CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+        };
+    }
+}
+
+/// <summary>The code of a pairing this PC began, with its two buttons, at the top of the map: the same card the other side has (§14.3).</summary>
+public sealed class SuperDropPairingStartedCard : ContentControl
+{
+    private readonly SuperDropExchanges exchanges;
+    private readonly SuperDropPairingInfo info;
+    private readonly DispatcherQueue queue = DispatcherQueue.GetForCurrentThread();
+    private Action<SuperDropPairingInfo>? onChanged;
+
+    public SuperDropPairingStartedCard(SuperDropExchanges exchanges, SuperDropPairingInfo info)
+    {
+        (this.exchanges, this.info) = (exchanges, info);
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        Loaded += (_, _) => { onChanged = _ => queue.TryEnqueue(Rebuild); info.Changed += onChanged; Rebuild(); };
+        Unloaded += (_, _) => { if (onChanged is not null) info.Changed -= onChanged; };
+    }
+
+    private void Rebuild()
+    {
+        var peerId = info.Peer.Id.Text;
+        var peer = SuperDropExchanges.Plain(info.Peer.Name);
+        var column = new StackPanel { Spacing = 8 };
+        var title = new TextBlock { Text = $"Trust “{peer}”?", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(title, "superdrop.pair-card.title:" + peerId);
+        column.Children.Add(title);
+        var text = new TextBlock { Text = info.Code is { } code ? SuperDropTrustText.CodeLine(code, peer) : "Waiting for the code…", TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(text, "superdrop.pair-card.code:" + peerId);
+        column.Children.Add(text);
+        if (info.NeedsPress)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var no = new Button { Content = "They don’t match", MinWidth = 76 };
+            AutomationProperties.SetAutomationId(no, "superdrop.pair-no-match:" + peerId);
+            no.Click += (_, _) => exchanges.Engine?.PairingPress(info.Id, false);
+            var yes = new Button { Content = "They match", MinWidth = 76, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+            AutomationProperties.SetAutomationId(yes, "superdrop.pair-match:" + peerId);
+            yes.Click += (_, _) => exchanges.Engine?.PairingPress(info.Id, true);
+            row.Children.Add(no);
+            row.Children.Add(yes);
+            column.Children.Add(row);
+        }
+        else if (info.MyPress == true)
+        {
+            var wait = new TextBlock { Text = SuperDropTrustText.WaitingForThem(peer), Foreground = SuperDropLook.Brush(this, "TextFillColorSecondaryBrush") };
+            AutomationProperties.SetAutomationId(wait, "superdrop.pair-waiting:" + peerId);
+            column.Children.Add(wait);
+        }
+        Content = new Border
         {
             Child = column, Padding = new Thickness(18, 14, 18, 14), CornerRadius = new CornerRadius(8), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Center,
             Background = SuperDropLook.Brush(this, "CardBackgroundFillColorDefaultBrush"),

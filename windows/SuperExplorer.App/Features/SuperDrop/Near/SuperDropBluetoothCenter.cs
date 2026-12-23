@@ -450,7 +450,7 @@ public sealed class SuperDropBluetoothCenter : ISuperDropSignalHost
     // ---- the layout (§20.6-§20.8)
 
     public bool ArrangeOfferShown => stored.Enabled && !stored.ArrangeByDistance && !stored.ArrangeOfferDismissed && seen >= 3;
-    public bool BluetoothOfferShown => !stored.Enabled && !stored.OfferDismissed && service.IsInUse;
+    public bool BluetoothOfferShown => !stored.Enabled && !stored.OfferDismissed && service.IsInUse && service.Peers.Count >= 3; // only once there are computers to arrange (as on the Mac)
 
     /// <summary>Extra distances other lanes know (§23.10: passed-on ones, each step half as much): (a, b, metres, factor).</summary>
     public Func<string, IReadOnlyList<(string A, string B, double Metres, double Factor)>>? ExtraEdges { get; set; }
