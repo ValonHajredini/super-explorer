@@ -380,6 +380,45 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         _recordDirty = false;
     }
 
+    private Task? _recordFlush;
+
+    /// <summary>
+    /// The record that is due while data arrives (every 32 MiB or 5 s), without stopping the line: (1) HERE, on the loop, note how far the partial file has been received and which file is next; (2) another task
+    /// makes exactly that durable (<see cref="SuperDropFileSink.FlushWritten"/> and <see cref="SuperDropTreeWriter.MakeFinishedDurable"/>) while receiving goes on; (3) only when that has returned, back on the loop, the record is
+    /// written with the NOTED offset, never with how far the file has come by then (§13.5: a record never names more than was flushed). One flush at a time; a record that falls due meanwhile waits for the next one.
+    /// </summary>
+    private void StartRecordFlush()
+    {
+        if (_hold is not { } hold || Engine.Crashed || _recordFlush is { IsCompleted: false }) return;
+        var next = FirstFile(hold.List, hold.Done, hold.Progress.Skipped);
+        long at = 0;
+        SuperDropFileSink? partial = null;
+        foreach (var (lane, sink) in _sinks)
+            if (!sink.IsBuffered && _sinkIndex.TryGetValue(lane, out var index) && index == next) { partial = sink; at = Math.Min(sink.Written, hold.List.Planned(index).Entry.Size); }
+        _lastRecordTicks = Environment.TickCount64; // the next one is due a full period after this one was asked for
+        _bytesSinceRecord = 0;
+        var writer = _writer;
+        _recordFlush = Task.Run(() => { partial?.FlushWritten(at); writer?.MakeFinishedDurable(); }) // 2: durable, off the loop
+            .ContinueWith(flushed =>
+            {
+                if (flushed.IsCompletedSuccessfully) Post(() => { WriteRecordAt(next, at); return ValueTask.CompletedTask; }); // 3: back on the loop, the record names what was flushed
+                else Engine.Log("durable: " + flushed.Exception?.GetBaseException().Message);
+            }, TaskScheduler.Default);
+    }
+
+    private void WriteRecordAt(int next, long at)
+    {
+        if (_hold is not { } hold || Engine.Crashed || Ended || Over) return;
+        hold.Progress.Next = next;
+        hold.Progress.At = at;
+        hold.Progress.Contact = Options.Clock().ToUnixTimeMilliseconds() / 1000.0;
+        hold.Progress.State = "paused";
+        hold.Contact = Options.Clock();
+        try { SuperDropHolderRecords.WriteProgress(hold.Holder, hold.Progress); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Engine.Log("record: " + e.Message); }
+        _recordDirty = false;
+    }
+
     private void NoteChange(SuperDropReceiveHold hold, SuperDropMessage.Change change)
     {
         var skipped = _machine.Skipped;
@@ -421,7 +460,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         {
             _recordDirty = true;
             _bytesSinceRecord += item.Bytes.Length;
-            if (_bytesSinceRecord >= SuperDropResume.RecordBytes || Environment.TickCount64 - _lastRecordTicks >= SuperDropResume.RecordSeconds * 1000) WriteRecord();
+            if (_bytesSinceRecord >= SuperDropResume.RecordBytes || Environment.TickCount64 - _lastRecordTicks >= SuperDropResume.RecordSeconds * 1000) StartRecordFlush();
         }
     }
 
