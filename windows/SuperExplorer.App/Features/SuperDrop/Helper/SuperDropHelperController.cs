@@ -16,6 +16,7 @@ internal sealed class SuperDropRecordingNotifier : ISuperDropNotifier
     public void Question(SuperDropIncoming incoming, string? code) { lock (Posted) Posted.Add(incoming.TransferId); }
     public void Remove(string transferId) { lock (Posted) Removed.Add(transferId); }
     public void Outcome(SuperDropIncoming incoming, string title, string detail, string? showPath) { lock (Posted) Outcomes.Add(title + " | " + detail); }
+    public void Receiving(SuperDropIncoming incoming) { lock (Posted) Outcomes.Add("receiving " + incoming.TransferId); }
 }
 
 /// <summary>

@@ -373,7 +373,11 @@ public sealed partial class SuperDropService
         MyName = Profile.EffectiveName(computer, Identity.Id);
         var version = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropService).Assembly).Version;
         var wire = visibilityState.Mode.Wire() ?? SuperDropWireVisibility.Everyone;
-        MyHello = SuperDropHello.Create(Identity.Id, MyName, SuperDropOS.Windows, null, wire, Profile.Colour, version);
+        // a test makes an older or newer computer (§19.5): the protocol numbers it speaks, "2" or "1,2"
+        var numbers = (E2E("SE_SUPERDROP_PROTOCOLS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(t => int.TryParse(t, out var n) && n > 0 ? n : 0).Where(n => n > 0).ToList();
+        MyHello = numbers.Count == 0
+            ? SuperDropHello.Create(Identity.Id, MyName, SuperDropOS.Windows, null, wire, Profile.Colour, version)
+            : SuperDropHello.Create(Identity.Id, MyName, SuperDropOS.Windows, null, wire, Profile.Colour, version, oldestVersion: numbers.Min(), version: numbers.Max());
     }
 
     public IReadOnlyList<string> MyAddresses => e2e ? (Port > 0 ? ["127.0.0.1"] : []) : lastAddresses; // read with the networks, off the UI thread
