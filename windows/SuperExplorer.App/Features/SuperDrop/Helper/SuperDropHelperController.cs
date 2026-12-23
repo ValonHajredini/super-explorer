@@ -259,6 +259,8 @@ internal sealed partial class SuperDropHelperController
             AppVersion = ownVersion.Length > 0 ? AppInfo.ParseInformationalVersion(ownVersion).Version : null,
             // capabilities are earned: the helper has no resume records of the app's kind, no pairing and one line
             Capabilities = SuperDropEngineCapabilities.None,
+            // a resume for a transfer this engine does not hold may be the app's: "later", never "unknown" (§13.8)
+            AnswerUnknownResumeAsLater = true,
         };
         var made = new SuperDropEngine(options);
         made.ListChanged += OnListChanged;
