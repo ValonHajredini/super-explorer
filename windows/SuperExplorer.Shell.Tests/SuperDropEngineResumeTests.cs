@@ -362,6 +362,7 @@ public class SuperDropEngineResumeTests(ITestOutputHelper output)
         var file = RandomFile(fx, "big.bin", 32L << 20);
         var (sent, q) = await StartAndAcceptAsync(a, b, file);
         await EngineRig.WaitAsync(() => q.Bytes > 8L << 20, "part arrived", 60);
+        await CutAndPauseAsync(proxy, sent, q); // the line stays down: a sender that comes back would write a good record over the damaged one
         await a.Engine.PauseAllAsync();
         await b.Engine.PauseAllAsync();
         var holder = Directory.EnumerateDirectories(b.Inbox.Path, ".se-*").Single();
@@ -369,6 +370,7 @@ public class SuperDropEngineResumeTests(ITestOutputHelper output)
         await b.RestartAsync();
         await a.RestartAsync();
         Assert.Empty(Directory.EnumerateDirectories(b.Inbox.Path, ".se-*"));
+        proxy.Restore();
         var sent2 = a.Engine.Outgoing.Single(o => !o.IsFinished || o.TransferId == sent.TransferId);
         await EngineRig.WaitAsync(() => sent2.IsFinished, "the sender is told", 30);
         Assert.Equal("B no longer has this transfer", sent2.Sentence);

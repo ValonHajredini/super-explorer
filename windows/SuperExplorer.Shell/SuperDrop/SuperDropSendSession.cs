@@ -598,13 +598,13 @@ internal sealed class SuperDropSendSession : SuperDropSession
             _ => SuperDropOutgoingState.Failed,
         };
         _outgoing.Sentence = SuperDropWireOutcomeText.ForSender(outcome, _peer.Name, _prepared.Offer.Size, _outgoing.CurrentFile ?? "");
+        if (outcome.Kind == SuperDropWireOutcomeKind.PeerForgot) _outgoing.Sentence = SuperDropResumeText.Forgot(_peer.Name); // before IsFinished: whoever sees the end reads the right words
         _outgoing.TooLargeLimit = outcome.Max;
         _outgoing.WaitSeconds = outcome.Kind == SuperDropWireOutcomeKind.Limited ? outcome.WaitSeconds : null;
         if (outcome.Kind == SuperDropWireOutcomeKind.Done) _outgoing.NamesChanged = _machine.PeerNames;
         _outgoing.IsFinished = outcome.Kind != SuperDropWireOutcomeKind.Paused;
         if (outcome.Kind == SuperDropWireOutcomeKind.Paused) { _outgoing.Sentence = SuperDropResumeText.Paused(_peer.Name); _outgoing.LastContact = Options.Clock(); Engine.OnSendPaused(_outgoing); }
         else Engine.OnSendEnded(_outgoing);
-        if (outcome.Kind == SuperDropWireOutcomeKind.PeerForgot) _outgoing.Sentence = SuperDropResumeText.Forgot(_peer.Name);
         _outgoing.Raise();
         Engine.NotifyListChanged();
         TransferOver.TrySetResult(outcome);
