@@ -48,10 +48,13 @@ public static class SuperDropHandOverRules
     public static bool ReplacedByNewer(bool buildIsCurrent, string? onDisk) => !buildIsCurrent && !string.IsNullOrEmpty(onDisk);
 }
 
-/// <summary>The one switch of NB3b: "Receive files when Super Explorer is closed". Off by default; a damaged file or a wrong type never turns it on.</summary>
-public sealed record SuperDropBackgroundSettings(bool ReceiveWhenClosed = false)
+/// <summary>
+/// The one switch of NB3b: "Receive files when Super Explorer is closed". Off by default; a damaged file or a wrong type never turns it on. <see cref="LineDismissed"/> is the
+/// map's one dismissible line about it (§22.1), which lives beside the switch.
+/// </summary>
+public sealed record SuperDropBackgroundSettings(bool ReceiveWhenClosed = false, bool LineDismissed = false)
 {
-    /// <summary>The document's name (<c>settings\superdrop-background.json</c>). The app writes it, on and off; the helper only ever writes <c>false</c> ("Turn off" in its menu).</summary>
+    /// <summary>The document's name (<c>settings\superdrop-background.json</c>). The app writes it, on and off; the helper only ever writes <c>receiveWhenClosed: false</c> ("Turn off" in its menu).</summary>
     public const string Name = "superdrop-background";
 
     public static SuperDropBackgroundSettings FromJson(string? json)
@@ -61,12 +64,14 @@ public sealed record SuperDropBackgroundSettings(bool ReceiveWhenClosed = false)
         {
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
-            return root.ValueKind == JsonValueKind.Object && root.TryGetProperty("receiveWhenClosed", out var v) && v.ValueKind == JsonValueKind.True ? new(true) : new();
+            if (root.ValueKind != JsonValueKind.Object) return new();
+            bool Flag(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+            return new(Flag("receiveWhenClosed"), Flag("lineDismissed"));
         }
         catch (JsonException) { return new(); }
     }
 
-    public string ToJson() => JsonSerializer.Serialize(new { receiveWhenClosed = ReceiveWhenClosed });
+    public string ToJson() => JsonSerializer.Serialize(new { receiveWhenClosed = ReceiveWhenClosed, lineDismissed = LineDismissed });
 
     public static SuperDropBackgroundSettings Read(ISuperDropJsonFiles files) => FromJson(files.Read(Name));
 }
