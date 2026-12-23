@@ -105,6 +105,8 @@ public sealed class SuperDropMapView : IPaneView
             menu.Items.Add(SuperDropMenus.Line("superdrop.reset-arrangement", "Reset arrangement…", () => _ = SuperDropActions.ResetAsync(window)));
             menu.ShowAt(canvas, args.GetPosition(canvas));
         };
+        // the panes answer a right-click nobody took with Windows' menu for the pane's folder: the map shows no folder, so it never gets that far
+        root.ContextRequested += (_, args) => args.Handled = true;
         scroll.SizeChanged += (_, _) => Schedule();
         root.ActualThemeChanged += (_, _) => { Schedule(); };
         root.Loaded += (_, _) => { loaded = true; SuperDropSeams.NoteMap(window, true); Schedule(); };

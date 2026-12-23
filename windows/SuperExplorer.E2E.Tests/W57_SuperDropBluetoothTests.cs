@@ -12,9 +12,14 @@ public class W57_SuperDropBluetoothTests
     {
         using var room = new NearRoom();
         var anna = await room.MakeAsync("Anna-PC", 0, 0);
-        NearRoom.Prepare([anna], bluetooth: false, trustAll: false);
-        await using var a = await SuperExplorerApp.LaunchAsync(room.Files.Path, userData: anna.UserData, env: room.Launch(anna).Env);
-        await a.OpenMap();
+        var bob = await room.MakeAsync("Bob-PC", 2, 0);
+        var carl = await room.MakeAsync("Carl-PC", 4, 0);
+        var dora = await room.MakeAsync("Dora-PC", 6, 0);
+        NearRoom.Prepare([anna, bob, carl, dora], bluetooth: false, trustAll: false);
+        await using var group = await SuperExplorerApp.LaunchManyAsync([room.Launch(anna), room.Launch(bob), room.Launch(carl), room.Launch(dora)]);
+        var a = group[0];
+        foreach (var app in group.Apps) await app.OpenMap();
+        await a.SeesExactly("Bob-PC", "Carl-PC", "Dora-PC"); // offered only once there are three computers to arrange (as on the Mac)
 
         // off: no object, nothing advertised, nothing scanned; the map offers it in one line
         var bt = (await a.Drop()).Bt();
