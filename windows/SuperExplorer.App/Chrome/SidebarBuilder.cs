@@ -146,7 +146,7 @@ public sealed class SidebarBuilder
         var items = await section.Contribution.Items(window);
         if (ticket != section.Ticket) return; // a newer answer is on its way
         var signature = string.Join('\n', items.Select(i =>
-            $"{i.Path}|{i.Title}|{i.IsDimmed}|{i.TintRgb}|{i.Hollow}|{i.IsCurrent}|{i.Button?.Id}|{string.Join(',', i.Menu.Select(m => m.Id))}"));
+            $"{i.Path}|{i.Title}|{i.Glyph}|{i.IsDimmed}|{i.TintRgb}|{i.Hollow}|{i.IsCurrent}|{i.Button?.Id}|{string.Join(',', i.Menu.Select(m => m.Id))}"));
         section.Items = items;
         if (signature == section.Signature) return;
         section.Signature = signature;
@@ -172,7 +172,8 @@ public sealed class SidebarBuilder
                 Glyph = "\uEA3B", FontSize = 12,
                 Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)),
             }
-            : item.Hollow ? new FontIcon { Glyph = "\uEA3A", FontSize = 12 } : null;
+            : item.Hollow ? new FontIcon { Glyph = "\uEA3A", FontSize = 12 }
+            : item.Glyph is { } glyph ? new FontIcon { Glyph = glyph } : null;
         var row = new NavigationViewItem
         {
             Content = Content(item), Tag = item, Icon = (IconElement?)dot ?? icon, Opacity = item.IsDimmed ? 0.45 : 1, SelectsOnInvoked = !item.IsDimmed,

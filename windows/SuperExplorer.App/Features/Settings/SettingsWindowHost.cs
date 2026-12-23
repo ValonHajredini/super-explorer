@@ -29,18 +29,29 @@ public static class SettingsWindowHost
     public static IReadOnlyList<string> PageIds => Pages;
 
     /// <summary>Opens the window, or brings it forward and has its sections read again.</summary>
-    public static void Show(AppServices services, AppRegistry registry)
+    public static void Show(AppServices services, AppRegistry registry, string? pageId = null)
     {
         if (window != null)
         {
             if (!services.Environment.IsE2E) window.Activate();
             context?.RaiseShown();
+            Choose(pageId);
             return;
         }
         Build(services, registry);
         if (services.Environment.IsE2E) window!.AppWindow.Show(activateWindow: false); // a test never takes the keyboard
         else window!.Activate();
         context!.RaiseShown();
+        Choose(pageId);
+    }
+
+    private static NavigationView? pageList;
+
+    /// <summary>Shows the page with this id (a feature's "Name and colour…" opens Settings on its own page).</summary>
+    private static void Choose(string? pageId)
+    {
+        if (pageId == null || pageList == null) return;
+        if (pageList.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == pageId) is { } item) pageList.SelectedItem = item;
     }
 
     /// <summary>The app is coming forward (a test says so; the window's own activation does it for a person).</summary>
@@ -67,6 +78,7 @@ public static class SettingsWindowHost
             OpenPaneLength = 190,
             Content = content,
         };
+        pageList = navigation;
         AutomationProperties.SetAutomationId(navigation, "settings.pages");
         AutomationProperties.SetName(navigation, "Settings pages");
         Pages.Clear();
@@ -109,6 +121,7 @@ public static class SettingsWindowHost
             context = null;
             root = null;
             page = null;
+            pageList = null;
             Handle = 0;
         };
         if (navigation.MenuItems.FirstOrDefault() is NavigationViewItem first) navigation.SelectedItem = first;

@@ -21,6 +21,8 @@ public sealed record SidebarItem(string Path, string Title)
     public bool Hollow { get; init; }
     /// <summary>The row is highlighted although it names no folder the pane is in (the tag whose list the pane shows).</summary>
     public bool IsCurrent { get; init; }
+    /// <summary>A Segoe Fluent glyph drawn as the row's icon instead of the folder's (Super Drop's row).</summary>
+    public string? Glyph { get; init; }
 }
 
 /// <summary>A line of a row's menu, or its button. <see cref="Id"/> is part of the automation id.</summary>
