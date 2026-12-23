@@ -90,11 +90,34 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
         _readAdapters = adapters ?? SuperDropAdapters.Read;
         _resolveTimeout = resolveTimeout ?? ResolveTimeout;
         _api.Browsed += OnBrowsed;
-        _api.Registered += status =>
+        _api.Registered += OnRegistered;
+    }
+
+    private (SuperDropId Id, byte[] Txt, int Port)? _announced;
+    private int _registrationRetries;
+    internal TimeSpan RegistrationRetryDelay { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// The system's answer to a registration. Measured: two processes registering the SAME instance name on one PC are both accepted (no rename, no conflict); the completion of a withdrawn
+    /// registration answers 9701 (the record is gone) after the fact, which is no failure. Anything else while this computer means to be announced is a refusal (a name conflict on the network
+    /// is one): it is said in words and the registration is tried again up to three times, 3 s apart (a hand-over's other side lets go within that). The name is never changed: it is the ID.
+    /// </summary>
+    private void OnRegistered(uint status)
+    {
+        Trace?.Invoke($"registered status={status}");
+        (SuperDropId Id, byte[] Txt, int Port)? again;
+        lock (_gate)
         {
-            Trace?.Invoke($"registered status={status}");
-            if (status != 0 && status != 9506) Problem($"The announcement was not accepted (code {status}).");
-        };
+            if (_disposed || _announced is null || status is 0 or 9506 or 9701) { if (status == 0 && _announced is not null) { _registrationRetries = 0; Set(st => st with { Announcing = true, Problem = st.Problem is { } p && p.StartsWith("The announcement") ? null : st.Problem }); } return; }
+            again = _announced;
+        }
+        Problem($"The announcement was not accepted (code {status}).");
+        if (_registrationRetries++ >= 3) return;
+        _ = Task.Delay(RegistrationRetryDelay).ContinueWith(_ =>
+        {
+            lock (_gate) { if (_disposed || _announced is null || !ReferenceEquals(_announced.Value.Txt, again!.Value.Txt)) return; }
+            Announce(again!.Value.Id, again.Value.Txt, again.Value.Port);
+        }, TaskScheduler.Default);
     }
 
     public event Action<SuperDropFoundService>? Found;
@@ -211,6 +234,7 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
         {
             if (_disposed) return;
             _api.Deregister();
+            _announced = (id, txt, port);
             var split = SplitTxt(txt);
             if (split is null) { Problem("This computer's announcement has bytes the system's DNS-SD cannot carry."); return; }
             var (keys, values) = split.Value;
@@ -231,7 +255,7 @@ public sealed class SuperDropDnsSdTransport : ISuperDropTransport
 
     public Task WithdrawAsync(CancellationToken cancel = default)
     {
-        lock (_gate) _api.Deregister();
+        lock (_gate) { _announced = null; _api.Deregister(); }
         Set(s => s with { Announcing = false });
         return Task.CompletedTask;
     }

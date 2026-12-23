@@ -340,15 +340,35 @@ public class SuperDropDnsSdLogicTests
     }
 
     [Fact]
-    public async Task ARegistrationTheSystemAnswersWithAConflictIsSaidInWords()
+    public async Task ARefusedRegistrationIsSaidInWordsTriedAgainAndForgottenWhenItWorks()
     {
         var api = new FakeApi();
         await using var t = Make(api, Wifi);
-        var statuses = new List<SuperDropTransportStatus>();
-        t.StatusChanged += s => { lock (statuses) statuses.Add(s); };
+        t.RegistrationRetryDelay = TimeSpan.FromMilliseconds(30);
         await t.AnnounceAsync(SuperDropIdentity.Generate().Id, Txt(), 45871);
-        api.RaiseRegistered(9711);
+        api.RaiseRegistered(9711); // say, a name conflict
         Assert.False(t.Status.Announcing);
         Assert.Contains("9711", t.Status.Problem);
+        await Until(() => api.Registrations.Count >= 2); // asked again
+        api.RaiseRegistered(0);
+        Assert.True(t.Status.Announcing);
+        Assert.Null(t.Status.Problem);
+    }
+
+    [Fact]
+    public async Task TheLateAnswerOfAWithdrawnRegistrationIsNoFailure()
+    {
+        var api = new FakeApi();
+        await using var t = Make(api, Wifi);
+        await t.AnnounceAsync(SuperDropIdentity.Generate().Id, Txt(), 45871);
+        await t.WithdrawAsync();
+        api.RaiseRegistered(9701); // the system says the record it just removed does not exist
+        Assert.Null(t.Status.Problem);
+        Assert.Single(api.Registrations);
+        // and a change of announcement while the old one's answer is still on its way
+        await t.AnnounceAsync(SuperDropIdentity.Generate().Id, Txt(), 45872);
+        api.RaiseRegistered(9701);
+        Assert.Null(t.Status.Problem);
+        Assert.True(t.Status.Announcing);
     }
 }
