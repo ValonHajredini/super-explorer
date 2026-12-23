@@ -56,3 +56,18 @@ One lane = one branch `windows/sd_<lane>` in its own worktree, merged into `wind
 | send | App: exchanges, question card, transfers, notifications, trust, send from anywhere, history, checklist | w_45, 46, 47, 50, 54, 55 |
 | helper | the tray helper and hand-over | w_56, 59 |
 | near | App: Bluetooth arranging, Wi-Fi sharing, passing on | w_57 to w_60 |
+
+## Added after the judge's review (these are decisions)
+
+1. **Capabilities are earned.** The hello builder takes `resume`, `pair`, `lines` (and the Bluetooth members) from the session layer; default none. A member is said only when its section works completely, pings included, from the hello on. A question left unanswered for 30 seconds with `resume:1` must stay open (test).
+2. **The line.** One writer lock per whole frame. Data frames of at most 1 MiB. The 15 seconds of silence count any BYTES, not whole frames. Closing: close_notify, `Shutdown(Send)`, then read and discard until the end or 3 seconds, then close (else a reset eats the last message). No session tickets or resumption. "Connected" is true only after the other side's hello. Walk the folders before connecting; send the hello without waiting.
+3. **Networks** come from the Network List Manager's connected networks; roads and addresses only from adapters with a gateway (plus a real cable without one), never the Hyper-V / WSL virtual switches of this PC. The person's choice is kept by §16.5's fingerprint; Windows' category only gives the default of a network not in the list.
+4. **This PC's Wi-Fi is Public, so Super Drop starts hidden on it.** The map must say so ("Hidden: this network is set to Public in Windows") with the choice right there.
+5. **The firewall.** The first real listen happens only after Super Drop was opened and makes Windows ask once. Before it, one sentence on the map says what to press ("Windows will ask once. Allow it, also for public networks if you use Super Drop there."). A declined question leaves a block rule for this .exe; the checklist must detect it.
+6. **Connecting:** IPv4 first; an `fe80::` address needs its scope. The SRV host is this PC's own `<hostname>.local`. If windns does not report removals, browse again every 60 seconds and drop what does not return.
+7. **Identity that cannot be opened:** the hardware identity stands in clear beside the DPAPI blob. Unreadable blob + other hardware = a clone: new key, old file kept aside. Unreadable on the same hardware = off, with the reason and a "Make a new identity" button.
+8. **Streams:** on a volume without named streams the files still land and one sentence says so (the tags' check). The holder is hidden and left out of the app's own lists.
+9. **Panes:** `PaneState.IsTerminal` is for shells; `ListsFolder` is false for a terminal and for the map (`PaneViewModes.SuperDrop`).
+10. **Transfers:** network transfers are rows of their own kind in `TransferCenter`: outside the lanes, with a state that can stay (Declined, Paused, names changed), and not ended by closing the last window as a cancel (§13.3: a pause).
+11. **E2E with several apps** takes all its slots or none.
+12. **Order when time is short:** find, send, accept, folders, names; connect by address; trust; resume; receive folder, right-click, history; arranging and list; notifications; helper; several lines; Bluetooth stories last.
