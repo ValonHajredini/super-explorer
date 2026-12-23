@@ -15,6 +15,11 @@ public enum JournalOp
     Compress,
     /// <summary>An archive unpacked into a new folder: <c>From</c> the archive, <c>To</c> the folder (creating).</summary>
     Extract,
+    /// <summary>
+    /// Files that arrived over the network (Super Drop), all the top-level items of one transfer as ONE step: <c>From</c> is null,
+    /// <c>To</c> each item that landed (creating, like a new file). Undo sends them to the Recycle Bin while their stamps hold.
+    /// </summary>
+    Receive,
     /// <summary>Deleted for good: nothing can bring it back, <c>To</c> is null.</summary>
     Delete,
     /// <summary>Only the kind of an undo step made by the tags (w_40): a tag edit is no file operation and is never journaled.</summary>
