@@ -23,7 +23,7 @@ public sealed class SuperDropMemoryFiles : ISuperDropJsonFiles
 }
 
 /// <summary>Small helpers for lenient reading of JSON: one bad member never costs the good ones.</summary>
-internal static class SuperDropJson
+internal static class SuperDropStoreJson
 {
     public static JsonElement? Parse(string? json, out JsonDocument? doc)
     {

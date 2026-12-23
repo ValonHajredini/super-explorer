@@ -58,7 +58,7 @@ public sealed class SuperDropTypedBook
         _entries = keep.Select(i => _entries[i]).ToList();
     }
 
-    public string ToJson() => SuperDropJson.Write(w =>
+    public string ToJson() => SuperDropStoreJson.Write(w =>
     {
         w.WriteStartObject();
         w.WriteStartArray("entries");
@@ -70,7 +70,7 @@ public sealed class SuperDropTypedBook
             w.WriteString("os", e.OS);
             if (e.Model is not null) w.WriteString("model", e.Model);
             w.WriteString("address", e.Address);
-            w.WriteNumber("lastSeen", SuperDropJson.ToSeconds(e.LastSeen));
+            w.WriteNumber("lastSeen", SuperDropStoreJson.ToSeconds(e.LastSeen));
             if (e.AppVersion is not null) w.WriteString("appVersion", e.AppVersion);
             if (e.Networks.Count > 0)
             {
@@ -88,7 +88,7 @@ public sealed class SuperDropTypedBook
     public static SuperDropTypedBook FromJson(string? json)
     {
         var book = new SuperDropTypedBook();
-        var root = SuperDropJson.Parse(json, out var doc);
+        var root = SuperDropStoreJson.Parse(json, out var doc);
         using (doc)
         {
             if (root is not { ValueKind: JsonValueKind.Object } obj || !obj.TryGetProperty("entries", out var arr) || arr.ValueKind != JsonValueKind.Array) return book;
@@ -96,22 +96,22 @@ public sealed class SuperDropTypedBook
             foreach (var item in arr.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object) continue;
-                if (!SuperDropId.TryParse(SuperDropJson.Str(item, "id"), out var id)) continue;
-                var address = SuperDropJson.Str(item, "address");
+                if (!SuperDropId.TryParse(SuperDropStoreJson.Str(item, "id"), out var id)) continue;
+                var address = SuperDropStoreJson.Str(item, "address");
                 if (SuperDropTypedAddress.Parse(address) is null || !seen.Add(id!)) continue;
-                var os = SuperDropJson.Str(item, "os");
+                var os = SuperDropStoreJson.Str(item, "os");
                 var networks = new List<string>();
                 if (item.TryGetProperty("networks", out var nets) && nets.ValueKind == JsonValueKind.Array)
                     networks.AddRange(nets.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.String).Select(n => n.GetString()!));
                 book._entries.Add(new SuperDropTypedEntry
                 {
                     Id = id!,
-                    Name = SuperDropName.Clean(SuperDropJson.Str(item, "name") ?? ""),
+                    Name = SuperDropName.Clean(SuperDropStoreJson.Str(item, "name") ?? ""),
                     OS = os is { Length: > 0 } && System.Text.Encoding.UTF8.GetByteCount(os) <= 16 ? os : "win",
-                    Model = SuperDropName.Model(SuperDropJson.Str(item, "model")),
+                    Model = SuperDropName.Model(SuperDropStoreJson.Str(item, "model")),
                     Address = address!,
-                    LastSeen = SuperDropJson.Seconds(SuperDropJson.Num(item, "lastSeen")),
-                    AppVersion = SuperDropJson.Str(item, "appVersion") is { } av ? SuperDropAppVersion.Valid(av) : null,
+                    LastSeen = SuperDropStoreJson.Seconds(SuperDropStoreJson.Num(item, "lastSeen")),
+                    AppVersion = SuperDropStoreJson.Str(item, "appVersion") is { } av ? SuperDropAppVersion.Valid(av) : null,
                     Networks = SuperDropTypedEntry.CleanNetworks(networks),
                 });
             }

@@ -290,7 +290,7 @@ public sealed class SuperDropNetworkBook
         if (_networks.Count > MaxNetworks) _networks = _networks.OrderByDescending(n => n.LastSeen).Take(MaxNetworks).ToList();
     }
 
-    public string ToJson() => SuperDropJson.Write(w =>
+    public string ToJson() => SuperDropStoreJson.Write(w =>
     {
         w.WriteStartObject();
         w.WriteStartArray("networks");
@@ -299,7 +299,7 @@ public sealed class SuperDropNetworkBook
             w.WriteStartObject();
             w.WriteString("fingerprint", n.Fingerprint);
             w.WriteString("mode", n.Mode.Token());
-            w.WriteNumber("lastSeen", SuperDropJson.ToSeconds(n.LastSeen));
+            w.WriteNumber("lastSeen", SuperDropStoreJson.ToSeconds(n.LastSeen));
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -310,15 +310,15 @@ public sealed class SuperDropNetworkBook
     public static SuperDropNetworkBook FromJson(string? json)
     {
         var book = new SuperDropNetworkBook();
-        var root = SuperDropJson.Parse(json, out var doc);
+        var root = SuperDropStoreJson.Parse(json, out var doc);
         using (doc)
         {
             if (root is not { ValueKind: JsonValueKind.Object } obj || !obj.TryGetProperty("networks", out var arr) || arr.ValueKind != JsonValueKind.Array) return book;
             foreach (var item in arr.EnumerateArray())
             {
-                if (SuperDropJson.Str(item, "fingerprint") is not { } fp) continue;
-                if (SuperDropVisibilities.FromToken(SuperDropJson.Str(item, "mode")) is not { } mode) continue;
-                book._networks.Add(new(fp, mode, SuperDropJson.Seconds(SuperDropJson.Num(item, "lastSeen"))));
+                if (SuperDropStoreJson.Str(item, "fingerprint") is not { } fp) continue;
+                if (SuperDropVisibilities.FromToken(SuperDropStoreJson.Str(item, "mode")) is not { } mode) continue;
+                book._networks.Add(new(fp, mode, SuperDropStoreJson.Seconds(SuperDropStoreJson.Num(item, "lastSeen"))));
             }
             book.Normalize();
         }

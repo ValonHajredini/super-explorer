@@ -76,18 +76,18 @@ public sealed record SuperDropHistoryEntry
     internal static SuperDropHistoryEntry? Read(JsonElement e)
     {
         if (e.ValueKind != JsonValueKind.Object) return null;
-        var id = SuperDropJson.Str(e, "id");
+        var id = SuperDropStoreJson.Str(e, "id");
         if (string.IsNullOrEmpty(id) || System.Text.Encoding.UTF8.GetByteCount(id) > 64) return null;
-        if (SuperDropJson.Num(e, "date") is not { } seconds || !IsSaneDate(seconds)) return null;
-        var direction = SuperDropJson.Str(e, "direction") switch { "sent" => (SuperDropDirection?)SuperDropDirection.Sent, "received" => SuperDropDirection.Received, _ => null };
-        var outcome = SuperDropJson.Str(e, "outcome") switch
+        if (SuperDropStoreJson.Num(e, "date") is not { } seconds || !IsSaneDate(seconds)) return null;
+        var direction = SuperDropStoreJson.Str(e, "direction") switch { "sent" => (SuperDropDirection?)SuperDropDirection.Sent, "received" => SuperDropDirection.Received, _ => null };
+        var outcome = SuperDropStoreJson.Str(e, "outcome") switch
         {
             "sent" => (SuperDropOutcome?)SuperDropOutcome.Sent, "received" => SuperDropOutcome.Received, "declined" => SuperDropOutcome.Declined,
             "noAnswer" => SuperDropOutcome.NoAnswer, "cancelled" => SuperDropOutcome.Cancelled, "failed" => SuperDropOutcome.Failed, _ => null,
         };
         if (direction is null || outcome is null) return null;
-        return new(id, DateTimeOffset.FromUnixTimeSeconds((long)seconds), direction.Value, outcome.Value, SuperDropJson.Str(e, "peerID"), SuperDropJson.Str(e, "peerName") ?? "",
-            Strings(e, "names"), (long)(SuperDropJson.Num(e, "size") ?? 0), SuperDropJson.Str(e, "reason"), Strings(e, "paths"));
+        return new(id, DateTimeOffset.FromUnixTimeSeconds((long)seconds), direction.Value, outcome.Value, SuperDropStoreJson.Str(e, "peerID"), SuperDropStoreJson.Str(e, "peerName") ?? "",
+            Strings(e, "names"), (long)(SuperDropStoreJson.Num(e, "size") ?? 0), SuperDropStoreJson.Str(e, "reason"), Strings(e, "paths"));
     }
 }
 
@@ -116,7 +116,7 @@ public sealed class SuperDropHistoryFile
         _entries = keep.Select(i => _entries[i]).ToList();
     }
 
-    public string ToJson() => SuperDropJson.Write(w =>
+    public string ToJson() => SuperDropStoreJson.Write(w =>
     {
         w.WriteStartObject();
         w.WriteStartArray("entries");
@@ -130,7 +130,7 @@ public sealed class SuperDropHistoryFile
     public static SuperDropHistoryFile FromJson(string? json)
     {
         var file = new SuperDropHistoryFile();
-        var root = SuperDropJson.Parse(json, out var doc);
+        var root = SuperDropStoreJson.Parse(json, out var doc);
         using (doc)
         {
             if (root is not { ValueKind: JsonValueKind.Object } obj) return file;
@@ -141,7 +141,7 @@ public sealed class SuperDropHistoryFile
                     if (SuperDropHistoryEntry.Read(item) is { } entry && seen.Add(entry.Id)) file._entries.Add(entry);
                 file.Bound();
             }
-            if (SuperDropJson.Num(obj, "clearedAt") is { } c && SuperDropHistoryEntry.IsSaneDate(c)) file.ClearedAt = DateTimeOffset.FromUnixTimeSeconds((long)c);
+            if (SuperDropStoreJson.Num(obj, "clearedAt") is { } c && SuperDropHistoryEntry.IsSaneDate(c)) file.ClearedAt = DateTimeOffset.FromUnixTimeSeconds((long)c);
         }
         return file;
     }

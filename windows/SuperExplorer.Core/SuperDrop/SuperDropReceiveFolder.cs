@@ -5,7 +5,7 @@ namespace SuperExplorer.Core.SuperDrop;
 /// <summary>The saved choice (§16.6): a null path = Downloads. <see cref="ToldAbout"/> is the folder the person was already told was unusable (told once).</summary>
 public sealed record SuperDropReceiveChoice(string? Path = null, string? ToldAbout = null)
 {
-    public string ToJson() => SuperDropJson.Write(w =>
+    public string ToJson() => SuperDropStoreJson.Write(w =>
     {
         w.WriteStartObject();
         if (Path is not null) w.WriteString("path", Path);
@@ -16,8 +16,8 @@ public sealed record SuperDropReceiveChoice(string? Path = null, string? ToldAbo
     /// <summary>A damaged file is no choice (Downloads).</summary>
     public static SuperDropReceiveChoice FromJson(string? json)
     {
-        var root = SuperDropJson.Parse(json, out var doc);
-        using (doc) return root is { } r ? new(SuperDropJson.Str(r, "path"), SuperDropJson.Str(r, "toldAbout")) : new();
+        var root = SuperDropStoreJson.Parse(json, out var doc);
+        using (doc) return root is { } r ? new(SuperDropStoreJson.Str(r, "path"), SuperDropStoreJson.Str(r, "toldAbout")) : new();
     }
 }
 

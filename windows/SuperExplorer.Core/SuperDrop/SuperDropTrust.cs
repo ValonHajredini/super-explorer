@@ -152,7 +152,7 @@ public sealed class SuperDropTrustBook
 
     // --- JSON
 
-    public string ToJson() => SuperDropJson.Write(w =>
+    public string ToJson() => SuperDropStoreJson.Write(w =>
     {
         w.WriteStartObject();
         foreach (var (key, list) in new[] { ("trusted", _trusted), ("blocked", _blocked) })
@@ -163,7 +163,7 @@ public sealed class SuperDropTrustBook
                 w.WriteStartObject();
                 w.WriteString("id", e.Id.Text);
                 w.WriteString("name", e.Name);
-                w.WriteNumber("since", SuperDropJson.ToSeconds(e.Since));
+                w.WriteNumber("since", SuperDropStoreJson.ToSeconds(e.Since));
                 if (e.AcceptWithoutAsking) w.WriteBoolean("acceptWithoutAsking", true);
                 if (e.Key is { } k) w.WriteString("key", Convert.ToHexString(k).ToLowerInvariant());
                 w.WriteEndObject();
@@ -176,21 +176,21 @@ public sealed class SuperDropTrustBook
     private static SuperDropTrustEntry? ReadEntry(JsonElement e)
     {
         if (e.ValueKind != JsonValueKind.Object) return null;
-        if (!SuperDropId.TryParse(SuperDropJson.Str(e, "id"), out var id)) return null;
+        if (!SuperDropId.TryParse(SuperDropStoreJson.Str(e, "id"), out var id)) return null;
         byte[]? key = null;
-        if (SuperDropJson.Str(e, "key") is { } hex)
+        if (SuperDropStoreJson.Str(e, "key") is { } hex)
         {
             try { key = Convert.FromHexString(hex); } catch (FormatException) { key = null; }
         }
-        return new SuperDropTrustEntry(id!, SuperDropJson.Str(e, "name") ?? "", SuperDropJson.Seconds(SuperDropJson.Num(e, "since")),
-            SuperDropJson.Bool(e, "acceptWithoutAsking") ?? false, key);
+        return new SuperDropTrustEntry(id!, SuperDropStoreJson.Str(e, "name") ?? "", SuperDropStoreJson.Seconds(SuperDropStoreJson.Num(e, "since")),
+            SuperDropStoreJson.Bool(e, "acceptWithoutAsking") ?? false, key);
     }
 
     /// <summary>Reads a file; null or empty text is a missing file (two empty lists, nothing to report). Never throws.</summary>
     public static SuperDropTrustReading Read(string? json)
     {
         if (json is null) return new(new(), false, 0);
-        var root = SuperDropJson.Parse(json, out var doc);
+        var root = SuperDropStoreJson.Parse(json, out var doc);
         using (doc)
         {
             if (root is not { ValueKind: JsonValueKind.Object } obj) return new(new(), true, 0);
