@@ -113,7 +113,7 @@ public class SuperDropEngineCutTests(ITestOutputHelper output)
             proxy.Restore();
             a.Engine.PeerAppeared(b.Id);
             await EngineRig.WaitAsync(() => sent.IsFinished && q.IsFinished, $"seed {seed}: ends", 90);
-            Assert.Equal(SuperDropOutgoingState.Sent, sent.State);
+            Assert.True(SuperDropOutgoingState.Sent == sent.State, $"state {sent.State}: {sent.Sentence} / {sent.Outcome?.Kind} {sent.Outcome?.Failure} {sent.Outcome?.PeerCode} B-log: {string.Join(" | ", b.Engine.LogLines.TakeLast(8))}");
             Assert.Equal(SuperDropIncomingState.Saved, q.State);
             AssertAllHashes(fx, b);
             var resent = proxy.Up - before;
@@ -206,7 +206,7 @@ public class SuperDropEngineCutTests(ITestOutputHelper output)
             Assert.Equal(SuperDropIncomingState.Paused, q2.State);
             a.Engine.PeerAppeared(b.Id);
             await EngineRig.WaitAsync(() => sent.IsFinished && q2.IsFinished, $"seed {seed}: ends", 90);
-            Assert.Equal(SuperDropOutgoingState.Sent, sent.State);
+            Assert.True(SuperDropOutgoingState.Sent == sent.State, $"state {sent.State}: {sent.Sentence} / {sent.Outcome?.Kind} {sent.Outcome?.Failure} {sent.Outcome?.PeerCode} B-log: {string.Join(" | ", b.Engine.LogLines.TakeLast(8))}");
             AssertAllHashes(fx, b);
             var resent = proxy.Up - before;
             Assert.True(resent <= total - safe + (1536 << 10), $"seed {seed}: {resent} sent again, the record lacked {total - safe}");

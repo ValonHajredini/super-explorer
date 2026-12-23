@@ -329,6 +329,8 @@ public sealed class SuperDropFileSink : IDisposable
 
     /// <summary>True when the bytes are kept in memory until <see cref="CompleteBuffered"/>: no handle is open while the file arrives.</summary>
     public bool IsBuffered => _data is not null;
+    /// <summary>Where a worker says why a file could not be finished (the session sets it).</summary>
+    public Action<string>? Log { get; set; }
 
     internal SuperDropFileSink(SuperDropTreeWriter writer, SuperDropPlannedEntry planned, string path, long at, bool buffered = false)
     {
@@ -412,10 +414,17 @@ public sealed class SuperDropFileSink : IDisposable
     /// </summary>
     public void FlushWritten(long upTo)
     {
-        FlushStarted?.Invoke(upTo);
-        if (_handle is { IsClosed: false } handle) RandomAccess.FlushToDisk(handle);
-        FlushDone?.Invoke(upTo);
+        lock (_flushGate) // Dispose waits for a flush that is under way: a file still open on another thread would refuse the resume that reopens it
+        {
+            if (_disposed) return;
+            FlushStarted?.Invoke(upTo);
+            if (_handle is { IsClosed: false } handle) RandomAccess.FlushToDisk(handle);
+            FlushDone?.Invoke(upTo);
+        }
     }
+
+    private readonly object _flushGate = new();
+    private bool _disposed;
 
     /// <summary>The file is whole: its hash, Mac data kept in the stream, the Mark of the Web, then its dates and flags — last, so nothing changes them again.</summary>
     public SuperDropFileDone Complete()
@@ -546,7 +555,7 @@ public sealed class SuperDropFileSink : IDisposable
     public void Dispose()
     {
         try { _hashing.GetAwaiter().GetResult(); } catch (Exception) { }
-        _file?.Dispose();
+        lock (_flushGate) { _disposed = true; _file?.Dispose(); }
         if (_data is not null) { System.Buffers.ArrayPool<byte>.Shared.Return(_data); _data = null; }
         _hash.Dispose();
         _big.Dispose();
