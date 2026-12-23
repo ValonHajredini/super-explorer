@@ -62,6 +62,17 @@ public sealed class SuperDropSendFeature : Feature
         { When = c => c.Pane.IsSuperDrop, Menu = new MenuPlacement("File", 47), MenuHidden = c => !c.Pane.IsSuperDrop });
         app.Commands.Add(new Command("superdrop.connect", 637, "Connect to a computer by address…", c => SuperDropConnectUi.AskAsync(c.Window))
         { When = c => c.Pane.IsSuperDrop, Menu = new MenuPlacement("File", 47), MenuHidden = c => !c.Pane.IsSuperDrop });
+        foreach (var (name, action) in new[] { ("accept", "accept"), ("decline", "decline"), ("show", "show"), ("cancel", "cancel") })
+            app.TestCommands.Add(new TestCommandContribution("superdrop.test.notification." + name, 25, (window, _) =>
+            {
+                // the newest toast of its kind, pressed through the same entry the real activation uses (no window needed)
+                var exchanges = SuperDropExchanges.For(window.Services);
+                var delivered = (exchanges.Notifier as SuperDropNotifierBase)?.Delivered ?? [];
+                var item = delivered.LastOrDefault(d => name == "show" ? d.Path is not null : d.Category is SuperDropNotificationCategory.Question or SuperDropNotificationCategory.Receiving);
+                if (item is null) return Task.FromResult<object?>("none");
+                exchanges.ToastActivated(new Dictionary<string, string> { ["action"] = action, ["transferID"] = item.Id, ["path"] = item.Path ?? "" });
+                return Task.FromResult<object?>("pressed");
+            }));
         app.TestCommands.Add(new TestCommandContribution("superdrop.test.connect-to", 24, async (window, _) =>
         {
             var file = Path.Combine(window.Services.Environment.UserData, "e2e-superdrop-connect.json");
@@ -339,6 +350,7 @@ internal static class SuperDropSendState
             ["told"] = exchanges.Told,
             ["refusal"] = exchanges.LastRefusal,
             ["ways"] = exchanges.Ways,
+            ["notifications"] = exchanges.NotificationState,
             ["why"] = SuperDropWhy.For(window.Services).State,
             ["connect"] = new { log = exchanges.ConnectLog, unreachable = exchanges.Unreachable },
             ["history"] = (exchanges.History?.Merged() ?? []).Select(e => new
