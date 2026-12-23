@@ -119,6 +119,29 @@ public sealed class SuperDropTreeWriter : IDisposable
         }
     }
 
+    internal void RequirePlainParentsOf(SuperDropPlannedEntry planned) => RequirePlainParents(planned);
+
+    private readonly List<string> _unsynced = [];
+
+    internal void NoteFinished(string path) { lock (_unsynced) _unsynced.Add(path); }
+
+    /// <summary>
+    /// "Everything finished up to here is now safe on disk" (§13.5). Files are no longer flushed one by one as they finish (an fsync cost 3 ms a file here: 33 s for 10,000 small files, 8 s for one 1 GiB file);
+    /// they are remembered, and this flushes every file finished since the last call, in parallel. The resume record must call it BEFORE it writes a line that says a file is whole (at most once a second); the file
+    /// that is still arriving is made durable by <see cref="SuperDropFileSink.Flush"/>. Without resume nobody needs it: a transfer that ends any other way leaves nothing.
+    /// </summary>
+    public void MakeFinishedDurable()
+    {
+        string[] paths;
+        lock (_unsynced) { paths = [.. _unsynced]; _unsynced.Clear(); }
+        if (paths.Length == 0) return;
+        Parallel.ForEach(paths, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) }, path =>
+        {
+            using var handle = File.OpenHandle(PathUtil.Extended(path), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            RandomAccess.FlushToDisk(handle);
+        });
+    }
+
     private static void CheckPlainFolder(string path)
     {
         FileAttributes attributes;
@@ -151,12 +174,12 @@ public sealed class SuperDropTreeWriter : IDisposable
     /// Opens the file entry for writing. <paramref name="at"/> is where to continue: 0 makes the file (exclusive), more reopens the partial file, cuts it to that length and takes up its hash
     /// (a file shorter than that is refused).
     /// </summary>
-    public SuperDropFileSink OpenFile(SuperDropPlannedEntry planned, long at = 0)
+    public SuperDropFileSink OpenFile(SuperDropPlannedEntry planned, long at = 0, bool buffered = false)
     {
         if (planned.Entry.Kind == SuperDropEntryKind.Folder) throw new SuperDropWriteException("A folder is not a file.");
-        RequirePlainParents(planned);
+        if (!buffered) RequirePlainParents(planned); // a buffered file makes this check, and the file itself, when its worker finishes it
         var path = DiskPath(planned);
-        var sink = new SuperDropFileSink(this, planned, path, at);
+        var sink = new SuperDropFileSink(this, planned, path, at, buffered);
         lock (_open) _open.Add(sink);
         return sink;
     }
@@ -270,20 +293,32 @@ public sealed class SuperDropFileSink : IDisposable
     private readonly SuperDropTreeWriter _writer;
     private readonly SuperDropPlannedEntry _planned;
     private readonly string _path;
-    private readonly FileStream _file;
+    private readonly FileStream? _file;
+    private byte[]? _data;
     private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     private readonly MemoryStream _big = new();
     private readonly long _ownLength;
     private long _total;
     private bool _completed;
 
-    internal SuperDropFileSink(SuperDropTreeWriter writer, SuperDropPlannedEntry planned, string path, long at)
+    /// <summary>The most a file may hold to be kept in memory and finished by a worker (see <see cref="SuperDropFileFinisher"/>); bigger ones stream to disk as they arrive.</summary>
+    public const long BufferedLimit = 256 * 1024;
+
+    /// <summary>True when the bytes are kept in memory until <see cref="CompleteBuffered"/>: no handle is open while the file arrives.</summary>
+    public bool IsBuffered => _data is not null;
+
+    internal SuperDropFileSink(SuperDropTreeWriter writer, SuperDropPlannedEntry planned, string path, long at, bool buffered = false)
     {
         _writer = writer;
         _planned = planned;
         _path = path;
         _ownLength = planned.Entry.Kind == SuperDropEntryKind.File ? planned.Entry.Size : 0;
         var extended = PathUtil.Extended(path);
+        if (buffered && at == 0 && planned.Entry.StreamSize <= BufferedLimit)
+        {
+            _data = System.Buffers.ArrayPool<byte>.Shared.Rent((int)Math.Max(_ownLength, 1));
+            return;
+        }
         try
         {
             if (at == 0)
@@ -324,9 +359,13 @@ public sealed class SuperDropFileSink : IDisposable
     public async ValueTask WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancel = default)
     {
         if (_completed) throw new InvalidOperationException("The file is complete.");
-        _hash.AppendData(bytes.Span);
+        if (_data is null) _hash.AppendData(bytes.Span); // a buffered file is hashed by the worker that finishes it
         var own = (int)Math.Min(bytes.Length, Math.Max(_ownLength - _total, 0));
-        if (own > 0) await _file.WriteAsync(bytes[..own], cancel).ConfigureAwait(false);
+        if (own > 0)
+        {
+            if (_data is not null) bytes.Span[..own].CopyTo(_data.AsSpan((int)_total));
+            else await _file!.WriteAsync(bytes[..own], cancel).ConfigureAwait(false);
+        }
         if (own < bytes.Length)
         {
             if (_big.Length + (bytes.Length - own) > SuperDropMacRules.MaxBigPerEntry) throw new SuperDropWriteException("The file's Mac data is larger than allowed.", _path);
@@ -336,7 +375,7 @@ public sealed class SuperDropFileSink : IDisposable
     }
 
     /// <summary>Forces what was written to the disk (§13.5: a resume record never claims bytes that are not there).</summary>
-    public void Flush() => _file.Flush(true);
+    public void Flush() => _file?.Flush(true);
 
     /// <summary>The file is whole: its hash, Mac data kept in the stream, the Mark of the Web, then its dates and flags — last, so nothing changes them again.</summary>
     public SuperDropFileDone Complete()
@@ -345,8 +384,8 @@ public sealed class SuperDropFileSink : IDisposable
         var expected = _planned.Entry.Kind == SuperDropEntryKind.File ? _planned.Entry.StreamSize : 0;
         if (_total != expected) throw new SuperDropWriteException($"The file has {_total} bytes where {expected} were said.", _path);
         _completed = true;
-        _file.Flush(true);
-        _file.Dispose();
+        // No fsync here: a finished file is made durable by SuperDropTreeWriter.MakeFinishedDurable, just before a resume record says so (§13.5).
+        _file!.Dispose();
         var hash = Convert.ToHexString(_hash.GetHashAndReset()).ToLowerInvariant();
         var entry = _planned.Entry;
         var kept = true;
@@ -359,8 +398,53 @@ public sealed class SuperDropFileSink : IDisposable
         }
         SuperDropTreeWriter.WriteZone(_path); // best effort: a volume without streams cannot hold it
         Finish(mac);
+        _writer.NoteFinished(_path);
         return new SuperDropFileDone(hash, _total, kept);
     }
+
+    /// <summary>
+    /// A buffered file is whole: check its hash against <paramref name="expectedSha256"/> and, only when it matches, write it (one handle: create, write, close), keep its Mac data, put the Mark of the Web and
+    /// set its dates. Runs on a worker thread. Returns false (and writes nothing) when the hash differs.
+    /// </summary>
+    public bool CompleteBuffered(string expectedSha256)
+    {
+        if (_completed) throw new InvalidOperationException("Already complete.");
+        var expected = _planned.Entry.Kind == SuperDropEntryKind.File ? _planned.Entry.StreamSize : 0;
+        if (_total != expected) throw new SuperDropWriteException($"The file has {_total} bytes where {expected} were said.", _path);
+        _completed = true;
+        var own = (int)_ownLength;
+        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+        {
+            hash.AppendData(_data.AsSpan(0, own));
+            if (_big.Length > 0) hash.AppendData(_big.GetBuffer().AsSpan(0, (int)_big.Length));
+            if (!string.Equals(Convert.ToHexString(hash.GetHashAndReset()), expectedSha256, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        RequirePlain();
+        var extended = PathUtil.Extended(_path);
+        try
+        {
+            using var file = new FileStream(extended, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read, BufferSize = 1 });
+            file.Write(_data, 0, own);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new SuperDropWriteException(e is IOException && File.Exists(extended) ? "A file of that name is already there." : "A file could not be made: " + e.Message, _path);
+        }
+        var entry = _planned.Entry;
+        var mac = entry.Mac;
+        var link = entry.Kind == SuperDropEntryKind.Link ? entry.LinkTarget : null;
+        if (link is not null || SuperDropMacRules.NeedsStream(mac, null))
+        {
+            var big = mac is { Big.Count: > 0 } ? SplitBig(mac) : null;
+            _writer.WriteMacStream(_path, _planned, mac ?? new SuperDropMacData(), link, big);
+        }
+        SuperDropTreeWriter.WriteZone(_path);
+        Finish(mac);
+        _writer.NoteFinished(_path);
+        return true;
+    }
+
+    private void RequirePlain() => _writer.RequirePlainParentsOf(_planned);
 
     private List<byte[]> SplitBig(SuperDropMacData mac)
     {
@@ -381,20 +465,29 @@ public sealed class SuperDropFileSink : IDisposable
         var extended = PathUtil.Extended(_path);
         try
         {
-            if (mac?.Modified is { } modified) File.SetLastWriteTimeUtc(extended, DateTime.UnixEpoch.AddMilliseconds(Math.Clamp(modified, -62135596800000L + 86400000L, 253402300799000L - 86400000L)));
-            if (mac?.Created is { } created) File.SetCreationTimeUtc(extended, DateTime.UnixEpoch.AddMilliseconds(Math.Clamp(created, -62135596800000L + 86400000L, 253402300799000L - 86400000L)));
-            var attributes = File.GetAttributes(extended);
+            if (mac?.Modified is not null || mac?.Created is not null)
+            {
+                // one open for both dates (three opens cost 1.5 ms a file on this kind of disk)
+                using var handle = File.OpenHandle(extended, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                if (mac.Modified is { } modified) File.SetLastWriteTimeUtc(handle, DateTime.UnixEpoch.AddMilliseconds(Math.Clamp(modified, -62135596800000L + 86400000L, 253402300799000L - 86400000L)));
+                if (mac.Created is { } created) File.SetCreationTimeUtc(handle, DateTime.UnixEpoch.AddMilliseconds(Math.Clamp(created, -62135596800000L + 86400000L, 253402300799000L - 86400000L)));
+            }
             var flags = mac?.Flags ?? 0;
-            if ((flags & SuperDropMacData.Hidden) != 0) attributes |= FileAttributes.Hidden;
-            if ((flags & SuperDropMacData.Locked) != 0) attributes |= FileAttributes.ReadOnly;
-            File.SetAttributes(extended, attributes);
+            if ((flags & (SuperDropMacData.Hidden | SuperDropMacData.Locked)) != 0)
+            {
+                var attributes = File.GetAttributes(extended);
+                if ((flags & SuperDropMacData.Hidden) != 0) attributes |= FileAttributes.Hidden;
+                if ((flags & SuperDropMacData.Locked) != 0) attributes |= FileAttributes.ReadOnly;
+                File.SetAttributes(extended, attributes);
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) { }
     }
 
     public void Dispose()
     {
-        _file.Dispose();
+        _file?.Dispose();
+        if (_data is not null) { System.Buffers.ArrayPool<byte>.Shared.Return(_data); _data = null; }
         _hash.Dispose();
         _big.Dispose();
     }

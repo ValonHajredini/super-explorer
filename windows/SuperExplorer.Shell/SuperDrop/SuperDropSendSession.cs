@@ -1,4 +1,5 @@
 using System.Net;
+using System.Threading.Channels;
 using System.Security.Cryptography;
 using SuperExplorer.Core.SuperDrop;
 
@@ -271,38 +272,95 @@ internal sealed class SuperDropSendSession : SuperDropSession
 
     // ---- the files ---------------------------------------------------------------------------------------------------------
 
+    /// <summary>A small file read, and hashed, ahead of its turn (by a worker, while the line is busy with the files before it).</summary>
+    private sealed record SmallRead(byte[] Data, int Length, string Sha256);
+
+    private const int LookAheadFiles = 64;
+    private const long LookAheadBytes = 16 * 1024 * 1024;
+
     private async Task PumpAsync(CancellationToken cancel)
     {
         var id = _prepared.Offer.Id;
         var entries = _prepared.Manifest.Entries;
         var batch = new SuperDropBatch(Line);
-        var buffer = new byte[SuperDropTlsLine.MaxSendDataBytes];
-        for (var index = 0; index < entries.Count; index++)
+        // Small files are read and hashed by workers up to 64 files / 16 MiB ahead of the one being sent; the frames still go out one file after the other in list order, byte for byte as before.
+        var ahead = new Dictionary<int, Task<SmallRead>>();
+        using var workers = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount - 1, 2, 6));
+        var scan = 0;
+        long aheadBytes = 0;
+        try
         {
-            cancel.ThrowIfCancellationRequested();
-            var walked = entries[index];
-            if (walked.Entry.Kind != SuperDropEntryKind.File) continue;
-            await SendFileAsync(id, index, walked, batch, buffer, cancel).ConfigureAwait(false);
+            for (var index = 0; index < entries.Count; index++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                for (; scan < entries.Count && scan < index + LookAheadFiles && aheadBytes < LookAheadBytes; scan++)
+                {
+                    if (scan < index || !IsSmall(entries[scan])) continue;
+                    var at = entries[scan];
+                    aheadBytes += at.Entry.Size;
+                    ahead[scan] = Task.Run(() => ReadSmallAsync(at, workers, cancel), cancel);
+                }
+                var walked = entries[index];
+                if (walked.Entry.Kind != SuperDropEntryKind.File) continue;
+                Task<SmallRead>? read = null;
+                if (ahead.Remove(index, out var started)) { read = started; aheadBytes -= walked.Entry.Size; }
+                await SendFileAsync(id, index, walked, batch, read, cancel).ConfigureAwait(false);
+            }
+            await batch.FlushAsync(cancel).ConfigureAwait(false);
         }
-        await batch.FlushAsync(cancel).ConfigureAwait(false);
+        finally
+        {
+            foreach (var task in ahead.Values) { try { await task.ConfigureAwait(false); } catch (Exception) { } } // none is left running
+        }
     }
 
-    private async ValueTask SendFileAsync(string id, int index, SuperDropWalkedEntry walked, SuperDropBatch batch, byte[] buffer, CancellationToken cancel)
+    private static bool IsSmall(SuperDropWalkedEntry walked) =>
+        walked.Entry.Kind == SuperDropEntryKind.File && walked.Entry.Size <= SuperDropBatch.SmallFile && walked.BigValues is null or { Count: 0 };
+
+    private static async Task<SmallRead> ReadSmallAsync(SuperDropWalkedEntry walked, SemaphoreSlim workers, CancellationToken cancel)
+    {
+        await workers.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            var own = (int)walked.Entry.Size;
+            var data = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Max(own, 1));
+            try
+            {
+                using (var stream = SuperDropFileStamp.OpenForSending(walked.DiskPath))
+                {
+                    var got = 0;
+                    while (got < own)
+                    {
+                        var read = stream.Read(data, got, own - got);
+                        if (read == 0) throw new SuperDropSendDiskException("The file is shorter than it was listed.");
+                        got += read;
+                    }
+                    if (stream.Read(data, 0, 1) != 0) throw new SuperDropSendDiskException("The file is longer than it was listed.");
+                }
+                return new SmallRead(data, own, Convert.ToHexStringLower(SHA256.HashData(data.AsSpan(0, own))));
+            }
+            catch { System.Buffers.ArrayPool<byte>.Shared.Return(data); throw; }
+        }
+        finally { workers.Release(); }
+    }
+
+    private async ValueTask SendFileAsync(string id, int index, SuperDropWalkedEntry walked, SuperDropBatch batch, Task<SmallRead>? prefetched, CancellationToken cancel)
     {
         var own = walked.Entry.Size;
         var big = walked.BigValues;
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var fileMessage = SuperDropMessages.Frame(new SuperDropMessage.File(id, index));
         _outgoing.CurrentFile = walked.Entry.Path;
-        if (own <= SuperDropBatch.SmallFile && (big is null or { Count: 0 }))
+        if (IsSmall(walked))
         {
             // §15.7: a small file goes out in one write, with its neighbours (the frames are the same bytes as if sent one by one)
-            var small = new byte[own];
-            if (own > 0) await ReadWholeAsync(walked, small, cancel).ConfigureAwait(false);
-            hash.AppendData(small);
-            batch.Add(fileMessage);
-            if (own > 0) batch.Add(SuperDropFrame.Data(0, small).Encode());
-            batch.Add(SuperDropMessages.Frame(new SuperDropMessage.FileEnd(id, index, Convert.ToHexStringLower(hash.GetHashAndReset()))));
+            var small = prefetched is not null ? await prefetched.ConfigureAwait(false) : await Task.Run(() => ReadSmallAsync(walked, _readers, cancel), cancel).ConfigureAwait(false);
+            try
+            {
+                batch.Add(fileMessage);
+                if (own > 0) batch.Add(SuperDropFrame.Data(0, small.Data.AsSpan(0, small.Length).ToArray()).Encode());
+                batch.Add(SuperDropMessages.Frame(new SuperDropMessage.FileEnd(id, index, small.Sha256)));
+            }
+            finally { System.Buffers.ArrayPool<byte>.Shared.Return(small.Data); }
             await batch.MaybeFlushAsync(cancel).ConfigureAwait(false);
             Progress(own);
             _outgoing.FilesDone++;
@@ -310,21 +368,46 @@ internal sealed class SuperDropSendSession : SuperDropSession
         }
         await batch.FlushAsync(cancel).ConfigureAwait(false);
         await Line.WriteFramesAsync(fileMessage, cancel).ConfigureAwait(false);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long offset = 0;
         await using (var stream = SuperDropFileStamp.OpenForSending(walked.DiskPath))
         {
-            while (offset < own)
+            // Two stages side by side: this task reads and hashes (SHA-256 is the slow part, and cannot be split), a second one encrypts and writes the frames. At most four 1 MiB pieces are in flight.
+            var pieces = Channel.CreateBounded<(byte[] Buffer, int Length, long Offset)>(new BoundedChannelOptions(4) { SingleReader = true, SingleWriter = true });
+            using var stopReading = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            var reader = Task.Run(async () =>
             {
-                cancel.ThrowIfCancellationRequested();
-                var want = (int)Math.Min(buffer.Length, own - offset);
-                var read = await stream.ReadAsync(buffer.AsMemory(0, want), cancel).ConfigureAwait(false);
-                if (read == 0) throw new SuperDropSendDiskException("The file is shorter than it was listed.");
-                hash.AppendData(buffer, 0, read);
-                await Line.WriteDataFrameAsync(offset, buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
-                offset += read;
-                Progress(read);
+                try
+                {
+                    long at = 0;
+                    while (at < own)
+                    {
+                        stopReading.Token.ThrowIfCancellationRequested();
+                        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(SuperDropTlsLine.MaxSendDataBytes);
+                        var want = (int)Math.Min(SuperDropTlsLine.MaxSendDataBytes, own - at);
+                        var read = await stream.ReadAsync(buffer.AsMemory(0, want), stopReading.Token).ConfigureAwait(false);
+                        if (read == 0) throw new SuperDropSendDiskException("The file is shorter than it was listed.");
+                        hash.AppendData(buffer, 0, read);
+                        await pieces.Writer.WriteAsync((buffer, read, at), stopReading.Token).ConfigureAwait(false);
+                        at += read;
+                    }
+                    if (await stream.ReadAsync(new byte[1], stopReading.Token).ConfigureAwait(false) != 0) throw new SuperDropSendDiskException("The file is longer than it was listed.");
+                    pieces.Writer.Complete();
+                }
+                catch (Exception e) { pieces.Writer.TryComplete(e); }
+            }, CancellationToken.None);
+            try
+            {
+                await foreach (var piece in pieces.Reader.ReadAllAsync(cancel).ConfigureAwait(false))
+                {
+                    try { await Line.WriteDataFrameAsync(piece.Offset, piece.Buffer.AsMemory(0, piece.Length), cancel).ConfigureAwait(false); }
+                    finally { System.Buffers.ArrayPool<byte>.Shared.Return(piece.Buffer); }
+                    offset = piece.Offset + piece.Length;
+                    Progress(piece.Length);
+                }
             }
-            if (await stream.ReadAsync(buffer.AsMemory(0, 1), cancel).ConfigureAwait(false) != 0) throw new SuperDropSendDiskException("The file is longer than it was listed.");
+            catch (ChannelClosedException e) when (e.InnerException is not null) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw(); }
+            finally { stopReading.Cancel(); await reader.ConfigureAwait(false); }
         }
         if (big is not null)
         {
@@ -344,19 +427,7 @@ internal sealed class SuperDropSendSession : SuperDropSession
         _outgoing.FilesDone++;
     }
 
-    private static async ValueTask ReadWholeAsync(SuperDropWalkedEntry walked, byte[] into, CancellationToken cancel)
-    {
-        await using var stream = SuperDropFileStamp.OpenForSending(walked.DiskPath);
-        var got = 0;
-        while (got < into.Length)
-        {
-            var read = await stream.ReadAsync(into.AsMemory(got), cancel).ConfigureAwait(false);
-            if (read == 0) throw new SuperDropSendDiskException("The file is shorter than it was listed.");
-            got += read;
-        }
-        if (await stream.ReadAsync(new byte[1], cancel).ConfigureAwait(false) != 0) throw new SuperDropSendDiskException("The file is longer than it was listed.");
-    }
-
+    private readonly SemaphoreSlim _readers = new(2, 2);
     private void Progress(long bytes)
     {
         var total = Interlocked.Add(ref _sentBytes, bytes);
@@ -419,7 +490,7 @@ internal sealed class SuperDropSendHandle
 /// <summary>Small files and their neighbours in one write (§15.7): about 512 KiB or 64 files.</summary>
 internal sealed class SuperDropBatch(SuperDropTlsLine line)
 {
-    public const int SmallFile = 64 * 1024;
+    public const int SmallFile = 256 * 1024;
     private const int MaxBytes = 512 * 1024, MaxFiles = 64;
     private readonly MemoryStream _buffer = new();
     private int _files;
