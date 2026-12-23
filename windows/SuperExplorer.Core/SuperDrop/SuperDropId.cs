@@ -70,6 +70,24 @@ public sealed class SuperDropId : IEquatable<SuperDropId>, IComparable<SuperDrop
         return true;
     }
 
+    /// <summary>The ID an instance name names (§1.3). A name mDNS made unique with " (2)" is read too: the suffix is dropped. Null for anything else.</summary>
+    public static SuperDropId? ParseInstanceName(string? name)
+    {
+        if (name is null || !name.StartsWith(InstancePrefix, StringComparison.Ordinal)) return null;
+        var rest = name[InstancePrefix.Length..];
+        var space = rest.IndexOf(' ');
+        if (space >= 0)
+        {
+            var suffix = rest[space..];
+            if (!suffix.StartsWith(" (", StringComparison.Ordinal) || !suffix.EndsWith(')') || suffix.Length <= 3) return null;
+            if (!suffix[2..^1].All(c => c is >= '0' and <= '9')) return null;
+            rest = rest[..space];
+        }
+        if (rest.Length != 32) return null;
+        var grouped = string.Join('-', Enumerable.Range(0, 4).Select(i => rest.Substring(i * 8, 8)));
+        return TryParse(grouped, out var id) ? id : null;
+    }
+
     private static string Encode(byte[] bytes)
     {
         var text = new char[32];
