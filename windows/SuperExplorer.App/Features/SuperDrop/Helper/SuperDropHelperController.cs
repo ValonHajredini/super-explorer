@@ -258,7 +258,7 @@ internal sealed partial class SuperDropHelperController
             PreferredPort = e2e && int.TryParse(Environment.GetEnvironmentVariable("SE_SUPERDROP_DEFAULT_PORT"), out var port) ? port : null,
             AppVersion = ownVersion.Length > 0 ? AppInfo.ParseInformationalVersion(ownVersion).Version : null,
             // capabilities are earned: the helper has no resume records of the app's kind, no pairing and one line
-            Capabilities = SuperDropEngineCapabilities.None,
+            Capabilities = new SuperDropEngineCapabilities { Resume = true, Pair = false, Lines = 1 }, // Pair stays off: a pairing needs a person and a writable trust store, and the helper only reads it
             // a resume for a transfer this engine does not hold may be the app's: "later", never "unknown" (§13.8)
             AnswerUnknownResumeAsLater = true,
         };
@@ -356,7 +356,7 @@ internal sealed partial class SuperDropHelperController
         shuttingDown = true;
         List<SuperDropEngine> all;
         lock (gate) all = [.. engines];
-        foreach (var e in all) foreach (var i in e.Incoming.Where(i => !i.IsFinished)) e.Cancel(i.TransferId);
+        foreach (var e in all) { try { e.PauseAllAsync().Wait(TimeSpan.FromSeconds(4)); } catch (Exception ex) when (ex is AggregateException or ObjectDisposedException or InvalidOperationException) { } } // paused, not cancelled: the other computer continues it (here or in the app)
         foreach (var id in notified.ToList()) Notifier.Remove(id);
         var quiet = transport;
         transport = null;
