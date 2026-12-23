@@ -53,7 +53,11 @@ public sealed partial class SuperDropExchanges
         queue = DispatcherQueue.GetForCurrentThread() ?? throw new InvalidOperationException("Super Drop's exchanges start on the UI thread.");
         center = TransferCenter.For(services);
         Notifier = new SuperDropNoNotifier();
+        SuperDropToastLaunch.Arrived += () => queue.TryEnqueue(TakeToastLaunches);
+        queue.TryEnqueue(TakeToastLaunches);
     }
+
+    private void TakeToastLaunches() { foreach (var launch in SuperDropToastLaunch.Take()) ToastActivatedByLaunch(launch); }
 
     public AppServices Services => services;
     public SuperDropEngine? Engine => engine;
@@ -87,8 +91,9 @@ public sealed partial class SuperDropExchanges
     {
         service = owner;
         history = new SuperDropHistoryStore(new SuperDropSettingsFiles(services.Environment.UserData), isApp: true);
-        try { engine = new SuperDropEngine(Options(owner)); }
-        catch (NotImplementedException) { engine = null; return null; } // until the sessions lane's engine is merged
+        engine = new SuperDropEngine(Options(owner));
+        InstallNotifier();
+        UpdateNotificationNotice();
         engine.ListChanged += () => queue.TryEnqueue(SyncAll);
         engine.QuestionAsked += incoming => queue.TryEnqueue(() => { Watching(incoming); Sync(incoming); });
         engine.PairingAsked += info => queue.TryEnqueue(() => OnPairing(info));

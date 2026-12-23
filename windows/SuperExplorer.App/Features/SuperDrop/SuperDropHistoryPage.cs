@@ -63,7 +63,7 @@ public sealed class SuperDropHistoryPage : ISuperDropPage
         foreach (var width in Columns) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
         string[] words = entry is null
             ? ["When", "Computer", "Files", "Result", ""]
-            : [entry.Date.LocalDateTime.ToString("f"), SuperDropHistoryText.Peer(entry), SuperDropHistoryText.Summary(entry), SuperDropHistoryText.Outcome(entry), ""];
+            : [entry.Date.LocalDateTime.ToString("g"), SuperDropHistoryText.Peer(entry), SuperDropHistoryText.Summary(entry), SuperDropHistoryText.Outcome(entry), ""];
         string[] ids = ["when", "peer", "what", "outcome", ""];
         for (var i = 0; i < 4; i++)
         {
