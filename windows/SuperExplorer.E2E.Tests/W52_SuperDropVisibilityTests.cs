@@ -5,6 +5,7 @@ using static SuperExplorer.E2E.Tests.SuperDropFixtures;
 namespace SuperExplorer.E2E.Tests;
 
 /// <summary>w_52 · who can see this PC, per network, and where received files go.</summary>
+[Collection("SuperDropMap")] // real mouse and windows: the map's classes take turns
 public class W52_SuperDropVisibilityTests
 {
     [Fact]
@@ -122,6 +123,29 @@ public class W52_SuperDropVisibilityTests
             await app.CommandAsync("superdrop.e2e-network-refresh");
             var fell = await app.WaitUntilStateAsync("fallback", s => s.Feature("superdrop").GetProperty("receiveFolder").GetProperty("folder").GetString()!.EndsWith("Downloads"));
             Assert.NotNull(fell.Feature("superdrop").GetProperty("receiveFolder").GetProperty("notice").GetString());
+        });
+    }
+
+    [Fact]
+    public async Task TheListenerMovesToTheDefaultPortWhenThisPcStopsBeingHidden()
+    {
+        using var network = Network();
+        using var files = Fixture.Make();
+        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        var wanted = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop(); // free, and the one this run calls "the default"
+        await SuperExplorerApp.WithAppsAsync([Computer(network, files, "Cafe-PC", networkId: "cafe:public", more: new Dictionary<string, string> { ["SE_SUPERDROP_DEFAULT_PORT"] = wanted.ToString() })], async group =>
+        {
+            var app = group[0];
+            await app.OpenMap();
+            await app.WaitUntilStateAsync("listening", s => s.Feature("superdrop").GetProperty("listening").GetBoolean());
+            var hidden = (await app.Drop()).GetProperty("port").GetInt32();
+            Assert.NotEqual(wanted, hidden); // Nobody: any port
+            await app.ClickAsync("superdrop.network-line.everyone");
+            var moved = await app.WaitUntilStateAsync("on the default port", s => s.Feature("superdrop").GetProperty("port").GetInt32() == wanted);
+            Assert.True(moved.Feature("superdrop").GetProperty("advertising").GetBoolean());
+            Assert.Contains(":" + wanted, moved.Feature("superdrop").GetProperty("me").GetProperty("address").GetString()); // the address line says the new port
         });
     }
 }

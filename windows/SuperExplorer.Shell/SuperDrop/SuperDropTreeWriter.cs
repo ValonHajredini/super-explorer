@@ -137,9 +137,29 @@ public sealed class SuperDropTreeWriter : IDisposable
         if (paths.Length == 0) return;
         Parallel.ForEach(paths, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) }, path =>
         {
-            using var handle = File.OpenHandle(PathUtil.Extended(path), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-            RandomAccess.FlushToDisk(handle);
+            var extended = PathUtil.Extended(path);
+            FileAttributes? restore = null;
+            try
+            {
+                try { FlushPath(extended); }
+                catch (UnauthorizedAccessException)
+                {
+                    // a locked (read-only) file cannot be opened for writing: lift the flag for the flush and put it back
+                    var attributes = File.GetAttributes(extended);
+                    if (!attributes.HasFlag(FileAttributes.ReadOnly)) throw;
+                    restore = attributes;
+                    File.SetAttributes(extended, attributes & ~FileAttributes.ReadOnly);
+                    FlushPath(extended);
+                }
+            }
+            finally { if (restore is { } was) File.SetAttributes(extended, was); }
         });
+    }
+
+    private static void FlushPath(string extended)
+    {
+        using var handle = File.OpenHandle(extended, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        RandomAccess.FlushToDisk(handle);
     }
 
     private static void CheckPlainFolder(string path)

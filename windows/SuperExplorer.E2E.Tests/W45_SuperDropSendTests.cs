@@ -128,4 +128,20 @@ public class W45_SuperDropSendTests
         Assert.Equal("mine", File.ReadAllText(Path.Combine(pair.Downloads, "Same.txt")));
         Assert.Equal("theirs", File.ReadAllText(Path.Combine(pair.Downloads, "Same 2.txt")));
     }
+
+    [Fact]
+    public async Task CtrlZTakesWhatArrivedBackOutOfDownloads()
+    {
+        await using var pair = await Pair.StartAsync();
+        pair.SenderFiles.Write("Undo.txt", "take me back");
+        await pair.SendAsync(pair.SenderFiles.At("Undo.txt"));
+        await pair.Receiver.WaitUntilAsync("the question", e => e.WithId("superdrop.question.map.accept") != null, TimeSpan.FromSeconds(20));
+        await pair.Receiver.InvokeAsync("superdrop.question.map.accept");
+        await pair.Receiver.WaitUntilStateAsync("saved", s => s.Feature("superdrop").GetProperty("incoming").EnumerateArray().Any(i => i.GetProperty("state").GetString() == "saved"), TimeSpan.FromSeconds(30));
+        var landed = Path.Combine(pair.Downloads, "Undo.txt");
+        Assert.True(File.Exists(landed));
+        await pair.Receiver.ClickAsync("tab:0");
+        await pair.Receiver.WithInputAsync(() => pair.Receiver.KeyAsync("ctrl+z"));
+        await pair.Receiver.WaitUntilAsync("gone", _ => !File.Exists(landed), TimeSpan.FromSeconds(20));
+    }
 }

@@ -32,6 +32,9 @@ public static class Program
         return 0;
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int MessageBoxW(nint hwnd, string text, string caption, uint type);
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -59,9 +62,20 @@ public static class Program
         var key = InstanceKey.For(Environment.UserData);
         // the installer's way of asking the running app to end (it has no other way to a window that may be busy): see QuitRequest
         if (args.Contains(QuitRequest.Argument)) return QuitRequest.Run(key);
-        if (SingleInstance.TryBecomePrimary(key) is not { } instance)
-            return SingleInstance.Send(key, hand, TimeSpan.FromSeconds(15)) ? 0 : 1;
-        instance.Listen(message => { if (QuitRequest.IsQuit(message)) OutsideRequests.Shared.RequestQuit(); else OutsideRequests.Shared.Receive(message); });
+        // the place may still be held by a copy that is closing: ask for it, and hand the folders over, until 15 s are over
+        if (SingleInstance.Acquire(key, hand, TimeSpan.FromSeconds(15), out var handedOver) is not { } instance)
+        {
+            if (handedOver) return 0; // the running copy took the folders (and said so)
+            Console.Error.WriteLine("another copy holds this user data and did not answer within 15 s");
+            if (!Environment.IsE2E) MessageBoxW(0, "Super Explorer is already running but is not answering. Wait a moment or end it in Task Manager, then open it again.", "Super Explorer", 0x10);
+            return 1;
+        }
+        instance.Listen(message =>
+        {
+            if (QuitRequest.IsQuit(message)) OutsideRequests.Shared.RequestQuit();
+            else if (Features.SuperDrop.SuperDropToastLaunch.Note(message.Arguments)) { }
+            else OutsideRequests.Shared.Receive(message);
+        });
         OutsideRequests.Shared.Receive(hand); // this launch's own folders wait for the saved windows like any other
         Features.SuperDrop.Helper.SuperDropAppHandOver.Begin(Environment); // app.lock, the Run value, the helper (w_56)
         XamlCheckProcessRequirements();

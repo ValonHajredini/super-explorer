@@ -68,6 +68,8 @@ internal sealed partial class SuperDropHelperController
     private DateTime lastBundleCheck = DateTime.MinValue;
     private bool buildIsCurrent = true, replacedByNewer, pretendUpdated, turnedOff, asleep;
     private DateTime? lastQuiet;
+    /// <summary>One lock owns the transport, the engine and the lock files' state: the look thread, the tray's commands and the test pipe never change them at once.</summary>
+    private readonly object stateGate = new();
 
     public SuperDropHelperController(AppEnvironment env, SuperDropTrayIcon tray, ISuperDropHelperRunValue run, string exePath)
     {
@@ -127,9 +129,11 @@ internal sealed partial class SuperDropHelperController
         while (!shuttingDown)
         {
             try { Look(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or System.Net.Sockets.SocketException or Org.BouncyCastle.Tls.TlsException)
+            catch (Exception e) when (e is not (OutOfMemoryException or StackOverflowException))
             {
+                // the loop goes on whatever happened: a helper that stops looking would never answer the app again
                 problem = "Super Drop had a problem: " + e.GetType().Name;
+                try { Console.Error.WriteLine("superdrop helper: look failed: " + e.GetType().Name); } catch (IOException) { }
             }
             try { signal!.WaitOne(TimeSpan.FromSeconds(SuperDropHandOverRules.PollSeconds)); }
             catch (ObjectDisposedException) { return; }
@@ -143,6 +147,11 @@ internal sealed partial class SuperDropHelperController
 
     /// <summary>Decide from the switch, the app's lock and the file on disk; act on a change of role.</summary>
     private void Look()
+    {
+        lock (stateGate) LookLocked();
+    }
+
+    private void LookLocked()
     {
         if (shuttingDown) return;
         looks++;
@@ -220,6 +229,7 @@ internal sealed partial class SuperDropHelperController
         network = NetworkState.Announcing;
         announcedMode = null;
         ReannounceIfChanged();
+        AttachNetwork(transport);
     }
 
     private ISuperDropTransport MakeTransport()
@@ -273,6 +283,9 @@ internal sealed partial class SuperDropHelperController
     /// <summary>A change of mode, name or colour is announced (or withdrawn) within a look.</summary>
     private void ReannounceIfChanged()
     {
+        var transport = this.transport;
+        var engine = this.engine;
+        var identity = this.identity;
         if (network != NetworkState.Announcing || transport is null || engine is null || identity is null) return;
         var profile = Profile();
         var profileChanged = profile != announcedProfile;
@@ -310,6 +323,7 @@ internal sealed partial class SuperDropHelperController
             quiet.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
         old?.StopListeningAsync().GetAwaiter().GetResult();
+        QuietTheWatch(); // the radio too goes before the name is let go (§22.6)
         announcingLock.Unlock();
         network = NetworkState.Stopped;
         announcedMode = null;
@@ -330,6 +344,11 @@ internal sealed partial class SuperDropHelperController
 
     /// <summary>Leave: the switch is off, or this build was replaced. Everything is closed first.</summary>
     private void Quit(bool relaunch)
+    {
+        lock (stateGate) QuitLocked(relaunch);
+    }
+
+    private void QuitLocked(bool relaunch)
     {
         if (shuttingDown) return;
         shuttingDown = true;
@@ -489,11 +508,13 @@ internal sealed partial class SuperDropHelperController
         object? posted = null;
         if (Notifier is SuperDropRecordingNotifier r) { lock (r.Posted) posted = new { questions = r.Posted.ToList(), removed = r.Removed.ToList(), outcomes = r.Outcomes.ToList() }; recording = r.Name; }
         var open = OpenQuestions();
+        var t = transport;
+        var en = engine;
         return new
         {
             pid = Environment.ProcessId, role = role.ToString().ToLowerInvariant(), network = network.ToString().ToLowerInvariant(), problem, looks, announcements,
-            id = identity?.Id.Text, name, mode = mode.Token(), announcing = transport?.Status.Announcing ?? false, port = engine is null ? 0 : engine.Port,
-            transport = transport?.GetType().Name, engines = all.Count, ownVersion, buildIsCurrent, turnedOff, shuttingDown, asleep,
+            id = identity?.Id.Text, name, mode = mode.Token(), announcing = t?.Status.Announcing ?? false, port = en?.Port ?? 0,
+            transport = t?.GetType().Name, engines = all.Count, ownVersion, buildIsCurrent, turnedOff, shuttingDown, asleep,
             locks = new { app = appLock.IsHeldByAnother(), announcing = announcingLock.IsHeld, helper = helperLock.IsHeld },
             tray = new { shown = tray.IsShown, dot = tray.HasDot, tooltip = tray.Tooltip, adds = tray.Adds, commands = tray.CommandsRun, lines = tray.Menu.Select(l => new { id = l.Id, text = l.Text, enabled = l.Enabled, kind = l.Kind.ToString().ToLowerInvariant() }) },
             questions = open.Select(q => new { id = q.TransferId, from = q.Peer.Name, peer = q.Peer.Id.Text, what = What(q), state = q.State.ToString() }),

@@ -53,6 +53,8 @@ public static class SuperDropSeams
 {
     public static ContributionList<SuperDropNodeContribution> NodeBelow { get; } = new();
     public static ContributionList<SuperDropCardContribution> TopCards { get; } = new();
+    /// <summary>Small things at the bottom of the map (the links "Don't see a computer?" and "Connect by address…").</summary>
+    public static ContributionList<SuperDropCardContribution> Footer { get; } = new();
     public static ContributionList<SuperDropMenuContribution> NodeMenu { get; } = new();
     public static ContributionList<SuperDropStateContribution> StateExtras { get; } = new();
 
@@ -90,6 +92,8 @@ public static class SuperDropSeams
 
     /// <summary>The maps draw again (something under a node or on top of the map changed).</summary>
     public static event Action? Refreshed;
+    /// <summary>Counts every Refresh: a view that draws from the seams skips a redraw while this and its own facts are unchanged.</summary>
+    public static int Version { get; private set; }
     public static int RefreshCount { get; private set; }
-    public static void Refresh() { RefreshCount++; Refreshed?.Invoke(); }
+    public static void Refresh() { Version++; RefreshCount++; Refreshed?.Invoke(); }
 }

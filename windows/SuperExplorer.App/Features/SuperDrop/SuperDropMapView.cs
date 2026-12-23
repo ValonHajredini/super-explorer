@@ -25,6 +25,7 @@ public sealed class SuperDropMapView : IPaneView
     private readonly SuperDropService service;
     private readonly Grid root = new() { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly SelectorBar switcher = new() { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly StackPanel footer = new() { Spacing = 4, Margin = new Thickness(12, 0, 12, 6) };
     private readonly StackPanel cards = new() { Spacing = 6, Margin = new Thickness(12, 8, 12, 0) };
     private readonly ScrollViewer scroll = new()
     {
@@ -52,6 +53,7 @@ public sealed class SuperDropMapView : IPaneView
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var mapItem = new SelectorBarItem { Text = "Map", Tag = SuperDropPage.Map };
         var listItem = new SelectorBarItem { Text = "List", Tag = SuperDropPage.List };
@@ -92,6 +94,8 @@ public sealed class SuperDropMapView : IPaneView
         }
         Grid.SetRow(noticeHost, 3);
         root.Children.Add(noticeHost);
+        Grid.SetRow(footer, 4);
+        root.Children.Add(footer);
 
         canvas.RightTapped += (_, args) =>
         {
@@ -193,14 +197,24 @@ public sealed class SuperDropMapView : IPaneView
             AutomationProperties.SetAutomationId(element!, "superdrop.card:" + id);
             cards.Children.Add(element!);
         }
+        footer.Children.Clear();
+        foreach (var made2 in SuperDropSeams.Footer.Items.Select(c => c.Create(window)).Where(e => e is not null)) footer.Children.Add(made2!);
     }
+
+    private string? noticeDrawn;
+    private double autoOffset;
 
     private void RenderNotice()
     {
-        var notices = service.OwnNotices().Concat(SuperDropSeams.PostedNotices).OrderBy(n => n.Order).ToList();
+        // offers (order 20 and up) wait while a card, the checklist or the history is in the way
+        var inTheWay = cards.Children.Count > 0 || service.Settings.Page == SuperDropPage.History;
+        var notices = service.OwnNotices().Concat(SuperDropSeams.PostedNotices).Where(n => !inTheWay || n.Order < 20).OrderBy(n => n.Order).ToList();
         NoticeShown = notices.FirstOrDefault()?.Id;
         NoticesWaiting = notices.Skip(1).Select(n => n.Id).ToList();
-        if (notices.FirstOrDefault() is not { } notice) { noticeHost.Child = null; noticeHost.Visibility = Visibility.Collapsed; return; }
+        if (notices.FirstOrDefault() is not { } notice) { noticeHost.Child = null; noticeHost.Visibility = Visibility.Collapsed; noticeDrawn = null; return; }
+        var noticeFacts = $"{notice.Id}|{notice.Text}|{string.Join(',', notice.Buttons.Select(b => b.Id + b.Title))}|{root.ActualTheme}";
+        if (noticeFacts == noticeDrawn && noticeHost.Child is not null) return;
+        noticeDrawn = noticeFacts;
         noticeHost.Visibility = Visibility.Visible;
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -264,6 +278,7 @@ public sealed class SuperDropMapView : IPaneView
         var height = Math.Max(roomH - 4, need.Height);
         canvas.Width = width;
         canvas.Height = height;
+        var overflows = need.Height > roomH;
         centre = (width / 2, SuperDropMapPlan.TopMargin + (height - SuperDropMapPlan.TopMargin - SuperDropMapPlan.BottomMargin) / 2);
 
         // the rings and the empty card are redrawn; the nodes stay the same elements (the one with the keyboard keeps it)
@@ -294,6 +309,19 @@ public sealed class SuperDropMapView : IPaneView
             canvas.Children.Remove(nodes[gone].Element);
             nodes.Remove(gone);
         }
+
+        // not room enough for the whole map under the cards and the notice: the rings are as small as the words allow, and the view starts where this PC's block is whole
+        // (scrolling is the last resort; the middle, and every name beside it, is never what is hidden)
+        if (overflows)
+        {
+            var offset = Math.Max(0, centre.Cy + 140 - roomH);
+            if (scroll.VerticalOffset < 1 || Math.Abs(scroll.VerticalOffset - autoOffset) < 1)
+            {
+                autoOffset = offset;
+                scroll.DispatcherQueue.TryEnqueue(() => scroll.ChangeView(null, offset, null, true));
+            }
+        }
+        else autoOffset = 0;
 
         // the rings stop short of the discs and their words (they run behind nothing)
         var blocks = new List<Windows.Foundation.Rect>
@@ -417,14 +445,21 @@ internal sealed class SuperDropMeView
         this.service = service;
         AutomationProperties.SetAutomationId(stack, "superdrop.me");
         stack.IsTabStop = false;
+        stack.RightTapped += (_, args) => { args.Handled = true; SuperDropMenus.ForMe(window, service).ShowAt(stack, args.GetPosition(stack)); };
     }
 
     public FrameworkElement Element => stack;
 
+    private string? drawn;
+
     public void Update(FrameworkElement scope)
     {
+        if (service.MyId is not { } id) { stack.Children.Clear(); return; }
+        // drawn again only when something it shows changed: a press that straddles a redraw would never become a click
+        var facts = $"{id.Text}|{service.MyName}|{service.Profile.Colour}|{SuperDropMapText.VisibilityText(service.VisibilityState)}|{service.MyAddressText}|{scope.ActualTheme}|{SuperDropSeams.Version}";
+        if (facts == drawn) return;
+        drawn = facts;
         stack.Children.Clear();
-        if (service.MyId is not { } id) return;
         var icon = new SuperDropIdenticon(id, service.Profile.Colour);
         var disc = SuperDropLook.Disc(scope, SuperDropLook.Identicon(scope, icon, 11), 96, selected: false);
         stack.Children.Add(disc);
@@ -450,7 +485,6 @@ internal sealed class SuperDropMeView
             stack.Children.Add(text);
         }
         AutomationProperties.SetName(stack, SuperDropMapText.MeLabel(service.MyName, id, stateText));
-        stack.ContextFlyout = SuperDropMenus.ForMe(window, service);
     }
 }
 
@@ -464,6 +498,8 @@ internal sealed class SuperDropNodeView
     private bool pressed, dragging;
     private Windows.Foundation.Point start, offset;
     private SuperDropId id = null!;
+    private SuperDropPeerView? current;
+    private string? drawn;
 
     public Button Button { get; } = new()
     {
@@ -488,6 +524,14 @@ internal sealed class SuperDropNodeView
         SuperDropSeams.DecorateNode?.Invoke(window, Button, () => service.Peer(id));
         Button.GotFocus += (_, _) => { if (Button.FocusState == FocusState.Keyboard && service.Selected != id) map.Select(id); };
         Button.KeyDown += OnKeyDown;
+        // a Button does not open its ContextFlyout for a right-click by itself in every case: asked for here, shown where the pointer is
+        Button.RightTapped += (_, args) =>
+        {
+            if (current is null) return;
+            args.Handled = true;
+            map.Select(id);
+            SuperDropMenus.ForPeer(window, service, current).ShowAt(Button, args.GetPosition(Button));
+        };
     }
 
     public FrameworkElement Element => Button;
@@ -505,6 +549,10 @@ internal sealed class SuperDropNodeView
     public void Update(SuperDropPeerView peer, FrameworkElement scope, bool selected)
     {
         id = peer.Id;
+        current = peer;
+        var facts = $"{peer.Name}|{peer.Subtitle}|{peer.Label}|{peer.Trusted}|{peer.Blocked}|{peer.Offline}|{peer.AnotherNetwork}|{peer.LookalikeOf}|{peer.LastSeenText}|{peer.CanSend}|{peer.WhyNot}|{peer.ReachedThrough}|{peer.Hello.Colour}|{selected}|{scope.ActualTheme}|{SuperDropSeams.Version}";
+        if (facts == drawn) return;
+        drawn = facts;
         Button.Tag = peer.Id;
         var grey = peer.Offline || peer.AnotherNetwork || peer.Blocked;
         var stack = new StackPanel { Width = SuperDropArrangement.NodeWidth, Spacing = 2 };
@@ -543,7 +591,7 @@ internal sealed class SuperDropNodeView
         AutomationProperties.SetAutomationId(Button, "superdrop.peer:" + peer.Id.Text);
         AutomationProperties.SetName(Button, peer.Label);
         ToolTipService.SetToolTip(Button, "ID " + peer.Id.Text);
-        Button.ContextFlyout = SuperDropMenus.ForPeer(window, service, peer);
+        current = peer;
         Button.Opacity = peer.Blocked ? 0.7 : 1;
     }
 

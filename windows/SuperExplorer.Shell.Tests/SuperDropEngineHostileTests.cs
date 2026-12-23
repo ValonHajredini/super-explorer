@@ -6,6 +6,7 @@ using Xunit.Abstractions;
 namespace SuperExplorer.Shell.Tests;
 
 /// <summary>A peer written by hand on the real line that breaks the rules: the engine closes the line, answers nothing it must not, and leaves nothing behind.</summary>
+[Collection("SuperDropEngine")]
 public class SuperDropEngineHostileTests(ITestOutputHelper output)
 {
     private static SuperDropEntry File(string path, long size) => new(path, SuperDropEntryKind.File, size);
@@ -235,5 +236,58 @@ public class SuperDropEngineHostileTests(ITestOutputHelper output)
             Assert.True(await peer.ClosedAsync());
         }
         await AssertNothingLeftAsync(b);
+    }
+}
+
+[Collection("SuperDropEngine")]
+public class SuperDropEngineWorkersTests
+{
+    [Fact]
+    public async Task ABadHashAmongManySmallFilesIsBlamedOnTheRightOneAndNothingStays()
+    {
+        await using var rig = new EngineRig();
+        var b = await rig.NodeAsync("B");
+        await using var peer = await RawPeer.ConnectAsync(b);
+        await peer.SendHello();
+        await peer.ExpectAsync<SuperDropMessage.Hello>();
+        const int count = 400, bad = 301;
+        var entries = Enumerable.Range(0, count).Select(i => new SuperDropEntry($"f{i:D4}.txt", SuperDropEntryKind.File, 10 + i % 90)).ToList();
+        var (offer, parts) = RawPeer.Offer(entries);
+        await peer.Send(offer);
+        foreach (var part in parts) await peer.Send(part);
+        var q = await b.NextQuestionAsync();
+        b.Engine.Answer(q.TransferId, SuperDropAnswer.Accept, SuperDropAnswerRoute.Test);
+        await peer.ExpectAsync<SuperDropMessage.Accept>();
+        for (var i = 0; i < count; i++)
+        {
+            var data = Enumerable.Range(0, (int)entries[i].Size).Select(n => (byte)(n + i)).ToArray();
+            await peer.Send(new SuperDropMessage.File(offer.Id, i));
+            await peer.SendData(0, data);
+            var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(data));
+            await peer.Send(new SuperDropMessage.FileEnd(offer.Id, i, i == bad ? new string('0', 64) : hash));
+        }
+        var error = await peer.ExpectAsync<SuperDropMessage.Error>();
+        Assert.Equal("checksum", error.Code);
+        Assert.Equal(bad, error.Index);
+        await EngineRig.WaitAsync(() => q.IsFinished, "ends", 20);
+        await EngineRig.WaitAsync(() => EngineRig.Left(b.Inbox.Path).Count == 0, "nothing stays: " + string.Join(",", EngineRig.Left(b.Inbox.Path).Take(5)), 20);
+    }
+
+    [Fact]
+    public async Task ACancelWhileWorkersAreStillFinishingFilesRemovesEverything()
+    {
+        await using var rig = new EngineRig();
+        var a = await rig.NodeAsync("A");
+        var b = await rig.NodeAsync("B");
+        var fx = rig.Folder();
+        for (var i = 0; i < 1500; i++) fx.File($"d/f{i:D4}.txt", new string('x', 1000 + i % 500));
+        var sent = a.Send(b, fx.At("d"));
+        var q = await b.NextQuestionAsync();
+        b.Engine.Answer(q.TransferId, SuperDropAnswer.Accept, SuperDropAnswerRoute.Test);
+        await EngineRig.WaitAsync(() => q.FilesDone > 200, "workers are busy", 60);
+        b.Engine.Cancel(q.TransferId);
+        await EngineRig.WaitAsync(() => q.IsFinished && sent.IsFinished, "both end", 30);
+        await Task.Delay(500);
+        Assert.Empty(EngineRig.Left(b.Inbox.Path));
     }
 }

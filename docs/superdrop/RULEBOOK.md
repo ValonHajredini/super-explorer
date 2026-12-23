@@ -300,7 +300,7 @@ Everything after the handshake is a sequence of **frames** in each direction:
 
 1. The **first frame in each direction** is `{"t":"hello","v":[1],"name":"…","os":"mac"}` — `v` the list of protocol versions the
    computer speaks (this book is version **1**), `name` the computer's own name (§2.2: cleaned and cut to the same length as the one
-   in the announcement; text only), `os` `mac` or `windows` (anything else is shown as "computer"). Both sides send it at once, without
+   in the announcement; text only), `os` `mac` or `win` (the tokens the Mac app sends and reads; a reader also accepts `windows`; anything else is shown as "computer"). Both sides send it at once, without
    waiting for the other.
 2. Both sides take the **highest version in both lists**. None in common: the side that notices sends `{"t":"error","code":"version"}`
    and closes. This book adds nothing to a version already published; a change that an old reader cannot ignore gets a new version number.

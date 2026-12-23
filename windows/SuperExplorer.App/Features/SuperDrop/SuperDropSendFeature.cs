@@ -41,6 +41,8 @@ public sealed class SuperDropSendFeature : Feature
         });
         SuperDropSeams.SendFiles = (window, peer) => SuperDropSending.SendAsync(window, peer, folders: false);
         SuperDropSeams.TopCards.Add(new SuperDropCardContribution("superdrop.questions", 10, window => SuperDropSending.Cards(window)));
+        SuperDropSeams.TopCards.Add(new SuperDropCardContribution("superdrop.why", 800, window => SuperDropWhy.Panel(window)));
+        SuperDropSeams.Footer.Add(new SuperDropCardContribution("superdrop.why-link", 900, window => SuperDropWhy.Link(window)));
         SuperDropSeams.NodeBelow.Add(new SuperDropNodeContribution("superdrop.status", 10, context => SuperDropNodeStatus.Create(context)));
         SuperDropSeams.NodeMenu.Add(new SuperDropMenuContribution("superdrop.send-folder", 10, "Send folder…", (window, peer) => SuperDropSending.SendAsync(window, peer, folders: true))
         { When = peer => peer.CanSend });
@@ -52,6 +54,34 @@ public sealed class SuperDropSendFeature : Feature
         { When = peer => !peer.Trusted && !peer.Blocked });
         SuperDropSeams.StateExtras.Add(new SuperDropStateContribution("superdrop.send", 10, window => SuperDropSendState.Describe(window)));
 
+        app.Commands.Add(new Command("superdrop.diagnose", 636, "Don’t see a computer?", c =>
+        {
+            SuperDropWhy.For(c.Window.Services).Toggle(true);
+            return Task.CompletedTask;
+        })
+        { When = c => c.Pane.IsSuperDrop, Menu = new MenuPlacement("File", 47), MenuHidden = c => !c.Pane.IsSuperDrop });
+        app.Commands.Add(new Command("superdrop.connect", 637, "Connect to a computer by address…", c => SuperDropConnectUi.AskAsync(c.Window))
+        { When = c => c.Pane.IsSuperDrop, Menu = new MenuPlacement("File", 47), MenuHidden = c => !c.Pane.IsSuperDrop });
+        foreach (var (name, action) in new[] { ("accept", "accept"), ("decline", "decline"), ("show", "show"), ("cancel", "cancel") })
+            app.TestCommands.Add(new TestCommandContribution("superdrop.test.notification." + name, 25, (window, _) =>
+            {
+                // the newest toast of its kind, pressed through the same entry the real activation uses (no window needed)
+                var exchanges = SuperDropExchanges.For(window.Services);
+                var delivered = (exchanges.Notifier as SuperDropNotifierBase)?.Delivered ?? [];
+                var item = delivered.LastOrDefault(d => name == "show" ? d.Path is not null : d.Category is SuperDropNotificationCategory.Question or SuperDropNotificationCategory.Receiving);
+                if (item is null) return Task.FromResult<object?>("none");
+                exchanges.ToastActivated(new Dictionary<string, string> { ["action"] = action, ["transferID"] = item.Id, ["path"] = item.Path ?? "" });
+                return Task.FromResult<object?>("pressed");
+            }));
+        app.TestCommands.Add(new TestCommandContribution("superdrop.test.connect-to", 24, async (window, _) =>
+        {
+            var file = Path.Combine(window.Services.Environment.UserData, "e2e-superdrop-connect.json");
+            if (!File.Exists(file)) return "no job";
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+            File.Delete(file);
+            var address = doc.RootElement.GetProperty("address").GetString() ?? "";
+            return await SuperDropExchanges.For(window.Services).ConnectAsync(address) ?? "ok";
+        }));
         app.Commands.Add(new Command("superdrop.send-folder", 620, "Send folder…", c => SendCommand(c, folders: true))
         {
             When = c => c.Pane.IsSuperDrop && Chosen(c) is { CanSend: true }, Menu = new MenuPlacement("File", 46), MenuHidden = c => !c.Pane.IsSuperDrop,
@@ -171,14 +201,16 @@ public static class SuperDropSending
         var questions = exchanges.OpenQuestions;
         var requests = exchanges.OpenPairingRequests;
         var strip = exchanges.ChooseStrip(window);
-        if (questions.Count + requests.Count == 0 && strip is null) return null;
+        var started = exchanges.OutgoingPairings;
+        if (questions.Count + requests.Count + started.Count == 0 && strip is null) return null;
         // The same cards stay while the same questions wait: a card the map made anew at every render changed the map's size, which made it render again
-        var key = string.Join("|", questions.Select(q => q.TransferId).Concat(requests.Select(r => "p" + r.Peer.Id.Text))) + (strip is null ? "" : "|choose");
+        var key = string.Join("|", questions.Select(q => q.TransferId).Concat(requests.Select(r => "p" + r.Peer.Id.Text)).Concat(started.Select(r => "s" + r.Id))) + (strip is null ? "" : "|choose");
         if (cached.TryGetValue(window, out var have) && have.Key == key) return have.Stack;
         var stack = new StackPanel { Spacing = 8 };
         if (strip is not null) stack.Children.Add(strip);
         foreach (var question in questions) stack.Children.Add(new SuperDropQuestionCard(exchanges, question, SuperDropCardStyle.Map));
         foreach (var request in requests) stack.Children.Add(new SuperDropPairingCard(exchanges, request, SuperDropCardStyle.Map));
+        foreach (var begun in started) stack.Children.Add(new SuperDropPairingStartedCard(exchanges, begun));
         cached.Remove(window);
         cached.Add(window, new CardsHolder(key, stack));
         return stack;
@@ -204,7 +236,18 @@ public static class SuperDropNodeStatus
         if (engine.Outgoing.LastOrDefault(o => o.Peer.Id == id) is { } send)
         {
             var text = SendStatus(send, peer);
-            panel.Children.Add(Line(context, text, "superdrop.status:" + id.Text));
+            var count = send.NamesChanged?.Count ?? 0;
+            if (count > 0 && send.State == SuperDropOutgoingState.Sent) text = $"Sent · {count} {(count == 1 ? "name" : "names")} changed";
+            var statusLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
+            statusLine.Children.Add(Line(context, text, "superdrop.status:" + id.Text));
+            if (send.NamesChanged is { Count: > 0 } changed)
+            {
+                var show = new HyperlinkButton { Content = "Show", Padding = new Thickness(4, 0, 4, 0), MinHeight = 0, FontSize = 12 };
+                AutomationProperties.SetAutomationId(show, "superdrop.names.show:" + id.Text);
+                show.Click += async (_, _) => await SuperDropNamesDialog.ShowAsync(context.Window, send, changed);
+                statusLine.Children.Add(show);
+            }
+            panel.Children.Add(statusLine);
             if (send.State is SuperDropOutgoingState.Preparing or SuperDropOutgoingState.Waiting or SuperDropOutgoingState.Sending or SuperDropOutgoingState.Paused or SuperDropOutgoingState.NoContact)
             {
                 var cancel = new Button { Content = "Cancel", Padding = new Thickness(10, 2, 10, 2) };
@@ -212,28 +255,11 @@ public static class SuperDropNodeStatus
                 cancel.Click += (_, _) => exchanges.CancelTransfer(send.TransferId);
                 panel.Children.Add(cancel);
             }
-            if (send.NamesChanged is { Count: > 0 } names)
-            {
-                var show = new HyperlinkButton { Content = "Show", Padding = new Thickness(4, 0, 4, 0) };
-                AutomationProperties.SetAutomationId(show, "superdrop.names.show:" + id.Text);
-                show.Click += async (_, _) => await SuperDropNamesDialog.ShowAsync(context.Window, send, names);
-                panel.Children.Add(show);
-            }
         }
 
         // the pairing with this computer (§14.3): the code, the two buttons, the result
-        if (exchanges.PairingWith(id) is { Code: { } code, Incoming: false } pairing)
-        {
-            panel.Children.Add(Line(context, "Code " + code, "superdrop.pair-code:" + id.Text));
-            if (pairing.NeedsPress)
-            {
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
-                row.Children.Add(PairButton(exchanges, pairing, "They don’t match", false, "superdrop.pair-no-match:" + id.Text));
-                row.Children.Add(PairButton(exchanges, pairing, "They match", true, "superdrop.pair-match:" + id.Text));
-                panel.Children.Add(row);
-            }
-            else if (pairing.MyPress == true) panel.Children.Add(Line(context, SuperDropTrustText.WaitingForThem(peer), "superdrop.pair-waiting:" + id.Text));
-        }
+        if (exchanges.PairingWith(id) is { Code: { } code, Incoming: false })
+            panel.Children.Add(Line(context, $"Code {code}: check it above", "superdrop.pair-code:" + id.Text)); // the buttons are in the card at the top of the map
         else if (exchanges.PairingNote(id) is { } note) panel.Children.Add(Line(context, note, "superdrop.pair-note:" + id.Text));
         return panel.Children.Count == 0 ? null : panel;
     }
@@ -316,10 +342,13 @@ internal static class SuperDropSendState
             ["engine"] = new { present = engine is not null, port = engine is null ? 0 : SafePort(engine), notifier = exchanges.Notifier.Name },
             ["trust"] = trust,
             ["answers"] = exchanges.AnswerLog,
-            ["counts"] = new { syncs = exchanges.Syncs, refreshes = SuperDropSeams.RefreshCount, cardLoads = SuperDropQuestionCard.Loads, cardRebuilds = SuperDropQuestionCard.Rebuilds },
+            ["counts"] = new { syncs = exchanges.Syncs, refreshes = SuperDropSeams.Version, cardLoads = SuperDropQuestionCard.Loads, cardRebuilds = SuperDropQuestionCard.Rebuilds },
             ["told"] = exchanges.Told,
             ["refusal"] = exchanges.LastRefusal,
             ["ways"] = exchanges.Ways,
+            ["notifications"] = exchanges.NotificationState,
+            ["why"] = SuperDropWhy.For(window.Services).State,
+            ["connect"] = new { log = exchanges.ConnectLog, unreachable = exchanges.Unreachable },
             ["history"] = (exchanges.History?.Merged() ?? []).Select(e => new
             {
                 id = e.Id, when = e.Date.ToUnixTimeSeconds(), direction = e.Direction.ToString().ToLowerInvariant(), outcome = e.Outcome.ToString().ToLowerInvariant(),

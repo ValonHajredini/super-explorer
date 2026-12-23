@@ -190,7 +190,7 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < timeout)
         {
-            if (process.HasExited) throw new E2EException($"The app ended while starting (exit code {process.ExitCode}).{LogTail()}");
+            if (process.HasExited) { try { process.WaitForExit(2000); } catch (InvalidOperationException) { } await Task.Delay(200); throw new E2EException($"The app ended while starting (exit code {process.ExitCode}, 0x{process.ExitCode:X8}).{LogTail()}"); }
             process.Refresh();
             driver ??= await DriverClient.TryConnectAsync(PipeName);
             if (driver != null && process.MainWindowHandle != 0
@@ -468,14 +468,20 @@ public sealed partial class SuperExplorerApp : IAsyncDisposable
     /// <summary>The end of the app's own log (<c>&lt;user data&gt;\app.log</c>, written under <c>SE_E2E=1</c>) — a crash reason lands there.</summary>
     public string LogTail(int lines = 15)
     {
+        // the app's own log and what it wrote to stderr (a crash, a fail-fast): a launch that fails must say why
+        return TailOf("app.log", "App log", lines) + TailOf("stderr.log", "App stderr", lines);
+    }
+
+    private string TailOf(string file, string title, int lines)
+    {
         try
         {
-            var log = Path.Combine(UserData, "app.log");
+            var log = Path.Combine(UserData, file);
             if (!File.Exists(log)) return "";
             using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var reader = new StreamReader(stream);
             var all = reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            return "\nApp log:\n" + string.Join("\n", all.TakeLast(lines));
+            return all.Length == 0 ? "" : $"\n{title}:\n" + string.Join("\n", all.TakeLast(lines));
         }
         catch (IOException) { return ""; }
     }

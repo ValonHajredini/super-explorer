@@ -33,6 +33,9 @@ internal abstract class SuperDropSession
 
     // ---- the loop ------------------------------------------------------------------------------------------------------
 
+    /// <summary>For a simulated crash: the line is cut and the loop ends at once.</summary>
+    internal void AbortLine() { LineBroken = true; Over = true; Line.Abort(); Stop.Cancel(); _events.Writer.TryComplete(); }
+
     public void Post(Func<ValueTask> work) => _events.Writer.TryWrite(work);
 
     protected async Task LoopAsync()
@@ -120,7 +123,7 @@ internal abstract class SuperDropSession
     {
         var name = helloName is { Length: > 0 } n ? SuperDropWireText.HelloName(n) : "";
         if (name.Length == 0) name = Engine.Options.KnownPeer?.Invoke(Line.PeerId)?.Name ?? SuperDropName.Fallback(Line.PeerId);
-        var os = helloOs is "mac" or "windows" ? helloOs : "computer";
+        var os = SuperDropPeerOs.Canonical(helloOs);
         return new SuperDropPeerRef(Line.PeerId, name, os);
     }
 

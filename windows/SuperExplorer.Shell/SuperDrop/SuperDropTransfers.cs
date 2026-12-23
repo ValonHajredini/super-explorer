@@ -31,7 +31,7 @@ public sealed class SuperDropPairingInfo
     /// <summary>How it ended, in the words of §14 (empty while it goes on).</summary>
     public string Sentence { get; internal set; } = "";
     public event Action<SuperDropPairingInfo>? Changed;
-    internal void Raise() => Changed?.Invoke(this);
+    internal void Raise() { try { Changed?.Invoke(this); } catch (Exception) { /* a handler of the app must never stop a transfer */ } }
 }
 
 /// <summary>What both kinds of transfer object share. Properties are read from any thread; <see cref="Changed"/> may come on any thread (one event per change).</summary>
@@ -75,7 +75,7 @@ public abstract class SuperDropTransferBase
     public bool CanResume { get; internal set; }
     public bool IsFinished { get; internal set; }
     public event Action<SuperDropTransferBase>? Changed;
-    internal void Raise() => Changed?.Invoke(this);
+    internal void Raise() { try { Changed?.Invoke(this); } catch (Exception) { /* a handler of the app must never stop a transfer */ } }
 }
 
 /// <summary>A question or transfer coming in. The card, the notification and the row are all made from this.</summary>
@@ -107,6 +107,8 @@ public sealed class SuperDropOutgoing : SuperDropTransferBase
     /// <summary>The biggest the receiving volume can hold, when it said so (§10.3).</summary>
     public long? TooLargeLimit { get; internal set; }
     public int? WaitSeconds { get; internal set; }
+    /// <summary>After a resume: a file the receiver would not take, in words (§13.6).</summary>
+    public string? SkippedNote { get; internal set; }
 }
 
 /// <summary>The result of connecting by an address (§19.4): the computer found, or the sentence.</summary>
