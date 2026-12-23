@@ -314,6 +314,9 @@ public sealed class SuperDropFileSink : IDisposable
     private readonly SuperDropPlannedEntry _planned;
     private readonly string _path;
     private readonly FileStream? _file;
+    private readonly Microsoft.Win32.SafeHandles.SafeFileHandle? _handle;
+    /// <summary>The hash of the piece before: SHA-256 (the slowest step, and one stream cannot be split) runs beside the disk write of the same piece, one piece at a time.</summary>
+    private Task _hashing = Task.CompletedTask;
     private byte[]? _data;
     private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     private readonly MemoryStream _big = new();
@@ -326,6 +329,8 @@ public sealed class SuperDropFileSink : IDisposable
 
     /// <summary>True when the bytes are kept in memory until <see cref="CompleteBuffered"/>: no handle is open while the file arrives.</summary>
     public bool IsBuffered => _data is not null;
+    /// <summary>Where a worker says why a file could not be finished (the session sets it).</summary>
+    public Action<string>? Log { get; set; }
 
     internal SuperDropFileSink(SuperDropTreeWriter writer, SuperDropPlannedEntry planned, string path, long at, bool buffered = false)
     {
@@ -343,13 +348,15 @@ public sealed class SuperDropFileSink : IDisposable
         {
             if (at == 0)
             {
-                _file = new FileStream(extended, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.Read, BufferSize = 1 << 16, Options = FileOptions.Asynchronous });
+                _file = new FileStream(extended, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.Read, BufferSize = 1, Options = FileOptions.Asynchronous });
+                _handle = _file.SafeFileHandle;
             }
             else
             {
                 // the partial file must be ours and plain: never a link, never longer than it should be
                 if (File.GetAttributes(extended).HasFlag(FileAttributes.ReparsePoint)) throw new SuperDropWriteException("A link was found where a file should be.", path);
-                _file = new FileStream(extended, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.ReadWrite, Share = FileShare.Read, BufferSize = 1 << 16, Options = FileOptions.Asynchronous });
+                _file = new FileStream(extended, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.ReadWrite, Share = FileShare.Read, BufferSize = 1, Options = FileOptions.Asynchronous });
+                _handle = _file.SafeFileHandle;
                 var onDisk = Math.Min(at, _ownLength);
                 if (_file.Length < onDisk) throw new SuperDropWriteException("The part of the file that arrived is shorter than it was said to be.", path);
                 _file.SetLength(onDisk);
@@ -379,7 +386,8 @@ public sealed class SuperDropFileSink : IDisposable
     public async ValueTask WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancel = default)
     {
         if (_completed) throw new InvalidOperationException("The file is complete.");
-        if (_data is null) _hash.AppendData(bytes.Span); // a buffered file is hashed by the worker that finishes it
+        // a buffered file is hashed by the worker that finishes it; any other is hashed here, beside the disk write (the piece stays alive in `bytes`)
+        if (_data is null) { await _hashing.ConfigureAwait(false); _hashing = Task.Run(() => _hash.AppendData(bytes.Span)); }
         var own = (int)Math.Min(bytes.Length, Math.Max(_ownLength - _total, 0));
         if (own > 0)
         {
@@ -397,6 +405,27 @@ public sealed class SuperDropFileSink : IDisposable
     /// <summary>Forces what was written to the disk (§13.5: a resume record never claims bytes that are not there).</summary>
     public void Flush() => _file?.Flush(true);
 
+    /// <summary>Called with the offset a background flush is about to make durable and after it did (a test slows the flush and watches what the record says).</summary>
+    internal static Action<long>? FlushStarted, FlushDone;
+
+    /// <summary>
+    /// Makes what had been written up to <paramref name="upTo"/> (an offset noted on the session loop) durable, from ANOTHER thread, while the loop goes on receiving: it flushes the file's own handle, so
+    /// nothing is closed or shared. The file has no buffer of its own (BufferSize 1), so every byte the loop counted as written is already in the system's cache when this runs.
+    /// </summary>
+    public void FlushWritten(long upTo)
+    {
+        lock (_flushGate) // Dispose waits for a flush that is under way: a file still open on another thread would refuse the resume that reopens it
+        {
+            if (_disposed) return;
+            FlushStarted?.Invoke(upTo);
+            if (_handle is { IsClosed: false } handle) RandomAccess.FlushToDisk(handle);
+            FlushDone?.Invoke(upTo);
+        }
+    }
+
+    private readonly object _flushGate = new();
+    private bool _disposed;
+
     /// <summary>The file is whole: its hash, Mac data kept in the stream, the Mark of the Web, then its dates and flags — last, so nothing changes them again.</summary>
     public SuperDropFileDone Complete()
     {
@@ -406,6 +435,7 @@ public sealed class SuperDropFileSink : IDisposable
         _completed = true;
         // No fsync here: a finished file is made durable by SuperDropTreeWriter.MakeFinishedDurable, just before a resume record says so (§13.5).
         _file!.Dispose();
+        _hashing.GetAwaiter().GetResult();
         var hash = Convert.ToHexString(_hash.GetHashAndReset()).ToLowerInvariant();
         var entry = _planned.Entry;
         var kept = true;
@@ -524,7 +554,8 @@ public sealed class SuperDropFileSink : IDisposable
 
     public void Dispose()
     {
-        _file?.Dispose();
+        try { _hashing.GetAwaiter().GetResult(); } catch (Exception) { }
+        lock (_flushGate) { _disposed = true; _file?.Dispose(); }
         if (_data is not null) { System.Buffers.ArrayPool<byte>.Shared.Return(_data); _data = null; }
         _hash.Dispose();
         _big.Dispose();

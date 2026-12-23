@@ -49,7 +49,7 @@ internal sealed class SuperDropFileFinisher : IDisposable
             {
                 job.Done.SetResult(_stopping ? SuperDropFinishResult.Skipped : job.Sink.CompleteBuffered(job.Expected) ? SuperDropFinishResult.Good : SuperDropFinishResult.BadHash);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException) { job.Done.SetResult(SuperDropFinishResult.DiskFailed); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException) { job.Sink.Log?.Invoke("finish: " + e.GetType().Name + " " + e.Message); job.Done.SetResult(SuperDropFinishResult.DiskFailed); }
             catch (Exception e) { job.Done.SetException(e); }
             finally { job.Sink.Dispose(); _room.Release(); }
         }

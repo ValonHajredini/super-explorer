@@ -113,7 +113,7 @@ public class SuperDropEngineCutTests(ITestOutputHelper output)
             proxy.Restore();
             a.Engine.PeerAppeared(b.Id);
             await EngineRig.WaitAsync(() => sent.IsFinished && q.IsFinished, $"seed {seed}: ends", 90);
-            Assert.Equal(SuperDropOutgoingState.Sent, sent.State);
+            Assert.True(SuperDropOutgoingState.Sent == sent.State, $"state {sent.State}: {sent.Sentence} / {sent.Outcome?.Kind} {sent.Outcome?.Failure} {sent.Outcome?.PeerCode} B-log: {string.Join(" | ", b.Engine.LogLines.TakeLast(8))}");
             Assert.Equal(SuperDropIncomingState.Saved, q.State);
             AssertAllHashes(fx, b);
             var resent = proxy.Up - before;
@@ -122,6 +122,61 @@ public class SuperDropEngineCutTests(ITestOutputHelper output)
             Assert.Empty(Directory.EnumerateDirectories(b.Inbox.Path, ".se-*"));
         }
         output.WriteLine("24 seeds: records true, hashes right, resend bounded by what the record lacked");
+    }
+
+    /// <summary>
+    /// §13.5 with the flush on its own task: the flush is made slow (1 s), the line goes on receiving meanwhile, and the record on disk is read every 10 ms. It must never name more of the partial file than a
+    /// flush has finished making durable (the offset noted when that flush STARTED), however far the file has come by the time the record is written.
+    /// </summary>
+    [Fact]
+    public async Task TheRecordNeverNamesMoreThanWasFlushedWhileTheLineGoesOn()
+    {
+        await using var rig = new EngineRig();
+        var a = await rig.NodeAsync("A", caps: Caps);
+        var b = await rig.NodeAsync("B", caps: Caps);
+        var proxy = rig.Proxy(a, b, 8L << 20);
+        var fx = rig.Folder();
+        var bytes = new byte[40 << 20];
+        new Random(5).NextBytes(bytes);
+        File.WriteAllBytes(fx.At("big.bin"), bytes);
+        long flushedUpTo = 0, started = 0, receivedWhileFlushing = 0;
+        EngineNode? receiver = b;
+        SuperDropIncoming? card = null;
+        SuperDropFileSink.FlushStarted = upTo => { Interlocked.Increment(ref started); var seen = card?.Bytes ?? 0; Thread.Sleep(1000); Interlocked.Add(ref receivedWhileFlushing, Math.Max(0, (card?.Bytes ?? 0) - seen)); };
+        SuperDropFileSink.FlushDone = upTo => Interlocked.Exchange(ref flushedUpTo, Math.Max(Interlocked.Read(ref flushedUpTo), upTo));
+        try
+        {
+            var sent = a.Send(b, fx.At("big.bin"));
+            card = await b.NextQuestionAsync();
+            b.Engine.Answer(card.TransferId, SuperDropAnswer.Accept, SuperDropAnswerRoute.Test);
+            long highest = 0;
+            var violations = new List<string>();
+            while (!(sent.IsFinished && card.IsFinished))
+            {
+                try
+                {
+                    var holder = Directory.EnumerateDirectories(receiver.Inbox.Path, ".se-*").FirstOrDefault();
+                    if (holder is not null)
+                    {
+                        var before = Interlocked.Read(ref flushedUpTo);
+                        using var progress = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(holder, ".resume.json")));
+                        var at = progress.RootElement.GetProperty("at").GetInt64();
+                        var next = progress.RootElement.GetProperty("next").GetInt32();
+                        highest = Math.Max(highest, at);
+                        // read the flushed mark AFTER the record: a record written after a flush finished may name up to that flush's offset
+                        if (next == 0 && at > Interlocked.Read(ref flushedUpTo)) violations.Add($"record names {at} but only {Interlocked.Read(ref flushedUpTo)} was flushed (before: {before})");
+                    }
+                }
+                catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+                await Task.Delay(10);
+            }
+            Assert.Empty(violations);
+            Assert.True(Interlocked.Read(ref started) >= 1, "a record fell due, so a flush was asked for");
+            Assert.True(highest > 0, "a record that names part of the file was written");
+            Assert.True(Interlocked.Read(ref receivedWhileFlushing) > 0, "the line went on receiving while the flush was under way");
+            Assert.Equal(SuperDropIncomingState.Saved, card.State);
+        }
+        finally { SuperDropFileSink.FlushStarted = null; SuperDropFileSink.FlushDone = null; proxy.Restore(); }
     }
 
     [Fact]
@@ -151,7 +206,7 @@ public class SuperDropEngineCutTests(ITestOutputHelper output)
             Assert.Equal(SuperDropIncomingState.Paused, q2.State);
             a.Engine.PeerAppeared(b.Id);
             await EngineRig.WaitAsync(() => sent.IsFinished && q2.IsFinished, $"seed {seed}: ends", 90);
-            Assert.Equal(SuperDropOutgoingState.Sent, sent.State);
+            Assert.True(SuperDropOutgoingState.Sent == sent.State, $"state {sent.State}: {sent.Sentence} / {sent.Outcome?.Kind} {sent.Outcome?.Failure} {sent.Outcome?.PeerCode} B-log: {string.Join(" | ", b.Engine.LogLines.TakeLast(8))}");
             AssertAllHashes(fx, b);
             var resent = proxy.Up - before;
             Assert.True(resent <= total - safe + (1536 << 10), $"seed {seed}: {resent} sent again, the record lacked {total - safe}");

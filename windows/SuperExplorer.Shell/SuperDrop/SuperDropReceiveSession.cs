@@ -27,6 +27,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     private readonly Dictionary<int, int> _sinkIndex = [];
     private long _lastRecordTicks = Environment.TickCount64, _bytesSinceRecord;
     private bool _recordDirty;
+    private bool LogDisk(Exception e) { Engine.Log("disk: " + e.GetType().Name + " " + e.Message); return true; }
     private SuperDropFileFinisher? _finisher;
     /// <summary>Files whose last byte has arrived and whose answer (checked, or a disk failure) the machine has not been told yet, in the order they ended; the list index is what the record may call finished once the answer is good.</summary>
     private readonly Queue<(int Lane, int Index, Task<SuperDropFinishResult> Result)> _finishing = new();
@@ -239,7 +240,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
                 return SuperDropResumeRules.Reconcile(held.List, held.Progress, planned => SizeOnDisk(holder, planned));
             }).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException) { return false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException && LogDisk(e)) { return false; }
         held.Writer = _writer;
         held.Done.Clear();
         for (var i = 0; i < recon.Next && i < held.List.Count; i++)
@@ -354,7 +355,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
 
     private void WriteRecordIfDue(int minimumMilliseconds)
     {
-        if (Environment.TickCount64 - _lastRecordTicks >= minimumMilliseconds) WriteRecord();
+        if (Environment.TickCount64 - _lastRecordTicks >= minimumMilliseconds) StartRecordFlush(); // never on the loop: see StartRecordFlush
     }
 
     /// <summary>Replaces <c>.resume.json</c> with where the disk stands (after the partial file was flushed).</summary>
@@ -377,6 +378,51 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Engine.Log("record: " + e.Message); }
         _lastRecordTicks = Environment.TickCount64;
         _bytesSinceRecord = 0;
+        _recordDirty = false;
+    }
+
+    private Task? _recordFlush;
+
+    /// <summary>The background flush holds files of the working folder open: nothing may move or remove that folder (landing, abort) until it has returned.</summary>
+    private async ValueTask QuiesceRecordFlushAsync()
+    {
+        if (_recordFlush is { IsCompleted: false } flush) { try { await flush.ConfigureAwait(false); } catch (Exception) { } }
+    }
+
+    /// <summary>
+    /// The record that is due while data arrives (every 32 MiB or 5 s), without stopping the line: (1) HERE, on the loop, note how far the partial file has been received and which file is next; (2) another task
+    /// makes exactly that durable (<see cref="SuperDropFileSink.FlushWritten"/> and <see cref="SuperDropTreeWriter.MakeFinishedDurable"/>) while receiving goes on; (3) only when that has returned, back on the loop, the record is
+    /// written with the NOTED offset, never with how far the file has come by then (§13.5: a record never names more than was flushed). One flush at a time; a record that falls due meanwhile waits for the next one.
+    /// </summary>
+    private void StartRecordFlush()
+    {
+        if (_hold is not { } hold || Engine.Crashed || _recordFlush is { IsCompleted: false }) return;
+        var next = FirstFile(hold.List, hold.Done, hold.Progress.Skipped);
+        long at = 0;
+        SuperDropFileSink? partial = null;
+        foreach (var (lane, sink) in _sinks)
+            if (!sink.IsBuffered && _sinkIndex.TryGetValue(lane, out var index) && index == next) { partial = sink; at = Math.Min(sink.Written, hold.List.Planned(index).Entry.Size); }
+        _lastRecordTicks = Environment.TickCount64; // the next one is due a full period after this one was asked for
+        _bytesSinceRecord = 0;
+        var writer = _writer;
+        _recordFlush = Task.Run(() => { partial?.FlushWritten(at); writer?.MakeFinishedDurable(); }) // 2: durable, off the loop
+            .ContinueWith(flushed =>
+            {
+                if (flushed.IsCompletedSuccessfully) Post(() => { WriteRecordAt(next, at); return ValueTask.CompletedTask; }); // 3: back on the loop, the record names what was flushed
+                else Engine.Log("durable: " + flushed.Exception?.GetBaseException().Message);
+            }, TaskScheduler.Default);
+    }
+
+    private void WriteRecordAt(int next, long at)
+    {
+        if (_hold is not { } hold || Engine.Crashed || Ended || Over) return;
+        hold.Progress.Next = next;
+        hold.Progress.At = at;
+        hold.Progress.Contact = Options.Clock().ToUnixTimeMilliseconds() / 1000.0;
+        hold.Progress.State = "paused";
+        hold.Contact = Options.Clock();
+        try { SuperDropHolderRecords.WriteProgress(hold.Holder, hold.Progress); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Engine.Log("record: " + e.Message); }
         _recordDirty = false;
     }
 
@@ -405,7 +451,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         if (actions.Count > 0) { await RunAsync(actions, lane).ConfigureAwait(false); return; }
         if (!_sinks.TryGetValue(lane, out var sink)) { await EndViolationAsync().ConfigureAwait(false); return; }
         try { await sink.WriteAsync(item.Bytes, Stop.Token).ConfigureAwait(false); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException && LogDisk(e))
         {
             await RunAsync(_machine.Handle(SuperDropReceiveEvent.DiskFailed, lane), lane).ConfigureAwait(false);
             return;
@@ -421,7 +467,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         {
             _recordDirty = true;
             _bytesSinceRecord += item.Bytes.Length;
-            if (_bytesSinceRecord >= SuperDropResume.RecordBytes || Environment.TickCount64 - _lastRecordTicks >= SuperDropResume.RecordSeconds * 1000) WriteRecord();
+            if (_bytesSinceRecord >= SuperDropResume.RecordBytes || Environment.TickCount64 - _lastRecordTicks >= SuperDropResume.RecordSeconds * 1000) StartRecordFlush();
         }
     }
 
@@ -575,7 +621,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
                 }
             }).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException && LogDisk(e))
         {
             await RunAsync(_machine.Handle(SuperDropReceiveEvent.DiskFailed), 0).ConfigureAwait(false);
             return;
@@ -603,10 +649,11 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
             // a file that starts again from byte 0 (§13.6) must not meet what it left behind
             if (open.At == 0 && _hold is not null) DeletePartial(planned);
             _sinks[lane] = _writer!.OpenFile(planned, open.At, buffered: open.At == 0);
+            _sinks[lane].Log = Engine.Log;
             _sinkIndex[lane] = open.Index;
             if (_incoming is { } incoming) { incoming.CurrentFile = planned.WrittenPath; }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException && LogDisk(e))
         {
             await RunAsync(_machine.Handle(SuperDropReceiveEvent.DiskFailed, lane), lane).ConfigureAwait(false);
         }
@@ -622,7 +669,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         {
             SuperDropFinishResult now;
             try { using (sink) now = string.Equals(sink.Complete().Sha256, check.Sha256, StringComparison.OrdinalIgnoreCase) ? SuperDropFinishResult.Good : SuperDropFinishResult.BadHash; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException) { now = SuperDropFinishResult.DiskFailed; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException && LogDisk(e)) { now = SuperDropFinishResult.DiskFailed; }
             result = Task.FromResult(now);
         }
         var finishedIndex = _sinkIndex.Remove(lane, out var idx) ? idx : -1;
@@ -652,6 +699,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
     {
         var list = _machine.List!;
         bool ok;
+        await QuiesceRecordFlushAsync().ConfigureAwait(false);
         try
         {
             var landed = await Task.Run(() => { _writer!.MakeFinishedDurable(); _writer.FinishFolders(); return _writer.Land(list.Entries); }).ConfigureAwait(false);
@@ -659,7 +707,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
             if (_incoming is { } incoming)
                 incoming.SavedPaths = list.Entries.Where(p => !p.WrittenPath.Contains('/')).Select(p => landed[p.WrittenPath]).ToList();
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException) { ok = false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropWriteException && LogDisk(e)) { ok = false; }
         await RunAsync(_machine.Handle(SuperDropReceiveEvent.Verified(ok)), 0).ConfigureAwait(false);
     }
 
@@ -680,6 +728,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         }
         foreach (var sink in _sinks.Values) sink.Dispose();
         _sinks.Clear();
+        await QuiesceRecordFlushAsync().ConfigureAwait(false);
         if (_finisher is { } workers) { _finisher = null; await Task.Run(workers.Stop).ConfigureAwait(false); } // no worker may still write into the folder that is about to go
         if (outcome.Kind != SuperDropWireOutcomeKind.Paused || _hold is null)
         {
@@ -732,6 +781,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
         _sinks.Clear();
         _finisher?.Stop();
         _finisher = null;
+        try { _recordFlush?.Wait(); } catch (Exception) { }
         if (!Ended && _machine?.Outcome is null) _writer?.Abort();
         EndQuestionHold();
         _awake?.Dispose();
