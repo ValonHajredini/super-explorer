@@ -66,16 +66,16 @@ struct V2_ColumnViewTests {
             #expect(before.contains("as Icons") && (before + after).allSatisfy { $0.hasPrefix("as ") }, "the views' group: \(before.reversed()) · as Columns · \(after)")
 
             // the toolbar's view switch: the Columns segment is a real, enabled radio button
-            let columns = try await app.waitForElement("the Columns segment") { $0.role == "AXRadioButton" && $0.label == "Columns" }
-            #expect(columns.enabled)
-            try await app.click(label: "Columns", role: "AXRadioButton")
+            let columns = try await app.state().feature("view-layout")["lines"].array.first { $0["title"].string == "as Columns" }
+            #expect(columns?["enabled"].bool == true, "the Columns line is a real, enabled line of the View and layout menu")
+            try await app.chooseView("Columns")
             try await app.waitUntil("column view via the toolbar") { $0.pane.viewMode == "column" }
             let state = try await app.state()
             #expect(state.columns.folders == [fx.path], "one column: the folder the pane was in")
             #expect(state.columns.names(0) == Self.rootNames)
             #expect(state.columns.hidesPreviewPane, "the view previews the selection itself, so the preview pane steps aside")
             let els = try await app.elements()
-            #expect(els.first { $0.role == "AXRadioButton" && $0.label == "Columns" }?.value == "1", "Columns is the selected view")
+            #expect(try await app.state().feature("view-layout")["checkedViews"].strings == ["as Columns"], "Columns is the selected view")
             #expect(try await app.menu(["View", "as Columns"], perform: false).checked)
             // the columns live in the space the glass chrome leaves: right of the sidebar, above the status bar
             let browser = try #require(els.with(identifier: "column-view")?.frame)
@@ -85,7 +85,7 @@ struct V2_ColumnViewTests {
             #expect(browser.maxY <= status.minY + 1, "the columns end above the status bar: \(browser) / \(status)")
 
             // back to the list through the same switch, then ⌘3 again
-            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.chooseView("List")
             try await app.waitUntil("list again") { $0.pane.viewMode == "list" }
             try await app.key("cmd+3")
             try await app.waitUntil("columns again") { $0.pane.viewMode == "column" && $0.columns.folders == [fx.path] }

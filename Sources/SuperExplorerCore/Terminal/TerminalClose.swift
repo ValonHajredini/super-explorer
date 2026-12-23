@@ -13,7 +13,7 @@ extension TabState {
     /// Every shell of these panes (the terminal ones among them), in reading order — what closing the panes ends (TM3): a pane that was
     /// split has several, and the question asks about all of them.
     public func shells(ofPanes ids: [PaneID]) -> [TerminalShellID] {
-        ids.flatMap { id in panes.first { $0.id == id && !$0.listsFolder }?.shells ?? [] }
+        ids.flatMap { id in panes.first { $0.id == id && $0.isTerminal }?.shells ?? [] }
     }
 
     /// The shells a change to `layout` would end.

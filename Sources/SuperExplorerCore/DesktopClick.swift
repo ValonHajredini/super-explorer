@@ -92,6 +92,14 @@ public struct DesktopClickPlanner: Equatable, Sendable {
 
     public init() {}
 
+    /// Forget the series in progress, but never take a token back: an answer to a look-up that was asked before the tap was
+    /// stopped and started again (it can still be on its way, through the main thread) must not match a click after the restart.
+    public mutating func reset() {
+        self = DesktopClickPlanner(token: token)
+    }
+
+    private init(token: Int) { self.token = token }
+
     /// `clickCount` as the system counts it (1, 2, 3…); `plain` = no ⌘ ⌥ ⇧ ⌃ held (⌥ keeps a folder in Finder, the others are Finder's own).
     public mutating func mouseDown(clickCount: Int, x: Double, y: Double, plain: Bool) -> DesktopClickVerdict {
         up = .pass

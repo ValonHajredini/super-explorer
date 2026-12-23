@@ -23,7 +23,7 @@ final class TransferToolbarButton: NSButton {
         all.allObjects.map { button in
             [
                 "hidden": button.toolbarItem?.isHidden ?? true, "label": button.toolTip ?? "", "spinning": button.isSpinning,
-                "ring": button.shownRing.map { $0 as Any } ?? NSNull(), "inWindow": button.window != nil,
+                "ring": button.shownRing.map { $0 as Any } ?? NSNull(), "question": TransferCenter.shared.questions.first != nil, "inWindow": button.window != nil,
             ]
         }
     }
@@ -72,7 +72,19 @@ final class TransferToolbarButton: NSButton {
     private func update() {
         let center = TransferCenter.shared
         let shown = center.visible
-        toolbarItem?.isHidden = shown.isEmpty
+        let question = center.questions.first
+        toolbarItem?.isHidden = shown.isEmpty && question == nil
+        // a question waits: the button says so first (the ring comes back when it is answered)
+        if let question {
+            stopSpinning()
+            shownRing = nil
+            glyph.image = Self.questionGlyph
+            toolTip = question.questionTitle
+            toolbarItem?.toolTip = question.questionTitle
+            setAccessibilityLabel(question.questionTitle)
+            setAccessibilityValue(nil)
+            return
+        }
         guard !shown.isEmpty else {
             stopSpinning()
             shownRing = nil
@@ -82,7 +94,14 @@ final class TransferToolbarButton: NSButton {
         toolTip = text
         toolbarItem?.toolTip = text
         setAccessibilityLabel(text)
-        if let fraction = center.overallFraction {
+        if center.allPaused {
+            // every transfer waits for another computer: the ring stays where they stopped and does not turn
+            let fraction = center.pausedFraction
+            stopSpinning()
+            shownRing = fraction
+            glyph.image = Self.ring(fraction)
+            setAccessibilityValue(String(localized: "Paused"))
+        } else if let fraction = center.overallFraction {
             stopSpinning()
             shownRing = fraction
             glyph.image = Self.ring(fraction)
@@ -94,6 +113,10 @@ final class TransferToolbarButton: NSButton {
             startSpinning()
         }
     }
+
+    /// The ring's place while somebody waits for an answer.
+    private static let questionGlyph = NSImage(systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
 
     private static let configuration = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
 

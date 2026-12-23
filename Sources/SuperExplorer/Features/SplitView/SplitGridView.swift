@@ -458,6 +458,14 @@ final class SplitGridView: NSView, NSSplitViewDelegate {
         return out
     }
 
+    /// Every pane gets a right safe-area inset far wider than itself, or loses it again (e2e only: `split.e2e-impossible-insets`).
+    func e2eToggleImpossibleInsets() {
+        for container in containers.values {
+            let on = container.additionalSafeAreaInsets.right == 0
+            container.additionalSafeAreaInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: on ? 4000 : 0)
+        }
+    }
+
     func containerFrames() -> [PaneID: NSRect] {
         var out: [PaneID: NSRect] = [:]
         for (id, container) in containers {

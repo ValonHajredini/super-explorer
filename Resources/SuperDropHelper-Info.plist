@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- NB3b: the login item inside Super Explorer (Contents/Library/LoginItems/Super Drop.app). Version and build are stamped by scripts/stamp-version.sh like the app's. -->
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>SuperDropHelper</string>
+    <key>CFBundleIconFile</key>
+    <string>icon</string>
+    <key>CFBundleIdentifier</key>
+    <string>app.superexplorer.SuperExplorer.superdrop-helper</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Super Drop</string>
+    <key>CFBundleDisplayName</key>
+    <string>Super Drop</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Super Explorer</string>
+    <key>NSSupportsAutomaticTermination</key>
+    <false/>
+    <key>NSSupportsSuddenTermination</key>
+    <false/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Super Drop keeps this Mac reachable for the files other computers send you with Super Drop, also while Super Explorer is closed.</string>
+    <!-- NB15: while Super Explorer is closed and Bluetooth is on for Super Drop, this helper listens for trusted computers near this Mac (2 s in every 30) and announces this one.
+         Only the helper's own bundle id is asked about by macOS, so the sentence names the helper. No Location key: Location is the app's alone (NB14). -->
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Super Drop uses Bluetooth to tell trusted computers next to you that this Mac is here and to see them, also while Super Explorer is closed. It sends no files over Bluetooth.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Super Drop saves the files other computers send you in your Downloads folder.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_sxnearby._tcp</string>
+    </array>
+</dict>
+</plist>

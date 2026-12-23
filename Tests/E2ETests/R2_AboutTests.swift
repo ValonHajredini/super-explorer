@@ -86,14 +86,33 @@ struct R2_AboutTests {
         for key in [
             "NSDesktopFolderUsageDescription", "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription",
             "NSRemovableVolumesUsageDescription", "NSNetworkVolumesUsageDescription", "NSFileProviderDomainUsageDescription",
+            "NSLocalNetworkUsageDescription", "NSBluetoothAlwaysUsageDescription",
+            "NSLocationWhenInUseUsageDescription", "NSLocationUsageDescription",
         ] {
             #expect((plist[key] as? String)?.hasPrefix("Super Explorer ") == true, "\(key) is a sentence that names the app")
         }
+        // NB1: Super Drop's service is declared, or macOS answers its browse with "no authorization" instead of asking
+        #expect(plist["NSBonjourServices"] as? [String] == ["_sxnearby._tcp"], "Super Drop's Bonjour service type")
         // X19: where the updater looks for a release (https only)
         #expect(
             plist["SEUpdateFeedURL"] as? String == "https://api.github.com/repos/ValonHajredini/super-explorer/releases/latest",
             "the updater's release feed")
         // the bundle the e2e suite drives (make app) is not a distribution build: it would ignore SE_E2E, and nothing could drive it
         #expect(plist["SEDistributionBuild"] == nil, "only make release / make dmg stamp SEDistributionBuild")
+    }
+
+    /// NB15: the login helper keeps Bluetooth watch while the app is closed, so macOS needs the sentence for ITS bundle; Location stays the app's alone (NB14).
+    @Test("the login helper explains the Bluetooth question and has no Location key")
+    func helperBundleIdentity() throws {
+        let url = Self.bundle.appendingPathComponent("Contents/Library/LoginItems/Super Drop.app/Contents/Info.plist")
+        let data = try Data(contentsOf: url)
+        let plist = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(plist["CFBundleIdentifier"] as? String == "app.superexplorer.SuperExplorer.superdrop-helper")
+        #expect((plist["NSBluetoothAlwaysUsageDescription"] as? String)?.hasPrefix("Super Drop ") == true, "the helper's Bluetooth sentence names Super Drop")
+        #expect(plist["NSLocationWhenInUseUsageDescription"] == nil && plist["NSLocationUsageDescription"] == nil, "the helper never asks for Location (NB14)")
+        #expect(plist["LSUIElement"] as? Bool == true)
+        let entitlements = try String(contentsOf: Self.repoRoot.appendingPathComponent("Resources/SuperDropHelper.entitlements"), encoding: .utf8)
+        #expect(entitlements.contains("com.apple.security.device.bluetooth"), "the helper is signed with the Bluetooth entitlement")
+        #expect(!entitlements.contains("location") && !entitlements.contains("apple-events"), "and with nothing else")
     }
 }

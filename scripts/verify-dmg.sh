@@ -114,11 +114,47 @@ esac
   && pass "opens folders: Viewer, rank Alternate (never the default app)" || fail "the folder document type is missing or not Viewer / Alternate"
 MISSING=""
 for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription \
-  NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSFileProviderDomainUsageDescription; do
+  NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSFileProviderDomainUsageDescription \
+  NSLocalNetworkUsageDescription NSBluetoothAlwaysUsageDescription NSLocationWhenInUseUsageDescription NSLocationUsageDescription; do
   [ -n "$(plist "$key")" ] || MISSING="$MISSING $key"
 done
 [ -z "$MISSING" ] && pass "every folder privacy prompt explains itself (usage descriptions)" || fail "usage descriptions missing:$MISSING"
+[ "$(plist NSBonjourServices:0)" = "_sxnearby._tcp" ] && pass "Super Drop's Bonjour service is declared (Local Network, NB1)" || fail "NSBonjourServices does not list _sxnearby._tcp"
 check "the icon is in the bundle" test -f "$APP/Contents/Resources/icon.icns"
+
+# ---- NB3b: the login helper inside the app (Super Drop, "Receive when closed")
+HELPER="$APP/Contents/Library/LoginItems/Super Drop.app"
+HPLIST="$HELPER/Contents/Info.plist"
+hplist() { "$PB" -c "Print :$1" "$HPLIST" 2>/dev/null; }
+check "the login helper is in the app (Contents/Library/LoginItems/Super Drop.app)" test -d "$HELPER"
+if [ -d "$HELPER" ]; then
+  check "the login helper's signature is valid (codesign --verify --deep --strict)" codesign --verify --deep --strict "$HELPER"
+  [ "$(hplist CFBundleIdentifier)" = "app.superexplorer.SuperExplorer.superdrop-helper" ] && pass "helper identifier: $(hplist CFBundleIdentifier)" || fail "the helper's CFBundleIdentifier is wrong"
+  [ -z "$(hplist NSLocationWhenInUseUsageDescription)" ] && [ -z "$(hplist NSLocationUsageDescription)" ] \
+    && pass "the helper has no Location keys (NB14: only the app asks for Location, and only after Continue)" || fail "the helper's Info.plist carries a Location key"
+  codesign -d --entitlements - "$HELPER" 2>&1 | grep -q "personal-information.location" \
+    && fail "the helper is signed with the Location entitlement" || pass "the helper is signed without the Location entitlement"
+  [ -n "$(hplist NSBluetoothAlwaysUsageDescription)" ] \
+    && pass "the helper explains the Bluetooth question (NB15: it keeps Bluetooth watch while Super Explorer is closed)" || fail "the helper's NSBluetoothAlwaysUsageDescription is missing"
+  if [ -n "$(codesign -dv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')" ]; then  # an ad-hoc build is signed with no entitlements at all
+    codesign -d --entitlements - "$HELPER" 2>&1 | grep -q "device.bluetooth" \
+      && pass "the helper is signed with the Bluetooth entitlement" || fail "the helper is not signed with the Bluetooth entitlement"
+  fi
+  [ "$(hplist LSUIElement)" = "true" ] && pass "the helper has no Dock icon (LSUIElement)" || fail "the helper's LSUIElement is not true"
+  [ "$(hplist CFBundleShortVersionString)" = "$VERSION" ] && [ "$(hplist CFBundleVersion)" = "$BUILD" ] \
+    && pass "the helper is the app's version ($VERSION, $BUILD)" || fail "the helper's version differs from the app's"
+  [ "$(hplist SEDistributionBuild)" = "true" ] && pass "the helper ignores every SE_* variable too" || fail "the helper is not stamped SEDistributionBuild"
+  [ -n "$(hplist NSLocalNetworkUsageDescription)" ] && [ "$(hplist NSBonjourServices:0)" = "_sxnearby._tcp" ] \
+    && pass "the helper explains the Local Network question and declares Super Drop's service" || fail "the helper's Local Network keys are missing"
+  [ -n "$(hplist NSDownloadsFolderUsageDescription)" ] && pass "the helper explains the Downloads question (it saves the files it receives there)" || fail "the helper's NSDownloadsFolderUsageDescription is missing"
+  # the same team as the app: what lets it read the app's Keychain item and what the updater demands of nested code
+  APP_TEAM="$(codesign -dv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+  HELPER_TEAM="$(codesign -dv "$HELPER" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+  [ "$APP_TEAM" = "$HELPER_TEAM" ] && pass "the helper is signed by the app's team (${APP_TEAM:-ad hoc})" || fail "the helper's team ($HELPER_TEAM) is not the app's ($APP_TEAM)"
+  HBIN="$HELPER/Contents/MacOS/SuperDropHelper"
+  [ "$(lipo -archs "$HBIN" 2>/dev/null)" = "arm64" ] && pass "helper architecture: arm64" || fail "the helper is not arm64"
+  [ "$(otool -l "$HBIN" 2>/dev/null | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')" = "15.0" ] && pass "the helper runs on macOS 15 and newer" || fail "the helper's minos is not 15.0"
+fi
 
 # ---- the binary
 BIN="$APP/Contents/MacOS/$(plist CFBundleExecutable)"

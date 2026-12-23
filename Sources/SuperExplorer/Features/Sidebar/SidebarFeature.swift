@@ -6,6 +6,11 @@ import SuperExplorerCore
 /// the Drop Stack) — this feature only reports.
 final class SidebarFeature: Feature {
     override class func register(in app: AppRegistry) {
+        app.toolbarItems.add(
+            ToolbarItemContribution(
+                id: SidebarToggleItemView.itemID, order: 10, placement: .sidebar, label: SidebarToggleItemView.label,
+                make: { _ in SidebarToggleItemView.makeToolbarItem() }))
+
         // everything below is a test handle: registered under SE_E2E=1 only, so none of it reaches the menus or a palette
         if AppServices.shared.environment.isE2E {
             // test handles for the alert sheet the driver cannot see: press its first (default) / last (Cancel) button
@@ -59,6 +64,7 @@ final class SidebarFeature: Feature {
                 }
                 return [
                     "collapsed": state.collapsed.sorted(), "sections": sections, "alert": alert,
+                    "button": AppServices.shared.windows.focused?.window.flatMap(SidebarToggleItemView.find(in:))?.report ?? [:],
                     "dropTargetsOpen": SidebarDropSeam.shared.handler != nil, "e2eDrag": SidebarE2EDrag.lastOutcome, "contextMenu": SidebarE2EDrag.contextMenuTitles
                 ] as [String: Any]
             })

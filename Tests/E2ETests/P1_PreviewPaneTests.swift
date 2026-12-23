@@ -246,7 +246,7 @@ struct P1_PreviewPaneTests {
             let afterTheNewFile = try #require(listings(try await app.state()))
 
             // the icon view: the same listing, the same watch
-            try await app.click(label: "Icons", role: "AXRadioButton")
+            try await app.chooseView("Icons")
             try await app.waitUntil("the pane shows icons") { $0.pane.viewMode == "icon" && Self.preview($0).itemCount == 7 }
             try await Task.sleep(for: .milliseconds(700))
             state = try await app.state()

@@ -1,0 +1,1034 @@
+{
+ "about": "Frames and messages of a Super Drop connection (rule book §9). `frame_hex` is the whole frame: 4-byte big-endian length of the rest, 1 type byte (1 control, 2 data), the payload. A reader MUST decode every good frame to the given message, MUST encode the message to the same JSON text only if it writes keys in this order (a reader MUST NOT depend on the order), and MUST close the connection with no answer on every bad one. Written by a separate Python script, not by the Mac app. NB5: `offer.largest`, `decline.max` (reason `size`) and `saved.names` are optional members; a reader that ignores them still works. NB5b (§12): a list entry may be a link (`l`, no `s`, no `d`) and may carry `m` (Mac data); the last `control` sample and the last five `bad_messages` hold the new shapes.",
+ "control": [
+  {
+   "name": "hello",
+   "json": "{\"t\":\"hello\",\"v\":[1],\"name\":\"Maya’s MacBook Pro\",\"os\":\"mac\"}",
+   "frame_hex": "0000003f017b2274223a2268656c6c6f222c2276223a5b315d2c226e616d65223a224d617961e2809973204d6163426f6f6b2050726f222c226f73223a226d6163227d",
+   "message": {
+    "t": "hello",
+    "v": [
+     1
+    ],
+    "name": "Maya’s MacBook Pro",
+    "os": "mac"
+   },
+   "encodes": true
+  },
+  {
+   "name": "hello, a newer app",
+   "json": "{\"t\":\"hello\",\"v\":[1,2,7],\"name\":\"OFFICE-PC\",\"os\":\"windows\",\"future\":true}",
+   "frame_hex": "0000004a017b2274223a2268656c6c6f222c2276223a5b312c322c375d2c226e616d65223a224f46464943452d5043222c226f73223a2277696e646f7773222c22667574757265223a747275657d",
+   "message": {
+    "t": "hello",
+    "v": [
+     1,
+     2,
+     7
+    ],
+    "name": "OFFICE-PC",
+    "os": "windows"
+   },
+   "encodes": false
+  },
+  {
+   "name": "offer, one file",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":2516582,\"top\":1,\"items\":[{\"name\":\"Report.pdf\"}],\"kind\":\"com.adobe.pdf\"}",
+   "frame_hex": "0000009a017b2274223a226f66666572222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22636f756e74223a312c22666f6c64657273223a302c2273697a65223a323531363538322c22746f70223a312c226974656d73223a5b7b226e616d65223a225265706f72742e706466227d5d2c226b696e64223a22636f6d2e61646f62652e706466227d",
+   "message": {
+    "t": "offer",
+    "id": "0123456789abcdef0123456789abcdef",
+    "count": 1,
+    "folders": 0,
+    "size": 2516582,
+    "top": 1,
+    "items": [
+     {
+      "name": "Report.pdf"
+     }
+    ],
+    "kind": "com.adobe.pdf"
+   },
+   "encodes": true
+  },
+  {
+   "name": "offer with its members in another order, `folder:false` spelled out (a reader MUST accept any order)",
+   "json": "{\"kind\":\"com.adobe.pdf\",\"items\":[{\"name\":\"Report.pdf\",\"folder\":false}],\"top\":1,\"size\":2516582,\"folders\":0,\"count\":1,\"id\":\"0123456789abcdef0123456789abcdef\",\"t\":\"offer\"}",
+   "frame_hex": "000000a9017b226b696e64223a22636f6d2e61646f62652e706466222c226974656d73223a5b7b226e616d65223a225265706f72742e706466222c22666f6c646572223a66616c73657d5d2c22746f70223a312c2273697a65223a323531363538322c22666f6c64657273223a302c22636f756e74223a312c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2274223a226f66666572227d",
+   "message": {
+    "t": "offer",
+    "id": "0123456789abcdef0123456789abcdef",
+    "count": 1,
+    "folders": 0,
+    "size": 2516582,
+    "top": 1,
+    "items": [
+     {
+      "name": "Report.pdf"
+     }
+    ],
+    "kind": "com.adobe.pdf"
+   },
+   "encodes": false
+  },
+  {
+   "name": "offer, a folder and two more items, two links left out",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1000,\"folders\":12,\"size\":1288490188,\"top\":3,\"items\":[{\"name\":\"Photos\",\"folder\":true},{\"name\":\"Café \\\"menu\\\".txt\"},{\"name\":\"Trip\",\"folder\":true}],\"links\":2}",
+   "frame_hex": "000000da017b2274223a226f66666572222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22636f756e74223a313030302c22666f6c64657273223a31322c2273697a65223a313238383439303138382c22746f70223a332c226974656d73223a5b7b226e616d65223a2250686f746f73222c22666f6c646572223a747275657d2c7b226e616d65223a22436166c3a9205c226d656e755c222e747874227d2c7b226e616d65223a2254726970222c22666f6c646572223a747275657d5d2c226c696e6b73223a327d",
+   "message": {
+    "t": "offer",
+    "id": "0123456789abcdef0123456789abcdef",
+    "count": 1000,
+    "folders": 12,
+    "size": 1288490188,
+    "top": 3,
+    "items": [
+     {
+      "name": "Photos",
+      "folder": true
+     },
+     {
+      "name": "Café \"menu\".txt"
+     },
+     {
+      "name": "Trip",
+      "folder": true
+     }
+    ],
+    "links": 2
+   },
+   "encodes": true
+  },
+  {
+   "name": "offer, one empty folder",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":0,\"folders\":1,\"size\":0,\"top\":1,\"items\":[{\"name\":\"Empty folder\",\"folder\":true}]}",
+   "frame_hex": "0000008d017b2274223a226f66666572222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22636f756e74223a302c22666f6c64657273223a312c2273697a65223a302c22746f70223a312c226974656d73223a5b7b226e616d65223a22456d70747920666f6c646572222c22666f6c646572223a747275657d5d7d",
+   "message": {
+    "t": "offer",
+    "id": "0123456789abcdef0123456789abcdef",
+    "count": 0,
+    "folders": 1,
+    "size": 0,
+    "top": 1,
+    "items": [
+     {
+      "name": "Empty folder",
+      "folder": true
+     }
+    ]
+   },
+   "encodes": true
+  },
+  {
+   "name": "list, one part, one file",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"Report.pdf\",\"s\":2516582}],\"last\":true}",
+   "frame_hex": "00000075017b2274223a226c697374222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2270617274223a302c22656e7472696573223a5b7b2270223a225265706f72742e706466222c2273223a323531363538327d5d2c226c617374223a747275657d",
+   "message": {
+    "t": "list",
+    "id": "0123456789abcdef0123456789abcdef",
+    "part": 0,
+    "entries": [
+     {
+      "p": "Report.pdf",
+      "s": 2516582
+     }
+    ],
+    "last": true
+   },
+   "encodes": true
+  },
+  {
+   "name": "list, part 0 of 2: folders before what they hold",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"Photos\",\"d\":true},{\"p\":\"Photos/2026\",\"d\":true},{\"p\":\"Photos/2026/IMG_0001.jpg\",\"s\":3145728},{\"p\":\"Photos/.hidden\",\"s\":0},{\"p\":\"Café \\\"menu\\\".txt\",\"s\":12}]}",
+   "frame_hex": "000000eb017b2274223a226c697374222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2270617274223a302c22656e7472696573223a5b7b2270223a2250686f746f73222c2264223a747275657d2c7b2270223a2250686f746f732f32303236222c2264223a747275657d2c7b2270223a2250686f746f732f323032362f494d475f303030312e6a7067222c2273223a333134353732387d2c7b2270223a2250686f746f732f2e68696464656e222c2273223a307d2c7b2270223a22436166c3a9205c226d656e755c222e747874222c2273223a31327d5d7d",
+   "message": {
+    "t": "list",
+    "id": "0123456789abcdef0123456789abcdef",
+    "part": 0,
+    "entries": [
+     {
+      "p": "Photos",
+      "d": true
+     },
+     {
+      "p": "Photos/2026",
+      "d": true
+     },
+     {
+      "p": "Photos/2026/IMG_0001.jpg",
+      "s": 3145728
+     },
+     {
+      "p": "Photos/.hidden",
+      "s": 0
+     },
+     {
+      "p": "Café \"menu\".txt",
+      "s": 12
+     }
+    ]
+   },
+   "encodes": true
+  },
+  {
+   "name": "list, the last part (part 1)",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":1,\"entries\":[{\"p\":\"Trip\",\"d\":true},{\"p\":\"Trip/日本語.txt\",\"s\":7}],\"last\":true}",
+   "frame_hex": "0000008d017b2274223a226c697374222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2270617274223a312c22656e7472696573223a5b7b2270223a2254726970222c2264223a747275657d2c7b2270223a22547269702fe697a5e69cace8aa9e2e747874222c2273223a377d5d2c226c617374223a747275657d",
+   "message": {
+    "t": "list",
+    "id": "0123456789abcdef0123456789abcdef",
+    "part": 1,
+    "entries": [
+     {
+      "p": "Trip",
+      "d": true
+     },
+     {
+      "p": "Trip/日本語.txt",
+      "s": 7
+     }
+    ],
+    "last": true
+   },
+   "encodes": true
+  },
+  {
+   "name": "accept",
+   "json": "{\"t\":\"accept\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000037017b2274223a22616363657074222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "accept",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "decline",
+   "json": "{\"t\":\"decline\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000038017b2274223a226465636c696e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "decline",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "decline, no room",
+   "json": "{\"t\":\"decline\",\"id\":\"0123456789abcdef0123456789abcdef\",\"reason\":\"space\"}",
+   "frame_hex": "00000049017b2274223a226465636c696e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22726561736f6e223a227370616365227d",
+   "message": {
+    "t": "decline",
+    "id": "0123456789abcdef0123456789abcdef",
+    "reason": "space"
+   },
+   "encodes": true
+  },
+  {
+   "name": "cancel",
+   "json": "{\"t\":\"cancel\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000037017b2274223a2263616e63656c222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "cancel",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "cancel by a person",
+   "json": "{\"t\":\"cancel\",\"id\":\"0123456789abcdef0123456789abcdef\",\"reason\":\"person\"}",
+   "frame_hex": "00000049017b2274223a2263616e63656c222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22726561736f6e223a22706572736f6e227d",
+   "message": {
+    "t": "cancel",
+    "id": "0123456789abcdef0123456789abcdef",
+    "reason": "person"
+   },
+   "encodes": true
+  },
+  {
+   "name": "cancel with a reason a later app may add (read as no reason)",
+   "json": "{\"t\":\"cancel\",\"id\":\"0123456789abcdef0123456789abcdef\",\"reason\":\"somethingnew\"}",
+   "frame_hex": "0000004f017b2274223a2263616e63656c222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22726561736f6e223a22736f6d657468696e676e6577227d",
+   "message": {
+    "t": "cancel",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": false
+  },
+  {
+   "name": "file",
+   "json": "{\"t\":\"file\",\"id\":\"0123456789abcdef0123456789abcdef\",\"i\":2}",
+   "frame_hex": "0000003b017b2274223a2266696c65222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2269223a327d",
+   "message": {
+    "t": "file",
+    "id": "0123456789abcdef0123456789abcdef",
+    "i": 2
+   },
+   "encodes": true
+  },
+  {
+   "name": "fileend",
+   "json": "{\"t\":\"fileend\",\"id\":\"0123456789abcdef0123456789abcdef\",\"i\":2,\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}",
+   "frame_hex": "0000008a017b2274223a2266696c65656e64222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2269223a322c22736861323536223a2265336230633434323938666331633134396166626634633839393666623932343237616534316534363439623933346361343935393931623738353262383535227d",
+   "message": {
+    "t": "fileend",
+    "id": "0123456789abcdef0123456789abcdef",
+    "i": 2,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "encodes": true
+  },
+  {
+   "name": "done",
+   "json": "{\"t\":\"done\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000035017b2274223a22646f6e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "done",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "saved",
+   "json": "{\"t\":\"saved\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000036017b2274223a227361766564222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "saved",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "error, no common version",
+   "json": "{\"t\":\"error\",\"code\":\"version\"}",
+   "frame_hex": "0000001f017b2274223a226572726f72222c22636f6465223a2276657273696f6e227d",
+   "message": {
+    "t": "error",
+    "code": "version"
+   },
+   "encodes": true
+  },
+  {
+   "name": "error, checksum, with the file's index",
+   "json": "{\"t\":\"error\",\"code\":\"checksum\",\"id\":\"0123456789abcdef0123456789abcdef\",\"index\":2}",
+   "frame_hex": "00000052017b2274223a226572726f72222c22636f6465223a22636865636b73756d222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22696e646578223a327d",
+   "message": {
+    "t": "error",
+    "code": "checksum",
+    "id": "0123456789abcdef0123456789abcdef",
+    "index": 2
+   },
+   "encodes": true
+  },
+  {
+   "name": "offer, with the size of its largest file",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":2,\"folders\":0,\"size\":5368709125,\"top\":2,\"items\":[{\"name\":\"disk.img\"},{\"name\":\"notes.txt\"}],\"largest\":5368709120}",
+   "frame_hex": "000000ae017b2274223a226f66666572222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22636f756e74223a322c22666f6c64657273223a302c2273697a65223a353336383730393132352c22746f70223a322c226974656d73223a5b7b226e616d65223a226469736b2e696d67227d2c7b226e616d65223a226e6f7465732e747874227d5d2c226c617267657374223a353336383730393132307d",
+   "message": {
+    "t": "offer",
+    "id": "0123456789abcdef0123456789abcdef",
+    "count": 2,
+    "folders": 0,
+    "size": 5368709125,
+    "top": 2,
+    "items": [
+     {
+      "name": "disk.img"
+     },
+     {
+      "name": "notes.txt"
+     }
+    ],
+    "largest": 5368709120
+   },
+   "encodes": true
+  },
+  {
+   "name": "decline, a file the receiving disk cannot hold (reason size, max = the most one file may be there)",
+   "json": "{\"t\":\"decline\",\"id\":\"0123456789abcdef0123456789abcdef\",\"reason\":\"size\",\"max\":4294967295}",
+   "frame_hex": "00000059017b2274223a226465636c696e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22726561736f6e223a2273697a65222c226d6178223a343239343936373239357d",
+   "message": {
+    "t": "decline",
+    "id": "0123456789abcdef0123456789abcdef",
+    "reason": "size",
+    "max": 4294967295
+   },
+   "encodes": true
+  },
+  {
+   "name": "decline, size without max (read as no limit given)",
+   "json": "{\"t\":\"decline\",\"id\":\"0123456789abcdef0123456789abcdef\",\"reason\":\"size\"}",
+   "frame_hex": "00000048017b2274223a226465636c696e65222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22726561736f6e223a2273697a65227d",
+   "message": {
+    "t": "decline",
+    "id": "0123456789abcdef0123456789abcdef",
+    "reason": "size"
+   },
+   "encodes": true
+  },
+  {
+   "name": "saved, two names changed",
+   "json": "{\"t\":\"saved\",\"id\":\"0123456789abcdef0123456789abcdef\",\"names\":{\"n\":2,\"list\":[{\"from\":\"Report: 3?.pdf\",\"to\":\"Report_ 3_.pdf\"},{\"from\":\"A.txt\",\"to\":\"a 2.txt\"}]}}",
+   "frame_hex": "0000009f017b2274223a227361766564222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e616d6573223a7b226e223a322c226c697374223a5b7b2266726f6d223a225265706f72743a20333f2e706466222c22746f223a225265706f72745f20335f2e706466227d2c7b2266726f6d223a22412e747874222c22746f223a226120322e747874227d5d7d7d",
+   "message": {
+    "t": "saved",
+    "id": "0123456789abcdef0123456789abcdef",
+    "names": {
+     "n": 2,
+     "list": [
+      {
+       "from": "Report: 3?.pdf",
+       "to": "Report_ 3_.pdf"
+      },
+      {
+       "from": "A.txt",
+       "to": "a 2.txt"
+      }
+     ]
+    }
+   },
+   "encodes": true
+  },
+  {
+   "name": "saved, more names changed than the list holds (n counts them all, the list is cut)",
+   "json": "{\"t\":\"saved\",\"id\":\"0123456789abcdef0123456789abcdef\",\"names\":{\"n\":250,\"list\":[{\"from\":\"CON.txt\",\"to\":\"CON_.txt\"}]}}",
+   "frame_hex": "00000074017b2274223a227361766564222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e616d6573223a7b226e223a3235302c226c697374223a5b7b2266726f6d223a22434f4e2e747874222c22746f223a22434f4e5f2e747874227d5d7d7d",
+   "message": {
+    "t": "saved",
+    "id": "0123456789abcdef0123456789abcdef",
+    "names": {
+     "n": 250,
+     "list": [
+      {
+       "from": "CON.txt",
+       "to": "CON_.txt"
+      }
+     ]
+    }
+   },
+   "encodes": true
+  },
+  {
+   "name": "saved, the report of a later app has another shape (read as no report)",
+   "json": "{\"t\":\"saved\",\"id\":\"0123456789abcdef0123456789abcdef\",\"names\":\"two\"}",
+   "frame_hex": "00000044017b2274223a227361766564222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e616d6573223a2274776f227d",
+   "message": {
+    "t": "saved",
+    "id": "0123456789abcdef0123456789abcdef",
+    "names": "two"
+   },
+   "encodes": false
+  },
+  {
+   "name": "list with links and Mac data (§12): a link has `l` and no `s`; `m` holds dates, mode, flags, small attributes, big attributes and the true name",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"Foo.framework\",\"d\":true,\"m\":{\"c\":1700000000000,\"t\":1700000100000}},{\"p\":\"Foo.framework/Versions\",\"d\":true},{\"p\":\"Foo.framework/Versions/A\",\"d\":true},{\"p\":\"Foo.framework/Versions/A/Foo\",\"s\":10,\"m\":{\"c\":1700000000000,\"t\":1700000100000,\"o\":493,\"f\":2,\"a\":{\"com.apple.metadata:_kMDItemUserTags\":\"dGFncw==\"}}},{\"p\":\"Foo.framework/Versions/Current\",\"l\":\"A\"},{\"p\":\"Foo.framework/Foo\",\"l\":\"Versions/Current/Foo\"},{\"p\":\"Foo.framework/Resources\",\"d\":true},{\"p\":\"Foo.framework/Resources/Icon_\",\"s\":0,\"m\":{\"t\":5,\"x\":[{\"n\":\"com.apple.ResourceFork\",\"s\":20971520}],\"n\":\"Icon\\r\"}}],\"last\":true}",
+   "frame_hex": "00000290017b2274223a226c697374222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2270617274223a302c22656e7472696573223a5b7b2270223a22466f6f2e6672616d65776f726b222c2264223a747275652c226d223a7b2263223a313730303030303030303030302c2274223a313730303030303130303030307d7d2c7b2270223a22466f6f2e6672616d65776f726b2f56657273696f6e73222c2264223a747275657d2c7b2270223a22466f6f2e6672616d65776f726b2f56657273696f6e732f41222c2264223a747275657d2c7b2270223a22466f6f2e6672616d65776f726b2f56657273696f6e732f412f466f6f222c2273223a31302c226d223a7b2263223a313730303030303030303030302c2274223a313730303030303130303030302c226f223a3439332c2266223a322c2261223a7b22636f6d2e6170706c652e6d657461646174613a5f6b4d444974656d5573657254616773223a226447466e63773d3d227d7d7d2c7b2270223a22466f6f2e6672616d65776f726b2f56657273696f6e732f43757272656e74222c226c223a2241227d2c7b2270223a22466f6f2e6672616d65776f726b2f466f6f222c226c223a2256657273696f6e732f43757272656e742f466f6f227d2c7b2270223a22466f6f2e6672616d65776f726b2f5265736f7572636573222c2264223a747275657d2c7b2270223a22466f6f2e6672616d65776f726b2f5265736f75726365732f49636f6e5f222c2273223a302c226d223a7b2274223a352c2278223a5b7b226e223a22636f6d2e6170706c652e5265736f75726365466f726b222c2273223a32303937313532307d5d2c226e223a2249636f6e5c72227d7d5d2c226c617374223a747275657d",
+   "message": {
+    "t": "list",
+    "id": "0123456789abcdef0123456789abcdef",
+    "part": 0,
+    "entries": [
+     {
+      "p": "Foo.framework",
+      "d": true,
+      "m": {
+       "c": 1700000000000,
+       "t": 1700000100000
+      }
+     },
+     {
+      "p": "Foo.framework/Versions",
+      "d": true
+     },
+     {
+      "p": "Foo.framework/Versions/A",
+      "d": true
+     },
+     {
+      "p": "Foo.framework/Versions/A/Foo",
+      "s": 10,
+      "m": {
+       "c": 1700000000000,
+       "t": 1700000100000,
+       "o": 493,
+       "f": 2,
+       "a": {
+        "com.apple.metadata:_kMDItemUserTags": "dGFncw=="
+       }
+      }
+     },
+     {
+      "p": "Foo.framework/Versions/Current",
+      "l": "A"
+     },
+     {
+      "p": "Foo.framework/Foo",
+      "l": "Versions/Current/Foo"
+     },
+     {
+      "p": "Foo.framework/Resources",
+      "d": true
+     },
+     {
+      "p": "Foo.framework/Resources/Icon_",
+      "s": 0,
+      "m": {
+       "t": 5,
+       "x": [
+        {
+         "n": "com.apple.ResourceFork",
+         "s": 20971520
+        }
+       ],
+       "n": "Icon\r"
+      }
+     }
+    ],
+    "last": true
+   },
+   "encodes": true
+  },
+  {
+   "name": "ping",
+   "json": "{\"t\":\"ping\"}",
+   "frame_hex": "0000000d017b2274223a2270696e67227d",
+   "message": {
+    "t": "ping"
+   },
+   "encodes": true
+  },
+  {
+   "name": "hello, with resume (§13.2; read by an older app as the plain hello)",
+   "json": "{\"t\":\"hello\",\"v\":[1],\"name\":\"Maya’s MacBook Pro\",\"os\":\"mac\",\"resume\":1}",
+   "frame_hex": "0000004a017b2274223a2268656c6c6f222c2276223a5b315d2c226e616d65223a224d617961e2809973204d6163426f6f6b2050726f222c226f73223a226d6163222c22726573756d65223a317d",
+   "message": {
+    "t": "hello",
+    "v": [
+     1
+    ],
+    "name": "Maya’s MacBook Pro",
+    "os": "mac"
+   },
+   "encodes": false
+  },
+  {
+   "name": "resume",
+   "json": "{\"t\":\"resume\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000037017b2274223a22726573756d65222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "resume",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "have, in the middle of a file",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"next\":3,\"at\":1048576}",
+   "frame_hex": "0000004b017b2274223a2268617665222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e657874223a332c226174223a313034383537367d",
+   "message": {
+    "t": "have",
+    "id": "0123456789abcdef0123456789abcdef",
+    "next": 3,
+    "at": 1048576
+   },
+   "encodes": true
+  },
+  {
+   "name": "have, nothing safe yet",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"next\":0,\"at\":0}",
+   "frame_hex": "00000045017b2274223a2268617665222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c226e657874223a302c226174223a307d",
+   "message": {
+    "t": "have",
+    "id": "0123456789abcdef0123456789abcdef",
+    "next": 0,
+    "at": 0
+   },
+   "encodes": true
+  },
+  {
+   "name": "change, two files with another size",
+   "json": "{\"t\":\"change\",\"id\":\"0123456789abcdef0123456789abcdef\",\"files\":[{\"i\":3,\"s\":2097152},{\"i\":5,\"s\":10}]}",
+   "frame_hex": "00000064017b2274223a226368616e6765222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2266696c6573223a5b7b2269223a332c2273223a323039373135327d2c7b2269223a352c2273223a31307d5d7d",
+   "message": {
+    "t": "change",
+    "id": "0123456789abcdef0123456789abcdef",
+    "files": [
+     {
+      "i": 3,
+      "s": 2097152
+     },
+     {
+      "i": 5,
+      "s": 10
+     }
+    ]
+   },
+   "encodes": true
+  },
+  {
+   "name": "go, nothing skipped",
+   "json": "{\"t\":\"go\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000033017b2274223a22676f222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "go",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "go, one file the disk cannot hold and one over the size limit",
+   "json": "{\"t\":\"go\",\"id\":\"0123456789abcdef0123456789abcdef\",\"skip\":[{\"i\":3,\"reason\":\"space\"},{\"i\":5,\"reason\":\"size\",\"max\":4294967295}]}",
+   "frame_hex": "0000007e017b2274223a22676f222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22736b6970223a5b7b2269223a332c22726561736f6e223a227370616365227d2c7b2269223a352c22726561736f6e223a2273697a65222c226d6178223a343239343936373239357d5d7d",
+   "message": {
+    "t": "go",
+    "id": "0123456789abcdef0123456789abcdef",
+    "skip": [
+     {
+      "i": 3,
+      "reason": "space"
+     },
+     {
+      "i": 5,
+      "reason": "size",
+      "max": 4294967295
+     }
+    ]
+   },
+   "encodes": true
+  },
+  {
+   "name": "file, continuing at an offset",
+   "json": "{\"t\":\"file\",\"id\":\"0123456789abcdef0123456789abcdef\",\"i\":3,\"at\":1048576}",
+   "frame_hex": "00000048017b2274223a2266696c65222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c2269223a332c226174223a313034383537367d",
+   "message": {
+    "t": "file",
+    "id": "0123456789abcdef0123456789abcdef",
+    "i": 3,
+    "at": 1048576
+   },
+   "encodes": true
+  },
+  {
+   "name": "error, unknown transfer",
+   "json": "{\"t\":\"error\",\"code\":\"unknown\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000047017b2274223a226572726f72222c22636f6465223a22756e6b6e6f776e222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "error",
+    "code": "unknown",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "error, later",
+   "json": "{\"t\":\"error\",\"code\":\"later\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000045017b2274223a226572726f72222c22636f6465223a226c61746572222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "error",
+    "code": "later",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  },
+  {
+   "name": "hello, with resume and lines (§15.1; a line count of 1…4, read by an older app as the plain hello)",
+   "json": "{\"t\":\"hello\",\"v\":[1],\"name\":\"Maya’s MacBook Pro\",\"os\":\"mac\",\"resume\":1,\"lines\":4}",
+   "frame_hex": "00000054017b2274223a2268656c6c6f222c2276223a5b315d2c226e616d65223a224d617961e2809973204d6163426f6f6b2050726f222c226f73223a226d6163222c22726573756d65223a312c226c696e6573223a347d",
+   "message": {
+    "t": "hello",
+    "v": [
+     1
+    ],
+    "name": "Maya’s MacBook Pro",
+    "os": "mac"
+   },
+   "encodes": false
+  },
+  {
+   "name": "accept, with the line token (§15.2)",
+   "json": "{\"t\":\"accept\",\"id\":\"0123456789abcdef0123456789abcdef\",\"tok\":\"fedcba9876543210fedcba9876543210\"}",
+   "frame_hex": "00000060017b2274223a22616363657074222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22746f6b223a226665646362613938373635343332313066656463626139383736353433323130227d",
+   "message": {
+    "t": "accept",
+    "id": "0123456789abcdef0123456789abcdef",
+    "tok": "fedcba9876543210fedcba9876543210"
+   },
+   "encodes": true
+  },
+  {
+   "name": "go, with the line token (§15.2)",
+   "json": "{\"t\":\"go\",\"id\":\"0123456789abcdef0123456789abcdef\",\"tok\":\"fedcba9876543210fedcba9876543210\"}",
+   "frame_hex": "0000005c017b2274223a22676f222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22746f6b223a226665646362613938373635343332313066656463626139383736353433323130227d",
+   "message": {
+    "t": "go",
+    "id": "0123456789abcdef0123456789abcdef",
+    "tok": "fedcba9876543210fedcba9876543210"
+   },
+   "encodes": true
+  },
+  {
+   "name": "join (§15.3)",
+   "json": "{\"t\":\"join\",\"id\":\"0123456789abcdef0123456789abcdef\",\"tok\":\"fedcba9876543210fedcba9876543210\"}",
+   "frame_hex": "0000005e017b2274223a226a6f696e222c226964223a223031323334353637383961626364656630313233343536373839616263646566222c22746f6b223a226665646362613938373635343332313066656463626139383736353433323130227d",
+   "message": {
+    "t": "join",
+    "id": "0123456789abcdef0123456789abcdef",
+    "tok": "fedcba9876543210fedcba9876543210"
+   },
+   "encodes": true
+  },
+  {
+   "name": "joined (§15.3)",
+   "json": "{\"t\":\"joined\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "frame_hex": "00000037017b2274223a226a6f696e6564222c226964223a223031323334353637383961626364656630313233343536373839616263646566227d",
+   "message": {
+    "t": "joined",
+    "id": "0123456789abcdef0123456789abcdef"
+   },
+   "encodes": true
+  }
+ ],
+ "data": [
+  {
+   "name": "first piece",
+   "offset": 0,
+   "payload_hex": "68656c6c6f",
+   "frame_hex": "0000000e02000000000000000068656c6c6f"
+  },
+  {
+   "name": "a later piece",
+   "offset": 8388608,
+   "payload_hex": "00ff",
+   "frame_hex": "0000000b02000000000080000000ff"
+  },
+  {
+   "name": "offset above 2^32",
+   "offset": 4294967296,
+   "payload_hex": "41",
+   "frame_hex": "0000000a02000000010000000041"
+  }
+ ],
+ "bad_frames": [
+  {
+   "name": "length zero",
+   "bytes_hex": "00000000",
+   "error": "badLength"
+  },
+  {
+   "name": "unknown type 3",
+   "bytes_hex": "000000020301",
+   "error": "unknownType"
+  },
+  {
+   "name": "unknown type 0",
+   "bytes_hex": "00000002007b",
+   "error": "unknownType"
+  },
+  {
+   "name": "control frame over 64 KiB (length says 65538, nothing else needed)",
+   "bytes_hex": "0001000201",
+   "error": "badLength"
+  },
+  {
+   "name": "frame over 8 MiB + 9 (length says 8388619)",
+   "bytes_hex": "0080000b02",
+   "error": "badLength"
+  },
+  {
+   "name": "length 0xFFFFFFFF",
+   "bytes_hex": "ffffffff01",
+   "error": "badLength"
+  },
+  {
+   "name": "data frame with no bytes",
+   "bytes_hex": "00000009020000000000000000",
+   "error": "badData"
+  },
+  {
+   "name": "data frame too short for an offset",
+   "bytes_hex": "0000000402010203",
+   "error": "badData"
+  }
+ ],
+ "bad_messages": [
+  {
+   "name": "not JSON",
+   "json": "hello",
+   "error": "notJSON"
+  },
+  {
+   "name": "JSON but not an object",
+   "json": "[1,2]",
+   "error": "notJSON"
+  },
+  {
+   "name": "no t",
+   "json": "{\"v\":[1]}",
+   "error": "missing"
+  },
+  {
+   "name": "unknown t",
+   "json": "{\"t\":\"teleport\"}",
+   "error": "unknownType"
+  },
+  {
+   "name": "hello without v",
+   "json": "{\"t\":\"hello\",\"name\":\"x\",\"os\":\"mac\"}",
+   "error": "missing"
+  },
+  {
+   "name": "hello with empty v",
+   "json": "{\"t\":\"hello\",\"v\":[],\"name\":\"x\",\"os\":\"mac\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "accept without id",
+   "json": "{\"t\":\"accept\"}",
+   "error": "missing"
+  },
+  {
+   "name": "a member name twice (even with the same value)",
+   "json": "{\"t\":\"accept\",\"id\":\"0123456789abcdef0123456789abcdef\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "a member name twice, once spelled with an escape",
+   "json": "{\"t\":\"accept\",\"\\u0074\":\"cancel\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "a member name twice inside a list entry (the second path would be a way out)",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a.txt\",\"p\":\"../x\",\"s\":1,\"d\":false}],\"last\":true}",
+   "error": "invalid"
+  },
+  {
+   "name": "a member name twice inside an offer item",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":1,\"top\":1,\"items\":[{\"name\":\"a\",\"name\":\"b\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer without count",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"folders\":0,\"size\":1,\"top\":1,\"items\":[{\"name\":\"a\"}]}",
+   "error": "missing"
+  },
+  {
+   "name": "offer without size",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"top\":1,\"items\":[{\"name\":\"a\"}]}",
+   "error": "missing"
+  },
+  {
+   "name": "offer without top",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":1,\"items\":[{\"name\":\"a\"}]}",
+   "error": "missing"
+  },
+  {
+   "name": "offer without items",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":1,\"top\":1}",
+   "error": "missing"
+  },
+  {
+   "name": "offer with a size that is not a whole number",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":1.5,\"top\":1,\"items\":[{\"name\":\"a\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with a negative size",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":-1,\"top\":1,\"items\":[{\"name\":\"a\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with a negative count",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":-1,\"folders\":0,\"size\":1,\"top\":1,\"items\":[{\"name\":\"a\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with no top-level item",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":1,\"top\":0,\"items\":[]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer whose items are not as many as top (one of two)",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":2,\"folders\":0,\"size\":1,\"top\":2,\"items\":[{\"name\":\"a\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with more entries than the cap (1,000,001)",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1000001,\"folders\":0,\"size\":1,\"top\":1,\"items\":[{\"name\":\"a\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with an item with an empty name",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":1,\"top\":1,\"items\":[{\"name\":\"\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with more top-level items than count and folders",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":1,\"top\":2,\"items\":[{\"name\":\"a\"},{\"name\":\"b\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with a short id",
+   "json": "{\"t\":\"offer\",\"id\":\"abc\",\"count\":1,\"folders\":0,\"size\":1,\"top\":1,\"items\":[{\"name\":\"a\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "offer with items that are not objects",
+   "json": "{\"t\":\"offer\",\"id\":\"0123456789abcdef0123456789abcdef\",\"count\":1,\"folders\":0,\"size\":1,\"top\":1,\"items\":[\"a\"]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list without part",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"entries\":[]}",
+   "error": "missing"
+  },
+  {
+   "name": "list with a negative part",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":-1,\"entries\":[{\"p\":\"a\",\"s\":1}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list without entries",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0}",
+   "error": "missing"
+  },
+  {
+   "name": "list with no entry",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry with no path",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"s\":1}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry that is a file and a folder",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"s\":1,\"d\":true}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry that is neither",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry with a negative size",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"s\":-1}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry whose path is a number",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":7,\"s\":1}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "file without i",
+   "json": "{\"t\":\"file\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "error": "missing"
+  },
+  {
+   "name": "file with a negative i",
+   "json": "{\"t\":\"file\",\"id\":\"0123456789abcdef0123456789abcdef\",\"i\":-1}",
+   "error": "invalid"
+  },
+  {
+   "name": "fileend with an upper-case hash",
+   "json": "{\"t\":\"fileend\",\"id\":\"0123456789abcdef0123456789abcdef\",\"i\":0,\"sha256\":\"E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "fileend without sha256",
+   "json": "{\"t\":\"fileend\",\"id\":\"0123456789abcdef0123456789abcdef\",\"i\":0}",
+   "error": "missing"
+  },
+  {
+   "name": "list entry that is a link and a folder",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"l\":\"b\",\"d\":true}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry that is a link and has a size",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"l\":\"b\",\"s\":1}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry whose link is not a string",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"l\":5}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "list entry whose m is not an object",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"s\":1,\"m\":[]}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "a member name twice inside m",
+   "json": "{\"t\":\"list\",\"id\":\"0123456789abcdef0123456789abcdef\",\"part\":0,\"entries\":[{\"p\":\"a\",\"s\":1,\"m\":{\"t\":1,\"t\":2}}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "have, a negative at",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"next\":1,\"at\":-1}",
+   "error": "invalid"
+  },
+  {
+   "name": "have, no next",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"at\":0}",
+   "error": "missing"
+  },
+  {
+   "name": "have, next is text",
+   "json": "{\"t\":\"have\",\"id\":\"0123456789abcdef0123456789abcdef\",\"next\":\"1\",\"at\":0}",
+   "error": "invalid"
+  },
+  {
+   "name": "resume, no id",
+   "json": "{\"t\":\"resume\"}",
+   "error": "missing"
+  },
+  {
+   "name": "resume, an id that is not 32 lower-case hex digits",
+   "json": "{\"t\":\"resume\",\"id\":\"ABC\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "change, an entry with no size",
+   "json": "{\"t\":\"change\",\"id\":\"0123456789abcdef0123456789abcdef\",\"files\":[{\"i\":1}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "change, files is not a list",
+   "json": "{\"t\":\"change\",\"id\":\"0123456789abcdef0123456789abcdef\",\"files\":3}",
+   "error": "invalid"
+  },
+  {
+   "name": "go, a skip with a reason that is not space or size",
+   "json": "{\"t\":\"go\",\"id\":\"0123456789abcdef0123456789abcdef\",\"skip\":[{\"i\":1,\"reason\":\"disk\"}]}",
+   "error": "invalid"
+  },
+  {
+   "name": "join without tok",
+   "json": "{\"t\":\"join\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "join with a tok that is not 32 lower-case hex digits",
+   "json": "{\"t\":\"join\",\"id\":\"0123456789abcdef0123456789abcdef\",\"tok\":\"FEDCBA9876543210FEDCBA9876543210\"}",
+   "error": "invalid"
+  },
+  {
+   "name": "join without id",
+   "json": "{\"t\":\"join\",\"tok\":\"fedcba9876543210fedcba9876543210\"}",
+   "error": "missing"
+  },
+  {
+   "name": "joined without id",
+   "json": "{\"t\":\"joined\"}",
+   "error": "missing"
+  }
+ ],
+ "limits": {
+  "max_control_bytes": 65536,
+  "max_piece_bytes": 8388608,
+  "max_length": 8388617
+ }
+}

@@ -38,6 +38,11 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     private var focusURL: URL?
     private let observers = ObserverBag()
     private let cutObservers = ObserverBag()
+    private let axisObservers = ObserverBag()
+    private var insetsObservation: NSKeyValueObservation?
+    private var axisCheckScheduled = false
+    /// How often the grid was found pushed off its axis and put back (the test driver).
+    private(set) var axisRecoveries = 0
     private var bench: ScrollBench?
     /// The grid's header as the collection view currently shows it (it makes a new one when it reloads).
     private weak var header: IconSectionHeaderView?
@@ -124,6 +129,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     override func viewDidLoad() {
         super.viewDidLoad()
         loop = ObservationLoop { [weak self] in self?.applyModel() }
+        watchAxis()
         FolderIconSurfaces.shared.register(self)  // X16
         cutObservers.add(
             NotificationCenter.default.addObserver(forName: ClipboardState.cutMarksDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -275,6 +281,74 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let maxY = max(-scrollView.contentInsets.top, collectionView.frame.height + scrollView.contentInsets.bottom - clip.bounds.height)
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(originY, -scrollView.contentInsets.top), maxY)))
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    // MARK: the grid never sits sideways
+
+    /// The grid scrolls up and down only: its left edge belongs at the left edge of what the scroll view shows (`-contentInsets.left`:
+    /// the content runs under the floating sidebar) and the grid itself at 0 in the scroll view.
+    ///
+    /// AppKit can break that for good. While the window's chrome moves — a terminal opens as the preview pane slides away, a pane is
+    /// taken out of one split and put into another — a pane can for a moment have safe-area insets WIDER than itself (measured in the
+    /// owner's log: a pane 766 pt wide with insets of 210 and 1,236). The collection view then gives itself a frame thousands of points
+    /// to the left, and when the insets are sane again it takes its right width back but stays out there: the right height (so the
+    /// scroll bar looks fine), no tile on screen, and none in the accessibility tree — until the view is made anew. So whenever the
+    /// grid's frame, the visible part or the insets change, it is looked at once the moment has passed and put back.
+    private func watchAxis() {
+        let clip = scrollView.contentView
+        collectionView.postsFrameChangedNotifications = true
+        clip.postsBoundsChangedNotifications = true
+        clip.postsFrameChangedNotifications = true
+        let center = NotificationCenter.default
+        for (name, object) in [
+            (NSView.frameDidChangeNotification, collectionView as NSView), (NSView.boundsDidChangeNotification, clip as NSView),
+            (NSView.frameDidChangeNotification, clip as NSView),
+        ] {
+            axisObservers.add(
+                center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.axisMayHaveMoved() }
+                })
+        }
+        insetsObservation = scrollView.observe(\.contentInsets) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.axisMayHaveMoved() }
+        }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        axisMayHaveMoved()
+    }
+
+    /// `nil` while the insets leave the grid no room at all (the impossible moment itself: nothing to put right yet).
+    private var isOffAxis: Bool? {
+        let clip = scrollView.contentView
+        let insets = scrollView.contentInsets
+        guard clip.bounds.width > 0, insets.left + insets.right < clip.bounds.width else { return nil }
+        return abs(collectionView.frame.origin.x) > 0.5 || abs(clip.bounds.origin.x + insets.left) > 0.5
+    }
+
+    private func axisMayHaveMoved() {
+        guard !axisCheckScheduled, isOffAxis != false else { return }
+        axisCheckScheduled = true
+        // after the layout pass that is under way: moving the grid from inside it would start another
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            axisCheckScheduled = false
+            putBackOnAxis()
+        }
+    }
+
+    private func putBackOnAxis() {
+        guard isOffAxis == true else { return }
+        let clip = scrollView.contentView
+        collectionView.setFrameOrigin(NSPoint(x: 0, y: 0))
+        let top = -scrollView.contentInsets.top
+        let bottom = max(top, collectionView.frame.height + scrollView.contentInsets.bottom - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: -scrollView.contentInsets.left, y: min(max(clip.bounds.origin.y, top), bottom)))
+        scrollView.reflectScrolledClipView(clip)
+        flow.invalidateLayout()
+        collectionView.needsLayout = true
+        axisRecoveries += 1
     }
 
     private func refreshSelectionLooks() {
@@ -497,6 +571,9 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
             "iconSize": metrics.iconSize, "cellWidth": metrics.cellWidth, "cellHeight": flow.itemSize.height,
             "columns": metrics.columnCount(forWidth: collectionView.bounds.width, spacing: flow.minimumInteritemSpacing, inset: flow.sectionInset.left),
             "entries": entries.count, "visibleTiles": visible.count, "tilesWithThumbnail": visible.filter { $0.thumbnail != nil }.count,
+            "scrollX": clip.bounds.origin.x, "contentWidth": collectionView.frame.width, "viewportWidth": clip.bounds.width,
+            "insetLeft": scrollView.contentInsets.left, "insetRight": scrollView.contentInsets.right,
+            "gridX": collectionView.frame.origin.x, "axisRecoveries": axisRecoveries,
             "scrollY": clip.bounds.origin.y, "insetTop": scrollView.contentInsets.top, "insetBottom": scrollView.contentInsets.bottom, "contentHeight": collectionView.frame.height, "viewportHeight": clip.bounds.height,
             "tiles": tiles, "countsPerformed": FolderItemCounts.shared.countsPerformed, "iconBakes": BakedIcons.shared.bakes + FolderIcons.shared.arrivals,  // X16: a real folder's icon is read by Quick Look now
             "summary": summary ?? "", "sortTitle": GridSort.title(for: sort), "sectionTitle": sectionTitle ?? "",
@@ -512,7 +589,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         guard bench?.isRunning != true else { return }
         let b = ScrollBench(speed: speed)
         bench = b
-        scrollView.contentView.scroll(to: .zero)
+        scrollView.contentView.scroll(to: NSPoint(x: -scrollView.contentInsets.left, y: -scrollView.contentInsets.top))
         scrollView.reflectScrolledClipView(scrollView.contentView)
         let link = collectionView.displayLink(target: self, selector: #selector(benchTick(_:)))
         b.link = link
@@ -544,7 +621,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
         let clip = scrollView.contentView
         let maxY = max(-scrollView.contentInsets.top, collectionView.frame.height + scrollView.contentInsets.bottom - clip.bounds.height)
         let y = b.advance(to: timestamp, nominal: nominal, from: clip.bounds.origin.y, maxY: maxY)
-        clip.scroll(to: NSPoint(x: 0, y: y))
+        clip.scroll(to: NSPoint(x: -scrollView.contentInsets.left, y: y))
         scrollView.reflectScrolledClipView(clip)
     }
 
@@ -552,7 +629,7 @@ final class IconViewController: NSViewController, NSCollectionViewDataSource, NS
     func scroll(toEnd: Bool) {
         let clip = scrollView.contentView
         let y = toEnd ? max(-scrollView.contentInsets.top, collectionView.frame.height + scrollView.contentInsets.bottom - clip.bounds.height) : -scrollView.contentInsets.top
-        clip.scroll(to: NSPoint(x: 0, y: y))
+        clip.scroll(to: NSPoint(x: -scrollView.contentInsets.left, y: y))
         scrollView.reflectScrolledClipView(clip)
     }
 }

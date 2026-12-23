@@ -1,3 +1,4 @@
+import SuperExplorerCore
 import SwiftUI
 
 /// What the transfers popover shows: one row per transfer that is old enough to be shown — a title ("Copying 3 items to Downloads"), a
@@ -8,7 +9,13 @@ struct TransferListView: View {
     var body: some View {
         let shown = center.visible
         VStack(spacing: 0) {
-            if shown.isEmpty {
+            ForEach(center.questions, id: \.questionID) { question in
+                question.makeCard()
+                Divider()
+            }
+            if shown.isEmpty, !center.questions.isEmpty {
+                EmptyView()
+            } else if shown.isEmpty {
                 Text("No transfers in progress")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 56)
@@ -43,6 +50,19 @@ struct TransferRowView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .accessibilityIdentifier("transfers.row.\(index).line")
+                if let names = transfer.changedNames {
+                    SuperDropNamesLine(report: names, computer: nil, future: false, identifier: "transfers.row.\(index).names")
+                }
+                if case .noContact = transfer.pause {
+                    HStack(spacing: 8) {
+                        Button(String(localized: "Try again")) { transfer.onTryAgain?() }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("transfers.row.\(index).try-again")
+                        Button(String(localized: "Remove")) { transfer.onRemove?() }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("transfers.row.\(index).remove")
+                    }
+                }
                 // the file being written; the line keeps its height while there is none so the row does not jump
                 Text(transfer.currentName.isEmpty ? " " : transfer.currentName)
                     .font(.caption)

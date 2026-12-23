@@ -68,12 +68,12 @@ struct TagsTests {
     /// height its last rows are scrolled out of view, and a row that is not drawn is not there for the driver either. A taller window
     /// shows every tag (what the user gets by scrolling the sidebar).
     static func showEveryTag(_ app: SuperExplorerApp, last name: String = "Urgent") async throws {
-        try await app.setWindowHeight(940)
+        try await app.setWindowHeight(1000)
         try await app.waitForElement("the row of \(name), the last tag, is on screen") { $0.identifier == "sidebar.tag:\(name)" }
     }
 
     static func showIcons(_ app: SuperExplorerApp) async throws {
-        try await app.click(label: "Icons", role: "AXRadioButton")
+        try await app.chooseView("Icons")
         try await app.waitUntil("the pane shows icons") { $0.pane.viewMode == "icon" }
     }
 

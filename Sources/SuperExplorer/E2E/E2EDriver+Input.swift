@@ -346,7 +346,8 @@ extension E2EDriver {
             if let targetWindow {
                 for candidate in menu.items where candidate.target == nil { _ = Self.responderValidates(candidate, window: targetWindow) }
             }
-            guard let found = menu.items.first(where: { Self.matches($0.title, title) }) else {
+            // an exact title first: "Send with Super Drop" (a submenu) and "Send with Super Drop…" (a command) differ only by the ellipsis (NB11)
+            guard let found = menu.items.first(where: { $0.title == title }) ?? menu.items.first(where: { Self.matches($0.title, title) }) else {
                 let titles = menu.items.map(\.title).filter { !$0.isEmpty }
                 throw DriverError("menu item '\(title)' not found in \(menu.title) (has \(titles))")
             }
@@ -366,6 +367,9 @@ extension E2EDriver {
                 Self.perform(item, in: window)
             } else if let action = item.action, let target = item.target {
                 NSApp.sendAction(action, to: target, from: item)
+            } else if item.action == #selector(NSApplication.terminate(_:)) {
+                // Quit with no browser window on screen (TM9: every window put away): as `perform` does it, from the run loop
+                NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
             }
             performed = true
         }

@@ -3,8 +3,8 @@ import SuperExplorerCore
 import SwiftUI
 
 /// Split panes (SP1, Hap's E9.1–E9.3): the tab shows one, two (right or down) or four panes, each a full browser with its own folder,
-/// view, selection and history. This feature adds the toolbar's layout switch, View ▸ Split ▸ …, the strip on top of each pane,
-/// the status line "4 panes · active: 1 (Projects)" and the click-to-activate monitor; the grid itself is `SplitGridView`, hosted by
+/// view, selection and history. This feature adds the toolbar's layout switch, View ▸ Split ▸ …, the strip on top of each pane
+/// and the click-to-activate monitor; the grid itself is `SplitGridView`, hosted by
 /// `PaneAreaViewController`; the rules are Core's `SplitLayout`.
 ///
 /// **Keys** (none of them is Finder's, none is used elsewhere in the app):
@@ -96,39 +96,11 @@ final class SplitViewFeature: Feature {
                 menu: .view(37, order: 10, submenu: submenu),
                 when: { $0.model.activeTab.panes.count > 1 && !$0.isEditingText }, run: { SplitActions.equalize(in: $0.window) }))
 
-        // MARK: the toolbar's layout switch (next to the view switch)
-        app.toolbarItems.add(
-            ToolbarItemContribution(
-                id: "split-switch", order: 15, placement: .trailing, label: String(localized: "Split"),
-                // the first to go when the address bar needs the room: View ▸ Split has the same
-                priority: .standard,
-                make: { _ in
-                    let group = NSToolbarItemGroup(
-                        itemIdentifier: NSToolbarItem.Identifier("split-switch"),
-                        images: layouts.map { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.title) ?? NSImage() },
-                        selectionMode: .selectOne, labels: layouts.map(\.title),
-                        target: SplitSwitchTarget.shared, action: #selector(SplitSwitchTarget.select(_:)))
-                    group.label = String(localized: "Split")
-                    group.paletteLabel = String(localized: "Split")
-                    group.controlRepresentation = .expanded
-                    group.autovalidates = false
-                    for (i, entry) in layouts.enumerated() where i < group.subitems.count {
-                        group.subitems[i].toolTip = entry.title
-                        group.subitems[i].autovalidates = false
-                    }
-                    return group
-                },
-                refresh: { item, ctx in
-                    guard let group = item as? NSToolbarItemGroup,
-                        let index = layouts.firstIndex(where: { $0.layout == ctx.model.activeTab.layout }), group.selectedIndex != index
-                    else { return }
-                    group.selectedIndex = index
-                }))
+        // the toolbar's layout switch is part of the View and layout pull-down since X25 (`Features/ViewSwitch/ViewLayoutMenu`): these
+        // commands are what its lines run
 
-        // MARK: the pane strip, the status line, the test state, the click monitor
+        // MARK: the pane strip, the test state, the click monitor
         app.paneTops.add(PaneTopContribution(id: "split.header", order: 0) { PaneHeaderView(context: $0) })
-        app.statusItems.add(
-            StatusItemContribution(id: "status.panes", order: 30, region: .left) { ctx in AnyView(StatusPanesView(context: ctx)) })
         app.testState.add(TestStateContribution(id: "split") { SplitProbe.snapshot() })
         // test handle: Full Keyboard Access is a system setting no launch argument reaches — this says it is on (or off again)
         if AppServices.shared.environment.isE2E {
@@ -148,42 +120,15 @@ final class SplitViewFeature: Feature {
                 Command(id: "split.e2e-accessibility-divider", order: 913, title: "E2E Accessibility Divider") { ctx in
                     ctx.window.splitGrid?.e2eMoveDividerByAccessibility(by: 100)
                 })
+            // …and this is the moment AppKit can put a pane through while the window's chrome moves (a terminal opens as the preview
+            // pane slides away): safe-area insets wider than the pane itself. Run it again and they are back to normal. A pane's
+            // view must come out of it showing its files (the icon grid: `IconViewController.putBackOnAxis`)
+            app.commands.add(
+                Command(id: "split.e2e-impossible-insets", order: 914, title: "E2E Impossible Insets") { ctx in
+                    ctx.window.splitGrid?.e2eToggleImpossibleInsets()
+                })
         }
         PaneActivation.install()
-    }
-}
-
-/// Receives the layout switch's clicks.
-final class SplitSwitchTarget: NSObject {
-    static let shared = SplitSwitchTarget()
-    private static let layouts: [TabLayout] = [.single, .right, .down, .quad]
-
-    @objc func select(_ sender: NSToolbarItemGroup) {
-        guard let controller = AppServices.shared.windows.controllers.first(where: { $0.window?.toolbar === sender.toolbar }) else { return }
-        guard Self.layouts.indices.contains(sender.selectedIndex) else { return }
-        SplitActions.setLayout(Self.layouts[sender.selectedIndex], in: controller.context)
-        // not changed yet (a busy terminal is being asked about, TM2): the control keeps showing what the tab shows
-        sender.selectedIndex = Self.layouts.firstIndex(of: controller.context.model.activeTab.layout) ?? sender.selectedIndex
-    }
-}
-
-/// "4 panes · active: 1 (Projects)" — the status bar's line about the tab's layout (the SplitView artboard's footer). Short: "4 panes".
-/// Not there while the tab has one pane. The bar's other items (count, selection) are about the ACTIVE pane.
-struct StatusPanesView: View {
-    let context: WindowContext
-    @Environment(\.statusWording) private var wording
-
-    var body: some View {
-        let tab = context.model.activeTab
-        if tab.panes.count > 1 {
-            let number = SplitPaneNumbering.number(of: tab.activePaneID, in: tab)
-            let folder = FileManager.default.displayName(atPath: context.model.activePane.path.path)
-            let text =
-                wording.left == .short
-                ? String(localized: "\(tab.panes.count) panes")
-                : String(localized: "\(tab.panes.count) panes · active: \(number) (\(folder))")
-            Text(text).accessibilityIdentifier("status.panes")
-        }
     }
 }
 

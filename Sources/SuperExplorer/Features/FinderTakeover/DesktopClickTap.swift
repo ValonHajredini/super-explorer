@@ -18,6 +18,14 @@ protocol DesktopClickSource: AnyObject {
 /// **It sits in the path of every click on this Mac, so it must never wait.** The tap has a thread of its own (a busy main thread does
 /// not hold clicks up), its callback only takes a lock, and everything slow — which window is there, what Finder says is under the pointer,
 /// the disk — happens on `lookUpQueue` between the first click and the second. No answer in time = the click is Finder's.
+///
+/// **Only Finder is ever asked what is under the pointer — never the system-wide accessibility element.** "The element at this
+/// point, whoever owns it" is answered IN THIS PROCESS, on the asking thread, whenever the point is in a window of ours: AppKit then
+/// hit-tests our views off the main thread, and the first main-actor `hitTest` override it meets (a tab of the title bar) ends the
+/// app (0.9.15, `EXC_BREAKPOINT` in `TabItemView.hitTest` on this queue). The window list cannot rule that out: while a window
+/// with tabs minimizes, the list has no window of ours where it was, and the hit test still lands in our process (measured: 83 of
+/// 3,460 look-ups during one minimize). Finder's own application element can only ever be answered by Finder. What Finder cannot
+/// know — whether something lies on top of its Desktop — the window server says, on the main thread (`finderIsOnTop`).
 nonisolated final class DesktopClickTap: DesktopClickSource, @unchecked Sendable {
     private let lock = NSLock()
     private var planner = DesktopClickPlanner()
@@ -50,7 +58,7 @@ nonisolated final class DesktopClickTap: DesktopClickSource, @unchecked Sendable
         lock.withLock {
             self.port = port
             self.onFolder = onFolder
-            planner = DesktopClickPlanner()
+            planner.reset()   // the token goes on: a look-up of the run before may still answer
         }
         let box = TapParts(port: port, source: source)
         let ready = DispatchSemaphore(value: 0)
@@ -104,8 +112,17 @@ nonisolated final class DesktopClickTap: DesktopClickSource, @unchecked Sendable
             case .swallow: return nil
             case .passAndLookUp(let token):
                 lookUpQueue.async { [self] in
-                    let hit = Self.desktopFolder(at: point)
-                    lock.withLock { planner.found(hit, token: token) }
+                    guard let found = Self.desktopFolder(at: point) else {
+                        lock.withLock { planner.found(nil, token: token) }
+                        return
+                    }
+                    // Finder says a folder of its Desktop is there. Whether the click lands on it is the window server's to say, and
+                    // that question is AppKit's: the main thread asks. A busy main thread = no answer in time = the click is Finder's.
+                    DispatchQueue.main.async { [self] in
+                        let onTop = MainActor.assumeIsolated { Self.finderIsOnTop(found.finder, at: point) }
+                        FinderTakeover.trace("look-up: Finder \(onTop ? "is" : "is NOT") the one under the pointer")
+                        lock.withLock { planner.found(onTop ? found.hit : nil, token: token) }
+                    }
                 }
                 return pass
             case .take(let path, let icon):
@@ -127,26 +144,36 @@ nonisolated final class DesktopClickTap: DesktopClickSource, @unchecked Sendable
 
     // MARK: what is under the pointer (on `lookUpQueue`)
 
-    /// The plain folder of the Desktop at `point`, `nil` for anything else.
-    static func desktopFolder(at point: CGPoint) -> DesktopFolderHit? {
-        // an ordinary window lies there: not the Desktop. Asked of the window server first, so no other app is ever queried (a browser
-        // switches its whole accessibility tree on when it is)
+    /// The plain folder of FINDER'S Desktop at `point` and Finder's process, `nil` for anything else. Finder is asked alone, so the
+    /// answer says nothing about what lies on top of the Desktop there: `finderIsOnTop` does.
+    static func desktopFolder(at point: CGPoint) -> (hit: DesktopFolderHit, finder: pid_t)? {
+        // an ordinary window lies there: not the Desktop. Asked of the window server first, so for a click in a window nobody is asked
+        // anything
         guard !isCoveredByWindow(point) else {
             FinderTakeover.trace("look-up: a window lies there")
             return nil
         }
+        // Finder, by its process — never "whoever is at this point" (the system-wide element): that can be this app, and then AppKit
+        // hit-tests our views on this thread (see the type's comment)
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: SystemFinderBridge.finderBundleID).first?.processIdentifier,
+            finder != getpid()
+        else {
+            FinderTakeover.trace("look-up: Finder is not running")
+            return nil
+        }
         let started = Date()
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.3)
+        // the timeout of the process (the items Finder hands back are asked with it); setting it asks nobody anything
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.3)
+        let finderApp = AXUIElementCreateApplication(finder)
+        AXUIElementSetMessagingTimeout(finderApp, 0.3)
         var found: AXUIElement?
-        let hit = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found)
+        let hit = AXUIElementCopyElementAtPosition(finderApp, Float(point.x), Float(point.y), &found)
         guard hit == .success, let item = found else {
             FinderTakeover.trace("look-up: nothing found (\(hit.rawValue)), \(Int(Date().timeIntervalSince(started) * 1000)) ms")
             return nil
         }
         var pid: pid_t = 0
-        guard AXUIElementGetPid(item, &pid) == .success,
-            NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == SystemFinderBridge.finderBundleID,
+        guard AXUIElementGetPid(item, &pid) == .success, pid == finder,
             let url = value(item, kAXURLAttribute) as? URL, url.isFileURL,
             // the Desktop's "window" is a scroll area, a real Finder window an AXWindow
             let window = element(item, kAXWindowAttribute), value(window, kAXRoleAttribute) as? String == kAXScrollAreaRole
@@ -176,8 +203,23 @@ nonisolated final class DesktopClickTap: DesktopClickSource, @unchecked Sendable
             return nil
         }
         FinderTakeover.trace(
-            "a folder of the Desktop is under the pointer: \(url.path), on its \(hit.firstClickOnIcon ? "icon" : "name"), \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-        return hit
+            "Finder has a folder of the Desktop there: \(url.path), on its \(hit.firstClickOnIcon ? "icon" : "name"), \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        return (hit, finder)
+    }
+
+    /// Would a click at `point` (window-server coordinates) land in a window of Finder's? The window server's own answer: it skips
+    /// what lets clicks through (a full-screen overlay, the Dock's and Notification Center's layers over the Desktop) and sees what
+    /// the layer-0 list of `isCoveredByWindow` does not — a floating panel or a picture-in-picture video over a Desktop icon, a window
+    /// of ours that is on its way to the Dock. Measured: bare Desktop = Finder's window at the Desktop icons' level, 0.2 ms a question.
+    /// No app is asked anything. `false` in every doubt, and the click is Finder's.
+    @MainActor private static func finderIsOnTop(_ finder: pid_t, at point: CGPoint) -> Bool {
+        guard let primary = NSScreen.screens.first else { return false }
+        let number = NSWindow.windowNumber(at: NSPoint(x: point.x, y: primary.frame.height - point.y), belowWindowWithWindowNumber: 0)
+        guard number > 0,
+            let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) as? [[String: Any]])?.first,
+            let owner = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+        else { return false }
+        return owner == finder
     }
 
     private static func isCoveredByWindow(_ point: CGPoint) -> Bool {

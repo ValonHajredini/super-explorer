@@ -1,8 +1,9 @@
 import AppKit
 import SuperExplorerCore
 
-/// "Close the terminal?" (TM2, Hap's E19.4): closing a pane, a smaller split, a tab, a window or the app while a terminal is
-/// running something asks first, in a sheet. An idle terminal goes without a word, as does `exit`, and a logout or shutdown is
+/// "Close the terminal?" (TM2, Hap's E19.4): closing a pane, a smaller split, a tab or the app while a terminal is
+/// running something asks first, in a sheet. **Closing a WINDOW does not ask any more (TM9): a window with a program running in one of its
+/// terminals is put away instead, and the program keeps running** (`Features/WindowKeeper`). An idle terminal goes without a word, as does `exit`, and a logout or shutdown is
 /// never held back. Every path that ends a terminal from outside comes through here.
 final class TerminalCloseGuard {
     static let shared = TerminalCloseGuard()
@@ -81,22 +82,21 @@ final class TerminalCloseGuard {
 
     // MARK: tabs and windows
 
-    /// ⇧⌘W: one question for the whole window, then `close` it with every tab.
+    /// ⇧⌘W (and, through `windowShouldClose`, the red button and ⌘W on a window's only tab): with a program running in the foreground of
+    /// ANY terminal of the window (TM9) the window is put away — ordered out, nothing ends, no question — else `close` it with every tab.
     func closeWindow(of controller: BrowserWindowController, close: @escaping @MainActor () -> Void) {
         let tabs = AppServices.shared.windows.tabs(of: controller)
-        let running = busy(tabs.flatMap { sessions(of: $0.context.model) })
-        let front = AppServices.shared.windows.selectedTab(of: controller)
-        guard !running.isEmpty, let window = front.window else { return close() }
-        guard !isAsking(tabs) else { return }
-        ask(running, on: window) {
-            let agreed = Set(tabs.map(ObjectIdentifier.init))
-            self.approved.formUnion(agreed)
-            close()  // every tab is asked and answered in here
-            self.approved.subtract(agreed)  // a tab that could not close asks again next time
+        switch WindowKeeperRules.closeDecision(runningPrograms: WindowKeeper.runningPrograms(in: tabs)) {
+        case .putAway: WindowKeeper.shared.putAway(controller)
+        case .close: close()
         }
     }
 
     /// The window delegate's question (⌘W, a tab's ✕, the red button): false keeps the tab for now.
+    ///
+    /// **A WINDOW close** — the red button on a window of any number of tabs, ⌘W / the tab's ✕ on a window's ONLY tab, ⇧⌘W — with a
+    /// program running in a terminal of any of its tabs puts the whole window away (TM9) and asks nothing. **A TAB close** — ⌘W or ✕ on
+    /// one tab of several — still asks (TM2) when that tab runs something, and ends it on Close.
     func windowShouldClose(_ controller: BrowserWindowController) -> Bool {
         let id = ObjectIdentifier(controller)
         if approved.remove(id) != nil { return true }
@@ -104,12 +104,13 @@ final class TerminalCloseGuard {
         if let heldClick, event?.timestamp == heldClick.time, heldClick.tabs.contains(id) { return false }
 
         let tabs = AppServices.shared.windows.tabs(of: controller)
-        if let event, Self.isCloseButton(event, of: tabs) {
-            // the red button closes every tab: ask once, before the first of them goes
-            let running = busy(tabs.flatMap { sessions(of: $0.context.model) })
-            guard !running.isEmpty else { return true }
-            heldClick = (event.timestamp, Set(tabs.map(ObjectIdentifier.init)))
-            closeWindow(of: controller) { WindowManager.closeApprovedWindow(of: controller.context) }
+        let redButton = event.map { Self.isCloseButton($0, of: tabs) } ?? false
+        if tabs.count == 1 || redButton {
+            guard WindowKeeperRules.closeDecision(runningPrograms: WindowKeeper.runningPrograms(in: tabs)) == .putAway else { return true }
+            // AppKit asks every tab of the window in turn for the red button: each must stay
+            if tabs.count > 1, let event { heldClick = (event.timestamp, Set(tabs.map(ObjectIdentifier.init))) }
+            // the next turn: a tab bar must not change under its own click
+            Task { WindowKeeper.shared.putAway(controller) }
             return false
         }
 
@@ -157,7 +158,10 @@ final class TerminalCloseGuard {
         let all = windows.controllers.flatMap { sessions(of: $0.context.model) }
         let running = busy(all)
         let busyModels = all.filter { $0.runningCommand != nil }.compactMap(\.model)
+        // a window that was put away (TM9) is asked about too; the question shows on one that is on screen when there is one, else the
+        // put-away window comes back for it (`WindowManager.show`) and stays on screen if the user says Cancel
         let holders = windows.controllers.filter { controller in busyModels.contains { $0 === controller.context.model } }
+            .sorted { !$0.isPutAway && $1.isPutAway }
         guard !running.isEmpty, !holders.isEmpty else { return true }
         dismissAll()
         // a window with no sheet of its own, so the question shows at once

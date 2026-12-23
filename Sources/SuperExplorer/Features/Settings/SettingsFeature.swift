@@ -36,7 +36,7 @@ final class SettingsFeature: Feature {
         let controller = SettingsWindowController.shared
         let window = controller.window
         return [
-            "newWindows": preferences.newWindows.rawValue, "folder": preferences.folder ?? "",
+            "newWindows": preferences.newWindows.rawValue, "newTabs": preferences.newTabs.rawValue, "folder": preferences.folder ?? "",
             "defaultView": preferences.defaultView ?? "", "showHidden": preferences.showHidden,
             "hiddenSections": preferences.hiddenSections.sorted(), "folderMissing": store.folderMissing,
             "folderAsks": store.folderAsks, "isOpen": window?.isVisible == true,

@@ -191,6 +191,15 @@ the test driver) — but it ends in something a user can exercise.*
   folder…".
   Lane: `Features/Launcher`. Hap reference: E6.1, E6.2, E6.3, Q2.11.
 
+### X26 · The "Open here" bar shows its apps as icons
+*The owner said (19 December 2026), with a picture of a bar whose five named buttons (Terminal ⌥1, ChatGPT ⌥2, Claude ⌥3, Blender ⌥4,
+Visual Studio Code ⌥5) cut "Add app" off: "show as icon".*
+- Every app in the "Open here" bar is its icon alone, in a wide window and in a narrow pane alike; hovering it says the app and its key
+  ("Open “Projects” in Claude (⌥3)"), and VoiceOver reads "Open here in Claude".
+- A custom command keeps its name while there is room (its icon is only a terminal glyph), and so does "Add app"; with the room the icons
+  leave, "Set on Projects · used by all subfolders" shows beside them again. ⌥1…⌥9, the » menu and Add app work as before.
+- Lane: `Features/Launcher` (`LauncherBarView`), Core `LauncherBarFit.showsName`.
+
 ### G1 · Groups of folders
 - Make a group of folders (right-click ▸ New Group, New Group with Selection ⌃⌘G (the design's ⇧⌘G is Finder's Go to Folder — owner decision), or drag a folder onto another), see the strip
   "Groups in <folder>" above the list and the Groups section in the sidebar, open a group Android-style like the
@@ -257,6 +266,18 @@ the test driver) — but it ends in something a user can exercise.*
   window forward and selects that tab; Open in New Tab opens it once more; Cancel does nothing. Clicking the chip of the tab you are in
   only gives its terminal the keyboard.
   Lane: `Features/TerminalSetups`.
+
+### TM6 · A chip says what its terminal is doing: working, waiting for an answer, finished
+- An agent (Claude Code) that sits at its own prompt in a setup's terminal no longer makes the chip spin: the chip spins only while
+  something works — the agent, or a plain command such as a build. An editor, a pager or `ssh` that waits for keys does not spin.
+- While the agent has stopped to ask (a question, a permission) the chip is yellow with a question mark — in every window — and its
+  tooltip says what is asked. It stays yellow until the question is answered.
+- When work ends in a tab the user is not looking at, the chip turns green with a check mark and stays green until that tab is in
+  front (clicking the chip ▸ Go to It, or selecting the tab). Work that ends under the user's eyes is never announced.
+- The tab itself, in the title bar, says the same for its terminals — whether the tab is a saved setup or not: a spinner in the
+  folder icon's place while something works, a yellow tab with a question mark while a program waits for an answer, a green tab with a
+  check mark when it finished while another tab was in front, until the tab is opened.
+  Lane: `Features/TerminalSetups`, `Features/Terminal`, Core `Terminal/TerminalActivity`; the seam `TabStripSeams.activity` in `Features/Tabs`.
 
 ### I1 · Get Info
 - ⌘I: kind, size (folders counted live), where, dates, dimensions, tags, owner, permissions, default app —
@@ -492,6 +513,42 @@ opens Super Explorer over that Finder" — and chose "no Finder window", for one
   top and bottom (it used to touch the end).
 - Lane: `Shell/ToolbarController` (`ToolbarItems.useFinderSize`): the toolbar's controls get the control size Finder's have.
 
+### X24 · The files stay on screen beside a terminal
+*The owner said (18 December 2026), with a picture: "sometimes is not showing the files, it has to do something with terminal" — a file
+pane in icons beside a terminal that said "165 items", had its scroll bar, and showed no file.*
+- A pane in icon view always shows its files: when a terminal opens beside it, when the preview pane slides away, when panes are
+  rearranged — whatever the window does around it for a moment, the tiles are there afterwards without leaving the folder and coming back.
+- List, columns and gallery keep showing theirs through the same moment (they already did; now a test says so).
+- Lane: `Features/IconView` (`IconViewController.putBackOnAxis`); the test seam `split.e2e-impossible-insets` in `Features/SplitView`.
+
+### TM9 · A running session survives closing the window
+*The owner said (19 December 2026): when Claude Code is working in a terminal pane and takes a while, and the window is closed with the
+red button, opening the window again should bring back that same Claude session, still running, instead of ending it.*
+- The red button, File ▸ Close Window (⇧⌘W) and ⌘W on a window's only tab **put the window away** when a program runs in one of its
+  terminals (Claude Code, a dev server, a build): the window goes off screen, nothing is asked and nothing ends.
+- The Dock icon brings it back, in front, with the same terminal: screen and scrollback intact, what the program printed while the window
+  was away already on screen, the session carrying on (or finished) as if the window had stayed open. The Dock icon's menu also lists each
+  put-away window by its title above New Window.
+- The tab and the footer chip show the session's real state after it comes back (working, waiting for an answer, finished). A window whose
+  terminals only rest at their prompts closes as before.
+- Explicit ends still ask: ⌘W or a tab's ✕ on one tab of several, a pane's ✕ and Close Pane, a smaller layout. Quitting asks too, and the
+  question names the put-away windows' programs; Close quits and ends them.
+- A put-away window stays in the saved session; ⌘N with only put-away windows opens a new window. A window in full screen leaves full
+  screen before it is put away and comes back windowed.
+- Lane: `Features/WindowKeeper`, Core `WindowKeeper.swift`; small additive hooks in `TerminalCloseGuard`, `BrowserWindowController`,
+  `AppDelegate`, `WindowManager`, `WindowRegistry` and `SessionRecorder`.
+
+### X25 · One toolbar dropdown for view and layout
+*The owner said (19 December 2026): "The toolbar has two groups of buttons side by side: the view switch (Icons, List, Columns, Gallery) and the
+pane layouts (Single Pane, Split Right, Split Down, Four Panes). Put them together in one dropdown with two groups inside it: one for the view, one for the layout."*
+- The toolbar shows **one button** where the two groups were. Its picture is the active pane's view (grid, list, columns, gallery); VoiceOver and the
+  tooltip say "View and layout: List, Split Right". It is a stock pull-down with the system's chevron.
+- Opening it shows two groups with a divider: **as Icons / as List / as Columns / as Gallery**, then **Single Pane / Split Right / Split Down /
+  Four Panes**. The current view and the current layout are ticked, and the ticks follow however they changed (a click, ⌘1–4, ⌃⌘1–4, the View menu, the palette).
+- Choosing a line does what the buttons did: it switches the active pane's view or the tab's layout. ⌘1–4 and ⌃⌘1–4 work as before.
+- A window whose toolbar was customised before keeps its arrangement: the saved configuration is rewritten once, the new button taking the place of the old items.
+- Lane: `Features/ViewSwitch` (`ViewLayoutMenu`); the pure rewrite is Core `ToolbarConfigMigration`. The layout buttons' toolbar item is removed from `Features/SplitView`.
+
 ---
 
 ## Onboarding — asked for on 16 December 2026
@@ -541,3 +598,225 @@ and the Help menu brings both back.
 - When all six are ticked the list says so, with a small picture, and the capsule goes away for good. **Hide Getting Started** does it at any time; Help ▸
   **Getting Started** brings it back, with what is already ticked. It is remembered over a relaunch and is the same in every window.
 - Lane: `Features/Welcome`, Core `GettingStarted.swift`. Seam: a `titleBarItems` contribution (X19's).
+
+### TB2 · Tabs start after the sidebar
+- With the sidebar shown, the first tab starts at the sidebar's right edge, lined up with where the content area begins, instead of
+  right beside the window's close / minimise / zoom buttons. Dragging the sidebar's divider moves the start of the tabs with it.
+- Hiding the sidebar (⌃⌘S) slides the tabs left with it, as far as the window's buttons and no further; showing it brings them back. In full screen the
+  tabs start at the left edge as before.
+- "+", dragging tabs, files dropped on a tab, the Update and Getting Started capsules and the empty part of the row (it still drags the
+  window) work as before. In a narrow window the tabs shrink first; the capsules give way as before.
+- Lane: `Features/Tabs`. Follows the split view (`NSSplitView.didResizeSubviewsNotification` + the sidebar view's frame), no polling.
+
+### TB4 · A new tab opens on the Desktop, as the last tab
+- "+" and ⌘T open the Desktop in a tab after all the others, and that tab shows — whichever tab you were in (it used to go right after the
+  current tab, in the middle of the row, on the folder chosen for new windows).
+- Settings ▸ General ▸ **New tabs open**: Desktop (default), Current folder, Home folder, Same as new windows. "New windows open" stays its own choice.
+- "Open in New Tab" on a folder still opens beside the tab it came from.
+- Lane: `Features/Settings/NewWindows.swift`, Core `Preferences.swift`. Tests `TB4_NewTabTests`. Pictures `docs/screenshots/TB4-*.png`.
+
+### TM7 · A saved setup that is already open: the chip just switches to it
+- Clicking a chip in the footer whose setup is **open in another tab** shows that tab at once — no question. If that tab is in another window,
+  the window comes to the front with the setup's tab showing. Afterwards the setup's terminal has the keyboard.
+- A setup open in several tabs goes to the one in the clicked window (the one shown most recently), else to the one in the window that was in
+  front most recently. A chip whose setup is open **nowhere** still asks (Open in New Tab / Open Here / Cancel); a click on the chip of
+  the tab you are in only gives its terminal the keyboard. The » menu's lines click like chips.
+- **Open in New Tab** is now the first line of every chip's right-click menu (Open in New Tab · Rename… · Update with This Tab · Remove): the way to
+  open a second copy of a setup that is open already.
+- AC: same-window and other-window switches with no question and the terminal focused; the not-open chip still asks; the menu line opens a second copy.
+- Lane: `Features/TerminalSetups` only (`TerminalSetupActions.choose` / `openTab(of:preferring:)` / `goTo`, the strip's menu). Tests
+  `TM7_SetupChipSwitchTests`; `TM5_TerminalSetupsTests` follow the new behaviour. Pictures `docs/screenshots/TM7-chip-switches[-dark].png`.
+
+### TM8 · A saved setup remembers its splits, and "Update Setup" saves a changed tab again
+- A tab with a split terminal (shells in folders of their own, dividers moved) saved as a setup comes back from its chip — in a new tab, with
+  Open Here, and after a quit and relaunch — with the same shells, the same divider positions and each shell in its folder. (Reproduced first in
+  an e2e: the save, the chip and the relaunch already kept all of it; what was missing was a way to save a tab that is already a setup again.)
+- While the tab IS a saved setup and its structure differs from what was saved (a new split, a closed shell, a moved divider, another
+  layout, a pane turned into a terminal or back), the footer shows **Update Setup** where Save Setup sits (VoiceOver: "Update “name” with this tab"); one click saves the tab over the
+  setup — everything as it is now, folders included, no sheet — and the button goes. Browsing to another folder, a `cd`, another view or sort
+  never shows the button (a terminal follows its file pane, so it would always be there). View ▸ Terminal ▸ **Update Setup** (no shortcut) does the same. While nothing differs there is no
+  button, and nothing is ever saved automatically. A tab just opened from its setup, or restored by the session, is exactly the setup.
+- Core: `SetupArrangement` / `TerminalSetup.differs(from:)` compares the structure only (layout, shares to the thousandth, which panes are files or
+  terminals, each terminal's split tree with its shares) and ignores folders, view, sort, hidden flag, ids, the focused shell, history and selection. CoreTests `TerminalSetupDifferenceTests`.
+- Lane: `Features/TerminalSetups` (the strip's second leading button, `TerminalSetupActions.pendingUpdate` / `updateThisTab`), Core `Terminal/TerminalSetups.swift`.
+  Tests `TM8_SetupSplitsTests`; pictures `docs/screenshots/TM8-setup-with-splits[-dark].png`, `TM8-update-setup-button.png`.
+
+
+### NB1 · Super Drop: see the other computer on the map
+- Click **Super Drop** in the sidebar (or Go ▸ Super Drop, **⇧⌘R**) and a tab opens with this computer in the middle of a map. Open Super Drop on another
+  computer on the same network and it appears on the map within 2 s with its name, "Mac" / "Windows" and its short ID, and a small picture made from its
+  ID. The ID is the same after the app or the computer restarts. Quit the app on the other computer and it leaves the map. Alone on the network the map
+  says "Looking for computers…".
+- A second ⇧⌘R / click shows the open map instead of opening another; the tab comes back after a relaunch and the app announces from launch once the
+  map was opened once (before that it announces nothing and asks for no Local Network access).
+- The rules both apps follow are the rule book `docs/superdrop/RULEBOOK.md` (Super Drop protocol 1) and the sample vectors in `docs/superdrop/samples/`,
+  which the Mac (CoreTests) and the Windows app run as tests. A hello is NOT proof of identity (NB2's TLS proves the key).
+- Lane: `Features/SuperDrop` (service, key store, Bonjour + directory transports, map view), Core `SuperDrop/`. Shared files touched (additive):
+  `PaneViewMode.superDrop` and `listsFolder` / `isTerminal` split (Core terminal files, a few app call sites), `BrowserModel.showSuperDrop` / `filePane`,
+  path bar crumb, window title, tab icon, `AppEnvironment` (4 variables), Info.plist (`NSBonjourServices`, `NSLocalNetworkUsageDescription`),
+  `verify-dmg.sh`, `R2_AboutTests`, E2EKit's launch-ready check (accepts `superdrop.map`).
+- Tests `NB1_SuperDropMapTests` (+ opt-in `NB1_SuperDropRealBonjourTests`), CoreTests `NB1_SuperDropTests`. Pictures
+  `docs/screenshots/NB1-superdrop-map[-dark].png`, `NB1-superdrop-empty.png`.
+
+### NB2 · Super Drop: send one file, and the other person accepts or declines
+- Pick a computer on the Super Drop map and press **Send File…** (under its node; also its right-click menu and File ▸ Send File with Super Drop…). Choose one file.
+  The node says "Waiting for OFFICE-PC…". On the other computer a question appears: "“ANNA-MBP” wants to send you a file", with who (the picture made from its ID,
+  its name, Mac / Windows), the file's icon, name and size, and **Decline** / **Accept**. The question is a card in the transfers panel (the toolbar ring shows a
+  question mark and never opens by itself; the Dock bounces once while the app is in the background) and, when the map is open, on the map itself.
+- **Accept**: the file arrives in Downloads (never over a file already there: "name 2"), opens normally, is marked as downloaded from outside, and ⌘Z puts it in the
+  Trash. **Decline**: the sender sees "Declined"; **not one byte of the file was sent**. **Nobody answers for two minutes**: the question goes away and the sender sees
+  "No answer". A computer without room says so on its card and offers no Accept; the sender sees "Not enough space on OFFICE-PC". Either side can cancel from the
+  transfers panel; the other shows "Cancelled" and nothing is left.
+- The line is TLS 1.3 from the first byte; each side proves its ID with the key behind it. A computer on the map that answers with another key is refused:
+  "This is not the computer you picked." Rules for both apps: `docs/superdrop/RULEBOOK.md` §8 connection, §9 messages, §10 receiving, samples `frames.json` and `certificate.json`.
+- Lane: `Features/SuperDrop` (exchanges, question card, send), Core `SuperDrop/` (frames, messages, certificate, the two conversations as pure machines, the TLS and line
+  wrappers). Shared files touched (additive): TR1 `Transfers/*` (a question seam, `beginNetwork`, `TransferKind.send/.receive`), `JournalOp.receive` (+ undo, Get Info follow),
+  `AppEnvironment` (`SE_SUPERDROP_ANSWER_TIMEOUT_MS`, `SE_SUPERDROP_FREE_BYTES`), `ClipboardPlanTests`, `CLAUDE.md`.
+- Tests `NB2_SuperDropSendTests` (e2e, real TLS over loopback between app copies), CoreTests `NB2_*`. Pictures `docs/screenshots/NB2-question-card[-dark].png`,
+  `NB2-question-card-popover[-dark].png`, `NB2-sending.png`, `NB2-declined-dark.png`.
+
+### NB3 · Super Drop: answer from a system notification, even with no window open (first half; NB3b is the login helper)
+- Another computer sends you a file while you work in another app: a notification appears, "“Maya’s MacBook Pro” wants to send you a file", with the file's name and size and **Accept** / **Decline** buttons. Press one and the answer
+  goes back without Super Explorer coming forward; **Accept** receives the file exactly as in the app (Downloads, checked, marked as downloaded, ⌘Z). It works with every window closed (the app stays running). A second notification says
+  "Report.pdf arrived from “Maya’s MacBook Pro”" with **Show**, which opens Downloads with the file selected, when the app is in the background or has no window.
+- **One question has one answer**: answer in the notification and the card in the app goes; answer in the app and the notification goes; the two-minute timeout or the sender cancelling takes both away. A late or double press does nothing.
+- **If notifications are off, not allowed yet, or hidden by a Focus**, the question waits in the app as before and the **Dock icon shows a badge** with the number of open questions. Super Explorer never asks for the permission by surprise: while
+  it is not decided the map shows one dismissible line, "Answer from anywhere: get a notification when someone sends you files." with **Allow Notifications**; when it is off, "Notifications are off for Super Explorer, so questions wait here." with **Open Notification Settings**.
+- Not here (NB3b): receiving while Super Explorer is quit. The seam it needs is one place that presents a question (`SuperDropQuestionPresenter`) and one that resolves an answer (`SuperDropExchanges.answer`).
+- Lane: `Features/SuperDrop`, Core `SuperDrop/SuperDropQuestion.swift`. Shared files touched (additive): `AppEnvironment` (`SE_SUPERDROP_NOTIFICATIONS`), `CLAUDE.md`. No rule book change (nothing on the line changed).
+- Tests `NB3_SuperDropNotificationsTests` (e2e, two app copies, a recording stand-in for the system's notifications), CoreTests `NB3_SuperDropQuestionTests`. Pictures `docs/screenshots/NB3-map-allow-notifications[-dark].png`,
+  `NB3-map-notifications-off.png`. The real banner cannot be pictured from inside the app (hand check).
+
+### NB3b · Super Drop: receive files while Super Explorer is closed (Mac side)
+- **Asked once.** On the Super Drop map, after the notifications line is answered, one dismissible line: "Receive files even when Super Explorer is closed. A small icon stays in the menu bar." with **Turn On** and ✕. The ✕ is
+  remembered and the line never returns. Settings ▸ **Super Drop** has the same switch, "Receive when closed", with "Keeps a small icon in the menu bar." **Nothing runs in the background before the person says yes.**
+- **Turned on**: a small helper app inside Super Explorer (`Contents/Library/LoginItems/Super Drop.app`) is registered as a login item and starts at once; a Super Drop symbol sits in the menu bar. If macOS wants the person's approval
+  first, Settings shows a line and **Open Login Items Settings…**.
+- **With Super Explorer quit**, the helper announces this computer with the same ID and name and listens. A file sent to it comes as the same notification as in the app, Accept / Decline; Accept receives exactly as in the app
+  (Downloads, checked, marked as downloaded). "Report.pdf arrived" has **Show**, which opens Super Explorer on the file. With notifications off the question waits in the menu bar icon (a dot; its menu has Accept and Decline).
+- **When Super Explorer opens again** the helper steps back at once: it stops announcing and taking new questions, an accepted transfer runs to its end, a question already asked stays answerable. The sender never sees two computers.
+  Quitting hands back to the helper.
+- **One switch stops it all**: off in Settings, or **Turn Off** in the helper's menu: sending and listening stop, the icon goes, the login item is unregistered. The menu also has Open Super Explorer and Super Drop Settings….
+- Lane: `Sources/SuperDropHelper/` (new SwiftPM executable target), `Features/SuperDrop/SuperDropBackground*.swift`, Core `SuperDrop/SuperDropHandOver.swift` / `SuperDropLoginItem.swift` (the key store, transports, gate and notification kit moved from the app into Core for the helper).
+  Shared files touched (additive): `Package.swift` (target), `Makefile` + `scripts/sign-app.sh` + `scripts/verify-dmg.sh` (the nested helper), `E2ESocketServer` (moved to Core), E2EKit `SuperDropHelperApp`, `CLAUDE.md`.
+- Tests `NB3b_SuperDropReceiveWhenClosedTests` (e2e: the app, the helper and a sender as real processes over real TLS), CoreTests `NB3b_SuperDropHandOverTests`. Pictures `docs/screenshots/NB3b-map-receive-when-closed.png`,
+  `NB3b-settings-super-drop[-dark].png`. Hand checks: the real "Background item added" banner and Login Items approval, the real notification and Local Network prompts for the helper's bundle id, the status item's picture, a Developer ID build's shared Keychain item, an X19 update with the helper running.
+
+### NB4 · Super Drop: send many files and whole folders, with progress and Cancel (Mac side)
+- **One transfer.** The map's **Send Files…** (also right-click on a node and File ▸ Send Files with Super Drop…) takes several files AND folders. They go as ONE transfer: the other computer sees one question, "“ANNA-MBP” wants to send you 1,030 items",
+  with the top-level names (a folder as a folder), the total size and Accept / Decline; the notification and the login helper say the same.
+- **Same structure.** A folder of 1,000 photos in nested folders arrives in Downloads with the same structure, every file checked by size and SHA-256. Each top-level item lands under its own name; a taken name becomes "Photos 2" / "notes 2.txt", nothing is ever
+  overwritten, and nothing shows under a real name before the whole transfer is checked.
+- **Progress** on both sides in the transfers list: "1.2 GB of 4.8 GB — 12 MB/s — about 2 min left" and the file being sent. **Cancel** from either side at any time (the row or the map): the other side says "Cancelled by NAME" and the receiver keeps nothing.
+- **Second transfer**: a second send to the same computer waits ("Waiting for the transfer before it…") until the first ends; sends to different computers, and different senders to one computer, run side by side.
+- **⌘Z** after a receive sends everything that arrived to the Trash in one step. The Mac stays awake while a transfer runs. Symbolic links and aliases are not sent ("2 links were not sent").
+- Rule book: `docs/superdrop/RULEBOOK.md` §9.3–§9.10, samples `frames.json` and `paths.json`. The login helper receives folders too but does not journal (its receives are not undoable).
+- Lane: `Features/SuperDrop`, Core `SuperDrop/` (walker, paths + list, tree writer, offer text, receive holder). Shared files touched (additive): `Transfers/TransferText.swift` (speed, titles, waiting line), `Features/Transfers/Transfer.swift`, `SuperDropNotifier`, `SuperDropIncomingGate`,
+  the helper (`HelperReceiver`, `HelperController`, `HelperMenu`), NB2's e2e menu title, `CLAUDE.md`.
+- Tests `NB4_SuperDropManyFilesTests` (e2e, real apps, real TLS over loopback), CoreTests `NB4_*` (paths samples, walker, tree writer, sessions over loopback, the 10,000-file measurement). Pictures `docs/screenshots/NB4-question-many-items[-dark].png`, `NB4-progress.png`.
+
+### NB5 · Super Drop: every name and every size arrives safely on the other system (Mac side; names and sizes only, NB5b carries the Mac-only data)
+- **A name that the other system cannot hold is changed there, and both people are told.** "Report: 3/4?.pdf" sent to a Windows computer arrives with a legal Windows name; the sender's row says "2 names were changed on OFFICE-PC" and the receiver's row says "2 names were changed to fit this computer", each with **Show**: a list of old → new (first 100, then "and N more").
+  Windows is not built here: a Mac receiver can be made to apply Windows' rules in the end-to-end tests, and the rules are proved on vectors both apps run (`names.json`).
+- **Mac to Mac is unchanged**: a name arrives byte for byte wherever this Mac can hold it (`:`, emoji, a decomposed `é`, a nested `.gitignore`); only a top-level name loses its leading dot. Nothing is replaced: a taken name becomes "Invoice 2.pdf"; two names that are one after cleaning or case folding no longer refuse the transfer, the second is numbered and counts as a changed name.
+- **The size is checked before a byte is sent**: "Not enough space on OFFICE-PC for 4.8 GB"; a file bigger than the receiving disk can hold one file (FAT32, exFAT) is declined with "OFFICE-PC can’t store files over 4 GB", the limit asked of the volume, not guessed from its format; a path too long for the receiver is shortened by the name rules, never failed half way.
+- Rule book §11 (one table of rules per receiving system), §9.3 / §9.4 / §9.10 / §10 updated, samples `names.json` (new, made by an independent Python script), `paths.json`, `frames.json`.
+- Lane: Core `SuperDrop/SuperDropNameRules`, `SuperDropPaths`, `SuperDropMessages`, `SuperDropMachines`, `SuperDropReceiving`; `Features/SuperDrop/SuperDropNamesView`. Shared files touched (additive): `AppEnvironment` (`SE_SUPERDROP_MAX_FILE_BYTES`, `SE_SUPERDROP_RECEIVER_RULES`), `Transfers/Transfer.swift`, `Transfers/TransferListView.swift`, `CLAUDE.md`.
+- Tests `NB5_SuperDropNamesTests` (e2e, two real apps over loopback, a Windows-rules receiver by the seam, a real FAT32 image), CoreTests `NB5_SuperDropNamesTests`. Pictures `NB5-names-changed[-dark].png`, `NB5-names-list[-dark].png`.
+
+### NB5b · Super Drop: Mac apps, links, Finder tags and Mac-only data arrive as they are (Mac side)
+- **Mac to Mac, nothing is lost.** An app arrives as an app: its icon, Kind "Application", its frameworks' `Versions/Current` links and executable bits intact, and `codesign --verify --deep --strict` passes on the copy (it opens after the system's first-launch question, because the receiver's own download mark is on it). A Finder alias arrives as an alias.
+- **Finder tags (standard and a custom colour), the Finder comment, a folder's custom icon, hidden, locked, both dates and a `0755` script arrive as they left.** The receiver's list shows the tag dots, Get Info the comment and dates, the folder its icon, the script runs.
+- **Links inside an item stay links** (`Current -> A`, `lib/libfoo.dylib -> libfoo.1.dylib`). A link that points outside its item, or by an absolute path, is left out and counted on both sides: "1 link was not sent." Sockets, devices and pipes too.
+- **Nothing can hurt the receiver.** The sender's quarantine mark and system attributes are never applied; the receiver's own quarantine mark is on every file and folder; no setuid / setgid / sticky bit, no group- or other-writable mode, no ACL; no entry is written through a link; hostile Mac data (too big, too many, bad names, a link out of its item) refuses the whole transfer before a byte is written.
+- **To Windows and back.** Windows keeps what it cannot apply in one NTFS stream `superdrop.mac`, applies none of it and sends it back as it came; a Mac app and a tagged file make the round trip and arrive as they left (`Icon\r` is `Icon_` on Windows and has its Mac name again). Windows is not built here: a Mac receiver under `SE_SUPERDROP_RECEIVER_RULES=windows` stands in (one attribute `app.superexplorer.superdrop.mac`).
+- Rule book §12 (new) and §9.3 / §9.4 / §9.7–§9.10 / §10.5 updated, samples `macdata.json` (new), `frames.json`. Wire format: a structured per-entry object `m` on `list` entries, big attributes after the file's data in one stream (why: rule book §12.1).
+- Lane: Core `SuperDrop/SuperDropMacData`, `SuperDropMacReader`, `SuperDropLinks`, `SuperDropWalker`, `SuperDropTreeWriter`, `SuperDropReceiverSession`, `SuperDropSenderSession`, `SuperDropMachines`, `SuperDropMessages`, `SuperDropPaths`. Shared files touched (additive): `AppEnvironment` (`SE_SUPERDROP_HOSTILE_SENDER`), `SuperDropExchanges` (walk call), `SuperDropMapViewController` (the sender's "links not sent" line `superdrop.links:<id>`), `SuperDropOfferText.links(count:)`, `NB2_SuperDropSessionTests` (the harness takes `rules:` / `hostile:` / `standIn:`), `CLAUDE.md`.
+- Tests `NB5b_SuperDropMacDataTests` (e2e: app + framework, Mac data and links, Mac to Windows rules and back, a hostile sender; real apps over TLS) and CoreTests `NB5b_SuperDropMacDataTests` (codec, rules, links, writer, sessions, samples). Pictures `NB5b-tags-arrived[-dark].png`.
+
+### NB6 · Super Drop: a broken connection continues where it stopped
+- **The line breaks, nothing is lost.** Within ~15 s both rows and the map say "Paused — waiting for OFFICE-PC" (the receiver: "… waiting for ANNA-MBP"); the bar stays where it was, Cancel still works, nothing that arrived is removed (it stays in the receiver's hidden working folder, never under its real name before the whole transfer is checked). A paused transfer does not spin the toolbar ring and does not keep the Mac awake.
+- **It comes back by itself** — same address, a new address (the sender finds the computer by its ID on the map), after sleep / wake or a network change, after either app quit and started again — with **no new question and no click**. Files already checked are not sent again; the file in progress continues from the last piece the receiver had safely on disk (written and `fsync`ed), and the SHA-256 of the whole file is rebuilt from the bytes on disk, so the final check is still one hash.
+- **Only the same computer can continue**: a resume is accepted only on a TLS line whose peer ID equals the ID the transfer was agreed with, for a transfer the receiver still holds; anything else is answered "unknown transfer" and writes nothing.
+- **A file that changed while paused starts over, the others do not** (size, modification date, file identity compared with what was listed). A file that became bigger is checked against free space and the volume's file-size limit again (NB5's words) and left out if it no longer fits; the rest continues.
+- **24 hours.** After 24 h without contact both sides say "No contact with OFFICE-PC for 24 hours" and offer **Try again** (wait another 24 h) and **Remove** (the receiver deletes what it holds; the sender forgets it). Cancel on either side ends it for both (the other side learns at its next contact).
+- **⌘Q is a pause** for a Super Drop transfer on both sides (TR1's 5 s hold still applies); the sender continues by itself after the next launch. A local copy or move still cancels on ⌘Q. The staging ledger keeps a valid paused Super Drop holder across launches (removed at launch only when it has no valid record or no contact for 30 days).
+- Rule book §13 (new), samples `resume.json` (new) and `frames.json` (resume vectors), wire change: optional `"resume":1` in the hello, `resume` / `have` / `change` / `go` messages, `ping` every 5 s (15 s of silence = dead line).
+- Lane: Core `SuperDrop/SuperDropResume` (record, receive book, change rule, outgoing record), `SuperDropMachines`, `SuperDropReceiverSession`, `SuperDropSenderSession`, `SuperDropLine` (keep-alive), `Features/SuperDrop/SuperDropExchanges`, `SuperDropMapViewController`. Shared files touched (additive): `FileOps/StagingLedger`, `Transfers/Transfer*`, `AppServices`, `AppEnvironment`, `Sources/SuperDropHelper/HelperReceiver` + `HelperController`, `NB2_SuperDropSessionTests` (harness: the receive book), `CLAUDE.md`.
+- Helper: a transfer the helper itself was receiving resumes in the helper; a resume for a transfer it does not hold is answered `later` (the sender waits); the helper does not take over the app's holder.
+- Tests `NB6_SuperDropResumeTests` (e2e, real apps over real TLS: cut line, receiver / sender restart with a new port, wake and network change, changed file, 24 h by the seam, Try again, impostor) and CoreTests `NB6_*` (record, ledger, machines, rules from the samples, two real sessions over loopback TLS, 1 GiB bench). Pictures `NB6-paused[-dark].png`, `NB6-paused-row.png`, `NB6-no-contact.png` (taken in the VM: flat, no glass).
+
+### NB7 · Super Drop: trust a computer, or block it
+- **The first time two computers meet, both people see the same six digits.** The question card says "Code 482 913 — check that OFFICE-PC shows the same" with **They match** beside Accept / Decline; the sender's status line says "Ask them to check code 482 913"; the notification body carries the code. Node menu ▸ **Trust…** pairs with no file: the other side gets a small card "ANNA-MBP wants to trust this Mac — code 482 913" with They match / Not now.
+- **Both press They match and a green check appears** on the node, the card and the lists; it survives a relaunch. Trusted only when BOTH pressed; They don't match stores nothing and says "The codes don't match. Someone may be between you and OFFICE-PC. Nothing was trusted." Accepting or declining a file never depends on trust.
+- **Same name, different computer** shows "Not the OFFICE-PC you trust" on the node, the question card and the notification, with no check; a trusted computer that renames keeps its check and shows its new name.
+- **Block** (node menu, and on a stranger's question or pairing card): refused at once, no card, notification, badge, sound or code; the computer may still be seen on the map, drawn as blocked; Unblock in Settings.
+- **Strangers are limited**: 3 questions per computer, 12 from all strangers, in 600 s; the 4th is refused at once and the sender reads "OFFICE-PC isn't taking more questions from you right now. Try again in 9 minutes." Trusted computers are never limited.
+- **Settings ▸ Super Drop** lists Trusted computers (name, short ID, since, Stop Trusting) and Blocked computers (Unblock). Every action is also a Command.
+- Rule book §14 (new), samples `pairing.json` (made by the independent `make_pairing.py`). Lane: Core `SuperDrop/SuperDropPairing`, `SuperDropPairingSession`, `SuperDropTrust`, `SuperDropTrustText`, the machines / sessions / messages; `Features/SuperDrop/SuperDropTrustCenter` and the cards, map and Settings; the NB3b helper reads the store and refuses the same way. Shared file touched (additive): `AppEnvironment` (`SE_SUPERDROP_PAIRING_MS`).
+- Tests CoreTests `NB7_*` (50) and e2e `NB7_SuperDropTrustTests` (VM, real apps over real TLS). Pictures `NB7-code[-dark].png`, `NB7-trusted[-dark].png`, `NB7-settings.png`.
+
+### NB8 · Super Drop: always the fastest road, and I can see which one
+- **The map says the road.** Each computer's node reads "Mac · IASV…OCI3 · Cable" or "… · Wi-Fi" with an SF Symbol and a VoiceOver word; both roads up = Cable; a computer whose road cannot be told shows nothing. The transfer row's speed line names it ("12 MB/s over Cable"). The words come from the system (`NWBrowser.Result.interfaces`), never from an address.
+- **The quickest road is used.** A computer reachable over several roads is tried cable first; a road that does not connect within 2 s is dropped without a word.
+- **A cable plugged in mid-transfer speeds it up without stopping**: a new line opens on it and takes work; the row never says "Paused", nothing is asked or sent twice, the SHA-256 of every file holds. A road that disappears while another line is alive: the transfer goes on; with no line left it is NB6's pause.
+- **One to four lines at once, decided by measuring**: the sender adds a line only when it makes the speed at least 10 % better, never more than four, never for one file left; a big file is not split.
+- **Many small files are not much slower than one big file**: on loopback 10,000 files of 100 KiB take about 1.1-1.2x the time of one 1 GiB file (2.29x before); the other two cases are no slower. `make superdrop-bench` measures it and fails on a miss; it runs before every release.
+- Rule book §15 (new), samples `roads.json` and `frames.json` (hello `lines`, `accept` / `go` with `tok`, `join`, `joined`). Lane: Core `SuperDrop/SuperDropRoad`, `SuperDropLineGovernor`, `SuperDropWorkList`, `SuperDropLaneRegistry`, the sender and receiver sessions; `Features/SuperDrop` map, exchanges and test seams. Shared files touched (additive): `AppEnvironment` (`SE_SUPERDROP_LINES`, `SE_SUPERDROP_ROADS`, `SE_SUPERDROP_ROAD_THROTTLE_MS`), `Transfer` (`road`, `lineCount`), `Makefile` (`superdrop-bench`), CLAUDE.md.
+- Tests CoreTests `NB8_*` (rules, join, multi-line loopback TLS, bench) and e2e `NB8_SuperDropRoadTests` (VM, real apps over real TLS with the road seam). Pictures `NB8-road-cable[-dark].png`, `NB8-faster.png` (taken in the VM: flat, no glass).
+
+### NB9 · Super Drop: decide who can see me
+- **Three choices: Everyone here, Only computers I trust, Nobody** (Settings ▸ Super Drop and the menu of my own node). Only trusted shows no name on the network; computers I trust see me by name with the check, strangers do not see me at all and are refused like NB7's limit. Nobody announces nothing; sending still works, running transfers go on, a paused one waits and says so. The map says my state under my node.
+- **A new network starts hidden and asks once**: "New network. Who can see this Mac here?" with the three choices; the answer is remembered per network; switching networks takes effect within seconds. Measured without Location permission, hashed, never shown or sent.
+- **Choose where received files go** (Settings ▸ Super Drop ▸ Save received files to); a folder that is gone puts files in Downloads and says so once. The helper follows.
+- **Accept without asking** per trusted computer (off by default): its files arrive with a notification and the usual row, no question; every other check still declines.
+- Rule book §16, samples `visibility.json` (independent `make_visibility.py`). Tests CoreTests `NB9_*` (46) and e2e `SuperDropVisibilityTests` (VM). Pictures `NB9-settings[-dark].png`, `NB9-new-network.png`, `NB9-only-trusted.png` (VM: flat, no glass). Shared files touched (additive): `Transfer` (`Pause.hidden`), `AppEnvironment` (`SE_SUPERDROP_NETWORK_ID`), CLAUDE.md.
+
+### NB10 · Super Drop: arrange the map like your own room
+- **Drag a computer and it stays there** (angle + distance round me, normalised so a resize keeps it; never overlaps another computer or me; a computer nobody placed takes NB1's lowest free slot away from hand-placed ones). Right-click the empty map ▸ **Reset Arrangement** asks first. Placements are stored by ID (500, oldest unseen first), local only, apart from automatic places (NB13 builds on that).
+- **A trusted computer that stops announcing stays in place, grey**, with "Last seen 2 hours ago" (refreshed each minute); Send Files… is dimmed with the reason, a paused transfer still shows, it is normal at once when it returns; strangers leave as before.
+- **My name and colour**: Settings ▸ Super Drop ▸ Name (empty = the computer name; cleaned and cut as you type) and Colour (Automatic + the eight hue names), also from my node's menu; other computers see them within a second (hello key `c`, the helper too). NB9's trusted-only mode and NB7's trusted-name rule are unchanged.
+- **Keyboard, VoiceOver and a list**: ⌥⇧ + arrow moves the picked computer a step, Return sends, Esc picks nobody; every node has a full label and custom actions (Send, Trust / Stop Trusting, Block, Move Left / Right / Closer / Farther); a Map | List switch (View ▸ Show Super Drop as List / as Map, remembered) shows the same computers and states in a sortable table with the same menu.
+- Rule book §17 (+ §1.6, §2.1, §2.3, §4, §5), samples `placements.json` (independent `make_placements.py`). Tests CoreTests `NB10_*` (20), e2e `SuperDropArrangeTests` (VM, 5). Pictures `NB10-arranged[-dark]`, `NB10-last-seen`, `NB10-list[-dark]`, `NB10-name-colour` (VM: flat, no glass). Shared files touched (additive): `SuperDropQuestionCard.swift` (`SuperDropSend.choose` refuses a grey computer), `SuperDropExchanges.swift`, the helper, CLAUDE.md.
+
+### NB11 · Super Drop: send from anywhere in the app
+- **Right-click ▸ Send with Super Drop ▸ computer** (next to Share) and **File ▸ Send with Super Drop ▸**: the computers I can send to now, trusted first with a check, then others by name; a grey (NB10) computer is shown dimmed, a blocked (NB7) one never; at most 12, then **Other Computers…** (the map in choose mode) and **Open Super Drop**. Nobody on the map: one dimmed line "No computers nearby". Only for sendable files and folders.
+- **Drag onto a computer**: under the sidebar's Super Drop row the computers are rows (trusted first, at most 8, then "More…"; hidden until Super Drop was used); a drop on a row, or on a node of the map, sends. The row or node lights while it would take the drop; a grey or blocked one refuses; empty map space does nothing. The drop is answered copy, never move: the originals stay, nothing is journaled.
+- **Drop Stack**: the card has **Send with Super Drop ▸** with the same computers, and dragging the stack's fan onto a computer sends too. Sending is a copy: the stack keeps its items.
+- **Send with Super Drop…** (File menu and the palette, no shortcut) opens the map in **choose mode**: "Choose a computer to send “Report.pdf”" with Cancel (Esc); a click or Return on a node sends and ends the mode.
+- **History** (map ▸ History, palette: Show Super Drop History): the last 100 transfers, both directions, with the same words on both systems (Sent, Received, Declined, No answer, Cancelled, Failed + reason). **Show in Folder** opens a new tab on the folder with the items selected; items that are gone say Gone. The login helper writes its own history file; the app shows both merged by date. Clear History asks first. Paths and outcomes only, local, never sent.
+- Rule book §18. No new wire message: every way ends in the existing send path, so trust, limits, roads and resume hold unchanged. Tests CoreTests `NB11_*` (16), e2e `SuperDropSendAnywhereTests` (VM, 12). Pictures `NB11-choose`, `NB11-history[-dark]` (VM: flat, no glass). No picture of the sidebar rows or of the open right-click menu: the flat in-process picture does not draw the SwiftUI source list and the VM cannot capture a menu window; both are asserted through state and are hand checks. Shared files touched (additive): `Contributions.swift` (`SidebarItem.fileDrop` / `isDropTarget`), `SidebarView.swift`, `DropStackCardView.swift`, `E2EDriver+Input.swift` (an exact menu title wins over the ellipsis-insensitive match), `DS1_DropStackTests.swift` (the menu block test allows the new line after Share), CLAUDE.md.
+
+### NB12 · Super Drop: why can't I see the other computer?
+- **"Don't see a computer?"** (a quiet link under the map; Go ▸ Why Can't I See a Computer?, the palette): a panel on the map with eight checks in a fixed order, each a tick, a cross or "can't tell", one sentence and at most one fix button: Super Drop running, macOS allows the local network (a refused permission is detected from what the system answers, never by asking), the firewall, this Mac is on a network, a VPN, who can see this Mac, other computers found (15 s of looking; a guest or office network that keeps computers apart is named, with **Connect by Address…**), and versions. Check Again. The settings the buttons open are fixed System Settings addresses; nothing of the owner's firewall, VPN or privacy is ever changed
+- **Connect to Computer by Address…** (File menu, map right-click, the panel, the palette): type `192.168.1.23`, `office.local` or `[fe80::1]:45871`; a line is made as for any send, the certificate gives the computer's ID, and it joins the map as "Added by address". It is remembered by ID (at most 32) and tried quietly again at launch and when the network changes. A typed address never gets past a computer's decision: hidden, blocked or limited computers still turn it away. My own address is on my block ("Address: 192.168.1.20:45871", copyable)
+- **A stable default port (45871)** is tried first, any port when it is taken, so an address usually needs no number
+- **"Needs an update"**: a computer whose protocol numbers share none with this one's is named on the map with the reason ("OFFICE-PC has Super Explorer 0.9.0, which can't work with this one. It needs an update."), Send Files… is dimmed, and when it is this Mac that is behind the button reads Check for Updates. Nothing is sent or asked
+- Rule book §19. No new wire message. Tests CoreTests `NB12_*` (26), e2e `SuperDropWhyNotTests` (VM, 5). Pictures `NB12-why-panel[-dark]`, `NB12-connect-by-address`, `NB12-needs-update` (VM: flat, no glass)
+
+### NB13 · Super Drop: the map arranges itself (by distance, over Bluetooth)
+- **Use Bluetooth to arrange the map** (Settings ▸ Super Drop, File ▸ Use Bluetooth for Super Drop, and a one-line offer on the map). **Off by default.** Only ticking it makes the app create a Bluetooth object, so only then does macOS ask for permission; a user who never ticks it gets no Bluetooth object, question, scan or advertisement. Refused, off or no adapter: one plain line with a button to System Settings ▸ Privacy ▸ Bluetooth, and Super Drop works as before.
+- **The signal has no name and cannot be followed.** It is a token that changes every 15 minutes, made from a secret this computer keeps. Only computers that trust this Mac, and computers that may see it on the network (NB9's rule), can tell whose token it is; everyone else sees a new stranger every 15 minutes. "Nobody" sends no signal. Files never travel over Bluetooth.
+- **Arrange by distance.** With at least three computers heard over Bluetooth (this Mac included) the map offers it once; View ▸ Arrange Super Drop by Distance turns it on and off (remembered). On: computers sit where they really are, nearer computers nearer, turned to the two computers the person put by hand; a node moves only when the change is clearly more than the noise, so the map never trembles. Off: NB10's places. A computer the person placed by hand never moves by itself.
+- **On another network.** A trusted computer heard over Bluetooth but not on the network is drawn dotted with "On another network"; Send Files… is dimmed with the reason. A stranger that cannot be told is never drawn. VoiceOver says "about 3 metres away" when the distance is known.
+- Rule book §20. Tests CoreTests `NB13_*` (19, from `samples/signal.json`, made by the independent `make_signal.py`), e2e `SuperDropArrangeByDistanceTests` (VM, 5, with a stand-in radio). Pictures `NB13-arranged-by-distance[-dark]`, `NB13-on-another-network`, `NB13-settings-bluetooth` (VM: flat, no glass). Hand checks: the real permission question, three real Macs in one room, Bluetooth off, battery and Wi-Fi with the map open an hour, a Windows PC, a real-office recording.
+
+### NB14 · Super Drop: share my Wi-Fi with a computer next to me
+- **Share Wi-Fi…** appears only on a **trusted** computer shown "On another network" (NB13's dotted node): the node's menu, a button on it, a VoiceOver action, File ▸ Share Wi-Fi with Computer… (`superdrop.share-wifi`) and the palette. Nowhere else.
+- **The sheet comes first and sends nothing.** One sentence ("To fill in your Wi-Fi name, macOS asks for Location access.") before the only place the Location question can be raised, **Continue**; **Type the Name Myself** never asks. The network's security is read: a personal-login (enterprise) Wi-Fi says "This Wi-Fi uses a personal login, so it can't be shared." and asks for nothing; an open one shares only its name. The password is typed by the person, never read from the system, checked for shape. **Remember in the Keychain** is off, only offered with the Keychain in use, never a file. Always: "OFFICE-PC will keep this password until you change it. For visitors, share a guest Wi-Fi."
+- **Both screens show the same six digits** (NB7's). The other person reads "Maya's MacBook Pro wants to share the Wi-Fi “Home”. Code 482 913." with **Join** / **Not Now** (a notification if the app is in the background, without the password). **The password leaves only when both pressed.** No from either side, a code that does not match, 2 minutes, or a broken channel: both read **"The password was not sent."** A failed join says why (wrong password, network not found, out of range). After joining, the computer is a normal node and files go over Wi-Fi.
+- **Rule book §21** (the channel on NB13's radio: GATT, ECDH-signed handshake, AES-GCM frames, order of presses, limits, what Windows uses). Nothing about the password is written anywhere (no log, history, state or file); a share records nothing in the history. Tests CoreTests `NB14_*` (31, from `samples/share.json`, made by the independent `make_share.py`), e2e `SuperDropShareWifiTests` (VM, 11, with a stand-in Wi-Fi and the stand-in radio carrying the stream). Pictures `NB14-share-sheet[-dark]`, `NB14-code[-dark]`, `NB14-join`, `NB14-joined` (VM: flat, no glass). Hand checks: two spare Macs sharing a real WPA2 and WPA3 Wi-Fi, the real Location question, the real GATT link, a real enterprise network refusing, a hotel login page, Remember in the real Keychain of a Developer-ID build, what `associateToNetwork` asks on macOS 27, Windows.
+
+### NB15 · Super Drop: the map is ready before I open it
+- **One question, one switch.** No new switch: the NB3b login helper keeps Bluetooth watch while Super Explorer is closed exactly when "Receive files when Super Explorer is closed" AND NB13's Bluetooth switch are on. With Bluetooth on and the background switch off the map shows ONE dismissible offer ("Keep the map ready while Super Explorer is closed?", Turn On is NB3b's own path); Settings ▸ Super Drop says what the switch now does; both say "macOS may ask once more, for Super Drop." Until both are on nothing runs while the app is closed; turning either off stops the helper's radio within a second.
+- **The helper keeps watch.** It advertises NB13's token by the same visibility rules (Nobody = nothing), listens 2 s in every 30 s (`SE_SUPERDROP_BT_DUTY_MS` shortens it in tests), resolves tokens of trusted computers only (strangers are counted, never kept), sends and hears nothing while the Mac sleeps, and only watches and receives (no pairing, no Wi-Fi share, no notifications about computers).
+- **How it gets tokens without S.** The app writes `signal-window.json` (289 epochs = 3 days of 12-byte tokens, at most 64 computers) only while both switches are on; S and held keys never leave `signal.json`, which the helper never opens (a source-scan test fails if it does).
+- **The map is ready.** The helper's own cache (`helper-cache.json`, trusted computers only, 64 entries / 64 KiB) is read by the app before its own discovery answers: seen within 60 s = drawn at once (`fromHelper`), older = grey "last seen"; "Send with Super Drop" lists them (proved with `SE_SUPERDROP_DISCOVERY_DELAY_MS`); a cached computer is never sent to before a live endpoint exists ("“ANNA-MBP” isn't answering right now.").
+- **Hand-over** by NB3b's locks: the helper stops its radio, then releases; the app stops its radio before releasing at quit. **Packaging:** the helper's plist has the Bluetooth usage string, it is signed with the Bluetooth entitlement and has no Location key; `verify-dmg.sh` pins all of it.
+- **Rule book §22** (and §20.3.1). Tests CoreTests `NB15_*` (19), e2e `SuperDropReadyInBackgroundTests` (4) and `SuperDropReadyMapTests` (5) in the VM. Pictures `NB15-ready-offer`, `NB15-settings`, `NB15-map-ready` (VM: flat). Known deviation: the plan said macOS asks once; for a separate login-item bundle it likely asks a second time. Hand checks: a real login helper on a Developer-ID build with real Bluetooth and the questions macOS asks, the real duty cycle on a laptop (battery, Wi-Fi, Bluetooth audio), sleep / wake on a real lid, two real Macs, Windows.
+
+### NB16 · Super Drop: a computer out of reach, passed on from computer to computer
+- **A far computer appears as "Reached through OFFICE-PC".** Computers that keep Bluetooth watch pass on a small "who is near" message (rotating tokens and distances, never a name, key or ID). A trusted computer that is not heard directly but is named in such a message is drawn with "Reached through <relay, or another computer>" and placed from the passed-on distances; strangers are only counted. It turns grey with "last seen" when its last path ends.
+- **Send to it.** The network is used first; otherwise the question travels as a sealed envelope (sealed to the one recipient, signed by the sender, read by no computer in between) and the far computer shows the ordinary card after the same checks as any question (block, visibility, limits). On Accept it reaches the sender over a network and the files travel there as always (a one-time ticket stops a second question). With no network road both read: "There’s no network between this Mac and X, so nothing was sent." Files never travel over Bluetooth.
+- **The computer in between sees nothing**: no card, notification, badge or sound, nothing stored but counts. Passing is limited (3 steps, 30 s, rates, duplicate and replay checks) and "Help pass signals on" (Settings ▸ Super Drop) is the person's: on by default only for someone who already agreed to the background helper and Bluetooth, dimmed with the reason without them, off stops it at once; NB9 Nobody passes and sends nothing. The login helper passes too while the app is closed, but cannot answer a question for its own Mac.
+- Rule book §23 and §14.12 (an optional stored key on a trusted entry); samples `passon.json` made by the independent `make_passon.py`. Tests CoreTests `NB16_*` (58), e2e `SuperDropPassedOnTests` (VM, 8). Pictures `NB16-reached-through[-dark]`, `NB16-no-network`, `NB16-settings` (VM: flat). Hand checks: a real building with three or more Macs, real helpers, the real sleep of the middle Mac, a company network with two parts, battery, Windows, the helper's real GATT link.

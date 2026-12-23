@@ -183,9 +183,24 @@ final class BrowserModel {
     private func filePane(for id: PaneID, at folder: URL? = nil) -> PaneID? {
         guard let pane = state.pane(id) else { return nil }
         guard !pane.listsFolder else { return id }
+        // NB1: the Super Drop map alone in its tab turns into the folder's list (Finder's AirDrop window goes to the folder it is asked
+        // for); beside a file pane it leaves that one to answer
+        if pane.isSuperDrop, state.tab(containing: id)?.filePane(near: id) == nil {
+            state.leaveSuperDrop(id)
+            sync(id)
+            return id
+        }
         guard let found = state.revealFilePane(near: id, at: folder) else { return nil }
         release(found.change)
         return found.id
+    }
+
+    /// The pane shows the Super Drop map instead of a folder (NB1). Not `setViewMode`: that one asks a pane that lists no folder to hand the
+    /// request to a file pane beside it.
+    func showSuperDrop(in id: PaneID) {
+        guard state.pane(id) != nil else { return }
+        state.setViewMode(id, PaneViewMode.superDrop)
+        sync(id)
     }
 
     /// `normalized: true` = the URLs come from a listing (already normal), so a 100,000-row ⌘A neither rebuilds nor re-compares them.

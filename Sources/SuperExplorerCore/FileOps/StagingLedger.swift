@@ -65,10 +65,25 @@ public final class StagingLedger: Sendable {
         }
     }
 
+    /// An earlier run's working folder is taken up again by this run (a Super Drop transfer that goes on, NB6): it is this process's now, so no other
+    /// launch sweeps it while it is in use. `folder` is the working folder; the operation is the id in its name.
+    public func adopt(holder folder: URL) {
+        guard let operation = SuperDropResumeFiles.operation(ofHolderNamed: folder.lastPathComponent) else { return }
+        live.withLock {
+            $0[operation] = Entry(pid: processID, folders: [folder.deletingLastPathComponent().fileNormalized.path])
+            save($0)
+        }
+    }
+
     /// Remove what earlier runs left behind; answers what was removed. Blocking — call it off the main thread, once, at launch.
     @discardableResult
-    public func sweepLeftovers() -> [URL] {
+    public func sweepLeftovers() -> [URL] { sweep(keeping: { _ in false }).removed }
+
+    /// As `sweepLeftovers`, except that a working folder `keeping` says belongs to a transfer that may still go on (a paused Super Drop transfer, NB6) stays,
+    /// with its entry, and is answered in `kept`. Anything `keeping` does not claim is removed as always.
+    public func sweep(keeping: (URL) -> Bool) -> (removed: [URL], kept: [URL]) {
         var removed: [URL] = []
+        var kept: [URL] = []
         for (id, entry) in inherited.sorted(by: { $0.key < $1.key }) {
             // a live process other than us still owns it (pid reuse aside: then it waits for the next launch)
             if entry.pid != processID, isAlive(entry.pid) { continue }
@@ -76,6 +91,7 @@ public final class StagingLedger: Sendable {
                 forget(id)
                 continue
             }
+            var keptHere = false
             for folder in entry.folders {
                 let directory = URL(fileURLWithPath: folder, isDirectory: true)
                 let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
@@ -83,13 +99,18 @@ public final class StagingLedger: Sendable {
                     let holder = directory.appendingPathComponent(name)
                     // our own working folder is a real directory; anything else under that name is not ours to remove
                     guard let info = FileSystem.linkInfo(holder), FileSystem.isDirectory(info) else { continue }
+                    if keeping(holder) {
+                        kept.append(holder.fileNormalized)
+                        keptHere = true
+                        continue
+                    }
                     FileOperations.removeTree(holder)
                     if !FileSystem.exists(holder) { removed.append(holder.fileNormalized) }
                 }
             }
-            forget(id)
+            if !keptHere { forget(id) }
         }
-        return removed
+        return (removed, kept)
     }
 
     private func forget(_ id: String) {

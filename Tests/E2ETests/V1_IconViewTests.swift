@@ -101,7 +101,7 @@ struct IconViewTests {
 
     /// Switch the (only) pane to icons the way a user does, with the toolbar's view switch.
     static func showIcons(_ app: SuperExplorerApp, expecting count: Int) async throws {
-        try await app.click(label: "Icons", role: "AXRadioButton")
+        try await app.chooseView("Icons")
         try await app.waitUntil("the pane shows icons") { $0.pane.viewMode == "icon" }
         try await app.waitForGrid("the grid shows \(count) entries") { $0["entries"].int == count }
     }
@@ -117,16 +117,16 @@ struct IconViewTests {
             #expect(try await app.element(identifier: "status.icon-size") == nil, "the slider belongs to the icon view only")
 
             // the toolbar's view switch is live now (it was a dimmed placeholder in S0.1)
-            let switchButtons = try await app.elements().filter { $0.role == "AXRadioButton" && ["Icons", "List", "Columns", "Gallery"].contains($0.label) }  // not SP1's layout switch
-            #expect(switchButtons.map(\.label) == ["Icons", "List", "Columns", "Gallery"])
-            #expect(switchButtons.first { $0.label == "Icons" }?.enabled == true)
+            let switchLines = try await app.state().feature("view-layout")["lines"].array.prefix(4)  // the View and layout pull-down (X25)
+            #expect(switchLines.map { $0["title"].string } == ["as Icons", "as List", "as Columns", "as Gallery"])
+            #expect(switchLines.first?["enabled"].bool == true)
             try await Self.showIcons(app, expecting: Self.visible.count)
 
             let els = try await app.elements()
             let cells = els.filter { $0.identifier.hasPrefix("entry:") }
             #expect(cells.count == Self.visible.count, "one element per tile, hidden files not shown: \(cells.count)")
             #expect(cells.allSatisfy { $0.role == "AXCell" })
-            #expect(els.first { $0.role == "AXRadioButton" && $0.label == "Icons" }?.value == "1", "Icons is the selected view")
+            #expect(try await app.state().feature("view-layout")["checkedViews"].strings == ["as Icons"], "Icons is the selected view")
             #expect(try await app.state().pane.visibleNames == Self.visible)
 
             // names under icons; item counts under folders (hidden files never counted), a singular for one
@@ -212,7 +212,7 @@ struct IconViewTests {
             #expect(try await app.menu(["View", "as Icons"], perform: false).checked, "the menu item is ticked while the pane shows icons")
             #expect(try await app.menu(["View", "Make Icons Bigger"], perform: false).enabled)
             // back to the list from the toolbar
-            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.chooseView("List")
             try await app.waitUntil("list") { $0.pane.viewMode == "list" }
             #expect(try await app.menu(["View", "Make Icons Bigger"], perform: false).enabled == false, "only meaningful for icons")
             #expect(try await app.element(identifier: "status.icon-size") == nil)
@@ -356,7 +356,7 @@ struct IconViewTests {
             #expect(bySize == ["a.pdf", "b.txt", "c.md"], "largest first: \(bySize)")
 
             // the list shows the same order: one sort per pane
-            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.chooseView("List")
             try await app.waitUntil("list") { $0.pane.viewMode == "list" }
             #expect(try await app.state().pane.visibleNames.filter { $0.contains(".") } == ["a.pdf", "b.txt", "c.md"])
             #expect(try await app.command("icon-view.sort.name") == false, "the grid's sort commands belong to the icon view")
@@ -528,7 +528,7 @@ struct IconViewTests {
             try await app.key("cmd+[")
             try await app.waitUntil("back at the top") { $0.pane.path == fx.path }
             // the top folder was never given a view: it keeps the one the pane has (icons, from Photos) until the user chooses
-            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.chooseView("List")
             try await app.waitUntil("the top folder is a list") { $0.pane.viewMode == "list" }
             try await app.doubleClick(identifier: Self.entry(fx, "Docs"))
             try await app.waitUntil("in Docs") { $0.pane.path == fx.path("Docs") }

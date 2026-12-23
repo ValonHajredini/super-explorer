@@ -84,6 +84,31 @@ struct LauncherBarFitTests {
         }
     }
 
+    @Test("an app is its icon, a command carries its name while there is room (X26)")
+    func appsAreIcons() {
+        #expect(LauncherBarFit.showsName(.app(path: "/Applications/Claude.app", bundleID: "com.anthropic.claudefordesktop")) == false)
+        #expect(LauncherBarFit.showsName(.command(label: "Dev server", "npm run dev")))
+        #expect(LauncherBarFit.showsName(.command("make test")))
+    }
+
+    @Test("five apps as icons beside a named command and Add app: the bar the owner showed now has room for the origin text (X26)")
+    func iconsLeaveRoom() {
+        // the view measures an app as its icon in both lists: five apps of 34 pt, a command "npm run dev" 100 / 28, Add app 80 / 28
+        let p = LauncherBarFit.Pieces(
+            title: 60, chipsFull: [34, 34, 34, 34, 34, 100], chipsIcon: [34, 34, 34, 34, 34, 28], addFull: 80, addIcon: 28, overflow: 28,
+            origin: 260)
+        // 60 + 8 + (5 × 34 + 100 + 80 + 6 × 6) = 454, + 8 + 260 = 722: everything, the origin whole
+        #expect(LauncherBarFit.plan(available: 722, pieces: p) == Plan(style: .full, showsTitle: true, visibleChips: 6, showsAdd: true, showsOverflow: false, originWidth: 260))
+        // with the old named buttons (90 pt each) the same six did not even keep their names at that width
+        let named = LauncherBarFit.Pieces(
+            title: 60, chipsFull: Array(repeating: 90, count: 6), chipsIcon: Array(repeating: 28, count: 6), addFull: 80, addIcon: 28, overflow: 28,
+            origin: 260)
+        #expect(LauncherBarFit.plan(available: 722, pieces: named).style == .icons)
+        // narrower: the origin goes first, then the command and Add app lose their names; the apps were icons all along
+        #expect(LauncherBarFit.plan(available: 454, pieces: p) == Plan(style: .full, showsTitle: true, visibleChips: 6, showsAdd: true, showsOverflow: false, originWidth: 0))
+        #expect(LauncherBarFit.plan(available: 453, pieces: p).style == .icons)
+    }
+
     @Test("whatever the plan shows fits the width it was given (down to the bare » button)")
     func alwaysFits() {
         let p = Self.pieces(chips: 7)

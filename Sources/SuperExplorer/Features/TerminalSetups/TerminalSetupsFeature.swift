@@ -7,7 +7,8 @@ import SwiftUI
 /// A window set up the way the user likes — files on a project, a terminal split into the shells that serve it — is saved from the footer's
 /// "Save Setup" button (or View ▸ Terminal ▸ Save Setup…) and from then on is a chip in the footer of EVERY window: click it to come back to
 /// it. A setup holds layout and folders only; opening one starts fresh login shells in their folders and never runs or types a command.
-/// A chip spins while a shell of a tab that has that setup open is busy (`TerminalSession.isBusy`, what the question before closing asks).
+/// A chip shows what the shells of a tab that has that setup open are doing (TM6, `TerminalActivity`): it spins while something works, is
+/// yellow while a program waits for the user's answer, and green when work ended in a tab nobody was looking at — until that tab is in front.
 ///
 /// The strip sits in the status bar's CENTRE (order 5, before the selected item's path), where it takes what it needs of the room and the
 /// two sides keep theirs (`StatusBarSeams.centerContent`).
@@ -18,6 +19,7 @@ final class TerminalSetupsFeature: Feature {
         StatusBarSeams.shared.centerContent = { ctx in
             let model = TerminalSetupsModel.shared
             return !model.setups.items.isEmpty || TerminalSetupActions.canSave(ctx.model.activeTab, setups: model.setups)
+                || TerminalSetupActions.pendingUpdate(ctx.model.activeTab, setups: model.setups) != nil
         }
 
         // View ▸ Terminal ▸ Save Setup…: no shortcut — every ⌘ / ⌃⌘ chord worth having is taken (⌘S Save, ⌃⌘S the sidebar, TM3's ⌃⌘ keys)
@@ -28,6 +30,16 @@ final class TerminalSetupsFeature: Feature {
                 when: { TerminalSetupActions.canSave(in: $0.window) && !$0.isEditingText },
                 run: { TerminalSetupActions.save(in: $0.window) }))
 
+        // View ▸ Terminal ▸ Update Setup: the tab is a saved setup and has moved away from it — saves it over the setup, no sheet (TM8)
+        app.commands.add(
+            Command(
+                id: "terminal.update-setup", order: 491, title: String(localized: "Update Setup"),
+                menu: .view(44, order: 2, submenu: String(localized: "Terminal")), symbol: "arrow.triangle.2.circlepath",
+                when: { TerminalSetupActions.pendingUpdate(in: $0.window) != nil && !$0.isEditingText },
+                run: { TerminalSetupActions.updateThisTab(in: $0.window) }))
+
+        // the tabs in the title bar say what their terminals do, saved setup or not (TM6)
+        TabStripSeams.activity = { TerminalSetupsModel.shared.activity(ofTab: $0) }
         app.testState.add(TestStateContribution(id: "terminalSetups") { TerminalSetupsProbe.snapshot() })
     }
 }
@@ -40,11 +52,14 @@ struct StatusTerminalSetupsView: View {
         let model = TerminalSetupsModel.shared
         let tab = context.model.activeTab
         let chips = model.setups.items.map {
-            TerminalSetupStripView.Chip(id: $0.id, name: $0.name, busy: model.busy.contains($0.id), selected: tab.setupID == $0.id)
+            TerminalSetupStripView.Chip(
+                id: $0.id, name: $0.name, activity: model.activity[$0.id] ?? .idle, note: model.notes[$0.id] ?? "",
+                selected: tab.setupID == $0.id)
         }
         let showsSave = TerminalSetupActions.canSave(tab, setups: model.setups)
+        let updates = TerminalSetupActions.pendingUpdate(tab, setups: model.setups)
         if !chips.isEmpty || showsSave {
-            TerminalSetupStrip(context: context, chips: chips, showsSave: showsSave, canUpdate: tab.hasTerminal)
+            TerminalSetupStrip(context: context, chips: chips, showsSave: showsSave, updatesName: updates?.name, canUpdate: tab.hasTerminal)
                 .frame(height: TerminalSetupStripView.height)
                 .layoutPriority(1)
         }
@@ -55,6 +70,7 @@ private struct TerminalSetupStrip: NSViewRepresentable {
     let context: WindowContext
     let chips: [TerminalSetupStripView.Chip]
     let showsSave: Bool
+    let updatesName: String?
     let canUpdate: Bool
 
     func makeNSView(context: Context) -> TerminalSetupStripView { TerminalSetupStripView() }
@@ -63,12 +79,14 @@ private struct TerminalSetupStrip: NSViewRepresentable {
         let window = context
         strip.handlers = TerminalSetupStripView.Handlers(
             save: { [weak window] in if let window { TerminalSetupActions.save(in: window) } },
+            updateThisTab: { [weak window] in if let window { TerminalSetupActions.updateThisTab(in: window) } },
             choose: { [weak window] id in if let window { TerminalSetupActions.choose(id, in: window) } },
+            openInNewTab: { [weak window] id in if let window { TerminalSetupActions.openInNewTab(id, from: window) } },
             rename: { [weak window] id in if let window { TerminalSetupActions.rename(id, in: window) } },
             update: { [weak window] id in if let window { TerminalSetupActions.update(id, from: window) } },
             remove: { id in TerminalSetupActions.remove(id) })
         strip.canUpdate = canUpdate
-        strip.update(chips: chips, showsSave: showsSave)
+        strip.update(chips: chips, showsSave: showsSave, updatesName: updatesName)
     }
 
     /// Anything from nothing to every chip: the strip takes the room it is offered, up to its natural width.
@@ -80,7 +98,7 @@ private struct TerminalSetupStrip: NSViewRepresentable {
 }
 
 enum TerminalSetupsProbe {
-    /// `features.terminalSetups`: `items[{id, name, openIn {window, tab, windowNumber} | null, openCount, busy, selected, panes, terminals}]`,
+    /// `features.terminalSetups`: `items[{id, name, openIn {window, tab, windowNumber} | null, openCount, busy, activity, note, selected, panes, terminals}]`,
     /// `saveButtonVisible` (the focused window's strip), `strip` (what it shows and where), `lastQuestion`.
     @MainActor
     static func snapshot() -> [String: Any] {
@@ -99,6 +117,7 @@ enum TerminalSetupsProbe {
             }
             return [
                 "id": setup.id, "name": setup.name, "openIn": openIn, "openCount": open.count, "busy": model.busy.contains(setup.id),
+                "activity": (model.activity[setup.id] ?? .idle).rawValue, "note": model.notes[setup.id] ?? "",
                 "selected": focusedTab?.setupID == setup.id, "panes": setup.tab.panes.count,
                 "terminals": setup.tab.panes.filter { $0.viewMode == PaneViewMode.terminal }.count,
                 "shells": setup.tab.panes.filter { $0.viewMode == PaneViewMode.terminal }.map { $0.terminalSplit?.tree.leafCount ?? 1 }.reduce(0, +),
@@ -108,7 +127,10 @@ enum TerminalSetupsProbe {
         return [
             "items": items,
             "saveButtonVisible": strip?.report["saveShown"] as? Bool ?? false,
+            "updateButtonVisible": strip?.report["updateShown"] as? Bool ?? false,
             "strip": strip?.report ?? [:],
+            // the focused window's tabs in the title bar, in tab order
+            "tabs": AppServices.shared.windows.focused?.tabStrip?.items.map(\.activityReport) ?? [],
             "lastQuestion": model.lastQuestion,
             "file": AppServices.shared.settings.directory.appendingPathComponent("\(TerminalSetups.namespace).json").path,
             "busyIDs": Array(model.busy).sorted(),

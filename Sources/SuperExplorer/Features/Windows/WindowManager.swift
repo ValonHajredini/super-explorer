@@ -25,12 +25,14 @@ enum WindowManager {
         return BrowserModel(state: state)
     }
 
-    /// A native tab right after `source`'s (Finder's place for it), on `url`. Without a window to join it opens a window.
+    /// A native tab right after `source`'s (Finder's place for it), on `url` — or, with `last`, after every tab of that window (⌘T and
+    /// "+", TB4). Without a window to join it opens a window.
     @discardableResult
     static func openTab(
-        at url: URL, from source: BrowserWindowController?, select: [URL] = [], activate: Bool = true
+        at url: URL, from source: BrowserWindowController?, select: [URL] = [], activate: Bool = true, last: Bool = false
     ) -> BrowserWindowController {
-        openTab(model: model(at: url, like: source?.context.model.activePane, select: select), from: source, activate: activate)
+        let neighbour = last ? source.flatMap { AppServices.shared.windows.tabs(of: $0).last } ?? source : source
+        return openTab(model: model(at: url, like: source?.context.model.activePane, select: select), from: neighbour, activate: activate)
     }
 
     /// A native tab right after `source`'s showing `model`'s state (a new folder, or a saved terminal setup's tab, TM5).
@@ -118,6 +120,7 @@ enum WindowManager {
     /// Bring `controller` to the front and make it the tab that shows. Under e2e the app is never active: the window is
     /// ordered front and selected in its tab group without taking focus.
     static func show(_ controller: BrowserWindowController) {
+        WindowKeeper.shared.release(controller)  // TM9: a put-away window is brought back by this
         controller.present()
         // ordering a tab's window front shows that tab; select it explicitly only if that did not (setting it needlessly
         // makes the group re-order itself a turn later and could bury a window we had just brought forward)
@@ -133,7 +136,7 @@ enum WindowManager {
     /// launch brings that window back (Hap's E14.4) — without this the tabs would leave the file one after the other.
     static func closeWindow(of context: WindowContext) {
         guard let controller = context.controller else { return }
-        // a terminal in one of its tabs may be busy: one question for the whole window (TM2)
+        // a program running in a terminal of one of its tabs: the window is put away instead (TM9)
         TerminalCloseGuard.shared.closeWindow(of: controller) { closeApprovedWindow(of: context) }
     }
 

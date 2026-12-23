@@ -1,0 +1,878 @@
+{
+ "about": "Paths of a Super Drop list (rule book §9.10 and §11). `ok`: the entries are accepted; `cleaned` is the path each entry is written under on a MAC receiver with a short destination, in order (a name the Mac can hold is written as it was sent; a name that is the same as an earlier one is numbered), and `changed` says per entry whether it is not what the sender wrote (the names report). `refused`: the receiver closes the connection at (or before) the last entry of the list, before it creates anything; `why` is a hint, not text on the wire. Names for a Windows receiver are in names.json.",
+ "ok": [
+  {
+   "name": "a plain tree",
+   "entries": [
+    {
+     "p": "Photos",
+     "d": true
+    },
+    {
+     "p": "Photos/2026",
+     "d": true
+    },
+    {
+     "p": "Photos/2026/a.jpg",
+     "s": 10
+    },
+    {
+     "p": "notes.txt",
+     "s": 0
+    }
+   ],
+   "cleaned": [
+    "Photos",
+    "Photos/2026",
+    "Photos/2026/a.jpg",
+    "notes.txt"
+   ],
+   "changed": [
+    false,
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "a hidden file inside a folder keeps its dot",
+   "entries": [
+    {
+     "p": "proj",
+     "d": true
+    },
+    {
+     "p": "proj/.gitignore",
+     "s": 1
+    },
+    {
+     "p": "proj/.git",
+     "d": true
+    },
+    {
+     "p": "proj/.git/HEAD",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "proj",
+    "proj/.gitignore",
+    "proj/.git",
+    "proj/.git/HEAD"
+   ],
+   "changed": [
+    false,
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "a top-level name loses its leading dots",
+   "entries": [
+    {
+     "p": ".hidden.txt",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "hidden.txt"
+   ],
+   "changed": [
+    true
+   ]
+  },
+  {
+   "name": "a top-level name that is only dots becomes File",
+   "entries": [
+    {
+     "p": "...",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "File"
+   ],
+   "changed": [
+    true
+   ]
+  },
+  {
+   "name": "a nested name of only dots stays",
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/...",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "d",
+    "d/..."
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "colon and backslash are kept (a Mac writes what it can hold)",
+   "entries": [
+    {
+     "p": "a:b\\c.txt",
+     "s": 1
+    },
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/x:y",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "a:b\\c.txt",
+    "d",
+    "d/x:y"
+   ],
+   "changed": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "bidirectional controls are removed",
+   "entries": [
+    {
+     "p": "a‮b.txt",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "ab.txt"
+   ],
+   "changed": [
+    true
+   ]
+  },
+  {
+   "name": "white space at the ends is kept (a Mac writes what it can hold)",
+   "entries": [
+    {
+     "p": "  a.txt  ",
+     "s": 1
+    },
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/ b ",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "  a.txt  ",
+    "d",
+    "d/ b "
+   ],
+   "changed": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "a component of exactly 240 bytes",
+   "entries": [
+    {
+     "p": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   "changed": [
+    false
+   ]
+  },
+  {
+   "name": "a path of several levels with accents",
+   "entries": [
+    {
+     "p": "Café",
+     "d": true
+    },
+    {
+     "p": "Café/Zürich",
+     "d": true
+    },
+    {
+     "p": "Café/Zürich/日本語.txt",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "Café",
+    "Café/Zürich",
+    "Café/Zürich/日本語.txt"
+   ],
+   "changed": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "the same name in two different folders",
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "b",
+     "d": true
+    },
+    {
+     "p": "a/x",
+     "s": 1
+    },
+    {
+     "p": "b/x",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "a",
+    "b",
+    "a/x",
+    "b/x"
+   ],
+   "changed": [
+    false,
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "an empty folder",
+   "entries": [
+    {
+     "p": "empty",
+     "d": true
+    }
+   ],
+   "cleaned": [
+    "empty"
+   ],
+   "changed": [
+    false
+   ]
+  },
+  {
+   "name": "a top-level component of 241 bytes is kept (the limit is 255)",
+   "entries": [
+    {
+     "p": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   "changed": [
+    false
+   ]
+  },
+  {
+   "name": "a top-level name of 250 bytes with a short extension is kept",
+   "entries": [
+    {
+     "p": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.txt",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.txt"
+   ],
+   "changed": [
+    false
+   ]
+  },
+  {
+   "name": "dot dot with spaces is a name like any other",
+   "entries": [
+    {
+     "p": "..  ",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "  "
+   ],
+   "changed": [
+    true
+   ]
+  },
+  {
+   "name": "dot dot with spaces below a folder is a name like any other",
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "a/ .. ",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "a",
+    "a/ .. "
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "a nested component of only spaces is kept",
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/ ",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "d",
+    "d/ "
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "a nested component of 241 bytes is kept",
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "d",
+    "d/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "upper and lower case: the second is numbered",
+   "entries": [
+    {
+     "p": "A.txt",
+     "s": 1
+    },
+    {
+     "p": "a.txt",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "A.txt",
+    "a 2.txt"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "nested upper and lower case: the second is numbered",
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/A",
+     "s": 1
+    },
+    {
+     "p": "d/a",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "d",
+    "d/A",
+    "d/a 2"
+   ],
+   "changed": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "name": "a folder in another case then something in it: the second folder is numbered, what is in it follows it",
+   "entries": [
+    {
+     "p": "D",
+     "d": true
+    },
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/x",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "D",
+    "d 2",
+    "d 2/x"
+   ],
+   "changed": [
+    false,
+    true,
+    false
+   ]
+  },
+  {
+   "name": "composed and decomposed é: the second is numbered",
+   "entries": [
+    {
+     "p": "é",
+     "s": 1
+    },
+    {
+     "p": "é",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "é",
+    "é 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "sharp s and ss: the second is numbered",
+   "entries": [
+    {
+     "p": "ß.txt",
+     "s": 1
+    },
+    {
+     "p": "ss.txt",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "ß.txt",
+    "ss 2.txt"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "a ligature and its letters: the second is numbered",
+   "entries": [
+    {
+     "p": "ﬁle",
+     "s": 1
+    },
+    {
+     "p": "file",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "ﬁle",
+    "file 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "two names that clean to one (leading dot): the second is numbered",
+   "entries": [
+    {
+     "p": ".x",
+     "s": 1
+    },
+    {
+     "p": "x",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "x",
+    "x 2"
+   ],
+   "changed": [
+    true,
+    true
+   ]
+  },
+  {
+   "name": "a colon and a hyphen are two names on a Mac",
+   "entries": [
+    {
+     "p": "a:b",
+     "s": 1
+    },
+    {
+     "p": "a-b",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "a:b",
+    "a-b"
+   ],
+   "changed": [
+    false,
+    false
+   ]
+  },
+  {
+   "name": "two names that clean to one (a bidirectional control): the second is numbered",
+   "entries": [
+    {
+     "p": "ab",
+     "s": 1
+    },
+    {
+     "p": "a‮b",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "ab",
+    "ab 2"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "a top-level name of 300 bytes is cut to 255 and keeps a short extension",
+   "entries": [
+    {
+     "p": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf"
+   ],
+   "changed": [
+    true
+   ]
+  },
+  {
+   "name": "a nested name of 300 bytes is cut to 255",
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+     "s": 1
+    }
+   ],
+   "cleaned": [
+    "d",
+    "d/ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+   ],
+   "changed": [
+    false,
+    true
+   ]
+  }
+ ],
+ "refused": [
+  {
+   "name": "an absolute path",
+   "entries": [
+    {
+     "p": "/etc/passwd",
+     "s": 1
+    }
+   ],
+   "why": "absolute"
+  },
+  {
+   "name": "an absolute path below a folder",
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "/a/b",
+     "s": 1
+    }
+   ],
+   "why": "absolute"
+  },
+  {
+   "name": "an empty path",
+   "entries": [
+    {
+     "p": "",
+     "s": 1
+    }
+   ],
+   "why": "empty"
+  },
+  {
+   "name": "a trailing slash",
+   "entries": [
+    {
+     "p": "a/",
+     "d": true
+    }
+   ],
+   "why": "empty component"
+  },
+  {
+   "name": "an empty component",
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "a//b",
+     "s": 1
+    }
+   ],
+   "why": "empty component"
+  },
+  {
+   "name": "dot dot",
+   "entries": [
+    {
+     "p": "..",
+     "s": 1
+    }
+   ],
+   "why": "dot"
+  },
+  {
+   "name": "dot dot below a folder",
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "a/../b",
+     "s": 1
+    }
+   ],
+   "why": "dot"
+  },
+  {
+   "name": "dot",
+   "entries": [
+    {
+     "p": ".",
+     "s": 1
+    }
+   ],
+   "why": "dot"
+  },
+  {
+   "name": "dot inside",
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "a/./b",
+     "s": 1
+    }
+   ],
+   "why": "dot"
+  },
+  {
+   "name": "a NUL",
+   "entries": [
+    {
+     "p": "a\u0000b",
+     "s": 1
+    }
+   ],
+   "why": "control"
+  },
+  {
+   "name": "a bell",
+   "entries": [
+    {
+     "p": "a\u0007",
+     "s": 1
+    }
+   ],
+   "why": "control"
+  },
+  {
+   "name": "a delete character",
+   "entries": [
+    {
+     "p": "ab",
+     "s": 1
+    }
+   ],
+   "why": "control"
+  },
+  {
+   "name": "a C1 control (next line)",
+   "entries": [
+    {
+     "p": "ab",
+     "s": 1
+    }
+   ],
+   "why": "control"
+  },
+  {
+   "name": "a newline",
+   "entries": [
+    {
+     "p": "a\nb",
+     "s": 1
+    }
+   ],
+   "why": "control"
+  },
+  {
+   "name": "a path longer than 1024 bytes",
+   "entries": [
+    {
+     "p": "d",
+     "d": true
+    },
+    {
+     "p": "d/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz/wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww/vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv/uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+     "s": 1
+    }
+   ],
+   "why": "path too long"
+  },
+  {
+   "name": "below a file",
+   "entries": [
+    {
+     "p": "a",
+     "s": 1
+    },
+    {
+     "p": "a/b",
+     "s": 1
+    }
+   ],
+   "why": "parent is a file"
+  },
+  {
+   "name": "no parent at all",
+   "entries": [
+    {
+     "p": "a/b",
+     "s": 1
+    }
+   ],
+   "why": "parent missing"
+  },
+  {
+   "name": "the child before its folder",
+   "entries": [
+    {
+     "p": "a/b",
+     "s": 1
+    },
+    {
+     "p": "a",
+     "d": true
+    }
+   ],
+   "why": "parent missing"
+  },
+  {
+   "name": "two files of one name",
+   "entries": [
+    {
+     "p": "a",
+     "s": 1
+    },
+    {
+     "p": "a",
+     "s": 1
+    }
+   ],
+   "why": "duplicate"
+  },
+  {
+   "name": "a file and a folder of one name",
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "a",
+     "s": 1
+    }
+   ],
+   "why": "duplicate"
+  },
+  {
+   "name": "two folders of one name",
+   "entries": [
+    {
+     "p": "a",
+     "d": true
+    },
+    {
+     "p": "a",
+     "d": true
+    }
+   ],
+   "why": "duplicate"
+  }
+ ]
+}

@@ -18,6 +18,7 @@ final class TransferUIController {
     }
 
     private func visibleChanged() {
-        if TransferCenter.shared.visible.isEmpty { TransferPopover.existing?.close() }
+        let center = TransferCenter.shared
+        if center.visible.isEmpty, center.questions.isEmpty { TransferPopover.existing?.close() }
     }
 }

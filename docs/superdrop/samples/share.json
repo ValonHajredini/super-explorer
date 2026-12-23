@@ -1,0 +1,327 @@
+{
+  "about": "Vectors of rule book section 21 (Wi-Fi sharing), made by make_share.py with no shared code or library.",
+  "domains": {
+    "init": "superdrop-share-v1 init",
+    "resp": "superdrop-share-v1 resp",
+    "transcript": "superdrop-share-v1 transcript",
+    "i2r": "superdrop-share-v1 i2r",
+    "r2i": "superdrop-share-v1 r2i"
+  },
+  "handshakes": [
+    {
+      "name": "main",
+      "initiator": {
+        "identityScalar": "aba3e1d7e3f89d8aaeac52b4e738d20c03ffddd184687b9b26e95acc80859680",
+        "ephemeralScalar": "d89c1631aba0d6c4bb63ebadd2e4e5122bc27dea3a876714fd09c73e24eaea6d",
+        "id": "2aa460ebe362be59d326eb9c9c0e6b881a2209eb",
+        "idText": "FKSGB27D-MK7FTUZG-5OOJYDTL-RANCECPL",
+        "identityPublic": "04a3a13baae3f6356b0a7c9a999c8967128415c5c4bdb9fbfb1de3aa30d16f7577ca2ebb501b26258fcc20d89079838759864a179f43d00694cdcafa2b40eaa62a",
+        "ephemeralPublic": "04f3f737359c8ce90fce474bda5316c5b0b206cbbb51905ec185dc4fc8461daca7a3ede454de6b106e13988264be2244a264b6d65cd6f19a29fe65922dac2d6d82"
+      },
+      "responder": {
+        "identityScalar": "e53f1182004fbefa2165b29e83899a4939fa135c2e073afdddb7803a5f98037c",
+        "ephemeralScalar": "e55110f8be423944e1344803f805a5a8787b4e7c574eb2840ce529aabf4015d5",
+        "id": "c8785f49a005f0a2cdb83cf6cafae48d3fb55095",
+        "idText": "ZB4F6SNA-AXYKFTNY-HT3MV6XE-RU73KUEV",
+        "identityPublic": "04ab3dfb2aefc97a9da939735fa1f9ac943c3cb5c50c04c654a76a0f7f2f28030337fbee90ae32dc5693506096787ee466ab5a0edae24c7fcdc35d339ff720fb67",
+        "ephemeralPublic": "04407dd1a8b9730f2bdabdaa337ab1ecc4547e24b0efe6b385fe59975a06665b07c0bc4a0164621d04d137b59b1bd89f4aeca5301cb36d8aba5bebb6bce7a0769a"
+      },
+      "initSignedData": "737570657264726f702d73686172652d763120696e6974c8785f49a005f0a2cdb83cf6cafae48d3fb5509504f3f737359c8ce90fce474bda5316c5b0b206cbbb51905ec185dc4fc8461daca7a3ede454de6b106e13988264be2244a264b6d65cd6f19a29fe65922dac2d6d82",
+      "initSignature": "cb2dfd92f0e2051a7b289a7ef5fa4f2f39557054e9e70f8232f4d20cac589076c7279f94b213c876a28ae710af532647df24e41217dee057fdb4d4db12afc78f",
+      "initBody": "0104f3f737359c8ce90fce474bda5316c5b0b206cbbb51905ec185dc4fc8461daca7a3ede454de6b106e13988264be2244a264b6d65cd6f19a29fe65922dac2d6d8204a3a13baae3f6356b0a7c9a999c8967128415c5c4bdb9fbfb1de3aa30d16f7577ca2ebb501b26258fcc20d89079838759864a179f43d00694cdcafa2b40eaa62acb2dfd92f0e2051a7b289a7ef5fa4f2f39557054e9e70f8232f4d20cac589076c7279f94b213c876a28ae710af532647df24e41217dee057fdb4d4db12afc78f",
+      "initFrame": "000000c4010104f3f737359c8ce90fce474bda5316c5b0b206cbbb51905ec185dc4fc8461daca7a3ede454de6b106e13988264be2244a264b6d65cd6f19a29fe65922dac2d6d8204a3a13baae3f6356b0a7c9a999c8967128415c5c4bdb9fbfb1de3aa30d16f7577ca2ebb501b26258fcc20d89079838759864a179f43d00694cdcafa2b40eaa62acb2dfd92f0e2051a7b289a7ef5fa4f2f39557054e9e70f8232f4d20cac589076c7279f94b213c876a28ae710af532647df24e41217dee057fdb4d4db12afc78f",
+      "respSignedData": "737570657264726f702d73686172652d763120726573702aa460ebe362be59d326eb9c9c0e6b881a2209eb04f3f737359c8ce90fce474bda5316c5b0b206cbbb51905ec185dc4fc8461daca7a3ede454de6b106e13988264be2244a264b6d65cd6f19a29fe65922dac2d6d8204407dd1a8b9730f2bdabdaa337ab1ecc4547e24b0efe6b385fe59975a06665b07c0bc4a0164621d04d137b59b1bd89f4aeca5301cb36d8aba5bebb6bce7a0769a",
+      "respSignature": "43593adc69e4e4ccc61ee1c620e42e5b03691f1c3c3c88aa40c7dfccd80fe155f48a20bd3bf7cdd1b09b27c062f28ca81abdbef1b9df321d23bc603657907f01",
+      "respBody": "0104407dd1a8b9730f2bdabdaa337ab1ecc4547e24b0efe6b385fe59975a06665b07c0bc4a0164621d04d137b59b1bd89f4aeca5301cb36d8aba5bebb6bce7a0769a04ab3dfb2aefc97a9da939735fa1f9ac943c3cb5c50c04c654a76a0f7f2f28030337fbee90ae32dc5693506096787ee466ab5a0edae24c7fcdc35d339ff720fb6743593adc69e4e4ccc61ee1c620e42e5b03691f1c3c3c88aa40c7dfccd80fe155f48a20bd3bf7cdd1b09b27c062f28ca81abdbef1b9df321d23bc603657907f01",
+      "respFrame": "000000c4020104407dd1a8b9730f2bdabdaa337ab1ecc4547e24b0efe6b385fe59975a06665b07c0bc4a0164621d04d137b59b1bd89f4aeca5301cb36d8aba5bebb6bce7a0769a04ab3dfb2aefc97a9da939735fa1f9ac943c3cb5c50c04c654a76a0f7f2f28030337fbee90ae32dc5693506096787ee466ab5a0edae24c7fcdc35d339ff720fb6743593adc69e4e4ccc61ee1c620e42e5b03691f1c3c3c88aa40c7dfccd80fe155f48a20bd3bf7cdd1b09b27c062f28ca81abdbef1b9df321d23bc603657907f01",
+      "sharedSecret": "21437f264105400f6b9f014a9ab69d53dc86f9266edd4cd37c49b976854dfa9f",
+      "transcriptHash": "ef2e694f7a57364d09acb48888f2602a89ce72ab48589723417fb0b2a5b42cb1",
+      "keyInitiatorToResponder": "643f4bc088f55261c7507a7057daa2b37fda1f79ef88bbe5621cb4ed4d3fef87",
+      "keyResponderToInitiator": "885f08d7c824c5630a73ccb3f812f0788262df496f4684abe8106795a15ce086"
+    },
+    {
+      "name": "second",
+      "initiator": {
+        "identityScalar": "aba3e1d7e3f89d8aaeac52b4e738d20c03ffddd184687b9b26e95acc80859680",
+        "ephemeralScalar": "eef43a484df05ac4a0fc1d3a0b0e3bc8ffa2f3c007580d628f1e0fd7e00bbbea",
+        "id": "2aa460ebe362be59d326eb9c9c0e6b881a2209eb",
+        "idText": "FKSGB27D-MK7FTUZG-5OOJYDTL-RANCECPL",
+        "identityPublic": "04a3a13baae3f6356b0a7c9a999c8967128415c5c4bdb9fbfb1de3aa30d16f7577ca2ebb501b26258fcc20d89079838759864a179f43d00694cdcafa2b40eaa62a",
+        "ephemeralPublic": "043950dc1dc209dcbf7171892848e2fece88391b39e0632f98edc8b8c3dccc1a3932e7fad22ec30745f322e6febba3fc9c30cc460810b984a5e3bbe1fc2965675a"
+      },
+      "responder": {
+        "identityScalar": "e53f1182004fbefa2165b29e83899a4939fa135c2e073afdddb7803a5f98037c",
+        "ephemeralScalar": "531c62132609d51dd82a9c807d3ab957c29b9efa9f31538eae865427225a48c2",
+        "id": "c8785f49a005f0a2cdb83cf6cafae48d3fb55095",
+        "idText": "ZB4F6SNA-AXYKFTNY-HT3MV6XE-RU73KUEV",
+        "identityPublic": "04ab3dfb2aefc97a9da939735fa1f9ac943c3cb5c50c04c654a76a0f7f2f28030337fbee90ae32dc5693506096787ee466ab5a0edae24c7fcdc35d339ff720fb67",
+        "ephemeralPublic": "049fe855098d49477283f74451459cf0b50292c9224d3057eb9045a379b0663ec5aed8876e0187fd56b49e9e177356921376e79682b0b3fb5af92d28814d34b719"
+      },
+      "initSignedData": "737570657264726f702d73686172652d763120696e6974c8785f49a005f0a2cdb83cf6cafae48d3fb55095043950dc1dc209dcbf7171892848e2fece88391b39e0632f98edc8b8c3dccc1a3932e7fad22ec30745f322e6febba3fc9c30cc460810b984a5e3bbe1fc2965675a",
+      "initSignature": "6605be151c0bade1fbe373b84a1e2f99a68c78eeeec7e5047e3eb9422db9fa719749e08918164c7556ccd2f4e4ca66e09ca6144b4e3f056d73d51097dc0b3813",
+      "initBody": "01043950dc1dc209dcbf7171892848e2fece88391b39e0632f98edc8b8c3dccc1a3932e7fad22ec30745f322e6febba3fc9c30cc460810b984a5e3bbe1fc2965675a04a3a13baae3f6356b0a7c9a999c8967128415c5c4bdb9fbfb1de3aa30d16f7577ca2ebb501b26258fcc20d89079838759864a179f43d00694cdcafa2b40eaa62a6605be151c0bade1fbe373b84a1e2f99a68c78eeeec7e5047e3eb9422db9fa719749e08918164c7556ccd2f4e4ca66e09ca6144b4e3f056d73d51097dc0b3813",
+      "initFrame": "000000c40101043950dc1dc209dcbf7171892848e2fece88391b39e0632f98edc8b8c3dccc1a3932e7fad22ec30745f322e6febba3fc9c30cc460810b984a5e3bbe1fc2965675a04a3a13baae3f6356b0a7c9a999c8967128415c5c4bdb9fbfb1de3aa30d16f7577ca2ebb501b26258fcc20d89079838759864a179f43d00694cdcafa2b40eaa62a6605be151c0bade1fbe373b84a1e2f99a68c78eeeec7e5047e3eb9422db9fa719749e08918164c7556ccd2f4e4ca66e09ca6144b4e3f056d73d51097dc0b3813",
+      "respSignedData": "737570657264726f702d73686172652d763120726573702aa460ebe362be59d326eb9c9c0e6b881a2209eb043950dc1dc209dcbf7171892848e2fece88391b39e0632f98edc8b8c3dccc1a3932e7fad22ec30745f322e6febba3fc9c30cc460810b984a5e3bbe1fc2965675a049fe855098d49477283f74451459cf0b50292c9224d3057eb9045a379b0663ec5aed8876e0187fd56b49e9e177356921376e79682b0b3fb5af92d28814d34b719",
+      "respSignature": "3a5ffdd82820314d659e903464cd4c3f5e05cafd17d2ce7b5e5d38eac003d87649f91b7b325e068911c197776042911173b67087a78f5194484faaa9736980d0",
+      "respBody": "01049fe855098d49477283f74451459cf0b50292c9224d3057eb9045a379b0663ec5aed8876e0187fd56b49e9e177356921376e79682b0b3fb5af92d28814d34b71904ab3dfb2aefc97a9da939735fa1f9ac943c3cb5c50c04c654a76a0f7f2f28030337fbee90ae32dc5693506096787ee466ab5a0edae24c7fcdc35d339ff720fb673a5ffdd82820314d659e903464cd4c3f5e05cafd17d2ce7b5e5d38eac003d87649f91b7b325e068911c197776042911173b67087a78f5194484faaa9736980d0",
+      "respFrame": "000000c40201049fe855098d49477283f74451459cf0b50292c9224d3057eb9045a379b0663ec5aed8876e0187fd56b49e9e177356921376e79682b0b3fb5af92d28814d34b71904ab3dfb2aefc97a9da939735fa1f9ac943c3cb5c50c04c654a76a0f7f2f28030337fbee90ae32dc5693506096787ee466ab5a0edae24c7fcdc35d339ff720fb673a5ffdd82820314d659e903464cd4c3f5e05cafd17d2ce7b5e5d38eac003d87649f91b7b325e068911c197776042911173b67087a78f5194484faaa9736980d0",
+      "sharedSecret": "b49f595cebdd587f35b3806c18f358fb417b892ffa66c4eee87981bbc9de6441",
+      "transcriptHash": "e1954897322a4451c540fd1de040970d1bba9c883f4ff8bbdff3ddc696d36290",
+      "keyInitiatorToResponder": "fa960260b9a0a169657789670555023b75c171ead068c4bd2541e8627653b04a",
+      "keyResponderToInitiator": "b00fa3135d0275ec0910451eb927357ce01973e14579ef56f6f929fb65d01280"
+    }
+  ],
+  "sealed": [
+    {
+      "direction": "initiatorToResponder",
+      "counter": 0,
+      "plaintext": "7b2274223a22776966696f66666572222c2276223a312c2273736964223a22486f6d652d46697874757265222c22736563223a22706572736f6e616c227d",
+      "frame": "0000004f03dce6f24af141a4cdba6abdb82cb7dd444a513561be6073dcc349add6638d0a967fcdd33c91056dbb90e0b1a45280a553f180b9259aeae3443477d4d84ebfe255195cd47c9e8bdc7ce19f622a0164"
+    },
+    {
+      "direction": "initiatorToResponder",
+      "counter": 1,
+      "plaintext": "7b2274223a2270696e67227d",
+      "frame": "0000001d0326207fc61d0cca909f59f22f2421685650f98b66915ed6947a3f8b7e"
+    },
+    {
+      "direction": "initiatorToResponder",
+      "counter": 2,
+      "plaintext": "78787878787878787878787878787878787878787878787878787878787878787878787878787878",
+      "frame": "000000390395c66a901a39bdfbb9b8463e0ed9d882b44a5a152fda99447027c9a1bccdb34db59366d2ea4d65b0dab5330ee2da8ecf2e1cc8a364855b0e"
+    },
+    {
+      "direction": "responderToInitiator",
+      "counter": 0,
+      "plaintext": "7b2274223a227769666961636b227d",
+      "frame": "0000002003a86f8f935468bb9484d8578777b99d96be90c50b4cf6b2a10d7f194da0a89f"
+    },
+    {
+      "direction": "responderToInitiator",
+      "counter": 1,
+      "plaintext": "7b2274223a22776966696a6f696e6564222c226f6b223a747275657d",
+      "frame": "0000002d0395db1ef74e168fd8db21ec90586f59dee1ce760cda2a89920948cfc6bbcda332bd8e1367ace13f341416afcc"
+    }
+  ],
+  "pairing": {
+    "initiatorIDHex": "2aa460ebe362be59d326eb9c9c0e6b881a2209eb",
+    "responderIDHex": "c8785f49a005f0a2cdb83cf6cafae48d3fb55095",
+    "nonceInitiator": "b69daf735d9d14afdf5d304db1cd0f6cd2e567d0a1880f6ee885d3c43fae9529",
+    "nonceResponder": "118257fe1f25fa85b18ecb8d75b03c64cffeff773132097dc495b638f7c5feaa",
+    "commitment": "35aaebb501dad49e2e1ea1b5f5a7a23f872a8cf0804418f1205e7f2b081f7ad2",
+    "code": 551185,
+    "display": "551 185"
+  },
+  "wifiMessages": [
+    {
+      "ssid": "Home-Fixture",
+      "security": "personal",
+      "password": "correct horse battery",
+      "portal": false,
+      "message": "0101000c486f6d652d466978747572650015636f727265637420686f7273652062617474657279",
+      "frame": "0000003803715b7f47a012934a97bebb5adeeb620f991b5a55eb73266c5e3df39f83436c46ed33cd4b559f9b67736fb8e965618601efd630850f9365"
+    },
+    {
+      "ssid": "Hotel Fixture",
+      "security": "personal",
+      "password": "12345678",
+      "portal": true,
+      "message": "0101010d486f74656c204669787475726500083132333435363738",
+      "frame": "0000002c03715b7e46a0128a4ad6d8944bd2ea6518fc0e310bab32773a1c2aa3a01e74fd827275c9a98421bd83205a5b"
+    },
+    {
+      "ssid": "Café Fixture ☕",
+      "security": "personal",
+      "password": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "portal": false,
+      "message": "01010011436166c3a9204669787475726520e29895004030313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566",
+      "frame": "0000006803715b7f5aab1c98ec13d8944bd2ea6518fc2edba20c01033f1b2fa8c4c4063e5eb633db5c548884038848a83bbb65707739cc85734a13a5c1001dcaa7f380c56f35785f1ac1698443b2d67b82fd484ce73542397d1a37527b0440cb6b7c89b4487199cd219514b6"
+    },
+    {
+      "ssid": "Open-Fixture",
+      "security": "open",
+      "password": "",
+      "portal": false,
+      "message": "0100000c4f70656e2d466978747572650000",
+      "frame": "0000002303715a7f47a70d9b4197bebb5adeeb620f990e5022c5f6ca55349aa289f70373bfbf4c"
+    }
+  ],
+  "passwordCases": [
+    {
+      "password": "12345678",
+      "ok": true
+    },
+    {
+      "password": "1234567",
+      "ok": false
+    },
+    {
+      "password": "",
+      "ok": false
+    },
+    {
+      "password": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": true
+    },
+    {
+      "password": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+      "ok": false
+    },
+    {
+      "password": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": true
+    },
+    {
+      "password": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ok": true
+    },
+    {
+      "password": "0123456789abcdeg0123456789abcdeg0123456789abcdeg0123456789abcdeg",
+      "ok": false
+    },
+    {
+      "password": "pass word with spaces",
+      "ok": true
+    },
+    {
+      "password": "tab\tinside",
+      "ok": false
+    },
+    {
+      "password": "new\nline",
+      "ok": false
+    },
+    {
+      "password": "Ünïcödé-pässwörd",
+      "ok": true
+    },
+    {
+      "password": "éééééééééééééééééééééééééééééééa",
+      "ok": true
+    },
+    {
+      "password": "éééééééééééééééééééééééééééééééé",
+      "ok": false
+    },
+    {
+      "password": "éééééééééééééééééééééééééééééééab",
+      "ok": false
+    },
+    {
+      "password": "ééééééééééééééééééééééééééééééééa",
+      "ok": false
+    },
+    {
+      "password": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "ok": true
+    },
+    {
+      "password": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+      "ok": true
+    }
+  ],
+  "ssidCases": [
+    {
+      "ssid": "Home",
+      "ok": true
+    },
+    {
+      "ssid": "",
+      "ok": false
+    },
+    {
+      "ssid": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ok": true
+    },
+    {
+      "ssid": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ok": false
+    },
+    {
+      "ssid": "éééééééééééééééé",
+      "ok": true
+    },
+    {
+      "ssid": "ééééééééééééééééé",
+      "ok": false
+    },
+    {
+      "ssid": "bad\u0000name",
+      "ok": false
+    },
+    {
+      "ssid": "bad\nname",
+      "ok": false
+    }
+  ],
+  "securityCases": [
+    {
+      "cwSecurity": 0,
+      "kind": "open"
+    },
+    {
+      "cwSecurity": 1,
+      "kind": "unsupported"
+    },
+    {
+      "cwSecurity": 2,
+      "kind": "personal"
+    },
+    {
+      "cwSecurity": 3,
+      "kind": "personal"
+    },
+    {
+      "cwSecurity": 4,
+      "kind": "personal"
+    },
+    {
+      "cwSecurity": 5,
+      "kind": "personal"
+    },
+    {
+      "cwSecurity": 6,
+      "kind": "unsupported"
+    },
+    {
+      "cwSecurity": 7,
+      "kind": "enterprise"
+    },
+    {
+      "cwSecurity": 8,
+      "kind": "enterprise"
+    },
+    {
+      "cwSecurity": 9,
+      "kind": "enterprise"
+    },
+    {
+      "cwSecurity": 10,
+      "kind": "enterprise"
+    },
+    {
+      "cwSecurity": 11,
+      "kind": "personal"
+    },
+    {
+      "cwSecurity": 12,
+      "kind": "enterprise"
+    },
+    {
+      "cwSecurity": 13,
+      "kind": "personal"
+    },
+    {
+      "cwSecurity": 14,
+      "kind": "open"
+    },
+    {
+      "cwSecurity": 15,
+      "kind": "open"
+    },
+    {
+      "cwSecurity": 9223372036854775807,
+      "kind": "unknown"
+    }
+  ]
+}

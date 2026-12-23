@@ -251,3 +251,78 @@ public enum TerminalSetupChipFit {
         return shown
     }
 }
+
+// MARK: has the tab moved away from its setup? (TM8)
+
+/// The STRUCTURE of a tab, which is what "Update Setup" watches: the layout and the divider shares, which panes are files and which are
+/// terminals, and each terminal's split tree (axes and shares, shells by reading order). Folders — a file pane's, a shell's — view mode,
+/// sort and the hidden flag are not in it: browsing moves the folders all the time (a terminal follows its file pane), and that must not
+/// make the button permanent noise. Ids are labels, and the keyboard's place, history and selection are about this moment.
+/// (What "Update Setup" SAVES is everything, folders included: `TerminalSetups.update`.)
+public struct SetupArrangement: Equatable, Sendable {
+    public struct Pane: Equatable, Sendable {
+        var isTerminal: Bool
+        var tree: TerminalSplitTree?
+    }
+
+    var layout: String
+    var col: Int
+    var row: Int
+    var panes: [Pane]
+
+    /// Shares are compared by the thousandth: the screen never shows more, and a float that went through JSON must not look like a change.
+    static func thousandths(_ share: Double) -> Int { Int((share * 1000).rounded()) }
+
+    init(layout: String, split: SplitSizes, panes: [Pane]) {
+        self.layout = layout
+        col = Self.thousandths(split.col)
+        row = Self.thousandths(split.row)
+        self.panes = panes
+    }
+}
+
+extension TerminalSplit {
+    /// The tree alone: shells named by reading order, shares rounded to the thousandth. `nil` for a split that is only the pane's single shell.
+    func structure() -> TerminalSplitTree? {
+        let leaves = tree.leaves
+        guard leaves.count > 1 else { return nil }
+        var names: [TerminalShellID: TerminalShellID] = [:]
+        for (index, id) in leaves.enumerated() { names[id] = TerminalShellID("shell-\(index)") }
+        func rename(_ node: TerminalSplitTree) -> TerminalSplitTree {
+            switch node {
+            case .leaf(let id): return .leaf(names[id] ?? id)
+            case .split(let axis, let share, let first, let second):
+                let rounded = Double(SetupArrangement.thousandths(share)) / 1000
+                return .split(axis: axis, share: rounded, first: rename(first), second: rename(second))
+            }
+        }
+        return rename(tree)
+    }
+}
+
+extension TabState {
+    /// The structure of this tab, cheaply (no history, no selection, no folder): `setupArrangement == setup.tab.setupArrangement` says it is the setup's.
+    public var setupArrangement: SetupArrangement {
+        SetupArrangement(
+            layout: layout.rawValue, split: split,
+            panes: panes.map { SetupArrangement.Pane(isTerminal: $0.isTerminal, tree: $0.isTerminal ? $0.terminalSplit?.structure() : nil) })
+    }
+}
+
+extension SessionTab {
+    /// The structure a saved tab holds, as `TabState.setupArrangement` would read it from the tab it opens as.
+    public var setupArrangement: SetupArrangement {
+        SetupArrangement(
+            layout: layout, split: split,
+            panes: panes.map {
+                let isTerminal = $0.viewMode == PaneViewMode.terminal
+                return SetupArrangement.Pane(isTerminal: isTerminal, tree: isTerminal ? $0.terminalSplit?.structure() : nil)
+            })
+    }
+}
+
+extension TerminalSetup {
+    /// Has `tab` — which is this setup, or was opened from it — changed in structure (layout, panes, splits, dividers) since it was saved?
+    /// Cheap: it is asked on every look at the footer. A folder, a view or a sort alone is no change.
+    public func differs(from tab: TabState) -> Bool { tab.setupArrangement != self.tab.setupArrangement }
+}

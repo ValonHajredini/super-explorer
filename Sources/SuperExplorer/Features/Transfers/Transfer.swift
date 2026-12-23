@@ -25,14 +25,46 @@ final class Transfer: Identifiable {
     private(set) var isCancelling = false
     /// "about 2 min left" — only once there is a rate worth trusting and a total to count down to.
     private(set) var timeLeft: String?
+    /// "12 MB/s" — Super Drop transfers only (NB4).
+    private(set) var speed: String?
+    /// Super Drop (NB8): the road the lines of this transfer run on (the best one), and how many lines carry it; the speed line says "over Cable".
+    var road: SuperDropRoadKind?
+    var lineCount = 1
+    /// A send that stands in line behind another one to the same computer (NB4): its row says so until it starts.
+    var waitsInLine = false
+    /// Super Drop (NB5): the names the receiving system changed, and the computer's name for the row's line ("2 names were changed on OFFICE-PC" + Show).
+    var changedNames: SuperDropNamesReport?
+    var changedNamesComputer = ""
+    /// Super Drop (NB6): the line broke and the transfer waits for the other computer, or has waited too long. The row says so, the bar stays where it stopped,
+    /// and the ring does not turn for it.
+    enum Pause: Equatable {
+        case waiting(computer: String)
+        case noContact(computer: String)
+        /// NB9 (§16.4): this Mac is hidden from that computer (Nobody, or Only computers I trust and it is not one), so the transfer waits until it is visible again.
+        case hidden(computer: String)
+    }
+    var pause: Pause?
+    var isPaused: Bool { pause != nil }
+    /// The row's "Try again" and "Remove" (only while no contact has been made for the limit) and what ⌘Q does with it: `true` = put away, not cancelled.
+    @ObservationIgnored var onTryAgain: (() -> Void)?
+    @ObservationIgnored var onRemove: (() -> Void)?
+    @ObservationIgnored var onQuit: (() -> Bool)?
 
     @ObservationIgnored let startedAt: TimeInterval
     @ObservationIgnored private var rate = TransferRate()
     @ObservationIgnored private(set) var publisher: TransferProgressPublisher?
     /// Claimed in order, at the moment the user acted (`TransferLanes.arrive`).
-    @ObservationIgnored let arrival: TransferLanes.Arrival
-
-    init(kind: TransferKind, itemCount: Int, destination: URL, tracker: TransferTracker, arrival: TransferLanes.Arrival, window: NSWindow?) {
+    @ObservationIgnored let arrival: TransferLanes.Arrival?
+    /// A title of its own (Super Drop's: the file and the computer, not a folder).
+    @ObservationIgnored let titleOverride: String?
+    /// A network transfer shows a question first and is no file operation for the system: nothing is published to it.
+    @ObservationIgnored let publishes: Bool
+    init(
+        kind: TransferKind, itemCount: Int, destination: URL, tracker: TransferTracker, arrival: TransferLanes.Arrival?, window: NSWindow?,
+        titleOverride: String? = nil
+    ) {
+        self.titleOverride = titleOverride
+        self.publishes = arrival != nil
         self.kind = kind
         self.itemCount = itemCount
         self.destination = destination
@@ -40,21 +72,32 @@ final class Transfer: Identifiable {
         self.arrival = arrival
         self.window = window
         self.startedAt = ProcessInfo.processInfo.systemUptime
-        publisher = TransferProgressPublisher(kind: kind, destination: destination) { [tracker] in tracker.cancel() }
+        publisher = publishes ? TransferProgressPublisher(kind: kind, destination: destination) { [tracker] in tracker.cancel() } : nil
     }
 
     // MARK: what a row says
 
     var title: String {
-        TransferText.title(kind: kind, items: itemCount, destinationName: PathUtil.folderTitle(destination, rootName: String(localized: "Macintosh HD")))
+        if let titleOverride { return titleOverride }
+        return TransferText.title(kind: kind, items: itemCount, destinationName: PathUtil.folderTitle(destination, rootName: String(localized: "Macintosh HD")))
     }
     /// 0…1, or `nil` when no honest percentage exists (an indeterminate bar).
     var fraction: Double? { TransferText.fraction(snapshot) }
     /// "1.2 GB of 4.8 GB — about 2 min left" · "Waiting for another transfer to finish…"
-    var line: String { isCancelling ? String(localized: "Cancelling…") : TransferText.progressLine(snapshot, kind: kind, timeLeft: timeLeft) }
+    var line: String {
+        if isCancelling { return String(localized: "Cancelling…") }
+        if waitsInLine { return TransferText.waitingForEarlierSend }
+        switch pause {
+        case .waiting(let computer): return String(localized: "Paused — waiting for \(computer)")
+        case .noContact(let computer): return String(localized: "No contact with \(computer) for 24 hours")
+        case .hidden(let computer): return String(localized: "Paused — this Mac is hidden. Waiting until it is visible to \(computer)")
+        case nil: break
+        }
+        return TransferText.progressLine(snapshot, kind: kind, timeLeft: timeLeft, speed: speed)
+    }
     /// The file being written right now.
     var currentName: String { snapshot.currentName }
-    var isWaiting: Bool { snapshot.isWaiting }
+    var isWaiting: Bool { snapshot.isWaiting || waitsInLine }
 
     // MARK: acting
 
@@ -83,6 +126,9 @@ final class Transfer: Identifiable {
             left = TransferText.timeLeft(seconds: seconds)
         }
         if left != timeLeft { timeLeft = left }
+        var speedText: String?
+        if !publishes, elapsed >= TransferText.etaAfter, current.bytesDone > 0 { speedText = TransferText.speed(bytesPerSecond: rate.bytesPerSecond).map { SuperDropRoads.line(speed: $0, road: road) } }
+        if speedText != speed { speed = speedText }
 
         if !isVisible, elapsed >= TransferText.showAfter {
             isVisible = true
@@ -106,7 +152,8 @@ final class Transfer: Identifiable {
             "visible": isVisible, "waiting": isWaiting, "cancelling": isCancelling, "line": line, "current": currentName,
             "bytesDone": snapshot.bytesDone, "bytesTotal": snapshot.bytesTotal.map { $0 as Any } ?? NSNull(),
             "filesDone": snapshot.filesDone, "filesTotal": snapshot.filesTotal.map { $0 as Any } ?? NSNull(),
-            "fraction": fraction.map { $0 as Any } ?? NSNull(), "published": publisher != nil && isVisible,
+            "fraction": fraction.map { $0 as Any } ?? NSNull(), "speed": speed ?? "", "road": road?.token ?? "", "lines": lineCount, "inLine": waitsInLine, "published": publisher != nil && isVisible,
+            "paused": pause.map { p -> String in if case .waiting = p { return "waiting" } else { return "noContact" } } ?? "",
         ]
     }
 }

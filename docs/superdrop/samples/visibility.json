@@ -1,0 +1,679 @@
+{
+  "about": "Rule book section 16. 'hellos': the hello of each mode as TXT bytes (nobody has none) and how a reader reads it (a hiding computer has no name: the fallback 'Computer <first 8 of the ID>'). 'decode': TXT with a vis key -> the mode read. 'readers': what a reader draws. 'gate': whether a question is let in. 'auto_accept': whether it is accepted without asking. 'fingerprints': router address + hardware address -> network fingerprint (null = the network counts as new). 'links': one network service (wired?, router, router hardware address, own addresses) -> fingerprint or null, and whether it is pending (section 16.5). 'networks': the answers of every network the computer is on (null = never asked) -> the mode that rules and whether the person is asked.",
+  "hellos": [
+    {
+      "name": "OFFICE-PC, everyone",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c0b6e3d4f46464943452d5043066f733d77696e",
+      "reads_as": {
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "vis": "everyone"
+      }
+    },
+    {
+      "name": "OFFICE-PC, trusted",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "vis": "trusted"
+      },
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0b7669733d74727573746564",
+      "reads_as": {
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "Computer NGF6UY64",
+        "vis": "trusted"
+      }
+    },
+    {
+      "name": "Anna's MacBook Pro, everyone",
+      "hello": {
+        "v": 1,
+        "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+        "n": "Anna's MacBook Pro",
+        "os": "mac",
+        "md": "MacBookPro",
+        "vis": "everyone"
+      },
+      "txt_hex": "03763d312669643d3452505632434a4c2d535750364557584d2d59444635424537332d4d414d4848594e4a146e3d416e6e612773204d6163426f6f6b2050726f066f733d6d61630d6d643d4d6163426f6f6b50726f",
+      "reads_as": {
+        "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+        "n": "Anna's MacBook Pro",
+        "vis": "everyone"
+      }
+    },
+    {
+      "name": "Anna's MacBook Pro, trusted",
+      "hello": {
+        "v": 1,
+        "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+        "n": "Anna's MacBook Pro",
+        "os": "mac",
+        "md": "MacBookPro",
+        "vis": "trusted"
+      },
+      "txt_hex": "03763d312669643d3452505632434a4c2d535750364557584d2d59444635424537332d4d414d4848594e4a066f733d6d61630d6d643d4d6163426f6f6b50726f0b7669733d74727573746564",
+      "reads_as": {
+        "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+        "n": "Computer 4RPV2CJL",
+        "vis": "trusted"
+      }
+    },
+    {
+      "name": "nobody announces nothing",
+      "hello": {
+        "v": 1,
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "n": "OFFICE-PC",
+        "os": "win",
+        "md": null,
+        "vis": "nobody"
+      },
+      "txt_hex": null,
+      "reads_as": null
+    }
+  ],
+  "decode": [
+    {
+      "name": "vis='trusted'",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0b7669733d74727573746564",
+      "vis": "trusted"
+    },
+    {
+      "name": "vis='TRUSTED'",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0b7669733d54525553544544",
+      "vis": "trusted"
+    },
+    {
+      "name": "vis='Trusted'",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0b7669733d54727573746564",
+      "vis": "trusted"
+    },
+    {
+      "name": "vis='everyone'",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0c7669733d65766572796f6e65",
+      "vis": "everyone"
+    },
+    {
+      "name": "vis=''",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e047669733d",
+      "vis": "everyone"
+    },
+    {
+      "name": "vis='trusted '",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0c7669733d7472757374656420",
+      "vis": "everyone"
+    },
+    {
+      "name": "vis='trusted,other'",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e117669733d747275737465642c6f74686572",
+      "vis": "everyone"
+    },
+    {
+      "name": "vis='contacts'",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0c7669733d636f6e7461637473",
+      "vis": "everyone"
+    },
+    {
+      "name": "no vis key",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e",
+      "vis": "everyone"
+    },
+    {
+      "name": "first vis wins",
+      "txt_hex": "03763d312669643d4e474636555936342d49535255495a52372d3646424a563251512d515157374536334c066f733d77696e0b7669733d747275737465640c7669733d65766572796f6e65",
+      "vis": "trusted"
+    }
+  ],
+  "readers": [
+    {
+      "name": "everyone-visible stranger",
+      "hello": {
+        "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+        "vis": "everyone",
+        "n": "Anna"
+      },
+      "trusted": [
+        {
+          "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+          "name": "Office"
+        }
+      ],
+      "blocked": [],
+      "expect": {
+        "shown": true,
+        "name": "Anna"
+      }
+    },
+    {
+      "name": "everyone-visible, trusted: the hello's own name",
+      "hello": {
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "vis": "everyone",
+        "n": "OFFICE-PC"
+      },
+      "trusted": [
+        {
+          "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+          "name": "Office"
+        }
+      ],
+      "blocked": [],
+      "expect": {
+        "shown": true,
+        "name": "OFFICE-PC"
+      }
+    },
+    {
+      "name": "hides, stranger: not drawn",
+      "hello": {
+        "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+        "vis": "trusted",
+        "n": null
+      },
+      "trusted": [
+        {
+          "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+          "name": "Office"
+        }
+      ],
+      "blocked": [],
+      "expect": {
+        "shown": false
+      }
+    },
+    {
+      "name": "hides, trusted: the stored name",
+      "hello": {
+        "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+        "vis": "trusted",
+        "n": null
+      },
+      "trusted": [
+        {
+          "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+          "name": "Office"
+        }
+      ],
+      "blocked": [],
+      "expect": {
+        "shown": true,
+        "name": "Office"
+      }
+    },
+    {
+      "name": "hides, same name as a trusted one but another ID: not drawn",
+      "hello": {
+        "id": "7K3QM2XA-AAAAAAAA-BBBBBBBB-CCCCCCCC",
+        "vis": "trusted",
+        "n": "Office"
+      },
+      "trusted": [
+        {
+          "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+          "name": "Office"
+        }
+      ],
+      "blocked": [],
+      "expect": {
+        "shown": false
+      }
+    },
+    {
+      "name": "hides, blocked: not drawn",
+      "hello": {
+        "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+        "vis": "trusted",
+        "n": null
+      },
+      "trusted": [
+        {
+          "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+          "name": "Office"
+        }
+      ],
+      "blocked": [
+        "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ"
+      ],
+      "expect": {
+        "shown": false
+      }
+    },
+    {
+      "name": "blocked but everyone-visible: drawn (blocking is not hiding)",
+      "hello": {
+        "id": "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ",
+        "vis": "everyone",
+        "n": "Anna"
+      },
+      "trusted": [
+        {
+          "id": "NGF6UY64-ISRUIZR7-6FBJV2QQ-QQW7E63L",
+          "name": "Office"
+        }
+      ],
+      "blocked": [
+        "4RPV2CJL-SWP6EWXM-YDF5BE73-MAMHHYNJ"
+      ],
+      "expect": {
+        "shown": true,
+        "name": "Anna"
+      }
+    }
+  ],
+  "gate": [
+    {
+      "mode": "everyone",
+      "peer": "trusted",
+      "let_in": true
+    },
+    {
+      "mode": "everyone",
+      "peer": "stranger",
+      "let_in": true
+    },
+    {
+      "mode": "everyone",
+      "peer": "blocked",
+      "let_in": true
+    },
+    {
+      "mode": "trusted",
+      "peer": "trusted",
+      "let_in": true
+    },
+    {
+      "mode": "trusted",
+      "peer": "stranger",
+      "let_in": false
+    },
+    {
+      "mode": "trusted",
+      "peer": "blocked",
+      "let_in": false
+    },
+    {
+      "mode": "nobody",
+      "peer": "trusted",
+      "let_in": false
+    },
+    {
+      "mode": "nobody",
+      "peer": "stranger",
+      "let_in": false
+    },
+    {
+      "mode": "nobody",
+      "peer": "blocked",
+      "let_in": false
+    }
+  ],
+  "auto_accept": [
+    {
+      "name": "trusted, switch on",
+      "trusted": true,
+      "switch": true,
+      "blocked": false,
+      "proved_by_tls": true,
+      "accept": true
+    },
+    {
+      "name": "trusted, switch off",
+      "trusted": true,
+      "switch": false,
+      "blocked": false,
+      "proved_by_tls": true,
+      "accept": false
+    },
+    {
+      "name": "stranger",
+      "trusted": false,
+      "switch": true,
+      "blocked": false,
+      "proved_by_tls": true,
+      "accept": false
+    },
+    {
+      "name": "blocked",
+      "trusted": true,
+      "switch": true,
+      "blocked": true,
+      "proved_by_tls": true,
+      "accept": false
+    },
+    {
+      "name": "a name only, not proved",
+      "trusted": true,
+      "switch": true,
+      "blocked": false,
+      "proved_by_tls": false,
+      "accept": false
+    }
+  ],
+  "fingerprints": [
+    {
+      "name": "a home router",
+      "router": "192.168.86.1",
+      "router_mac": "b0:e4:d5:20:66:d4",
+      "fingerprint": "1d4bb876bf839e70f0ce5b599dcdaba7"
+    },
+    {
+      "name": "upper case",
+      "router": "192.168.86.1",
+      "router_mac": "B0:E4:D5:20:66:D4",
+      "fingerprint": "1d4bb876bf839e70f0ce5b599dcdaba7"
+    },
+    {
+      "name": "one-digit parts",
+      "router": "10.0.0.1",
+      "router_mac": "6:44:97:ef:48:58",
+      "fingerprint": "89f09a386d0469592927ee0453d44f77"
+    },
+    {
+      "name": "same router, another address",
+      "router": "192.168.1.1",
+      "router_mac": "b0:e4:d5:20:66:d4",
+      "fingerprint": "7b5f3ca29146658bb5cd235ac8e6b3e2"
+    },
+    {
+      "name": "same address, another router",
+      "router": "192.168.86.1",
+      "router_mac": "b0:e4:d5:20:66:d5",
+      "fingerprint": "6a677f444e8595f373ab464b72d5450b"
+    },
+    {
+      "name": "no hardware address",
+      "router": "192.168.1.1",
+      "router_mac": null,
+      "fingerprint": null
+    },
+    {
+      "name": "hardware address all zeros",
+      "router": "10.0.0.1",
+      "router_mac": "00:00:00:00:00:00",
+      "fingerprint": null
+    },
+    {
+      "name": "hardware address all ones",
+      "router": "10.0.0.1",
+      "router_mac": "ff:ff:ff:ff:ff:ff",
+      "fingerprint": null
+    },
+    {
+      "name": "not an address",
+      "router": "300.1.1.1",
+      "router_mac": "b0:e4:d5:20:66:d4",
+      "fingerprint": null
+    },
+    {
+      "name": "three parts",
+      "router": "10.0.0",
+      "router_mac": "b0:e4:d5:20:66:d4",
+      "fingerprint": null
+    },
+    {
+      "name": "zero address",
+      "router": "0.0.0.0",
+      "router_mac": "b0:e4:d5:20:66:d4",
+      "fingerprint": null
+    },
+    {
+      "name": "five hardware parts",
+      "router": "10.0.0.1",
+      "router_mac": "b0:e4:d5:20:66",
+      "fingerprint": null
+    }
+  ],
+  "links": [
+    {
+      "name": "wi-fi with a router",
+      "wired": false,
+      "router": "192.168.86.1",
+      "router_mac": "b0:e4:d5:20:66:d4",
+      "addresses": [
+        "192.168.86.179"
+      ],
+      "fingerprint": "1d4bb876bf839e70f0ce5b599dcdaba7",
+      "pending": false
+    },
+    {
+      "name": "the same router over a cable",
+      "wired": true,
+      "router": "192.168.86.1",
+      "router_mac": "b0:e4:d5:20:66:d4",
+      "addresses": [
+        "192.168.86.20"
+      ],
+      "fingerprint": "1d4bb876bf839e70f0ce5b599dcdaba7",
+      "pending": false
+    },
+    {
+      "name": "a router not resolved yet (just woke up)",
+      "wired": false,
+      "router": "192.168.86.1",
+      "router_mac": null,
+      "addresses": [
+        "192.168.86.179"
+      ],
+      "fingerprint": null,
+      "pending": true
+    },
+    {
+      "name": "a router with an unusable hardware address",
+      "wired": false,
+      "router": "192.168.86.1",
+      "router_mac": "00:00:00:00:00:00",
+      "addresses": [
+        "192.168.86.179"
+      ],
+      "fingerprint": null,
+      "pending": false
+    },
+    {
+      "name": "a cable between two Macs",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "169.254.46.12"
+      ],
+      "fingerprint": "f79aeed49668bd338c37dbbdc3d095f2",
+      "pending": false
+    },
+    {
+      "name": "the same cable at the next plug-in",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "169.254.201.5"
+      ],
+      "fingerprint": "f79aeed49668bd338c37dbbdc3d095f2",
+      "pending": false
+    },
+    {
+      "name": "a cable, addresses from a switch with no router",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "10.1.2.3"
+      ],
+      "fingerprint": "acf4a788faed67b2b840a71ec2e7fd2b",
+      "pending": false
+    },
+    {
+      "name": "wi-fi with no router",
+      "wired": false,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "169.254.9.9"
+      ],
+      "fingerprint": null,
+      "pending": false
+    },
+    {
+      "name": "a cable with no address",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [],
+      "fingerprint": null,
+      "pending": false
+    },
+    {
+      "name": "a cable with an address that is none",
+      "wired": true,
+      "router": null,
+      "router_mac": null,
+      "addresses": [
+        "300.1.1.1"
+      ],
+      "fingerprint": null,
+      "pending": false
+    },
+    {
+      "name": "a router that is no address",
+      "wired": false,
+      "router": "300.1.1.1",
+      "router_mac": null,
+      "addresses": [
+        "192.168.86.179"
+      ],
+      "fingerprint": null,
+      "pending": false
+    }
+  ],
+  "networks": [
+    {
+      "name": "no network at all",
+      "networks": [],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": false
+    },
+    {
+      "name": "one new network",
+      "networks": [
+        {
+          "answer": null,
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": true
+    },
+    {
+      "name": "one network, everyone",
+      "networks": [
+        {
+          "answer": "everyone",
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "everyone",
+      "asks": false
+    },
+    {
+      "name": "wi-fi everyone, cable never asked",
+      "networks": [
+        {
+          "answer": "everyone",
+          "pending": false
+        },
+        {
+          "answer": null,
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": true
+    },
+    {
+      "name": "wi-fi everyone, cable trusted",
+      "networks": [
+        {
+          "answer": "everyone",
+          "pending": false
+        },
+        {
+          "answer": "trusted",
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "trusted",
+      "asks": false
+    },
+    {
+      "name": "wi-fi nobody, cable everyone",
+      "networks": [
+        {
+          "answer": "nobody",
+          "pending": false
+        },
+        {
+          "answer": "everyone",
+          "pending": false
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": false
+    },
+    {
+      "name": "known network, router not resolved yet",
+      "networks": [
+        {
+          "answer": null,
+          "pending": true
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": false
+    },
+    {
+      "name": "known network and a pending cable",
+      "networks": [
+        {
+          "answer": "everyone",
+          "pending": false
+        },
+        {
+          "answer": null,
+          "pending": true
+        }
+      ],
+      "pending_expired": false,
+      "mode": "nobody",
+      "asks": false
+    },
+    {
+      "name": "still pending after 30 seconds",
+      "networks": [
+        {
+          "answer": null,
+          "pending": true
+        }
+      ],
+      "pending_expired": true,
+      "mode": "nobody",
+      "asks": true
+    }
+  ]
+}

@@ -34,6 +34,18 @@ final class TerminalSession {
     /// The command line the shell said it is running.
     private var runningLine: String?
 
+    // MARK: activity (TM6)
+
+    /// What this shell is doing, for its setup's chip: the rules and their clock are Core's `ShellActivity`.
+    private var tracker = ShellActivity()
+    /// When the status query was last answered: a program that asks in a loop is not answered in a loop.
+    private var lastStatusReply: Double?
+    /// Status reports taken / queries answered (the test driver).
+    private(set) var statusReports = 0
+    private(set) var statusReplies = 0
+
+    private static var now: Double { ProcessInfo.processInfo.systemUptime }
+
     /// Every session, by shell.
     private(set) static var all: [TerminalShellID: TerminalSession] = [:]
 
@@ -112,7 +124,7 @@ final class TerminalSession {
 
     /// Start the shell in the pane's folder, once, as soon as the screen knows its size.
     private func start() {
-        guard !started, let pane = model?.pane(paneID), !pane.listsFolder, let shellFolder = pane.folder(ofShell: shellID) else { return }
+        guard !started, let pane = model?.pane(paneID), pane.isTerminal, let shellFolder = pane.folder(ofShell: shellID) else { return }
         started = true
         startedAt = .now
         wasPrimary = pane.primaryShell == shellID
@@ -138,6 +150,9 @@ final class TerminalSession {
         terminal.registerOscHandler(code: ShellIntegration.osc) { [weak self] data in
             MainActor.assumeIsolated { self?.marked(String(decoding: data, as: UTF8.self)) }
         }
+        terminal.registerOscHandler(code: AgentStatus.osc) { [weak self] data in
+            MainActor.assumeIsolated { self?.statusSaid(data) }
+        }
         let process = ShellProcess(
             executable: shell, argv: argv, environment: environment, folder: folder, columns: terminal.cols, rows: terminal.rows)
         guard let process else {
@@ -150,6 +165,7 @@ final class TerminalSession {
     }
 
     private func received(_ bytes: [UInt8]) {
+        tracker.output(now: Self.now)
         view.feed(byteArray: bytes[...])
         // a `cd` always ends in output (the next prompt): ask where the shell is once it has been quiet for a moment
         guard folderCheck == nil else { return }
@@ -210,7 +226,7 @@ final class TerminalSession {
 
     /// Where the shell is now: the pane's title says so, and — when the user's own `cd` moved it — the file pane goes too.
     private func followShellFolder() {
-        guard let model, let pane = model.pane(paneID), !pane.listsFolder, let cwd = process?.workingDirectory,
+        guard let model, let pane = model.pane(paneID), pane.isTerminal, let cwd = process?.workingDirectory,
             let here = pane.folder(ofShell: shellID)
         else { return }
         let real = URL(fileURLWithPath: cwd, isDirectory: true).realPath
@@ -270,6 +286,7 @@ final class TerminalSession {
         // cursor position and device reports are the screen answering, not the user
         if data.count > 3, data.starts(with: [0x1B, 0x5B]), let last = data.last, "Rcny".utf8.contains(last) { return }
         userActed = true
+        tracker.typed(now: Self.now)
         if data.contains(13) || data.contains(10) { atPrompt = false }
         lineClean = data.last == 13 || data.last == 10 || (data.count == 1 && data.first == 3)
     }
@@ -277,6 +294,57 @@ final class TerminalSession {
     /// A shell's state may have changed (a prompt or a command line was marked, its output settled, it ended): whoever shows what is
     /// busy (the footer's setup chips, TM5) looks again. Rare — never per byte of output.
     static func activityDidSettle() { NotificationCenter.default.post(name: .terminalActivityDidSettle, object: nil) }
+
+    // MARK: activity (TM6)
+
+    /// A program speaks OSC 7501 (Claude Code's status reports, `AgentStatus`): its query is answered so that it starts reporting,
+    /// its reports say whether it works, waits for the user or is done.
+    ///
+    /// The answer is a fixed text and goes only to a program that has the terminal — never onto the shell's own command line, where a
+    /// file that was merely printed (`cat`) could otherwise leave it — and at most four times a second.
+    private func statusSaid(_ payload: ArraySlice<UInt8>) {
+        switch AgentStatus.parse(payload) {
+        case .query:
+            let now = Self.now
+            guard let process, isRunning, process.foregroundJob != nil, lastStatusReply.map({ now - $0 >= 0.25 }) ?? true else { return }
+            lastStatusReply = now
+            statusReplies += 1
+            process.write(AgentStatus.reply)
+        case .report(let report):
+            statusReports += 1
+            tracker.reported(report, now: Self.now)
+            Self.activityDidSettle()
+        case nil:
+            break
+        }
+    }
+
+    /// What has the terminal now, as the activity rules ask: a command that left the terminal as the shell set it up, a program
+    /// that reads its own keys, or the shell.
+    private var job: ShellActivity.Job {
+        guard let process, isRunning else { return .none }
+        if process.foregroundJob != nil { return process.readsWholeLines ? .command : .interactive }
+        // a builtin (`read`, a loop) runs in the shell itself — the same test as `runningCommand`
+        if runningLine != nil, !atPrompt, process.readsWholeLines { return .command }
+        return .none
+    }
+
+    /// Look at the shell: what it is doing now. `seen` = its tab is in front of the user at this moment, which is what ends "finished".
+    func lookAtActivity(seen: Bool) -> TerminalActivity {
+        let now = Self.now
+        tracker.observe(job: job, now: now)
+        if seen { tracker.seen(now: now) }
+        return tracker.activity(now: now)
+    }
+
+    /// What the program that waits is asking, in its own words ("" when it did not say).
+    var activityNote: String { tracker.agentMessage }
+
+    /// What the program reported last and who it is (the test driver).
+    var statusReport: [String: Any] {
+        ["state": tracker.reportedState, "app": tracker.agentApp, "kind": tracker.agentKind, "message": tracker.agentMessage,
+         "reports": statusReports, "replies": statusReplies]
+    }
 
     /// Is something running in this shell? Exactly what the question before closing asks (`runningCommand`): a foreground job, or a
     /// zsh command line that runs while no line editor has the terminal (`read`, a loop); background and stopped jobs do not count.
@@ -350,7 +418,13 @@ extension TerminalSession: @preconcurrency TerminalViewDelegate {
         process?.resize(columns: newCols, rows: newRows, width: Int(view.bounds.width * scale), height: Int(view.bounds.height * scale))
     }
 
-    func setTerminalTitle(source: TerminalView, title: String) {}
+    /// The title is shown nowhere (the pane's header names the shell and its folder); its first glyph says whether a program
+    /// that does not report its status is working (`ShellActivity.titled`).
+    func setTerminalTitle(source: TerminalView, title: String) {
+        let before = tracker
+        tracker.titled(title, now: Self.now)
+        if tracker != before { Self.activityDidSettle() }
+    }
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}

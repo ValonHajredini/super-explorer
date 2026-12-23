@@ -125,7 +125,7 @@ final class SessionRecorder {
     /// What is on screen now: windows back to front (the one the user was in last), each with its tabs in tab-bar order.
     func currentSnapshot() -> SessionSnapshot {
         let registry = AppServices.shared.windows
-        let groups = registry.tabGroups.filter { !$0.isEmpty }
+        let groups = registry.allTabGroups.filter { !$0.isEmpty }  // put-away windows (TM9) are open windows too
         // least recently in front first; windows never focused keep their creation order
         let backToFront = groups.enumerated().sorted { a, b in
             let (ra, rb) = (registry.recency(of: a.element), registry.recency(of: b.element))
@@ -136,7 +136,8 @@ final class SessionRecorder {
 
     private func snapshot(of group: [BrowserWindowController]) -> SessionWindow? {
         guard let first = group.first, let firstWindow = first.window else { return nil }
-        let shown = group.first { $0.window?.tabGroup?.selectedWindow === $0.window } ?? first
+        // a window that is put away (TM9) has no tab group: its record knows which tab showed
+        let shown = first.putAwayRecord?.selected ?? group.first { $0.window?.tabGroup?.selectedWindow === $0.window } ?? first
         let shownWindow = shown.window ?? firstWindow
         let isFullScreen = shownWindow.styleMask.contains(.fullScreen)
         let frame: NSRect

@@ -55,6 +55,10 @@ public struct AppEnvironment: Sendable, Equatable {
     /// screenshot never shows the developer's own apps. `installed` (or unset) = the real detection. E2EKit sets `terminal`.
     public var launcherDefaultIDs: [String]?
 
+    /// `SE_NEW_TABS` (`desktop`, `current`, `home`, `windows`) — **only with `SE_E2E=1`**: where ⌘T and "+" open, whatever the settings
+    /// say (TB4). E2EKit sets `windows`, so a test's new tab stays in its fixture; empty = the settings decide. nil otherwise.
+    public var newTabs: AppPreferences.NewTabs?
+
     /// `SE_SCREENCAPTURE_PATH` — **only with `SE_E2E=1`**: the program the app runs where it would run `/usr/sbin/screencapture` (the driver's
     /// compositor screenshots, the Quick Look panel and menu captures), so a test can stand a helper in that never ends and prove the
     /// app does not wait for it for ever (FLK). nil otherwise — a real run cannot be pointed at another program by a stray variable.
@@ -73,6 +77,70 @@ public struct AppEnvironment: Sendable, Equatable {
     /// `SE_FIRST_RUN=1` — **only with `SE_E2E=1`**: the first-run rule (ON1) applies under e2e too, so Welcome shows for fresh user data. Without
     /// it an e2e run never shows Welcome by itself (every other test starts with fresh user data). False otherwise.
     public var firstRun = false
+    /// `SE_SUPERDROP_NETWORK_DIR` — **only with `SE_E2E=1`**: Super Drop announces itself by writing `<folder>/<id>.json` and finds other
+    /// computers by watching the folder, instead of Bonjour (so a test never raises the Local Network question). nil otherwise (NB1).
+    public var superDropNetworkDir: URL?
+    /// `SE_SUPERDROP_HARDWARE_ID` — **only with `SE_E2E=1`**: what Super Drop takes for this machine's hardware ID (the clone rule). nil otherwise (NB1).
+    public var superDropHardwareID: String?
+    /// `SE_SUPERDROP_NAME` — **only with `SE_E2E=1`**: the computer name Super Drop announces, so two test apps on one Mac tell each other apart. nil otherwise (NB1).
+    public var superDropName: String?
+    /// `SE_E2E_REAL_BONJOUR=1` — **only with `SE_E2E=1`**: use Bonjour even under e2e (the opt-in test of the real transport). False otherwise (NB1).
+    public var superDropRealBonjour = false
+    /// `SE_SUPERDROP_ANSWER_TIMEOUT_MS` — **only with `SE_E2E=1`**: how long a question waits for Accept / Decline (default 2 minutes), so a test
+    /// can see "No answer" in a second. nil otherwise (NB2).
+    public var superDropAnswerTimeoutMilliseconds: Int?
+    /// `SE_SUPERDROP_PAIRING_MS` — **only with `SE_E2E=1`**: how long a pairing may take before nothing is trusted (default 2 minutes), so a test sees the timeout (NB7). nil otherwise.
+    public var superDropPairingMilliseconds: Int?
+    /// `SE_SUPERDROP_CONTACT_LIMIT_MS` — **only with `SE_E2E=1`**: how long a paused transfer waits for the other computer before both say "No contact for 24 hours"
+    /// (default 24 hours), so a test sees it in a second (NB6). nil otherwise.
+    public var superDropContactLimitMilliseconds: Int?
+    /// `SE_SUPERDROP_FREE_BYTES` — **only with `SE_E2E=1`**: what the receiving side takes for the free space of the Downloads folder (a test of
+    /// "not enough space"). nil otherwise (NB2).
+    public var superDropFreeBytes: Int64?
+    /// `SE_SUPERDROP_MAX_FILE_BYTES` — **only with `SE_E2E=1`**: what the receiving side takes for the biggest file its Downloads volume can hold (the real answer is
+    /// the volume's own, `volumeMaximumFileSizeKey`), so a test sees "can't store files over 4 GB" without a FAT disk (NB5).
+    public var superDropMaxFileBytes: Int64?
+    /// `SE_SUPERDROP_LINES` — **only with `SE_E2E=1`**: the most lines this computer uses for one transfer, 1…4; `1` makes it a computer from before NB8 (it says no `lines` in its hello). nil = the default of 4 (NB8).
+    public var superDropLines: Int?
+    /// `SE_SUPERDROP_ROADS` — **only with `SE_E2E=1`**: the roads this computer declares in the shared folder (`cable`, `wifi`, `other`, comma-separated), each a listener of its own (NB8).
+    public var superDropRoads: [SuperDropRoadKind] = []
+    /// `SE_SUPERDROP_ROAD_THROTTLE_MS` — **only with `SE_E2E=1`**: a pause in ms after every piece a line sends, by the kind of road it runs on (`wifi=40,cable=2`) (NB8).
+    public var superDropRoadThrottle: [SuperDropRoadKind: Int] = [:]
+    /// `SE_SUPERDROP_RECEIVER_RULES` (`windows` or `mac`) — **only with `SE_E2E=1`**: the system whose name rules the receiving side applies (NB5). A Mac that applies
+    /// `windows` writes the names the Windows app must write, so the whole path of a changed name is tested without a Windows computer.
+    public var superDropReceiverRules: SuperDropSystem?
+    /// `SE_SUPERDROP_HOSTILE_SENDER=1` — **only with `SE_E2E=1`**: this app offers every item with what a sender that means harm would put on the wire: a quarantine mark of its
+    /// own, a setuid / setgid / sticky mode with group write, a `com.apple.macl` (NB5b). The receiving side must apply none of it.
+    public var superDropHostileSender: Bool = false
+    /// `SE_SUPERDROP_NOTIFICATIONS=allowed|denied|notDetermined` — **only with `SE_E2E=1`**: what the stand-in for the system's notifications says about
+    /// this app's permission (default `allowed`). Under e2e nothing is ever posted to the real Notification Center and the real permission is never asked
+    /// for. nil outside e2e (NB3).
+    public var superDropNotifications: SuperDropNotificationAuthorization?
+    /// NB9 (e2e only): the name of the network this app believes it is on (`SE_SUPERDROP_NETWORK_ID`; `none` = one that cannot be fingerprinted).
+    public var superDropNetworkID: String?
+    /// NB13 (e2e only): the shared folder that stands in for the Bluetooth air; `…_AT` is this app's place in the room ("x,y" metres); `…_STATE` what the stand-in radio says (ready, off, unauthorized, unsupported).
+    public var superDropBluetoothDir: URL?
+    /// NB14 (§21.9): e2e only — the folder that stands in for the Wi-Fi of the room (the networks, their passwords and the Super Drop network folder each one is).
+    public var superDropWifiDir: URL?
+    /// NB14 (e2e only): `SE_SUPERDROP_SHARE_HANDSHAKE_MS` — how long a Wi-Fi share channel may take to finish its handshake before it is cut off (default 10 s).
+    public var superDropShareHandshakeMilliseconds: Int?
+    /// NB15 (e2e only): `SE_SUPERDROP_BT_DUTY_MS` — the login helper's Bluetooth burst and period as "burst:period" in milliseconds (`SuperDropBackgroundWatch.DutyCycle(seam:)`); nil = the real 2 s in 30 s.
+    public var superDropBluetoothDuty: String?
+    /// NB15 (e2e only): `SE_SUPERDROP_DISCOVERY_DELAY_MS` — the app holds back the answers of its OWN discovery this long after start, so a test sees what the helper's cache alone draws.
+    public var superDropDiscoveryDelayMilliseconds: Int?
+    public var superDropBluetoothAt: [Double]?
+    /// NB16 (e2e only): `SE_SUPERDROP_BLUETOOTH_RANGE` — metres within which two stand-in radios hear each other and can open a link (`SuperDropStandInAir`); nil = everybody hears everybody.
+    public var superDropBluetoothRange: Double?
+    /// NB16 (e2e only): `SE_SUPERDROP_PASSON_ADDRESSES` — what a passed-on question carries as the sender's addresses: `none` (no address: only a computer already on the receiver's map can be reached) or
+    /// `loopback` (127.0.0.1, the address a test app can really be reached at); nil = this Mac's real LAN addresses.
+    public var superDropPassOnAddresses: String?
+    public var superDropBluetoothState: String?
+    /// NB12 (e2e only): `SE_SUPERDROP_PROTOCOLS` — the protocol versions this app says it speaks (`2`, `1,2`), so a test makes a computer that is too new or too old. nil = the real list.
+    public var superDropProtocols: [Int]?
+    /// NB12 (e2e only): `SE_SUPERDROP_APP_VERSION` — the app version this app announces (`av`), instead of the bundle's.
+    public var superDropAppVersion: String?
+    /// NB12 (e2e only): `SE_SUPERDROP_DEFAULT_PORT` — the port the directory transport tries first (the real one always tries 45871).
+    public var superDropDefaultPort: Int?
 
     public init(
         startPath: URL, userData: URL, home: URL, appearance: Appearance? = nil, isE2E: Bool = false,
@@ -131,6 +199,46 @@ public struct AppEnvironment: Sendable, Equatable {
             self.trashDirectory = nil
             self.pasteboardName = nil
         }
+        self.superDropNetworkDir = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NETWORK_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
+        self.superDropHardwareID = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_HARDWARE_ID") : nil
+        self.superDropName = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NAME") : nil
+        self.superDropRealBonjour = env["SE_E2E"] == "1" && env["SE_E2E_REAL_BONJOUR"] == "1"
+        self.superDropAnswerTimeoutMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_ANSWER_TIMEOUT_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
+        self.superDropPairingMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_PAIRING_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
+        self.superDropContactLimitMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_CONTACT_LIMIT_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
+        self.superDropFreeBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_FREE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
+        if env["SE_E2E"] == "1" {
+            self.superDropLines = nonEmpty("SE_SUPERDROP_LINES").flatMap { Int($0) }.map { min(4, max(1, $0)) }
+            self.superDropRoads = (nonEmpty("SE_SUPERDROP_ROADS") ?? "").split(separator: ",").compactMap { SuperDropRoadKind(token: String($0).trimmingCharacters(in: .whitespaces)) }
+            var throttle: [SuperDropRoadKind: Int] = [:]
+            for part in (nonEmpty("SE_SUPERDROP_ROAD_THROTTLE_MS") ?? "").split(separator: ",") {
+                let pair = part.split(separator: "=")
+                if pair.count == 2, let kind = SuperDropRoadKind(token: String(pair[0])), let ms = Int(pair[1]) { throttle[kind] = max(0, ms) }
+            }
+            self.superDropRoadThrottle = throttle
+        }
+        self.superDropMaxFileBytes = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_MAX_FILE_BYTES").flatMap { Int64($0) }.map { max(0, $0) } : nil
+        self.superDropReceiverRules = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_RECEIVER_RULES").flatMap { SuperDropSystem(rawValue: $0.lowercased()) } : nil
+        self.superDropHostileSender = env["SE_E2E"] == "1" && env["SE_SUPERDROP_HOSTILE_SENDER"] == "1"
+        self.superDropNetworkID = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_NETWORK_ID") : nil
+        self.superDropBluetoothDir = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BLUETOOTH_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
+        self.superDropWifiDir = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_WIFI_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
+        self.superDropShareHandshakeMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_SHARE_HANDSHAKE_MS").flatMap { Int($0) }.map { max(1, $0) } : nil
+        self.superDropBluetoothAt = env["SE_E2E"] == "1"
+            ? nonEmpty("SE_SUPERDROP_BLUETOOTH_AT").flatMap { text -> [Double]? in
+                let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                return parts.count == 2 && parts.allSatisfy(\.isFinite) ? parts : nil
+            } : nil
+        self.superDropPassOnAddresses = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_PASSON_ADDRESSES").flatMap { ["none", "loopback"].contains($0) ? $0 : nil } : nil
+        self.superDropBluetoothRange = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BLUETOOTH_RANGE").flatMap { Double($0) }.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } : nil
+        self.superDropBluetoothState = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BLUETOOTH_STATE") : nil
+        self.superDropBluetoothDuty = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_BT_DUTY_MS") : nil
+        self.superDropDiscoveryDelayMilliseconds = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_DISCOVERY_DELAY_MS").flatMap { Int($0) }.map { min(max(0, $0), 600_000) } : nil
+        self.superDropProtocols = env["SE_E2E"] == "1"
+            ? nonEmpty("SE_SUPERDROP_PROTOCOLS").map { $0.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.filter { $0 > 0 } }.flatMap { $0.isEmpty ? nil : $0 } : nil
+        self.superDropAppVersion = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_APP_VERSION").flatMap { SuperDropAppVersion.valid($0) } : nil
+        self.superDropDefaultPort = env["SE_E2E"] == "1" ? nonEmpty("SE_SUPERDROP_DEFAULT_PORT").flatMap { Int($0) }.flatMap { (1...65535).contains($0) ? $0 : nil } : nil
+        self.superDropNotifications = env["SE_E2E"] == "1" ? (nonEmpty("SE_SUPERDROP_NOTIFICATIONS").flatMap { SuperDropNotificationAuthorization(rawValue: $0) } ?? .allowed) : nil
         self.volumesDir = env["SE_E2E"] == "1" ? nonEmpty("SE_VOLUMES_DIR").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         self.spotlightRoot = env["SE_E2E"] == "1" ? nonEmpty("SE_SPOTLIGHT_ROOT").map { PathUtil.url(($0 as NSString).expandingTildeInPath) } : nil
         if env["SE_E2E"] == "1", let raw = nonEmpty("SE_LAUNCHER_DEFAULTS"), raw != "installed" {
@@ -138,6 +246,7 @@ public struct AppEnvironment: Sendable, Equatable {
         } else {
             self.launcherDefaultIDs = nil
         }
+        self.newTabs = env["SE_E2E"] == "1" ? nonEmpty("SE_NEW_TABS").flatMap { AppPreferences.NewTabs(rawValue: $0) } : nil
         self.suggestDelayMilliseconds = (env["SE_E2E"] == "1" ? nonEmpty("SE_SUGGEST_DELAY_MS").flatMap { Int($0) } : nil).map { max(0, $0) } ?? 0
         self.screencaptureExecutable =
             env["SE_E2E"] == "1" ? nonEmpty("SE_SCREENCAPTURE_PATH").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } : nil

@@ -13,10 +13,10 @@ extension TabState {
     private var followTargets: [PaneID: PaneID] {
         var targets: [PaneID: PaneID] = [:]
         var taken: Set<PaneID> = []
-        for terminal in panes where !terminal.listsFolder {
+        for terminal in panes where terminal.isTerminal {
             if let partner = validPartner(of: terminal), taken.insert(partner).inserted { targets[terminal.id] = partner }
         }
-        for (at, terminal) in panes.enumerated() where !terminal.listsFolder && targets[terminal.id] == nil {
+        for (at, terminal) in panes.enumerated() where terminal.isTerminal && targets[terminal.id] == nil {
             // nearest first: left / above, then right / below
             let order = Array(panes[..<at].reversed()) + Array(panes[(at + 1)...])
             guard let free = order.first(where: { $0.listsFolder && !taken.contains($0.id) })?.id else { continue }

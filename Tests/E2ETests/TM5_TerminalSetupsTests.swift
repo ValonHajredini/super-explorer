@@ -406,7 +406,7 @@ struct TerminalSetupsE2ETests {
         }
     }
 
-    @Test("A chip of a setup open in another tab or window asks: Go to It selects that tab, Open in New Tab opens it again")
+    @Test("A chip of a setup open in another tab or window goes to it (TM7: no question); the chip's menu opens it again")
     func goToIt() async throws {
         let home = try Self.makeHome()
         defer { home.delete() }
@@ -424,31 +424,17 @@ struct TerminalSetupsE2ETests {
             #expect(location["window"].int == 0 && location["tab"].int == 0)
 
             try await app.click(identifier: "terminal-setup:\(id)")
-            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.go-to" }
-            let question = try await Self.question(app)
-            #expect(question["kind"].string == "open-elsewhere" && question["title"].string == "“mybenpapi” is open in another tab.")
-            #expect(question["buttons"].array.compactMap(\.string) == ["Go to It", "Open in New Tab", "Cancel"])
-            try await app.click(identifier: "terminal-setup.cancel")
-            try await app.waitForNoSheet()
-            let afterCancel = try await app.state()
-            #expect(afterCancel.windows[0].tabs[1].isActive && afterCancel.tabCount == 3, "Cancel does nothing")
-
-            try await app.click(identifier: "terminal-setup:\(id)")
-            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.go-to" }
-            try await app.click(identifier: "terminal-setup.go-to")
-            try await app.waitForNoSheet()
             try await app.waitUntil("the setup's tab is showing in the first window") { state in
                 state.focusedWindow?.index == 0 && state.windows[0].tabs[0].isActive && state.windows[0].tabs[0].json["setupID"].string == id
             }
+            try await app.waitForNoSheet()
             #expect(try await app.state().tabCount == 3)
 
-            // from the plain tab of the first window: Open in New Tab makes the setup a second time
+            // from the plain tab of the first window: the chip's menu makes the setup a second time
             try await app.click(identifier: "tab:1")
             try await app.waitUntil("the plain tab shows") { $0.windows[0].tabs[1].isActive }
-            try await app.click(identifier: "terminal-setup:\(id)")
-            _ = try await app.waitForSheetElement(timeout: 8, "the question") { $0.identifier == "terminal-setup.open-tab" }
-            try await app.click(identifier: "terminal-setup.open-tab")
-            try await app.waitForNoSheet()
+            #expect(try await app.contextMenu(identifier: "terminal-setup:\(id)")?.first == "Open in New Tab")
+            try await app.contextMenu(identifier: "terminal-setup:\(id)", pick: 0)
             try await app.waitUntil("a fourth tab") { $0.tabCount == 4 }
             #expect(try await Self.item(app, named: "mybenpapi")["openCount"].int == 2)
         }
@@ -456,7 +442,7 @@ struct TerminalSetupsE2ETests {
 
     // MARK: TM5.1 — the chip's menu
 
-    @Test("Right-click a chip: Rename…, Update with This Tab, Remove — Remove closes nothing that is open")
+    @Test("Right-click a chip: Open in New Tab, Rename…, Update with This Tab, Remove — Remove closes nothing that is open")
     func chipMenu() async throws {
         let home = try Self.makeHome()
         defer { home.delete() }
@@ -465,10 +451,10 @@ struct TerminalSetupsE2ETests {
             try await Self.arrange(app)
             let id = try await Self.save(app)
             let chip = "terminal-setup:\(id)"
-            #expect(try await app.contextMenu(identifier: chip) == ["Rename…", "Update with This Tab", "Remove"])
+            #expect(try await app.contextMenu(identifier: chip) == ["Open in New Tab", "Rename…", "Update with This Tab", "Remove"])
 
             // Rename…
-            try await app.contextMenu(identifier: chip, pick: 0)
+            try await app.contextMenu(identifier: chip, pick: 1)
             let field = try await app.waitForSheetElement(timeout: 8, "the name field") { $0.identifier == "terminal-setup.sheet.name" }
             let renameQuestion = try await Self.question(app)
             #expect(field.text == "mybenpapi" && renameQuestion["kind"].string == "rename")
@@ -483,12 +469,12 @@ struct TerminalSetupsE2ETests {
             #expect(try await Self.item(app, named: "api server")["shells"].int == 3)
             try await app.key("ctrl+cmd+w")
             try await Self.waitForShells(app, 2)
-            try await app.contextMenu(identifier: chip, pick: 1)
+            try await app.contextMenu(identifier: chip, pick: 2)
             try await app.waitUntil("the setup holds two shells") { $0.feature("terminalSetups")["items"].array.first?["shells"].int == 2 }
             #expect(try await Self.items(app).count == 1, "updated, not added")
 
             // Remove: the chip goes, the tab and its shells stay, and the tab offers to save itself again
-            try await app.contextMenu(identifier: chip, pick: 2)
+            try await app.contextMenu(identifier: chip, pick: 3)
             try await app.waitUntil("the chip is gone") { $0.feature("terminalSetups")["items"].array.isEmpty }
             #expect(try await app.element(identifier: chip) == nil)
             let remaining = try await Self.shells(app)
@@ -606,17 +592,23 @@ struct TerminalSetupsE2ETests {
             try await app.click(identifier: "terminal-setup.cancel")
             try await app.waitForNoSheet()
 
-            // nothing the bar already had is pushed out or overlapped
+            // nothing the bar already had is pushed out or overlapped: with the files' pane active the left region says "3 items"
+            let panes = try await app.state().windows[0].tabs[0].panes
+            let files = try #require(panes.firstIndex { $0.json["viewMode"].string != "terminal" }, "the tab has a pane that lists files")
+            #expect(try await app.command("split.pane-\(files + 1)"))
+            _ = try await app.waitForElement(timeout: 5, "the item count") { $0.identifier == "status.item-count" }
+            try await app.waitUntil("the strip is laid out beside it") { $0.feature("terminalSetups")["strip"]["visible"].array.count > 0 }
+            let beside = try await Self.stripReport(app)
             let els = try await app.elements()
             let left = try #require(els.with(identifier: "status.left"))
-            let shown = visible.compactMap { v in strip["chips"].array.first { $0["id"].string == v } }
+            let shown = beside["visible"].strings.compactMap { v in beside["chips"].array.first { $0["id"].string == v } }
             let firstX = shown.map { $0["frame"]["x"].double ?? 0 }.min() ?? 0
             let lastX = shown.map { ($0["frame"]["x"].double ?? 0) + ($0["frame"]["width"].double ?? 0) }.max() ?? 0
             #expect(firstX >= left.frame.maxX - 1, "the strip starts after the left region (\(firstX) vs \(left.frame.maxX))")
             if let right = els.with(identifier: "status.right") {
                 #expect(lastX <= right.frame.minX + 1, "and ends before the right region (\(lastX) vs \(right.frame.minX))")
             }
-            #expect(els.with(identifier: "status.panes") != nil || els.with(identifier: "status.item-count") != nil, "the left items are still there")
+            #expect(els.with(identifier: "status.item-count") != nil, "the left items are still there")
         }
     }
 

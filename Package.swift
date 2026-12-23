@@ -34,6 +34,16 @@ let package = Package(
             linkerSettings: [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "15.0", "-Xlinker", "26.0"])]
         ),
 
+        // NB3b: "Super Drop", the login item inside the app that keeps this computer reachable while Super Explorer is closed (a menu bar icon,
+        // notifications, the same identity and the same receiving code as the app). It links Core only; the app embeds it in
+        // Contents/Library/LoginItems/ (make app). Same default isolation and the same SDK stamp as the app.
+        .executableTarget(
+            name: "SuperDropHelper",
+            dependencies: ["SuperExplorerCore"],
+            swiftSettings: [.defaultIsolation(MainActor.self)],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "15.0", "-Xlinker", "26.0"])]
+        ),
+
         // The e2e test client (spawns the app, talks to its in-process test driver over a Unix socket).
         // Knows nothing about the app module: the wire protocol is JSON lines (see CLAUDE.md).
         .target(name: "E2EKit"),

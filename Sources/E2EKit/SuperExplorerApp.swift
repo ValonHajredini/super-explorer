@@ -100,6 +100,7 @@ public actor SuperExplorerApp {
             // the app exits by itself if this test process dies (see E2EDriver.watchParent)
             environment["SE_E2E_PARENT_PID"] = String(getpid())
             environment["SE_LAUNCHER_DEFAULTS"] = "terminal"  // screenshots never show this Mac's own apps; `installed` = real detection
+            environment["SE_NEW_TABS"] = "windows"  // a new tab stays in the test's folder; "" = the settings (the Desktop) decide (TB4)
             // (an `env` key that starts with "-" is a user default for this launch, not an environment variable — see below)
             for (k, v) in env where !k.hasPrefix("-") { environment[k] = v }
 
@@ -139,7 +140,7 @@ public actor SuperExplorerApp {
                 }
                 // the pane's view: the list, or (a folder that remembers its view) the icon grid or the columns
                 _ = try await app.waitForElement(timeout: 10, "the list") {
-                    $0.identifier == "list" || $0.identifier == "icon-grid" || $0.identifier == "column-view"
+                    $0.identifier == "list" || $0.identifier == "icon-grid" || $0.identifier == "column-view" || $0.identifier == "superdrop.map"
                 }
             } catch {
                 let tail = app.logTail()

@@ -32,6 +32,7 @@ extension BrowserWindow {
         strip.autoresizingMask = [.width, .minYMargin]
         titlebar.addSubview(strip, positioned: .below, relativeTo: close)
         installTitleBarBackdrop(in: titlebar)
+        strip.watchSidebar()  // TB2: the first tab starts where the sidebar ends, live
         return strip
     }
 

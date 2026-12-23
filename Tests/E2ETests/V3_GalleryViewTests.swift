@@ -189,7 +189,7 @@ struct GalleryViewTests {
 
     /// Switch the (only) pane to the gallery the way a user does, with the toolbar's view switch.
     static func showGallery(_ app: SuperExplorerApp, expecting count: Int) async throws {
-        try await app.click(label: "Gallery", role: "AXRadioButton")
+        try await app.chooseView("Gallery")
         try await app.waitUntil("the pane shows the gallery") { $0.pane.viewMode == "gallery" }
         try await app.waitForGallery("the strip shows \(count) entries") { $0["entries"].int == count }
     }
@@ -229,10 +229,10 @@ struct GalleryViewTests {
         defer { fx.delete() }
         try await SuperExplorerApp.withApp(startPath: fx.path) { app in
             // the view switch lists it, live (not a dimmed placeholder), after the others
-            let segments = try await app.elements().filter { $0.role == "AXRadioButton" && ["Icons", "List", "Columns", "Gallery"].contains($0.label) }  // not SP1's layout switch
-            #expect(segments.map(\.label).last == "Gallery", "the view switch: \(segments.map(\.label))")
-            #expect(segments.last?.enabled == true)
-            #expect(segments.last?.value == "0")
+            let lines = try await app.state().feature("view-layout")["lines"].array.prefix(4)  // the View and layout pull-down (X25)
+            #expect(lines.last?["title"].string == "as Gallery", "the view lines: \(lines.map { $0["title"].string })")
+            #expect(lines.last?["enabled"].bool == true)
+            #expect(lines.last?["checked"].bool == false)
 
             // View ▸ as Gallery, with ⌘4 (Finder's), unticked in the list
             let menu = try await app.menu(["View", "as Gallery"], perform: false)
@@ -249,7 +249,7 @@ struct GalleryViewTests {
             try await app.waitForGallery("the strip") { $0["entries"].int == Self.names.count }
             #expect(try await app.menu(["View", "as Gallery"], perform: false).checked, "ticked while the pane shows the gallery")
             let els = try await app.elements()
-            #expect(els.first { $0.role == "AXRadioButton" && $0.label == "Gallery" }?.value == "1", "Gallery is the selected view")
+            #expect(try await app.state().feature("view-layout")["checkedViews"].strings == ["as Gallery"], "Gallery is the selected view")
 
             // nothing was selected in the list: the first item is, as in Finder, and the strip is centred on it
             try await app.waitUntil("the first item is selected") { $0.pane.selectedNames == ["01-sunrise.png"] }
@@ -259,10 +259,10 @@ struct GalleryViewTests {
             #expect(abs(g.centerError) <= 1, "the selected tile is in the middle of the strip: \(g.centerError)")
 
             // back to the list and the other views
-            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.chooseView("List")
             try await app.waitUntil("the list") { $0.pane.viewMode == "list" }
             #expect(try await app.menu(["View", "as Gallery"], perform: false).checked == false)
-            try await app.click(label: "Icons", role: "AXRadioButton")
+            try await app.chooseView("Icons")
             try await app.waitUntil("icons") { $0.pane.viewMode == "icon" }
             try await app.key("cmd+4")
             try await app.waitUntil("⌘4 from icons") { $0.pane.viewMode == "gallery" }
@@ -432,7 +432,7 @@ struct GalleryViewTests {
             try await app.waitUntil("collapsed to the clicked one") { $0.pane.selectedNames == ["08-mystery.xyz123"] }
 
             // the selection the list had is what the gallery shows when it opens: the last of it
-            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.chooseView("List")
             try await app.waitUntil("list") { $0.pane.viewMode == "list" }
             try await app.click(identifier: Self.entry(fx, "02-portrait.png"))
             try await app.click(identifier: Self.entry(fx, "03-panorama.png"), modifiers: [.cmd])
@@ -568,7 +568,7 @@ struct GalleryViewTests {
             try await app.key("cmd+down")
             try await app.waitUntil("in Archive") { $0.pane.path == fx.path("09-Archive") }
             // Archive was never given a view: it keeps the gallery. Choose a list for it.
-            try await app.click(label: "List", role: "AXRadioButton")
+            try await app.chooseView("List")
             try await app.waitUntil("Archive is a list") { $0.pane.viewMode == "list" }
             try await app.key("cmd+up")
             try await app.waitUntil("the parent is a gallery again, by itself") { $0.pane.path == fx.path && $0.pane.viewMode == "gallery" }

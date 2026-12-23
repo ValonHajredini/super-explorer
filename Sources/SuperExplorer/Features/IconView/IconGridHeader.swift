@@ -84,6 +84,11 @@ final class IconGridHeaderBar: NSView {
         menu.addItem(item(String(localized: "Ascending"), command: IconViewFeature.sortAscendingID, on: sort.ascending))
         menu.addItem(item(String(localized: "Descending"), command: IconViewFeature.sortDescendingID, on: !sort.ascending))
         sortButton.menu = menu
+        // An explicit label (X25): once a toolbar holds an `NSMenuToolbarItem` AppKit answers an EMPTY AXDescription for a pull-down
+        // popup button (its AXTitle, "Sort: Name", stays), so the pull-down says its name itself instead of relying on that default.
+        let label = GridSort.title(for: sort)
+        sortButton.setAccessibilityLabel(label)
+        sortButton.cell?.setAccessibilityLabel(label)
     }
 
     private func item(_ title: String, command: String, on: Bool) -> NSMenuItem {

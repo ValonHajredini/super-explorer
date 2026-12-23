@@ -16,6 +16,8 @@ final class AppServices {
     /// The file operations (paste, duplicate, rename, trash…): `Trasher.folder(SE_TRASH_DIR)` under e2e, the real Trash otherwise.
     let fileOperations: FileOperations
     let registry = AppRegistry.shared
+    /// Super Drop (NB6): the transfers this computer holds for a computer that went away (rule book §13.4), kept across launches by the staging ledger.
+    let superDropBook: SuperDropReceiveBook
 
     private init() {
         let env = AppEnvironment(env: ProcessInfo.processInfo.environment)
@@ -28,7 +30,14 @@ final class AppServices {
         fileOperations = FileOperations(
             trasher: env.trashDirectory.map(Trasher.folder) ?? .system,
             protectedFolders: [env.home, FileManager.default.homeDirectoryForCurrentUser.fileNormalized], ledger: ledger)
-        Task.detached(priority: .utility) { ledger.sweepLeftovers() }
+        let book = SuperDropReceiveBook(finishedFile: env.userData.appendingPathComponent("superdrop/finished.json"))
+        superDropBook = book
+        let rules = SuperDropNameRules(system: env.superDropReceiverRules ?? .mac)
+        // a working folder with a valid record of a paused Super Drop transfer stays (NB6); everything else a run left behind goes as before
+        Task.detached(priority: .utility) {
+            let result = book.recover(ledger: ledger, rules: rules)
+            await MainActor.run { SuperDropExchanges.shared.restore(held: result.recovered) }
+        }
         let store = settings
         Task.detached(priority: .utility) { store.closeToOthers() }  // H5
     }
@@ -44,8 +53,9 @@ final class WindowRegistry {
     var focused: BrowserWindowController? {
         if let key = NSApp.keyWindow?.windowController as? BrowserWindowController { return key }
         if let main = NSApp.mainWindow?.windowController as? BrowserWindowController { return main }
-        if let last = lastFocused { return selectedTab(of: last) }
-        return controllers.first
+        // a put-away window (TM9) is not on screen: it is never "the window" a command means
+        if let last = lastFocused, !last.isPutAway { return selectedTab(of: last) }
+        return controllers.first { !$0.isPutAway }
     }
 
     // MARK: native window tabs
@@ -54,24 +64,32 @@ final class WindowRegistry {
 
     /// The tab that is showing in the window `controller` belongs to (the controller itself when it is not in a group).
     func selectedTab(of controller: BrowserWindowController) -> BrowserWindowController {
+        if let record = controller.putAwayRecord { return record.selected }  // TM9: a put-away window has no tab group
         let shown = controller.window?.tabGroup?.selectedWindow?.windowController as? BrowserWindowController
         return shown.flatMap { controllers.contains($0) ? $0 : nil } ?? controller
     }
 
     /// The tabs of the window `controller` belongs to, in tab-bar order (just itself when it has no tab group).
     func tabs(of controller: BrowserWindowController) -> [BrowserWindowController] {
+        if let record = controller.putAwayRecord { return record.tabs.filter { controllers.contains($0) } }  // TM9
         guard let group = controller.window?.tabGroup else { return [controller] }
         let tabs = group.windows.compactMap { $0.windowController as? BrowserWindowController }.filter { controllers.contains($0) }
         return tabs.isEmpty ? [controller] : tabs
     }
 
     /// The visible windows: one entry per tab group, its tabs in tab-bar order. Windows are ordered by when their oldest
-    /// tab was created, so the order does not jump around when the user clicks between windows.
-    var tabGroups: [[BrowserWindowController]] {
+    /// tab was created, so the order does not jump around when the user clicks between windows. A window that is put away (TM9) is
+    /// not visible and not listed; `allTabGroups` has it too (the session file, the Dock menu).
+    var tabGroups: [[BrowserWindowController]] { allTabGroups.filter { $0.first?.isPutAway != true } }
+
+    /// Every open window, put-away ones included.
+    var allTabGroups: [[BrowserWindowController]] {
         var seen = Set<ObjectIdentifier>()
         var groups: [[BrowserWindowController]] = []
         for controller in controllers {
-            if let group = controller.window?.tabGroup {
+            if let record = controller.putAwayRecord {
+                guard seen.insert(ObjectIdentifier(record)).inserted else { continue }
+            } else if let group = controller.window?.tabGroup {
                 guard seen.insert(ObjectIdentifier(group)).inserted else { continue }
             }
             groups.append(tabs(of: controller))
