@@ -165,7 +165,7 @@ public class SuperDropTlsTests(ITestOutputHelper output)
             new byte[] { 0, 0, 0, 2, 3, 0 },                               // unknown type
             new byte[] { 0, 0, 0, 5, 2, 1, 2, 3, 4 },                      // a data frame with no 8-byte offset
             new byte[] { 0xFF, 0xFF, 0xFF, 0xFF },                         // 4 GiB
-            new byte[] { 0, 0x80, 0, 3, 2 },                               // data over 8 MiB + 8
+            new byte[] { 0, 0x80, 0, 0x0A, 2 },                            // data over 8 MiB + 8
         })
         {
             using var s2 = SuperDropIdentity.Generate();
@@ -425,5 +425,109 @@ public class SuperDropTlsTests(ITestOutputHelper output)
         await using var free = new SuperDropTlsListener(server, new SuperDropTlsListenerOptions { LoopbackOnly = true, PreferredPort = taken });
         Assert.Equal(taken, free.Port);
         Assert.True(free.IsDefaultPort);
+    }
+
+    [Fact]
+    public async Task TheLastMessageSurvivesAClosingSideThatStillHasUnreadBytes()
+    {
+        // B has unread incoming data when it closes. Closing a socket with unread bytes makes Windows send a reset, and A would lose "saved":
+        // so CloseAsync reads and discards until the other side ends.
+        using var server = SuperDropIdentity.Generate();
+        using var client = SuperDropIdentity.Generate();
+        await using var listener = Listen(server);
+        await using var a = await SuperDropTlsConnector.ConnectAsync(client, At(listener), server.Id);
+        await using var b = await Next(listener);
+        await a.WriteAsync(new byte[200 * 1024]); // B never reads these
+        await b.WriteFrameAsync(1, "{\"t\":\"saved\"}"u8.ToArray());
+        var closing = Task.Run(async () => await b.CloseAsync());
+        await Task.Delay(100); // B has said close_notify and is discarding
+        var buffer = new byte[16];
+        await a.ReadExactlyAsync(buffer.AsMemory(0, 4)); // A still reads the whole last frame
+        var length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buffer);
+        var rest = new byte[length];
+        await a.ReadExactlyAsync(rest);
+        Assert.Equal("{\"t\":\"saved\"}", System.Text.Encoding.UTF8.GetString(rest, 1, rest.Length - 1));
+        Assert.Equal(0, await a.ReadAsync(buffer)); // then the end, said properly
+        await a.CloseAsync();
+        await closing.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task APingNeverLandsInTheMiddleOfAnotherTasksDataFrame()
+    {
+        using var server = SuperDropIdentity.Generate();
+        using var client = SuperDropIdentity.Generate();
+        await using var listener = Listen(server);
+        await using var a = await SuperDropTlsConnector.ConnectAsync(client, At(listener), server.Id);
+        await using var b = await Next(listener);
+        const int dataFrames = 40, pings = 400;
+        var data = Task.Run(async () =>
+        {
+            var chunk = new byte[SuperDropTlsLine.MaxSendDataBytes];
+            for (var i = 0; i < dataFrames; i++) { Array.Fill(chunk, (byte)i); await a.WriteDataFrameAsync(i * (long)chunk.Length, chunk); }
+        });
+        var ping = Task.Run(async () => { for (var i = 0; i < pings; i++) { await a.WriteFrameAsync(1, "{\"t\":\"ping\"}"u8.ToArray()); await Task.Yield(); } });
+        int seenData = 0, seenPing = 0;
+        while (seenData < dataFrames || seenPing < pings)
+        {
+            var frame = await b.ReadFrameAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+            if (frame.Type == 2)
+            {
+                Assert.Equal(8 + SuperDropTlsLine.MaxSendDataBytes, frame.Payload.Length);
+                Assert.Equal(seenData * (long)SuperDropTlsLine.MaxSendDataBytes, System.Buffers.Binary.BinaryPrimitives.ReadInt64BigEndian(frame.Payload));
+                Assert.All(frame.Payload.Skip(8), x => Assert.Equal((byte)seenData, x));
+                seenData++;
+            }
+            else { Assert.Equal("{\"t\":\"ping\"}", System.Text.Encoding.UTF8.GetString(frame.Payload)); seenPing++; }
+        }
+        await Task.WhenAll(data, ping);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () => await a.WriteDataFrameAsync(0, new byte[SuperDropTlsLine.MaxSendDataBytes + 1]));
+    }
+
+    [Fact]
+    public async Task SilenceIsCountedInBytesNotInWholeFrames()
+    {
+        using var server = SuperDropIdentity.Generate();
+        using var client = SuperDropIdentity.Generate();
+        await using var listener = Listen(server);
+        await using var a = await SuperDropTlsConnector.ConnectAsync(client, At(listener), server.Id);
+        await using var b = await Next(listener);
+        // one 4 KiB frame sent as 40 small pieces over 1.2 s: the line is never silent for long although no whole frame arrives
+        var header = new byte[5];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header, 1 + 4000);
+        header[4] = 1;
+        var slow = Task.Run(async () =>
+        {
+            await a.WriteAsync(header);
+            for (var i = 0; i < 40; i++) { await a.WriteAsync(new byte[100]); await Task.Delay(30); }
+        });
+        var worst = TimeSpan.Zero;
+        var reading = b.ReadFrameAsync().AsTask();
+        while (!slow.IsCompleted) { worst = worst < b.SilentFor ? b.SilentFor : worst; await Task.Delay(10); }
+        await reading;
+        Assert.True(worst < TimeSpan.FromMilliseconds(400), "silent for " + worst);
+        await Task.Delay(700);
+        Assert.True(b.SilentFor >= TimeSpan.FromMilliseconds(600), "silent for " + b.SilentFor);
+    }
+
+    [Fact]
+    public async Task NoSessionTicketIsIssuedInEitherRole()
+    {
+        using var server = SuperDropIdentity.Generate();
+        using var client = SuperDropIdentity.Generate();
+        await using var listener = Listen(server);
+        // a client of another make: after the handshake the server must send nothing more of its own (a ticket would sit unread in the socket)
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(At(listener));
+        var protocol = new TlsClientProtocol(tcp.GetStream());
+        protocol.Connect(new TestClient((_, _) => client, "superdrop/1"));
+        await Task.Delay(500);
+        Assert.Equal(0, tcp.Available);
+        // and our own client keeps nothing to resume with: a second line from the same engine starts from nothing (checked by the server: two full handshakes)
+        await using var l1 = await SuperDropTlsConnector.ConnectAsync(client, At(listener), server.Id);
+        await using var l2 = await SuperDropTlsConnector.ConnectAsync(client, At(listener), server.Id);
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (listener.Handshakes < 3 && DateTime.UtcNow < until) await Task.Delay(20);
+        Assert.Equal(3, listener.Handshakes);
     }
 }
