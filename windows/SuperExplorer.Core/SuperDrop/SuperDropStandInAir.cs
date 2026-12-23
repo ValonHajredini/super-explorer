@@ -130,7 +130,7 @@ public sealed record SuperDropRadioEnvironment(
             if (parts.Length == 2 && double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x)
                 && double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var y) && double.IsFinite(x) && double.IsFinite(y)) at = [x, y];
         }
-        var state = Seam("SE_SUPERDROP_BLUETOOTH_STATE") is { } s && s is "poweredOff" or "unauthorized" or "unsupported" ? s : "poweredOn";
+        var state = Seam("SE_SUPERDROP_BLUETOOTH_STATE") is { } s && s is "poweredOff" or "unauthorized" or "unsupported" or "listenOnly" ? s : "poweredOn";
         double? range = Seam("SE_SUPERDROP_BLUETOOTH_RANGE") is { } r && double.TryParse(r, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var metres) && metres >= 0 ? metres : null;
         var handshake = Seam("SE_SUPERDROP_SHARE_HANDSHAKE_MS") is { } h && double.TryParse(h, out var ms) && ms > 0 ? TimeSpan.FromMilliseconds(ms) : TimeSpan.FromSeconds(10);
         return new SuperDropRadioEnvironment(

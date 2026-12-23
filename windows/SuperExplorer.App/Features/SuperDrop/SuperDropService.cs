@@ -14,7 +14,7 @@ namespace SuperExplorer.App.Features.SuperDrop;
 public sealed record SuperDropPeerView(
     SuperDropId Id, string Name, SuperDropHello Hello, int Slot, SuperDropPlacement? Placement, SuperDropRoadKind? Road, bool Trusted, bool Blocked,
     string? LookalikeOf, SuperDropIncompatibility? Incompatible, DateTimeOffset? LastSeen, string? LastSeenText, bool AddedByAddress, bool AnotherNetwork,
-    string? ReachedThrough, string Subtitle, string Label, bool CanSend, string? WhyNot)
+    string? ReachedThrough, string Subtitle, string Label, bool CanSend, string? WhyNot, SuperDropPlacement? LayoutPlace = null, string? DistanceWords = null)
 {
     public bool Offline => LastSeen is not null && ReachedThrough is null;
     public string Short => Id.Short;
@@ -400,7 +400,7 @@ public sealed partial class SuperDropService
 
     /// <summary>The place the map draws a computer at now, in points from this PC's disc.</summary>
     public SuperDropPoint PointOf(SuperDropPeerView peer, SuperDropArrangement geometry) =>
-        peer.Placement is { } place ? geometry.Point(place) : geometry.PointOfSlot(peer.Slot);
+        (peer.Placement ?? peer.LayoutPlace) is { } place ? geometry.Point(place) : geometry.PointOfSlot(peer.Slot);
 
     /// <summary>A computer was put somewhere: it settles where it fits (never on another block), is remembered and stays.</summary>
     public SuperDropPlacement? Place(SuperDropId id, SuperDropPlacement wanted, SuperDropArrangement geometry)
@@ -413,6 +413,7 @@ public sealed partial class SuperDropService
         book.Placements = arrangement.Placements;
         Reconcile();
         Raise();
+        HandPlaced?.Invoke(id);
         return settled;
     }
 
@@ -426,6 +427,7 @@ public sealed partial class SuperDropService
         Resets++;
         Reconcile();
         Raise();
+        ArrangementReset?.Invoke();
     }
 
     public bool HasHandPlaced => arrangement.Entries.Any(e => e.Placement is not null);
@@ -530,6 +532,7 @@ public sealed partial class SuperDropService
                 lastKnown[entry.Id] = hello;
                 book.MarkOffline(hello, seen.Seen);
             }
+        NearReconcile(book, trust, now);
         MakeViews(trust, now);
     }
 
@@ -557,8 +560,10 @@ public sealed partial class SuperDropService
             var added = false;
             var subtitle = SuperDropMapText.Subtitle(hello, road, incompatible, added);
             var label = SuperDropMapText.NodeLabel(hello.Name, hello, road, trusted, blocked, lookalike, lastSeenText, peer.AnotherNetwork, incompatible, added, peer.ReachedThrough);
+            var words = DistanceWords?.Invoke(peer.Id);
+            if (words is not null) label += ", " + words;
             result.Add(new SuperDropPeerView(peer.Id, hello.Name, hello, peer.Slot, peer.Placement, road, trusted, blocked, lookalike, incompatible, peer.LastSeen,
-                lastSeenText, added, peer.AnotherNetwork, peer.ReachedThrough, subtitle, label, whyNot is null, whyNot));
+                lastSeenText, added, peer.AnotherNetwork, peer.ReachedThrough, subtitle, label, whyNot is null, whyNot, peer.LayoutPlace, words));
         }
         views = result;
         if (Selected is { } selected && result.All(p => p.Id != selected)) Selected = null;

@@ -109,6 +109,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
                 await line.CloseAsync().ConfigureAwait(false);
                 return;
             }
+            if (Options.SignalHost is { } signals && await SuperDropSignalLines.TryServeAsync(line, signals, Options.Name(), Options.Os, Options.Timings.Hello, _stop.Token).ConfigureAwait(false)) return;
             var session = new SuperDropReceiveSession(this, line);
             lock (_gate) _sessions.Add(session);
             await session.RunAsync().ConfigureAwait(false);

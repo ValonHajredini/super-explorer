@@ -62,6 +62,8 @@ public sealed class SuperDropEngineOptions
     public ISuperDropKeepAwake? KeepAwake { get; init; }
     /// <summary>Space and the biggest file of the volume receiving: default reads the disk. A test can stand in.</summary>
     public Func<string, SuperDropVolumeFacts>? Volume { get; init; }
+    /// <summary>NB13 (§20.4): takes the lines whose hello says <c>sig:1</c> (a signal line: tokens, keys, <c>near</c>), before any question exists. Null = none are taken.</summary>
+    public ISuperDropSignalHost? SignalHost { get; init; }
 }
 
 /// <summary>Keeps Windows awake while something is going on.</summary>

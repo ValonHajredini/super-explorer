@@ -30,6 +30,8 @@ public interface ISuperDropRadio
     Action<byte[], int>? OnHeard { get; set; }
     Action<SuperDropRadioState>? OnState { get; set; }
     SuperDropRadioState State { get; }
+    /// <summary>True when advertising was asked for and the adapter did not start it (it still answers and listens): the settings then say this PC only listens. Measured on a PC whose status stayed <c>Created</c>.</summary>
+    bool AdvertisingFailed => false;
     /// <summary>16 bytes to advertise, or null to stop advertising.</summary>
     void SetAdvertisement(byte[]? bytes);
     void SetListening(bool on);

@@ -133,6 +133,7 @@ public sealed partial class SuperDropExchanges
             PreferredPort = int.TryParse(Env("SE_SUPERDROP_DEFAULT_PORT"), out var port) ? port : null,
             AppVersion = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropExchanges).Assembly).Version,
             Volume = IsE2E ? VolumeStandIn() : null,
+            SignalHost = SuperDropBluetoothCenter.For(services),   // NB13: signal lines (§20.4) are taken before any question exists
         };
     }
 
