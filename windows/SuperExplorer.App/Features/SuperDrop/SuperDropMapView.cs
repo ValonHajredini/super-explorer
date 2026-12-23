@@ -110,15 +110,18 @@ public sealed class SuperDropMapView : IPaneView
     public object Describe() => new
     {
         page = service.Settings.Page.ToString().ToLowerInvariant(), notice = NoticeShown, noticesWaiting = NoticesWaiting,
-        nodes = nodes.Count, canvas = new { width = canvas.Width, height = canvas.Height }, cards = cards.Children.Count,
+        nodes = nodes.Count, canvas = new { width = Fin(canvas.Width), height = Fin(canvas.Height) }, cards = cards.Children.Count,
         list = new { column = list.SortColumn.ToString().ToLowerInvariant(), ascending = list.Ascending, rows = list.Rows().Select(r => r.Name).ToList() },
         empty = canvas.Children.OfType<FrameworkElement>().Any(c => AutomationProperties.GetAutomationId(c) == "superdrop.empty"),
     };
 
     /// <summary>Where a computer's block is on the canvas (points) and where its disc is, from this PC's disc.</summary>
     public object? Describe(SuperDropId id) => nodes.TryGetValue(id, out var node)
-        ? new { left = node.Left, top = node.Top, x = node.Left + SuperDropArrangement.NodeWidth / 2 - centre.Cx, y = node.Top + 38 - centre.Cy, focused = node.Button.FocusState != FocusState.Unfocused }
+        ? new { left = Fin(node.Left), top = Fin(node.Top), x = Fin(node.Left + SuperDropArrangement.NodeWidth / 2 - centre.Cx), y = Fin(node.Top + 38 - centre.Cy), focused = node.Button.FocusState != FocusState.Unfocused }
         : null;
+
+    /// <summary>JSON has no NaN or infinity (a view not yet laid out has both).</summary>
+    internal static double Fin(double value) => double.IsFinite(value) ? Math.Round(value, 1) : 0;
 
     public FrameworkElement Element => root;
 
@@ -146,7 +149,9 @@ public sealed class SuperDropMapView : IPaneView
         root.DispatcherQueue.TryEnqueue(() =>
         {
             scheduled = false;
-            if (!disposed) Render();
+            if (disposed) return;
+            try { Render(); }
+            catch (Exception e) { window.Services.Log.Write("superdrop render failed: " + e); }
         });
     }
 

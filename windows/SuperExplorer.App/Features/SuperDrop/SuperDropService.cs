@@ -199,64 +199,42 @@ public sealed partial class SuperDropService
     private ISuperDropTransport MakeTransport()
     {
         if (e2e)
-            return E2E("SE_SUPERDROP_NETWORK_DIR") is { Length: > 0 } folder ? new SuperDropFolderTransport(folder) : new SuperDropSilentTransport();
-        return RealTransport?.Invoke() ?? new SuperDropSilentTransport("Super Drop can’t look for computers in this build yet.");
+            return E2E("SE_SUPERDROP_NETWORK_DIR") is { Length: > 0 } folder ? new SuperExplorer.Shell.SuperDrop.SuperDropDirectoryTransport(folder, TimeSpan.FromMilliseconds(250)) : new SuperDropQuietTransport();
+        return RealTransport?.Invoke() ?? new SuperDropQuietTransport("Super Drop can’t look for computers in this build yet.");
     }
+
+    private SuperDropDpapiFileKeyStore? keyStore;
+    private ISuperDropHardwareIdentity? hardwareIdentity;
 
     private void OpenIdentity()
     {
-        var store = new SuperDropDpapiFileKeyStore(services.Environment.UserData);
-        KeyStoreName = store.Name;
-        ISuperDropHardwareIdentity hardware = E2E("SE_SUPERDROP_HARDWARE_ID") is { Length: > 0 } fixedId ? new SuperDropFixedHardwareIdentity(fixedId) : new SuperDropWindowsHardwareIdentity();
-        var existed = File.Exists(store.FilePath);
+        keyStore = new SuperDropDpapiFileKeyStore(services.Environment.UserData);
+        KeyStoreName = keyStore.Name;
+        hardwareIdentity = E2E("SE_SUPERDROP_HARDWARE_ID") is { Length: > 0 } fixedId ? new SuperDropFixedHardwareIdentity(fixedId) : new SuperDropWindowsHardwareIdentity();
         try
         {
-            Identity = SuperDropIdentity.Open(store, hardware, (has, stored, current) => SuperDropCloneRule.Decide(has, stored, current) switch
-            {
-                SuperDropCloneRule.Verdict.Keep => SuperDropCloneVerdict.Keep,
-                SuperDropCloneRule.Verdict.MakeNew => SuperDropCloneVerdict.MakeNew,
-                _ => SuperDropCloneVerdict.Cloned,
-            }, out var created);
-            IdentityCreated = created;
-            Problem = null;
-            IdentityNeedsRepair = false;
+            // §3.3: no key = make one; the same hardware = keep; another hardware = a clone, a new key; unreadable on the same hardware = off with a reason
+            var opened = SuperDropIdentity.Open(keyStore, hardwareIdentity);
+            Identity = opened.Identity;
+            IdentityCreated = opened.Created;
+            Problem = opened.Problem is null ? null : "Super Drop is off: this PC’s identity can’t be opened.";
+            IdentityNeedsRepair = opened.Identity is null;
         }
         catch (SuperDropKeyStoreException)
         {
-            // §3.3: something is there that cannot be opened — never make a key over it, unless it can only be a clone
-            var verdict = SuperDropCloneRule.DecideIdentity(existed, readable: false, StoredHardware(store.FilePath), hardware.Read());
-            if (verdict == SuperDropCloneRule.Verdict.Cloned)
-            {
-                SetAside(store.FilePath);
-                OpenIdentity();
-                return;
-            }
             Problem = "Super Drop is off: this PC’s identity can’t be opened.";
             IdentityNeedsRepair = true;
         }
     }
 
-    private static string? StoredHardware(string file)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(File.ReadAllBytes(file));
-            return document.RootElement.TryGetProperty("hardware", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString() : null;
-        }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return null; }
-    }
-
-    private static void SetAside(string file)
-    {
-        try { File.Move(file, file + ".old-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), overwrite: false); }
-        catch (IOException) { }
-    }
-
     /// <summary>"Make a new identity": the old file is kept aside, this PC becomes a new computer for everybody (its trust is lost with it).</summary>
     public void MakeNewIdentity()
     {
-        if (!IdentityNeedsRepair) return;
-        SetAside(new SuperDropDpapiFileKeyStore(services.Environment.UserData).FilePath);
+        if (!IdentityNeedsRepair || keyStore is null || hardwareIdentity is null) return;
+        Identity = SuperDropIdentity.MakeNew(keyStore, hardwareIdentity);
+        IdentityCreated = true;
+        IdentityNeedsRepair = false;
+        Problem = null;
         started = false;
         Start();
     }
