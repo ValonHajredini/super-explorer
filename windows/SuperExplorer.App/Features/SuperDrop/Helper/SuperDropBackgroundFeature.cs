@@ -63,6 +63,13 @@ public sealed class SuperDropBackgroundFeature : Feature
             helperRunning = SuperDropHelperProcess.IsRunning(userData), problem = SuperDropAppHandOver.LastProblem,
             startedHelpers = SuperDropAppHandOver.StartedHelpers, waitedForHelper = SuperDropAppHandOver.WaitedForHelper,
             line = lineShown,
+            ready = new
+            {
+                wanted = SuperDropReadyInBackground.Wanted, windowExists = SuperDropReadyInBackground.WindowExists, windowWrites = SuperDropReadyInBackground.WindowWrites,
+                windowRemovals = SuperDropReadyInBackground.WindowRemovals, windowRows = SuperDropReadyInBackground.WindowRows, lastReason = SuperDropReadyInBackground.LastReason,
+                cacheExists = File.Exists(Path.Combine(userData, "superdrop", "helper-cache.json")),
+                cachedDrawn = SuperDropService.For(window.Services).CachedDrawn, cachedLive = SuperDropService.For(window.Services).Peers.Where(p => SuperDropService.For(window.Services).IsCachedOnly(p.Id)).Select(p => p.Id.Text).ToList(),
+            },
         };
     }
 

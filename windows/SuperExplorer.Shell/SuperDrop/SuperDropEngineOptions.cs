@@ -43,6 +43,8 @@ public sealed class SuperDropEngineOptions
     public string Os { get; init; } = "windows";
     /// <summary>The roads to a found computer, from discovery or a typed address (best first). Empty = not reachable.</summary>
     public required Func<SuperDropId, IReadOnlyList<SuperDropEndpoint>> Endpoints { get; init; }
+    /// <summary>A computer that is only drawn from the helper's cache has no live endpoint yet: a send waits here (at most 8 s, w_59) for discovery to find one. Null = never waits.</summary>
+    public Func<SuperDropId, CancellationToken, Task>? WaitForEndpoint { get; init; }
     /// <summary>What the map knows of a computer (name, system); null = not on the map.</summary>
     public Func<SuperDropId, SuperDropPeerRef?>? KnownPeer { get; init; }
     public required SuperDropAdmitter Admitter { get; init; }
