@@ -66,6 +66,41 @@ public static class TransferText
         return timeLeft == null ? line : $"{line} — {timeLeft}";
     }
 
+    /// <summary>"12.0 MB/s": the speed of a transfer that has bytes to go by.</summary>
+    public static string Speed(double bytesPerSecond, CultureInfo? culture = null) =>
+        Size((long)Math.Max(0, bytesPerSecond), culture) + "/s";
+
+    /// <summary>
+    /// The line of a transfer that is not a copy on this disk (Super Drop's): "1.20 GB of 4.80 GB — 12.0 MB/s — about 2 min left".
+    /// Every part but the first is left out when it is not known; without a total only what has been done; nothing done, "Preparing…".
+    /// </summary>
+    public static string ProgressLine(long done, long? total, double? bytesPerSecond, string? timeLeft, CultureInfo? culture = null)
+    {
+        if (total is not { } all || all <= 0 || done > all)
+            return done <= 0 ? "Preparing…" : Size(done, culture) + (bytesPerSecond is > 0 ? " — " + Speed(bytesPerSecond.Value, culture) : "");
+        var parts = new List<string> { $"{Size(done, culture)} of {Size(all, culture)}" };
+        if (bytesPerSecond is > 0) parts.Add(Speed(bytesPerSecond.Value, culture));
+        if (timeLeft != null) parts.Add(timeLeft);
+        return string.Join(" — ", parts);
+    }
+
+    /// <summary>
+    /// How far along several transfers are together, weighted by their size (a transfer of unknown size counts one byte): null as
+    /// soon as any of them has no honest fraction, or when there are none.
+    /// </summary>
+    public static double? Overall(IEnumerable<(double? Fraction, long Weight)> parts)
+    {
+        double done = 0, total = 0;
+        var any = false;
+        foreach (var (fraction, weight) in parts)
+        {
+            if (fraction is not { } value) return null;
+            var w = Math.Max(1, weight);
+            (done, total, any) = (done + w * Math.Clamp(value, 0, 1), total + w, true);
+        }
+        return any ? done / total : null;
+    }
+
     /// <summary>A size as Explorer's progress window writes it: whole KB under a megabyte, then three figures.</summary>
     public static string Size(long bytes, CultureInfo? culture = null)
     {

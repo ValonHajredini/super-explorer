@@ -73,6 +73,51 @@ public sealed class UndoEngineTests : IDisposable
     }
 
     [Fact]
+    public void ReceivedItemsAreOneStepThatGoesToTheBinTogetherAndComesBackWithRedo()
+    {
+        var landed = new List<JournalItem>();
+        foreach (var name in new[] { "report.pdf", "notes.txt" })
+            landed.Add(new JournalItem(null, temp.File(@"Downloads\" + name, name)));
+        Directory.CreateDirectory(temp.At(@"Downloads\Photos"));
+        File.WriteAllText(temp.At(@"Downloads\Photos\1.jpg"), "p");
+        landed.Add(new JournalItem(null, temp.At(@"Downloads\Photos")));
+
+        var step = Capture(JournalOp.Receive, landed.ToArray());
+        Assert.Equal(UndoKind.Create, step.Kind);
+        Assert.Equal(3, step.Items.Count);
+        Assert.Equal("Undo Receive of 3 items", UndoWording.UndoTitle(step));
+
+        var undo = Undo(step);
+        Assert.Empty(undo.Failures);
+        Assert.Equal(3, undo.Done.Count);
+        Assert.All(landed, i => Assert.False(File.Exists(i.To) || Directory.Exists(i.To)));
+        Assert.Equal("Redo Receive of 3 items", UndoWording.RedoTitle(step));
+
+        // redo is the bin's own put-back: the whole transfer, not a part of it
+        var redo = Redo(step);
+        Assert.Empty(redo.Failures);
+        Assert.Equal(3, redo.Done.Count);
+        Assert.True(File.Exists(landed[0].To) && File.Exists(landed[1].To) && File.Exists(temp.At(@"Downloads\Photos\1.jpg")));
+    }
+
+    [Fact]
+    public void AReceivedFileIsNamedAloneAndOneThatChangedSinceIsLeftAlone()
+    {
+        var one = temp.File(@"Downloads\a.txt", "sent");
+        var two = temp.File(@"Downloads\b.txt", "sent");
+        var single = Capture(JournalOp.Receive, new JournalItem(null, one));
+        Assert.Equal("Undo Receive of “a.txt”", UndoWording.UndoTitle(single));
+
+        var step = Capture(JournalOp.Receive, new JournalItem(null, one), new JournalItem(null, two));
+        File.WriteAllText(two, "edited by me since"); // the person worked on it
+        var undo = Undo(step);
+        Assert.Equal(UndoFailureReason.ChangedSince, Assert.Single(undo.Failures).Reason);
+        Assert.True(File.Exists(two));
+        Assert.Equal("edited by me since", File.ReadAllText(two));
+        Assert.False(File.Exists(one));
+    }
+
+    [Fact]
     public void ATakenNameRefusesAndNothingIsOverwritten()
     {
         var a = temp.File("a.txt", "mine");

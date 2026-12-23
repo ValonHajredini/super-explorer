@@ -91,6 +91,97 @@ public class W10_TransfersTests
         }, env: Throttle(250));
     }
 
+    private static Task<JsonElement> External(SuperExplorerApp app, string op, string key, Dictionary<string, object?>? more = null)
+    {
+        var request = new Dictionary<string, object?> { ["op"] = op, ["key"] = key };
+        foreach (var (name, value) in more ?? []) request[name] = value;
+        return app.SendAsync("transfers.e2e-external", request);
+    }
+
+    private static JsonElement Feature(AppState state) => state.Feature("transfers");
+
+    /// <summary>The list with this element in it. A flyout light-dismisses when the window loses focus (anything else using this PC): opened again if it went.</summary>
+    private static async Task<IReadOnlyList<UIElement>> Listed(SuperExplorerApp app, string id)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (app.Element(id) == null) await app.CommandAsync("transfers.show");
+            else return app.Elements();
+            await Task.Delay(250);
+        }
+        throw new TimeoutException($"{id} is not in the transfers list");
+    }
+
+    [Fact]
+    public async Task AnExternalRowIsShownAtOnceCancelsThroughItsOwnerAndMayStayUntilDismissed()
+    {
+        using var fixture = Files();
+        await SuperExplorerApp.WithAppAsync(fixture.At("To"), async app =>
+        {
+            await External(app, "begin", "t1", new() { ["title"] = "Sending 3 items to “Office PC”", ["line"] = "1.00 MB of 4.00 MB — 2.00 MB/s", ["current"] = "a.bin", ["fraction"] = 0.25 });
+            var state = await app.WaitUntilStateAsync("the row", s => Feature(s).GetProperty("external").GetArrayLength() == 1);
+            var row = Feature(state).GetProperty("external")[0];
+            Assert.Equal("Running", Text(row, "phase"));
+            Assert.True(Flag(row, "cancellable"));
+            Assert.Empty(Running(state)); // not a copy on this disk: outside the lanes
+            Assert.Equal(0.25, Feature(state).GetProperty("ringFraction").GetDouble(), 3);
+            Assert.True(Feature(state).GetProperty("ring").GetProperty("visible").GetBoolean());
+            Assert.Equal("None", Feature(state).GetProperty("taskbar").GetProperty("state").GetString());
+            await app.WaitForElementAsync("toolbar.transfers");
+            var elements = await Listed(app, "transfers.cancel:0");
+            Assert.Equal("Sending 3 items to “Office PC”", elements.Text("transfers.title:0"));
+            Assert.Equal("1.00 MB of 4.00 MB — 2.00 MB/s", elements.Text("transfers.line:0"));
+            app.Screenshot("w_44-external-row");
+
+            await Listed(app, "transfers.cancel:0");
+            await app.InvokeAsync("transfers.cancel:0");
+            state = await app.WaitUntilStateAsync("the owner was told",
+                s => Feature(s).GetProperty("log").EnumerateArray().Any(l => l.GetString() == "cancel:t1"));
+            Assert.Equal("Cancelling…", Text(Feature(state).GetProperty("external")[0], "line"));
+
+            // it ends in a state that stays, with buttons
+            await External(app, "stay", "t1", new() { ["title"] = "Declined by Office PC", ["line"] = "Nothing was sent.", ["actions"] = new[] { "Try again", "Remove" } });
+            state = await app.WaitUntilStateAsync("it stays", s => Text(Feature(s).GetProperty("external")[0], "phase") == "Stays");
+            Assert.False(Flag(Feature(state).GetProperty("external")[0], "cancellable"));
+            Assert.Equal(JsonValueKind.Null, Feature(state).GetProperty("ringFraction").ValueKind); // nothing runs
+            await Listed(app, "transfers.action:0:Try again");
+            await app.InvokeAsync("transfers.action:0:Try again");
+            await app.WaitUntilStateAsync("the button ran", s => Feature(s).GetProperty("log").EnumerateArray().Any(l => l.GetString() == "action:t1:Try again"));
+            Assert.Equal(1, Feature(await app.StateAsync()).GetProperty("external").GetArrayLength()); // it did not go by itself
+            await Listed(app, "transfers.action:0:Remove");
+            await app.InvokeAsync("transfers.action:0:Remove");
+            await app.WaitUntilStateAsync("dismissed", s => Feature(s).GetProperty("external").GetArrayLength() == 0);
+            await app.WaitUntilAsync("the ring gone", e => e.WithId("toolbar.transfers") == null);
+        });
+    }
+
+    [Fact]
+    public async Task AQuestionMakesTheButtonAppearWithAQuestionLookAndIsNotPausedAwayByClosing()
+    {
+        using var fixture = Files();
+        await SuperExplorerApp.WithAppAsync(fixture.At("To"), async app =>
+        {
+            await External(app, "pause-hook", "x");
+            await External(app, "question", "q1", new() { ["title"] = "Maya’s PC wants to send you a file" });
+            var state = await app.WaitUntilStateAsync("the question", s => Feature(s).GetProperty("questions").GetArrayLength() == 1);
+            var ring = Feature(state).GetProperty("ring");
+            Assert.True(ring.GetProperty("visible").GetBoolean());
+            Assert.True(ring.GetProperty("question").GetBoolean());
+            var elements = await Listed(app, "transfers.question:q1");
+            Assert.Equal("Maya’s PC wants to send you a file", elements.WithId("transfers.question:q1")!.Name);
+
+            // a row beside it: the ring is a ring again, the question stays on top
+            await External(app, "begin", "t2", new() { ["title"] = "Receiving", ["fraction"] = 0.5 });
+            state = await app.WaitUntilStateAsync("both", s => Feature(s).GetProperty("external").GetArrayLength() == 1);
+            Assert.False(Feature(state).GetProperty("ring").GetProperty("question").GetBoolean());
+
+            await External(app, "question-remove", "q1");
+            await External(app, "dismiss", "t2");
+            await app.WaitUntilAsync("nothing left", e => e.WithId("toolbar.transfers") == null);
+        });
+    }
+
     [Fact]
     public async Task CancelLeavesNoHalfWrittenFileAndKeepsTheFinishedOnes()
     {
