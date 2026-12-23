@@ -71,6 +71,16 @@ internal static class NearState
     public static Task<AppState> WaitBtAsync(this SuperExplorerApp app, string what, Func<JsonElement, bool> test) =>
         app.WaitUntilStateAsync(what, s => s.Feature("superdrop").TryGetProperty("bluetooth", out var bt) && test(bt));
 
+    /// <summary>How many Bluetooth samples this PC has taken of <paramref name="id"/> so far: "a while" is judged in samples, never in seconds (a busy machine samples slower).</summary>
+    public static int Samples(this JsonElement bt, string id) => bt.GetProperty("ranges").TryGetProperty(id, out var r) ? r.GetProperty("samples").GetInt32() : 0;
+
+    /// <summary>Waits until <paramref name="id"/> was sampled <paramref name="more"/> more times (the ceiling is only there so a dead radio fails the test).</summary>
+    public static async Task<AppState> SampledAsync(this SuperExplorerApp app, string id, int more)
+    {
+        var start = (await app.Drop()).Bt().Samples(id);
+        return await app.WaitUntilStateAsync($"{more} more samples of {id[..4]}", s => s.Feature("superdrop").Bt().Samples(id) >= start + more, TimeSpan.FromSeconds(90));
+    }
+
     public static double? Metres(this JsonElement bt, string id)
     {
         foreach (var k in bt.GetProperty("known").EnumerateArray()) if (k.GetProperty("id").GetString() == id) return k.GetProperty("metres").GetDouble();

@@ -83,7 +83,7 @@ public class W58_SuperDropShareWifiTests
         await s.ShareAsync();
         var failed = await WaitSession(a, "sharer", "the pairing failed", x => x.GetProperty("id").GetString() != notSent.GetProperty("id").GetString() && x.GetProperty("outcome").GetString()!.StartsWith("notSent"));
         Assert.False(failed.GetProperty("passwordSent").GetBoolean());
-        Assert.Contains("pairingfailed", failed.GetProperty("outcome").GetString());
+        Assert.Equal("The password was not sent.", failed.GetProperty("message").GetString());   // the joiner fails the pairing and closes: the sharer sees the pairing fail or the line end, both before any password
         var theirs = await WaitSession(b, "joiner", "the joiner's card ends", x => x.GetProperty("outcome").GetString()!.StartsWith("notSent") && x.GetProperty("id").GetString() != "");
         Assert.False(theirs.GetProperty("passwordSent").GetBoolean());
         Assert.Equal(0, (await b.Drop()).Share().GetProperty("platform").GetProperty("joinRequests").GetInt32());

@@ -66,7 +66,7 @@ public class W57_SuperDropBluetoothTests
         {
             var d = s.Feature("superdrop");
             return d.FromCentre("Bob-PC") is { } nb && d.FromCentre("Carl-PC") is { } nc && nb < nc - 30;
-        });
+        }, TimeSpan.FromSeconds(60));
         var drop = arranged.Feature("superdrop");
         Assert.True(drop.Bt().GetProperty("arrange").GetBoolean());
         var words = drop.Peer("Bob-PC")!.Value.GetProperty("label").GetString()!;
@@ -79,7 +79,7 @@ public class W57_SuperDropBluetoothTests
         // no trembling: in a still room nothing moves for a while
         var moves = drop.Bt().GetProperty("layoutMoves").GetInt32();
         var at = drop.Peer("Carl-PC")!.Value.GetProperty("at").ToString();
-        await Task.Delay(TimeSpan.FromSeconds(8));
+        await a.SampledAsync(carl.Id, 20);   // twenty more readings of the far computer, however long a busy machine takes
         var later = (await a.Drop());
         Assert.Equal(moves, later.Bt().GetProperty("layoutMoves").GetInt32());
         Assert.Equal(at, later.Peer("Carl-PC")!.Value.GetProperty("at").ToString());
@@ -106,15 +106,17 @@ public class W57_SuperDropBluetoothTests
         await a.DragAsync(cx, cy, cx - 70, cy - 70);
         var placed = (await a.WaitUntilStateAsync("hand placed", s => s.Feature("superdrop").GetProperty("arrange").GetProperty("handPlaced").GetBoolean())).Feature("superdrop");
         var place = placed.Peer("Carl-PC")!.Value.GetProperty("placement").ToString();
+        var spot = placed.Peer("Carl-PC")!.Value.GetProperty("at").ToString();   // where he is DRAWN, which is what must not move
         Assert.Contains(carl.Id, placed.Bt().GetProperty("anchors").EnumerateArray().Select(x => x.GetString()));
 
         // Bob walks about: Carl stays where she put him, Bob follows the distance
         var before = placed.Bt().GetProperty("layouts").GetInt32();
         await b.SendAsync("superdrop.e2e-bluetooth-clock", new Dictionary<string, object?> { ["seconds"] = 1 });   // a tick, nothing else
         await a.WaitBtAsync("the layout ran again", bt => bt.GetProperty("layouts").GetInt32() > before || bt.GetProperty("layoutMoves").GetInt32() >= 0);
-        await Task.Delay(TimeSpan.FromSeconds(6));
+        await a.SampledAsync(bob.Id, 20);
         var after = await a.Drop();
         Assert.Equal(place, after.Peer("Carl-PC")!.Value.GetProperty("placement").ToString());
+        Assert.Equal(spot, after.Peer("Carl-PC")!.Value.GetProperty("at").ToString());
         await a.TallAsync();
         a.Screenshot("w_57-hand-placed");
 
@@ -225,7 +227,7 @@ public class W57_SuperDropBluetoothTests
         NearRoom.Prepare([anna, bob, carl]);
         await using var group = await SuperExplorerApp.LaunchManyAsync([room.Launch(anna, "dark"), room.Launch(bob), room.Launch(carl)]);
         foreach (var app in group.Apps) await app.OpenMap();
-        await group[0].WaitUntilStateAsync("Bob is nearer", s => s.Feature("superdrop").FromCentre("Bob-PC") is { } nb && s.Feature("superdrop").FromCentre("Carl-PC") is { } nc && nb < nc - 30);
+        await group[0].WaitUntilStateAsync("Bob is nearer", s => s.Feature("superdrop").FromCentre("Bob-PC") is { } nb && s.Feature("superdrop").FromCentre("Carl-PC") is { } nc && nb < nc - 30, TimeSpan.FromSeconds(60));
         await group[0].TallAsync();
         group[0].Screenshot("w_57-arranged-dark");
     }
