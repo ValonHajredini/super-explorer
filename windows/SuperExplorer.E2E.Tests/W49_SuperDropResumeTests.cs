@@ -70,10 +70,14 @@ public class W49_SuperDropResumeTests
             await receiver.QuitAsync(); // quitting is a pause, never a cancel
 
             await StatusIs(sender, "Paused", 30);
+            // the computer that went away stays on the map, grey, with the words (and "Looking for computers…" is not shown)
+            var held = await sender.WaitUntilAsync("the computer stays", e => e.WithId("superdrop.status:" + officeId) is { } x && x.Name!.StartsWith("Paused"), TimeSpan.FromSeconds(20));
+            Assert.Null(held.WithId("superdrop.empty"));
+            sender.Screenshot("w_49-paused");
             Assert.Contains("Office-PC", await RowLine(sender));
             Assert.True(await sender.CommandAsync("transfers.show"));
             await sender.WaitForElementAsync("transfers.title:0");
-            sender.Screenshot("w_49-paused");
+            sender.Screenshot("w_49-paused-row");
 
             receiver = await SuperExplorerApp.LaunchAsync(b.Path, home: homeB.Path, userData: userB.Path, env: envB);
             await receiver.OpenMap();
