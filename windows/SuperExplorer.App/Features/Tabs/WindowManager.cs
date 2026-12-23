@@ -268,6 +268,7 @@ public sealed class WindowManager(AppServices services, AppRegistry registry)
     /// <summary>Closes every window; all of them come back next time.</summary>
     public void Exit()
     {
+        Features.OpenFromOutside.SingleInstance.BeginClosing(); // a launch that arrives from now on is told "closing" and waits for the place
         SaveNow(stop: true);
         TerminalService.For(services).EndAll();
         foreach (var window in windows.ToList()) window.Close();
