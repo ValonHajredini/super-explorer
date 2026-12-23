@@ -24,6 +24,9 @@ public sealed record SuperDropMenuContribution(string Id, int Order, string Titl
     public Func<SuperDropPeerView, bool>? When { get; init; }
 }
 
+/// <summary>Members another lane adds to the test state <c>features.superdrop</c> (the send lane's <c>incoming</c>, <c>outgoing</c>, <c>history</c>…).</summary>
+public sealed record SuperDropStateContribution(string Id, int Order, Func<WindowContext, IReadOnlyDictionary<string, object?>> Provide) : IContribution;
+
 /// <summary>One line under the map, with the buttons it offers. <see cref="Order"/>: the lowest shows; the others wait their turn.</summary>
 public sealed record SuperDropNotice(string Id, int Order, string Text, string Glyph = "\uE946")
 {
@@ -43,6 +46,7 @@ public static class SuperDropSeams
     public static ContributionList<SuperDropNodeContribution> NodeBelow { get; } = new();
     public static ContributionList<SuperDropCardContribution> TopCards { get; } = new();
     public static ContributionList<SuperDropMenuContribution> NodeMenu { get; } = new();
+    public static ContributionList<SuperDropStateContribution> StateExtras { get; } = new();
 
     /// <summary>"Send Files…" of a computer (the send lane sets it; null = the map offers no such button).</summary>
     public static Func<WindowContext, SuperDropPeerView, Task>? SendFiles { get; set; }
