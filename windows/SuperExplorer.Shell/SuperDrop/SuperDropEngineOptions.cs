@@ -1,0 +1,73 @@
+using SuperExplorer.Core.SuperDrop;
+
+namespace SuperExplorer.Shell.SuperDrop;
+
+/// <summary>What this process says it can do in its hello (§9.2). A member is true only when its section works completely (brief, "Capabilities are earned").</summary>
+public sealed record SuperDropEngineCapabilities
+{
+    public bool Resume { get; init; }
+    public bool Pair { get; init; }
+    /// <summary>1 … 4 (more than 1 needs <see cref="Resume"/>).</summary>
+    public int Lines { get; init; } = 1;
+    public static readonly SuperDropEngineCapabilities None = new();
+}
+
+/// <summary>Waits, in one place so tests can make them short. The defaults are the rule book's.</summary>
+public sealed class SuperDropEngineTimings
+{
+    public TimeSpan Hello { get; init; } = TimeSpan.FromSeconds(SuperDropReceiving.HelloSeconds);
+    /// <summary>How long a question waits for the person (§9.6).</summary>
+    public TimeSpan Answer { get; init; } = TimeSpan.FromSeconds(SuperDropReceiving.AnswerSeconds);
+    /// <summary>Silence that ends a line without §13 (§9.3 rule 12).</summary>
+    public TimeSpan Idle { get; init; } = TimeSpan.FromSeconds(SuperDropReceiving.IdleSeconds);
+    /// <summary>With §13: a line silent this long (bytes, not frames) is dead; pings go this often.</summary>
+    public TimeSpan Dead { get; init; } = TimeSpan.FromSeconds(SuperDropResume.DeadSeconds);
+    public TimeSpan Ping { get; init; } = TimeSpan.FromSeconds(SuperDropResume.PingSeconds);
+    public TimeSpan Pairing { get; init; } = TimeSpan.FromMinutes(2);
+    /// <summary>A paused transfer's wait before attempt n (0 = the first retry).</summary>
+    public Func<int, TimeSpan> RetryDelay { get; init; } = n => TimeSpan.FromSeconds(SuperDropResume.RetryDelay(n));
+    public TimeSpan ContactLimit { get; init; } = SuperDropResume.ContactLimit;
+}
+
+/// <summary>Everything the engine is given. No app type, no UI type: the app and the tray helper both make one.</summary>
+public sealed class SuperDropEngineOptions
+{
+    public required SuperDropIdentity Identity { get; init; }
+    /// <summary>The name this computer says in its hello (read at each line, so a rename takes effect).</summary>
+    public required Func<string> Name { get; init; }
+    public string Os { get; init; } = "windows";
+    /// <summary>The roads to a found computer, from discovery or a typed address (best first). Empty = not reachable.</summary>
+    public required Func<SuperDropId, IReadOnlyList<SuperDropEndpoint>> Endpoints { get; init; }
+    /// <summary>What the map knows of a computer (name, system); null = not on the map.</summary>
+    public Func<SuperDropId, SuperDropPeerRef?>? KnownPeer { get; init; }
+    public required SuperDropAdmitter Admitter { get; init; }
+    public required SuperDropTrustStore Trust { get; init; }
+    /// <summary>Where received items land: asked at each question (§16.6 resolves it).</summary>
+    public required Func<string> ReceiveFolder { get; init; }
+    /// <summary>The user data folder: the engine keeps its records, ledger and finished list under <c>superdrop</c> in it.</summary>
+    public required string UserDataFolder { get; init; }
+    public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
+    public SuperDropEngineCapabilities Capabilities { get; init; } = SuperDropEngineCapabilities.None;
+    public SuperDropEngineTimings Timings { get; init; } = new();
+    public SuperDropNameRules ReceiveRules { get; init; } = SuperDropNameRules.Windows;
+    /// <summary>true = the listener is on 127.0.0.1 only (tests, e2e).</summary>
+    public bool LoopbackOnly { get; init; }
+    public int? PreferredPort { get; init; }
+    public string? AppVersion { get; init; }
+    /// <summary>Answers an incoming question without a card when it returns <see cref="SuperDropAnswer.Accept"/> (§16.7): given the ID the handshake proved.</summary>
+    public Func<SuperDropId, bool>? AcceptWithoutAsking { get; init; }
+    /// <summary>Told when a power request is needed (true) or not (false). Default: SetThreadExecutionState (keeps Windows awake while a transfer runs).</summary>
+    public ISuperDropKeepAwake? KeepAwake { get; init; }
+    /// <summary>Space and the biggest file of the volume receiving: default reads the disk. A test can stand in.</summary>
+    public Func<string, SuperDropVolumeFactsLite>? Volume { get; init; }
+}
+
+/// <summary>Free bytes and the biggest single file of a volume (null = not known).</summary>
+public sealed record SuperDropVolumeFactsLite(long? FreeBytes, long? MaxFileSize);
+
+/// <summary>Keeps Windows awake while something is going on.</summary>
+public interface ISuperDropKeepAwake
+{
+    /// <summary>One more transfer needs the PC awake; dispose to let go.</summary>
+    IDisposable Hold();
+}
