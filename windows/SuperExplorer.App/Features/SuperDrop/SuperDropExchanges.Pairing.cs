@@ -1,3 +1,4 @@
+using System.Net;
 using SuperExplorer.App.Features.Transfers;
 using SuperExplorer.App.Model;
 using SuperExplorer.Core.SuperDrop;
@@ -104,12 +105,75 @@ public sealed partial class SuperDropExchanges
             {
                 var hello = result.Hello;
                 service.AddByAddress(found.Id, found.Name, found.Os, endpoint, hello?.Versions.DefaultIfEmpty(1).Max() ?? 1, hello?.OldestVersion ?? 1, hello?.AppVersion);
+                RememberTyped(found, endpoint, hello?.AppVersion);
                 sentence = null;
             }
         }
+        Log.Write("connect", result.Found?.Id.Short, sentence is null ? "found" : result.Incompatible is not null ? "incompatible" : "not reached");
+        Log.Engine(engine.LogLines);
         ConnectLog.Add(new { address = typed.Trim(), found = result.Found?.Id.Text, name = result.Found?.Name, sentence, incompatible = result.Incompatible is not null });
         SuperDropSeams.Refresh();
         Changed?.Invoke();
         return sentence;
+    }
+
+    // ---- typed computers come back by themselves (§19.4)
+
+    private SuperDropTypedStore TypedStore => new(new SuperDropSettingsFiles(services.Environment.UserData));
+    public int TypedRetries { get; private set; }
+    public int TypedRetriesSkipped { get; private set; }
+    public List<string> TypedRetryLog { get; } = [];
+
+    private IReadOnlyList<string> CurrentNetworks() =>
+        service?.Links.Select(l => l.Link.Fingerprint).Where(f => !string.IsNullOrEmpty(f)).Select(f => f!).Distinct().ToList() ?? [];
+
+    /// <summary>A computer found by a typed address is remembered by its ID, with the networks it answered on (an entry with none is never tried again by itself).</summary>
+    private void RememberTyped(SuperDropPeerRef found, IPEndPoint endpoint, string? appVersion)
+    {
+        try
+        {
+            TypedStore.Update(book => book.Remember(new SuperDropTypedEntry
+            {
+                Id = found.Id, Name = found.Name, OS = found.Os, Address = endpoint.ToString(), LastSeen = DateTimeOffset.UtcNow,
+                AppVersion = appVersion, Networks = SuperDropTypedEntry.CleanNetworks(CurrentNetworks()),
+            }));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void RetryTypedLater()
+    {
+        // never for a person who never used Super Drop: the engine only exists once the service started, and the book is empty until a typed address worked
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(IsE2E ? 500 : 3000).ConfigureAwait(false); // the networks are read again first
+            queue.TryEnqueue(() => _ = RetryTypedAsync());
+        });
+    }
+
+    /// <summary>Tries each remembered typed computer that §19.4 allows (never when this PC is Nobody; only trusted ones when "trusted only"; only on a network it answered on).</summary>
+    private async Task RetryTypedAsync()
+    {
+        if (engine is null || service is null) return;
+        var networks = CurrentNetworks();
+        var trusted = service.Trust.Book();
+        foreach (var entry in TypedStore.Book().Entries.ToList())
+        {
+            if (!SuperDropTypedRetry.MayRetry(entry, service.Visibility, trusted.IsTrusted(entry.Id), networks)) { TypedRetriesSkipped++; continue; }
+            if (service.Peers.Any(p => p.Id == entry.Id && !service.IsAddedByAddress(p.Id))) continue; // it is on the map already
+            TypedRetries++;
+            Log.Write("typed-retry", entry.Id.Short);
+            SuperDropConnectResult result;
+            try { result = await engine.ConnectAsync(entry.Address); }
+            catch (Exception) { continue; }
+            // the line shows our certificate to whatever answers there: only the computer remembered is taken (a different ID adds nothing)
+            if (result.Found is { } found && found.Id == entry.Id && result.Endpoint is { } endpoint && result.Incompatible is null)
+            {
+                service.AddByAddress(found.Id, found.Name, found.Os, endpoint, result.Hello?.Versions.DefaultIfEmpty(1).Max() ?? 1, result.Hello?.OldestVersion ?? 1, result.Hello?.AppVersion);
+                TypedRetryLog.Add(found.Id.Short);
+            }
+        }
+        SuperDropSeams.Refresh();
+        Changed?.Invoke();
     }
 }

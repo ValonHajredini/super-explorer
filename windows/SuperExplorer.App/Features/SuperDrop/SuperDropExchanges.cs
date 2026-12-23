@@ -85,6 +85,10 @@ public sealed partial class SuperDropExchanges
     }
 
     public IReadOnlyList<WindowContext> Windows => windows;
+    /// <summary>What Super Drop did, in <c>superdrop.log</c> beside the settings (see <see cref="SuperDropLog"/>).</summary>
+    public SuperDropLog Log => log ??= new SuperDropLog(System.IO.Path.Combine(services.Environment.UserData, "superdrop.log"));
+    private SuperDropLog? log;
+
     public WindowContext? Front => windows.FirstOrDefault(w => !w.IsClosed && w.Host is not null) ?? windows.FirstOrDefault();
 
     // ---- making the engine
@@ -95,13 +99,14 @@ public sealed partial class SuperDropExchanges
         owner.KeepOnMap = id => engine?.Outgoing.Any(o => o.Peer.Id == id && IsPaused(o)) == true || engine?.Incoming.Any(i => i.Peer.Id == id && IsPaused(i)) == true;
         history = new SuperDropHistoryStore(new SuperDropSettingsFiles(services.Environment.UserData), isApp: true);
         engine = new SuperDropEngine(Options(owner));
+        Log.Write("start", owner.Identity?.Id.Short, "version " + typeof(SuperDropExchanges).Assembly.GetName().Version);
         InstallNotifier();
         UpdateNotificationNotice();
-        engine.ListChanged += () => queue.TryEnqueue(SyncAll);
+        engine.ListChanged += () => queue.TryEnqueue(() => { SyncAll(); Log.Engine(engine?.LogLines ?? []); });
         engine.QuestionAsked += incoming => queue.TryEnqueue(() => { Watching(incoming); Sync(incoming); });
         engine.PairingAsked += info => queue.TryEnqueue(() => OnPairing(info));
         owner.TrustWithdrawn += id => engine?.Forget(id);
-        owner.NetworkChanged += _ => engine?.NetworkChanged(); // a wake or a new network: lines that were retrying hurry (§13)
+        owner.NetworkChanged += reason => { Log.Write("network", null, reason.ToString()); engine?.NetworkChanged(); RetryTypedLater(); }; // a wake or a new network: lines that were retrying hurry (§13), typed computers are tried again (§19.4)
         engine.PeerSeen += seen => queue.TryEnqueue(() => OnPeerSeen(seen));
         if (!pauseHookAdded)
         {
@@ -113,6 +118,7 @@ public sealed partial class SuperDropExchanges
                 catch (Exception e) when (e is AggregateException or ObjectDisposedException or InvalidOperationException) { }
             });
         }
+        RetryTypedLater(); // at launch: the remembered typed computers, once the networks have been read
         return new EngineHost(engine, loopbackOnly: IsE2E);
     }
 
@@ -269,6 +275,10 @@ public sealed partial class SuperDropExchanges
 
     private static bool IsOver(SuperDropOutgoing t) => t.State is SuperDropOutgoingState.Sent or SuperDropOutgoingState.Declined or SuperDropOutgoingState.NoAnswer
         or SuperDropOutgoingState.Cancelled or SuperDropOutgoingState.Failed;
+
+    /// <summary>A transfer with this computer is paused or has no contact.</summary>
+    public bool HasWaitingTransfer(SuperDropId id) =>
+        engine?.Outgoing.Any(o => o.Peer.Id == id && IsPaused(o)) == true || engine?.Incoming.Any(i => i.Peer.Id == id && IsPaused(i)) == true;
 
     private static bool IsPaused(SuperDropTransferBase t) => t is SuperDropIncoming { State: SuperDropIncomingState.Paused or SuperDropIncomingState.NoContact }
         or SuperDropOutgoing { State: SuperDropOutgoingState.Paused or SuperDropOutgoingState.NoContact };
@@ -479,6 +489,7 @@ public sealed partial class SuperDropExchanges
             _ => [],
         };
         IEnumerable<string> paths = t switch { SuperDropIncoming i => i.SavedPaths, SuperDropOutgoing o => o.Sources, _ => [] };
+        Log.Write(incoming ? "received" : "sent", t.Peer.Id.Short, outcome.ToString());
         history.Record(new SuperDropHistoryEntry(t.TransferId, DateTimeOffset.UtcNow, incoming ? SuperDropDirection.Received : SuperDropDirection.Sent, outcome,
             t.Peer.Id.Text, peer, names, t.TotalBytes > 0 ? t.TotalBytes : t.Offer?.Size ?? 0,
             outcome == SuperDropOutcome.Failed ? EndSentence(t, peer) : null, paths));
@@ -495,6 +506,7 @@ public sealed partial class SuperDropExchanges
     {
         var counted = engine?.Answer(incoming.TransferId, answer, route) ?? false;
         Answers++;
+        Log.Write("answer", incoming.Peer.Id.Short, route.ToString().ToLowerInvariant() + " " + answer.ToString().ToLowerInvariant());
         AnswerLog.Add(new { transferId = incoming.TransferId, via = route.ToString().ToLowerInvariant(), outcome = answer.ToString().ToLowerInvariant(), counted });
         Sync(incoming);
         return counted;

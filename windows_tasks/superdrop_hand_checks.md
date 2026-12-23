@@ -9,7 +9,7 @@ You need: this Windows PC and one Mac, both on the same Wi-Fi or the same cable,
 **On the Windows PC**
 1. Open Super Explorer. Press **Ctrl+Shift+R** (or Go ▸ Super Drop). A tab opens with this PC in the middle.
 2. Windows may ask about the firewall. Press **Allow**, and tick **Private networks**; also tick **Public networks** if this PC's network is set to Public. If you press Cancel, nothing will find this PC (see "If they do not see each other").
-3. Look at the line under this PC's name. It should say "Visible to everyone". If it says "Hidden: this network is set to Public in Windows", press the choice next to it that lets everyone here see this PC (Super Drop hides itself on a Public network until you say so).
+3. Look at the bar at the bottom of the map: the choice of who can see this PC. It should say "Everyone here". If it says "Nobody" (Super Drop hides itself on a Public network until you say so), press it and choose "Everyone here".
 
 **On the Mac**
 4. Open Super Explorer and press **⇧⌘R** (Go ▸ Super Drop).
@@ -42,13 +42,17 @@ Try these in order. After each, wait ten seconds.
 1. **Same network?** Both on the same Wi-Fi name or the same router. A guest Wi-Fi often stops computers talking to each other.
 2. **Windows firewall.** Settings ▸ Windows Security ▸ Firewall & network protection ▸ Allow an app through firewall. Find **Super Explorer** and tick both Private and Public. If there are two entries or a "Block" one, remove them and open Super Explorer again so Windows asks again.
 3. **Public network.** On the Windows PC, Settings ▸ Network & Internet ▸ your Wi-Fi ▸ set the network profile to **Private**. Or press the choice on the map that makes this PC visible on this network.
-4. **Hidden.** Settings ▸ Super Drop ▸ "Who can see this PC": it must be "Everyone here" (or "Only computers I trust" if you already trust each other). "Nobody" hides it. The Mac has the same setting.
+4. **Hidden.** The bar at the bottom of the map (or Settings ▸ Super Drop ▸ "Who can see this PC"): it must be "Everyone here" (or "Only computers I trust" if you already trust each other). "Nobody" hides it. The Mac has the same setting.
 5. **The checklist.** On the map press **Don't see a computer?**: it names the first thing wrong (Super Drop running, firewall, network, VPN, visibility, found, versions) and has one button for it. A **VPN** can hide the local network: switch it off for the test.
 6. **Mac permission.** System Settings ▸ Privacy & Security ▸ Local Network: Super Explorer must be on.
 7. **Type the address.** On the Windows PC choose **Connect to a computer by address…** and type the Mac's address, for example `192.168.1.20` (Mac: System Settings ▸ Wi-Fi ▸ Details ▸ IP address). The default port is 45871; add it only if you changed it (`192.168.1.20:45871`). It tells you in words what went wrong. Do the same on the Mac with this PC's address (Settings ▸ Network on Windows, or `ipconfig` in a terminal).
 8. **Different versions.** If one says "Needs an update", update the older one.
 
 If two computers see each other only one way, the firewall of the side that is not seen is the usual cause.
+
+## What to send back when it fails
+
+Send two things: (1) **the first line of "Don't see a computer?" that is not ticked** (word for word, it names the step), and (2) the file **`superdrop.log`**. It is in the app's data folder, by default `%LocalAppData%\Super Explorer\superdrop.log` (type that into the Explorer address bar). It is written in the installed app too (the older `app.log` exists only in test runs). It holds times, the first 8 characters of computer IDs, the step ("start", "network", "connect", "answer", "sent", "received", "typed-retry", the engine's own lines) and the kind of an error. It never holds file names, paths, computer names, addresses, keys or passwords, and never grows past 1 MB (a full log starts again).
 
 ## Part 2. The other hand checks, most important first
 
@@ -63,6 +67,6 @@ If two computers see each other only one way, the firewall of the side that is n
 9. **A real Mac's tags and permissions** arriving on Windows and going back (Part 1 plus: send a Mac file with a colour tag to Windows and back; the tag must still be there).
 10. **Bluetooth arrange-by-distance** (Settings ▸ Super Drop ▸ Bluetooth): on this PC the Bluetooth adapter listens but did not start advertising, so only one-way hearing is expected; with two PCs or a Mac and a PC the map should put the nearer one nearer. Windows asks for Bluetooth access the first time.
 11. **Share Wi-Fi** between two spare computers on different networks (never your main Wi-Fi first): the password is asked on the sharing PC, both people press, the other computer joins. Windows asks for Location the first time. Watch that **no real Wi-Fi is changed** on the PC that shares.
-12. **A computer out of reach seen through another** (w_60): only the drawing of "Reached through NAME" exists (on the near branch, not merged yet). Asking through the other computer is not built.
+12. **A computer out of reach seen through another** (w_60): the drawing of "Reached through NAME" is merged. Asking through the other computer is not built.
 13. **Dark mode and a high-contrast theme** on the map, the card and the settings page.
 14. **Install and update** with the real installer: Super Drop works after an install, the firewall rule belongs to the installed `.exe`, and the helper starts after an update.

@@ -88,6 +88,28 @@ public sealed class SuperDropQuestionCard : ContentControl
         head.Children.Add(heading);
         column.Children.Add(head);
 
+        // the code (§14.3): its own quiet block above what is asked, so it is clear which pair answers what
+        var pairing = incoming.Pairing;
+        if (pairing is { Code: { } code } && !incoming.PeerTrusted)
+        {
+            var quiet = new StackPanel { Spacing = 4 };
+            quiet.Children.Add(Text($"Is it really {peer}?", "CaptionTextBlockStyle", "TextFillColorSecondaryBrush"));
+            quiet.Children.Add(Text(pairing.Result is null ? SuperDropTrustText.CodeLine(code, peer) : "Code " + code, "BodyTextBlockStyle", "TextFillColorPrimaryBrush", Id("code")));
+            if (pairing.Result is { } result)
+                quiet.Children.Add(Text(PairingWords.Result(result, peer), "CaptionTextBlockStyle", result.Kind == SuperDropPairingResultKind.Trusted ? "SystemFillColorSuccessBrush" : "SystemFillColorCautionBrush", Id("pair-message")));
+            else if (pairing.NeedsPress)
+            {
+                var presses = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                var no = Button("They don’t match", Id("no-match"), () => exchanges.Engine?.PairingPress(pairing.Id, false));
+                var yes = Button("They match", Id("match"), () => exchanges.Engine?.PairingPress(pairing.Id, true));
+                foreach (var small in new[] { no, yes }) { small.FontSize = 12; small.Padding = new Thickness(8, 2, 8, 2); small.MinHeight = 26; presses.Children.Add(small); }
+                quiet.Children.Add(presses);
+            }
+            else if (pairing.MyPress == true) quiet.Children.Add(Text(SuperDropTrustText.WaitingForThem(peer), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush", Id("waiting")));
+            column.Children.Add(quiet);
+            column.Children.Add(new Border { Height = 1, Background = SuperDropLook.Brush(this, "DividerStrokeColorDefaultBrush"), Margin = new Thickness(0, 2, 0, 2) });
+        }
+
         // what
         if (offer is not null) column.Children.Add(Items(offer));
         if (incoming.Offer is { } o && !incoming.HasRoom)
@@ -109,30 +131,16 @@ public sealed class SuperDropQuestionCard : ContentControl
         if (view?.LookalikeOf is { } twin)
             column.Children.Add(Text(SuperDropTrustText.LookalikeWarning(twin), "CaptionTextBlockStyle", "SystemFillColorCautionBrush", Id("lookalike")));
 
-        // the code (§14.3): both people compare it, whatever they do with the file
-        var pairing = incoming.Pairing;
-        if (pairing is { Code: { } code } && !incoming.PeerTrusted)
-        {
-            column.Children.Add(Text(pairing.Result is null ? SuperDropTrustText.CodeLine(code, peer) : "Code " + code, "BodyTextBlockStyle", "TextFillColorPrimaryBrush", Id("code")));
-            if (pairing.Result is { } result)
-                column.Children.Add(Text(PairingWords.Result(result, peer), "CaptionTextBlockStyle", result.Kind == SuperDropPairingResultKind.Trusted ? "SystemFillColorSuccessBrush" : "SystemFillColorCautionBrush", Id("pair-message")));
-            else if (pairing.NeedsPress)
-            {
-                var presses = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                presses.Children.Add(Button("They don’t match", Id("no-match"), () => exchanges.Engine?.PairingPress(pairing.Id, false)));
-                presses.Children.Add(Button("They match", Id("match"), () => exchanges.Engine?.PairingPress(pairing.Id, true)));
-                column.Children.Add(presses);
-            }
-            else if (pairing.MyPress == true) column.Children.Add(Text(SuperDropTrustText.WaitingForThem(peer), "CaptionTextBlockStyle", "TextFillColorSecondaryBrush", Id("waiting")));
-        }
-
         // Block · Decline · Accept
         var buttons = new Grid { Margin = new Thickness(0, 4, 0, 0) };
         buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         if (!incoming.PeerTrusted)
         {
-            var block = Button("Block", Id("block"), () => { exchanges.Answer(incoming, SuperDropAnswer.Decline, Route); SuperDropService.For(exchanges.Services).Block(incoming.Peer.Id); });
+            var block = new HyperlinkButton { Content = "Block", FontSize = 12, Padding = new Thickness(2, 2, 2, 2), VerticalAlignment = VerticalAlignment.Center }; // a quiet text button, away from the answer
+            AutomationProperties.SetAutomationId(block, Id("block"));
+            AutomationProperties.SetName(block, "Block");
+            block.Click += (_, _) => { exchanges.Answer(incoming, SuperDropAnswer.Decline, Route); SuperDropService.For(exchanges.Services).Block(incoming.Peer.Id); };
             block.HorizontalAlignment = HorizontalAlignment.Left;
             buttons.Children.Add(block);
         }
@@ -330,8 +338,8 @@ public sealed class SuperDropPairingStartedCard : ContentControl
 
 internal static class SuperDropQuestionWords
 {
-    /// <summary>The system as a person reads it ("PC" where the Mac's words say "Mac").</summary>
-    public static string System(string token) => token.StartsWith("win", StringComparison.OrdinalIgnoreCase) ? "PC" : token.Equals("mac", StringComparison.OrdinalIgnoreCase) ? "Mac" : token;
+    /// <summary>The system as a person reads it ("Windows" and "Mac", as the map says them).</summary>
+    public static string System(string token) => token.StartsWith("win", StringComparison.OrdinalIgnoreCase) ? "Windows" : token.Equals("mac", StringComparison.OrdinalIgnoreCase) ? "Mac" : token;
 }
 
 internal static class PairingWords
