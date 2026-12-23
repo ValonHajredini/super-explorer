@@ -27,6 +27,7 @@ public static class UndoWording
             JournalOp.Duplicate => Of("Duplicate"),
             JournalOp.Compress => Of("Compress"),
             JournalOp.Extract => Of("Extract"),
+            JournalOp.Receive => Of("Receive"),
             JournalOp.NewFolder => count == 1 ? "New folder" : $"New folder × {count}",
             JournalOp.NewFile => count == 1 ? "New file" : $"New file × {count}",
             JournalOp.Recycle => count == 1 ? "Delete" : $"Delete of {count} items",
