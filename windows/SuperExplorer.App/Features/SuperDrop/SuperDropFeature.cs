@@ -15,7 +15,7 @@ public sealed class SuperDropFeature : Feature
 {
     public override void Register(AppRegistry app)
     {
-        app.Views.Add(new ViewContribution(PaneViewModes.SuperDrop, 91, "Super Drop", pane => new SuperDropMapView(pane)) { HidesPreviewPane = true });
+        app.Views.Add(new ViewContribution(PaneViewModes.SuperDrop, 91, "Super Drop", pane => { try { return new SuperDropMapView(pane); } catch (Exception e) { pane.Window.Services.Log.Write("superdrop view failed: " + e); throw; } }) { HidesPreviewPane = true });
 
         // a launch brings Super Drop back by itself, but only for a person who opened it before
         app.Overlays.Add(new OverlayContribution("superdrop.host", 91, window =>
@@ -30,7 +30,8 @@ public sealed class SuperDropFeature : Feature
             {
                 Glyph = "\uE702", ToolTip = "See the computers around you and send them files",
                 IsCurrent = window.Model.ActivePane.IsSuperDrop,
-                Activate = () => SuperDropActions.OpenAsync(window),
+                // the sidebar selects the current row by itself, which "activates" it: it must then do nothing
+                Activate = () => window.Model.ActivePane.IsSuperDrop ? Task.CompletedTask : SuperDropActions.OpenAsync(window),
             },
         ]))
         {
@@ -44,7 +45,7 @@ public sealed class SuperDropFeature : Feature
         });
 
         // ---- opening, the two forms
-        app.Commands.Add(new Command("superdrop.open", 600, "Super Drop", c => SuperDropActions.OpenAsync(c.Window))
+        app.Commands.Add(new Command("superdrop.open", 600, "Super Drop", c => { try { return SuperDropActions.OpenAsync(c.Window); } catch (Exception e) { c.Window.Services.Log.Write("superdrop open failed: " + e); throw; } })
         {
             Keys = KeyChord.Parse("ctrl+shift+r"),
             Menu = new MenuPlacement("Go", 30),
@@ -161,7 +162,7 @@ public sealed class SuperDropFeature : Feature
                 whyNot = p.WhyNot, visibility = p.Hello.Visibility.ToString().ToLowerInvariant(), colour = p.Hello.Colour,
                 endpoints = service.EndpointsOf(p.Id).Count, at = map?.Describe(p.Id),
             }).ToList(),
-            arrange = new { handPlaced = service.HasHandPlaced, resets = service.Resets, shrink = map?.Shrink, centre = map?.Centre is { } c ? new { x = c.Cx, y = c.Cy } : null },
+            arrange = new { handPlaced = service.HasHandPlaced, resets = service.Resets, shrink = map is null ? 0 : SuperDropMapView.Fin(map.Shrink), centre = map?.Centre is { } c ? new { x = SuperDropMapView.Fin(c.Cx), y = SuperDropMapView.Fin(c.Cy) } : null },
             map = map?.Describe(),
             receiveFolder = resolution is null ? null : new
             {

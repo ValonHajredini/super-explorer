@@ -79,7 +79,7 @@ public sealed class SuperDropPlaceholderListener(bool loopbackOnly) : ISuperDrop
 }
 
 /// <summary>Finds nobody and announces nothing: an e2e app with no network folder, and a build that has no real transport yet.</summary>
-public sealed class SuperDropSilentTransport(string? problem = null) : ISuperDropTransport
+public sealed class SuperDropQuietTransport(string? problem = null) : ISuperDropTransport
 {
     public event Action<SuperDropFoundService>? Found { add { } remove { } }
     public event Action<string>? Gone { add { } remove { } }
@@ -89,115 +89,6 @@ public sealed class SuperDropSilentTransport(string? problem = null) : ISuperDro
     public Task AnnounceAsync(SuperDropId id, byte[] txt, int port, CancellationToken cancel = default) => Task.CompletedTask;
     public Task WithdrawAsync(CancellationToken cancel = default) => Task.CompletedTask;
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-}
-
-/// <summary>
-/// <b>Only with <c>SE_E2E=1</c> and <c>SE_SUPERDROP_NETWORK_DIR</c></b>: the folder is the network. One file per computer (<c>&lt;instance name&gt;.json</c>: the
-/// hello's TXT bytes, the port, the pid), looked at every 250 ms; a file whose process is gone is a service that went. A stand-in for the platform
-/// lane's directory transport, which replaces it; it carries the same hello bytes through the same decoder.
-/// </summary>
-public sealed class SuperDropFolderTransport : ISuperDropTransport
-{
-    private readonly string folder;
-    private readonly Timer timer;
-    private readonly Dictionary<string, string> known = new(StringComparer.Ordinal);
-    private readonly object gate = new();
-    private string? ownFile;
-    private bool browsing, announcing, disposed;
-
-    public SuperDropFolderTransport(string folder)
-    {
-        this.folder = folder;
-        Directory.CreateDirectory(folder);
-        timer = new Timer(_ => Scan(), null, Timeout.Infinite, Timeout.Infinite);
-    }
-
-    public event Action<SuperDropFoundService>? Found;
-    public event Action<string>? Gone;
-    public event Action<SuperDropTransportStatus>? StatusChanged;
-    public SuperDropTransportStatus Status => new(announcing, browsing);
-
-    public void StartBrowsing()
-    {
-        if (browsing) return;
-        browsing = true;
-        StatusChanged?.Invoke(Status);
-        timer.Change(0, 250);
-    }
-
-    public Task AnnounceAsync(SuperDropId id, byte[] txt, int port, CancellationToken cancel = default)
-    {
-        var file = Path.Combine(folder, id.InstanceName + ".json");
-        var json = JsonSerializer.Serialize(new { txt = Convert.ToBase64String(txt), port, pid = Environment.ProcessId });
-        var temporary = Path.Combine(folder, "." + id.InstanceName + "." + Guid.NewGuid().ToString("N") + ".tmp");
-        File.WriteAllText(temporary, json);
-        File.Move(temporary, file, overwrite: true);
-        ownFile = file;
-        announcing = true;
-        StatusChanged?.Invoke(Status);
-        return Task.CompletedTask;
-    }
-
-    public Task WithdrawAsync(CancellationToken cancel = default)
-    {
-        if (ownFile is { } file) try { File.Delete(file); } catch (IOException) { }
-        ownFile = null;
-        announcing = false;
-        StatusChanged?.Invoke(Status);
-        return Task.CompletedTask;
-    }
-
-    private static bool Alive(int pid)
-    {
-        try
-        {
-            using var process = System.Diagnostics.Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch (ArgumentException) { return false; }
-        catch (InvalidOperationException) { return false; }
-    }
-
-    private void Scan()
-    {
-        lock (gate)
-        {
-            if (disposed) return;
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            string[] files;
-            try { files = Directory.GetFiles(folder, "SD-*.json"); } catch (IOException) { return; }
-            foreach (var file in files)
-            {
-                try
-                {
-                    using var document = JsonDocument.Parse(File.ReadAllBytes(file));
-                    var root = document.RootElement;
-                    var txt = root.GetProperty("txt").GetString()!;
-                    var port = root.GetProperty("port").GetInt32();
-                    if (!Alive(root.GetProperty("pid").GetInt32())) continue; // its app is gone: the service went
-                    var name = Path.GetFileNameWithoutExtension(file);
-                    seen.Add(name);
-                    if (known.TryGetValue(name, out var last) && last == txt + "|" + port) continue;
-                    known[name] = txt + "|" + port;
-                    Found?.Invoke(new SuperDropFoundService(name, Convert.FromBase64String(txt),
-                        [new SuperDropEndpoint(IPAddress.Loopback, port, SuperDropRoadKind.Wifi)]));
-                }
-                catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException or FormatException or InvalidOperationException) { }
-            }
-            foreach (var gone in known.Keys.Where(k => !seen.Contains(k)).ToList())
-            {
-                known.Remove(gone);
-                Gone?.Invoke(gone);
-            }
-        }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        lock (gate) disposed = true;
-        await timer.DisposeAsync();
-        await WithdrawAsync();
-    }
 }
 
 /// <summary>What the connections of this PC are, for §16.5: each with its fingerprint and Windows' category.</summary>

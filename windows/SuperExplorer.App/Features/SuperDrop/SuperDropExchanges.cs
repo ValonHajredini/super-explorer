@@ -132,7 +132,6 @@ public sealed partial class SuperDropExchanges
             LoopbackOnly = IsE2E,
             PreferredPort = int.TryParse(Env("SE_SUPERDROP_DEFAULT_PORT"), out var port) ? port : null,
             AppVersion = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropExchanges).Assembly).Version,
-            AcceptWithoutAsking = id => SuperDropAutoAccept.Applies(id, owner.Trust.Book()),
             Volume = IsE2E ? VolumeStandIn() : null,
         };
     }
@@ -140,11 +139,11 @@ public sealed partial class SuperDropExchanges
     /// <summary>What this app says it can do (brief, "capabilities are earned"): only what the session layer completely does.</summary>
     private static SuperDropEngineCapabilities Capabilities() => new() { Resume = true, Pair = true, Lines = 1 };
 
-    private Func<string, SuperDropVolumeFactsLite>? VolumeStandIn()
+    private Func<string, SuperDropVolumeFacts>? VolumeStandIn()
     {
         long? free = long.TryParse(Env("SE_SUPERDROP_FREE_BYTES"), out var f) ? f : null;
         long? max = long.TryParse(Env("SE_SUPERDROP_MAX_FILE_BYTES"), out var m) ? m : null;
-        return free is null && max is null ? null : _ => new SuperDropVolumeFactsLite(free, max);
+        return free is null && max is null ? null : path => { var real = SuperDropVolume.Read(path); return real with { FreeBytes = free ?? real.FreeBytes, MaxFileSize = max ?? real.MaxFileSize }; };
     }
 
     /// <summary>The service's listener is the engine.</summary>
