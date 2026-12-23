@@ -22,6 +22,13 @@ public class W57_SuperDropBluetoothTests
         Assert.Equal(0, bt.GetProperty("objectsCreated").GetInt32());
         Assert.Equal(0, bt.GetProperty("advertisementsStarted").GetInt32());
         Assert.Equal(0, bt.GetProperty("scansStarted").GetInt32());
+        // the map shows one notice at a time: other lanes' notices that come first are dismissed
+        for (var i = 0; i < 6 && a.Elements().WithId("superdrop.bluetooth-line.turn-on") is null; i++)
+        {
+            var dismiss = a.Elements().FirstOrDefault(e => e.Id?.EndsWith(".dismiss") == true && e.Id.StartsWith("superdrop.") && !e.Id.StartsWith("superdrop.arrange"));
+            if (dismiss?.Id is { } id) await a.ClickAsync(id);
+            await Task.Delay(700);
+        }
         await a.WaitForElementAsync("superdrop.bluetooth-line.turn-on");
         a.Screenshot("w_57-offer");
 
@@ -78,11 +85,11 @@ public class W57_SuperDropBluetoothTests
 
         // no trembling: in a still room nothing moves for a while
         var moves = drop.Bt().GetProperty("layoutMoves").GetInt32();
-        var at = drop.Peer("Carl-PC")!.Value.GetProperty("at").ToString();
+        var at = drop.Bt().GetProperty("layoutPlaces").ToString();   // where the layout put them (map units), not pixels: a notice appearing may rescale the drawing
         await a.SampledAsync(carl.Id, 20);   // twenty more readings of the far computer, however long a busy machine takes
         var later = (await a.Drop());
         Assert.Equal(moves, later.Bt().GetProperty("layoutMoves").GetInt32());
-        Assert.Equal(at, later.Peer("Carl-PC")!.Value.GetProperty("at").ToString());
+        Assert.Equal(at, later.Bt().GetProperty("layoutPlaces").ToString());
         _ = (b, c);
     }
 
