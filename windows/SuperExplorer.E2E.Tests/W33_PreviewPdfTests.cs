@@ -57,6 +57,14 @@ public class W33_PreviewPdfTests(ITestOutputHelper output)
             state = await app.WaitUntilStateAsync("page 3", s => Str(Renderer(s), "pageLabel") == "Page 3 of 12");
             await app.CommandAsync("preview.pdf.previous-page");
             await app.WaitUntilStateAsync("page 2 again", s => Str(Renderer(s), "pageLabel") == "Page 2 of 12");
+            // the label changes the moment the jump is asked for; the scroll it starts reports back a little later and may move the
+            // page once more (under load). The button counts from the page the view is on, so let the view settle first.
+            var settled = DateTime.UtcNow + TimeSpan.FromSeconds(8);
+            for (var quiet = 0; quiet < 2 && DateTime.UtcNow < settled;)
+            {
+                await Task.Delay(300);
+                quiet = Str(Renderer(await app.StateAsync()), "pageLabel") == "Page 2 of 12" ? quiet + 1 : 0;
+            }
             await app.InvokeAsync("preview.pdf.next-page");
             await app.WaitUntilStateAsync("page 3 by the button", s => Str(Renderer(s), "pageLabel") == "Page 3 of 12");
             // the pages near the view exist, not all twelve

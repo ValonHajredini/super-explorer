@@ -70,7 +70,7 @@ public class W16_DefaultFileManagerTests
             Assert.Contains("Control Panel", footnote);
             foreach (var staysExplorers in new[] { "desktop", "taskbar", "Open and Save windows", "Show in folder" })
                 Assert.Contains(staysExplorers, footnote);
-            Assert.Equal(["general", "sidebar"], (await app.StateAsync()).Feature("settings").GetProperty("pages").EnumerateArray().Select(p => p.GetString()!).ToArray());
+            Assert.Equal(["general", "sidebar", "superdrop"], (await app.StateAsync()).Feature("settings").GetProperty("pages").EnumerateArray().Select(p => p.GetString()!).ToArray());
             Assert.False((await Handler(app)).GetProperty("isOn").GetBoolean());
             Assert.True((await Handler(app)).GetProperty("standIn").GetBoolean());
             Assert.False(File.Exists(RegistryFile(app))); // reading writes nothing
