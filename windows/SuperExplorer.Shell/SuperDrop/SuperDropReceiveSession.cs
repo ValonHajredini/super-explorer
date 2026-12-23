@@ -354,7 +354,7 @@ internal sealed class SuperDropReceiveSession : SuperDropSession
 
     private void WriteRecordIfDue(int minimumMilliseconds)
     {
-        if (Environment.TickCount64 - _lastRecordTicks >= minimumMilliseconds) WriteRecord();
+        if (Environment.TickCount64 - _lastRecordTicks >= minimumMilliseconds) StartRecordFlush(); // never on the loop: see StartRecordFlush
     }
 
     /// <summary>Replaces <c>.resume.json</c> with where the disk stands (after the partial file was flushed).</summary>
