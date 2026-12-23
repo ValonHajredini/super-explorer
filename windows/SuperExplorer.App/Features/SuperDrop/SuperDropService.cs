@@ -1,0 +1,662 @@
+using System.Net;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.UI.Dispatching;
+using SuperExplorer.App.Services;
+using SuperExplorer.Core;
+using SuperExplorer.Core.SuperDrop;
+using SuperExplorer.Shell.SuperDrop;
+
+namespace SuperExplorer.App.Features.SuperDrop;
+
+/// <summary>One computer on the map, with every word and fact the views and the test state need. Made by the service; never changed.</summary>
+public sealed record SuperDropPeerView(
+    SuperDropId Id, string Name, SuperDropHello Hello, int Slot, SuperDropPlacement? Placement, SuperDropRoadKind? Road, bool Trusted, bool Blocked,
+    string? LookalikeOf, SuperDropIncompatibility? Incompatible, DateTimeOffset? LastSeen, string? LastSeenText, bool AddedByAddress, bool AnotherNetwork,
+    string? ReachedThrough, string Subtitle, string Label, bool CanSend, string? WhyNot, SuperDropPlacement? LayoutPlace = null, string? DistanceWords = null)
+{
+    public bool Offline => LastSeen is not null && ReachedThrough is null;
+    public string Short => Id.Short;
+}
+
+/// <summary>
+/// Super Drop for the whole app (one per app): who this PC is, who is on the network, who may see this PC, and where the map's places are kept.
+/// <b>Nothing starts before the person opens Super Drop</b> — no key, no listener, no announcement, no Windows question — and from then on it
+/// starts at every launch (<see cref="StartIfUsed"/>). Every member is for the UI thread; transports and probes are marshalled onto it.
+/// <para>The coming sessions / send lane asks this class: <see cref="Peers"/>, <see cref="EndpointsOf"/>, <see cref="Admitter"/>, <see cref="Trust"/>,
+/// <see cref="ReceiveResolution"/>, <see cref="Identity"/>, <see cref="Changed"/>.</para>
+/// </summary>
+public sealed partial class SuperDropService
+{
+    private static readonly ConditionalWeakTable<AppServices, SuperDropService> Services = [];
+
+    public static SuperDropService For(AppServices services) => Services.GetValue(services, s => new SuperDropService(s));
+
+    /// <summary>The send lane's listener: the engine of <see cref="SuperDropExchanges"/> (asked once the identity is open, so it can read it).</summary>
+    public static Func<SuperDropService, ISuperDropListenerHost?>? HostFactory { get; set; }
+
+    private readonly AppServices services;
+    private readonly DispatcherQueue queue;
+    private readonly SuperDropSettingsFiles files;
+    private readonly bool e2e;
+    private readonly Dictionary<SuperDropId, SuperDropHello> announced = [];
+    private readonly Dictionary<SuperDropId, SuperDropHello> lastKnown = [];
+    private readonly SuperDropServiceBook serviceBook = new();
+    private readonly SuperDropPendingTracker pending = new();
+    private readonly HashSet<SuperDropId> hiddenSeen = [];
+    private SuperDropPeerBook? book;
+    private SuperDropArrangementBook arrangement = new();
+    private SuperDropSettings settings;
+    private ISuperDropTransport? transport;
+    private ISuperDropListenerHost? host;
+    private ISuperDropNetworks? networks;
+    private DispatcherQueueTimer? tick;
+    private bool started, listening, settled;
+    private DateTimeOffset startedAt;
+    private byte[]? lastTxt;
+    private SuperDropVisibility? unknownChoice;
+    private SuperDropVisibilityState visibilityState = new(SuperDropVisibility.Nobody, false);
+    private IReadOnlyList<SuperDropPeerView> views = [];
+
+    private SuperDropService(AppServices services)
+    {
+        this.services = services;
+        queue = DispatcherQueue.GetForCurrentThread() ?? throw new InvalidOperationException("Super Drop starts on the UI thread.");
+        e2e = services.Environment.IsE2E;
+        files = new SuperDropSettingsFiles(services.Environment.UserData);
+        settings = SuperDropSettings.FromJson(files.Read(SuperDropSettings.Name));
+        Trust = new SuperDropTrustStore(files);
+        VisibilityStore = new SuperDropVisibilityStore(files);
+        ReceiveStore = new SuperDropReceiveStore(files);
+        Clock = () => DateTimeOffset.UtcNow;
+        Admitter = new SuperDropAdmitter(Trust, () => Clock(), () => VisibilityState.Mode);
+        Profile = SuperDropProfile.FromJson(files.Read("superdrop-me"));
+        ViewsChanged += () => { };
+    }
+
+    // ---- what the others (the send lane, the tests) ask
+
+    public AppServices AppServices => services;
+    public Func<DateTimeOffset> Clock { get; set; }
+    public SuperDropTrustStore Trust { get; }
+    public SuperDropVisibilityStore VisibilityStore { get; }
+    public SuperDropReceiveStore ReceiveStore { get; }
+    public SuperDropAdmitter Admitter { get; }
+    public SuperDropProfile Profile { get; private set; }
+    public SuperDropSettings Settings => settings;
+    /// <summary>Has the person ever opened Super Drop (or does a launch start it)? Until then nothing is made, listened on or announced.</summary>
+    public bool IsInUse => settings.Used;
+    public bool Started => started;
+    /// <summary>This PC's key, once started; null before it and when it could not be opened (<see cref="Problem"/>).</summary>
+    public SuperDropIdentity? Identity { get; private set; }
+    public SuperDropId? MyId => Identity?.Id;
+    public string MyName { get; private set; } = "";
+    public SuperDropHello? MyHello { get; private set; }
+    public SuperDropVisibilityState VisibilityState => visibilityState;
+    public SuperDropVisibility Visibility => visibilityState.Mode;
+    public string? Problem { get; private set; }
+    /// <summary>What the transport says is wrong with finding or announcing, in words; null when nothing is.</summary>
+    public string? TransportProblem => transport?.Status.Problem;
+    /// <summary>The key could not be opened and nothing was made over it: the map offers "Make a new identity" (brief, item 7).</summary>
+    public bool IdentityNeedsRepair { get; private set; }
+    public bool IdentityCreated { get; private set; }
+    public string KeyStoreName { get; private set; } = "";
+    public int Port => host?.Port ?? 0;
+    public bool Announcing => transport?.Status.Announcing ?? false;
+    public bool Browsing => transport?.Status.Browsing ?? false;
+    public string TransportName => transport?.GetType().Name ?? "none";
+    public int HiddenByMode { get; private set; }
+    public int Changes { get; private set; }
+    public int Reannounces { get; private set; }
+    public int NetworkReads { get; private set; }
+    public int Resets { get; private set; }
+    public IReadOnlyList<SuperDropPeerView> Peers => views;
+    public SuperDropPeerView? Peer(SuperDropId id) => views.FirstOrDefault(p => p.Id == id);
+    /// <summary>The first computer a person selected on the map (the commands act on it).</summary>
+    public SuperDropId? Selected { get; set; }
+    /// <summary>True until the person pressed Continue on the sentence about Windows' firewall question (first real listen only).</summary>
+    public bool WaitingForFirewallSentence => started && !listening && host is { WillAskFirewall: true } && !settings.Listened && Identity is not null && firewall is { SentenceNeeded: true };
+    public bool Listening => listening;
+    public string NetworksText => networks?.Describe() ?? "";
+
+    public event Action? Changed;
+    /// <summary>The peers' places or words changed (the map redraws).</summary>
+    public event Action ViewsChanged;
+
+    /// <summary>The live ways to reach a computer: where its services answer, best road first. Empty = not on the network now (§15.1).</summary>
+    public IReadOnlyList<SuperDropEndpoint> EndpointsOf(SuperDropId id) => endpoints.TryGetValue(id, out var found) ? found.OrderBy(e => e.Road).ToList() : [];
+    private readonly Dictionary<string, IReadOnlyList<SuperDropEndpoint>> serviceEndpoints = new(StringComparer.Ordinal);
+    private readonly Dictionary<SuperDropId, List<SuperDropEndpoint>> endpoints = [];
+    private readonly Dictionary<string, SuperDropId> serviceOwner = new(StringComparer.Ordinal);
+
+    /// <summary>Where received files go right now (§16.6): the chosen folder, else Downloads (the folder under <c>SE_HOME</c> under e2e).</summary>
+    public SuperDropReceiveResolution ReceiveResolution => ReceiveStore.Resolve(DownloadsFolder, ProblemOfFolder);
+
+    public string DownloadsFolder => services.Environment.HomeIsOverridden
+        ? Path.Combine(services.Environment.Home, "Downloads")
+        : Windows.Storage.UserDataPaths.GetDefault().Downloads;
+
+    private static SuperDropReceiveProblem? ProblemOfFolder(string path)
+    {
+        if (File.Exists(path)) return SuperDropReceiveProblem.NotAFolder;
+        if (!Directory.Exists(path)) return SuperDropReceiveProblem.Missing;
+        try
+        {
+            var probe = Path.Combine(path, ".se-write-test-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllBytes(probe, []);
+            File.Delete(probe);
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return SuperDropReceiveProblem.NotWritable; }
+    }
+
+    // ---- starting
+
+    /// <summary>The person opened Super Drop: from now on it runs, at every launch too.</summary>
+    public void Opened()
+    {
+        if (!settings.Used) SaveSettings(settings with { Used = true });
+        Start();
+    }
+
+    /// <summary>A launch: starts only when Super Drop was opened before (a person who never did gets nothing).</summary>
+    public void StartIfUsed()
+    {
+        if (settings.Used) Start();
+    }
+
+    private void Start()
+    {
+        if (started) return;
+        started = true;
+        startedAt = Clock();
+        networks = e2e ? new SuperDropFakeNetworkSource(services.Environment.UserData, E2E("SE_SUPERDROP_NETWORK_ID")) : new SuperDropWindowsNetworks();
+        lastTickAt = DateTime.UtcNow;
+        OpenIdentity();
+        if (Identity is null) { Raise(); return; }
+        arrangement = SuperDropArrangementBook.FromJson(files.Read("superdrop-arrangement"));
+        book = new SuperDropPeerBook(Identity.Id) { Placements = arrangement.Placements };
+        transport = MakeTransport();
+        transport.Found += found => queue.TryEnqueue(() => OnFound(found));
+        transport.Gone += name => queue.TryEnqueue(() => OnGone(name));
+        transport.StatusChanged += _ => queue.TryEnqueue(Raise);
+        RefreshNetworks(announce: false); // before the listener: "Nobody" may listen on any port, everyone else on 45871 first (§19.3)
+        host = HostFactory?.Invoke(this);
+        if (host is null && SuperDropComposition.PlaceholderListenerAllowed(e2e)) host = new SuperDropPlaceholderListener(loopbackOnly: true);
+        if (host is null) { Problem = "Super Drop can’t listen for other computers in this build."; Raise(); }
+        transport.StartBrowsing();
+        watcher = new SuperDropNetworkWatcher(() => queue.TryEnqueue(() => NetworkMoved(SuperDropNetworkChange.Network)), TimeSpan.FromMilliseconds(e2e ? 200 : 1000));
+        tick = queue.CreateTimer();
+        tick.Interval = TimeSpan.FromSeconds(e2e ? 1 : 5);
+        tick.Tick += (_, _) => OnTick();
+        tick.Start();
+        if (host is null) return;
+        if (!host.WillAskFirewall) _ = ListenAsync();
+        else _ = ReadFirewallThenListenAsync();
+    }
+
+    // ---- the firewall (§19.2): read once, off the UI thread; it changes nothing
+
+    private SuperDropWindowsFirewall? firewall;
+
+    /// <summary>What Windows Firewall says about this program (null until read, and always null under e2e, where the listener is loopback and Windows asks nothing).</summary>
+    public SuperDropWindowsFirewall? Firewall => firewall;
+
+    private async Task ReadFirewallThenListenAsync()
+    {
+        var facts = await Task.Run(() => SuperDropProbes.ReadFirewall(Environment.ProcessPath));
+        firewall = SuperDropWindowsFirewall.From(facts);
+        if (WaitingForFirewallSentence) Raise();
+        else await ListenAsync();
+    }
+
+    private string? E2E(string name) => e2e ? Environment.GetEnvironmentVariable(name) : null;
+
+    private ISuperDropTransport MakeTransport()
+    {
+        if (e2e) return SuperDropComposition.Transport(true, E2E("SE_SUPERDROP_NETWORK_DIR"));
+        return SuperDropComposition.Transport(false, null);
+    }
+
+    private SuperDropDpapiFileKeyStore? keyStore;
+    private ISuperDropHardwareIdentity? hardwareIdentity;
+
+    private void OpenIdentity()
+    {
+        keyStore = new SuperDropDpapiFileKeyStore(services.Environment.UserData);
+        KeyStoreName = keyStore.Name;
+        hardwareIdentity = E2E("SE_SUPERDROP_HARDWARE_ID") is { Length: > 0 } fixedId ? new SuperDropFixedHardwareIdentity(fixedId) : new SuperDropWindowsHardwareIdentity();
+        try
+        {
+            // §3.3: no key = make one; the same hardware = keep; another hardware = a clone, a new key; unreadable on the same hardware = off with a reason
+            var opened = SuperDropIdentity.Open(keyStore, hardwareIdentity);
+            Identity = opened.Identity;
+            IdentityCreated = opened.Created;
+            Problem = opened.Problem is null ? null : "Super Drop is off: this PC’s identity can’t be opened.";
+            IdentityNeedsRepair = opened.Identity is null;
+        }
+        catch (SuperDropKeyStoreException)
+        {
+            Problem = "Super Drop is off: this PC’s identity can’t be opened.";
+            IdentityNeedsRepair = true;
+        }
+    }
+
+    /// <summary>"Make a new identity": the old file is kept aside, this PC becomes a new computer for everybody (its trust is lost with it).</summary>
+    public void MakeNewIdentity()
+    {
+        if (!IdentityNeedsRepair || keyStore is null || hardwareIdentity is null) return;
+        Identity = SuperDropIdentity.MakeNew(keyStore, hardwareIdentity);
+        IdentityCreated = true;
+        IdentityNeedsRepair = false;
+        Problem = null;
+        started = false;
+        Start();
+    }
+
+    private async Task ListenAsync()
+    {
+        if (host is null || listening) return;
+        await host.StartAsync();
+        listening = true;
+        if (!settings.Listened) SaveSettings(settings with { Listened = true });
+        BuildMe();
+        await Helper.SuperDropAppHandOver.WaitForQuietAsync(); // w_56: the login helper may still hold the network name
+        await AnnounceAsync(force: true);
+        Raise();
+    }
+
+    /// <summary>The person pressed Continue on the sentence about the firewall: now the first real listen happens.</summary>
+    public void ContinueAfterFirewallSentence() => _ = ListenAsync();
+
+    private void SaveSettings(SuperDropSettings next)
+    {
+        settings = next;
+        files.Write(SuperDropSettings.Name, next.ToJson());
+    }
+
+    /// <summary>The page shown last (map or list) is remembered.</summary>
+    public void SetPage(SuperDropPage page)
+    {
+        if (settings.Page == page) return;
+        SaveSettings(settings with { Page = page });
+        Raise();
+    }
+
+    // ---- me
+
+    private void BuildMe()
+    {
+        if (Identity is null) return;
+        var computer = E2E("SE_SUPERDROP_NAME") ?? Environment.MachineName;
+        MyName = Profile.EffectiveName(computer, Identity.Id);
+        var version = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropService).Assembly).Version;
+        var wire = visibilityState.Mode.Wire() ?? SuperDropWireVisibility.Everyone;
+        MyHello = SuperDropHello.Create(Identity.Id, MyName, SuperDropOS.Windows, null, wire, Profile.Colour, version);
+    }
+
+    public IReadOnlyList<string> MyAddresses => e2e ? (Port > 0 ? ["127.0.0.1"] : []) : SuperDropAdapters.LanAddresses(SuperDropAdapters.Read());
+
+    /// <summary>"192.168.1.20" (or with the port when it is not the default) for the line under this PC's name; null when it has no address.</summary>
+    public string? MyAddressText => SuperDropLocalAddresses.Text(MyAddresses.ToList(), Port);
+
+    // ---- announcing
+
+    private async Task AnnounceAsync(bool force = false)
+    {
+        if (transport is null || Identity is null || !listening || host is null || host.Port == 0) return;
+        BuildMe();
+        var wire = visibilityState.Mode.Wire();
+        try
+        {
+            if (wire is null)
+            {
+                if (transport.Status.Announcing) { await transport.WithdrawAsync(); Reannounces++; }
+                lastTxt = null;
+                return;
+            }
+            var txt = MyHello!.ToTxt();
+            if (!force && lastTxt is not null && lastTxt.AsSpan().SequenceEqual(txt) && transport.Status.Announcing) return;
+            lastTxt = txt;
+            await transport.AnnounceAsync(Identity.Id, txt, host.Port);
+            Reannounces++;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Problem = "Super Drop could not announce this PC.";
+            services.Log.Write("superdrop: announce failed: " + e.Message);
+        }
+    }
+
+    // ---- networks and visibility
+
+    private SuperDropNetworkWatcher? watcher;
+    private DateTime lastTickAt;
+
+    /// <summary>Why the network was looked at again.</summary>
+    public enum SuperDropNetworkChange { Network, Wake }
+
+    /// <summary>
+    /// The one hook for "the network changed, or the PC woke": the networks are read again, discovery looks again, this PC is announced again, and then this event
+    /// is raised for whoever keeps lines open (the engine pauses or retries them). Raised on the UI thread.
+    /// </summary>
+    public event Action<SuperDropNetworkChange>? NetworkChanged;
+    public int NetworkMoves { get; private set; }
+    public int Wakes { get; private set; }
+
+    internal void NetworkMoved(SuperDropNetworkChange reason)
+    {
+        if (!started) return;
+        NetworkMoves++;
+        if (reason == SuperDropNetworkChange.Wake) Wakes++;
+        RefreshNetworks(announce: false);
+        (transport as ISuperDropRefreshable)?.RefreshDiscovery();
+        if (listening) _ = AnnounceAsync(force: true);
+        NetworkChanged?.Invoke(reason);
+        Raise();
+    }
+
+    /// <summary>Test seam: the PC woke from sleep.</summary>
+    public void PretendWake() => NetworkMoved(SuperDropNetworkChange.Wake);
+
+    /// <summary>Reads the connections again (a test says so after it changed them) and takes the answer to "who can see this PC here".</summary>
+    public void RefreshNetworks(bool announce = true)
+    {
+        if (networks is null) return;
+        NetworkReads++;
+        var links = networks.Read();
+        var now = Clock();
+        pending.Note(links.Any(l => l.Link.IsPending), now);
+        var book = VisibilityStore.Update(b => { foreach (var l in links) b.Touch(l.Link.Fingerprint, now); });
+        var next = book.StateForWindows(links, unknownChoice, pending.Expired(now));
+        var changed = next != visibilityState;
+        visibilityState = next;
+        if (changed)
+        {
+            Reconcile();
+            if (announce) _ = AnnounceAsync();
+            Raise();
+        }
+    }
+
+    /// <summary>The person's choice for the network(s) this PC is on (§16.5): remembered by fingerprint, for the session when the network cannot be told.</summary>
+    public void SetVisibility(SuperDropVisibility mode)
+    {
+        if (networks is null) return;
+        var links = networks.Read();
+        var now = Clock();
+        var anyKnown = false;
+        VisibilityStore.Update(b =>
+        {
+            foreach (var link in links.Where(l => l.Link.Fingerprint is not null)) { b.Set(mode, link.Link.Fingerprint, now); anyKnown = true; }
+        });
+        if (!anyKnown || links.Any(l => l.Link.Fingerprint is null && !l.Link.IsPending)) unknownChoice = mode;
+        RefreshNetworks(announce: false);
+        Reconcile();
+        _ = AnnounceAsync();
+        Raise();
+    }
+
+    // ---- profile
+
+    /// <summary>My own name and colour (§17.6): both are local; the hello carries them and is announced again within a second.</summary>
+    public void SetProfile(string? name, string? colour)
+    {
+        Profile = new SuperDropProfile(string.IsNullOrWhiteSpace(name) ? null : name, colour);
+        files.Write("superdrop-me", Profile.ToJson());
+        _ = AnnounceAsync();
+        Raise();
+    }
+
+    // ---- receive folder
+
+    public void SetReceiveFolder(string? path)
+    {
+        ReceiveStore.Save(new SuperDropReceiveChoice(string.IsNullOrEmpty(path) ? null : path));
+        var resolution = ReceiveResolution;
+        ReceiveStore.Save(SuperDropReceiveFolder.Noting(ReceiveStore.Choice(), resolution));
+        Raise();
+    }
+
+    // ---- trust and block (the pairing itself is the trust lane's; these are what the lists in Settings and the menu do)
+
+    public void StopTrusting(SuperDropId id) { ChangeTrust(b => b.StopTrusting(id)); TrustWithdrawn?.Invoke(id); }
+    public void Block(SuperDropId id) { ChangeTrust(b => b.Block(id, Peer(id)?.Name ?? SuperDropName.Fallback(id), Clock())); TrustWithdrawn?.Invoke(id); }
+    /// <summary>Stop trusting or block: whatever was held for the computer (its key, a pairing) is let go (the send lane).</summary>
+    public event Action<SuperDropId>? TrustWithdrawn;
+    public void Unblock(SuperDropId id) => ChangeTrust(b => b.Unblock(id));
+    public void SetAcceptWithoutAsking(SuperDropId id, bool on) => ChangeTrust(b => b.SetAcceptWithoutAsking(id, on));
+
+    /// <summary>The trust lane's way in: whatever it changes in the lists, the map follows.</summary>
+    public void ChangeTrust(Action<SuperDropTrustBook> change)
+    {
+        Trust.Update(change);
+        Reconcile();
+        Raise();
+    }
+
+    // ---- the map's places (§17)
+
+    public SuperDropArrangement Geometry { get; set; } = new();
+
+    /// <summary>The place the map draws a computer at now, in points from this PC's disc.</summary>
+    public SuperDropPoint PointOf(SuperDropPeerView peer, SuperDropArrangement geometry) =>
+        (peer.Placement ?? peer.LayoutPlace) is { } place ? geometry.Point(place) : geometry.PointOfSlot(peer.Slot);
+
+    /// <summary>A computer was put somewhere: it settles where it fits (never on another block), is remembered and stays.</summary>
+    public SuperDropPlacement? Place(SuperDropId id, SuperDropPlacement wanted, SuperDropArrangement geometry)
+    {
+        if (book is null || Peer(id) is null) return null;
+        var others = views.Where(p => p.Id != id).Select(p => PointOf(p, geometry)).ToList();
+        var settled = geometry.Settle(wanted, others);
+        arrangement.SetPlacement(settled, id, Clock());
+        SaveArrangement();
+        book.Placements = arrangement.Placements;
+        Reconcile();
+        Raise();
+        HandPlaced?.Invoke(id);
+        return settled;
+    }
+
+    /// <summary>Reset Arrangement (§17.1): nobody is hand-placed any more.</summary>
+    public void ResetArrangement()
+    {
+        if (book is null) return;
+        arrangement.ResetPlacements();
+        SaveArrangement();
+        book.ResetPlacements();
+        Resets++;
+        Reconcile();
+        Raise();
+        ArrangementReset?.Invoke();
+    }
+
+    public bool HasHandPlaced => arrangement.Entries.Any(e => e.Placement is not null);
+
+    private void SaveArrangement() => files.Write("superdrop-arrangement", arrangement.ToJson());
+
+    // ---- finding
+
+    private void OnFound(SuperDropFoundService found)
+    {
+        if (book is null || Identity is null) return;
+        var reading = SuperDropHello.Decode(found.Txt);
+        if (reading.Hello is not { } hello) return; // not a Super Drop computer (§2.3)
+        if (hello.Id == Identity.Id) return;
+        var (id, previous) = serviceBook.Found(found.ServiceName, hello.Id, found.Endpoints.Select(e => new SuperDropRoad(e.Road)));
+        serviceEndpoints[found.ServiceName] = found.Endpoints;
+        serviceOwner[found.ServiceName] = id;
+        announced[id] = hello;
+        lastKnown[id] = hello;
+        if (previous is { } old) ForgetService(old);
+        RebuildEndpoints();
+        NoteSeen(hello, Clock());
+        Reconcile();
+        Raise();
+    }
+
+    private void OnGone(string name)
+    {
+        if (book is null || serviceBook.Gone(name) is not { } gone) return;
+        serviceEndpoints.Remove(name);
+        serviceOwner.Remove(name);
+        RebuildEndpoints();
+        if (!gone.StillThere)
+        {
+            announced.Remove(gone.Id);
+            hiddenSeen.Remove(gone.Id);
+            if (lastKnown.TryGetValue(gone.Id, out var hello)) NoteSeen(hello, Clock(), force: true);
+        }
+        Reconcile();
+        Raise();
+    }
+
+    private void ForgetService(SuperDropId id)
+    {
+        if (!serviceBook.Has(id)) announced.Remove(id);
+    }
+
+    private void RebuildEndpoints()
+    {
+        endpoints.Clear();
+        foreach (var (service, list) in serviceEndpoints)
+        {
+            if (!serviceOwner.TryGetValue(service, out var id)) continue;
+            if (!endpoints.TryGetValue(id, out var mine)) endpoints[id] = mine = [];
+            mine.AddRange(list);
+        }
+    }
+
+    private void NoteSeen(SuperDropHello hello, DateTimeOffset now, bool force = false)
+    {
+        var entry = arrangement.Entry(hello.Id);
+        if (!force && entry is not null && now - entry.Seen < TimeSpan.FromHours(1) && entry.OS == hello.OS.Token && entry.Model == hello.Model) return;
+        arrangement.NoteSeen(hello.Id, now, hello.OS.Token, hello.Model);
+        SaveArrangement();
+    }
+
+    /// <summary>Makes the map what the announcements, the trust lists and the mode of the reader say it is: places stay, nothing jumps.</summary>
+    private void Reconcile()
+    {
+        if (book is null) return;
+        var trust = Trust.Book();
+        var now = Clock();
+        HiddenByMode = 0;
+        foreach (var (id, hello) in announced.ToList())
+        {
+            var shown = SuperDropReader.Shown(hello, trust);
+            if (shown is null)
+            {
+                HiddenByMode++;
+                book.Remove(id);
+                continue;
+            }
+            book.Upsert(shown);
+        }
+        foreach (var id in book.Ordered.Select(p => p.Id).ToList())
+        {
+            if (announced.ContainsKey(id)) continue;
+            if (trust.TrustedEntry(id) is { } entry && lastKnown.TryGetValue(id, out var last) && settled)
+                book.MarkOffline(last with { Name = entry.Name.Length == 0 ? last.Name : entry.Name }, arrangement.Entry(id)?.Seen ?? now);
+            else if (trust.IsTrusted(id) && book.Peer(id) is { LastSeen: not null }) { }
+            else if (!trust.IsTrusted(id)) book.Remove(id);
+        }
+        // a trusted computer the last run knew, not announcing now: it stays, grey, once the network has had its say
+        if (settled)
+            foreach (var entry in trust.Trusted)
+            {
+                if (announced.ContainsKey(entry.Id) || book.Contains(entry.Id) || entry.Id == Identity!.Id) continue;
+                var seen = arrangement.Entry(entry.Id);
+                if (seen is null || SuperDropOSOf(seen) is not { } os) continue;
+                var name = entry.Name.Length == 0 ? SuperDropName.Fallback(entry.Id) : entry.Name;
+                var hello = SuperDropHello.Create(entry.Id, name, os, seen.Model);
+                lastKnown[entry.Id] = hello;
+                book.MarkOffline(hello, seen.Seen);
+            }
+        NearReconcile(book, trust, now);
+        MakeViews(trust, now);
+    }
+
+    private static SuperDropOS? SuperDropOSOf(SuperDropArrangementEntry entry) => entry.OS is { Length: > 0 } token ? new SuperDropOS(token) : null;
+
+    private void MakeViews(SuperDropTrustBook trust, DateTimeOffset now)
+    {
+        if (book is null) return;
+        var result = new List<SuperDropPeerView>();
+        foreach (var peer in book.Ordered)
+        {
+            var hello = peer.Hello;
+            var trusted = trust.IsTrusted(peer.Id);
+            var blocked = trust.IsBlocked(peer.Id);
+            var lookalike = trusted || blocked ? null : trust.Lookalike(peer.Id, hello.Name)?.Name;
+            var verdict = SuperDropCompatibility.Decide([SuperDropHello.ProtocolVersion], hello.Version, hello.OldestVersion);
+            var incompatible = verdict.Works ? null : new SuperDropIncompatibility(verdict, hello.AppVersion);
+            SuperDropRoadKind? road = peer.IsOffline ? null : SuperDropRoads.Shown(serviceBook.RoadsOf(peer.Id));
+            var lastSeenText = peer.LastSeen is { } seen && peer.ReachedThrough is null && !peer.AnotherNetwork ? SuperDropLastSeen.Text(seen, now) : null;
+            string? whyNot = null;
+            if (blocked) whyNot = SuperDropSendText.IsBlocked(hello.Name);
+            else if (peer.IsOffline) whyNot = $"“{hello.Name}” is not on this network now.";
+            else if (peer.AnotherNetwork) whyNot = $"“{hello.Name}” is on another network. Files can’t be sent until both computers are on the same network.";
+            else if (incompatible is not null) whyNot = incompatible.Reason(hello.Name);
+            var added = false;
+            var subtitle = SuperDropMapText.Subtitle(hello, road, incompatible, added);
+            var label = SuperDropMapText.NodeLabel(hello.Name, hello, road, trusted, blocked, lookalike, lastSeenText, peer.AnotherNetwork, incompatible, added, peer.ReachedThrough);
+            var words = DistanceWords?.Invoke(peer.Id);
+            if (words is not null) label += ", " + words;
+            result.Add(new SuperDropPeerView(peer.Id, hello.Name, hello, peer.Slot, peer.Placement, road, trusted, blocked, lookalike, incompatible, peer.LastSeen,
+                lastSeenText, added, peer.AnotherNetwork, peer.ReachedThrough, subtitle, label, whyNot is null, whyNot, peer.LayoutPlace, words));
+        }
+        views = result;
+        if (Selected is { } selected && result.All(p => p.Id != selected)) Selected = null;
+    }
+
+    // ---- time
+
+    private int ticks;
+
+    private void OnTick()
+    {
+        ticks++;
+        // a tick that comes much later than it should is a PC that slept: the network under it is not the one it knew
+        var now = DateTime.UtcNow;
+        var late = now - lastTickAt > TimeSpan.FromSeconds(e2e ? 15 : 20);
+        lastTickAt = now;
+        if (late) NetworkMoved(SuperDropNetworkChange.Wake);
+        if (!settled && Clock() - startedAt >= TimeSpan.FromSeconds(e2e ? 2 : 4))
+        {
+            settled = true;
+            Reconcile();
+            Raise();
+        }
+        if (ticks % (e2e ? 3 : 1) == 0) RefreshNetworks(announce: true);
+        if (ticks % (e2e ? 30 : 12) == 0 && views.Any(p => p.LastSeen is not null)) { MakeViews(Trust.Book(), Clock()); Raise(); } // "Last seen 2 minutes ago" moves on
+    }
+
+    /// <summary>The first look at what is on the network is over (the map may show the trusted computers that are away, grey).</summary>
+    public bool Settled => settled;
+
+    private void Raise()
+    {
+        Changes++;
+        ViewsChanged?.Invoke();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Test seam: pretend the clock moved (the "Last seen" words, the settle).</summary>
+    public void RefreshViews()
+    {
+        Reconcile();
+        Raise();
+    }
+
+    public async Task StopAsync()
+    {
+        tick?.Stop();
+        watcher?.Dispose();
+        if (transport is not null) await transport.DisposeAsync();
+        if (host is not null) await host.StopAsync();
+        Identity?.Dispose();
+        started = false;
+    }
+}

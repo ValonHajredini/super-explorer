@@ -6,6 +6,7 @@ using SuperExplorer.Shell.SuperDrop;
 namespace SuperExplorer.Shell.Tests;
 
 /// <summary>What a Windows receiver does with what a Mac sends (§11, §12.9, §10): names, the Mark of the Web, dates, flags, and the stream that keeps the rest.</summary>
+[Collection("SuperDropEngine")]
 public class SuperDropEngineWindowsRulesTests
 {
     private static SuperDropEntry File(string path, long size, SuperDropMacData? mac = null) => new(path, SuperDropEntryKind.File, size, null, mac);

@@ -70,6 +70,8 @@ public sealed class SuperDropEngine : IAsyncDisposable
     internal SuperDropReceiveBook<SuperDropReceiveHold> Book { get; } = new();
     private readonly Dictionary<string, SuperDropReceiveHold> _holds = [];
     private Task? _ticker;
+    /// <summary>A crash was simulated: nothing is written, removed or answered any more (what the disk holds is what a killed process leaves).</summary>
+    internal volatile bool Crashed;
     internal ISuperDropKeepAwake KeepAwake { get; }
     internal TimeSpan Tick => Options.Timings.Tick;
 
@@ -139,11 +141,26 @@ public sealed class SuperDropEngine : IAsyncDisposable
                 await line.CloseAsync().ConfigureAwait(false);
                 return;
             }
+            if (Options.SignalHost is { } signals && await SuperDropSignalLines.TryServeAsync(line, signals, Options.Name(), Options.Os, Options.Timings.Hello, _stop.Token).ConfigureAwait(false)) return;
             var session = new SuperDropReceiveSession(this, line);
             lock (_gate) _sessions.Add(session);
             await session.RunAsync().ConfigureAwait(false);
         }
         finally { Interlocked.Decrement(ref _incomingLines); }
+    }
+
+    /// <summary>
+    /// Stops taking new lines and leaves what is already going on to finish (the helper going quiet because the app came up, w_56). The port is let go; sessions that
+    /// were accepted carry on until they end or <see cref="DisposeAsync"/>.
+    /// </summary>
+    public async Task StopListeningAsync()
+    {
+        var listener = _listener;
+        if (listener is null) return;
+        _listener = null;
+        await listener.DisposeAsync().ConfigureAwait(false);
+        if (_acceptLoop is not null) { try { await _acceptLoop.ConfigureAwait(false); } catch (Exception) { } }
+        _acceptLoop = null;
     }
 
     /// <summary>Quit: every transfer that was accepted becomes a pause on both sides (§13.3) and the lines close. Finished when records are written.</summary>
@@ -159,9 +176,22 @@ public sealed class SuperDropEngine : IAsyncDisposable
         foreach (var session in sessions) { try { await session.Finished.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch (TimeoutException) { } }
     }
 
+    /// <summary>For tests: the process is killed. Every line is dropped and every worker stops where it is; no record is written, no working folder is removed, nothing is answered. Then the engine is gone.</summary>
+    public async Task CrashForTestAsync()
+    {
+        Crashed = true;
+        _disposed = true;
+        _stop.Cancel();
+        List<SuperDropSession> sessions;
+        lock (_gate) sessions = [.. _sessions];
+        if (_listener is not null) await _listener.DisposeAsync().ConfigureAwait(false);
+        foreach (var session in sessions) session.AbortLine();
+        foreach (var session in sessions) { try { await session.Finished.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false); } catch (TimeoutException) { } }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
+        if (_disposed) { return; }
         _disposed = true;
         await PauseAllAsync().ConfigureAwait(false); // quitting is a pause, never a cancel (§13.3)
         _stop.Cancel();

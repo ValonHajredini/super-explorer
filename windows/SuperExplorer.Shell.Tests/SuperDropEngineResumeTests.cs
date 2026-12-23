@@ -6,6 +6,7 @@ using Xunit.Abstractions;
 namespace SuperExplorer.Shell.Tests;
 
 /// <summary>§13 through the engine: a line cut in the middle goes on from the last safe byte, on a cut line and after each side was quit and started again.</summary>
+[Collection("SuperDropEngine")]
 public class SuperDropEngineResumeTests(ITestOutputHelper output)
 {
     private static readonly SuperDropEngineCapabilities Caps = new() { Resume = true, Pair = false };

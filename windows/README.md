@@ -103,6 +103,13 @@ bytes and `.busy` makes the eject fail. Quick access is only ever read; the list
 **A release build ignores every `SE_*` variable** and has no test driver compiled in (MSBuild property `SETestSeams`, false for
 Release; `build.ps1 e2e` sets it, so `e2e -Configuration Release` works).
 
+## Seams for Super Drop (w_44)
+
+- **Panes.** `PaneViewModes.SuperDrop` ("superdrop") is the map. `PaneState.IsTerminal` is the question about shells, `ListsFolder` the one about folders (false for a terminal and for the map), `IsSuperDrop` the map, `Title` what a tab says. `PaneViewModes.IsFolderView(mode)` is true for the modes a folder can be shown in: "New tabs start in", the remembered view of a folder and a new tab copy only those. A folder question asked of the map goes to the file pane beside it (`BrowserModel.FilePane`, like a terminal's); with none, the map becomes the list of its folder again. The session keeps the mode. The preview pane stays away while the map is active; dropping files on its tab does nothing.
+- **Transfers.** `TransferCenter.BeginExternal(key, ExternalState, cancel?, weight)` gives an `ExternalTransfer` (`Update`, `Stay` = over or on hold, stays until `Dismiss`): shown at once, outside `TransferLanes`, buttons from `ExternalState.Actions`, Cancel tells its owner. `SetQuestion(key, make)` / `RemoveQuestion(key)` put a question at the top of the list (the button shows a question glyph when nothing else runs). `AddPauseHook` is called where the last window closing cancels file transfers (external rows are not cancelled). Wording: `TransferText.Speed`, `ProgressLine(done, total, speed, timeLeft)`, `Overall`. Test state `features.transfers.external|questions|ringFraction|log`; test command `transfers.e2e-external`.
+- **Journal.** `JournalOp.Receive`: the top-level items of one transfer, one creating step ("Undo Receive of “x”" / "of N items").
+- **E2EKit.** `SuperExplorerApp.LaunchManyAsync / WithAppsAsync(AppLaunch[])` takes all slots at once or none (`SlotLock.AcquireManyAsync`: never waits holding a part); each app has its own home, user data and `Env`.
+
 ## Testing the app
 
 E2E tests (`SuperExplorer.E2E.Tests`) use E2EKit only: `Fixture.Make`, `SuperExplorerApp.WithAppAsync`, `WaitUntilAsync` (UI tree) /
@@ -847,3 +854,7 @@ the app's, and **Explorer does not show them**.
   files and the "no streams" path through an injected check — `TagFiles.SupportOverride` — and the e2e `refuse-drive` stand-in; what the real
   volume check answers for FAT is only covered by the file-system-name rule `TagSupport.ForFileSystem`); ReFS; a network share; the tag dots
   with Windows high-contrast themes; how Explorer's own copy to another NTFS volume treats a stream on a very old Windows 10 build.
+
+## Super Drop tray helper (w_56)
+
+`SuperExplorer.exe --superdrop-helper` receives files while the app is closed: no window, no WinUI, a tray icon with a menu (questions with Accept / Decline, Open Super Explorer, Super Drop settings, Turn off). It exists only when the person turns on Settings ▸ Super Drop ▸ "Receive files when Super Explorer is closed" (off by default), which writes the helper's own value (`Super Explorer Super Drop`) in the current user's Run key. Hand-over is three exclusive lock files in `<user data>\superdrop\` (`app.lock`, `announcing.lock`, `helper.lock`; Windows drops them with the process) plus a named event; the app has priority and the helper stops its transport before it releases `announcing.lock`. Under `SE_E2E` the Run key is the file `e2e-helper-run.json` and the helper has its own pipe (`SE_E2E_SOCKET`; an app passes `SE_SUPERDROP_HELPER_PIPE` on to the helper it starts). The uninstaller's `--remove-folder-handler` removes the value and asks the helper to leave. Not done here: w_59 (the helper's radio watch, signal window and cache).

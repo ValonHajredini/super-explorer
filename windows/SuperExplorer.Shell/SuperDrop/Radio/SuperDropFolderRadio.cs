@@ -14,6 +14,8 @@ public sealed class SuperDropFolderRadio : ISuperDropLinkRadio, IDisposable
     public Action<SuperDropRadioState>? OnState { get; set; }
     public Action<ISuperDropRadioLink>? OnIncomingLink { get; set; }
     public SuperDropRadioState State { get; }
+    /// <summary>Under <c>SE_SUPERDROP_BLUETOOTH_STATE=listenOnly</c>: an adapter that answers and listens but never starts advertising (this PC's was measured so).</summary>
+    public bool AdvertisingFailed { get; }
 
     private readonly string? _directory;
     private readonly double[]? _at;
@@ -31,6 +33,7 @@ public sealed class SuperDropFolderRadio : ISuperDropLinkRadio, IDisposable
     public SuperDropFolderRadio(SuperDropRadioEnvironment environment, SuperDropRadioCounters counters, int? pid = null, Func<DateTimeOffset>? now = null, TimeSpan? poll = null)
     {
         _directory = environment.BluetoothDirectory;
+        AdvertisingFailed = environment.BluetoothState == "listenOnly";
         _at = environment.BluetoothAt;
         _range = environment.BluetoothRange;
         State = environment.BluetoothState switch
@@ -49,6 +52,7 @@ public sealed class SuperDropFolderRadio : ISuperDropLinkRadio, IDisposable
 
     public void SetAdvertisement(byte[]? bytes)
     {
+        if (AdvertisingFailed) return;
         lock (_gate)
         {
             _advertisement = bytes is null ? null : (byte[])bytes.Clone();

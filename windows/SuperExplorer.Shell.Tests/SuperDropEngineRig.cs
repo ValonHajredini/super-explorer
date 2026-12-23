@@ -24,6 +24,16 @@ public sealed class EngineNode : IAsyncDisposable
     public List<SuperDropIncoming> Questions { get; } = [];
     public SuperDropVisibility Mode { get; set; } = SuperDropVisibility.Everyone;
 
+    /// <summary>The process is killed (nothing is written or removed any more) and started again over the same folders and key.</summary>
+    public async Task CrashAndRestartAsync()
+    {
+        await Engine.CrashForTestAsync();
+        Engine = new SuperDropEngine(Options);
+        Engine.QuestionAsked += q => { lock (Questions) Questions.Add(q); };
+        await Engine.StartAsync();
+        Rig.Point(Id, Engine.Port);
+    }
+
     /// <summary>The app is quit (a pause) and started again over the same folders and key: a new process in everything but the name.</summary>
     public async Task RestartAsync()
     {
@@ -200,7 +210,7 @@ public sealed class RawPeer : IAsyncDisposable
             var message = await ReadAsync(seconds) ?? throw new TimeoutException($"Expected {typeof(T).Name}, got the end of the line");
             if (message is T wanted) return wanted;
             if (message is SuperDropMessage.Ping) continue;
-            throw new Xunit.Sdk.XunitException($"Expected {typeof(T).Name}, got {message.GetType().Name}");
+            throw new Xunit.Sdk.XunitException($"Expected {typeof(T).Name}, got {message}");
         }
     }
 

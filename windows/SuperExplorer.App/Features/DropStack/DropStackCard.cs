@@ -351,6 +351,14 @@ internal sealed class DropStackCard
         Grid.SetColumn(copy, 1);
         grid.Children.Add(move);
         grid.Children.Add(copy);
+        // Super Drop's button (send what the stack holds as a copy; the stack is never changed): only for a person who has used Super Drop
+        if (SuperDrop.SuperDropSendAnywhere.StackButton(window, () => DropStackOutcome.Roots(store.Available)) is { } send)
+        {
+            var column = new StackPanel { Spacing = 6 };
+            column.Children.Add(grid);
+            column.Children.Add(send);
+            return column;
+        }
         return grid;
     }
 

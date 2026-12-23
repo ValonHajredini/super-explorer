@@ -19,6 +19,9 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        // a pinned look (tests) is the app's too: brushes looked up in Application.Resources follow the APP's theme, not the window's
+        if (services.Environment.IsE2E && services.Environment.Appearance is { } look)
+            RequestedTheme = look == Appearance.Dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
         UnhandledException += (_, e) => services.Log.Write($"unhandled: {e.Exception}");
     }
 
