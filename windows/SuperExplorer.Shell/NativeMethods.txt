@@ -134,3 +134,13 @@ LocalFree
 GetVolumeInformation
 GetVolumeInformationByHandle
 GetDiskFreeSpaceEx
+
+// Super Drop: file identity (stamps), named streams
+GetFileInformationByHandle
+BY_HANDLE_FILE_INFORMATION
+FILE_FLAG_BACKUP_SEMANTICS
+FILE_FLAG_OPEN_REPARSE_POINT
+FILE_FLAG_SEQUENTIAL_SCAN
+FindFirstStreamW
+FindNextStreamW
+FILE_NAMED_STREAMS
