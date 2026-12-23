@@ -24,6 +24,8 @@ public sealed class SuperDropEngineTimings
     public TimeSpan Dead { get; init; } = TimeSpan.FromSeconds(SuperDropResume.DeadSeconds);
     public TimeSpan Ping { get; init; } = TimeSpan.FromSeconds(SuperDropResume.PingSeconds);
     public TimeSpan Pairing { get; init; } = TimeSpan.FromMinutes(2);
+    /// <summary>How often a session looks at its clocks.</summary>
+    public TimeSpan Tick { get; init; } = TimeSpan.FromMilliseconds(100);
     /// <summary>A paused transfer's wait before attempt n (0 = the first retry).</summary>
     public Func<int, TimeSpan> RetryDelay { get; init; } = n => TimeSpan.FromSeconds(SuperDropResume.RetryDelay(n));
     public TimeSpan ContactLimit { get; init; } = SuperDropResume.ContactLimit;
@@ -54,16 +56,13 @@ public sealed class SuperDropEngineOptions
     public bool LoopbackOnly { get; init; }
     public int? PreferredPort { get; init; }
     public string? AppVersion { get; init; }
-    /// <summary>Answers an incoming question without a card when it returns <see cref="SuperDropAnswer.Accept"/> (§16.7): given the ID the handshake proved.</summary>
-    public Func<SuperDropId, bool>? AcceptWithoutAsking { get; init; }
+    /// <summary>Random numbers (transfer ids, nonces, line tokens). Tests can fix them.</summary>
+    public ISuperDropRandom Random { get; init; } = SuperDropSystemRandom.Instance;
     /// <summary>Told when a power request is needed (true) or not (false). Default: SetThreadExecutionState (keeps Windows awake while a transfer runs).</summary>
     public ISuperDropKeepAwake? KeepAwake { get; init; }
     /// <summary>Space and the biggest file of the volume receiving: default reads the disk. A test can stand in.</summary>
-    public Func<string, SuperDropVolumeFactsLite>? Volume { get; init; }
+    public Func<string, SuperDropVolumeFacts>? Volume { get; init; }
 }
-
-/// <summary>Free bytes and the biggest single file of a volume (null = not known).</summary>
-public sealed record SuperDropVolumeFactsLite(long? FreeBytes, long? MaxFileSize);
 
 /// <summary>Keeps Windows awake while something is going on.</summary>
 public interface ISuperDropKeepAwake

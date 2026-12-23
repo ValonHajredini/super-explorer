@@ -1,0 +1,443 @@
+using System.Net;
+using System.Security.Cryptography;
+using SuperExplorer.Core.SuperDrop;
+
+namespace SuperExplorer.Shell.SuperDrop;
+
+/// <summary>What the sender made of the person's selection before it asked: the offer, the list in parts and the files on disk.</summary>
+internal sealed class SuperDropPrepared
+{
+    public required SuperDropManifest Manifest { get; init; }
+    public required SuperDropMessage.Offer Offer { get; init; }
+    public required IReadOnlyList<SuperDropMessage.ListPart> Parts { get; init; }
+    public required SuperDropSendShape Shape { get; init; }
+
+    public static SuperDropPrepared Make(SuperDropManifest manifest, ISuperDropRandom random)
+    {
+        var id = SuperDropWireText.NewTransferId(random);
+        var items = manifest.Tops.Take(SuperDropMessage.Offer.MaxItems).Select(t => new SuperDropOfferItem(t.WireName, t.IsFolder)).ToList();
+        var kind = "";
+        if (manifest.Tops.Count == 1 && !manifest.Tops[0].IsFolder)
+        {
+            var ext = Path.GetExtension(manifest.Tops[0].WireName).TrimStart('.').ToLowerInvariant();
+            if (ext.Length is > 0 and <= 40 && ext.All(char.IsAsciiLetterOrDigit)) kind = ext;
+        }
+        var offer = new SuperDropMessage.Offer(id, manifest.FileCount, manifest.FolderCount, manifest.Size, manifest.Tops.Count, items)
+        {
+            Links = manifest.Links,
+            Largest = manifest.Largest,
+            Kind = kind,
+        };
+        var wire = manifest.WireEntries;
+        return new SuperDropPrepared
+        {
+            Manifest = manifest,
+            Offer = offer,
+            Parts = SuperDropMessages.SplitList(id, wire),
+            Shape = new SuperDropSendShape(wire.Select(e => e.Kind == SuperDropEntryKind.File).ToList(), wire.Select(e => e.Kind == SuperDropEntryKind.File ? e.Size : 0L).ToList()),
+        };
+    }
+}
+
+/// <summary>
+/// The sending end of one line (§9.3): the offer and the list, then — when the person at the other end said yes — the files, in list order, with no
+/// round trip between them. The conversation is <see cref="SuperDropSendMachine"/>; this class opens the line, reads the disk and keeps the clocks.
+/// </summary>
+internal sealed class SuperDropSendSession : SuperDropSession
+{
+    private readonly SuperDropOutgoing _outgoing;
+    private readonly SuperDropPrepared _prepared;
+    private readonly SuperDropSendMachine _machine;
+    private SuperDropMessage.Hello? _peerHello;
+    private SuperDropPeerRef _peer;
+    private DateTimeOffset _offerSentAt;
+    private long _lastProgressTicks = Environment.TickCount64;
+    private long _sentBytes;
+    private CancellationTokenSource? _pumpStop;
+    private Task? _pump;
+    private IDisposable? _awake;
+    private bool _lingering;
+    private long _lastRaiseTicks;
+
+    private SuperDropSendSession(SuperDropEngine engine, SuperDropTlsLine line, SuperDropOutgoing outgoing, SuperDropPrepared prepared) : base(engine, line)
+    {
+        _outgoing = outgoing;
+        _prepared = prepared;
+        _peer = outgoing.Peer;
+        _machine = new SuperDropSendMachine(prepared.Offer, Options.Name(), Options.Os, null, false, engine.HelloCaps);
+    }
+
+    protected override SuperDropPeerRef CurrentPeer => _peer;
+    protected override bool PeerSpeaksPairing => _peerHello?.CanPair == true;
+    protected override bool InitiatesWhenAsked => true;
+    protected override string PairId => "pair-" + _prepared.Offer.Id;
+
+    /// <summary>Opens the line to the computer the person picked (§8.3: the key must give that ID, before anything is sent) and runs the transfer to its end.</summary>
+    public static async Task<SuperDropWireOutcome> RunAsync(SuperDropEngine engine, SuperDropOutgoing outgoing, SuperDropPrepared prepared, SuperDropSendHandle handle)
+    {
+        SuperDropTlsLine? line = null;
+        var id = outgoing.Peer.Id;
+        var failure = SuperDropWireOutcome.Fail(SuperDropFailureKind.ConnectionLost);
+        foreach (var endpoint in engine.Options.Endpoints(id))
+        {
+            if (handle.Cancelled) return SuperDropWireOutcome.CancelledByUser;
+            try
+            {
+                line = await SuperDropTlsConnector.ConnectAsync(engine.Options.Identity, new IPEndPoint(endpoint.Address, endpoint.Port), id, null, handle.Token).ConfigureAwait(false);
+                break;
+            }
+            catch (SuperDropTlsException e) when (e.Failure == SuperDropTlsFailure.WrongComputer) { failure = SuperDropWireOutcome.Fail(SuperDropFailureKind.WrongComputer); break; }
+            catch (OperationCanceledException) when (handle.Cancelled) { return SuperDropWireOutcome.CancelledByUser; }
+            catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or OperationCanceledException or SuperDropTlsException) { }
+        }
+        if (line is null) return failure;
+        var session = new SuperDropSendSession(engine, line, outgoing, prepared);
+        handle.Session = session;
+        try { return await session.RunLineAsync().ConfigureAwait(false); }
+        finally { handle.Session = null; }
+    }
+
+    private async Task<SuperDropWireOutcome> RunLineAsync()
+    {
+        try
+        {
+            StartReader(Line, 0);
+            StartTicker();
+            Post(() => RunActionsAsync(_machine.Handle(SuperDropSendEvent.Start)));
+            await LoopAsync().ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { Engine.Log("send session: " + e.GetType().Name + " " + e.Message); }
+        finally
+        {
+            _pumpStop?.Cancel();
+            if (_pump is not null) { try { await _pump.ConfigureAwait(false); } catch (Exception) { } }
+            _awake?.Dispose();
+            if (LineBroken) Line.Abort(); else await Line.CloseAsync().ConfigureAwait(false);
+            Line.Dispose();
+        }
+        return _machine.Outcome ?? SuperDropWireOutcome.Fail(SuperDropFailureKind.ConnectionLost);
+    }
+
+    // ---- what arrives ----------------------------------------------------------------------------------------------------
+
+    protected override async ValueTask OnWireAsync(int lane, WireItem item)
+    {
+        if (Over) return;
+        if (_lingering) { await LingerAsync(item).ConfigureAwait(false); return; }
+        switch (item.Kind)
+        {
+            case WireKind.Closed or WireKind.Broken:
+                LineBroken = item.Kind == WireKind.Broken || LineBroken;
+                await PairLineEndedAsync().ConfigureAwait(false);
+                await RunActionsAsync(_machine.Handle(SuperDropSendEvent.ConnectionClosed)).ConfigureAwait(false);
+                return;
+            case WireKind.Malformed or WireKind.Data:
+                await RunActionsAsync(_machine.Handle(SuperDropSendEvent.Malformed)).ConfigureAwait(false); // the other end sends no file
+                return;
+        }
+        var message = item.Message!;
+        if (message is SuperDropMessage.Ping) return;
+        if (message is SuperDropMessage.Error { Code: "busy" } busy) _machine.BusyWait = busy.Wait is >= 1 and <= 86400 ? busy.Wait : null;
+        if (message is SuperDropMessage.Hello hello)
+        {
+            _peerHello = hello;
+            _peer = PeerRef(hello.Name, hello.Os);
+            _outgoing.Peer = _peer;
+            await RunActionsAsync(_machine.Handle(SuperDropSendEvent.Received(message))).ConfigureAwait(false);
+            if (Ended) return;
+            _outgoing.CanResume = _machine.ResumeAgreed;
+            if (_machine.ResumeAgreed) StartPings(Line);
+            // the offer and the list are out; a computer that is not trusted yet starts the pairing right behind them (§14.4)
+            if (Options.Capabilities.Pair && hello.CanPair && !Options.Trust.Book().IsTrusted(Line.PeerId)) await StartPairingAsync(alone: false, incoming: false).ConfigureAwait(false);
+            return;
+        }
+        if (await HandlePairMessageAsync(message).ConfigureAwait(false)) return;
+        await RunActionsAsync(_machine.Handle(SuperDropSendEvent.Received(message))).ConfigureAwait(false);
+        if (Ended && message is SuperDropMessage.Saved) { }
+    }
+
+    private async ValueTask LingerAsync(WireItem item)
+    {
+        if (item.Kind != WireKind.Message) { LineBroken = true; await PairLineEndedAsync().ConfigureAwait(false); Over = true; return; }
+        if (item.Message is SuperDropMessage.Ping) return;
+        if (!await HandlePairMessageAsync(item.Message!).ConfigureAwait(false)) { await PairLineEndedAsync().ConfigureAwait(false); Over = true; }
+    }
+
+    protected override async ValueTask OnPairingEndedAsync(SuperDropPairingResult result)
+    {
+        if (_lingering) { Over = true; return; }
+        if (result.Kind == SuperDropPairingResultKind.Failed && !Ended) await RunActionsAsync(_machine.Handle(SuperDropSendEvent.Malformed)).ConfigureAwait(false);
+        await ValueTask.CompletedTask;
+    }
+
+    // ---- the person and time ----------------------------------------------------------------------------------------------
+
+    public void PostCancel() => Post(async () =>
+    {
+        if (Over) return;
+        if (Ended) { await PairLineEndedAsync().ConfigureAwait(false); Over = true; return; }
+        await RunActionsAsync(_machine.Handle(SuperDropSendEvent.UserCancelled)).ConfigureAwait(false);
+    });
+
+    protected override async ValueTask OnTickAsync()
+    {
+        if (Over) return;
+        await PairTickAsync().ConfigureAwait(false);
+        if (Over || Ended) return;
+        var now = DateTimeOffset.UtcNow;
+        var phase = _machine.Phase;
+        if (phase == SuperDropSendPhase.AwaitHello && now - Born > Options.Timings.Hello)
+        { await RunActionsAsync(_machine.Handle(SuperDropSendEvent.HelloTimeout)).ConfigureAwait(false); return; }
+        if (phase == SuperDropSendPhase.AwaitAnswer && now - _offerSentAt > Options.Timings.Answer + TimeSpan.FromSeconds(10))
+        { await RunActionsAsync(_machine.Handle(SuperDropSendEvent.AnswerTimeout)).ConfigureAwait(false); return; }
+        var silent = _machine.ResumeAgreed ? Line.SilentFor : TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref _lastProgressTicks));
+        var limit = _machine.ResumeAgreed ? Options.Timings.Dead : Options.Timings.Idle;
+        if (phase is SuperDropSendPhase.Sending or SuperDropSendPhase.AwaitSaved or SuperDropSendPhase.AwaitHave or SuperDropSendPhase.AwaitGo && silent > limit)
+            await RunActionsAsync(_machine.Handle(SuperDropSendEvent.IdleTimeout)).ConfigureAwait(false);
+        else if (_machine.ResumeAgreed && phase == SuperDropSendPhase.AwaitAnswer && Line.SilentFor > limit)
+            await RunActionsAsync(_machine.Handle(SuperDropSendEvent.IdleTimeout)).ConfigureAwait(false);
+    }
+
+    protected override async ValueTask OnUnexpectedAsync(Exception e)
+    {
+        Engine.Log("send: " + e.GetType().Name + " " + e.Message);
+        if (Ended) { Over = true; return; }
+        if (SuperDropWire.IsLineError(e)) { LineBroken = true; await RunActionsAsync(_machine.Handle(SuperDropSendEvent.ConnectionClosed)).ConfigureAwait(false); }
+        else await RunActionsAsync(_machine.Handle(SuperDropSendEvent.DiskFailed)).ConfigureAwait(false);
+        if (!Ended) await FinishAsync(SuperDropWireOutcome.Fail(SuperDropFailureKind.Disk)).ConfigureAwait(false);
+    }
+
+    // ---- what the machine asks for ----------------------------------------------------------------------------------------
+
+    private async ValueTask RunActionsAsync(IReadOnlyList<SuperDropAction> actions)
+    {
+        foreach (var action in actions)
+        {
+            switch (action)
+            {
+                case SuperDropAction.Send send:
+                    await TrySendAsync(send.Message).ConfigureAwait(false);
+                    if (send.Message is SuperDropMessage.Offer) { _offerSentAt = DateTimeOffset.UtcNow; SetState(SuperDropOutgoingState.Waiting, $"Waiting for {_peer.Name}…"); }
+                    break;
+                case SuperDropAction.SendList:
+                    foreach (var part in _prepared.Parts) await TrySendAsync(part).ConfigureAwait(false);
+                    // the last part is queued: an accept from now on has something to answer (§9.3 rule 4)
+                    await RunActionsAsync(_machine.Handle(SuperDropSendEvent.ListSent)).ConfigureAwait(false);
+                    break;
+                case SuperDropAction.BeginSending:
+                    BeginSending();
+                    break;
+                case SuperDropAction.Finish finish:
+                    await FinishAsync(finish.Outcome).ConfigureAwait(false);
+                    return;
+            }
+        }
+    }
+
+    private void SetState(SuperDropOutgoingState state, string? sentence)
+    {
+        _outgoing.State = state;
+        _outgoing.Sentence = sentence;
+        _outgoing.Raise();
+        Engine.NotifyListChanged();
+    }
+
+    private void BeginSending()
+    {
+        _awake = Engine.HoldAwake();
+        _outgoing.DataStarted = Options.Clock();
+        _outgoing.LastActivity = _outgoing.DataStarted;
+        _outgoing.TotalBytes = _prepared.Offer.Size;
+        _outgoing.Files = _prepared.Offer.Count;
+        SetState(SuperDropOutgoingState.Sending, null);
+        _pumpStop = CancellationTokenSource.CreateLinkedTokenSource(Stop.Token);
+        var token = _pumpStop.Token;
+        _pump = Task.Run(async () =>
+        {
+            try
+            {
+                await PumpAsync(token).ConfigureAwait(false);
+                Post(() => RunActionsAsync(_machine.Handle(SuperDropSendEvent.AllSent)));
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e) when (SuperDropWire.IsLineError(e)) { LineBroken = true; Post(() => RunActionsAsync(_machine.Handle(SuperDropSendEvent.ConnectionClosed))); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SuperDropSendDiskException)
+            {
+                Engine.Log("send disk: " + e.Message);
+                Post(() => RunActionsAsync(_machine.Handle(SuperDropSendEvent.DiskFailed)));
+            }
+        });
+    }
+
+    // ---- the files ---------------------------------------------------------------------------------------------------------
+
+    private async Task PumpAsync(CancellationToken cancel)
+    {
+        var id = _prepared.Offer.Id;
+        var entries = _prepared.Manifest.Entries;
+        var batch = new SuperDropBatch(Line);
+        var buffer = new byte[SuperDropTlsLine.MaxSendDataBytes];
+        for (var index = 0; index < entries.Count; index++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var walked = entries[index];
+            if (walked.Entry.Kind != SuperDropEntryKind.File) continue;
+            await SendFileAsync(id, index, walked, batch, buffer, cancel).ConfigureAwait(false);
+        }
+        await batch.FlushAsync(cancel).ConfigureAwait(false);
+    }
+
+    private async ValueTask SendFileAsync(string id, int index, SuperDropWalkedEntry walked, SuperDropBatch batch, byte[] buffer, CancellationToken cancel)
+    {
+        var own = walked.Entry.Size;
+        var big = walked.BigValues;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var fileMessage = SuperDropMessages.Frame(new SuperDropMessage.File(id, index));
+        _outgoing.CurrentFile = walked.Entry.Path;
+        if (own <= SuperDropBatch.SmallFile && (big is null or { Count: 0 }))
+        {
+            // §15.7: a small file goes out in one write, with its neighbours (the frames are the same bytes as if sent one by one)
+            var small = new byte[own];
+            if (own > 0) await ReadWholeAsync(walked, small, cancel).ConfigureAwait(false);
+            hash.AppendData(small);
+            batch.Add(fileMessage);
+            if (own > 0) batch.Add(SuperDropFrame.Data(0, small).Encode());
+            batch.Add(SuperDropMessages.Frame(new SuperDropMessage.FileEnd(id, index, Convert.ToHexStringLower(hash.GetHashAndReset()))));
+            await batch.MaybeFlushAsync(cancel).ConfigureAwait(false);
+            Progress(own);
+            _outgoing.FilesDone++;
+            return;
+        }
+        await batch.FlushAsync(cancel).ConfigureAwait(false);
+        await Line.WriteFramesAsync(fileMessage, cancel).ConfigureAwait(false);
+        long offset = 0;
+        await using (var stream = SuperDropFileStamp.OpenForSending(walked.DiskPath))
+        {
+            while (offset < own)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var want = (int)Math.Min(buffer.Length, own - offset);
+                var read = await stream.ReadAsync(buffer.AsMemory(0, want), cancel).ConfigureAwait(false);
+                if (read == 0) throw new SuperDropSendDiskException("The file is shorter than it was listed.");
+                hash.AppendData(buffer, 0, read);
+                await Line.WriteDataFrameAsync(offset, buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
+                offset += read;
+                Progress(read);
+            }
+            if (await stream.ReadAsync(buffer.AsMemory(0, 1), cancel).ConfigureAwait(false) != 0) throw new SuperDropSendDiskException("The file is longer than it was listed.");
+        }
+        if (big is not null)
+        {
+            foreach (var value in big)
+            {
+                for (var at = 0; at < value.Length; at += SuperDropTlsLine.MaxSendDataBytes)
+                {
+                    var piece = Math.Min(SuperDropTlsLine.MaxSendDataBytes, value.Length - at);
+                    hash.AppendData(value.AsSpan(at, piece));
+                    await Line.WriteDataFrameAsync(offset, value.AsMemory(at, piece), cancel).ConfigureAwait(false);
+                    offset += piece;
+                    Progress(piece);
+                }
+            }
+        }
+        await Line.WriteFramesAsync(SuperDropMessages.Frame(new SuperDropMessage.FileEnd(id, index, Convert.ToHexStringLower(hash.GetHashAndReset()))), cancel).ConfigureAwait(false);
+        _outgoing.FilesDone++;
+    }
+
+    private static async ValueTask ReadWholeAsync(SuperDropWalkedEntry walked, byte[] into, CancellationToken cancel)
+    {
+        await using var stream = SuperDropFileStamp.OpenForSending(walked.DiskPath);
+        var got = 0;
+        while (got < into.Length)
+        {
+            var read = await stream.ReadAsync(into.AsMemory(got), cancel).ConfigureAwait(false);
+            if (read == 0) throw new SuperDropSendDiskException("The file is shorter than it was listed.");
+            got += read;
+        }
+        if (await stream.ReadAsync(new byte[1], cancel).ConfigureAwait(false) != 0) throw new SuperDropSendDiskException("The file is longer than it was listed.");
+    }
+
+    private void Progress(long bytes)
+    {
+        var total = Interlocked.Add(ref _sentBytes, bytes);
+        Interlocked.Exchange(ref _lastProgressTicks, Environment.TickCount64);
+        _outgoing.Bytes = total;
+        _outgoing.LastActivity = Options.Clock();
+        var now = Environment.TickCount64;
+        if (now - _lastRaiseTicks >= 100) { _lastRaiseTicks = now; _outgoing.Raise(); }
+    }
+
+    // ---- the end ------------------------------------------------------------------------------------------------------------
+
+    private async ValueTask FinishAsync(SuperDropWireOutcome outcome)
+    {
+        if (Ended) return;
+        Ended = true;
+        _pumpStop?.Cancel();
+        _outgoing.Outcome = outcome;
+        _outgoing.State = outcome.Kind switch
+        {
+            SuperDropWireOutcomeKind.Done => SuperDropOutgoingState.Sent,
+            SuperDropWireOutcomeKind.Declined => SuperDropOutgoingState.Declined,
+            SuperDropWireOutcomeKind.NoAnswer => SuperDropOutgoingState.NoAnswer,
+            SuperDropWireOutcomeKind.CancelledByUser or SuperDropWireOutcomeKind.CancelledByPeer or SuperDropWireOutcomeKind.SenderGaveUp or SuperDropWireOutcomeKind.PeerForgot => SuperDropOutgoingState.Cancelled,
+            SuperDropWireOutcomeKind.Paused => SuperDropOutgoingState.Paused,
+            _ => SuperDropOutgoingState.Failed,
+        };
+        _outgoing.Sentence = SuperDropWireOutcomeText.ForSender(outcome, _peer.Name, _prepared.Offer.Size, _outgoing.CurrentFile ?? "");
+        _outgoing.TooLargeLimit = outcome.Max;
+        _outgoing.WaitSeconds = outcome.Kind == SuperDropWireOutcomeKind.Limited ? outcome.WaitSeconds : null;
+        if (outcome.Kind == SuperDropWireOutcomeKind.Done) _outgoing.NamesChanged = _machine.PeerNames;
+        _outgoing.IsFinished = outcome.Kind != SuperDropWireOutcomeKind.Paused;
+        _outgoing.Raise();
+        Engine.NotifyListChanged();
+        var lingers = PairActive && !LineBroken && outcome.Kind is not (SuperDropWireOutcomeKind.NoAnswer or SuperDropWireOutcomeKind.Busy or SuperDropWireOutcomeKind.Limited or SuperDropWireOutcomeKind.Failed);
+        if (lingers) { _lingering = true; return; }
+        await PairLineEndedAsync().ConfigureAwait(false);
+        Over = true;
+    }
+}
+
+/// <summary>A file the sender cannot read to the end as listed (gone, shorter, longer): the transfer ends with <c>cancel</c> disk.</summary>
+internal sealed class SuperDropSendDiskException(string message) : Exception(message);
+
+/// <summary>What the engine keeps of a send that is under way, so the person's Cancel reaches it.</summary>
+internal sealed class SuperDropSendHandle
+{
+    private readonly CancellationTokenSource _cancel = new();
+    public CancellationToken Token => _cancel.Token;
+    public bool Cancelled { get; private set; }
+    public SuperDropSendSession? Session { get; set; }
+
+    public void Cancel()
+    {
+        Cancelled = true;
+        if (Session is { } s) s.PostCancel(); else _cancel.Cancel();
+    }
+}
+
+/// <summary>Small files and their neighbours in one write (§15.7): about 512 KiB or 64 files.</summary>
+internal sealed class SuperDropBatch(SuperDropTlsLine line)
+{
+    public const int SmallFile = 64 * 1024;
+    private const int MaxBytes = 512 * 1024, MaxFiles = 64;
+    private readonly MemoryStream _buffer = new();
+    private int _files;
+
+    public void Add(byte[] frames) { _buffer.Write(frames); if (frames.Length > 0) _files += 0; }
+
+    public async ValueTask MaybeFlushAsync(CancellationToken cancel)
+    {
+        _files++;
+        if (_buffer.Length >= MaxBytes || _files >= MaxFiles) await FlushAsync(cancel).ConfigureAwait(false);
+    }
+
+    public async ValueTask FlushAsync(CancellationToken cancel)
+    {
+        if (_buffer.Length == 0) return;
+        var bytes = _buffer.ToArray();
+        _buffer.SetLength(0);
+        _files = 0;
+        await line.WriteFramesAsync(bytes, cancel).ConfigureAwait(false);
+    }
+}
