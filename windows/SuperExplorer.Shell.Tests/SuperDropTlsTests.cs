@@ -161,7 +161,7 @@ public class SuperDropTlsTests(ITestOutputHelper output)
         foreach (var bad in new[]
         {
             new byte[] { 0, 0, 0, 0 },                                    // no type byte
-            new byte[] { 0, 1, 0, 2, 3 },                                  // control over 64 KiB (length 0x10002)
+            new byte[] { 0, 1, 0, 2, 1 },                                  // control over 64 KiB (length 0x10002, type 1)
             new byte[] { 0, 0, 0, 2, 3, 0 },                               // unknown type
             new byte[] { 0, 0, 0, 5, 2, 1, 2, 3, 4 },                      // a data frame with no 8-byte offset
             new byte[] { 0xFF, 0xFF, 0xFF, 0xFF },                         // 4 GiB
