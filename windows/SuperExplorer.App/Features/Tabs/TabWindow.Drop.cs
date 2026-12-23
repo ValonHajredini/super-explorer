@@ -15,6 +15,7 @@ public sealed partial class TabWindow
         tab.Item.DragOver += async (_, args) =>
         {
             if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return; // a tab being reordered is the strip's
+            if (tab.Context.Model.ActivePane.IsSuperDrop) { args.Handled = true; args.AcceptedOperation = DataPackageOperation.None; return; } // the map takes no files by tab
             args.Handled = true;
             args.AcceptedOperation = DataPackageOperation.None;
             var deferral = args.GetDeferral();
@@ -32,6 +33,7 @@ public sealed partial class TabWindow
         {
             if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
             args.Handled = true;
+            if (tab.Context.Model.ActivePane.IsSuperDrop) return;
             var pane = tab.Context.Model.ActivePane.Id;
             var folder = tab.Context.Model.ActivePane.Path;
             IReadOnlyList<string> paths;

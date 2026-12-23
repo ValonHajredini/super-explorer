@@ -285,16 +285,20 @@ public sealed partial class TabWindow : Window
     /// <summary>The smallest the window may be, in pixels (0 = no minimum of its own); for the test state.</summary>
     internal (int Width, int Height) MinimumSize { get; private set; }
 
-    private static string TitleOf(BrowserTab tab) => $"{PathUtil.Name(tab.Context.Model.ActivePane.Path)} - {AppInfo.Name}";
+    private static string TitleOf(BrowserTab tab) => $"{tab.Context.Model.ActivePane.Title} - {AppInfo.Name}";
 
     private void Name(BrowserTab tab)
     {
-        var path = tab.Context.Model.ActivePane.Path;
+        var pane = tab.Context.Model.ActivePane;
+        var path = pane.Path;
+        var title = pane.Title;
         if (ReferenceEquals(showing, tab)) Title = TitleOf(tab);
-        if (tab.Item.Header as string == PathUtil.Name(path) && ToolTipService.GetToolTip(tab.Item) as string == path) return;
-        tab.Item.Header = PathUtil.Name(path);
-        ToolTipService.SetToolTip(tab.Item, path);
-        _ = IconAsync(tab, path);
+        var tip = pane.IsSuperDrop ? title : path;
+        if (tab.Item.Header as string == title && ToolTipService.GetToolTip(tab.Item) as string == tip) return;
+        tab.Item.Header = title;
+        ToolTipService.SetToolTip(tab.Item, tip);
+        if (pane.IsSuperDrop) tab.Item.IconSource = new SymbolIconSource { Symbol = Symbol.Share }; // the map has no folder to take an icon from
+        else _ = IconAsync(tab, path);
     }
 
     private async Task IconAsync(BrowserTab tab, string path)
