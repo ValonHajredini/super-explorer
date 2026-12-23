@@ -36,6 +36,8 @@ public sealed partial class SuperDropService
             {
                 Buttons = [new SuperDropNoticeButton("superdrop.firewall.continue", "Continue", ContinueAfterFirewallSentence)],
             });
+        if (Firewall is { Blocked: true } && Listening)
+            list.Add(new SuperDropNotice("superdrop.firewall-blocked", 6, SuperDropMapText.FirewallBlockedSentence, "\uE72E"));
         if (VisibilityQuestion is { } question)
             list.Add(new SuperDropNotice("superdrop.network-line", 10, question, "\uE839")
             {

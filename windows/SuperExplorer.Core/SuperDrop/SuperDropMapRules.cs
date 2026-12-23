@@ -64,6 +64,7 @@ public static class SuperDropMapText
     /// <summary>The sentence before the first real listen (Windows asks once). Shown on the map until the listener was started for real.</summary>
     public const string FirewallSentence = "Windows will ask once. Allow it, also for public networks if you use Super Drop there.";
 
+    public const string FirewallBlockedSentence = "Windows Firewall blocks incoming connections to Super Explorer, so other computers can see this PC but cannot send it files.";
     public const string NewNetworkQuestion = "New network. Who can see this PC here?";
     public const string PublicNetworkQuestion = "This network is set to Public in Windows, so this PC is hidden here. Who can see this PC here?";
 }

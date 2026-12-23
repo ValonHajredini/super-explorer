@@ -24,11 +24,11 @@ public sealed class SuperDropFeature : Feature
             return null;
         }));
 
-        app.SidebarSections.Add(new SidebarSectionContribution("superdrop", 12, null, window => Task.FromResult<IReadOnlyList<SidebarItem>>(
+        app.SidebarSections.Add(new SidebarSectionContribution("superdrop", 12, "Nearby", window => Task.FromResult<IReadOnlyList<SidebarItem>>(
         [
             new SidebarItem("superdrop", "Super Drop")
             {
-                Glyph = "\uE702", ToolTip = "See the computers around you and send them files",
+                Glyph = "\uE701", ToolTip = "See the computers around you and send them files",
                 IsCurrent = window.Model.ActivePane.IsSuperDrop,
                 // the sidebar selects the current row by itself, which "activates" it: it must then do nothing
                 Activate = () => window.Model.ActivePane.IsSuperDrop ? Task.CompletedTask : SuperDropActions.OpenAsync(window),
@@ -151,7 +151,8 @@ public sealed class SuperDropFeature : Feature
                 hiddenByPublic = service.VisibilityState.HiddenByPublicNetwork, question = service.VisibilityQuestion, hiddenByMode = service.HiddenByMode,
                 networks = service.NetworksText, reads = service.NetworkReads,
             },
-            firewall = new { waiting = service.WaitingForFirewallSentence, listened = service.Settings.Listened, sentence = SuperDropMapText.FirewallSentence },
+            firewall = new { waiting = service.WaitingForFirewallSentence, listened = service.Settings.Listened, sentence = SuperDropMapText.FirewallSentence, read = service.Firewall is not null, enabled = service.Firewall?.Enabled, blocked = service.Firewall?.Blocked, allowed = service.Firewall?.Allowed },
+            networkMoves = service.NetworkMoves, wakes = service.Wakes,
             peers = service.Peers.Select(p => new
             {
                 id = p.Id.Text, shortId = p.Id.Short, name = p.Name, os = p.Hello.OS.Token, slot = p.Slot,
@@ -200,6 +201,12 @@ public sealed class SuperDropFeature : Feature
             var offset = TimeSpan.FromSeconds(request.TryGetProperty("seconds", out var s) ? s.GetDouble() : 0);
             service.Clock = () => DateTimeOffset.UtcNow + offset;
             service.RefreshViews();
+            return Task.FromResult<object?>("done");
+        }));
+        // the PC woke from sleep
+        app.TestCommands.Add(new TestCommandContribution("superdrop.e2e-wake", 94, (window, _) =>
+        {
+            SuperDropService.For(window.Services).PretendWake();
             return Task.FromResult<object?>("done");
         }));
         // the first look at the network is over
