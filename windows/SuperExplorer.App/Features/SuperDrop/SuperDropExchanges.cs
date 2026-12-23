@@ -141,7 +141,8 @@ public sealed partial class SuperDropExchanges
             PreferredPort = owner.WantedPort, // §19.3: the default port first for a computer that shows itself, any port for "Nobody"
             AppVersion = AppInfo.VersionOf(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(SuperDropExchanges).Assembly).Version,
             Volume = IsE2E ? VolumeStandIn() : null,
-            SignalHost = SuperDropBluetoothCenter.For(services),   // NB13: signal lines (§20.4) are taken before any question exists
+            SignalHost = SuperDropBluetoothCenter.For(services),
+            TicketSpender = (sender, offer) => SuperDropPassOnCenter.For(services).SpendTicket(sender, offer),   // NB16: a passed-on question already answered yes   // NB13: signal lines (§20.4) are taken before any question exists
         };
     }
 
@@ -496,7 +497,9 @@ public sealed partial class SuperDropExchanges
     public SuperDropOutgoing? Send(SuperDropId to, IReadOnlyList<string> paths)
     {
         if (engine is null || paths.Count == 0) return null;
-        var outgoing = engine.Send(to, paths);
+        // a computer seen only through others is asked through them (NB16); everyone else is sent to over the network as ever
+        var far = SuperDropService.For(services).Peer(to) is { ReachedThrough: not null };
+        var outgoing = engine.Send(to, paths, far ? SuperDropPassOnCenter.For(services).GateFor(to) : null);
         Watching(outgoing);
         Sync(outgoing);
         return outgoing;

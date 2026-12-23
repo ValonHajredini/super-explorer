@@ -8,6 +8,12 @@ namespace SuperExplorer.Shell.SuperDrop;
 /// The engine of Super Drop, one per process (the app, the tray helper): owns the listener, the incoming and outgoing transfers and the queue per computer.
 /// No UI: the app shows <see cref="SuperDropIncoming"/> / <see cref="SuperDropOutgoing"/> objects and calls back with answers.
 /// </summary>
+/// <summary>What a passed-on question came to: a ticket and the roads to connect over, or the end (declined, no road, no answer) with its sentence.</summary>
+public sealed record SuperDropSendGateResult(string? Ticket, IReadOnlyList<SuperDropEndpoint>? Endpoints, SuperDropOutgoingState? EndState = null, string? Sentence = null);
+
+/// <summary>Asked by a send to a computer that is not on the network (NB16), after the offer is made and before any line is opened.</summary>
+public delegate Task<SuperDropSendGateResult> SuperDropSendGate(SuperDropOutgoing outgoing, SuperDropMessage.Offer offer, CancellationToken cancel);
+
 public sealed class SuperDropEngine : IAsyncDisposable
 {
     public const int MaxIncomingLines = 4;
@@ -46,6 +52,8 @@ public sealed class SuperDropEngine : IAsyncDisposable
         public DateTimeOffset Contact { get; set; }
         public int Attempt { get; set; }
         public SuperDropSendHandle Handle { get; } = new();
+        /// <summary>NB16: the question to a far computer, asked once the offer is made; null = an ordinary send.</summary>
+        public SuperDropSendGate? Gate { get; init; }
         public CancellationTokenSource Prepare { get; } = new();
     }
 
@@ -231,7 +239,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
     // ---- sending --------------------------------------------------------------------------------------------------------------
 
     /// <summary>Walks the paths and queues a send to the computer; the object is returned at once in state Preparing.</summary>
-    public SuperDropOutgoing Send(SuperDropId to, IReadOnlyList<string> paths)
+    public SuperDropOutgoing Send(SuperDropId to, IReadOnlyList<string> paths, SuperDropSendGate? gate = null)
     {
         var known = Options.KnownPeer?.Invoke(to);
         var outgoing = new SuperDropOutgoing
@@ -244,7 +252,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
         outgoing.TransferId = "send-" + Guid.NewGuid().ToString("N")[..16];
         outgoing.Peer = known ?? new SuperDropPeerRef(to, SuperDropName.Fallback(to), "computer");
         outgoing.PeerTrusted = Options.Trust.Book().IsTrusted(to);
-        var job = new SendJob { Outgoing = outgoing, To = to };
+        var job = new SendJob { Outgoing = outgoing, To = to, Gate = gate };
         lock (_gate)
         {
             _outgoing.Add(outgoing);
@@ -331,6 +339,15 @@ public sealed class SuperDropEngine : IAsyncDisposable
         if (next is not null) _ = Task.Run(() => RunSendAsync(next));
     }
 
+    private readonly Dictionary<SuperDropId, IReadOnlyList<SuperDropEndpoint>> _extraEndpoints = [];
+
+    /// <summary>The roads to a computer: the ones a passed-on answer named (NB16), else the map's.</summary>
+    internal IReadOnlyList<SuperDropEndpoint> EndpointsFor(SuperDropId id)
+    {
+        lock (_gate) if (_extraEndpoints.TryGetValue(id, out var extra)) return extra;
+        return Options.Endpoints(id);
+    }
+
     private async Task RunSendAsync(SendJob job)
     {
         var outgoing = job.Outgoing;
@@ -338,7 +355,30 @@ public sealed class SuperDropEngine : IAsyncDisposable
         outgoing.State = SuperDropOutgoingState.Waiting;
         outgoing.Raise();
         SuperDropWireOutcome outcome;
-        try { outcome = await SuperDropSendSession.RunAsync(this, outgoing, job.Prepared!, job.Handle).ConfigureAwait(false); }
+        try
+        {
+            if (job.Gate is { } gate)
+            {
+                // NB16 (§23.8): the computer is not on this network, so the question went out through others; the answer decides whether (and over which road) the files go
+                var answer = await gate(outgoing, job.Prepared!.Offer, job.Handle.Token).ConfigureAwait(false);
+                if (answer.Ticket is null || answer.Endpoints is not { Count: > 0 })
+                {
+                    outgoing.Outcome = SuperDropWireOutcome.Fail(SuperDropFailureKind.ConnectionLost);
+                    outgoing.State = answer.EndState ?? SuperDropOutgoingState.Failed;
+                    outgoing.Sentence = answer.Sentence ?? "Nothing was sent.";
+                    outgoing.IsFinished = true;
+                    outgoing.Raise();
+                    lock (_gate) job.Running = false;
+                    NotifyListChanged();
+                    TryStart(job.To);
+                    return;
+                }
+                job.Prepared = job.Prepared with { Offer = job.Prepared.Offer with { Ticket = answer.Ticket } };
+                lock (_gate) _extraEndpoints[job.To] = answer.Endpoints;
+            }
+            outcome = await SuperDropSendSession.RunAsync(this, outgoing, job.Prepared!, job.Handle).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (job.Handle.Cancelled) { outcome = SuperDropWireOutcome.CancelledByUser; }
         catch (Exception e) when (e is not OutOfMemoryException) { Log("send: " + e.GetType().Name + " " + e.Message); outcome = SuperDropWireOutcome.Fail(SuperDropFailureKind.ConnectionLost); }
         if (!outgoing.IsFinished && outgoing.Outcome is null)
         {

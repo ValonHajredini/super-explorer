@@ -6,7 +6,7 @@ using SuperExplorer.Core.SuperDrop;
 namespace SuperExplorer.Shell.SuperDrop;
 
 /// <summary>What the sender made of the person's selection before it asked: the offer, the list in parts and the files on disk.</summary>
-internal sealed class SuperDropPrepared
+internal sealed record SuperDropPrepared
 {
     public required SuperDropManifest Manifest { get; init; }
     public required SuperDropMessage.Offer Offer { get; init; }
@@ -92,11 +92,11 @@ internal sealed class SuperDropSendSession : SuperDropSession
         SuperDropTlsLine? line = null;
         var id = outgoing.Peer.Id;
         var failure = SuperDropWireOutcome.Fail(SuperDropFailureKind.ConnectionLost);
-        if (engine.Options.WaitForEndpoint is { } wait && engine.Options.Endpoints(id).Count == 0)
+        if (engine.Options.WaitForEndpoint is { } wait && engine.EndpointsFor(id).Count == 0)
         {
             try { await wait(id, handle.Token).ConfigureAwait(false); } catch (OperationCanceledException) when (handle.Cancelled) { return SuperDropWireOutcome.CancelledByUser; }
         }
-        foreach (var endpoint in engine.Options.Endpoints(id))
+        foreach (var endpoint in engine.EndpointsFor(id))
         {
             if (handle.Cancelled) return SuperDropWireOutcome.CancelledByUser;
             try
@@ -127,7 +127,7 @@ internal sealed class SuperDropSendSession : SuperDropSession
     {
         SuperDropTlsLine? line = null;
         var id = outgoing.Peer.Id;
-        foreach (var endpoint in engine.Options.Endpoints(id))
+        foreach (var endpoint in engine.EndpointsFor(id))
         {
             if (handle.Cancelled) return SuperDropWireOutcome.CancelledByUser;
             try { line = await SuperDropTlsConnector.ConnectAsync(engine.Options.Identity, new IPEndPoint(endpoint.Address, endpoint.Port), id, null, handle.Token).ConfigureAwait(false); break; }

@@ -9,9 +9,15 @@ public static class SuperDropPassOnFeature
 {
     public static void Register(AppRegistry app)
     {
+        SuperDropSeams.TopCards.Add(new SuperDropCardContribution("superdrop.passon", 30, window => SuperDropPassOnCards.Cards(window)));
         app.TestCommands.Add(new TestCommandContribution("superdrop.e2e-passon-help", 97, (window, request) =>
         {
             SuperDropPassOnCenter.For(window.Services).SetHelp(request.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True);
+            return Task.FromResult<object?>("done");
+        }));
+        app.TestCommands.Add(new TestCommandContribution("superdrop.e2e-passon-ticket", 98, (window, request) =>
+        {
+            SuperDropPassOnCenter.For(window.Services).ProbeTicket(request.TryGetProperty("mode", out var m) ? m.GetString() ?? "" : "");
             return Task.FromResult<object?>("done");
         }));
     }
@@ -24,13 +30,13 @@ public static class SuperDropPassOnFeature
 /// asked of a far computer, and an envelope that arrives is counted and dropped (never opened, never passed on). The offer's <c>tkt</c> needs the wire lane's offer message and
 /// receiver machine to carry a ticket; see windows\README.md.</para>
 /// </summary>
-public sealed class SuperDropPassOnCenter
+public sealed partial class SuperDropPassOnCenter
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AppServices, SuperDropPassOnCenter> All = [];
     public static SuperDropPassOnCenter For(AppServices services) => All.GetValue(services, s => new SuperDropPassOnCenter(s));
 
     /// <summary>The sealed question / answer / ticket exchange (§23.5-§23.9). Off: see the class comment.</summary>
-    public const bool ExchangeAvailable = false;
+    public const bool ExchangeAvailable = true;
 
     private readonly AppServices services;
     private readonly SuperDropService service;
@@ -92,6 +98,7 @@ public sealed class SuperDropPassOnCenter
         reached = new Dictionary<SuperDropId, (string, int)>();
         service.Near.Via = reached;
         sending.Clear();
+        TeardownExchange();
         service.NearChanged();
     }
 
@@ -100,7 +107,7 @@ public sealed class SuperDropPassOnCenter
     private void Take(byte[] bytes, bool isNear)
     {
         if (!bluetooth.Enabled) return;
-        if (!isNear) { envelopesHeard++; return; }   // counted, never opened or passed on while the exchange is off
+        if (!isNear) { Heard(bytes); return; }
         if (SuperDropWhoIsNear.Parse(bytes) is null) { nearRefused++; return; }
         nearHeard++;
         far.Add(bytes, DateTimeOffset.UtcNow);
@@ -118,6 +125,7 @@ public sealed class SuperDropPassOnCenter
         far.Edges(DateTimeOffset.UtcNow, Resolve).Select(e => (e.A, e.B, e.Metres, e.Factor)).ToList();
 
     private bool reconciling;
+    private IReadOnlyDictionary<SuperDropId, (byte[] Token, int Steps)> reachedTokens = new Dictionary<SuperDropId, (byte[], int)>();
 
     private void Reconcile()
     {
@@ -134,6 +142,7 @@ public sealed class SuperDropPassOnCenter
         var mine = bluetooth.OwnTokenSet();
         var trust = service.Trust.Book();
         var next = new Dictionary<SuperDropId, (string Relay, int Steps)>();
+        var tokens = new Dictionary<SuperDropId, (byte[] Token, int Steps)>();
         var strangers = 0;
         var onNetwork = service.Peers.Where(p => !p.Offline).Select(p => p.Id).ToHashSet();
         foreach (var f in far.FarComputers(now, new HashSet<string>(heard), new HashSet<string>(mine)))
@@ -142,9 +151,10 @@ public sealed class SuperDropPassOnCenter
             if (onNetwork.Contains(id) || bluetooth.HeardTrusted.Contains(id)) continue;   // heard or on the network: drawn the ordinary way
             var relayId = Resolve(f.Relay) is { } r && SuperDropBluetoothCenter.ParseId(r) is { } rid && (trust.IsTrusted(rid) || onNetwork.Contains(rid)) ? rid : null;
             var relayName = relayId is { } known ? service.Peers.FirstOrDefault(p => p.Id == known)?.Name ?? trust.TrustedEntry(known)?.Name ?? "" : "";
-            if (!next.TryGetValue(id, out var old) || f.Steps < old.Steps) next[id] = (relayName.Length == 0 ? "another computer" : relayName, f.Steps);
+            if (!next.TryGetValue(id, out var old) || f.Steps < old.Steps) { next[id] = (relayName.Length == 0 ? "another computer" : relayName, f.Steps); tokens[id] = (SuperDropRadioBytes.FromHex(f.Token)!, f.Steps); }
         }
         strangersFar = strangers;
+        reachedTokens = tokens;
         static string Key(IReadOnlyDictionary<SuperDropId, (string Relay, int Steps)> d) => string.Join("|", d.OrderBy(p => p.Key.Text, StringComparer.Ordinal).Select(p => $"{p.Key.Text}:{p.Value.Relay}:{p.Value.Steps}"));
         if (Key(next) != Key(reached))
         {
@@ -199,7 +209,7 @@ public sealed class SuperDropPassOnCenter
     {
         helpOn = Help, helpStored = HelpStored, exchangeAvailable = ExchangeAvailable, passing = Passing,
         carrier = new { nearHeard, nearSent, nearRefused, envelopesHeard, linksOpened, senders = far.SenderCount, learned = far.Learned(DateTimeOffset.UtcNow).Count },
-        strangersFar,
+        strangersFar, exchange = ExchangeState(),
         reached = reached.Select(p => new { id = p.Key.Text, via = p.Value.Relay, steps = p.Value.Steps }).OrderBy(x => x.id).ToList(),
     };
 }
