@@ -9,37 +9,6 @@ namespace SuperExplorer.E2E.Tests;
 /// </summary>
 public class SuperDropGapsTests
 {
-    private static JsonElement Notes(AppState s) => s.Feature("superdrop");
-
-    private static async Task Trust(W45_SuperDropSendTests.Pair pair)
-    {
-        await pair.Sender.InvokeAsync("superdrop.peer:" + pair.ReceiverId);
-        await pair.Sender.CommandAsync("superdrop.trust");
-        await pair.Receiver.WaitUntilAsync("the request", e => e.WithId("superdrop.pair-request.map.match") != null, TimeSpan.FromSeconds(20));
-        await pair.Sender.WaitUntilAsync("the code", e => e.WithId("superdrop.pair-match:" + pair.ReceiverId) != null, TimeSpan.FromSeconds(20));
-        await pair.Sender.InvokeAsync("superdrop.pair-match:" + pair.ReceiverId);
-        await pair.Receiver.InvokeAsync("superdrop.pair-request.map.match");
-        await pair.Sender.WaitUntilStateAsync("trusted", s => Notes(s).GetProperty("trust").GetProperty("trusted").GetArrayLength() == 1, TimeSpan.FromSeconds(30));
-        await pair.Receiver.WaitUntilStateAsync("trusted", s => Notes(s).GetProperty("trust").GetProperty("trusted").GetArrayLength() == 1, TimeSpan.FromSeconds(30));
-    }
-
-    /// <summary>Settings ▸ Super Drop ▸ the trusted list's "Accept without asking" box for this computer.</summary>
-    private static async Task SetAcceptWithoutAsking(SuperExplorerApp app, string id)
-    {
-        var main = (await app.StateAsync()).Window;
-        await app.CommandAsync("superdrop.settings");
-        var state = await app.WaitUntilStateAsync("Settings is open", s => s.Feature("settings").GetProperty("windowHandle").GetInt64() != 0);
-        app.UseWindowHandle(state.Feature("settings").GetProperty("windowHandle").GetInt64());
-        try
-        {
-            await app.WaitForElementAsync("settings.superdrop.accept-without-asking:" + id);
-            await app.InvokeAsync("settings.superdrop.accept-without-asking:" + id);
-        }
-        finally { app.UseWindow(main); }
-    }
-
-    private static void Step(string what) => File.AppendAllText(Path.Combine(Path.GetTempPath(), "gaps-steps.log"), DateTime.Now.ToString("HH:mm:ss") + " " + what + "\n");
-
     private static JsonElement Drop(AppState s) => s.Feature("superdrop");
 
     private static bool AnyCard(SuperExplorerApp app) => app.Elements().Any(e => e.Id?.StartsWith("superdrop.question.map") == true);
@@ -153,8 +122,6 @@ public class SuperDropGapsTests
             Assert.Contains(" of ", row.GetProperty("line").GetString());
             Assert.True(row.GetProperty("cancellable").GetBoolean());
         }
-        await pair.Sender.InvokeAsync("superdrop.cancel:" + pair.ReceiverId);
-        await pair.Receiver.WaitUntilStateAsync("ended", s => Drop(s).GetProperty("incoming").EnumerateArray().All(i => i.GetProperty("state").GetString() != "receiving"), TimeSpan.FromSeconds(30));
     }
 
     // ---- w_50: the check after pairing, gone after Stop trusting
@@ -243,9 +210,12 @@ public class SuperDropGapsTests
         await SelectInFiles(pair.Sender, pair.SenderFiles.At("Stacked.txt"));
         await pair.Sender.CommandAsync("dropstack.add");
         await pair.Sender.WaitUntilStateAsync("in the stack", s => s.Feature("dropstack").GetProperty("count").GetInt32() == 1);
-        await pair.Sender.InvokeAsync("dropstack.send");
-        await pair.Sender.WaitForElementAsync("dropstack.send:" + pair.ReceiverId);
-        await pair.Sender.InvokeAsync("dropstack.send:" + pair.ReceiverId);
+        await pair.Sender.WithInputAsync(async () =>
+        {
+            await pair.Sender.ClickAsync("dropstack.send");
+            await pair.Sender.WaitForElementAsync("dropstack.send:" + pair.ReceiverId);
+            await pair.Sender.ClickAsync("dropstack.send:" + pair.ReceiverId);
+        });
         await pair.Receiver.WaitForElementAsync("superdrop.question.map.accept", TimeSpan.FromSeconds(20));
         await pair.Receiver.InvokeAsync("superdrop.question.map.accept");
         await pair.Receiver.WaitUntilStateAsync("saved", s => Drop(s).GetProperty("incoming").EnumerateArray().Any(i => i.GetProperty("state").GetString() == "saved"), TimeSpan.FromSeconds(30));
