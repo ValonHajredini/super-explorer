@@ -372,4 +372,30 @@ public class W56_SuperDropTrayHelperTests
         Assert.False(File.Exists(RunFile(data)));
         Assert.True(IsFree(HelperLock(data)));
     }
+
+    [Fact]
+    public async Task TheUninstallersCleanUpRemovesTheValueAndAsksTheHelperToLeave()
+    {
+        await using var kit = new Kit();
+        var (data, home) = kit.Folders("A");
+        var app = await kit.App("Anna-PC", data, home);
+        try { await TurnOn(app); } finally { await app.QuitAsync(); }
+        await using var helper = await SuperDropHelperApp.AttachAsync(kit.HelperPipe);
+        await helper.WaitUntilAsync("announcing", s => s.GetProperty("network").GetString() == "announcing");
+        Assert.True(File.Exists(RunFile(data)));
+
+        // what the uninstaller runs: a second launch of the exe, with the same user data
+        var env = Computer(kit.Network, kit.Files, "Anna-PC", userData: data.Path).Env!;
+        var start = new ProcessStartInfo(AppLocator.AppPath(), "--remove-folder-handler") { UseShellExecute = false };
+        foreach (var inherited in start.Environment.Keys.Where(k => k.StartsWith("SE_", StringComparison.OrdinalIgnoreCase)).ToList()) start.Environment.Remove(inherited);
+        foreach (var (k, v) in env) start.Environment[k] = v;
+        start.Environment["SE_E2E"] = "1";
+        start.Environment["SE_USER_DATA"] = data.Path;
+        start.Environment["SE_HOME"] = home.Path;
+        using (var remover = Process.Start(start)!) { Assert.True(remover.WaitForExit(30000)); }
+
+        Assert.False(File.Exists(RunFile(data)));
+        Assert.True(await helper.WaitForExitAsync(TimeSpan.FromSeconds(10)), "the helper was asked to leave");
+        Assert.True(IsFree(HelperLock(data)));
+    }
 }

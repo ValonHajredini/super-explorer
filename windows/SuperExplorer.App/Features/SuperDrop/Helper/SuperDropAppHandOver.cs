@@ -123,4 +123,20 @@ internal static class SuperDropAppHandOver
         SuperDropHandOverSignal.Post(env.UserData);
         if (SuperDropHelperRun.StartAtQuit(Switch.ReceiveWhenClosed, SuperDropHelperProcess.IsRunning(env.UserData))) StartHelper();
     }
+
+    /// <summary>
+    /// The uninstaller's clean-up (<c>--remove-folder-handler</c>): the helper's own Run value is removed, the switch is written off and the helper is asked to leave through
+    /// the signal (its rule: switch off = quit, within a look). Only what is ours; never by process name. Nothing here may stop the rest of the clean-up.
+    /// </summary>
+    public static void RemoveForUninstall(AppEnvironment env)
+    {
+        try
+        {
+            var files = new SuperDropJsonFiles(env.UserData);
+            files.Write(SuperDropBackgroundSettings.Name, (SuperDropBackgroundSettings.Read(files) with { ReceiveWhenClosed = false }).ToJson());
+            SuperDropHelperHost.RunValueFor(env).Write(null);
+            SuperDropHandOverSignal.Post(env.UserData);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+    }
 }
