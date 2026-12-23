@@ -107,3 +107,30 @@ IShellItem
 IStream
 ShowWindow
 FindWindowEx
+
+// Super Drop: DNS-SD through the system's responder (windns.h)
+DnsServiceBrowse
+DnsServiceBrowseCancel
+DnsServiceRegister
+DnsServiceRegisterCancel
+DnsServiceDeRegister
+DnsServiceConstructInstance
+DnsServiceFreeInstance
+DnsServiceResolve
+DnsServiceResolveCancel
+DNS_SERVICE_INSTANCE
+DNS_SERVICE_BROWSE_REQUEST
+DNS_SERVICE_REGISTER_REQUEST
+DNS_SERVICE_RESOLVE_REQUEST
+DNS_SERVICE_CANCEL
+DnsFree
+
+// Super Drop: the identity key is kept with DPAPI (current user); free space and the volume's largest file
+CryptProtectData
+CryptUnprotectData
+CRYPT_INTEGER_BLOB
+LocalFree
+
+GetVolumeInformation
+GetVolumeInformationByHandle
+GetDiskFreeSpaceEx
