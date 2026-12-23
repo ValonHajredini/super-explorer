@@ -59,6 +59,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
         FinishedStore = new SuperDropFinishedStore(options.UserDataFolder);
         Book.RestoreFinished(FinishedStore.Read());
         KeepAwake = options.KeepAwake ?? _awake;
+        if (options.AnswerUnknownResumeAsLater) Book.AnswerUnknownAsLater();
     }
 
     internal SuperDropEngineOptions Options { get; }
@@ -97,7 +98,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
     {
         if (hello is null) return;
         var verdict = SuperDropCompatibility.Decide(HelloCaps.Versions, hello.Versions);
-        if (!verdict.Works) PeerIncompatible?.Invoke(peer, new SuperDropIncompatibility(verdict, hello.AppVersion));
+        if (!verdict.Works) { try { PeerIncompatible?.Invoke(peer, new SuperDropIncompatibility(verdict, hello.AppVersion)); } catch (Exception e) { Log("a PeerIncompatible handler threw: " + e.GetType().Name); } }
     }
     /// <summary>The engine learned a name or system of a computer on an authenticated line (the map updates its book).</summary>
     public event Action<SuperDropPeerRef>? PeerSeen;
@@ -146,6 +147,7 @@ public sealed class SuperDropEngine : IAsyncDisposable
             lock (_gate) _sessions.Add(session);
             await session.RunAsync().ConfigureAwait(false);
         }
+        catch (Exception e) when (e is not OperationCanceledException) { Log("a line ended with " + e.GetType().Name); line.Abort(); }
         finally { Interlocked.Decrement(ref _incomingLines); }
     }
 
@@ -740,10 +742,10 @@ public sealed class SuperDropEngine : IAsyncDisposable
     // ---- what the sessions tell the engine ----------------------------------------------------------------------------------
 
     internal void Log(string line) { lock (_gate) { _log.Add(DateTimeOffset.UtcNow.ToString("HH:mm:ss.fff") + " " + line); if (_log.Count > 500) _log.RemoveAt(0); } }
-    internal void NotifyListChanged() => ListChanged?.Invoke();
-    internal void NotePeerSeen(SuperDropPeerRef peer) => PeerSeen?.Invoke(peer);
-    internal void RaiseQuestion(SuperDropIncoming incoming) { NotifyListChanged(); QuestionAsked?.Invoke(incoming); }
-    internal void RaisePairingAsked(SuperDropPairingInfo info) => PairingAsked?.Invoke(info);
+    internal void NotifyListChanged() { try { ListChanged?.Invoke(); } catch (Exception e) { Log("a ListChanged handler threw: " + e.GetType().Name); } }
+    internal void NotePeerSeen(SuperDropPeerRef peer) { try { PeerSeen?.Invoke(peer); } catch (Exception e) { Log("a PeerSeen handler threw: " + e.GetType().Name); } }
+    internal void RaiseQuestion(SuperDropIncoming incoming) { NotifyListChanged(); try { QuestionAsked?.Invoke(incoming); } catch (Exception e) { Log("a QuestionAsked handler threw: " + e.GetType().Name); } }
+    internal void RaisePairingAsked(SuperDropPairingInfo info) { try { PairingAsked?.Invoke(info); } catch (Exception e) { Log("a PairingAsked handler threw: " + e.GetType().Name); } }
     internal IDisposable HoldAwake() => KeepAwake.Hold();
 
     internal void AddIncoming(SuperDropIncoming incoming, SuperDropReceiveSession? session)

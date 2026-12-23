@@ -72,7 +72,7 @@ public sealed class EngineRig : IAsyncDisposable
     public IReadOnlyList<EngineNode> Nodes => _nodes;
 
     public async Task<EngineNode> NodeAsync(string name, SuperDropEngineCapabilities? caps = null, SuperDropEngineTimings? timings = null, Func<string, SuperDropVolumeFacts>? volume = null,
-        Func<DateTimeOffset>? clock = null, bool start = true, IReadOnlyList<int>? protocols = null, string? appVersion = null)
+        Func<DateTimeOffset>? clock = null, bool start = true, IReadOnlyList<int>? protocols = null, string? appVersion = null, bool throwing = false, bool later = false)
     {
         var identity = SuperDropIdentity.Generate();
         var user = new TempFolder();
@@ -84,13 +84,14 @@ public sealed class EngineRig : IAsyncDisposable
         var options = new SuperDropEngineOptions
         {
             Identity = identity,
-            Name = () => name,
-            Endpoints = id => node!.Routes.TryGetValue(id, out var routed) ? [new SuperDropEndpoint(IPAddress.Loopback, routed, SuperDropRoadKind.Other)]
+            Name = () => throwing ? throw new InvalidOperationException("name") : name,
+            AnswerUnknownResumeAsLater = later,
+            Endpoints = id => throwing ? throw new InvalidOperationException("endpoints") : node!.Routes.TryGetValue(id, out var routed) ? [new SuperDropEndpoint(IPAddress.Loopback, routed, SuperDropRoadKind.Other)]
                 : _ports.TryGetValue(id, out var port) ? [new SuperDropEndpoint(IPAddress.Loopback, port, SuperDropRoadKind.Other)] : [],
-            KnownPeer = id => _nodes.FirstOrDefault(n => n.Id == id) is { } n ? new SuperDropPeerRef(n.Id, n.Name, "windows") : null,
+            KnownPeer = id => throwing ? throw new InvalidOperationException("known") : _nodes.FirstOrDefault(n => n.Id == id) is { } n ? new SuperDropPeerRef(n.Id, n.Name, "windows") : null,
             Admitter = admitter,
             Trust = trust,
-            ReceiveFolder = () => inbox.Path,
+            ReceiveFolder = () => throwing ? throw new InvalidOperationException("folder") : inbox.Path,
             UserDataFolder = user.Path,
             LoopbackOnly = true,
             Capabilities = caps ?? SuperDropEngineCapabilities.Default,
@@ -98,7 +99,7 @@ public sealed class EngineRig : IAsyncDisposable
             Volume = volume,
             Protocols = protocols ?? [1],
             AppVersion = appVersion,
-            Clock = clock ?? (() => DateTimeOffset.UtcNow),
+            Clock = throwing ? () => throw new InvalidOperationException("clock") : clock ?? (() => DateTimeOffset.UtcNow),
         };
         var engine = new SuperDropEngine(options);
         node = new EngineNode { Name = name, Identity = identity, User = user, Inbox = inbox, Engine = engine, Options = options, Trust = trust, Admitter = admitter, Rig = this };
